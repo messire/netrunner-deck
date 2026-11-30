@@ -35,8 +35,11 @@ export default function Secrets(p: { machines: MachineView[]; active?: string; o
                     onClick={() => setPicked(m.key)}>{m.name}</button>
           )}</For>
         </div>
-        <Show when={current()} keyed>
-          {(m) => <Machine machine={m} others={p.machines.filter((x) => x.key !== m.key)} onDirty={setDirty} />}
+        {/* Keyed by the machine's key, not its object: the server list is
+            rebuilt on every refresh, and a new object must not remount the
+            table and throw away what is being typed. */}
+        <Show when={current()?.key} keyed>
+          {(key) => <Machine machine={current()!} others={p.machines.filter((x) => x.key !== key)} onDirty={setDirty} />}
         </Show>
       </Show>
     </div>
