@@ -1,5 +1,6 @@
 import { For, createMemo, createSignal, onCleanup } from "solid-js";
 import type { Tab, Tree } from "../api";
+import Glitch from "./Glitch";
 
 export default function TabBar(p: {
   tree?: Tree;
@@ -50,7 +51,7 @@ export function Pulse(p: { tree?: Tree }) {
   return (
     <div class="pulse-strip">
       <span class="r" title="agents: working / total">{pulse()}</span><span class="m">▕</span>
-      <span class="glitch" data-text="▞ AFTER LIFE ▚">▞ AFTER LIFE ▚</span>
+      <Glitch text="▞ AFTER LIFE ▚" />
     </div>
   );
 }

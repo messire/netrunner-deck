@@ -99,14 +99,17 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .tabs .tab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - 10px) 100%,0 100%)}
 .tab.on{color:#120A10;background:var(--yel)}
 .pulse-strip{display:flex;align-items:center;gap:12px;padding:0 16px;font:13px var(--fm);white-space:nowrap;border-right:1px solid var(--line);height:100%}
-.glitch{color:var(--yel);font-weight:700;letter-spacing:1px;position:relative;display:inline-block;animation:glitch-jitter 5s infinite steps(1)}
-.glitch:before,.glitch:after{content:attr(data-text);position:absolute;left:0;top:0;clip-path:inset(0 0 100% 0)}
-.glitch:before{color:var(--cy);animation:glitch-a 5s infinite steps(1)}
-.glitch:after{color:var(--red);animation:glitch-b 5s infinite steps(1)}
-/* ~0.7s of interference every 5s: the text itself jitters while red/cyan slices tear off it */
-@keyframes glitch-jitter{0%,85%{transform:none;opacity:1}86%{transform:translateX(-2px) skewX(-8deg)}88%{transform:translateX(2px)}90%{transform:none;opacity:.6}92%{transform:translateX(-1px) skewX(6deg);opacity:1}94%{transform:translateX(1px)}96%{transform:none;opacity:.8}98%,100%{transform:none;opacity:1}}
-@keyframes glitch-a{0%,85%{clip-path:inset(0 0 100% 0)}86%{clip-path:inset(10% 0 60% 0);transform:translateX(3px)}88%{clip-path:inset(50% 0 20% 0);transform:translateX(-3px)}90%{clip-path:inset(0 0 70% 0);transform:translateX(2px)}92%{clip-path:inset(60% 0 0 0);transform:translateX(-2px)}94%{clip-path:inset(30% 0 30% 0);transform:translateX(3px)}96%{clip-path:inset(0 0 85% 0);transform:translateX(-1px)}98%,100%{clip-path:inset(0 0 100% 0)}}
-@keyframes glitch-b{0%,85%{clip-path:inset(0 0 100% 0)}86%{clip-path:inset(60% 0 10% 0);transform:translateX(-3px)}88%{clip-path:inset(10% 0 50% 0);transform:translateX(3px)}90%{clip-path:inset(70% 0 0 0);transform:translateX(-2px)}92%{clip-path:inset(0 0 60% 0);transform:translateX(2px)}94%{clip-path:inset(40% 0 40% 0);transform:translateX(-3px)}96%{clip-path:inset(80% 0 0 0);transform:translateX(1px)}98%,100%{clip-path:inset(0 0 100% 0)}}
+/* AFTER LIFE: permanent faint RGB fringe; Glitch.tsx drives bursts of torn slices, channel split and scanline noise */
+.glitch{color:var(--yel);font-weight:700;letter-spacing:1px;position:relative;display:inline-block;isolation:isolate}
+.glitch .g-base{display:inline-block;text-shadow:-1px 0 rgba(255,43,74,.55),1px 0 rgba(103,224,227,.55)}
+.glitch.hot .g-base{text-shadow:-2px 0 rgba(255,43,74,.8),2px 0 rgba(103,224,227,.8),0 0 6px rgba(252,238,10,.5)}
+.glitch .g-ch,.glitch .g-sl{position:absolute;left:0;top:0;white-space:nowrap;pointer-events:none;opacity:0}
+.glitch .g-red{color:#FF0033;mix-blend-mode:screen}
+.glitch .g-cyan{color:#00F0FF;mix-blend-mode:screen}
+.glitch .g-sl{background:var(--bg);text-shadow:-1px 0 rgba(255,43,74,.7),1px 0 rgba(103,224,227,.7)}
+.glitch .g-scan{position:absolute;inset:-2px -6px;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.35) 0 1px,transparent 1px 2px);mix-blend-mode:multiply}
+.glitch.hot .g-scan{background:repeating-linear-gradient(0deg,rgba(0,0,0,.5) 0 1px,transparent 1px 2px),repeating-linear-gradient(90deg,rgba(103,224,227,.12) 0 2px,transparent 2px 5px,rgba(255,43,74,.12) 5px 6px,transparent 6px 11px);mix-blend-mode:normal;animation:g-noise .08s steps(2) infinite}
+@keyframes g-noise{0%{background-position:0 0,0 0}50%{background-position:0 1px,7px 0}100%{background-position:0 0,-4px 0}}
 .term{margin:8px;position:relative;border:1px solid var(--red);background:rgba(8,4,6,.55);display:grid;grid-template-rows:30px 1fr;min-height:0;min-width:0;overflow:hidden}
 .term:before,.term:after{content:"";position:absolute;width:14px;height:14px;border:2px solid var(--red);pointer-events:none}
 .term:before{left:-2px;top:-2px;border-right:0;border-bottom:0}.term:after{right:-2px;bottom:-2px;border-left:0;border-top:0}
