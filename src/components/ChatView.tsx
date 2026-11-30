@@ -307,7 +307,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     }, (err) => setError(String(err)));
   };
   // A new session in the same pane starts with an empty agent input; a tab switch keeps the pane's own (see `keep`).
-  createEffect(on(() => [p.paneId, p.sessionId] as const, ([pane], prev) => { if (prev?.[0] === pane) setPasted([]); }, { defer: true }));
+  // Props re-notify on every tree refresh with the same values, so compare: only a real session change clears.
+  createEffect(on(() => [p.paneId, p.sessionId] as const, ([pane, sid], prev) => { if (prev?.[0] === pane && prev[1] !== sid) setPasted([]); }, { defer: true }));
   const grow = () => { input.style.height = ""; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; syncHl(); };
   // Code spans in the draft get a chip painted behind the textarea's own text
   // (a textarea cannot style parts of its text); the layer scrolls with it.
