@@ -6,7 +6,7 @@ import { For, onCleanup, onMount } from "solid-js";
  * and a scanline/noise overlay flickering. Bursts are driven from JS so every one is different.
  */
 const SLICES = 7;
-const COLORS = ["var(--yel)", "var(--yel)", "var(--red)", "var(--cy)", "#fff"];
+const COLORS = ["var(--yel)", "var(--yel)", "var(--red)", "#39FF5A", "var(--cy)", "#39FF5A"];
 
 const rnd = (a: number, b: number) => a + Math.random() * (b - a);
 const pick = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];

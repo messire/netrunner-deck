@@ -102,7 +102,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 /* AFTER LIFE: permanent faint RGB fringe; Glitch.tsx drives bursts of torn slices, channel split and scanline noise */
 .glitch{color:var(--yel);font-weight:700;letter-spacing:1px;position:relative;display:inline-block;isolation:isolate}
 .glitch .g-base{display:inline-block;text-shadow:-1px 0 rgba(255,43,74,.55),1px 0 rgba(103,224,227,.55)}
-.glitch.hot .g-base{text-shadow:-2px 0 rgba(255,43,74,.8),2px 0 rgba(103,224,227,.8),0 0 6px rgba(252,238,10,.5)}
+.glitch.hot .g-base{text-shadow:-2px 0 rgba(255,43,74,.85),2px 0 rgba(57,255,90,.8),3px 1px rgba(103,224,227,.6),0 0 6px rgba(252,238,10,.5)}
 .glitch .g-ch,.glitch .g-sl{position:absolute;left:0;top:0;white-space:nowrap;pointer-events:none;opacity:0}
 .glitch .g-red{color:#FF0033;mix-blend-mode:screen}
 .glitch .g-cyan{color:#00F0FF;mix-blend-mode:screen}
