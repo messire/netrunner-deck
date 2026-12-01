@@ -107,8 +107,8 @@ fn relay(
 fn claude_folder_names_and_branch_slugs() {
     assert_eq!(project_dir_name("/home/me/atlas"), "-home-me-atlas");
     assert_eq!(
-        project_dir_name(r"C:\Workspace\deck"),
-        "C--Workspace-deck"
+        project_dir_name(r"C:\Work\1.tools\deck"),
+        "C--Work-1-tools-deck"
     );
     assert_eq!(branch_slug("feat/Clone UI"), "feat-clone-ui");
     assert_eq!(branch_slug("///"), "worktree");

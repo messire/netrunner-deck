@@ -7,7 +7,7 @@
 
 ## Рабочий цикл
 
-- Правки — прямо в `C:\Workspace\netrunner-deck`.
+- Правки — прямо в рабочей копии репозитория.
 - Проверки и сборка — задания для pulse-раннера Herdr (`%APPDATA%\herdr\plugins-local\cswap\bin\tasks.json`),
   скрипты в `%APPDATA%\herdr\punk\`: `gate.ps1` (fmt · tsc · vitest · clippy -D warnings · cargo test),
   `exe.ps1` (cargo build debug + запуск), `run.ps1` (перезапуск). Фронт отдаёт vite dev-сервер на `:1420`,
