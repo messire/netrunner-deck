@@ -492,6 +492,12 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
             // No one can answer a git login prompt here: fail instead of waiting.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never");
+        // `claude -p` counts as an SDK host, where Claude Code leaves the
+        // claude.ai Artifact tool off unless asked; a chat pane wants it.
+        // An explicit CLAUDE_CODE_ARTIFACT (e.g. 0) in the environment wins.
+        if std::env::var_os("CLAUDE_CODE_ARTIFACT").is_none() {
+            command.env("CLAUDE_CODE_ARTIFACT", "1");
+        }
         match command.spawn() {
             Ok(child) => return Ok(child),
             Err(err) if err.kind() == io::ErrorKind::NotFound => last = Some(err),
