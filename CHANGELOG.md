@@ -4,6 +4,12 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.13.0] — 2026-12-01
+- The AFTER LIFE title glitches: torn slices, an RGB split with a green fringe, random bursts and scanline noise.
+- A pasted image in chat no longer vanishes on the next tree refresh.
+- PREFERENCES › SECRETS no longer resets what you are typing when the server list refreshes.
+- Chats on deck-server have the claude.ai Artifact tool again (deck-server sets `CLAUDE_CODE_ARTIFACT=1` unless the environment sets it).
+
 ## [0.12.1] — 2026-11-27
 (0.12.0 was tagged but never published: its build failed a formatting check. Everything below is new since 0.11.1.)
 - PREFERENCES › SERVERS: STOP on a server on this computer (Herdr or deck-server) shuts it down after a second click (STOP SERVER?); its sessions and terminals end. Remote servers have no STOP.
