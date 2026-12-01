@@ -150,6 +150,7 @@ pub fn call(
         "set",
         "resume",
         "restart",
+        "attach",
         "list",
     ];
     if !METHODS.contains(&method) {

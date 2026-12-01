@@ -11,6 +11,8 @@
  * Everything else (api-request blobs, bookkeeping) is ignored. Sidechain
  * (subagent) and meta lines are ignored too.
  */
+
+import { splitAttachments } from "./attach";
 export type Block =
   | { kind: "user"; uuid: string; ts: number; text: string; images: string[] }
   | { kind: "compact"; uuid: string; ts: number; text: string }
@@ -127,7 +129,7 @@ export function parseLine(line: string): Block[] {
 
 export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number }
 export type ChatItem =
-  | { kind: "user"; key: string; ts: number; text: string; images: string[] }
+  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[] }
   | { kind: "compact"; key: string; ts: number; text: string }
   | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean }
   | { kind: "tools"; key: string; ts: number; calls: ToolCall[] }
@@ -179,7 +181,7 @@ export class ChatBuilder {
       const last = this.items[lastIdx];
       switch (b.kind) {
         case "title": this.title = b.text; break;
-        case "user": this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text: b.text, images: b.images }); break;
+        case "user": { const { text, files } = splitAttachments(b.text); this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files }); break; }
         case "compact": this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
         case "system": this.items.push({ kind: "system", key: b.uuid || `s${b.ts}`, ts: b.ts, subtype: b.subtype, text: b.text }); break;
         case "assistant":

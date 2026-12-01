@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Chat on deck-server: attach any file with **+**, by dropping it on the chat, or by pasting a file copied in Explorer. It goes to the session's server over the same connection as everything else (local or remote), and Claude gets the saved path; sent files show as chips under the message. Needs the updated deck-server.
 
 ## [0.13.0] — 2026-12-01
 - The AFTER LIFE title glitches: torn slices, an RGB split with a green fringe, random bursts and scanline noise.

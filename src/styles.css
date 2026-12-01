@@ -479,6 +479,24 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .chat-pending .pend:hover .x,.chat-pending .x:focus-visible{opacity:1}
 .chat-pending .x:hover{background:var(--red);border-color:var(--red);color:#120A10}
 .chat-pending+.chat-input{border-top:0}
+/* Files attached for the next message (and the ones a sent message carried): chips with name and size or upload progress. */
+.chat-files{display:flex;flex-wrap:wrap;gap:8px;padding:10px 14px 2px 34px;border-top:1px solid var(--line)}
+.chat-files.sent{padding:0;border:0;margin-top:8px}
+.chat-pending+.chat-files{border-top:0}
+.chat-files+.chat-input{border-top:0}
+.fchip{position:relative;display:inline-flex;align-items:center;gap:8px;max-width:320px;height:28px;padding:0 10px;border:1px solid rgba(155,232,234,.3);border-radius:8px;background:rgba(0,0,0,.35);font:12.5px var(--fm);color:var(--txt)}
+.fchip::before{content:"▤";color:var(--tcy)}
+.fchip .fn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.fchip .fs{flex:none;color:var(--mut);font-size:11.5px}
+.fchip:not(.ok):not(.err) .fs{color:var(--yel)}
+.fchip.err{border-color:var(--red)}
+.fchip.err .fs{color:var(--red)}
+.fchip .x{position:absolute;top:-7px;right:-7px;width:18px;height:18px;border-radius:50%;border:1px solid rgba(155,232,234,.35);background:#1b1219;color:var(--txt);font:600 13px/1 var(--ft);display:flex;align-items:center;justify-content:center;cursor:pointer;padding:0 0 1px;opacity:0;transition:opacity .12s,background .12s}
+.fchip:hover .x,.fchip .x:focus-visible{opacity:1}
+.fchip .x:hover{background:var(--red);border-color:var(--red);color:#120A10}
+.chat-attach{flex:none;width:24px;height:24px;margin-top:3px;border:1px solid rgba(155,232,234,.3);border-radius:6px;background:transparent;color:var(--cy);font:600 16px/1 var(--ft);cursor:pointer;padding:0 0 2px;transition:border-color .12s,background .12s}
+.chat-attach:hover{border-color:var(--cy);background:rgba(103,224,227,.1)}
+.chat-drop{position:absolute;inset:40px 0 0;z-index:5;display:flex;align-items:center;justify-content:center;border:2px dashed var(--cy);background:rgba(8,4,6,.8);color:var(--cy);font:600 16px var(--fh);letter-spacing:3px;pointer-events:none}
 .veil.zoom{cursor:zoom-out;background:rgba(0,0,0,.85);display:flex;align-items:center;justify-content:center;z-index:50}
 .veil.zoom img{max-width:94%;max-height:94%;border:1px solid var(--cy);box-shadow:0 0 30px rgba(103,224,227,.25)}
 .chat-chip{flex:none;margin-top:4px;padding:0 8px;border:1px solid var(--yel);color:var(--yel);font-size:12.5px;letter-spacing:1px;line-height:20px}

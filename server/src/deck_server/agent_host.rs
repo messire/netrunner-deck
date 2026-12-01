@@ -468,11 +468,15 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
 
 /// The `claude` program: on Windows an npm install is `claude.cmd`.
 fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> io::Result<Child> {
-    let args = proto::claude_args(
+    let mut args = proto::claude_args(
         session,
         options.model.as_deref(),
         options.permission_mode.as_deref(),
     );
+    // Files attached in the chat are saved there; reading them needs no prompt.
+    if let Ok(dir) = deck_agent::attach::ensure_dir() {
+        args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
+    }
     let candidates: &[&str] = if cfg!(windows) {
         &["claude", "claude.cmd"]
     } else {

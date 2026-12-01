@@ -37,6 +37,10 @@
 //!   `deck.agent.restart {pane_id}` (start `claude` again once idle) → `{queued}`
 //!   (`queued: true` = the host is not connected yet; sent when it is).
 //!   `respond` to a request that is no longer open is `already_answered`.
+//! * `deck.agent.attach {upload, name, offset, data}` → `{path, size}`:
+//!   one chunk (base64 `data`) of a file the user attached in the chat,
+//!   written at `offset` under this machine's attachments folder
+//!   (`deck_agent::attach`); Deck names the returned path in the message.
 //! * `deck.agent.list` → `{agents: [{pane_id, epoch, connected, status,
 //!   session_id, model, permission_mode, open_requests}]}`.
 
@@ -179,6 +183,7 @@ pub(crate) fn handle(
 
     let result = match (method.as_str(), pane_id) {
         ("list", _) => Ok(list()),
+        ("attach", _) => attach(&params),
         ("host", Some(pane)) => match epoch {
             Some(epoch) => return Some(host(&id, &pane, &epoch, stream, running)),
             None => missing("epoch"),
@@ -219,6 +224,22 @@ pub(crate) fn handle(
         Err(err) if is_connection_closed_error(&err) => Ok(()),
         other => other,
     })
+}
+
+fn attach(params: &Value) -> Reply {
+    use base64::Engine as _;
+    let text = |key: &str| params.get(key).and_then(Value::as_str);
+    let upload = text("upload").ok_or(("invalid_params", "upload is required".to_string()))?;
+    let name = text("name").ok_or(("invalid_params", "name is required".to_string()))?;
+    let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(text("data").unwrap_or_default())
+        .map_err(|e| ("invalid_params", format!("data is not base64: {e}")))?;
+    let root = deck_agent::attach::ensure_dir()
+        .map_err(|e| ("attach_failed", format!("attachments folder: {e}")))?;
+    let path = deck_agent::attach::write_chunk(&root, upload, name, offset, &bytes)
+        .map_err(|e| ("attach_failed", e))?;
+    Ok(json!({ "path": path.to_string_lossy(), "size": offset + bytes.len() as u64 }))
 }
 
 fn list() -> Value {

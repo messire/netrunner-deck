@@ -239,7 +239,7 @@ export const api = {
    * `send {text, images?}`, `respond {request_id, response}`, `interrupt`,
    * `set {model?, permission_mode?}` on the pane's server.
    */
-  agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "restart", params: Record<string, unknown> = {}) => {
+  agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "restart" | "attach", params: Record<string, unknown> = {}) => {
     const { server, id } = splitId(paneKey);
     return invoke<unknown>("agent_call", { server: srv(server), method, params: { ...params, pane_id: id } });
   },

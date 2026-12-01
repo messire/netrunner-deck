@@ -8,6 +8,7 @@ import { codeBody, codeSpans } from "../codespans";
 import { ChatBuilder, backgroundTasks, fmtDuration, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
+import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
@@ -39,6 +40,16 @@ const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { asy
  * and pasted-image thumbnails live here and come back when its tab is selected.
  */
 const drafts = new Map<string, { text: string; pasted: string[] }>();
+/**
+ * Files attached for the next message, per pane (src/attach.ts). Module-level
+ * so an upload keeps reporting into its own pane while another tab is shown.
+ */
+interface Attachment { id: string; name: string; size: number; sent: number; path?: string; error?: string }
+const [attachments, setAttachments] = createSignal<Record<string, Attachment[]>>({});
+const patchAttachment = (pane: string, id: string, patch: Partial<Attachment>) =>
+  setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
+const dropAttachment = (pane: string, id: string) => setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => a.id !== id) }));
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /**
  * Chats already read, by session id. Showing the same session again (the
@@ -187,13 +198,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   const send = async () => {
     const text = draft().trim();
-    if (!text && !pasted().length) return;
+    if (!text && !pasted().length && !files().length) return;
     if (headless()) {
       const images = pasted().map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ media_type: m[1], data: m[2] }));
+      const list = files();
+      if (list.some((a) => a.error)) { setError("a file could not be uploaded: remove it (×) and attach it again"); return; }
+      if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
+      const pane = p.paneId;
       try {
-        await api.agentCall(p.paneId, "send", { text, images });
+        await api.agentCall(pane, "send", { text: withAttachments(text, list.map((a) => a.path!)), images });
         lastSent = text;
-        setDraft(""); setPasted([]); histAt = -1; histDraft = "";
+        setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
+        setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
         input.style.height = "";
       } catch (e) { setError(String(e)); }
       return;
@@ -293,8 +309,41 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     queueMicrotask(grow);
   }));
   onCleanup(() => keep(draftPane));
+  // Any file (attach button, drop, or a file copied in Explorer and pasted)
+  // goes up to the pane's server at once; the message names where it was saved.
+  const files = () => attachments()[p.paneId] ?? [];
+  const addFiles = (list: File[]) => {
+    if (!list.length) return;
+    if (!headless()) { setError("files can be attached only in a deck-server chat"); return; }
+    const pane = p.paneId;
+    for (const file of list) {
+      const id = newUploadId();
+      setAttachments((m) => ({ ...m, [pane]: [...(m[pane] ?? []), { id, name: file.name, size: file.size, sent: 0 }] }));
+      const alive = () => (attachments()[pane] ?? []).some((a) => a.id === id);
+      uploadFile(file, (params) => api.agentCall(pane, "attach", params), (sent) => patchAttachment(pane, id, { sent }), () => !alive())
+        .then((path) => patchAttachment(pane, id, { path }), (err) => { if (alive()) patchAttachment(pane, id, { error: String(err) }); });
+    }
+  };
+  // Images become pasted images (sent inline, as before); everything else is attached as a file.
+  const takeFiles = (list: File[]) => {
+    const images = headless() ? list.filter((f) => IMAGE_TYPES.includes(f.type)) : [];
+    for (const f of images) {
+      const reader = new FileReader();
+      reader.onload = () => setPasted((l) => l.concat(String(reader.result)));
+      reader.readAsDataURL(f);
+    }
+    addFiles(list.filter((f) => !images.includes(f)));
+  };
+  let picker!: HTMLInputElement;
+  const [dropping, setDropping] = createSignal(false);
+  const hasFiles = (e: DragEvent) => !!e.dataTransfer?.types.includes("Files");
+  const onDragOver = (e: DragEvent) => { if (!hasFiles(e) || !headless()) return; e.preventDefault(); e.dataTransfer!.dropEffect = "copy"; setDropping(true); };
+  const onDragLeave = (e: DragEvent) => { if (!(e.currentTarget as Node).contains(e.relatedTarget as Node | null)) setDropping(false); };
+  const onDrop = (e: DragEvent) => { if (!hasFiles(e)) return; e.preventDefault(); setDropping(false); takeFiles([...(e.dataTransfer?.files ?? [])]); input.focus(); };
   const onPaste = (e: ClipboardEvent) => {
-    const files = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file" && i.type.startsWith("image/")).map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    const all = [...(e.clipboardData?.items ?? [])].filter((i) => i.kind === "file").map((i) => i.getAsFile()).filter((f): f is File => !!f);
+    if (all.some((f) => !f.type.startsWith("image/")) && headless()) { e.preventDefault(); takeFiles(all); return; }
+    const files = all.filter((f) => f.type.startsWith("image/"));
     if (!files.length) return;
     if (e.clipboardData?.getData("text/plain")) return; // text wins; the image is a preview of it
     e.preventDefault();
@@ -414,7 +463,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onMount(() => { window.addEventListener("keydown", onZoomKey, true); onCleanup(() => window.removeEventListener("keydown", onZoomKey, true)); });
 
   return (
-    <div class="term chat" onContextMenu={(e) => e.preventDefault()}>
+    <div class={`term chat${dropping() ? " dropping" : ""}`} onContextMenu={(e) => e.preventDefault()} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
+      <Show when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Show>
       <Show when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Show>
       <div class="th">
         <span>◆ {header().title}</span><span class="micro">{header().where}</span>
@@ -511,8 +561,23 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             )}</For>
           </div>
         </Show>
+        <Show when={files().length}>
+          <div class="chat-files">
+            <For each={files()}>{(a) => (
+              <div class={`fchip${a.error ? " err" : a.path ? " ok" : ""}`} title={a.error ?? a.path ?? "uploading…"}>
+                <span class="fn">{a.name}</span>
+                <span class="fs">{a.error ? "FAILED" : a.path ? sizeLabel(a.size) : `${a.size ? Math.floor((a.sent / a.size) * 100) : 0}%`}</span>
+                <button class="x" title="remove" onClick={() => dropAttachment(p.paneId, a.id)}>×</button>
+              </div>
+            )}</For>
+          </div>
+        </Show>
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
+          <Show when={headless()}>
+            <button class="chat-attach" title="attach files (or drop them here, or paste a copied file)" onClick={() => picker.click()}>+</button>
+            <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
+          </Show>
           <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in the agent's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
           <div class="chat-field">
             <Show when={slashOpen()}>
@@ -541,7 +606,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div>
         </div>
         <div class="chat-hints">
-          <span><b>Enter</b> send · <b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {headless() ? "stop" : "interrupt"} · <b>Ctrl+V</b> image</span>
+          <span><b>Enter</b> send · <b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {headless() ? "stop" : "interrupt"} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
           <span class="sp" />
           <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
         </div>
@@ -578,6 +643,7 @@ function Item(p: { it: ChatItem }) {
           <div class="who">YOU <span class="when">{clock(it.ts)}</span></div>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
+          <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
         </div></div>
       );
     case "assistant":

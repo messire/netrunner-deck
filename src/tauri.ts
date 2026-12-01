@@ -194,6 +194,8 @@ const fake = (() => {
       agentEmit({ type: "result", subtype: "success", is_error: false, result: "ok" });
     } else if (method === "set") {
       agentEmit({ type: "deck_settings", ...(params.permission_mode ? { permission_mode: params.permission_mode } : {}), ...("model" in params ? { model: params.model } : {}) });
+    } else if (method === "attach") {
+      return { path: `/tmp/deck-attachments/${String(params.upload)}/${String(params.name)}`, size: 0 };
     } else if (method === "interrupt") {
       agentEmit({ type: "result", subtype: "error_during_execution", is_error: true, result: "Interrupted by the user" });
     }

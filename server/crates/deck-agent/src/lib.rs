@@ -16,6 +16,8 @@
 //! within an `epoch` (one host process). A client that comes back with the
 //! same epoch and its last seq gets only what it missed.
 
+pub mod attach;
+
 use std::collections::{BTreeMap, VecDeque};
 
 use serde_json::{json, Value};
