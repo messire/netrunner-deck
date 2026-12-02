@@ -321,7 +321,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setAttachments((m) => ({ ...m, [pane]: [...(m[pane] ?? []), { id, name: file.name, size: file.size, sent: 0 }] }));
       const alive = () => (attachments()[pane] ?? []).some((a) => a.id === id);
       uploadFile(file, (params) => api.agentCall(pane, "attach", params), (sent) => patchAttachment(pane, id, { sent }), () => !alive())
-        .then((path) => patchAttachment(pane, id, { path }), (err) => { if (alive()) patchAttachment(pane, id, { error: String(err) }); });
+        .then((path) => patchAttachment(pane, id, { path }), (err) => {
+          if (!alive()) return;
+          const why = /unknown (agent )?method/i.test(String(err)) ? "this server's deck-server is too old to take files; it gets them after its next update" : String(err);
+          patchAttachment(pane, id, { error: why });
+          if (p.paneId === pane) setError(`${file.name}: ${why}`);
+        });
     }
   };
   // Images become pasted images (sent inline, as before); everything else is attached as a file.
