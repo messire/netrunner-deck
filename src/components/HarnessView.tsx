@@ -1,4 +1,5 @@
 import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import Reveal from "./Reveal";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
@@ -115,7 +116,7 @@ export default function HarnessView(p: Props) {
           </Show>
           <span class="tw">{isOpen() ? "▾" : "▸"}</span>
         </div>
-        <Show when={isOpen()}>
+        <Reveal when={isOpen()}>
           <Show when={total()} fallback={<div class="hnone">no Claude Code configuration here</div>}>
             <For each={byKind(q.r.items)}>{(g) => (
               <div class="hkind">
@@ -135,14 +136,14 @@ export default function HarnessView(p: Props) {
               </div>
             )}</For>
           </Show>
-        </Show>
+        </Reveal>
       </>
     );
   };
 
   return (
     <section class="archive harness">
-      <Show when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Show>
+      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
       <div class="arc-head">
         <span class="plate">Harness · agent config</span>
         <SourceTag sources={p.sources} />
@@ -172,7 +173,7 @@ export default function HarnessView(p: Props) {
                     <Show when={sec.group} fallback={<div class="hsec">MAIN <span class="mono">{sec.repos.length} repos</span></div>}>
                       {(g) => <div class="hsec" classList={{ hid: g().hidden }}>{g().name.toUpperCase()} <span class="mono">{sec.repos.length} repos</span></div>}
                     </Show>
-                    <Show when={!sec.group?.hidden}><For each={sec.repos}>{(r) => <Repo r={r} group={sec.group} src={src} />}</For></Show>
+                    <Reveal when={!sec.group?.hidden}><For each={sec.repos}>{(r) => <Repo r={r} group={sec.group} src={src} />}</For></Reveal>
                   </Show>
                 )}</For>
               </Show>

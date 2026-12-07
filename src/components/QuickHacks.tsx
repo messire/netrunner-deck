@@ -1,4 +1,5 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
+import Reveal from "./Reveal";
 import { api, type Hack, type HarnessRepo, type WorktreeInfo } from "../api";
 import { filterItems, hackFrom, hackItemIn, hackPrompt, hackable, launchLabel, slashName, worktreeChoices } from "../quickhacks";
 import Think from "./Think";
@@ -141,9 +142,10 @@ export default function QuickHacks(p: Props) {
     <aside class={`hacks ${p.collapsed ? "closed" : ""}`}>
       <div class="hk-head" onDblClick={() => p.onCollapse(!p.collapsed)}>
         <button class="hk-fold" onClick={() => p.onCollapse(!p.collapsed)} title={p.collapsed ? "open QUICKHACKS" : "collapse"}>{p.collapsed ? "◀" : "▶"}</button>
-        <Show when={!p.collapsed}><span class="plate">Quickhacks</span><span class="sp" /><button class="abtn" onClick={addStart} title="pin a skill or command">+ ADD</button></Show>
+        <Reveal as="side" when={!p.collapsed}><span class="plate">Quickhacks</span><span class="sp" /><button class="abtn" onClick={addStart} title="pin a skill or command">+ ADD</button></Reveal>
       </div>
-      <Show when={!p.collapsed} fallback={<div class="hk-rail" onClick={() => p.onCollapse(false)}><span>Q U I C K H A C K S</span><b>{total()}</b></div>}>
+      <Show when={p.collapsed}><div class="hk-rail" onClick={() => p.onCollapse(false)}><span>Q U I C K H A C K S</span><b>{total()}</b></div></Show>
+      <Reveal when={!p.collapsed} as="side">
         <div class="hk-list">
           <ServerSections view="quickhacks" sources={p.sources} count={(s) => s.data?.hacks.length ?? 0}>{(src) => (
           <Show when={src.data?.hacks.length} fallback={<div class="hk-empty">▞ NO HACKS PINNED<br />+ ADD picks a skill or command from the harness</div>}>
@@ -162,13 +164,13 @@ export default function QuickHacks(p: Props) {
           </Show>
           )}</ServerSections>
         </div>
-        <Show when={running().size}>
+        <Reveal when={running().size}>
           <div class="hk-runs"><For each={[...running().values()]}>{(t) => <div class="hk-run"><Think size={18} /> {t}</div>}</For></div>
-        </Show>
-      </Show>
+        </Reveal>
+      </Reveal>
 
-      <Show when={step()}>{(s) => <StepBox step={s()} onClose={close} />}</Show>
-      <Show when={args()}>{(a) => <ArgsBox hack={a().hack} where={`${a().wt.branch ?? a().wt.label} · ${a().agent.toUpperCase()}`} onRun={launch} onClose={close} />}</Show>
+      <Reveal as="window" when={step()}>{(s) => <StepBox step={s()} onClose={close} />}</Reveal>
+      <Reveal as="window" when={args()}>{(a) => <ArgsBox hack={a().hack} where={`${a().wt.branch ?? a().wt.label} · ${a().agent.toUpperCase()}`} onRun={launch} onClose={close} />}</Reveal>
     </aside>
   );
 }

@@ -266,7 +266,7 @@ WebView2 подавлено на всём окне, кроме текстовы�
 ### CSP (`src-tauri/tauri.conf.json`, R15)
 
 Релиз: `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'
-data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost`
+data: blob:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost`
 (`'unsafe-inline'` в стилях нужен xterm.js). `devCsp` дополнительно разрешает
 `http://localhost:1420` и `ws://localhost:1420` для Vite HMR.
 

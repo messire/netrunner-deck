@@ -104,7 +104,14 @@ fn mark_unsupported(app: &AppHandle, server: Option<&str>) {
     }
 }
 
-/// [`read`] wherever the pane's server keeps the transcript.
+/// Where Deck keeps its copies of the transcripts it has shown
+/// (`transcript_cache.rs`).
+fn cache_root(app: &AppHandle) -> Option<PathBuf> {
+    Some(app.path().app_cache_dir().ok()?.join("transcripts"))
+}
+
+/// [`read`] wherever the pane's server keeps the transcript, through Deck's
+/// local copy of it: a tail read sends only what is new since the last time.
 pub fn read_on(
     app: &AppHandle,
     server: Option<&str>,
@@ -112,21 +119,59 @@ pub fn read_on(
     from: Option<u64>,
     tail: Option<u64>,
 ) -> Result<Chunk, String> {
+    served(app, server, session_id, |cache, fetch| match (from, tail) {
+        (Some(f), _) => crate::transcript_cache::after(cache, session_id, f, fetch),
+        (None, Some(t)) => crate::transcript_cache::tail(cache, session_id, t, fetch),
+        (None, None) => fetch(None, None),
+    })
+}
+
+/// Up to about `max` bytes of whole lines that end at `before`: the history
+/// above what the chat shows (`start == 0`: the transcript's beginning).
+pub fn read_before_on(
+    app: &AppHandle,
+    server: Option<&str>,
+    session_id: &str,
+    before: u64,
+    max: u64,
+) -> Result<Chunk, String> {
+    served(app, server, session_id, |cache, fetch| {
+        crate::transcript_cache::older(cache, session_id, before, max, fetch)
+    })
+}
+
+/// Run `op` against the transcript's source: the server (with Deck's copy),
+/// or this machine's files for a local server that does not serve them.
+fn served(
+    app: &AppHandle,
+    server: Option<&str>,
+    session_id: &str,
+    op: impl Fn(
+        Option<&crate::transcript_cache::Cache>,
+        &mut crate::transcript_cache::Fetch,
+    ) -> Result<Chunk, String>,
+) -> Result<Chunk, String> {
     if let Source::Server(rt) = source(app, server)? {
-        match rt.transcript_read(session_id, from, tail) {
-            Ok(v) => {
-                return serde_json::from_value(v).map_err(|e| format!("transcript reply: {e}"))
+        let cache = cache_root(app).map(|root| crate::transcript_cache::Cache::new(&root, server));
+        let mut unknown = false;
+        let result = op(cache.as_ref(), &mut |from, tail| match rt
+            .transcript_read(session_id, from, tail)
+        {
+            Ok(v) => serde_json::from_value(v).map_err(|e| format!("transcript reply: {e}")),
+            Err(err) => {
+                unknown |= is_unknown_method(&err);
+                Err(err.to_string())
             }
-            Err(err) if is_unknown_method(&err) => {
-                mark_unsupported(app, server);
-                if rt.is_remote() {
-                    return Err(not_served());
-                }
-            }
-            Err(err) => return Err(err.to_string()),
+        });
+        if !unknown {
+            return result;
+        }
+        mark_unsupported(app, server);
+        if rt.is_remote() {
+            return Err(not_served());
         }
     }
-    read(session_id, from, tail)
+    op(None, &mut |from, tail| read(session_id, from, tail))
 }
 
 type Stats = std::collections::HashMap<String, (u64, u64)>;
@@ -331,6 +376,9 @@ const SERVER_POLL: Duration = Duration::from_secs(1);
 /// extra crate; 250 ms is well under Claude Code's own write cadence.
 pub fn start_poller(app: AppHandle) {
     std::thread::spawn(move || {
+        if let Some(root) = cache_root(&app) {
+            crate::transcript_cache::prune(&root);
+        }
         let mut server_polled = std::time::Instant::now();
         loop {
             std::thread::sleep(POLL);

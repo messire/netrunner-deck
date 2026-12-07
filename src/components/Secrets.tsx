@@ -1,4 +1,5 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
+import Reveal from "./Reveal";
 import { api } from "../api";
 import { applyRows, mergeEnv, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from "../secrets";
 import type { MachineView } from "../servers";
@@ -114,16 +115,16 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
           <button class="btn" disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
                   title={changed() ? "SAVE or RELOAD first" : !p.others.length ? "no other machine connected" : "merge this file into another machine's .env"}
                   onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</button>
-          <Show when={copyMenu()}>
+          <Reveal as="menu" when={copyMenu()}>
             <div class="sec-menu" role="menu" onMouseLeave={() => setCopyMenu(false)}>
               <For each={p.others}>{(m) => <button role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
             </div>
-          </Show>
+          </Reveal>
         </div>
         <button class="btn" disabled={busy()} onClick={load} title={changed() ? "discard the changes and read the file again" : "read the file again"}>RELOAD</button>
         <button class="btn pri" disabled={!changed() || bad() || busy()} onClick={save}>{saving() ? "…" : "SAVE"}</button>
       </div>
-      <Show when={pending()}>
+      <Reveal when={pending()}>
         {(c) => (
           <div class="sec-confirm" role="alert">
             <span>{c().added} new, {c().replaced} replaced on <b>{c().to.name}</b></span>
@@ -132,7 +133,7 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
             <button class="btn" disabled={saving()} onClick={() => setPending(null)}>CANCEL</button>
           </div>
         )}
-      </Show>
+      </Reveal>
       <Show when={file()} fallback={<div class="micro">{loading() ? "reading…" : ""}</div>}>
         {(f) => (
           <>

@@ -3,7 +3,16 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+
+## [0.14.0] — 2026-12-07
+- SESSIONS: its button cycles collapsed → active sessions only → everything; a click on a branch on screen folds it, another branch opens its session. Panels, lists and menus open and close smoothly; windows (PREFERENCES, dialogs, the palette) boot up from a dot.
+- Chat: an **AGENTS** panel on the right (button **◇ AGENTS** in the chat header shows/hides it) lists the session's sub-agents and background shells: running ones first, type, how long, and for deck-server chats what each is doing now (last tool, tool count, tokens), nested agents too. Click a row for the task it was given and its result. Read from the transcript and the session's live stream, so it works for local and remote servers without a server update.
 - Chat on deck-server: attach any file with **+**, by dropping it on the chat, or by pasting a file copied in Explorer. It goes to the session's server over the same connection as everything else (local or remote), and Claude gets the saved path; sent files show as chips under the message. Needs the updated deck-server.
+- Chat history: **↑ earlier messages** (or scrolling to the top) loads older messages, **from the start** the whole conversation, including what came before a context compaction. Deck keeps a local copy of each transcript, so this is quick on remote servers too.
+- Accounts can be renamed (RENAME in an account's menu); the name is kept on this computer and follows the account to every server.
+- SESSION MAP: tiles are grouped by status in the legend's order (working, waiting, active, idle, shell), freshest first within each group.
+- Fix: images pasted earlier show in the chat history instead of a broken picture.
+- Fix: right after sending a message, the agent's previous reply no longer shows a second time for a moment.
 
 ## [0.13.0] — 2026-12-01
 - The AFTER LIFE title glitches: torn slices, an RGB split with a green fringe, random bursts and scanline noise.

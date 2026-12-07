@@ -1,6 +1,8 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type UpdateInfo, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
+import { autoSwitch, nextAccount, setRenamingAccount } from "./accountPrefs";
 import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
 import Prefs from "./components/Prefs";
@@ -16,7 +18,7 @@ import TerminalView from "./components/TerminalView";
 import ChatView from "./components/ChatView";
 import { isHeadlessAgent } from "./agent";
 import SignInCard from "./components/SignInCard";
-import { agentOf, syncAgents } from "./agentStore";
+import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
 import KeyBar from "./components/KeyBar";
 import ContextMenu, { type MenuItem, type MenuState } from "./components/ContextMenu";
 import TransferDialog, { type TransferState } from "./components/TransferDialog";
@@ -254,10 +256,33 @@ export default function App() {
     if (switching() !== null || accounts()?.managed === false) return; // one switch at a time
     setSwitching(n);
     setSwitchError(null);
-    api.accountsSwitch(accountsServer(), n)
-      .then((l) => setAccounts(l))
+    const server = accountsServer();
+    api.accountsSwitch(server, n)
+      .then((l) => { setAccounts(l); clearServerErrors(server ?? ""); })
       .catch((e) => setSwitchError({ number: n, message: String(e) }))
       .finally(() => { setSwitching(null); refetchAccounts(); });
+  };
+  // AUTO-SWITCH: every 30 s, each connected deck-server whose active account
+  // reached its limit is switched to the next one in the user's order
+  // (Preferences → ACCOUNTS). At most once in 2 minutes per server.
+  const autoSwitchedAt = new Map<string, number>();
+  const runAutoSwitch = async () => {
+    const s = autoSwitch();
+    if (!s.on || switching() !== null) return;
+    for (const srv of connected()) {
+      if (!onDeckServer(srv.id) || isDown(srv.id) || Date.now() - (autoSwitchedAt.get(srv.id) ?? 0) < 120_000) continue;
+      try {
+        const l = await api.accountsList(srv.id);
+        const n = nextAccount(l.accounts, autoSwitch());
+        if (n === null) continue;
+        autoSwitchedAt.set(srv.id, Date.now());
+        const from = l.accounts.find((a) => a.active), to = l.accounts.find((a) => a.number === n)!;
+        const next = await api.accountsSwitch(srv.id, n);
+        if (srv.id === accountsServer()) setAccounts(next);
+        clearServerErrors(srv.id);
+        api.notify("Account switched", `${srv.name}: ${from ? accountLabel(from) : "—"} reached its limit → ${accountLabel(to)}`).catch(() => {});
+      } catch { /* the server is away or refused; the next round tries again */ }
+    }
   };
   const removeAccount = (a: Account) =>
     api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(`remove account: ${String(e)}`));
@@ -745,6 +770,7 @@ export default function App() {
     x: e.clientX, y: e.clientY, title: accountLabel(a).toUpperCase(),
     items: [
       { label: a.active ? "ACTIVE" : "SWITCH", hint: `this machine: ${accountsServerName()}`, disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
+      { label: "RENAME", hint: "the name Deck shows for it", run: () => setRenamingAccount(a.email) },
       { label: "ADD ACCOUNT", hint: "sign in on this machine", run: () => setAddAccountFor(accountsServer()) },
       { label: "REFRESH", hint: "accounts and usage", run: () => refetchAccounts() },
       { label: "REMOVE", hint: a.active ? "switch to another account first" : "forget it on this machine", danger: true, disabled: a.active, run: () => removeAccount(a) },
@@ -827,10 +853,12 @@ export default function App() {
     bumpActivity(paneId, Date.now());
   };
   // After each tree: transcript mtimes for the Claude panes, at most every 10 s.
+  // Also every 10 s on its own: a chat that keeps talking changes no tree, and
+  // a tree change inside the 10 s window would otherwise leave stale times.
   let mtimesAt = 0;
-  createEffect(() => {
-    const t = tree();
-    if (!t || Date.now() - mtimesAt < 10_000) return;
+  createEffect(() => { const t = tree(); if (t && Date.now() - mtimesAt >= 10_000) refreshMtimes(t); });
+  onMount(() => { const h = setInterval(() => { const t = tree(); if (t) refreshMtimes(t); }, 10_000); onCleanup(() => clearInterval(h)); });
+  function refreshMtimes(t: Tree) {
     mtimesAt = Date.now();
     const bySession = new Map<string, string>();
     for (const x of t.panes) { const sid = x.agent_session?.kind === "id" ? x.agent_session.value : null; if (sid) bySession.set(sid, x.pane_id); }
@@ -848,7 +876,7 @@ export default function App() {
         return changed ? n : prev;
       });
     }).catch(() => {});
-  });
+  }
 
   // Links in rendered markdown (chat, harness viewer) go to the system
   // browser; the webview never navigates away from Deck.
@@ -884,6 +912,8 @@ export default function App() {
     let un3: (() => void) | undefined;
     api.onArchive(() => refetchArchive()).then((u) => (un3 = u));
     const timer = setInterval(() => { refetchTree(); refetchAccounts(); }, 15000);
+    const autoTimer = setInterval(() => { void runAutoSwitch(); }, 30_000);
+    onCleanup(() => clearInterval(autoTimer));
     // A release shows as UPDATE within minutes: every 10 minutes, and when the
     // window comes back to the front (at most once a minute).
     checkUpdate();
@@ -990,12 +1020,12 @@ export default function App() {
           <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title="closed spaces kept for restore">▞ ARCHIVE{archiveClosed() ? ` · ${archiveClosed()}` : ""}</button>
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${isDown(s.id) ? down()[s.id] ?? s.status.error ?? "offline" : s.status.state}`).join("\n")}>{linkLabel()}</span>
-        <Show when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Show>
-        <Show when={update()}>{(u) => (
+        <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
+        <Reveal as="menu" when={update()}>{(u) => (
           <button class="micro upd" disabled={installing()} title={u().notes ?? ""} onClick={installUpdate}>
             {installing() ? "⇣ INSTALLING…" : `⇣ UPDATE v${u().version} — INSTALL`}
           </button>
-        )}</Show>
+        )}</Reveal>
         <span class="sp" />
         <Pulse tree={tree()} />
         <button class="gear" title="Preferences (Ctrl+,)" aria-label={`Preferences${anyDown() ? " — a server is unreachable" : ""}${offered().some((s) => s.new) ? " — new server found" : ""}`} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
@@ -1096,14 +1126,14 @@ export default function App() {
       <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}
         server={(() => { const id = accountsServer(); const s = connected().find((x) => x.id === id); return s ? { name: s.name, kind: s.kind, version: s.status.version ?? null } : undefined; })()} />
 
-      <Show when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Show>
-      <Show when={srvMenu() && view() === "deck"}>
+      <Reveal as="menu" when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Reveal>
+      <Reveal as="menu" when={srvMenu() && view() === "deck"}>
         <div class="srv-anchor" style={{ left: `${deckTab?.getBoundingClientRect().left ?? 0}px`, top: `${deckTab?.getBoundingClientRect().bottom ?? 40}px` }}>
           <ServerMenu connected={connected()} offered={offered()} scope={shown()} panes={panesOf}
             onScope={setScope} onConnect={connectServer} onManage={openPrefs} onClose={() => { setSrvMenu(false); deckTab?.focus(); }} />
         </div>
-      </Show>
-      <Show when={prefsOpen()}>
+      </Reveal>
+      <Reveal as="window" when={prefsOpen()}>
         <Prefs view={servers()} panes={panesOf} scanning={scanning()} error={prefsError()} onScan={scanServers}
           onConnect={connectServer} onDisconnect={(id) => serverCall(api.serverDisconnect(id))} onStop={(id) => serverCall(api.serverStop(id))}
           onRename={(id, name) => serverCall(api.serverRename(id, name))}
@@ -1111,27 +1141,28 @@ export default function App() {
           onProbe={api.serverProbe} onAddHost={(u, h, port, sockets) => api.serverAddHost(u, h, port, sockets).then((v) => { setServers(v); setPrefsError(null); })}
           active={accountsServer()} notify={notifySettings()} onNotify={(n) => { setNotifySettings(n); saveNotify(n); }}
           onTestSound={(k) => { const a = sounds[k]; a.currentTime = 0; a.play().catch(() => {}); }}
+          accounts={accounts()?.managed !== false ? accounts()?.accounts ?? [] : []} accountsWhere={accountsServerName()}
           chatDefaults={chatDefaults()} onChatDefaults={(d) => { setChatDefaults(d); saveChatDefaults(d); }}
           models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
           onClose={closePrefs} />
-      </Show>
-      <Show when={newTabFor()}>{(t) => { const target = t(); return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => setNewTabFor(null)} />; }}</Show>
-      <Show when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => setRepoBox(false)} check={checkFolder} create={createFolder}
+      </Reveal>
+      <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(); return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => setNewTabFor(null)} />; }}</Reveal>
+      <Reveal as="window" when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => setRepoBox(false)} check={checkFolder} create={createFolder}
         where={repoServerName()} remote={isRemote(repoTarget())} loading={isRemote(repoTarget()) && remoteFolders() === null}
-        server={repoTarget()} cloneable={onDeckServer(repoTarget())} /></Show>
-      <Show when={xfer()}>{(x) => (
+        server={repoTarget()} cloneable={onDeckServer(repoTarget())} /></Reveal>
+      <Reveal as="window" when={xfer()}>{(x) => (
         <TransferDialog mode={x().mode} scope={x().scope} repo={x().repo} branch={x().branch} session={x().session} from={x().from} to={x().to}
           state={xferState()} onStart={startTransfer} onClose={() => setXfer(null)} />
-      )}</Show>
-      <Show when={hx()}>{(x) => (
+      )}</Reveal>
+      <Reveal as="window" when={hx()}>{(x) => (
         <HarnessTransferDialog mode={x().mode} items={x().items} only={x().only} from={x().from} to={x().to}
           state={hxState()} onStart={startHarnessTransfer} onClose={() => setHx(null)} />
-      )}</Show>
-      <Show when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Show>
-      <Show when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="name" ok={q().ok} onClose={() => setAsk(null)} />}</Show>
-      <Show when={overlay() === "palette"}><Palette title="Palette" items={paletteItems()} onClose={() => setOverlay(null)} /></Show>
-      <Show when={overlay() === "accounts"}><Palette title="Account" items={accountItems()} digits onClose={() => setOverlay(null)} /></Show>
-      <Show when={addAccountFor() !== undefined}>
+      )}</Reveal>
+      <Reveal as="window" when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Reveal>
+      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
+      <Reveal as="window" when={overlay() === "palette"}><Palette title="Palette" items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
+      <Reveal as="window" when={overlay() === "accounts"}><Palette title="Account" items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
+      <Reveal as="window" when={addAccountFor() !== undefined}>
         <div class="veil" onClick={() => setAddAccountFor(undefined)}>
           <div class="dlgbox signin-box" onClick={(e) => e.stopPropagation()}>
             <SignInCard server={addAccountFor() ?? null} where={accountsServerName()} title="ADD ACCOUNT"
@@ -1139,7 +1170,7 @@ export default function App() {
               onDone={(list) => { setAccounts(list); setAddAccountFor(undefined); refetchAccounts(); }} onCancel={() => setAddAccountFor(undefined)} />
           </div>
         </div>
-      </Show>
+      </Reveal>
     </div>
   );
 }

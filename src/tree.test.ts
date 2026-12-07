@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Pane, Tab, Tree, Workspace } from "./api";
-import { buildTree, contains, ctxPct, defaultOpen, firstPane, loadFolded, loadOpen, rollup, saveOpen, spaces, toggleFolded, waiting } from "./tree";
+import { buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadOpen, nextMode, rollup, saveMode, saveOpen, spaces, toggleFolded, waiting } from "./tree";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
   workspace_id: id, number: 1, label, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${id}:t1`, agent_status: "idle", ...extra,
@@ -104,7 +104,7 @@ describe("rollup", () => {
   });
 });
 
-describe("contains / defaultOpen / firstPane", () => {
+describe("contains / isActive / firstPane", () => {
   it("finds a pane at any depth", () => {
     const roots = buildTree(fixture());
     expect(contains(roots[0], "w1:p3")).toBe(true);
@@ -112,14 +112,13 @@ describe("contains / defaultOpen / firstPane", () => {
     expect(contains(roots[0], null)).toBe(false);
   });
 
-  it("opens nodes that are busy, waiting or hold the selected pane; others start collapsed", () => {
+  it("calls a node active when a session in it is working or waiting", () => {
     const roots = buildTree(fixture());
-    const ir = roots[1];
-    expect(defaultOpen(roots[0], null)).toBe(true); // blocked inside
-    expect(defaultOpen(ir, null)).toBe(false);
-    expect(defaultOpen(ir, "w3:p1")).toBe(true);
-    if (ir.kind !== "repo") throw new Error("expected repo");
-    expect(defaultOpen(ir.spaces[0].tabs[0], "w3:p1")).toBe(true);
+    expect(roots.map(isActive)).toEqual([true, false, false]);
+    const atlas = roots[0];
+    if (atlas.kind !== "repo") throw new Error("expected repo");
+    expect(atlas.spaces.map(isActive)).toEqual([true, true]);
+    expect(atlas.spaces[0].tabs.map(isActive)).toEqual([true, false]);
   });
 
   it("picks the focused pane first, else the first pane", () => {
@@ -161,6 +160,21 @@ describe("ctxPct / open state", () => {
     store.set("deck.tree.open", "{not json");
     expect(loadOpen(storage)).toEqual({});
     expect(loadOpen(undefined)).toEqual({});
+  });
+});
+
+describe("SESSIONS mode", () => {
+  it("cycles closed → active → all and is remembered", () => {
+    expect(nextMode("closed")).toBe("active");
+    expect(nextMode("active")).toBe("all");
+    expect(nextMode("all")).toBe("closed");
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    expect(loadMode(st)).toBe("all");
+    saveMode(st, "active");
+    expect(loadMode(st)).toBe("active");
+    mem.set("deck.tree.mode", "junk");
+    expect(loadMode(st)).toBe("all");
   });
 });
 

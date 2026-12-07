@@ -136,7 +136,7 @@ describe("ChatBuilder (incremental)", () => {
     b.push(parseLine(line({ type: "user", uuid: "r2", timestamp: 6, message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "late", is_error: true }] } })));
     const s3 = b.state();
     expect(s3.items[3].kind === "tools" && s3.items[3].calls[0]).toMatchObject({ result: "late", isError: true });
-    expect(buildChat([])).toEqual({ items: [], title: null, pendingTools: 0 });
+    expect(buildChat([])).toEqual({ items: [], title: null, pendingTools: 0, taskNotes: [] });
   });
 });
 

@@ -1,4 +1,5 @@
 import { For, Show, createResource, createSignal } from "solid-js";
+import Reveal from "./Reveal";
 import { api } from "../api";
 import GitHubSignInCard from "./GitHubSignInCard";
 
@@ -47,9 +48,9 @@ function Machine(p: { id: string; name: string }) {
         </Show>
       </div>
       <Show when={error()}>{(e) => <div class="err">{e()}</div>}</Show>
-      <Show when={signing()}>
+      <Reveal when={signing()}>
         <GitHubSignInCard server={p.id} where={p.name} onDone={() => { setSigning(false); refetch(); }} onCancel={() => setSigning(false)} />
-      </Show>
+      </Reveal>
     </div>
   );
 }

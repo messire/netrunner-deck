@@ -29,6 +29,36 @@ export interface SlashCommand { name: string; description: string; argumentHint:
 export interface ModelChoice { value: string; displayName: string; description: string }
 export interface Note { kind: "log" | "error"; text: string }
 
+/**
+ * A sub-agent (or other task: a background shell, a workflow) the session
+ * started, as the stream reports it: `system` events `task_started`,
+ * `task_progress`, `task_notification` and `task_updated`.
+ */
+export interface LiveTask {
+  id: string;
+  /** The `Agent`/`Bash` call that started it (matches the transcript). */
+  toolUseId: string;
+  description: string;
+  /** subagent_type, workflow name or task type. */
+  type: string;
+  taskType: string;
+  background: boolean;
+  /** running, or how it ended: completed / failed / stopped / killed. */
+  status: string;
+  lastTool: string;
+  summary: string;
+  tokens: number | null;
+  toolUses: number | null;
+  durationMs: number | null;
+  prompt: string;
+  depth: number;
+  /** When Deck first saw it (ms). */
+  since: number;
+  ended: number | null;
+}
+
+export const MAX_TASKS = 300;
+
 export interface AgentLive {
   epoch: string;
   seq: number;
@@ -53,6 +83,8 @@ export interface AgentLive {
   notes: Note[];
   /** `claude` has no usable login on its machine (no token, or the API refused it): the chat offers sign-in. */
   authRequired: boolean;
+  /** Sub-agents and other tasks of the session, by task id. */
+  tasks: Record<string, LiveTask>;
 }
 
 export const MAX_NOTES = 30;
@@ -61,7 +93,7 @@ export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    authRequired: false,
+    authRequired: false, tasks: {},
   };
 }
 
@@ -74,6 +106,77 @@ const rec = (v: unknown): Record<string, unknown> | null => (typeof v === "objec
 
 const note = (a: AgentLive, n: Note): Note[] => [...a.notes, n].slice(-MAX_NOTES);
 
+/** Failed-result notes (e.g. "You've hit your limit") are stale once the agent moves on or the account changes. */
+export function clearErrors(a: AgentLive): AgentLive {
+  return a.notes.some((n) => n.kind === "error") ? { ...a, notes: a.notes.filter((n) => n.kind !== "error") } : a;
+}
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+
+/** A `task_*` system event applied to the task list. */
+function applyTask(tasks: Record<string, LiveTask>, msg: Record<string, unknown>, now: number): Record<string, LiveTask> {
+  const id = str(msg.task_id);
+  if (!id) return tasks;
+  const old = tasks[id];
+  const base: LiveTask = old ?? {
+    id, toolUseId: "", description: "", type: "", taskType: "", background: false, status: "running", lastTool: "", summary: "",
+    tokens: null, toolUses: null, durationMs: null, prompt: "", depth: 0, since: now, ended: null,
+  };
+  const t: LiveTask = { ...base, toolUseId: str(msg.tool_use_id) || base.toolUseId, description: str(msg.description) || base.description };
+  const usage = rec(msg.usage);
+  if (usage) {
+    t.tokens = num(usage.total_tokens) ?? t.tokens;
+    t.toolUses = num(usage.tool_uses) ?? t.toolUses;
+    t.durationMs = num(usage.duration_ms) ?? t.durationMs;
+  }
+  switch (msg.subtype) {
+    case "task_started":
+      t.type = str(msg.subagent_type) || str(msg.workflow_name) || t.type;
+      t.taskType = str(msg.task_type) || t.taskType;
+      t.background = msg.is_backgrounded === true || t.background;
+      t.prompt = str(msg.prompt) || t.prompt;
+      t.depth = num(msg.spawn_depth) ?? t.depth;
+      t.status = "running"; t.ended = null;
+      break;
+    case "task_progress":
+      t.type = t.type || str(msg.subagent_type);
+      t.lastTool = str(msg.last_tool_name) || t.lastTool;
+      t.summary = str(msg.summary) || t.summary;
+      break;
+    case "task_notification":
+      t.status = str(msg.status) || "completed";
+      t.summary = str(msg.summary) || t.summary;
+      t.durationMs = num(msg.duration_ms) ?? t.durationMs;
+      t.ended = t.ended ?? now;
+      break;
+    case "task_updated": {
+      const patch = rec(msg.patch);
+      if (!patch) return tasks;
+      const st = str(patch.status);
+      if (st) {
+        t.status = st === "pending" ? "running" : st;
+        if (t.status !== "running") t.ended = t.ended ?? now;
+      }
+      if (patch.is_backgrounded === true) t.background = true;
+      t.description = str(patch.description) || t.description;
+      break;
+    }
+    default:
+      return tasks;
+  }
+  const next = { ...tasks, [id]: t };
+  const ids = Object.keys(next);
+  if (ids.length > MAX_TASKS) for (const k of ids.slice(0, ids.length - MAX_TASKS)) delete next[k];
+  return next;
+}
+
+/** Tasks still marked running when their `claude` is gone did not finish. */
+const stopAll = (tasks: Record<string, LiveTask>, now: number): Record<string, LiveTask> => {
+  if (!Object.values(tasks).some((t) => t.status === "running")) return tasks;
+  const out: Record<string, LiveTask> = {};
+  for (const [k, t] of Object.entries(tasks)) out[k] = t.status === "running" ? { ...t, status: "stopped", ended: now } : t;
+  return out;
+};
+
 /** A user turn echoed back (not a tool result). */
 function isUserTurn(msg: Record<string, unknown>): boolean {
   const content = rec(msg.message)?.content;
@@ -85,7 +188,7 @@ function isUserTurn(msg: Record<string, unknown>): boolean {
 const isLocalCommandOutput = (text: string): boolean => text.trimStart().startsWith("<local-command-");
 
 /** One event (`msg` of a `deck.agent.event`) applied to the state. */
-export function applyMsg(a: AgentLive, msg: Record<string, unknown>): AgentLive {
+export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.now()): AgentLive {
   const type = str(msg.type);
   const sid = str(msg.session_id);
   let next: AgentLive = sid && sid !== a.sessionId ? { ...a, sessionId: sid } : a;
@@ -93,6 +196,9 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>): AgentLive 
     case "system":
       if (msg.subtype === "init") {
         next = { ...next, model: str(msg.model) || next.model, permissionMode: str(msg.permissionMode) || next.permissionMode };
+      } else if (str(msg.subtype).startsWith("task_")) {
+        const tasks = applyTask(next.tasks, msg, now);
+        if (tasks !== next.tasks) next = { ...next, tasks };
       }
       return next;
     case "control_response": {
@@ -133,7 +239,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>): AgentLive 
       next = next.busy ? next : { ...next, busy: true };
       switch (str(ev?.type)) {
         case "message_start":
-          return { ...next, streaming: "", thinking: false };
+          return { ...clearErrors(next), streaming: "", thinking: false };
         case "content_block_start": {
           const kind = str(rec(ev?.content_block)?.type);
           if (kind === "thinking") return { ...next, thinking: true };
@@ -153,9 +259,11 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>): AgentLive 
     }
     case "assistant":
       if (msg.error === "authentication_failed") return { ...next, busy: true, authRequired: true };
+      if (msg.error) return next.busy ? next : { ...next, busy: true };
+      next = clearErrors(next);
       return next.busy ? next : { ...next, busy: true };
     case "user":
-      return isUserTurn(msg) ? { ...next, busy: true, streaming: "" } : next;
+      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "" } : next;
     case "result": {
       const failed = msg.is_error === true || (str(msg.subtype) !== "" && str(msg.subtype) !== "success");
       const text = str(msg.result) || str(msg.subtype);
@@ -178,7 +286,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>): AgentLive 
       if (state === "log") return detail ? { ...next, notes: note(next, { kind: "log", text: detail }) } : next;
       // A fresh `claude` (e.g. restarted after a sign-in) has not failed yet; its init says again if it has no login.
       if (state === "running") return { ...next, host: { state: "running", detail: null }, authRequired: false };
-      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, asks: [], streaming: "", thinking: false };
+      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
       return next;
     }
     default:

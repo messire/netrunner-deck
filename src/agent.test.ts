@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  agentStatus, allow, answerQuestions, applyMsg, askSummary, deny, emptyAgent, foldAgentLine, isHeadlessAgent, nextMode, questionsOf,
+  agentStatus, allow, answerQuestions, applyMsg, askSummary, clearErrors, deny, emptyAgent, foldAgentLine, isHeadlessAgent, nextMode, questionsOf,
   type AgentLive,
 } from "./agent";
 
@@ -90,6 +90,22 @@ describe("applyMsg", () => {
     expect(a.notes.map((n) => n.kind)).toEqual(["log", "error"]);
     a = applyMsg(a, { type: "deck_host", state: "exited", detail: "code 1" });
     expect(a.host).toEqual({ state: "exited", detail: "code 1" });
+  });
+
+  it("a failed result's note goes once the agent moves on or the account changes", () => {
+    const limited = (): AgentLive => {
+      let a = applyMsg(emptyAgent("e"), { type: "deck_host", state: "log", detail: "stderr line" });
+      a = applyMsg(a, { type: "assistant", error: "rate_limit", message: { content: [{ type: "text", text: "You've hit your limit" }] } });
+      a = applyMsg(a, { type: "result", subtype: "success", is_error: true, result: "You've hit your 5-hour limit · resets 3am" });
+      expect(a.notes.map((n) => n.kind)).toEqual(["log", "error"]);
+      return a;
+    };
+    expect(applyMsg(limited(), { type: "user", message: { content: "again" } }).notes.map((n) => n.kind)).toEqual(["log"]);
+    expect(applyMsg(limited(), { type: "stream_event", event: { type: "message_start" } }).notes.map((n) => n.kind)).toEqual(["log"]);
+    expect(applyMsg(limited(), { type: "assistant", message: { content: [{ type: "text", text: "hi" }] } }).notes.map((n) => n.kind)).toEqual(["log"]);
+    expect(clearErrors(limited()).notes.map((n) => n.kind)).toEqual(["log"]);
+    const clean = emptyAgent();
+    expect(clearErrors(clean)).toBe(clean);
   });
 
   it("a tool result is not a new turn; a cancel closes the ask", () => {

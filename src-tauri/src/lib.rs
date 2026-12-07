@@ -10,6 +10,7 @@ mod quickhacks;
 mod runtime;
 mod servers;
 mod transcript;
+mod transcript_cache;
 mod uplink;
 
 use std::path::PathBuf;
@@ -413,6 +414,20 @@ async fn transcript_read(
     tail: Option<u64>,
 ) -> Result<transcript::Chunk, String> {
     blocking(move || transcript::read_on(&app, server.as_deref(), &session_id, from, tail)).await
+}
+
+/// Whole lines of a session transcript that end at byte `before`, about
+/// `max` bytes of them: the older history the chat loads on demand.
+#[tauri::command]
+async fn transcript_read_before(
+    app: AppHandle,
+    server: Option<String>,
+    session_id: String,
+    before: u64,
+    max: u64,
+) -> Result<transcript::Chunk, String> {
+    blocking(move || transcript::read_before_on(&app, server.as_deref(), &session_id, before, max))
+        .await
 }
 
 /// Last-modified time (ms since epoch) of each session's transcript on
@@ -1143,6 +1158,7 @@ pub fn run() {
             uplink_seen,
             uplink_remove,
             transcript_read,
+            transcript_read_before,
             transcript_mtimes,
             transcript_watch,
             agent_call,

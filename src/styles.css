@@ -66,6 +66,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .bio .num{font:700 17px inherit;color:var(--cy);border:1px solid var(--cy);padding:0 6px;line-height:20px}
 .bio .acc{color:var(--cy);font-weight:700;letter-spacing:2px;font-size:15px}
 .bio.off .acc,.bio.off .num{color:var(--mut);border-color:var(--mut)}
+.bio .acc-edit{background:transparent;border:0;border-bottom:1px solid var(--cy);color:var(--cy);font-family:var(--fh);text-transform:uppercase;outline:none;padding:0;min-width:0;flex:1;max-width:60%}
 .qrow{display:flex;align-items:center;gap:8px;height:20px}
 .qrow .lb{width:26px;font:11.5px var(--fm);color:var(--mut)}
 .seg{flex:1;height:9px;background:repeating-linear-gradient(90deg,#2a1019 0 6px,transparent 6px 8px);position:relative;clip-path:polygon(2px 0,100% 0,calc(100% - 2px) 100%,0 100%)}
@@ -711,7 +712,6 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .src-on{white-space:nowrap}.src-on b{color:var(--cy);font-weight:600}
 .hk-list .view-sec .row.srv{margin:4px 0 4px 14px;min-height:30px;padding:4px 8px 4px 12px;gap:8px}
 .hk-list .view-sec .srv-body{display:flex;flex-direction:column;gap:8px}
-.view-sec .srv-body[hidden]{display:none}
 .hk.missing{opacity:.6}.hk .hk-miss{color:var(--org);font-weight:600}
 .first-run{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px}
 .first-run .row{cursor:pointer}
@@ -742,6 +742,10 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .prefs .chat-defaults .asel{width:100%}
 .prefs .chat-defaults .lbl{font:600 11px var(--fm);letter-spacing:1.5px;color:var(--tcy)}
 .prefs .notify-set .row-sw{display:flex;align-items:center;gap:12px}
+.prefs .acc-order{display:flex;flex-direction:column;gap:6px;margin:8px 0 14px;max-width:640px}
+.prefs .acc-row{display:grid;grid-template-columns:28px 160px minmax(0,1fr) auto auto auto;align-items:center;gap:10px;border:1px solid var(--line);padding:6px 10px}
+.prefs .acc-row .n{color:var(--cy);font-weight:700}.prefs .acc-row .nm{color:var(--cy);font-family:var(--fh);font-weight:600;letter-spacing:2px;overflow:hidden;text-overflow:ellipsis}
+.prefs .acc-row .em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prefs .acc-row.off .n,.prefs .acc-row.off .nm{color:var(--mut)}
 .prefs .phead .sp{flex:1}
 .prefs table{width:100%;border-collapse:collapse;font-size:13px;table-layout:fixed}
 .prefs th:nth-child(1){width:56px}.prefs th:nth-child(3){width:150px}.prefs th:nth-child(4){width:100px}.prefs th:nth-child(5){width:60px}.prefs th:nth-child(6){width:160px}
@@ -867,3 +871,75 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .pnav a{cursor:pointer}
 .keys .build{color:var(--mut);opacity:.75}
 .kind.stale{color:var(--org);border-color:var(--org);margin-left:6px}
+
+/* AGENTS panel on the chat's right (sub-agents of the session) */
+.chat-row{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:0;min-width:0}
+.chat-row>.pane-body{min-height:0}
+.agents-side{width:min(340px,38vw);display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line);background:rgba(18,10,16,.55)}
+.ag-head{display:flex;align-items:baseline;gap:10px;padding:6px 10px;border-bottom:1px solid var(--line);font:700 12px var(--fh);letter-spacing:1.5px;color:var(--yel)}
+.ag-head .micro{color:var(--mut);font:11px var(--fm);letter-spacing:.5px}
+.ag-head .x{margin-left:auto;background:transparent;border:0;color:var(--mut);font:700 14px var(--fm);cursor:pointer;padding:0 2px}
+.ag-head .x:hover{color:var(--cy)}
+.ag-list{flex:1;overflow:auto;padding:6px 8px 10px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.ag-empty{color:var(--mut);font:12px var(--fm);padding:10px 4px}
+.ag-row{border:1px solid var(--line);border-left:2px solid var(--mut);background:rgba(0,0,0,.3);padding:5px 8px;margin-bottom:6px;cursor:pointer}
+.ag-row:hover{border-color:var(--tcy)}
+.ag-row.st-running{border-left-color:var(--cy)}
+.ag-row.st-done{border-left-color:var(--grn);opacity:.82}
+.ag-row.st-failed{border-left-color:var(--red)}
+.ag-row.st-stopped{border-left-color:var(--org);opacity:.75}
+.ag-top{display:flex;gap:8px;align-items:baseline;font:11px var(--fm);letter-spacing:.5px}
+.ag-st{display:inline-flex;align-items:center;gap:5px;font-weight:700;color:var(--mut)}
+.st-running .ag-st{color:var(--cy)}.st-done .ag-st{color:var(--grn)}.st-failed .ag-st{color:var(--red)}.st-stopped .ag-st{color:var(--org)}
+.ag-dot{width:6px;height:6px;border-radius:50%;background:var(--cy);box-shadow:0 0 6px var(--cy);animation:agblink 1.2s ease-in-out infinite}
+@keyframes agblink{50%{opacity:.25}}
+.ag-type{color:var(--tcy);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.ag-time{margin-left:auto;color:var(--mut);white-space:nowrap}
+.ag-label{color:var(--txt);font-size:13.5px;line-height:1.35;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-row.open .ag-label{white-space:normal;overflow-wrap:anywhere}
+.ag-line{color:var(--mut);font-size:12.5px;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-line.now{color:var(--yel);font:11.5px var(--fm)}
+.ag-now{color:var(--yel);font:11.5px var(--fm);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ag-now .mono{color:var(--mut)}
+.ag-sum{color:var(--mut);font-size:12.5px;margin-top:3px;display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.ag-detail{margin-top:6px;cursor:auto;user-select:text}
+.ag-detail .ag-k{font:700 10.5px var(--fm);letter-spacing:1.5px;color:var(--mut);margin-top:6px}
+.ag-detail pre{margin:2px 0 0;padding:6px 8px;max-height:260px;overflow:auto;white-space:pre-wrap;word-break:break-word;background:rgba(0,0,0,.4);border:1px solid var(--line);font:12px/1.45 var(--fm);color:var(--txt)}
+.abtn.ag-toggle{border-color:var(--line);color:var(--mut)}
+.abtn.ag-toggle.hot{color:var(--cy);border-color:var(--cy)}
+.abtn.ag-toggle.on{background:rgba(103,224,227,.12)}
+
+/* a new AGENTS row: empty line → blinking edge → bar across → "Initializing..." → opens to three lines */
+.ag-row.ag-enter{position:relative;height:26px;padding:0 10px;display:flex;align-items:center;overflow:hidden;border-color:transparent;border-left-color:var(--cy);background:transparent;cursor:default;
+  animation:agLine .25s ease-out both,agEdge .14s steps(1) .25s 4 both}
+.ag-row.ag-enter:before{content:"";position:absolute;inset:0;background:linear-gradient(90deg,rgba(103,224,227,.28),rgba(103,224,227,.06));border:1px solid rgba(103,224,227,.35);border-left:0;transform:scaleX(0);transform-origin:left;animation:agSweep .5s cubic-bezier(.2,.7,.2,1) .85s both}
+.ag-init{position:relative;color:var(--cy);font:700 11.5px var(--fm);letter-spacing:2px;opacity:0;animation:agBlinkTxt .5s steps(1) 1.3s infinite}
+.ag-row.ag-reveal{overflow:hidden;animation:agOpen .5s cubic-bezier(.2,.7,.2,1) both}
+.ag-row.ag-reveal>*{animation:agFadeIn .45s ease-out .1s both}
+@keyframes agLine{from{height:0;margin-bottom:0;opacity:0}to{height:26px;opacity:1}}
+@keyframes agEdge{0%{border-left-color:transparent}50%{border-left-color:var(--cy)}}
+@keyframes agSweep{to{transform:scaleX(1)}}
+@keyframes agBlinkTxt{0%{opacity:1}50%{opacity:.15}}
+@keyframes agOpen{from{max-height:26px}to{max-height:90px}}
+@keyframes agFadeIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+
+/* Claude's new messages in the chat slide in instead of popping up */
+.msg-enter{animation:msgOpen .5s cubic-bezier(.2,.7,.2,1) both;overflow:hidden}
+.msg-enter>*{animation:agFadeIn .45s ease-out .08s both}
+@keyframes msgOpen{from{max-height:0;opacity:0}to{max-height:900px;opacity:1}}
+
+/* "earlier messages · from the start" above a chat that does not show its whole history */
+.chat-older .lnk{color:var(--cy);cursor:pointer}.chat-older .lnk:hover{text-decoration:underline}
+
+/* AGENTS tabs: working / done / fail */
+.ag-tabs{display:flex;border-bottom:1px solid var(--line)}
+.ag-tab{flex:1;background:transparent;border:0;border-bottom:2px solid transparent;color:var(--mut);font:700 11px var(--fm);letter-spacing:1.5px;padding:6px 4px 5px;cursor:pointer}
+.ag-tab .n{font-weight:400;opacity:.8}
+.ag-tab:hover{color:var(--txt)}
+.ag-tab.cur.t-working{color:var(--cy);border-bottom-color:var(--cy)}
+.ag-tab.cur.t-done{color:var(--grn);border-bottom-color:var(--grn)}
+.ag-tab.cur.t-fail{color:var(--red);border-bottom-color:var(--red)}
+
+/* the dot → line → rectangle a window opens from (Reveal, as="window") */
+.rv-beam{position:fixed;pointer-events:none;color:var(--cy);filter:drop-shadow(0 0 6px currentColor)}.rv-beam i{position:absolute;inset:0;background:currentColor}.rv-beam b{position:absolute;left:0;right:0;height:2px;background:currentColor;opacity:0}
+.dlgbox~.rv-beam{color:var(--red)}

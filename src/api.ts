@@ -1,4 +1,5 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { accountName } from "./accountPrefs";
 import { invoke, listen } from "./tauri";
 import { mergeTrees, splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
 
@@ -343,6 +344,9 @@ export const api = {
   /** `from`: continue after this byte offset; `tail`: only the last N bytes (initial load). */
   transcriptRead: (sessionId: string, from?: number, tail?: number, server?: string | null) =>
     invoke<TranscriptChunk>("transcript_read", { server: srv(server), sessionId, from: from ?? null, tail: tail ?? null }),
+  /** Whole transcript lines that end at byte `before`, about `max` bytes of them: the history above the chat (`start` 0 = the beginning). */
+  transcriptReadBefore: (sessionId: string, before: number, max: number, server?: string | null) =>
+    invoke<TranscriptChunk>("transcript_read_before", { server: srv(server), sessionId, before, max }),
   /** Transcript modified time (ms) per session id; sessions without a transcript are absent. */
   transcriptMtimes: (sessionIds: string[], server?: string | null) => invoke<Record<string, number>>("transcript_mtimes", { server: srv(server), sessionIds }),
   /** Tell the poller which transcript to watch for growth (`null` = none). */
@@ -387,7 +391,7 @@ export const api = {
 };
 
 export function accountLabel(a: Account): string {
-  const alias = (a.alias ?? "").trim();
+  const alias = (accountName(a.email) ?? a.alias ?? "").trim();
   if (alias) return alias.toUpperCase();
   const [user, domain = ""] = a.email.split("@");
   const org = domain.split(".")[0];

@@ -1,11 +1,12 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import Reveal from "./Reveal";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { ChatBuilder, backgroundTasks, fmtDuration, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { ChatBuilder, fmtDuration, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
 import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
@@ -13,6 +14,8 @@ import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } from "../agent";
+import AgentsPanel from "./AgentsPanel";
+import { subAgents } from "../subagents";
 
 /**
  * Deck's own chat for a pane that runs Claude Code: the conversation is read
@@ -27,7 +30,9 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } 
  * interrupt, model and mode go through `deck.agent.*`, and its event stream
  * adds the reply being written and the questions waiting for an answer.
  */
-const TAIL_BYTES = 2 * 1024 * 1024;
+const TAIL_BYTES = 1024 * 1024;
+/** One step of older history (scrolling up); "from the start" takes bigger steps. */
+const OLDER_BYTES = 1024 * 1024;
 
 // Claude writes with single newlines and space-indented bullets (it renders for a
 // terminal), so a newline is a line break and indentation is kept (pre-wrap).
@@ -59,11 +64,14 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
  * made the history blink. A few recent ones are kept; their images' blob:
  * URLs go with them.
  */
-interface Folded { builder: ChatBuilder; offset: number; truncated: boolean; blobs: string[] }
+interface Folded { builder: ChatBuilder; offset: number; truncated: boolean; blobs: string[];
+  /** Byte offset of the oldest line shown (0: the transcript's start) and every block read, to fold again with older ones in front. */
+  start: number; blocks: Block[] }
+const newFolded = (): Folded => ({ builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [], start: 0, blocks: [] });
 const folded = new Map<string, Folded>();
-const KEEP_CHATS = 4;
+const KEEP_CHATS = 8;
 function foldedChat(id: string): Folded {
-  const f = folded.get(id) ?? { builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [] };
+  const f = folded.get(id) ?? newFolded();
   folded.delete(id);
   folded.set(id, f); // most recent last
   for (const [old, o] of folded) {
@@ -73,6 +81,11 @@ function foldedChat(id: string): Folded {
   }
   return f;
 }
+
+/** The AGENTS panel on the chat's right: open or hidden, for every chat, remembered. */
+const PANEL_KEY = "deck.chat.agentsPanel";
+const [agentsOpen, setAgentsOpenRaw] = createSignal((() => { try { return localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; } })());
+const setAgentsOpen = (v: boolean) => { setAgentsOpenRaw(v); try { localStorage.setItem(PANEL_KEY, v ? "1" : "0"); } catch { /* storage unavailable */ } };
 
 /** The image shown full-size over the chat (one per window). */
 const [zoom, setZoom] = createSignal<string | null>(null);
@@ -95,8 +108,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // The chat is folded incrementally: only new transcript blocks are pushed,
   // and only touched items come back as new objects (the keyed <For> below
   // re-renders just those). Nothing keeps the raw blocks around.
-  let cur: Folded = { builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [] };
-  const [chat, setChat] = createSignal<ChatState>({ items: [], title: null, pendingTools: 0 });
+  let cur: Folded = newFolded();
+  const [chat, setChat] = createSignal<ChatState>({ items: [], title: null, pendingTools: 0, taskNotes: [] });
   // Pasted images arrive as base64 inside the transcript; they are turned into
   // blob: URLs once and the base64 is dropped, so a long session with many
   // screenshots does not keep megabytes of text alive twice (block + DOM).
@@ -115,6 +128,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const ingest = (fresh: Block[]) => {
     for (const b of fresh) if (b.kind === "user" && b.images.length) b.images = b.images.map(toBlob);
     cur.builder.push(fresh);
+    for (const b of fresh) cur.blocks.push(b);
     setChat(cur.builder.state());
   };
   const [error, setError] = createSignal<string | null>(null);
@@ -156,6 +170,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         const first = f.offset === 0;
         const chunk = await api.transcriptRead(p.sessionId, first ? undefined : f.offset, first ? TAIL_BYTES : undefined, serverOf(p.paneId));
         if (disposed || chunk.session_id !== p.sessionId || f !== cur) return;
+        if (first) f.start = chunk.start;
         if (first && chunk.start > 0) { f.truncated = true; setTruncated(true); }
         setLoaded(true);
         if (chunk.end > f.offset) {
@@ -180,20 +195,75 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     api.onTranscript((e) => { if (e.session_id === p.sessionId && e.len > cur.offset) void pull(); }).then((u) => { if (disposed) u(); else unlisten = u; });
     onCleanup(() => { disposed = true; unlisten?.(); api.transcriptWatch(null).catch(() => {}); });
   });
+  // New Claude messages slide in; what is already there when a chat is shown
+  // (its history, a cached chat) does not. The reply that was streamed live
+  // has already appeared, so its transcript copy takes its place quietly.
+  let calm = true;
+  const known = new Set<string>();
+  let streamedHead = "";
+  const enters = (it: ChatItem): boolean => {
+    const fresh = !known.has(it.key);
+    known.add(it.key);
+    if (calm || !fresh || (it.kind !== "assistant" && it.kind !== "tools")) return false;
+    if (it.kind === "assistant" && streamedHead && it.text.trim().startsWith(streamedHead)) return false;
+    return true;
+  };
   let shownPane = "";
   createEffect(on(() => [p.sessionId, p.paneId] as const, ([id, pane]) => {
     // A headless pane's id drops to "" for a moment while its live link
     // reconnects; that is still the same conversation, so it stays on screen.
     if (!id && pane === shownPane && cur.offset > 0) return;
     shownPane = pane;
-    cur = id ? foldedChat(id) : { builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [] };
+    cur = id ? foldedChat(id) : newFolded();
+    calm = true; known.clear();
     setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setError(null);
     if (id) api.transcriptWatch(id, serverOf(p.paneId)).catch((e) => setError(String(e)));
-    void pull();
+    void pull().then(() => requestAnimationFrame(() => { calm = false; }));
   }));
 
   // Follow new messages unless the user scrolled up to read.
-  const onScroll = () => setAtBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24);
+  const onScroll = () => {
+    setAtBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24);
+    if (scroller.scrollTop < 150 && truncated() && !older()) void loadOlder();
+  };
+
+  // History above what is shown: read from the transcript (Deck keeps a local
+  // copy, so mostly from disk) a step at a time, or all of it down to the
+  // session's first message, from before any context compaction too.
+  const [older, setOlder] = createSignal<"" | "step" | "all">("");
+  const loadOlder = async (all = false) => {
+    const f = cur;
+    const id = p.sessionId;
+    if (older() || !f.truncated || !id || !loaded()) return;
+    setOlder(all ? "all" : "step");
+    try {
+      let got: Block[] = [];
+      while (f.start > 0) {
+        const chunk = await api.transcriptReadBefore(id, f.start, all ? 4 * OLDER_BYTES : OLDER_BYTES, serverOf(p.paneId));
+        if (disposed || f !== cur) return;
+        const blocks = chunk.lines.flatMap(parseLine);
+        for (const b of blocks) if (b.kind === "user" && b.images.length) b.images = b.images.map(toBlob);
+        got = blocks.concat(got);
+        if (chunk.start >= f.start) break;
+        f.start = chunk.start;
+        if (!all && got.length) break;
+      }
+      f.truncated = f.start > 0;
+      const height = scroller.scrollHeight, top = scroller.scrollTop;
+      f.blocks = got.concat(f.blocks);
+      f.builder = new ChatBuilder();
+      f.builder.push(f.blocks);
+      setChat(f.builder.state());
+      setTruncated(f.truncated);
+      // A step keeps the message being read in place; "from the start" goes there.
+      scroller.scrollTop = all ? 0 : scroller.scrollHeight - height + top;
+      setError(null);
+    } catch (e) {
+      if (f === cur) setError(String(e));
+    } finally {
+      setOlder("");
+    }
+  };
   createEffect(on(() => chat().items.length, () => { if (atBottom()) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight })); }));
 
   const send = async () => {
@@ -436,32 +506,25 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const streaming = createMemo(() => {
     const text = (live()?.streaming ?? "").trim();
     if (!text || !loaded()) return "";
+    // Look through the current turn and the one before it: right after a
+    // send the transcript already has the new prompt while the live stream
+    // still holds the previous reply, which must not show a second time.
     const items = chat().items;
+    let users = 0;
     for (let i = items.length - 1; i >= 0; i--) {
       const it = items[i];
-      if (it.kind === "user") break;
+      if (it.kind === "user" && ++users > 1) break;
       if (it.kind === "assistant" && it.text.trim().startsWith(text.slice(0, 200))) return "";
     }
     return text;
   });
+  createEffect(() => { const t = streaming(); if (t) streamedHead = t.slice(0, 200); });
   const notes = createMemo(() => (live()?.notes ?? []).slice(-3));
   const takeGhost = () => { const g = ghost(); if (!g) return false; setDraft(g); queueMicrotask(grow); return true; };
 
-  // Background panel: the transcript's full list of running agents/shells
-  // (the CLI shows a few and "↓ N more"); the CLI line that mentions the same
-  // task lends its tail (elapsed · tokens) when there is one.
-  const background = createMemo(() => {
-    const tasks = backgroundTasks(chat().items);
-    const cli = hint().below;
-    return tasks.map((t) => {
-      const key = t.label.slice(0, 24).toLowerCase();
-      const line = key ? cli.find((l) => l.toLowerCase().includes(key)) : undefined;
-      const tail = line ? line.slice(line.toLowerCase().indexOf(key) + key.length).replace(/^[^·]*·\s*/, "") : "";
-      const d = Math.max(0, Math.round((now() - t.since) / 1000));
-      const el = d >= 3600 ? `${Math.floor(d / 3600)}h ${Math.floor((d % 3600) / 60)}m` : d >= 60 ? `${Math.floor(d / 60)}m ${d % 60}s` : `${d}s`;
-      return { ...t, tail: tail || el };
-    });
-  });
+  // Sub-agents (and background shells) of the session, for the AGENTS panel.
+  const agents = createMemo(() => subAgents(chat().items, chat().taskNotes, live()?.tasks));
+  const agentsRunning = createMemo(() => agents().filter((a) => a.state === "running").length);
 
   // Full-size view of a thumbnail; click or Esc closes.
   const onZoomKey = (e: KeyboardEvent) => { if (e.key === "Escape" && zoom()) { e.stopPropagation(); setZoom(null); } };
@@ -469,8 +532,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   return (
     <div class={`term chat${dropping() ? " dropping" : ""}`} onContextMenu={(e) => e.preventDefault()} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
-      <Show when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Show>
-      <Show when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Show>
+      <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
+      <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
       <div class="th">
         <span>◆ {header().title}</span><span class="micro">{header().where}</span>
         <span class={`micro right stat-${status()}`}>{status().toUpperCase()}{chat().pendingTools ? ` · ${chat().pendingTools} TOOL${chat().pendingTools > 1 ? "S" : ""} RUNNING` : ""}</span>
@@ -481,9 +544,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <button class="abtn model-pick" onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title="model of this session">{(live()?.model ?? "MODEL").toUpperCase()} ▾</button>
           <Show when={status() !== "idle"}><button class="abtn" onClick={interrupt} title="stop the agent (Esc)">■ STOP</button></Show>
         </Show>
+        <button class={`abtn ag-toggle${agentsOpen() ? " on" : ""}${agentsRunning() ? " hot" : ""}`} onClick={() => setAgentsOpen(!agentsOpen())}
+          title="sub-agents of this session: show or hide the panel">◇ AGENTS {agentsRunning() ? `${agentsRunning()}/${agents().length}` : agents().length}</button>
         <Show when={p.onTerminal}>{(t) => <button class="abtn" title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</button>}</Show>
       </div>
-      <Show when={headless() && modeMenu()}>
+      <Reveal as="menu" when={headless() && modeMenu()}>
         <div class="model-pop mode-pop" onMouseLeave={() => setModeMenu(false)}>
           <For each={PERMISSION_MODES}>{(m) => (
             <div class={`slash-it ${m === agentMode() ? "cur" : ""}`} onClick={() => { setModeMenu(false); void setAgent({ permission_mode: m }); }}>
@@ -491,8 +556,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </div>
           )}</For>
         </div>
-      </Show>
-      <Show when={headless() && modelMenu()}>
+      </Reveal>
+      <Reveal as="menu" when={headless() && modelMenu()}>
         <div class="model-pop" onMouseLeave={() => setModelMenu(false)}>
           <For each={live()?.models ?? []} fallback={<div class="micro">the session has not listed its models yet</div>}>{(m) => (
             <div class="slash-it" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
@@ -500,17 +565,24 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </div>
           )}</For>
         </div>
-      </Show>
+      </Reveal>
+      <div class="chat-row">
       <div class="pane-body">
         <div class="chat-log" ref={scroller} onScroll={onScroll}>
-          <Show when={truncated()}><div class="chat-note">· older messages are in the transcript, not loaded ·</div></Show>
+          <Show when={truncated()}><div class="chat-note chat-older">
+            <Show when={!older()} fallback={<span>· loading {older() === "all" ? "the whole history" : "earlier messages"}… ·</span>}>
+              <span class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}>↑ earlier messages</span>
+              <span> · </span>
+              <span class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</span>
+            </Show>
+          </div></Show>
           <Show when={!chat().items.length && !error() && !streaming() && !live()?.asks.length}><div class="chat-note chat-start">
             <div>· new session — nothing said yet ·</div>
             <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || "this server"}</b> in <b>{pane()?.cwd || "its home folder"}</b>: ask it anything there. To work in a repository, open it with + next to SESSIONS.</div></Show>
           </div></Show>
           <For each={chat().items}>{(it, i) => (
             <>
-              <Item it={it} />
+              <Item it={it} enter={enters(it)} />
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
                   <div class="turn-foot">✻ {fmtDuration(f().ms)} · done {clock(f().end)}</div>
@@ -519,7 +591,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </>
           )}</For>
           <Show when={streaming()}>{(text) => (
-            <div class="msg agent live"><div class="bub">
+            <div class={`msg agent live${calm ? "" : " msg-enter"}`}><div class="bub">
               <div class="who">CLAUDE <span class="when">{status() === "idle" ? "" : "writing…"}</span></div>
               <div class="mdtext" innerHTML={md(text())} />
             </div></div>
@@ -556,7 +628,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Show>
           <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
         </div>
-        <Show when={pasted().length}>
+        <Reveal when={pasted().length}>
           <div class="chat-pending">
             <For each={pasted()}>{(src, i) => (
               <div class="pend">
@@ -565,8 +637,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               </div>
             )}</For>
           </div>
-        </Show>
-        <Show when={files().length}>
+        </Reveal>
+        <Reveal when={files().length}>
           <div class="chat-files">
             <For each={files()}>{(a) => (
               <div class={`fchip${a.error ? " err" : a.path ? " ok" : ""}`} title={a.error ?? a.path ?? "uploading…"}>
@@ -576,7 +648,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               </div>
             )}</For>
           </div>
-        </Show>
+        </Reveal>
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
@@ -585,7 +657,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Show>
           <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in the agent's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
           <div class="chat-field">
-            <Show when={slashOpen()}>
+            <Reveal as="up" when={slashOpen()}>
               <div class="slash-pop">
                 <For each={slash()}>{(it, i) => (
                   <div class={`slash-it ${i() === slashAt() ? "cur" : ""}`} onMouseDown={(e) => { e.preventDefault(); complete(it.name); }} onMouseMove={() => setSlashAt(i())}>
@@ -595,7 +667,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
                   </div>
                 )}</For>
               </div>
-            </Show>
+            </Reveal>
             <Show when={!slashOpen() && typed()}>{(t) => (
               <div class="slash-hint">
                 <span class="sn">/{t().item.name}</span>
@@ -615,16 +687,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <span class="sp" />
           <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
         </div>
-        <Show when={background().length || hint().below.length}>
-          <div class="chat-panel" title="background agents and shells of this session (from the transcript; tokens from the CLI when shown)">
-            <Show when={background().length} fallback={<For each={hint().below}>{(l) => <div>{l}</div>}</For>}>
-              <div class="bg-head">● main · {background().length} in background</div>
-              <For each={background()}>{(t) => (
-                <div class="bg-row"><span class={`bg-k ${t.kind}`}>{t.kind === "agent" ? "○" : "▸"}</span><span class="bg-t">{t.detail ?? t.kind}</span><span class="bg-l">{t.label}</span><span class="bg-tail">{t.tail}</span></div>
-              )}</For>
-            </Show>
+        <Show when={hint().below.length}>
+          <div class="chat-panel" title="what the CLI shows below its input">
+            <For each={hint().below}>{(l) => <div>{l}</div>}</For>
           </div>
         </Show>
+      </div>
+      <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} onClose={() => setAgentsOpen(false)} /></Reveal>
       </div>
     </div>
   );
@@ -639,7 +708,7 @@ function UserText(p: { text: string }) {
   return <For each={spans()}>{(s) => (s.kind === "text" ? s.text : s.kind === "code" ? <code>{codeBody(s)}</code> : <pre class="ublock"><code>{codeBody(s)}</code></pre>)}</For>;
 }
 
-function Item(p: { it: ChatItem }) {
+function Item(p: { it: ChatItem; enter?: boolean }) {
   const it = p.it;
   switch (it.kind) {
     case "user":
@@ -653,7 +722,7 @@ function Item(p: { it: ChatItem }) {
       );
     case "assistant":
       return (
-        <div class={`msg agent${it.summary ? " summary" : ""}`}><div class="bub">
+        <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}`}><div class="bub">
           <div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>
           <div class="mdtext" innerHTML={md(it.text)} />
         </div></div>
@@ -661,7 +730,7 @@ function Item(p: { it: ChatItem }) {
     case "compact":
       return <Compact text={it.text} ts={it.ts} />;
     case "tools":
-      return <ToolRun calls={it.calls} />;
+      return <ToolRun calls={it.calls} enter={p.enter} />;
     case "system":
       return <div class="msg sys"><span class="who">{it.subtype.replace(/_/g, " ").toUpperCase()}</span> {it.text}</div>;
   }
@@ -679,7 +748,7 @@ function Compact(p: { text: string; ts: number }) {
         <span class="when">{clock(p.ts)}</span>
         <span class="caret">{open() ? "▴" : "▾"}</span>
       </div>
-      <Show when={open()}><pre class="compact-body">{p.text}</pre></Show>
+      <Reveal when={open()}><pre class="compact-body">{p.text}</pre></Reveal>
     </div>
   );
 }
@@ -687,9 +756,10 @@ function Compact(p: { text: string; ts: number }) {
 /** A run of tool calls: two or more fold into one line (`▸ 31 STEPS · Bash ×24 · Write ×7`),
  *  keeping the call still running visible; click to open the list. */
 const FOLD_AT = 1;
-function ToolRun(p: { calls: ToolCall[] }) {
+function ToolRun(p: { calls: ToolCall[]; enter?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const folded = () => p.calls.length > FOLD_AT && !open();
+  let clicked = false; // a run that folds by itself (its second call came) does so quietly
   const counts = () => {
     const m = new Map<string, number>();
     for (const c of p.calls) m.set(c.name, (m.get(c.name) ?? 0) + 1);
@@ -698,15 +768,14 @@ function ToolRun(p: { calls: ToolCall[] }) {
   const running = () => p.calls.filter((c) => c.result === undefined);
   const errors = () => p.calls.filter((c) => c.isError).length;
   return (
-    <div class="msg tools">
+    <div class={`msg tools${p.enter ? " msg-enter" : ""}`}>
       <Show when={p.calls.length > FOLD_AT}>
-        <div class={`fold ${running().length ? "run" : errors() ? "err" : "ok"}`} onClick={() => setOpen(!open())}>
+        <div class={`fold ${running().length ? "run" : errors() ? "err" : "ok"}`} onClick={() => { clicked = true; setOpen(!open()); }}>
           <span class={`mk chev ${open() ? "open" : ""}`} /> <b>{p.calls.length} STEPS</b> <span class="sum">{counts()}{errors() ? ` · ${errors()} failed` : ""}</span><span class="when">{clock(p.calls[0].ts)}</span>
         </div>
       </Show>
-      <Show when={folded()} fallback={<For each={p.calls}>{(c) => <Tool c={c} />}</For>}>
-        <For each={running().slice(-1)}>{(c) => <Tool c={c} />}</For>
-      </Show>
+      <Show when={folded()}><For each={running().slice(-1)}>{(c) => <Tool c={c} />}</For></Show>
+      <Reveal when={!folded()} still={() => !clicked}><For each={p.calls}>{(c) => <Tool c={c} />}</For></Reveal>
     </div>
   );
 }
@@ -722,10 +791,10 @@ function Tool(p: { c: ToolCall }) {
         <span class="mk state" /> <b>{c.name}</b> <span class="sum">{c.summary}</span>
         <span class="when">{clock(c.ts)}</span><span class="micro right">{open() ? "▴" : "▾"}</span>
       </div>
-      <Show when={open()}>
+      <Reveal when={open()}>
         <pre class="tool-io">{JSON.stringify(c.input, null, 2)}</pre>
         <Show when={c.result !== undefined}><pre class="tool-io out">{result() || "(empty)"}</pre></Show>
-      </Show>
+      </Reveal>
     </div>
   );
 }

@@ -119,9 +119,11 @@ export function contains(node: RootNode | TabNode, paneId: string | null): boole
   return node.spaces.some((s) => contains(s, paneId));
 }
 
-/** Open by default when something in it needs eyes or is on screen. */
-export const defaultOpen = (node: RootNode | TabNode, selectedPane: string | null): boolean =>
-  node.status === "blocked" || node.status === "working" || contains(node, selectedPane);
+/** Holds a session that is working or waiting for an answer. */
+export function isActive(node: RootNode | TabNode | SessionNode): boolean {
+  if (node.kind === "session") return node.status === "working" || node.status === "blocked";
+  return (node.kind === "repo" ? node.spaces : node.kind === "space" ? node.tabs : node.sessions).some(isActive);
+}
 
 /** First pane to show for a node: the focused one, else the first. */
 export function firstPane(node: RootNode | TabNode): Pane | null {
@@ -158,6 +160,21 @@ export const ctxPct = (tokens?: Record<string, string>): number | null => {
   const n = parseInt(tokens?.ctx ?? "", 10);
   return Number.isFinite(n) ? n : null;
 };
+
+/** What SESSIONS shows: nothing, only active sessions, or everything; its button cycles them. */
+export const TREE_MODES = ["closed", "active", "all"] as const;
+export type TreeMode = (typeof TREE_MODES)[number];
+export const nextMode = (m: TreeMode): TreeMode => TREE_MODES[(TREE_MODES.indexOf(m) + 1) % TREE_MODES.length];
+export const MODE_KEY = "deck.tree.mode";
+export function loadMode(storage: Pick<Storage, "getItem"> | undefined): TreeMode {
+  try {
+    const v = storage?.getItem(MODE_KEY);
+    return TREE_MODES.find((m) => m === v) ?? "all";
+  } catch { return "all"; }
+}
+export function saveMode(storage: Pick<Storage, "setItem"> | undefined, mode: TreeMode): void {
+  try { storage?.setItem(MODE_KEY, mode); } catch { /* private mode etc. */ }
+}
 
 /** Per-node open/closed overrides, kept in localStorage (`deck.tree.open`). */
 export const OPEN_KEY = "deck.tree.open";

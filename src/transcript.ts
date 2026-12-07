@@ -20,7 +20,37 @@ export type Block =
   | { kind: "tool_use"; uuid: string; ts: number; msgId: string; id: string; name: string; input: unknown }
   | { kind: "tool_result"; uuid: string; ts: number; toolUseId: string; text: string; isError: boolean }
   | { kind: "system"; uuid: string; ts: number; subtype: string; text: string }
-  | { kind: "title"; ts: number; text: string };
+  | { kind: "title"; ts: number; text: string }
+  | { kind: "task_note"; ts: number; note: TaskNote };
+
+/**
+ * How a background task ended, as Claude Code tells the model: a
+ * `<task-notification>` (task id, the call that started it, status, summary)
+ * injected as a user message the chat does not show.
+ */
+export interface TaskNote { taskId: string; toolUseId: string; status: string; summary: string; ts: number }
+
+const tagOf = (body: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? "";
+
+/** Every `<task-notification>` in a text. */
+export function taskNotes(text: string, ts: number): TaskNote[] {
+  const out: TaskNote[] = [];
+  for (const m of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+    const body = m[1];
+    const note = { taskId: tagOf(body, "task-id"), toolUseId: tagOf(body, "tool-use-id"), status: tagOf(body, "status") || "completed", summary: tagOf(body, "summary"), ts };
+    if (note.taskId || note.toolUseId) out.push(note);
+  }
+  return out;
+}
+
+/** The texts of a line that can carry a notification (a user message, a queued command). */
+function lineTexts(o: Record<string, unknown>): string[] {
+  const out = [str(o.content)];
+  const content = rec(o.message)?.content;
+  if (typeof content === "string") out.push(content);
+  else if (Array.isArray(content)) for (const p of content) out.push(str(rec(p)?.text));
+  return out.filter(Boolean);
+}
 
 const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const rec = (v: unknown): Record<string, unknown> | null => (typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -72,7 +102,12 @@ export function parseLine(line: string): Block[] {
   let o: Record<string, unknown> | null;
   try { o = rec(JSON.parse(line)); } catch { return []; }
   if (!o) return [];
-  if (o.isSidechain === true || o.isMeta === true) return [];
+  if (o.isSidechain === true) return [];
+  if (line.includes("task-notification>")) {
+    const notes = lineTexts(o).flatMap((t) => taskNotes(t, tsOf(o)));
+    if (notes.length) return notes.map((note) => ({ kind: "task_note", ts: note.ts, note }));
+  }
+  if (o.isMeta === true) return [];
   const type = str(o.type);
   const ts = tsOf(o);
   const uuid = str(o.uuid);
@@ -135,7 +170,7 @@ export type ChatItem =
   | { kind: "tools"; key: string; ts: number; calls: ToolCall[] }
   | { kind: "system"; key: string; ts: number; subtype: string; text: string };
 
-export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number }
+export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[] }
 
 /** One-line description of a tool call for the collapsed card. */
 export function toolSummary(name: string, input: unknown): string {
@@ -173,6 +208,8 @@ export class ChatBuilder {
   private owner = new Map<string, number>(); // tool id → index of its tools item
   private dirty = new Set<number>();
   private pending = new Set<string>();
+  private notes = new Map<string, TaskNote>();
+  private notesList: TaskNote[] = [];
   title: string | null = null;
 
   push(blocks: Block[]): void {
@@ -181,6 +218,11 @@ export class ChatBuilder {
       const last = this.items[lastIdx];
       switch (b.kind) {
         case "title": this.title = b.text; break;
+        case "task_note": {
+          const k = b.note.taskId || b.note.toolUseId;
+          if (!this.notes.has(k)) { this.notes.set(k, b.note); this.notesList = [...this.notes.values()]; }
+          break;
+        }
         case "user": { const { text, files } = splitAttachments(b.text); this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files }); break; }
         case "compact": this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
         case "system": this.items.push({ kind: "system", key: b.uuid || `s${b.ts}`, ts: b.ts, subtype: b.subtype, text: b.text }); break;
@@ -226,7 +268,7 @@ export class ChatBuilder {
       }
     }
     this.dirty.clear();
-    return { items: [...this.items], title: this.title, pendingTools: this.pending.size };
+    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList };
   }
 }
 

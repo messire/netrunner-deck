@@ -1,4 +1,5 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
+import Reveal from "./Reveal";
 import { kindLabel, type Source } from "../sources";
 
 /**
@@ -39,9 +40,11 @@ export default function ServerSections<T>(p: {
             <Show when={s.error}><span class="tag b" title={s.error ?? ""}>UNAVAILABLE</span></Show>
             <span class="cnt">{p.count(s)}</span>
           </div>
-          <div class="srv-body" hidden={!!folded()[s.id]}>
-            <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
-          </div>
+          <Reveal when={!folded()[s.id]}>
+            <div class="srv-body">
+              <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
+            </div>
+          </Reveal>
         </div>
       )}</For>
     </Show>

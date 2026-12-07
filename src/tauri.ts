@@ -207,6 +207,7 @@ const fake = (() => {
       case "agent_watch": if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
       case "agent_unwatch": return null;
       case "agent_call": return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
+      case "transcript_read_before": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_read": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };

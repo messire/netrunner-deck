@@ -6,7 +6,8 @@
  */
 import { createSignal } from "solid-js";
 import { api } from "./api";
-import { foldAgentLine, type AgentLive } from "./agent";
+import { clearErrors, foldAgentLine, type AgentLive } from "./agent";
+import { serverOf } from "./servers";
 
 const [live, setLive] = createSignal<ReadonlyMap<string, AgentLive>>(new Map());
 const watched = new Set<string>();
@@ -26,6 +27,19 @@ function listenOnce() {
 
 /** The live state of a headless pane, once its stream said anything. */
 export const agentOf = (pane: string): AgentLive | undefined => live().get(pane);
+
+/** Drop the error notes of every pane on `server` (its active account changed). */
+export function clearServerErrors(server: string) {
+  setLive((m) => {
+    let next: Map<string, AgentLive> | null = null;
+    for (const [p, a] of m) {
+      if (serverOf(p) !== server) continue;
+      const c = clearErrors(a);
+      if (c !== a) (next ??= new Map(m)).set(p, c);
+    }
+    return next ?? m;
+  });
+}
 
 /** Keep exactly these panes streamed. */
 export async function syncAgents(panes: string[]) {

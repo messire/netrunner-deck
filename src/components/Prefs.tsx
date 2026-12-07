@@ -1,4 +1,6 @@
 import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { kept } from "../kept";
+import Reveal from "./Reveal";
 import { api } from "../api";
 import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, type Probed, type ServerView, type ServersView } from "../servers";
 import AddHostDialog from "./AddHostDialog";
@@ -7,6 +9,8 @@ import Secrets from "./Secrets";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES } from "../agent";
 import { modelChoices, type ChatDefaults } from "../chatDefaults";
 import type { NotifyKind, NotifySettings } from "../notify";
+import { accountLabel, type Account } from "../api";
+import { autoSwitch, ordered, setAutoSwitch } from "../accountPrefs";
 
 /**
  * PREFERENCES (Ctrl+,): a modal panel with sections on the left. SERVERS:
@@ -35,6 +39,9 @@ export default function Prefs(p: {
   notify: NotifySettings;
   onNotify: (s: NotifySettings) => void;
   onTestSound: (kind: NotifyKind) => void;
+  /** ACCOUNTS: the accounts of the selected session's machine, for the auto-switch order. */
+  accounts: Account[];
+  accountsWhere: string;
   /** CHAT: what every new chat starts with (null = the CLI's own default). */
   chatDefaults: ChatDefaults;
   onChatDefaults: (d: ChatDefaults) => void;
@@ -46,11 +53,11 @@ export default function Prefs(p: {
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
-  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications">("servers");
+  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts">("servers");
   /** The row whose REMOVE MACHINE waits for a second click. */
   const [armed, setArmed] = createSignal<string | null>(null);
-  const rows = () => p.view?.servers ?? [];
-  const down = () => p.view?.unreachable ?? [];
+  const rows = kept(() => p.view?.servers ?? [], "id");
+  const down = kept(() => p.view?.unreachable ?? [], "machine");
   const connected = () => rows().filter((s) => s.connected);
   const offered = () => rows().filter((s) => !s.connected);
   const online = () => connected().filter((s) => s.status.state === "online").length;
@@ -65,7 +72,7 @@ export default function Prefs(p: {
 
   onMount(() => {
     const prev = document.activeElement as HTMLElement | null;
-    setTimeout(() => (rows().length ? panel.querySelector<HTMLElement>("button")?.focus() : addBtn?.focus()), 0);
+    setTimeout(() => (rows().length ? panel.querySelector<HTMLElement>(".pbody:not([hidden]) button:not(:disabled)")?.focus() : addBtn?.focus()), 0);
     onCleanup(() => prev?.focus?.());
   });
   const onKey = (e: KeyboardEvent) => {
@@ -156,6 +163,7 @@ export default function Prefs(p: {
           <a class={section() === "connections" ? "on" : ""} aria-current={section() === "connections" ? "page" : undefined} onClick={() => setSection("connections")}>CONNECTIONS</a>
           <a class={section() === "secrets" ? "on" : ""} aria-current={section() === "secrets" ? "page" : undefined} onClick={() => setSection("secrets")}>SECRETS</a>
           <a class={section() === "chat" ? "on" : ""} aria-current={section() === "chat" ? "page" : undefined} onClick={() => setSection("chat")}>CHAT</a>
+          <a class={section() === "accounts" ? "on" : ""} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>ACCOUNTS</a>
           <a class="soon">VIEW · soon</a>
           <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>NOTIFICATIONS</a>
         </nav>
@@ -168,6 +176,51 @@ export default function Prefs(p: {
               <button class="btn" aria-label="close" onClick={close}>✕</button>
             </div>
             <Connections servers={machines()} />
+          </div>
+        </Show>
+        <Show when={section() === "accounts"}>
+          <div class="pbody">
+            <div class="phead">
+              <h3>ACCOUNTS</h3>
+              <span class="micro">auto-switch: when the active account reaches its 5h or 7d limit, switch to the next one</span>
+              <span class="sp" />
+              <button class="btn" aria-label="close" onClick={close}>✕</button>
+            </div>
+            <div class="chat-defaults notify-set">
+              <span class="lbl">AUTO-SWITCH</span>
+              <span class="row-sw"><button class="sw" role="switch" aria-checked={autoSwitch().on} aria-label="switch accounts automatically at the limit" onClick={() => setAutoSwitch({ ...autoSwitch(), on: !autoSwitch().on })} /><span class="micro">on every connected server</span></span>
+            </div>
+            <Show when={p.accounts.length} fallback={<p class="micro">no accounts on {p.accountsWhere || "this machine"}</p>}>
+              <p class="micro">ORDER ON {p.accountsWhere.toUpperCase()} · top first · the switch takes an account out of auto-switching</p>
+              <div class="acc-order">
+                <For each={ordered(p.accounts, autoSwitch().order)}>
+                  {(a, i) => {
+                    const key = a.email.toLowerCase();
+                    const move = (d: number) => {
+                      const list = ordered(p.accounts, autoSwitch().order).map((x) => x.email.toLowerCase());
+                      const j = i() + d;
+                      if (j < 0 || j >= list.length) return;
+                      [list[i()], list[j]] = [list[j], list[i()]];
+                      const rest = autoSwitch().order.filter((e) => !list.includes(e));
+                      setAutoSwitch({ ...autoSwitch(), order: [...list, ...rest] });
+                    };
+                    const included = () => !autoSwitch().off.includes(key);
+                    return (
+                      <div class={`acc-row ${included() ? "" : "off"}`}>
+                        <span class="n">{String(i() + 1).padStart(2, "0")}</span>
+                        <span class="nm" title={a.email}>{accountLabel(a)}</span>
+                        <span class="micro em">{a.email}{a.active ? " · ACTIVE" : ""}</span>
+                        <button class="btn" disabled={i() === 0} aria-label="move up" onClick={() => move(-1)}>▲</button>
+                        <button class="btn" disabled={i() === p.accounts.length - 1} aria-label="move down" onClick={() => move(1)}>▼</button>
+                        <button class="sw" role="switch" aria-checked={included()} aria-label="auto-switch to this account"
+                          onClick={() => { const off = autoSwitch().off.filter((e) => e !== key); setAutoSwitch({ ...autoSwitch(), off: included() ? [...off, key] : off }); }} />
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+            <p class="micro">Names: right-click an account in the ACCOUNTS panel → RENAME. Order and names are kept on this computer.</p>
           </div>
         </Show>
         <Show when={section() === "notifications"}>
@@ -220,7 +273,7 @@ export default function Prefs(p: {
             <span class="sp" />
             <button class="btn" aria-label="close" onClick={close}>✕</button>
           </div>
-          <Show when={held()}><div class="err" role="alert">Unsaved SECRETS changes: SAVE or RELOAD first.</div></Show>
+          <Reveal when={held()}><div class="err" role="alert">Unsaved SECRETS changes: SAVE or RELOAD first.</div></Reveal>
           <Secrets machines={machines()} active={machineOfServer(rows(), machines(), p.active)?.key} onDirty={setSecretsDirty} />
         </div>
         <div class="pbody" hidden={section() !== "servers"}>
@@ -231,7 +284,7 @@ export default function Prefs(p: {
             <button class="btn" disabled={p.scanning} onClick={p.onScan}>↻ FIND AGAIN</button>
             <button class="btn" aria-label="close" onClick={close}>✕</button>
           </div>
-          <Show when={p.error}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+          <Reveal when={p.error}>{(e) => <div class="err" role="alert">{e()}</div>}</Reveal>
           <Show when={rows().length || down().length} fallback={<div class="micro empty-srv">{p.view?.scanned ? "No servers found. Start Herdr or deck-server here, or + ADD a machine." : "Looking for servers…"}</div>}>
             <table>
               <thead><tr><th>LINK</th><th>SERVER</th><th>KIND</th><th>VERSION</th><th>PANES</th><th /></tr></thead>
@@ -266,9 +319,9 @@ export default function Prefs(p: {
           </div>
         </div>
       </div>
-      <Show when={adding()}>
+      <Reveal as="window" when={adding()}>
         <AddHostDialog onProbe={p.onProbe} onAdd={p.onAddHost} onClose={closeAdd} />
-      </Show>
+      </Reveal>
     </div>
   );
 }

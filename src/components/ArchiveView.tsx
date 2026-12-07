@@ -1,4 +1,5 @@
 import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import Reveal from "./Reveal";
 import type { ArchiveEntry, RepoGroup } from "../api";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
@@ -123,9 +124,9 @@ export default function ArchiveView(p: {
                   onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
         </span>
       </div>
-      <Show when={isOpen(k(), "worktree")}>
+      <Reveal when={isOpen(k(), "worktree")}>
         <For each={q.w.sessions}>{(s) => <SessionRow e={s.entry} src={q.src} />}</For>
-      </Show>
+      </Reveal>
     </>
     );
   };
@@ -151,7 +152,7 @@ export default function ArchiveView(p: {
 
   return (
     <section class="archive">
-      <Show when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Show>
+      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
       <div class="arc-head">
         <span class="plate">Archive · cold storage</span>
         <SourceTag sources={p.sources} />
@@ -195,7 +196,7 @@ export default function ArchiveView(p: {
                     </span>
                   )}</Show>
                 </div>
-                <Show when={!hidden()}>
+                <Reveal when={!hidden()}>
                   <For each={sec.repos}>
                     {(r) => (
                       <>
@@ -214,13 +215,13 @@ export default function ArchiveView(p: {
                             <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={`every worktree and session under ${r.name}; the repository's own checkout stays`} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
                           </span>
                         </div>
-                        <Show when={isOpen(keyOf(src.id, r.id), "repo")}>
+                        <Reveal when={isOpen(keyOf(src.id, r.id), "repo")}>
                           <For each={r.worktrees}>{(w) => <WorktreeRow r={r} w={w} src={src.id} />}</For>
-                        </Show>
+                        </Reveal>
                       </>
                     )}
                   </For>
-                </Show>
+                </Reveal>
               </Show>
             );
           }}

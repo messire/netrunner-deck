@@ -1,9 +1,12 @@
-import { For, Show, createMemo, createSignal } from "solid-js";
+import { For, Show, batch, createMemo, createSignal } from "solid-js";
+import { kept } from "../kept";
+import Reveal from "./Reveal";
 import { serverOf } from "../servers";
 import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type GitSync, type Pane, type Tab, type Tree, type Workspace } from "../api";
+import { accountName, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
 import {
-  buildTree, ctxPct, defaultOpen, firstPane, loadFolded, loadOpen, saveOpen, toggleFolded, waiting,
-  type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode,
+  FOLDED_KEY, buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadOpen, nextMode, saveMode, saveOpen, toggleFolded, waiting,
+  type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode, type TreeMode,
 } from "../tree";
 
 export interface SwitchError { number: number; message: string }
@@ -80,11 +83,9 @@ export default function Sidebar(p: Props) {
   const remember = (key: string, v: boolean) => { try { localStorage.setItem(`deck.${key}Folded`, v ? "1" : "0"); } catch { /* storage unavailable */ } };
   const [accountsFolded, setAccountsFoldedRaw] = createSignal(folded("accounts"));
   const setAccountsFolded = (v: boolean) => { setAccountsFoldedRaw(v); remember("accounts", v); };
-  const [sessionsFolded, setSessionsFoldedRaw] = createSignal(folded("sessions"));
-  const setSessionsFolded = (v: boolean) => { setSessionsFoldedRaw(v); remember("sessions", v); };
   const [mapFolded, setMapFoldedRaw] = createSignal(folded("map"));
   const setMapFolded = (v: boolean) => { setMapFoldedRaw(v); remember("map", v); };
-  const roots = createMemo(() => buildTree(p.tree));
+  const roots = kept(() => buildTree(p.tree), "id");
   const normPath = (x: string) => x.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
   const gitOf = (s: SpaceNode): GitSync | undefined => {
     const path = s.workspace.worktree?.checkout_path;
@@ -102,9 +103,9 @@ export default function Sidebar(p: Props) {
     return { repos, spaces, sessions };
   });
 
-  // Manual open/closed overrides; everything else follows `defaultOpen`.
+  // Nodes folded (or unfolded again) by hand; everything else is open.
   const [open, setOpen] = createSignal<Record<string, boolean>>(loadOpen(storage()));
-  const isOpen = (n: Node) => open()[n.id] ?? defaultOpen(n, p.selectedPane);
+  const isOpen = (n: Node) => open()[n.id] ?? true;
   const toggle = (n: Node, e: MouseEvent) => {
     e.stopPropagation();
     const next = { ...open(), [n.id]: !isOpen(n) };
@@ -114,7 +115,26 @@ export default function Sidebar(p: Props) {
   // Server sections folded by the user (remembered per server).
   const [srvFolded, setSrvFolded] = createSignal<Record<string, boolean>>(loadFolded(storage()));
   const foldServer = (id: string, e: MouseEvent) => { e.stopPropagation(); setSrvFolded(toggleFolded(storage(), srvFolded(), id)); };
-  const select = (n: Node) => { const pane = firstPane(n); if (pane) p.onSelectPane(pane.pane_id); };
+  // SESSIONS: closed → active only → everything; each step starts with nothing folded by hand.
+  const [mode, setMode] = createSignal<TreeMode>(loadMode(storage()));
+  const cycleMode = () => batch(() => {
+    setMode(nextMode(mode()));
+    saveMode(storage(), mode());
+    setOpen({});
+    saveOpen(storage(), {});
+    setSrvFolded({});
+    storage()?.removeItem(FOLDED_KEY);
+  });
+  const MODE_LABEL: Record<TreeMode, string> = { closed: "▸", active: "◆ active", all: "▾ all" };
+  const MODE_HINT: Record<TreeMode, string> = { closed: "collapsed · click: active sessions only", active: "active sessions only · click: show everything", all: "everything · click: collapse" };
+  const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
+  /** A click on a branch (or split tab) row shows its session; when that is on screen already, it folds the row like a repository's. */
+  const select = (n: Node, e: MouseEvent) => {
+    const pane = firstPane(n);
+    if (!pane || contains(n, p.selectedPane)) { toggle(n, e); return; }
+    if (!isOpen(n)) toggle(n, e);
+    p.onSelectPane(pane.pane_id);
+  };
   const stop = (e: MouseEvent, fn: () => void) => { e.stopPropagation(); fn(); };
 
   const Caret = (q: { node: Node; color: string }) => (
@@ -148,16 +168,16 @@ export default function Sidebar(p: Props) {
   const TabRow = (q: { t: TabNode }) => (
     <Show when={!q.t.single} fallback={<SessionRow s={q.t.single!} level="tab" tab={q.t.tab} />}>
       <div class={`row tab ${!isOpen(q.t) && q.t.sessions.some((s) => s.id === p.selectedPane) ? "sel" : ""}`}
-           onClick={() => select(q.t)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
+           onClick={(e) => select(q.t, e)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
         <Caret node={q.t} color="cy" />
         <span class={`st ${statusClass(q.t.status)}`} />
         <span class="nm">{q.t.tab.label}</span>
         <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => { const pane = firstPane(q.t); if (pane) p.onSplit(pane.pane_id); })}>+</button>
         <span class="cnt">{q.t.sessions.length}</span>
       </div>
-      <Show when={isOpen(q.t)}>
-        <div class="kids t"><For each={q.t.sessions}>{(s) => <SessionRow s={s} level="pane" tab={q.t.tab} />}</For></div>
-      </Show>
+      <Reveal when={isOpen(q.t)}>
+        <div class="kids t"><For each={q.t.sessions}>{(s) => <Reveal when={seen(s)}><SessionRow s={s} level="pane" tab={q.t.tab} /></Reveal>}</For></div>
+      </Reveal>
     </Show>
   );
 
@@ -165,7 +185,7 @@ export default function Sidebar(p: Props) {
     <>
       <div class={`row space ${!isOpen(q.s) && q.s.tabs.some((t) => t.sessions.some((x) => x.id === p.selectedPane)) ? "sel" : ""}`}
            title={q.s.workspace.worktree?.checkout_path ?? undefined}
-           onClick={() => select(q.s)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
+           onClick={(e) => select(q.s, e)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
         <Caret node={q.s} color="red" />
         <span class={`st ${statusClass(q.s.status)}`} />
         <span class="nm">{q.s.workspace.worktree?.branch ?? q.s.workspace.label}</span>
@@ -180,9 +200,9 @@ export default function Sidebar(p: Props) {
         <button class="add" title="new session in this worktree (tab.create)" onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}>+</button>
         <span class="cnt">{q.s.tabs.length}</span>
       </div>
-      <Show when={isOpen(q.s)}>
-        <div class="kids w"><For each={q.s.tabs}>{(t) => <TabRow t={t} />}</For></div>
-      </Show>
+      <Reveal when={isOpen(q.s)}>
+        <div class="kids w"><For each={q.s.tabs}>{(t) => <Reveal when={seen(t)}><TabRow t={t} /></Reveal>}</For></div>
+      </Reveal>
     </>
   );
 
@@ -195,27 +215,31 @@ export default function Sidebar(p: Props) {
                 onClick={(e) => stop(e, () => { const ws = (q.r.spaces.find((s) => s.root) ?? q.r.spaces[0])?.workspace; const root = ws?.worktree?.checkout_path; if (root) p.onNewWorktree(q.r.label, root, serverOf(ws.workspace_id) || undefined); })}>+</button>
         <span class="cnt">{q.r.spaces.length} · {q.r.agents}</span>
       </div>
-      <Show when={isOpen(q.r)}>
-        <div class="kids r"><For each={q.r.spaces}>{(s) => <SpaceRow s={s} />}</For></div>
-      </Show>
+      <Reveal when={isOpen(q.r)}>
+        <div class="kids r"><For each={q.r.spaces}>{(s) => <Reveal when={seen(s)}><SpaceRow s={s} /></Reveal>}</For></div>
+      </Reveal>
     </>
+  );
+
+  const Roots = (q: { roots: RootNode[] }) => (
+    <For each={q.roots}>{(r) => <Reveal when={seen(r)}>{r.kind === "repo" ? <RepoRow r={r} /> : <SpaceRow s={r} />}</Reveal>}</For>
   );
 
   return (
     <aside class="side">
       <div class="plate-row">
-        <div class="plate click" title="click to fold / unfold" onClick={() => setSessionsFolded(!sessionsFolded())}>Sessions {sessionsFolded() ? "▸" : "▾"}</div>
+        <div class="plate click" title={MODE_HINT[mode()]} onClick={cycleMode}>Sessions {MODE_LABEL[mode()]}</div>
         <button class="plus" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+</button>
-        <Show when={sessionsFolded()}>
-          <div class="fold-stats" onClick={() => setSessionsFolded(false)}>
+        <Reveal when={mode() === "closed"} as="menu">
+          <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> session</span>
             <Show when={waits().length}><span class="o"><b>{waits().length}</b> waiting</span></Show>
           </div>
-        </Show>
+        </Reveal>
       </div>
-      <Show when={!sessionsFolded()}>
+      <Reveal when={mode() !== "closed"}>
 
-      <Show when={waits().length > 0}>
+      <Reveal when={waits().length > 0}>
         <div class="pin">
           <div class="pl"><span>WAITING · {waits().length}</span><span>F2 ↵</span></div>
           <For each={waits()}>
@@ -232,32 +256,34 @@ export default function Sidebar(p: Props) {
             }}
           </For>
         </div>
-      </Show>
+      </Reveal>
 
       <Show when={!p.empty} fallback={p.empty?.() as never}>
       <Show when={p.tree} fallback={<div class="row micro">connecting…</div>}>
+        <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">no active sessions</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
+          <div class="tree"><Roots roots={roots()} /></div>}>
           <div class="tree">
-            <For each={roots()}>{(r) => (r.kind === "repo" ? <RepoRow r={r} /> : <SpaceRow s={r} />)}</For>
-          </div>}>
-          <div class="tree">
-            <For each={p.sections}>{(sec) => {
-              const secRoots = createMemo(() => buildTree(sec.tree));
-              const panes = () => sec.tree?.panes.length ?? 0;
+            <For each={p.sections?.map((s) => s.id)}>{(id) => {
+              const sec = createMemo<SidebarSection>((prev) => p.sections?.find((s) => s.id === id) ?? prev, { id, name: id });
+              const secRoots = kept(() => buildTree(sec().tree), "id");
+              const panes = () => sec().tree?.panes.length ?? 0;
               return (
-                <div class={`srv-sec ${sec.error ? "down" : ""}`}>
-                  <div class="row srv" title={`${sec.error ?? sec.name} · click to ${srvFolded()[sec.id] ? "unfold" : "fold"}`} onClick={(e) => foldServer(sec.id, e)}>
-                    <button class="car cy" title={srvFolded()[sec.id] ? "expand" : "collapse"} aria-expanded={!srvFolded()[sec.id]} onClick={(e) => foldServer(sec.id, e)}>{srvFolded()[sec.id] ? "▸" : "▾"}</button>
-                    <span class={`dot ${sec.error ? "bad" : sec.connecting ? "wait" : "ok"}`} aria-hidden="true" />
-                    <span class="nm">{sec.name.toUpperCase()}</span>
-                    <Show when={sec.error}><span class="tag b">OFFLINE</span></Show>
-                    <button class="add" title={`open a repository on ${sec.name}`} onClick={(e) => stop(e, () => p.onNewRepo(sec.id))}>+</button>
+                <div class={`srv-sec ${sec().error ? "down" : ""}`}>
+                  <div class="row srv" title={`${sec().error ?? sec().name} · click to ${srvFolded()[id] ? "unfold" : "fold"}`} onClick={(e) => foldServer(id, e)}>
+                    <button class="car cy" title={srvFolded()[id] ? "expand" : "collapse"} aria-expanded={!srvFolded()[id]} onClick={(e) => foldServer(id, e)}>{srvFolded()[id] ? "▸" : "▾"}</button>
+                    <span class={`dot ${sec().error ? "bad" : sec().connecting ? "wait" : "ok"}`} aria-hidden="true" />
+                    <span class="nm">{sec().name.toUpperCase()}</span>
+                    <Show when={sec().error}><span class="tag b">OFFLINE</span></Show>
+                    <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}>+</button>
                     <span class="cnt">{panes()}</span>
                   </div>
-                  <div class="srv-body" hidden={!!srvFolded()[sec.id]} inert={!!sec.error} aria-disabled={!!sec.error}>
-                    <For each={secRoots()}>{(r) => (r.kind === "repo" ? <RepoRow r={r} /> : <SpaceRow s={r} />)}</For>
-                    <Show when={!secRoots().length && !sec.error}><div class="row micro">no spaces · + opens a repository</div></Show>
-                  </div>
+                  <Reveal when={!srvFolded()[id]}>
+                    <div class="srv-body" inert={!!sec().error} aria-disabled={!!sec().error}>
+                      <Roots roots={secRoots()} />
+                      <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
+                    </div>
+                  </Reveal>
                 </div>
               );
             }}</For>
@@ -266,7 +292,7 @@ export default function Sidebar(p: Props) {
         <div class="lg tree-lg"><span class="y">■ REPO</span><span class="g">■ WORKTREE</span><span class="d">■ SESSION</span><span>□ SHELL</span></div>
       </Show>
       </Show>
-      </Show>
+      </Reveal>
 
       <div class="plate-row" style="margin-top:14px">
         <div class="plate click" title={`Claude accounts of ${p.accountsServer || "this server"} · click to fold / unfold`} onClick={() => setAccountsFolded(!accountsFolded())}>
@@ -277,7 +303,7 @@ export default function Sidebar(p: Props) {
         </Show>
       </div>
       <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title="the machine of the selected session">ON {name().toUpperCase()}</div>}</Show>
-      <Show when={accountsFolded() && p.accounts}>
+      <Reveal when={accountsFolded() && p.accounts}>
         {(acc) => {
           const active = () => acc().accounts.find((a) => a.active);
           const u = () => (active() ? usageOf(active()!) : null);
@@ -288,8 +314,8 @@ export default function Sidebar(p: Props) {
             </div>
           );
         }}
-      </Show>
-      <Show when={!accountsFolded()}>
+      </Reveal>
+      <Reveal when={!accountsFolded()}>
       <Show when={p.accountsError}>
         {(e) => <div class="row micro" style="color:var(--red)" title={e()}>accounts unavailable: {e()}</div>}
       </Show>
@@ -308,11 +334,13 @@ export default function Sidebar(p: Props) {
               const failed = () => { const e = p.switchError; return e && e.number === a.number ? e.message : null; };
               const canSwitch = () => !a.active && p.switching == null;
               return (
-                <div class={`bio ${a.active ? "" : "off"}`} onDblClick={() => canSwitch() && p.onSwitchAccount(a.number)}
+                <div class={`bio ${a.active ? "" : "off"}`} onDblClick={() => renamingAccount() !== a.email && canSwitch() && p.onSwitchAccount(a.number)}
                      onContextMenu={(e) => { e.preventDefault(); p.onAccountMenu(e, a); }}
                      title={a.active ? a.email : `${a.email} — double-click to switch`}>
-                  <div class="hd"><span class="num">{String(i() + 1).padStart(2, "0")}</span><span class="acc">{accountLabel(a)}</span>
-                    <span class="tag">{a.active ? "ACTIVE" : busy() ? "SWITCHING…" : "DBL-CLICK · SWITCH"}</span></div>
+                  <div class="hd"><span class="num">{String(i() + 1).padStart(2, "0")}</span><Show when={renamingAccount() === a.email} fallback={<span class="acc">{accountLabel(a)}</span>}>
+                      <AccountNameInput account={a} />
+                    </Show>
+                    <span class="tag">{a.active ? "ACTIVE" : busy() ? "SWITCHING…" : ""}</span></div>
                   <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>switch failed: {m()}</div>}</Show>
                   <Quota label="5H" pct={u.five} />
                   <Quota label="7D" pct={u.week} />
@@ -328,10 +356,29 @@ export default function Sidebar(p: Props) {
           </For>
         )}
       </Show>
-      </Show>
+      </Reveal>
 
       <SessionMap tree={p.tree} repos={roots().filter((r) => r.kind === "repo").length} selectedPane={p.selectedPane} activity={p.activity} now={p.now} onSelectPane={p.onSelectPane} folded={mapFolded()} onFold={setMapFolded} />
     </aside>
+  );
+}
+
+/** Edits an account's name in place: Enter or leaving the field saves, Esc cancels, empty brings back the default. */
+function AccountNameInput(p: { account: Account }) {
+  let done = false;
+  const finish = (value: string | null) => {
+    if (done) return;
+    done = true;
+    if (value !== null) setAccountName(p.account.email, value);
+    setRenamingAccount(null);
+  };
+  return (
+    <input class="acc acc-edit" value={accountName(p.account.email) ?? accountLabel(p.account)} spellcheck={false}
+      title="Enter to save · Esc to cancel · empty for the default name"
+      ref={(el) => setTimeout(() => { el.focus(); el.select(); })}
+      onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}
+      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(e.currentTarget.value); else if (e.key === "Escape") finish(null); }}
+      onBlur={(e) => finish(e.currentTarget.value)} />
   );
 }
 
@@ -356,52 +403,57 @@ function cellClass(c: { pane?: Pane; status: AgentStatus; last: number }, now: n
 
 /** An agent that stopped less than this long ago is "active" (teal), later "idle" (dark). */
 const ACTIVE_MS = 15 * 60_000;
+/** Session map order: the legend's, left to right. */
+const CELL_RANK: Record<string, number> = { w: 0, b: 1, a: 2, i: 3, "": 4 };
 
 function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null; activity?: Map<string, number>; now?: number; onSelectPane: (id: string) => void; folded: boolean; onFold: (v: boolean) => void }) {
   const cells = () => {
     const t = p.tree;
     if (!t) return [];
     const act = p.activity ?? new Map<string, number>();
+    const now = p.now ?? Date.now();
     return t.tabs.map((tab, order) => {
       const panes = t.panes.filter((x) => x.tab_id === tab.tab_id);
       const agent = panes.find((x) => x.agent);
       const ws = t.workspaces.find((w) => w.workspace_id === tab.workspace_id);
       const last = Math.max(0, ...panes.map((x) => act.get(x.pane_id) ?? 0));
       return { tab, order, last, pane: agent ?? panes[0], status: tab.agent_status, title: `${ws?.label ?? ""} / ${tab.label}` };
-    // Most recent output first; tabs that have not spoken since Deck started keep Herdr's order after them.
-    }).sort((a, b) => b.last - a.last || a.order - b.order);
+    })
+      // Grouped in the legend's order (working, waiting, active, idle, shell);
+      // inside a group the most recent message first, then Herdr's order.
+      .map((c) => ({ ...c, cls: cellClass(c, now) }))
+      .sort((a, b) => CELL_RANK[a.cls] - CELL_RANK[b.cls] || b.last - a.last || a.order - b.order);
   };
   // Folded: the same cells grouped by state, as counts.
   const byState = createMemo(() => {
-    const now = p.now ?? Date.now();
     const n: Record<string, number> = { w: 0, b: 0, a: 0, i: 0, "": 0 };
-    for (const c of cells()) n[cellClass(c, now)] += 1;
+    for (const c of cells()) n[c.cls] += 1;
     return n;
   });
   return (
     <>
       <div class="plate-row">
         <div class="plate click" style="margin-top:14px" title="click to fold / unfold" onClick={() => p.onFold(!p.folded)}>Session map {p.folded ? "▸" : "▾"}</div>
-        <Show when={p.folded}>
+        <Reveal when={p.folded} as="menu">
           <div class="fold-stats map-stats" style="margin-top:14px" onClick={() => p.onFold(false)}>
             <span class="r"><b>{byState().w}</b> working</span><span class="y"><b>{byState().b}</b> waiting</span><span class="t"><b>{byState().a}</b> active</span><span class="m"><b>{byState().i}</b> idle</span><span><b>{byState()[""]}</b> shell</span>
           </div>
-        </Show>
+        </Reveal>
       </div>
-      <Show when={!p.folded}>
+      <Reveal when={!p.folded}>
       <div class="map">
         <div class="hd"><span class="micro">{p.repos} REPOS · {p.tree?.workspaces.length ?? 0} SPACES · {p.tree?.tabs.length ?? 0} TABS · {p.tree?.agents.length ?? 0} AGENTS</span></div>
       <div class="cells">
         <For each={cells()}>
           {(c) => (
-            <b class={`${cellClass(c, p.now ?? Date.now())} ${c.pane?.pane_id === p.selectedPane ? "cur" : ""}`}
+            <b class={`${c.cls} ${c.pane?.pane_id === p.selectedPane ? "cur" : ""}`}
                title={`${c.title}${c.last ? ` · ${new Date(c.last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => c.pane && p.onSelectPane(c.pane.pane_id)} />
           )}
         </For>
       </div>
       <div class="lg"><span class="r">■ WORKING</span><span class="y">■ WAITING</span><span class="t">■ ACTIVE</span><span class="m">■ IDLE</span><span>□ SHELL</span></div>
       </div>
-      </Show>
+      </Reveal>
     </>
   );
 }

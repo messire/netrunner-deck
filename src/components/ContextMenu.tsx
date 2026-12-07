@@ -1,4 +1,5 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import Reveal from "./Reveal";
 
 /**
  * One menu item. `danger` items are destructive (close): the first click arms
@@ -73,11 +74,11 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
         <div class="menu-title">{p.menu.title}</div>
         <For each={p.menu.items}>{(item, i) => <Row item={item} i={i()} inSub={false} />}</For>
       </div>
-      <Show when={sub()}>{(s) => (
+      <Reveal as="menu" when={sub()}>{(s) => (
         <div class="menu sub" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
           <For each={s().items} fallback={<div class="menu-item off"><span>no other server connected</span></div>}>{(item, i) => <Row item={item} i={i()} inSub />}</For>
         </div>
-      )}</Show>
+      )}</Reveal>
     </>
   );
 }
