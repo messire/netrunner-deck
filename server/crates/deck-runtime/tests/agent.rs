@@ -7,28 +7,13 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use common::temp_dir;
+use common::{fake_agent, temp_dir};
 use deck_agent::Op;
 use deck_runtime::agent::billing::{self, BillingFacts, BillingMode, BillingState};
 use deck_runtime::agent::pipe::{PipeConfig, PipeTransport};
 use deck_runtime::agent::probe;
 use deck_runtime::agent::*;
 use serde_json::{json, Value};
-
-pub fn fake_agent() -> PathBuf {
-    let name = if cfg!(windows) {
-        "fake_agent.exe"
-    } else {
-        "fake_agent"
-    };
-    // `<target>/<profile>/examples/`: the test binary sits in `deps/` below
-    // the profile folder, deeper with cargo's separate build directory.
-    let exe = std::env::current_exe().unwrap();
-    exe.ancestors()
-        .map(|dir| dir.join("examples").join(name))
-        .find(|path| path.exists())
-        .unwrap_or_else(|| panic!("build the example first (next to {})", exe.display()))
-}
 
 struct Fake {
     dir: PathBuf,

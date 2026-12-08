@@ -269,6 +269,33 @@ fn backlog_open_request_survives_turn_end_and_size_cap() {
 }
 
 #[test]
+fn backlog_keeps_the_turn_prompt_with_its_result() {
+    let mut b = Backlog::default();
+    b.push(
+        1,
+        &json!({"type":"user","message":{"role":"user","content":"first"}}),
+    );
+    b.push(2, &json!({"type":"assistant","message":{"content":[]}}));
+    b.push(3, &json!({"type":"result","subtype":"success"}));
+    b.push(4, &json!({"type":"user","message":{"role":"user","content":[{"type":"text","text":"second"}]}}));
+    b.push(
+        5,
+        &json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t"}]}}),
+    );
+    b.push(
+        6,
+        &json!({"type":"user","message":{"content":"[Request interrupted by user]"}}),
+    );
+    b.push(
+        7,
+        &json!({"type":"result","subtype":"error_during_execution"}),
+    );
+    let left: Vec<u64> = b.since(None).iter().map(|e| e.seq).collect();
+    // Only the latest prompt (not the tool result or the interrupt note).
+    assert_eq!(left, vec![4, 7]);
+}
+
+#[test]
 fn event_lines_and_uuid() {
     let line = event_line(5, &json!({"type":"x"}));
     assert_eq!(parse_event_line(&line), Some((5, json!({"type":"x"}))));

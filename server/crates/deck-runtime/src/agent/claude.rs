@@ -31,6 +31,9 @@ struct OurTurn {
     started: bool,
     cancel_requested: bool,
     foreign_input: bool,
+    /// The usage limit was reported while this turn ran (a limit seen
+    /// in an earlier turn says nothing about this one).
+    limit_hit: bool,
 }
 
 pub struct ClaudeSession<T: Transport> {
@@ -104,6 +107,14 @@ impl<T: Transport> ClaudeSession<T> {
 
         let before_billing = self.facts.clone();
         self.facts.observe(&msg);
+        let limit_signal = msg.get("type").and_then(Value::as_str) == Some("rate_limit_event")
+            || msg.get("error").and_then(Value::as_str) == Some("rate_limit")
+            || msg.get("api_error_status").and_then(Value::as_u64) == Some(429);
+        if self.facts.limit_reached && (limit_signal || !before_billing.limit_reached) {
+            if let Some(t) = self.turn.as_mut() {
+                t.limit_hit = true;
+            }
+        }
         self.caps.observe(&msg);
         self.tracker.observe(&msg);
         let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
@@ -238,7 +249,7 @@ impl<T: Transport> ClaudeSession<T> {
             .unwrap_or("")
             .to_string();
         let is_error = msg.get("is_error").and_then(Value::as_bool) == Some(true);
-        let outcome = if self.facts.limit_reached {
+        let outcome = if t.limit_hit {
             TurnOutcome::LimitReached
         } else if t.cancel_requested && (is_error || subtype != "success") {
             TurnOutcome::Interrupted
@@ -435,6 +446,7 @@ impl<T: Transport> AgentSession for ClaudeSession<T> {
             started: false,
             cancel_requested: false,
             foreign_input: false,
+            limit_hit: false,
         });
         if let Err(e) = self.transport.send(&op) {
             self.turn = None;
@@ -457,6 +469,7 @@ impl<T: Transport> AgentSession for ClaudeSession<T> {
             started: false,
             cancel_requested: false,
             foreign_input: false,
+            limit_hit: false,
         });
         Ok(())
     }

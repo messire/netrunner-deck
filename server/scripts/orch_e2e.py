@@ -46,6 +46,10 @@ json.dump({
         [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 4102444800}},
          {"type": "assistant", "error": "rate_limit", "message": {"role": "assistant", "content": [{"type": "text", "text": "You've hit your limit"}]}},
          {"$result": {"subtype": "success", "is_error": True, "api_error_status": 429}}],
+        # Tasks (OR-02).
+        [{"$tool": "Write"}, {"$text": "task done"}],
+        [{"$tool": "Read"}, {"$wait_interrupt": True}],
+        [{"$tool": "Grep"}, {"$sleep_ms": 8000}, {"$text": "after restart"}],
     ],
 }, open(scenario_path, "w"))
 
@@ -119,6 +123,55 @@ def user_messages():
     return sum(1 for l in open(log_path) if l.startswith("USER "))
 
 
+def sent_texts():
+    out = []
+    if os.path.exists(log_path):
+        for l in open(log_path):
+            if l.startswith("IN "):
+                try:
+                    m = json.loads(l[3:])
+                except ValueError:
+                    continue
+                if m.get("type") == "user":
+                    c = m["message"]["content"]
+                    out.append(c if isinstance(c, str) else "".join(p.get("text", "") for p in c))
+    return out
+
+
+def task(method, **params):
+    return call("deck.orch.task." + method, params)
+
+
+def task_until(task_id, cond, wait=20):
+    end = time.time() + wait
+    t = None
+    while time.time() < end:
+        r = task("get", task_id=task_id)
+        t = r.get("result", {}).get("task")
+        if t and cond(t):
+            return t
+        time.sleep(0.3)
+    return t
+
+
+def start_server():
+    return subprocess.Popen([exe, "--foreground", "--session", SESSION], env=env,
+                            stdout=open(os.path.join(root, "server.out"), "a"),
+                            stderr=subprocess.STDOUT)
+
+
+def wait_server():
+    for _ in range(120):
+        try:
+            if sock():
+                call("pane.list")
+                return
+        except OSError:
+            pass
+        time.sleep(0.5)
+    sys.exit("the server did not come up")
+
+
 def billing(pane):
     return call("deck.orch.billing", {"pane_id": pane})["result"]["billing"]
 
@@ -138,20 +191,9 @@ def finished(turn_id, wait=15):
     return None
 
 
-server = subprocess.Popen([exe, "--foreground", "--session", SESSION], env=env,
-                          stdout=open(os.path.join(root, "server.out"), "w"),
-                          stderr=subprocess.STDOUT)
+server = start_server()
 try:
-    for _ in range(120):
-        try:
-            if sock():
-                call("pane.list")
-                break
-        except OSError:
-            pass
-        time.sleep(0.5)
-    else:
-        sys.exit("the server did not come up")
+    wait_server()
     call("workspace.create", {"cwd": os.path.join(root, "work")})
     pane = None
     for _ in range(60):
@@ -241,6 +283,77 @@ try:
     a = call("deck.orch.turns", {"limit": 200})["result"]["turns"]
     b2 = call("deck.orch.turns", {"limit": 200})["result"]["turns"]
     check(a == b2 and len(a) > 0, "two clients read the same turns")
+
+    # 8. A task (OR-02): create, start, observed work, answer, review.
+    flight = lambda t: t["state"]["state"] in ("running", "waiting_permission", "cancelling", "recovering")
+    before = len(sent_texts())
+    r = task("create", pane_id=pane, goal="write the report", max_turns=2)
+    t = r.get("result", {}).get("task")
+    check(t and t["state"]["state"] == "queued" and t["spec"]["identity"] == FAKE_ID,
+          "a task is created, bound to the session's account", r)
+    r = task("start", task_id=t["spec"]["id"], version=t["version"] - 1)
+    check(r.get("error", {}).get("code") == "conflict", "a stale version is refused", r)
+    r = task("start", task_id=t["spec"]["id"], version=t["version"])
+    check(r.get("result", {}).get("task", {}).get("state", {}).get("state") == "running", "the task starts", r)
+    r2 = turn(pane, "hello", "t-during-task")
+    check(r2.get("error", {}).get("code") == "busy", "an orchestrated turn is refused while the task runs", r2)
+    t = task_until(t["spec"]["id"], lambda t: not flight(t))
+    check(t and t["state"] == {"state": "done", "answer": "task done", "review": "unreviewed"},
+          "the task ends with the agent's answer, not yet reviewed", t)
+    check(any(e["kind"] == "tool" and e["detail"] == "Write" for e in t["events"]),
+          "the agent's work was observed", t and t["events"])
+    check(sent_texts()[before:] == ["write the report"], "exactly the goal reached the agent, once",
+          sent_texts()[before:])
+    r = task("review", task_id=t["spec"]["id"], version=t["version"], accepted=True)
+    check(r.get("result", {}).get("task", {}).get("state", {}).get("review") == "accepted", "the user accepts it", r)
+    l1 = task("list", pane_id=pane)["result"]
+    l2 = task("list", pane_id=pane)["result"]
+    check(l1 == l2 and l1["halted"] is None, "two clients see the same tasks", l1)
+
+    # 9. Cancelling a running task.
+    t = task("create", pane_id=pane, goal="long task")["result"]["task"]
+    t = task("start", task_id=t["spec"]["id"], version=t["version"])["result"]["task"]
+    t = task_until(t["spec"]["id"], lambda t: any(e["detail"] == "Read" for e in t["events"]))
+    r = call("deck.orch.cancel", {"pane_id": pane})
+    check(r.get("error", {}).get("code") == "busy", "the pane's turn cancel points to the task", r)
+    r = task("cancel", task_id=t["spec"]["id"], version=t["version"])
+    check(r.get("result", {}).get("task", {}).get("state", {}).get("state") == "cancelling", "cancel is accepted", r)
+    t = task_until(t["spec"]["id"], lambda t: not flight(t))
+    check(t and t["state"] == {"state": "cancelled", "confirmed": True}, "the agent confirmed the interrupt", t)
+
+    # 10. The server restarts mid-turn: the task is reconciled with the
+    # session, not sent again.
+    before = len(sent_texts())
+    t = task("create", pane_id=pane, goal="survive a restart")["result"]["task"]
+    task("start", task_id=t["spec"]["id"], version=t["version"])
+    task_until(t["spec"]["id"], lambda t: any(e["detail"] == "Grep" for e in t["events"]))
+    call("server.stop")
+    try:
+        server.wait(20)
+    except Exception:
+        server.kill()
+    server = start_server()
+    wait_server()
+    for _ in range(60):
+        agents = call("deck.agent.list")["result"]["agents"]
+        if agents and agents[0]["connected"]:
+            break
+        time.sleep(0.5)
+    t = task_until(t["spec"]["id"], lambda t: not flight(t), wait=30)
+    # Where the pane's agent outlived the server the turn is followed to its
+    # end; where the restart replaced it (Windows: the server owns the
+    # panes' consoles) the turn's outcome is unknown and stays so.
+    replaced = t and t["turns"] and (t["turns"][-1]["outcome"] or {}).get("detail") == "the agent host was replaced"
+    if replaced:
+        check(t["state"]["state"] == "uncertain",
+              "after the restart replaced the agent the task is uncertain, not done", t)
+        r = task("recover", task_id=t["spec"]["id"], version=t["version"], action="abandon")
+        check(r.get("result", {}).get("task", {}).get("state", {}).get("state") == "failed",
+              "the user can abandon an uncertain task", r)
+    else:
+        check(t and t["state"].get("answer") == "after restart",
+              "after the restart the task follows the same turn to its end", t)
+    check(len(sent_texts()) - before == 1, "the goal was sent once across the restart", sent_texts()[before:])
 finally:
     try:
         call("server.stop")

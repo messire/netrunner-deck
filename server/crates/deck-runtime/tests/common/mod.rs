@@ -26,3 +26,19 @@ pub fn long_command(secs: u32) -> String {
         format!("sleep {secs}")
     }
 }
+
+/// The fake agent example (`cargo build --examples` first).
+pub fn fake_agent() -> PathBuf {
+    let name = if cfg!(windows) {
+        "fake_agent.exe"
+    } else {
+        "fake_agent"
+    };
+    // `<target>/<profile>/examples/`: the test binary sits in `deps/` below
+    // the profile folder, deeper with cargo's separate build directory.
+    let exe = std::env::current_exe().unwrap();
+    exe.ancestors()
+        .map(|dir| dir.join("examples").join(name))
+        .find(|path| path.exists())
+        .unwrap_or_else(|| panic!("build the example first (next to {})", exe.display()))
+}

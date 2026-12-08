@@ -211,6 +211,28 @@ export type OrchBilling = {
   capabilities: { negotiated: boolean; agent_version: string | null; support: { capability: string; support: "yes" | "no" | "unknown" }[] };
 };
 
+/** `deck.orch.task.*`: one managed task over a session (OR-02). */
+export type OrchTaskState =
+  | { state: "queued" }
+  | { state: "running"; turn: string }
+  | { state: "waiting_permission"; turn: string; request_ids: string[] }
+  | { state: "waiting_subscription"; reasons: string[]; resets_at_ms: number | null }
+  | { state: "cancelling"; turn: string }
+  | { state: "done"; answer: string; review: "unreviewed" | "accepted" | "rejected" }
+  | { state: "failed"; reason: string }
+  | { state: "cancelled"; confirmed: boolean }
+  | { state: "uncertain"; detail: string }
+  | { state: "recovering"; turn: string };
+export type OrchTask = {
+  spec: { id: string; pane: string; goal: string; identity: string; created_ms: number;
+          limits: { max_turns: number; max_duration_ms: number; turn_timeout_ms: number } };
+  state: OrchTaskState;
+  version: number;
+  turns: { id: string; kind: "goal" | "continue"; outcome: { kind: string; [k: string]: unknown } | null }[];
+  events: { at_ms: number; kind: string; detail: string }[];
+  updated_ms: number;
+};
+
 /**
  * A headless Claude pane reports the agent label `deck-claude` (so Deck can
  * tell it from a terminal one); everywhere it is shown it is just Claude.

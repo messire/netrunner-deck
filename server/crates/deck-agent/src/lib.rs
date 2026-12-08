@@ -635,6 +635,31 @@ enum Pin {
 /// What a (re)subscribing client is sent: the current turn, the session's
 /// meta events and every open permission request, in seq order.
 ///
+/// A message that starts a turn: the user's (or the orchestrator's) text,
+/// not a tool result, an interrupt note or a local command's output.
+fn is_prompt(msg: &Value) -> bool {
+    let text = match msg.pointer("/message/content") {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Array(parts)) => {
+            if parts
+                .iter()
+                .any(|p| p.get("type").and_then(Value::as_str) == Some("tool_result"))
+            {
+                return false;
+            }
+            parts
+                .iter()
+                .filter_map(|p| p.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join("")
+        }
+        _ => return false,
+    };
+    !text.is_empty()
+        && !text.starts_with("[Request interrupted")
+        && !text.starts_with("<local-command")
+}
+
 /// A turn's full history is in the transcript, so at each `result` the
 /// buffer drops what came before it; this keeps a long session small.
 #[derive(Debug, Default)]
@@ -664,6 +689,10 @@ impl Backlog {
                 ("deck_host", _) if msg.get("state").and_then(Value::as_str) == Some("running") => {
                     Pin::Meta("running")
                 }
+                // The turn's own message stays next to its result, so a
+                // reader that comes later (the orchestrator after a
+                // restart) can tell whose turn the result ended.
+                ("user", _) if is_prompt(msg) => Pin::Meta("prompt"),
                 _ => Pin::None,
             }
         };

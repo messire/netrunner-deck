@@ -956,3 +956,15 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .orch-reasons{margin:0 0 8px;padding-left:16px;font:12px var(--fm);color:var(--txt)}
 .orch-confirm{margin-bottom:8px}
 .orch-sub{font:700 11px var(--fh);letter-spacing:1.5px;color:var(--yel);margin:4px 0}
+.orch-task-new{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.orch-task-new textarea{font:12px var(--fm);background:transparent;color:var(--txt);border:1px solid var(--line);padding:4px;resize:vertical}
+.orch-task{border:1px solid var(--line);border-left:2px solid var(--mut);padding:6px 8px;margin-bottom:8px;font:12px var(--fm)}
+.orch-task.t-running,.orch-task.t-cancelling,.orch-task.t-recovering{border-left-color:var(--grn)}
+.orch-task.t-waiting_permission,.orch-task.t-waiting_subscription,.orch-task.t-uncertain{border-left-color:var(--yel)}
+.orch-task.t-failed{border-left-color:var(--red)}
+.orch-task-stage{font-weight:700;letter-spacing:1px;margin-bottom:2px}
+.orch-task-goal{color:var(--txt);white-space:pre-wrap;overflow-wrap:anywhere;margin-bottom:4px}
+.orch-task-why{color:var(--yel);margin-bottom:4px;overflow-wrap:anywhere}
+.orch-task-answer pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;margin:2px 0 4px;color:var(--txt)}
+.orch-task-events{margin:0 0 4px;padding-left:14px;color:var(--mut)}.orch-task-events span{color:var(--txt)}
+.orch-task-acts{display:flex;flex-wrap:wrap;gap:4px}

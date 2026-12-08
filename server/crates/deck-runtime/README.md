@@ -54,6 +54,10 @@ protocol, shared with deck-server) and `sha2` (the account hash).
   `subscription` / `limit_reached` / `unknown` / `refused` and its
   reasons); `probe` (settings files, `claude auth status`); `runner` (the
   gate and the journal of orchestrated turns).
+- `task` (OR-02, [ADR 0008](../../../docs/adr/0008-managed-tasks.md)):
+  `Engine` over a `Host` — one managed task per session at a time, the
+  state table (`allowed`), the task journal and snapshot, local limits,
+  cancel, and reconciliation with the session after a restart.
 
 ## Tests
 
@@ -62,7 +66,7 @@ cargo test -p deck-runtime
 cargo clippy -p deck-runtime --all-targets -- -D warnings
 ```
 
-`tests/agent.rs` runs `examples/fake_agent.rs`, a deterministic stand-in
+`tests/agent.rs` and `tests/task.rs` run `examples/fake_agent.rs`, a deterministic stand-in
 for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
 network access or money.

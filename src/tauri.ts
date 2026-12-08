@@ -201,11 +201,52 @@ const fake = (() => {
     }
     return { queued: false };
   };
+  // deck.orch.* (billing verdict and OR-02 tasks), in memory.
+  type StandTask = { spec: Record<string, unknown> & { id: string; pane: string; goal: string; created_ms: number; limits: Record<string, number> };
+    state: Record<string, unknown> & { state: string }; version: number; turns: { id: string; kind: string; outcome: unknown }[];
+    events: { at_ms: number; kind: string; detail: string }[]; updated_ms: number };
+  const orchTasks = new Map<string, StandTask>();
+  const orchSet = (t: StandTask, state: StandTask["state"]) => { t.state = state; t.version++; t.updated_ms = Date.now(); };
+  const orchCall = (method: string, p: Record<string, unknown>): unknown => {
+    if (method === "billing") return {
+      billing: { mode: "subscription", reasons: [], plan: "Claude Pro", identity: "acct-0123456789abcdef", extra_usage: "off", resets_at_ms: null, agent_version: "2.1.336" },
+      capabilities: { negotiated: true, agent_version: "2.1.336", support: [{ capability: "start_turn", support: "yes" }, { capability: "remaining_limit", support: "unknown" }] },
+    };
+    if (method === "task.list") return { tasks: [...orchTasks.values()].filter((t) => t.spec.pane === p.pane_id), halted: null };
+    if (method === "task.create") {
+      const id = `task-${Date.now()}`;
+      const t: StandTask = { spec: { id, pane: String(p.pane_id), goal: String(p.goal), identity: "acct-0123456789abcdef", created_ms: Date.now(),
+        limits: { max_turns: 3, max_duration_ms: 7_200_000, turn_timeout_ms: 3_600_000 } }, state: { state: "queued" }, version: 1, turns: [], events: [], updated_ms: Date.now() };
+      orchTasks.set(id, t); return { task: t };
+    }
+    const t = orchTasks.get(String(p.task_id));
+    if (!t) throw new Error(`no task ${p.task_id}`);
+    if (p.version !== undefined && p.version !== t.version) throw new Error(`the task changed (version ${t.version}): reload it`);
+    if (method === "task.start") {
+      const turn = `turn-${Date.now()}`;
+      t.turns.push({ id: turn, kind: t.turns.length ? "continue" : "goal", outcome: null });
+      orchSet(t, { state: "running", turn });
+      setTimeout(() => { t.events.push({ at_ms: Date.now(), kind: "tool", detail: "Edit" }); t.version++; }, 1500);
+      setTimeout(() => { if (t.state.state !== "running") return; t.turns[t.turns.length - 1].outcome = { kind: "completed" };
+        orchSet(t, { state: "done", answer: "Changed 2 files; tests pass.", review: "unreviewed" }); }, 4000);
+    } else if (method === "task.cancel") {
+      orchSet(t, t.state.state === "running" ? { state: "cancelling", turn: String(t.state.turn) } : { state: "cancelled", confirmed: true });
+      if (t.state.state === "cancelling") setTimeout(() => orchSet(t, { state: "cancelled", confirmed: true }), 1000);
+    } else if (method === "task.review") {
+      orchSet(t, { ...t.state, review: p.accepted ? "accepted" : "rejected" });
+    } else if (method === "task.recover") {
+      orchSet(t, { state: "failed", reason: "abandoned after an uncertain outcome" });
+    } else if (method === "task.get") {
+      return { task: t };
+    } else throw new Error(`the server refused deck.orch.${method}: unknown method`);
+    return { task: t };
+  };
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
     await new Promise((r) => setTimeout(r, 30));
     switch (cmd) {
       case "agent_watch": if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
       case "agent_unwatch": return null;
+      case "orch_call": return JSON.parse(JSON.stringify(orchCall(String(args.method), (args.params ?? {}) as Record<string, unknown>)));
       case "agent_call": return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_read": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };

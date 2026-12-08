@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { api, type OrchBilling } from "../api";
 import { splitId } from "../servers";
+import OrchTasks from "./OrchTasks";
 
 /**
  * The chat's ORCH panel: may orchestration use this session (billing
@@ -30,7 +31,7 @@ export default function OrchPanel(p: { paneId: string; onClose: () => void }) {
   const confirm = (off: boolean) => act("confirm_credits_off", { off });
   return (
     <aside class="agents-side orch-panel">
-      <div class="ag-head">ORCH <span class="micro">billing · capabilities</span>
+      <div class="ag-head">ORCH <span class="micro">billing · capabilities · tasks</span>
         <button class="x" title="refresh" onClick={() => void refetch()}>↻</button>
         <button class="x" title="close" onClick={p.onClose}>×</button>
       </div>
@@ -69,6 +70,7 @@ export default function OrchPanel(p: { paneId: string; onClose: () => void }) {
               <div class="orch-kv">
                 <For each={d().capabilities.support}>{(c) => <><span>{c.capability.replace(/_/g, " ")}</span><b class={`s-${c.support}`}>{c.support}</b></>}</For>
               </div>
+              <OrchTasks paneId={p.paneId} />
             </>
           )}</Show>
         </Show>

@@ -10,12 +10,15 @@
 //! - [`store`]: durable journal, exclusive ownership, atomic snapshots and
 //!   the intent-before-action recovery rule (tasks, queue, memory);
 //! - [`exec`]: our own process executor for local deterministic checks;
+//! - [`task`]: one managed task over a session: state machine, durable
+//!   journal and recovery (OR-02);
 //! - [`telemetry`]: neutral figures where unknown is never zero;
 //! - [`CancelToken`].
 
 pub mod agent;
 pub mod exec;
 pub mod store;
+pub mod task;
 pub mod telemetry;
 
 use std::sync::atomic::{AtomicBool, Ordering};
