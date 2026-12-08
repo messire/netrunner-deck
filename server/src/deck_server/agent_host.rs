@@ -520,7 +520,12 @@ fn run_claude(host: &Arc<Host>, options: &Options, session: proto::Session<'_>) 
     *host.stdin.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
     let (proto::Session::New(id) | proto::Session::Resume(id)) = session;
-    host.emit(proto::running(id));
+    // `claude` runs in the host's folder (the pane's).
+    let cwd = std::env::current_dir().ok();
+    host.emit(proto::running(
+        id,
+        cwd.as_deref().and_then(std::path::Path::to_str),
+    ));
     let _ = host.write_stdin(&[proto::initialize()]);
 
     let errors = {

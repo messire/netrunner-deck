@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""End-to-end check of deck.orch.* on a real deck-server with a fake agent.
+
+    python3 orch_e2e.py <deck-server> <fake_agent> <scratch-dir>
+
+Starts <deck-server> on its own session with its config and state under
+<scratch-dir>, with <fake_agent> (deck-runtime's examples/fake_agent) as
+the only `claude` on PATH, opens one workspace (its pane runs `deck-server
+agent`, the real host) and drives deck.orch.* through the server's API.
+Before anything is sent it checks that the pane runs the fake (its account
+and its log): it never talks to a real agent. Exits non-zero on the first
+failed check. Needs no account, network or money.
+"""
+import hashlib
+import json
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import time
+
+exe, fake, root = (os.path.abspath(a) for a in sys.argv[1:4])
+WINDOWS = os.name == "nt"
+SESSION = "orch-e2e"
+FAKE_ID = "acct-" + hashlib.sha256(b"user@example.com").hexdigest()[:16]
+
+shutil.rmtree(root, ignore_errors=True)
+os.makedirs(os.path.join(root, "bin"))
+os.makedirs(os.path.join(root, "work"))
+claude = os.path.join(root, "bin", "claude.exe" if WINDOWS else "claude")
+shutil.copy(fake, claude)
+log_path = os.path.join(root, "fake.log")
+scenario_path = os.path.join(root, "scenario.json")
+json.dump({
+    "auth_status": {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty",
+                    "subscriptionType": "pro", "email": "user@example.com",
+                    "loginExpiresAt": "2099-01-01T00:00:00.000Z"},
+    "account": {"email": "user@example.com", "subscriptionType": "Claude Pro", "apiProvider": "firstParty"},
+    "version": "2.1.336",
+    "turns": [
+        [{"$text": "done"}],
+        [{"$text": "working"}, {"$wait_interrupt": True}],
+        [{"type": "rate_limit_event", "rate_limit_info": {"status": "allowed_warning", "utilization": 0.9, "overageEnabled": True}},
+         {"$text": "almost out"}],
+        [{"type": "rate_limit_event", "rate_limit_info": {"status": "rejected", "resetsAt": 4102444800}},
+         {"type": "assistant", "error": "rate_limit", "message": {"role": "assistant", "content": [{"type": "text", "text": "You've hit your limit"}]}},
+         {"$result": {"subtype": "success", "is_error": True, "api_error_status": 429}}],
+    ],
+}, open(scenario_path, "w"))
+
+env = {k: v for k, v in os.environ.items()
+       if not k.startswith(("ANTHROPIC_", "CLAUDE_CODE_USE_"))}
+env.update({
+    "XDG_CONFIG_HOME": os.path.join(root, "config"),
+    "XDG_STATE_HOME": os.path.join(root, "state"),
+    "PATH": os.path.join(root, "bin") + os.pathsep + env.get("PATH", ""),
+    "FAKE_AGENT_SCENARIO": scenario_path,
+    "FAKE_AGENT_LOG": log_path,
+})
+
+
+def sock():
+    for d, _, files in os.walk(env["XDG_CONFIG_HOME"]):
+        if "herdr.sock" in files and d.endswith(SESSION):
+            return os.path.join(d, "herdr.sock")
+    return None
+
+
+n = 0
+
+
+def call(method, params=None):
+    global n
+    n += 1
+    line = (json.dumps({"id": str(n), "method": method, "params": params or {}}) + "\n").encode()
+    for attempt in range(50):
+        try:
+            if WINDOWS:
+                f = open("\\\\.\\pipe\\" + sock(), "r+b", buffering=0)
+                f.write(line)
+                read = lambda: f.read(1)
+            else:
+                f = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+                f.connect(sock())
+                f.sendall(line)
+                read = lambda: f.recv(1)
+            break
+        except OSError:
+            # The server's pipe may be busy with another connection.
+            if attempt == 49:
+                raise
+            time.sleep(0.1)
+    out = b""
+    try:
+        while not out.endswith(b"\n"):
+            c = read()
+            if not c:
+                break
+            out += c
+    finally:
+        f.close()
+    return json.loads(out)
+
+
+failures = []
+
+
+def check(cond, what, detail=None):
+    print(("ok   " if cond else "FAIL ") + what + ("" if cond or detail is None else f": {detail}"))
+    if not cond:
+        failures.append(what)
+    return cond
+
+
+def user_messages():
+    if not os.path.exists(log_path):
+        return 0
+    return sum(1 for l in open(log_path) if l.startswith("USER "))
+
+
+def billing(pane):
+    return call("deck.orch.billing", {"pane_id": pane})["result"]["billing"]
+
+
+def turn(pane, text, turn_id, **extra):
+    return call("deck.orch.turn", {"pane_id": pane, "text": text, "turn": turn_id, **extra})
+
+
+def finished(turn_id, wait=15):
+    end = time.time() + wait
+    while time.time() < end:
+        for t in call("deck.orch.turns", {"limit": 200})["result"]["turns"]:
+            e = t["entry"]
+            if e["type"] == "finished" and e["turn"] == turn_id:
+                return e
+        time.sleep(0.3)
+    return None
+
+
+server = subprocess.Popen([exe, "--foreground", "--session", SESSION], env=env,
+                          stdout=open(os.path.join(root, "server.out"), "w"),
+                          stderr=subprocess.STDOUT)
+try:
+    for _ in range(120):
+        try:
+            if sock():
+                call("pane.list")
+                break
+        except OSError:
+            pass
+        time.sleep(0.5)
+    else:
+        sys.exit("the server did not come up")
+    call("workspace.create", {"cwd": os.path.join(root, "work")})
+    pane = None
+    for _ in range(60):
+        agents = call("deck.agent.list")["result"]["agents"]
+        if agents and agents[0]["connected"] and agents[0]["session_id"]:
+            pane = agents[0]["pane_id"]
+            # Wait for the agent's account (initialize answer).
+            if billing(pane)["agent_version"]:
+                break
+        time.sleep(0.5)
+    if not check(pane is not None, "a headless agent pane is up"):
+        sys.exit(1)
+
+    b = billing(pane)
+    started_fake = os.path.exists(log_path) and any(
+        l.startswith("ARGS ") and not l.startswith("ARGS auth") for l in open(log_path))
+    if not (b["identity"] == FAKE_ID and started_fake):
+        sys.exit(f"ABORT: the pane does not run the fake agent (identity {b['identity']}); nothing was sent")
+
+    # 1. Unconfirmed usage credits block automation; nothing reaches the agent.
+    check(b["mode"] == "unknown", "billing is unknown before the user confirms", b)
+    r = turn(pane, "hello", "t-blocked")
+    check(r.get("error", {}).get("code") == "billing_blocked", "a turn is refused while unknown", r)
+    check(user_messages() == 0, "nothing was sent while refused")
+
+    # 2. Confirmed: a turn through the real host, journaled, without its text.
+    call("deck.orch.confirm_credits_off", {"identity": FAKE_ID, "off": True})
+    check(billing(pane)["mode"] == "subscription", "billing is subscription after the confirmation")
+    r = turn(pane, "hello", "t-a")
+    check(r.get("result", {}).get("turn") == "t-a", "the turn starts", r)
+    e = finished("t-a")
+    check(e and e["outcome"] == {"kind": "completed", "text": "done"}, "the turn completes", e)
+    check(user_messages() == 1, "the agent got exactly one message")
+    journal = open(os.path.join(env["XDG_CONFIG_HOME"], *(
+        [d for d in os.listdir(env["XDG_CONFIG_HOME"]) if d.startswith("deck-server")][:1]),
+        "orchestrator", "turns", "journal.jsonl")).read()
+    check("hello" not in journal, "the text sent is not journaled")
+    check("user@example.com" not in journal, "the account address is not journaled")
+
+    # 3. One orchestrated turn per pane; cancel interrupts it.
+    turn(pane, "long job", "t-b")
+    time.sleep(1)
+    r = turn(pane, "another", "t-c")
+    check(r.get("error", {}).get("code") == "busy", "a second turn in the pane is refused", r)
+    r = call("deck.orch.cancel", {"pane_id": pane})
+    check(r.get("result", {}).get("ok") is True, "cancel is accepted", r)
+    e = finished("t-b")
+    check(e and e["outcome"]["kind"] == "interrupted" and not e["foreign_input"],
+          "the cancelled turn ends interrupted, with no foreign input", e)
+    check(user_messages() == 2, "the refused turn sent nothing")
+
+    # 4. Ids are single use; the account is bound.
+    r = turn(pane, "again", "t-a")
+    check(r.get("error", {}).get("code") == "invalid_params", "a used turn id is refused", r)
+    r = turn(pane, "x", "t-d", identity="acct-0000000000000000")
+    check(r.get("error", {}).get("code") == "billing_blocked", "another account is refused", r)
+
+    # 5. Usage credits reported on mid-turn: the turn is stopped and the
+    #    account stays refused after the stream's buffer dropped the event.
+    turn(pane, "work", "t-e")
+    e = finished("t-e")
+    check(e is not None, "the credits turn ended", e)
+    time.sleep(0.5)
+    b = billing(pane)
+    check(b["mode"] == "refused" and b["extra_usage"] == "on",
+          "credits on stays refused after the turn", b)
+    r = turn(pane, "more", "t-f")
+    check(r.get("error", {}).get("code") == "billing_blocked", "no turn while credits are on", r)
+    call("deck.orch.confirm_credits_off", {"identity": FAKE_ID, "off": True})
+    check(billing(pane)["mode"] == "subscription", "confirming again after turning credits off allows turns")
+
+    # 6. The limit: held for the account, with its reset time, then cleared.
+    turn(pane, "big job", "t-g")
+    e = finished("t-g")
+    check(e and e["outcome"]["kind"] == "limit_reached", "the limit ends the turn", e)
+    b = billing(pane)
+    check(b["mode"] == "limit_reached" and b["resets_at_ms"] == 4102444800000,
+          "the account is held at the limit with its reset time", b)
+    sent = user_messages()
+    r = turn(pane, "more", "t-h")
+    check(r.get("error", {}).get("code") == "billing_blocked", "no turn at the limit", r)
+    check(user_messages() == sent, "nothing was sent at the limit")
+    call("deck.orch.clear_limit", {"identity": FAKE_ID})
+    check(billing(pane)["mode"] == "subscription", "the user can clear the limit")
+
+    # 7. A second client sees the same journal.
+    a = call("deck.orch.turns", {"limit": 200})["result"]["turns"]
+    b2 = call("deck.orch.turns", {"limit": 200})["result"]["turns"]
+    check(a == b2 and len(a) > 0, "two clients read the same turns")
+finally:
+    try:
+        call("server.stop")
+    except Exception:
+        pass
+    try:
+        server.wait(20)
+    except Exception:
+        server.kill()
+    # Pane hosts outlive a stopped server: end ours (and their agents).
+    if WINDOWS:
+        subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @('%s','%s') } | "
+                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA 0 }" % (exe, claude)])
+    else:
+        subprocess.run(["pkill", "-f", claude])
+        subprocess.run(["pkill", "-f", exe + " agent"])
+
+print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
+sys.exit(1 if failures else 0)

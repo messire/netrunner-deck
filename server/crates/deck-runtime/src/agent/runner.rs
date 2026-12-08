@@ -91,6 +91,27 @@ impl TurnJournal {
         self.store.records()
     }
 
+    /// The turn id was used before (journaled as refused or started).
+    pub fn used(&self, turn: &str) -> bool {
+        self.store.records().iter().any(|r| {
+            matches!(&r.entry, TurnEntry::Started { turn: t, .. } | TurnEntry::Refused { turn: t, .. } if t == turn)
+        })
+    }
+
+    /// The account of `pane`'s latest started turn.
+    pub fn last_identity(&self, pane: &str) -> Option<String> {
+        self.store
+            .records()
+            .iter()
+            .rev()
+            .find_map(|r| match &r.entry {
+                TurnEntry::Started {
+                    pane: p, identity, ..
+                } if p == pane => identity.clone(),
+                _ => None,
+            })
+    }
+
     pub fn is_open(&self, turn: &str) -> bool {
         self.store
             .open_intents()
@@ -111,6 +132,8 @@ pub enum StartError {
     Refused(AdapterError),
     /// The journal could not record the intent: nothing was sent.
     Journal(StoreError),
+    /// The turn id was used before.
+    Duplicate,
 }
 
 /// The gate and the send: refuses (journaled) unless `billing` allows
@@ -124,42 +147,38 @@ pub fn start<S: AgentSession>(
     text: &str,
     billing: &BillingState,
 ) -> Result<(), StartError> {
+    // The id check and the entry are one step under the journal's lock.
+    let mut j = journal_.lock().unwrap_or_else(PoisonError::into_inner);
+    if j.used(turn) {
+        return Err(StartError::Duplicate);
+    }
     if !billing.allows_automation() {
         let reasons = billing.reasons.clone();
-        journal(
-            journal_,
-            TurnEntry::Refused {
-                turn: turn.into(),
-                pane: pane.into(),
-                reasons: reasons.clone(),
-            },
-        )
+        j.append(TurnEntry::Refused {
+            turn: turn.into(),
+            pane: pane.into(),
+            reasons: reasons.clone(),
+        })
         .map_err(StartError::Journal)?;
         return Err(StartError::Refused(AdapterError::BillingBlocked(reasons)));
     }
-    journal(
-        journal_,
-        TurnEntry::Started {
-            turn: turn.into(),
-            pane: pane.into(),
-            identity: billing.identity.clone(),
-            text_chars: text.chars().count(),
-        },
-    )
+    j.append(TurnEntry::Started {
+        turn: turn.into(),
+        pane: pane.into(),
+        identity: billing.identity.clone(),
+        text_chars: text.chars().count(),
+    })
     .map_err(StartError::Journal)?;
     if let Err(e) = session.start_turn(turn, text, billing) {
-        let _ = journal(
-            journal_,
-            TurnEntry::Finished {
-                turn: turn.into(),
-                outcome: TurnOutcome::Failed {
-                    subtype: "not_sent".into(),
-                    message: e.to_string(),
-                },
-                usage: None,
-                foreign_input: false,
+        let _ = j.append(TurnEntry::Finished {
+            turn: turn.into(),
+            outcome: TurnOutcome::Failed {
+                subtype: "not_sent".into(),
+                message: e.to_string(),
             },
-        );
+            usage: None,
+            foreign_input: false,
+        });
         return Err(StartError::Refused(e));
     }
     Ok(())

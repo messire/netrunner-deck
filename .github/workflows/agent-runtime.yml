@@ -100,3 +100,11 @@ jobs:
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: build deck-server (not published)
         run: cargo build --release --locked --bin deck-server
+      # deck.orch.* through a real deck-server and pane host, with the fake
+      # agent as the only `claude` (the script refuses to go on otherwise).
+      - name: orchestrator end to end (fake agent)
+        shell: bash
+        run: |
+          cargo build --locked -p deck-runtime --examples
+          ext=${{ runner.os == 'Windows' && '.exe' || '' }}
+          ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/orch_e2e.py             "target/release/deck-server$ext" "target/debug/examples/fake_agent$ext"             "${{ runner.temp }}/orch-e2e"

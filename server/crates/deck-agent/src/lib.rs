@@ -215,9 +215,10 @@ pub mod proto {
     }
 
     /// `claude` started on this conversation: clients know the session id
-    /// (and can show its transcript) before `claude` says anything.
-    pub fn running(session_id: &str) -> Value {
-        json!({ "type": "deck_host", "state": "running", "detail": null, "session_id": session_id })
+    /// (and can show its transcript) before `claude` says anything. `cwd`
+    /// is the folder it runs in (its project settings are read there).
+    pub fn running(session_id: &str, cwd: Option<&str>) -> Value {
+        json!({ "type": "deck_host", "state": "running", "detail": null, "session_id": session_id, "cwd": cwd })
     }
 }
 

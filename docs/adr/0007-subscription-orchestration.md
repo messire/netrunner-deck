@@ -44,6 +44,16 @@ subscription. Anything unconfirmed blocks it, with the reason shown.
   `apiKeySource`, `rate_limit_event`, rate-limit errors, paid-usage
   fields). `identity` is `acct-` + 16 hex of SHA-256 of the account's
   address: the address itself is never stored, shown or journaled.
+* `ledger`: per account, durable: the user's confirmation that usage
+  credits are off, and every billing signal any session of the account
+  reported (usage credits on, paid usage, the limit and its reset,
+  allowed again). deck-server feeds it from every event of every
+  headless session as it arrives, so a signal holds after the stream's
+  buffer dropped it, after a restart, and for the account's other
+  sessions. Credits on or paid usage refuse until the user confirms
+  again; a limit holds until its reset time, a session's "allowed", or
+  the user's word when no reset time was given. Replayed old events can
+  only make it stricter.
 * `runner`: the gate and the journal of orchestrated turns (`refused`,
   `started` intent, `finished`); the text sent is never journaled, only
   its length. A `started` left open by a stopped orchestrator is closed
@@ -56,11 +66,17 @@ parse like `deck.agent.*`:
 
 * `deck.orch.billing {pane_id}` → `{billing, capabilities}`.
 * `deck.orch.confirm_credits_off {identity, off}`: the user's statement,
-  per account, that usage credits are off (journaled under the server's
-  config folder, `orchestrator/billing`).
+  per account, that usage credits are off; `deck.orch.clear_limit
+  {identity}` (both in the ledger, `orchestrator/ledger`).
 * `deck.orch.turn {pane_id, text, turn?, identity?, timeout_s?}` →
   `{turn, billing}`, `deck.orch.cancel {pane_id}`, `deck.orch.turns
-  {limit?}` (journal under `orchestrator/turns`).
+  {limit?}` (journal under `orchestrator/turns`). A turn is bound to
+  `identity`, else to the account of the pane's previous orchestrated
+  turn; it is sent only to a connected host (never queued for the next
+  process); the verdict also refuses a session whose account differs
+  from the current login, and is unknown while the session's folder (its
+  project settings) is not known: the host now reports it in its
+  `running` event.
 
 Deck: Tauri `orch_call`, `api.orchCall` / `api.orchBilling`, and the
 chat's ORCH panel (billing mode, reasons, plan, account hash, usage
@@ -99,8 +115,19 @@ credits, capabilities; the "usage credits are off" confirmation).
 * The shape of a quota-exhausted result is not documented; the tests use
   fixtures modelled on the documented `rate_limit_event` and rate-limit
   error. The real behaviour at the limit is not verified.
+* The server path is checked end to end by `server/scripts/orch_e2e.py`
+  (a real deck-server and pane host, the fake agent as `claude`; CI on
+  Linux and Windows).
 * The opt-in real smoke (a harmless orchestrated turn on a confirmed
   subscription with usage credits off) needs the user's confirmation and
   is not done. Mandatory CI never runs a real agent.
+* The agent's environment is taken as deck-server's own (panes inherit
+  it); a login shell or launcher adding variables only for the agent is
+  not seen.
+* The agent's answer (`Completed.text`) is journaled; the text sent is
+  not.
+* An interrupt the agent ignores is recorded lost after a grace period;
+  the process is not killed (the account stays refused if a paid signal
+  caused it).
 * Existing sessions are unchanged: nothing is automated unless asked for
   through `deck.orch.turn`.

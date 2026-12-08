@@ -247,6 +247,14 @@ pub struct BillingFacts {
     pub extra_usage_confirmed_for: Option<String>,
     /// The identity a task is bound to: another one is an account change.
     pub expected_identity: Option<String>,
+    /// The account's durable standing (deck-server's ledger), for the
+    /// identity the verdict names. When set it replaces the stream's own
+    /// credits, paid and limit facts, which a trimmed buffer may have lost,
+    /// and `extra_usage_confirmed_for`.
+    pub standing: Option<super::ledger::Standing>,
+    /// Why the session's project settings could not be read (its working
+    /// folder is not known).
+    pub project_unknown: Option<String>,
     pub now_ms: u64,
 }
 
@@ -256,6 +264,9 @@ pub fn classify(facts: &BillingFacts) -> BillingState {
     let mut unknown: Vec<String> = Vec::new();
     let s = &facts.session;
 
+    if let Some(why) = &facts.project_unknown {
+        unknown.push(why.clone());
+    }
     for name in &facts.env_conflicts {
         refused.push(format!("{name} is set in the agent's environment"));
     }
@@ -337,6 +348,13 @@ pub fn classify(facts: &BillingFacts) -> BillingState {
         },
     }
 
+    let login = facts.auth.as_ref().and_then(|a| a.identity.as_ref());
+    if let (Some(login), Some(session)) = (login, s.account_identity.as_ref()) {
+        if login != session {
+            refused
+                .push("the session runs another account than the current login: restart it".into());
+        }
+    }
     if let (Some(expected), Some(now)) = (&facts.expected_identity, &identity) {
         if expected != now {
             refused.push("the signed-in account changed since the task started".into());
@@ -346,10 +364,29 @@ pub fn classify(facts: &BillingFacts) -> BillingState {
         unknown.push("the signed-in account cannot be confirmed".into());
     }
 
-    let extra_usage = if s.overage_enabled == Some(true) {
-        refused.push("usage credits are on for this account: work could go on at extra charge; turn them off in the account's usage settings".into());
+    let (overage, confirmed_off, paid, limit) = match &facts.standing {
+        Some(st) => {
+            refused.extend(st.refused.iter().cloned());
+            (
+                st.credits_on,
+                identity.is_some() && st.credits_confirmed_off,
+                None,
+                st.limit,
+            )
+        }
+        None => (
+            s.overage_enabled == Some(true),
+            identity.is_some() && facts.extra_usage_confirmed_for == identity,
+            s.paid_signal.clone(),
+            s.limit_reached.then_some(s.resets_at_ms),
+        ),
+    };
+    let extra_usage = if overage {
+        if facts.standing.is_none() {
+            refused.push("usage credits are on for this account: work could go on at extra charge; turn them off in the account's usage settings".into());
+        }
         ExtraUsage::On
-    } else if identity.is_some() && facts.extra_usage_confirmed_for == identity {
+    } else if confirmed_off {
         ExtraUsage::Off
     } else {
         unknown.push(
@@ -357,15 +394,14 @@ pub fn classify(facts: &BillingFacts) -> BillingState {
         );
         ExtraUsage::Unknown
     };
-    if let Some(paid) = &s.paid_signal {
-        refused.push(paid.clone());
+    if let Some(paid) = paid {
+        refused.push(paid);
     }
 
     let (mode, reasons) = if !refused.is_empty() {
         (BillingMode::Refused, refused)
-    } else if s.limit_reached {
-        let when = s
-            .resets_at_ms
+    } else if let Some(resets_at_ms) = limit {
+        let when = resets_at_ms
             .map(|t| format!("resets at {}", format_iso(t)))
             .unwrap_or_else(|| "reset time unknown".into());
         (
@@ -385,7 +421,7 @@ pub fn classify(facts: &BillingFacts) -> BillingState {
         plan,
         identity,
         extra_usage,
-        resets_at_ms: s.limit_reached.then_some(s.resets_at_ms).flatten(),
+        resets_at_ms: limit.flatten(),
         agent_version: s.agent_version.clone(),
     }
 }
@@ -524,4 +560,56 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
     let d = doy - (153 * mp + 2) / 5 + 1;
     let m = if mp < 10 { mp + 3 } else { mp - 9 };
     (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+/// A billing fact one stream event states, for the [`super::ledger`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "signal", rename_all = "snake_case")]
+pub enum Signal {
+    /// The session reported usage credits on.
+    CreditsOn,
+    /// The session reported usage credits off.
+    CreditsOff,
+    /// A paid fallback or a purchase request.
+    Paid { detail: String },
+    /// The plan's limit is reached.
+    Limit { resets_at_ms: Option<u64> },
+    /// Requests are allowed again (a `rate_limit_event` said so).
+    Allowed,
+}
+
+/// The billing signals in one stream event.
+pub fn signals_of(msg: &Value) -> Vec<Signal> {
+    let mut f = SessionFacts::default();
+    f.observe(msg);
+    let mut out = Vec::new();
+    match f.overage_enabled {
+        Some(true) => out.push(Signal::CreditsOn),
+        Some(false) => out.push(Signal::CreditsOff),
+        None => {}
+    }
+    if let Some(detail) = f.paid_signal {
+        out.push(Signal::Paid { detail });
+    }
+    if f.limit_reached {
+        out.push(Signal::Limit {
+            resets_at_ms: f.resets_at_ms,
+        });
+    } else if msg.get("type").and_then(Value::as_str) == Some("rate_limit_event")
+        && matches!(
+            msg.pointer("/rate_limit_info/status")
+                .and_then(Value::as_str),
+            Some("allowed" | "allowed_warning")
+        )
+    {
+        out.push(Signal::Allowed);
+    }
+    out
+}
+
+/// The account (hash) an `initialize` answer names.
+pub fn account_of(msg: &Value) -> Option<String> {
+    let mut f = SessionFacts::default();
+    f.observe(msg);
+    f.account_identity
 }

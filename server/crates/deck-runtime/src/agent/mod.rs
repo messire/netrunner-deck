@@ -14,6 +14,7 @@
 
 pub mod billing;
 pub mod claude;
+pub mod ledger;
 pub mod pipe;
 pub mod probe;
 pub mod runner;
@@ -332,6 +333,13 @@ pub trait AgentSession: Send {
         -> Result<(), AdapterError>;
     /// Opens this existing conversation in the session's process.
     fn resume(&mut self, session_id: &str) -> Result<(), AdapterError>;
+    /// Takes a turn an earlier orchestrator sent (before a restart) as
+    /// ours, so the stream's echo and result are matched to it. Sends
+    /// nothing. Call it before reading any event of a fresh session.
+    fn adopt_turn(&mut self, turn: &str, text: &str) -> Result<(), AdapterError>;
+    /// The turn of ours the session follows, and whether the agent has
+    /// taken it (its message came back).
+    fn our_turn(&self) -> Option<(String, bool)>;
     /// The next event, or `None` when `timeout` passes first.
     fn next_event(&mut self, timeout: Duration) -> Option<AgentEvent>;
 }

@@ -274,10 +274,22 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
     deliver(pane_id, op)
 }
 
-/// Sends one operation to the pane's host, as a client's request would
-/// (the orchestrator's transport).
+/// Sends one operation to the pane's connected host (the orchestrator's
+/// transport). Never queued: a message held for a host that is not
+/// connected would reach the next process, whose billing nobody checked.
 pub(crate) fn send_op(pane_id: &str, op: Op) -> Result<(), String> {
-    deliver(pane_id, op).map(|_| ()).map_err(|(_, e)| e)
+    let mut reg = registry();
+    let agent = reg
+        .get_mut(pane_id)
+        .filter(|a| !a.epoch.is_empty())
+        .ok_or_else(|| format!("no headless agent in pane {pane_id}"))?;
+    if let Some((_, tx)) = &agent.inbox {
+        if tx.send(op.to_line()).is_ok() {
+            return Ok(());
+        }
+        agent.inbox = None;
+    }
+    Err("the agent host is not connected".into())
 }
 
 /// The pane's stream for the orchestrator: the buffered event lines now,
@@ -286,7 +298,9 @@ pub(crate) fn send_op(pane_id: &str, op: Op) -> Result<(), String> {
 pub(crate) fn tap(pane_id: &str) -> Option<(mpsc::Receiver<String>, Vec<String>)> {
     let (tx, rx) = mpsc::channel();
     let mut reg = registry();
-    let agent = reg.get_mut(pane_id).filter(|a| !a.epoch.is_empty())?;
+    let agent = reg
+        .get_mut(pane_id)
+        .filter(|a| !a.epoch.is_empty() && a.host_connected && a.inbox.is_some())?;
     let replay = agent
         .backlog
         .since(None)
@@ -401,6 +415,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     agent.backlog.push(seq, &msg);
     agent.tracker.observe(&msg);
+    crate::api::orch::observe(pane_id, &msg);
     let line = event_line(pane_id, epoch, seq, &msg.to_string());
     agent.broadcast(&line);
 }

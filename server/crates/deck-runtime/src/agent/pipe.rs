@@ -109,7 +109,11 @@ impl PipeTransport {
         let stdout = child.stdout.take().expect("piped");
         let stderr = child.stderr.take().expect("piped");
         let mut stdin = child.stdin.take().expect("piped");
-        Self::emit(&self.shared, &self.tx, proto::running(&self.session_id));
+        Self::emit(
+            &self.shared,
+            &self.tx,
+            proto::running(&self.session_id, self.config.cwd.to_str()),
+        );
         stdin
             .write_all(format!("{}\n", proto::initialize()).as_bytes())
             .map_err(|e| e.to_string())?;

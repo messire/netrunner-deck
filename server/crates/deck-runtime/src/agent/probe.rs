@@ -185,6 +185,8 @@ pub fn gather(input: &ProbeInput, session: &SessionFacts) -> BillingFacts {
         session: session.clone(),
         extra_usage_confirmed_for: None,
         expected_identity: None,
+        standing: None,
+        project_unknown: None,
         now_ms: crate::store::now_ms(),
     }
 }

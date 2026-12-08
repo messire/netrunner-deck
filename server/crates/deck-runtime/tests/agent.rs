@@ -258,11 +258,22 @@ fn paid_or_conflicting_configuration_is_refused() {
 
 #[test]
 fn expired_login_and_unsupported_version_block() {
+    // Signed in, but the login's expiry is past.
+    let mut scenario = subscription_scenario(json!([]));
+    scenario["auth_status"]["loginExpiresAt"] = json!("2001-01-01T00:00:00.000Z");
+    let fake = Fake::new("agent-expired", scenario);
+    let mut s = fake.session("44444444-4444-4444-8444-444444444444", false);
+    negotiated(&mut s);
+    let b = fake.billing(&s, true);
+    assert_eq!(b.mode, BillingMode::Refused);
+    assert!(b.reasons.iter().any(|r| r.contains("expired")), "{b:?}");
+
+    // Signed out.
     let mut scenario = subscription_scenario(json!([]));
     scenario["auth_status"] = json!({"loggedIn": false, "authMethod": "none"});
     scenario["auth_exit"] = json!(1);
-    let fake = Fake::new("agent-expired", scenario);
-    let mut s = fake.session("44444444-4444-4444-8444-444444444444", false);
+    let fake = Fake::new("agent-signed-out", scenario);
+    let mut s = fake.session("44444444-4444-4444-8444-444444444446", false);
     negotiated(&mut s);
     assert_eq!(fake.billing(&s, true).mode, BillingMode::Refused);
 

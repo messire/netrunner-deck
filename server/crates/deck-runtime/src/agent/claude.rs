@@ -443,6 +443,24 @@ impl<T: Transport> AgentSession for ClaudeSession<T> {
         Ok(())
     }
 
+    fn our_turn(&self) -> Option<(String, bool)> {
+        self.turn.as_ref().map(|t| (t.id.clone(), t.started))
+    }
+
+    fn adopt_turn(&mut self, turn: &str, text: &str) -> Result<(), AdapterError> {
+        if let Some(t) = &self.turn {
+            return Err(AdapterError::Busy(format!("turn {} is running", t.id)));
+        }
+        self.turn = Some(OurTurn {
+            id: turn.to_string(),
+            text: text.to_string(),
+            started: false,
+            cancel_requested: false,
+            foreign_input: false,
+        });
+        Ok(())
+    }
+
     fn cancel(&mut self) -> Result<(), AdapterError> {
         self.need(Capability::Interrupt)?;
         let Some(t) = self.turn.as_mut() else {

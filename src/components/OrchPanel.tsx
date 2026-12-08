@@ -19,14 +19,15 @@ export default function OrchPanel(p: { paneId: string; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false);
   const [err, setErr] = createSignal("");
   const [data, { refetch }] = createResource(() => p.paneId, (k) => api.orchBilling(k));
-  const confirm = async (off: boolean) => {
+  const act = async (method: string, params: Record<string, unknown>) => {
     const id = data()?.billing.identity;
     if (!id) return;
     setBusy(true); setErr("");
-    try { await api.orchCall(splitId(p.paneId).server, "confirm_credits_off", { identity: id, off }); await refetch(); }
+    try { await api.orchCall(splitId(p.paneId).server, method, { ...params, identity: id }); await refetch(); }
     catch (e) { setErr(String(e)); }
     finally { setBusy(false); }
   };
+  const confirm = (off: boolean) => act("confirm_credits_off", { off });
   return (
     <aside class="agents-side orch-panel">
       <div class="ag-head">ORCH <span class="micro">billing · capabilities</span>
@@ -55,6 +56,12 @@ export default function OrchPanel(p: { paneId: string; onClose: () => void }) {
                     <button class="abtn" disabled={busy()} onClick={() => void confirm(true)}
                       title="I checked claude.ai account settings: usage credits (extra usage) are off for this account">USAGE CREDITS ARE OFF</button>
                   </Show>
+                </div>
+              </Show>
+              <Show when={d().billing.mode === "limit_reached" && !d().billing.resets_at_ms && d().billing.identity}>
+                <div class="orch-confirm">
+                  <button class="abtn" disabled={busy()} onClick={() => void act("clear_limit", {})}
+                    title="the agent gave no reset time: say so once the plan's limit is over">LIMIT IS OVER</button>
                 </div>
               </Show>
               <Show when={err()}><div class="ag-empty">{err()}</div></Show>

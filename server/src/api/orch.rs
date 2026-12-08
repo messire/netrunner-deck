@@ -22,6 +22,9 @@
 //!   orchestrated turn.
 //! * `deck.orch.turns {limit?}` → `{turns: [{seq, at_ms, entry}]}`: the
 //!   journal's latest entries (never the text sent).
+//! * `deck.orch.clear_limit {identity}` → `{ok}`: the user says the
+//!   account's reached limit is over (when no reset time was given and no
+//!   session said so since).
 //! * `deck.orch.confirm_credits_off {identity, off}` → `{ok}`: the user
 //!   confirms (or withdraws the confirmation) that usage credits are off for
 //!   the account named by the hashed `identity`. The account's own usage
@@ -36,77 +39,67 @@ use std::time::{Duration, Instant};
 
 use deck_agent::Op;
 use deck_runtime::agent::billing::{self, BillingFacts, BillingState, SessionFacts};
+use deck_runtime::agent::ledger::{Ledger, LedgerEntry, Standing};
 use deck_runtime::agent::runner::{self, Command, StartError, TurnJournal};
 use deck_runtime::agent::{
     probe, AdapterError, AgentSession, Capabilities, ClaudeSession, Recv, Transport,
 };
-use deck_runtime::{Entry, Store};
-use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.orch.";
-
-/// The user's confirmations that usage credits are off, by identity.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum Ack {
-    CreditsOff { identity: String },
-    Withdrawn { identity: String },
-}
-
-impl Entry for Ack {}
 
 pub(crate) fn orch_dir() -> PathBuf {
     crate::config::config_dir().join("orchestrator")
 }
 
-fn acks() -> &'static Mutex<Option<Store<Ack>>> {
-    static ACKS: OnceLock<Mutex<Option<Store<Ack>>>> = OnceLock::new();
-    ACKS.get_or_init(|| {
-        Mutex::new(Store::open_or_create(orch_dir().join("billing"), "billing").ok())
-    })
+/// The accounts' ledger (`deck_runtime::agent::ledger`): reopened after a
+/// failed open or an uncertain write.
+fn with_ledger<T>(f: impl FnOnce(&mut Ledger) -> T) -> Result<T, String> {
+    static LEDGER: OnceLock<Mutex<Option<Ledger>>> = OnceLock::new();
+    let mut guard = LEDGER
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if guard.as_ref().is_none_or(Ledger::is_poisoned) {
+        *guard = Some(Ledger::open(orch_dir().join("ledger")).map_err(|e| e.to_string())?);
+    }
+    Ok(f(guard.as_mut().expect("opened above")))
 }
 
-/// Identities the user confirmed usage credits off for.
-pub(crate) fn credits_off(identity: &str) -> bool {
-    let guard = acks().lock().unwrap_or_else(PoisonError::into_inner);
-    let Some(store) = guard.as_ref() else {
-        return false;
-    };
-    let mut on = false;
-    for r in store.records() {
-        match &r.entry {
-            Ack::CreditsOff { identity: i } if i == identity => on = true,
-            Ack::Withdrawn { identity: i } if i == identity => on = false,
-            _ => {}
-        }
-    }
-    on
+/// The account each pane's session reported, from its `initialize` answer.
+fn pane_accounts() -> std::sync::MutexGuard<'static, HashMap<String, String>> {
+    static ACCOUNTS: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    ACCOUNTS
+        .get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
-fn set_credits_off(identity: &str, off: bool) -> Result<(), String> {
-    let mut guard = acks().lock().unwrap_or_else(PoisonError::into_inner);
-    if guard.as_ref().is_none_or(|s| s.is_poisoned()) {
-        *guard = Some(
-            Store::open_or_create(orch_dir().join("billing"), "billing")
-                .map_err(|e| e.to_string())?,
-        );
+/// Every event of every headless session passes here (from the agent
+/// registry, as it arrives): billing signals go to the account's ledger,
+/// so they hold beyond the trimmed buffer, a restart, and the session.
+pub(crate) fn observe(pane_id: &str, msg: &Value) {
+    if let Some(identity) = billing::account_of(msg) {
+        pane_accounts().insert(pane_id.to_string(), identity);
     }
-    let store = guard.as_mut().expect("opened above");
-    let entry = if off {
-        Ack::CreditsOff {
-            identity: identity.to_string(),
-        }
-    } else {
-        Ack::Withdrawn {
-            identity: identity.to_string(),
-        }
+    let signals = billing::signals_of(msg);
+    if signals.is_empty() {
+        return;
+    }
+    let Some(identity) = pane_accounts().get(pane_id).cloned() else {
+        return;
     };
-    store.append(entry).map(|_| ()).map_err(|e| e.to_string())
+    let _ = with_ledger(|l| {
+        for s in signals {
+            if let Err(e) = l.signal(&identity, pane_id, s) {
+                tracing::warn!(err = %e, "orchestrator ledger write failed");
+            }
+        }
+    });
 }
 
 /// What a pane's buffered stream says: billing facts, capabilities, and
-/// the session's working directory.
+/// the folder the session runs in.
 pub(crate) fn stream_facts(pane_id: &str) -> Option<(SessionFacts, Capabilities, Option<PathBuf>)> {
     let (_, events) = crate::api::agent::backlog_events(pane_id)?;
     let mut facts = SessionFacts::default();
@@ -115,7 +108,8 @@ pub(crate) fn stream_facts(pane_id: &str) -> Option<(SessionFacts, Capabilities,
     for (_, msg) in &events {
         facts.observe(msg);
         caps.observe(msg);
-        if msg.get("type").and_then(Value::as_str) == Some("system") {
+        let kind = msg.get("type").and_then(Value::as_str);
+        if matches!(kind, Some("system") | Some("deck_host")) {
             if let Some(dir) = msg.get("cwd").and_then(Value::as_str) {
                 cwd = Some(PathBuf::from(dir));
             }
@@ -125,11 +119,15 @@ pub(crate) fn stream_facts(pane_id: &str) -> Option<(SessionFacts, Capabilities,
 }
 
 /// Everything outside the stream: this server's environment (the agent's),
-/// the settings files for `project`, and `claude auth status`.
+/// the settings files for `project`, `claude auth status`, and the
+/// account's ledger.
 pub(crate) fn gather(session: &SessionFacts, project: Option<PathBuf>) -> BillingFacts {
     let env: Vec<(String, String)> = std::env::vars().collect();
     let home = deck_accounts::home_dir().unwrap_or_default();
     let path = std::env::var_os("PATH").unwrap_or_default();
+    let project_unknown = project.is_none().then(|| {
+        "the session's folder is not known, so its project settings are not checked".to_string()
+    });
     let input = probe::ProbeInput {
         program: probe::find_program(&path).unwrap_or_else(|| PathBuf::from("claude")),
         env,
@@ -139,16 +137,26 @@ pub(crate) fn gather(session: &SessionFacts, project: Option<PathBuf>) -> Billin
         timeout: Duration::from_secs(10),
     };
     let mut facts = probe::gather(&input, session);
-    facts.extra_usage_confirmed_for = facts
+    facts.project_unknown = project_unknown;
+    let identity = facts
         .auth
         .as_ref()
         .and_then(|a| a.identity.clone())
-        .or_else(|| session.account_identity.clone())
-        .filter(|id| credits_off(id));
+        .or_else(|| session.account_identity.clone());
+    facts.standing = Some(match identity {
+        Some(id) => match with_ledger(|l| l.standing(&id, facts.now_ms)) {
+            Ok(st) => st,
+            Err(e) => Standing {
+                refused: vec![format!("the account ledger cannot be read: {e}")],
+                ..Standing::default()
+            },
+        },
+        None => Standing::default(),
+    });
     facts
 }
 
-/// The verdict for a pane's session (`expected`: the identity a task is
+/// The verdict for a pane's session (`expected`: the identity the work is
 /// bound to).
 pub(crate) fn billing_for(
     pane_id: &str,
@@ -159,6 +167,25 @@ pub(crate) fn billing_for(
     let mut facts = gather(&session, cwd);
     facts.expected_identity = expected;
     Ok((billing::classify(&facts), caps))
+}
+
+fn set_credits_off(identity: &str, off: bool) -> Result<(), String> {
+    with_ledger(|l| {
+        l.append(LedgerEntry::Ack {
+            identity: identity.to_string(),
+            off,
+        })
+    })?
+    .map_err(|e| e.to_string())
+}
+
+fn clear_limit(identity: &str) -> Result<(), String> {
+    with_ledger(|l| {
+        l.append(LedgerEntry::LimitCleared {
+            identity: identity.to_string(),
+        })
+    })?
+    .map_err(|e| e.to_string())
 }
 
 fn caps_json(caps: &Capabilities) -> Value {
@@ -232,15 +259,15 @@ impl Transport for RegistryTransport {
 }
 
 fn turns() -> Result<&'static Mutex<TurnJournal>, String> {
-    static TURNS: OnceLock<Result<Mutex<TurnJournal>, String>> = OnceLock::new();
-    TURNS
-        .get_or_init(|| {
-            TurnJournal::open(orch_dir().join("turns"))
-                .map(Mutex::new)
-                .map_err(|e| e.to_string())
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    static TURNS: OnceLock<Mutex<TurnJournal>> = OnceLock::new();
+    if let Some(j) = TURNS.get() {
+        return Ok(j);
+    }
+    // Opened on first use; a failed open is tried again next time.
+    match TurnJournal::open(orch_dir().join("turns")) {
+        Ok(j) => Ok(TURNS.get_or_init(|| Mutex::new(j))),
+        Err(e) => TURNS.get().ok_or_else(|| e.to_string()),
+    }
 }
 
 /// Orchestrated turns running now, by pane: (turn, its command channel).
@@ -282,11 +309,14 @@ fn turn(params: &Value) -> Reply {
         .unwrap_or(DEFAULT_TURN_TIMEOUT)
         .clamp(1, MAX_TURN_TIMEOUT);
     let journal = turns().map_err(|e| ("store_failed", e))?;
-    if journal.lock().unwrap_or_else(PoisonError::into_inner).records().iter().any(|r| {
-        matches!(&r.entry, runner::TurnEntry::Started { turn, .. } | runner::TurnEntry::Refused { turn, .. } if *turn == turn_id)
-    }) {
-        return Err(("invalid_params", format!("turn {turn_id} was already used")));
-    }
+    // Bound to the account of the pane's last orchestrated turn unless the
+    // caller names one: an account change between turns is refused.
+    let expected = expected.or_else(|| {
+        journal
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .last_identity(&pane)
+    });
     // Reserve the pane first: the checks below take seconds, and two
     // callers must never both send.
     let (tx, rx) = mpsc::channel();
@@ -314,12 +344,18 @@ fn turn(params: &Value) -> Reply {
             )
         })?;
         let mut session = ClaudeSession::new(transport);
-        // Catch up with the buffered stream: status, capabilities, open turns.
-        while session.next_event(Duration::from_millis(50)).is_some() {}
+        // Catch up with the buffered stream: status, capabilities, open
+        // turns (bounded: a busy session is refused below anyway).
+        let catch_up = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < catch_up && session.next_event(Duration::from_millis(50)).is_some() {
+        }
         let (billing, _) = billing_for(&pane, expected).map_err(|e| ("agent_not_found", e))?;
         match runner::start(&mut session, journal, &pane, &turn_id, &text, &billing) {
             Ok(()) => Ok((session, billing)),
             Err(StartError::Journal(e)) => Err(("store_failed", e.to_string())),
+            Err(StartError::Duplicate) => {
+                Err(("invalid_params", format!("turn {turn_id} was already used")))
+            }
             Err(StartError::Refused(AdapterError::BillingBlocked(reasons))) => {
                 Err(("billing_blocked", reasons.join("; ")))
             }
@@ -393,6 +429,12 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 .unwrap_or(50)
                 .clamp(1, 1000) as usize,
         ),
+        "clear_limit" => match text("identity") {
+            Some(identity) if identity.starts_with("acct-") => clear_limit(&identity)
+                .map(|_| json!({ "ok": true }))
+                .map_err(|e| ("store_failed", e)),
+            _ => Err(("invalid_params", "identity (acct-…) is required".into())),
+        },
         "confirm_credits_off" => match text("identity") {
             Some(identity) if identity.starts_with("acct-") => {
                 let off = params.get("off").and_then(Value::as_bool).unwrap_or(true);

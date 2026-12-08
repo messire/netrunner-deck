@@ -307,3 +307,212 @@ fn config_files_follow_the_config_dir_and_stop_at_the_repository_root() {
     assert!(files.iter().any(|f| f.path == custom.join("settings.json")));
     assert!(!files.iter().any(|f| f.path == home.join(".claude.json")));
 }
+
+// ---- the account ledger and the facts deck-server adds ----
+
+use deck_runtime::agent::ledger::{Ledger, LedgerEntry, Standing};
+
+#[test]
+fn a_session_on_another_account_than_the_login_is_refused() {
+    let mut f = facts();
+    f.auth = Some(AuthStatus::parse(&json!({
+        "loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty",
+        "subscriptionType": "team", "email": "other@example.com",
+        "loginExpiresAt": "2030-01-01T00:00:00.000Z"
+    })));
+    f.extra_usage_confirmed_for = f.auth.as_ref().unwrap().identity.clone();
+    let state = classify(&f);
+    assert_eq!(state.mode, BillingMode::Refused);
+    assert!(
+        state.reasons.iter().any(|r| r.contains("another account")),
+        "{state:?}"
+    );
+}
+
+#[test]
+fn an_unknown_session_folder_is_unknown() {
+    let mut f = facts();
+    f.project_unknown = Some("the session's folder is not known".into());
+    assert_eq!(mode(&f), BillingMode::Unknown);
+}
+
+#[test]
+fn signals_are_read_from_single_events() {
+    let ev = |info: serde_json::Value| json!({"type":"rate_limit_event","rate_limit_info": info});
+    assert_eq!(
+        signals_of(&ev(
+            json!({"status":"allowed_warning","overageEnabled":true})
+        )),
+        vec![Signal::CreditsOn, Signal::Allowed]
+    );
+    assert_eq!(
+        signals_of(&ev(
+            json!({"status":"rejected","resetsAt":1_900_000_000u64})
+        )),
+        vec![Signal::Limit {
+            resets_at_ms: Some(1_900_000_000_000)
+        }]
+    );
+    assert_eq!(
+        signals_of(
+            &json!({"type":"result","subtype":"success","usage":{"fallback_credit":{"amount":1}}})
+        ),
+        vec![Signal::Paid {
+            detail: "the agent reported a paid fallback for this turn".into()
+        }]
+    );
+    assert!(signals_of(&json!({"type":"assistant","message":{}})).is_empty());
+    let init = json!({"type":"control_response","response":{"subtype":"success","request_id":"deck-init","response":{"account":{"email":"Someone@Example.com"}}}});
+    assert_eq!(
+        account_of(&init),
+        Some(identity_of("someone@example.com", None))
+    );
+}
+
+fn standing_facts(st: Standing) -> BillingFacts {
+    let mut f = facts();
+    f.extra_usage_confirmed_for = None;
+    f.standing = Some(st);
+    f
+}
+
+#[test]
+fn the_ledger_keeps_signals_per_account_and_across_reopen() {
+    let dir = temp_dir("ledger");
+    let me = identity_of("someone@example.com", None);
+    let other = identity_of("other@example.com", None);
+    {
+        let mut l = Ledger::open(&dir).unwrap();
+        assert!(!l.standing(&me, NOW).credits_confirmed_off);
+        assert_eq!(
+            mode(&standing_facts(l.standing(&me, NOW))),
+            BillingMode::Unknown
+        );
+
+        l.append(LedgerEntry::Ack {
+            identity: me.clone(),
+            off: true,
+        })
+        .unwrap();
+        assert_eq!(
+            mode(&standing_facts(l.standing(&me, NOW))),
+            BillingMode::Subscription
+        );
+
+        // Any session of the account reports credits on: refused, and the
+        // confirmation no longer counts.
+        l.signal(&me, "w1:p2", Signal::CreditsOn).unwrap();
+        let st = l.standing(&me, NOW);
+        assert!(!st.credits_confirmed_off);
+        let state = classify(&standing_facts(st));
+        assert_eq!(state.mode, BillingMode::Refused);
+        assert_eq!(state.extra_usage, ExtraUsage::On);
+        // Another account is not touched.
+        assert!(l.standing(&other, NOW).refused.is_empty());
+    }
+    // Remembered after a restart, whatever the stream buffer holds now.
+    let mut l = Ledger::open(&dir).unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Refused
+    );
+    // The user turns them off and confirms again.
+    l.append(LedgerEntry::Ack {
+        identity: me.clone(),
+        off: true,
+    })
+    .unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Subscription
+    );
+
+    // A paid fallback refuses until confirmed again.
+    l.signal(
+        &me,
+        "w1:p1",
+        Signal::Paid {
+            detail: "paid fallback".into(),
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Refused
+    );
+    l.append(LedgerEntry::Ack {
+        identity: me.clone(),
+        off: true,
+    })
+    .unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Subscription
+    );
+}
+
+#[test]
+fn a_reached_limit_holds_the_account_until_reset_or_allowed() {
+    let dir = temp_dir("ledger-limit");
+    let me = identity_of("someone@example.com", None);
+    let mut l = Ledger::open(&dir).unwrap();
+    l.append(LedgerEntry::Ack {
+        identity: me.clone(),
+        off: true,
+    })
+    .unwrap();
+
+    l.signal(
+        &me,
+        "w1:p1",
+        Signal::Limit {
+            resets_at_ms: Some(NOW + 60_000),
+        },
+    )
+    .unwrap();
+    let state = classify(&standing_facts(l.standing(&me, NOW)));
+    assert_eq!(state.mode, BillingMode::LimitReached);
+    assert_eq!(state.resets_at_ms, Some(NOW + 60_000));
+    // After the reset time the next turn may go (the agent says if not).
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW + 60_000))),
+        BillingMode::Subscription
+    );
+
+    // A new episode with no reset time: held until a session says allowed
+    // or the user clears it.
+    l.signal(&me, "w1:p1", Signal::Allowed).unwrap();
+    l.signal(&me, "w1:p1", Signal::Limit { resets_at_ms: None })
+        .unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW + 10_000_000))),
+        BillingMode::LimitReached
+    );
+    l.signal(&me, "w1:p2", Signal::Allowed).unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Subscription
+    );
+    l.signal(&me, "w1:p1", Signal::Limit { resets_at_ms: None })
+        .unwrap();
+    l.append(LedgerEntry::LimitCleared {
+        identity: me.clone(),
+    })
+    .unwrap();
+    assert_eq!(
+        mode(&standing_facts(l.standing(&me, NOW))),
+        BillingMode::Subscription
+    );
+
+    // A repeated "allowed" changes nothing and is not written.
+    let before = std::fs::read_to_string(dir.join("journal.jsonl"))
+        .unwrap()
+        .lines()
+        .count();
+    l.signal(&me, "w1:p1", Signal::Allowed).unwrap();
+    let after = std::fs::read_to_string(dir.join("journal.jsonl"))
+        .unwrap()
+        .lines()
+        .count();
+    assert_eq!(before, after);
+}
