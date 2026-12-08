@@ -1,9 +1,9 @@
 # deck-runtime
 
-Core of Deck's own agent runtime, stage NR-01 of
+Core of Deck's own agent runtime, stages NR-01 and NR-02 of
 [the native agent runtime plan](../../../docs/plan/native-agent-runtime.md)
-(issues #4 and #5). It runs the agent loop itself: no external engine, no
-UI, no model API yet.
+(issues #4, #5 and #6). It runs the agent loop itself, with no external
+engine and no UI, and talks to one model API, the Claude API, directly.
 
 **Experimental.** Nothing in deck-server or Deck uses it; it adds no setting,
 menu or protocol, and existing sessions, their protocol and the UI are
@@ -17,10 +17,22 @@ projects or sensitive data.
   The request carries the system layer, the working context (`Message`:
   user, assistant with tool calls, tool result), the tool definitions and a
   compact `TelemetrySummary`. The response carries text, tool calls with the
-  provider's ids, `Usage` and a stop reason. Errors have a kind
-  (`Cancelled`, `Auth`, `Unavailable`, `Invalid`, `Other`).
-  `ScriptedProvider` answers from a script and records every request; it is
-  what the tests use. Real APIs come in NR-02.
+  provider's ids, `Usage`, a stop reason and an opaque `ProviderState`
+  (see below). `complete_streaming` takes a `StreamObserver` that receives
+  text fragments and tool-call starts (`StreamEvent`) while the answer
+  streams in; they are for display only, the loop acts on the complete,
+  checked response. Errors have a kind (`Cancelled`, `Auth`, `Unavailable`,
+  `Invalid`, `Other`, `RateLimited`, `Server`, `Timeout`,
+  `ContextOverflow`, `Budget`, `InvalidResponse`), may be marked
+  `uncertain` (the API may have processed and billed the request) and may
+  carry the usage reported before the failure. `ScriptedProvider` answers
+  from a script and records every request; `AnthropicProvider` is the real
+  API (next section).
+- **`ProviderState`**: what a provider needs back unchanged to continue a
+  conversation (for the Claude API: signed thinking blocks and the exact
+  block order of an answer). It is journaled with the answer and kept on
+  the assistant message, so it survives a reopen; nothing but the provider
+  that wrote it reads it. Old journals without it load as before.
 - **Usage** (`telemetry.rs`): every figure is optional and `None` means
   unknown, never 0. `input_tokens` is uncached input only;
   `cache_read_tokens` and `cache_write_tokens` are reported apart and never
@@ -31,7 +43,8 @@ projects or sensitive data.
 - **Stop reasons**: an answer is used only when its stop reason matches it:
   `EndTurn` without tool calls (final answer), `ToolUse` with tool calls.
   `MaxTokens` (with or without calls) ends the turn as
-  `BudgetExhausted { OutputTokens }`; `ToolUse` without calls, `EndTurn`
+  `BudgetExhausted { OutputTokens }`, `ContextWindow` as
+  `BudgetExhausted { ContextWindow }`; `ToolUse` without calls, `EndTurn`
   with calls and `Other(_)` end it as `Failed`. A rejected answer is
   journaled (`response_rejected`, with its text and usage) but not added to
   the context, and none of its calls run.
@@ -44,8 +57,96 @@ projects or sensitive data.
   command runs in a process tree (Job Object on Windows, started suspended
   and resumed once inside; process group on Unix); timeout, cancel and the
   end of the command kill the whole tree.
-- **`Session`** (`session.rs`): `create`, `open`, `run_turn`, `snapshot`,
-  `replace_history`, `history`, `needs_recovery`, `snapshot_error`.
+- **`Session`** (`session.rs`): `create`, `open`, `run_turn`,
+  `run_turn_observed`, `snapshot`, `replace_history`, `history`,
+  `needs_recovery`, `snapshot_error`. A provider failure ends the turn:
+  `Cancelled`, `ContextOverflow` as `BudgetExhausted { ContextWindow }`,
+  `Budget` as `BudgetExhausted { Tokens }`, anything else as `Failed`. A
+  failure that is `uncertain` or reported usage is journaled with a
+  `metrics` record: the known figures count, the rest stay unknown.
+
+## Claude API adapter (NR-02)
+
+`anthropic.rs`, `AnthropicProvider::new(AnthropicConfig, ApiKey)`.
+
+**Why this API.** The Claude API (Messages API) is an official, documented
+API with a supported model line, server-sent-event streaming, structured
+tool calls with stable ids, per-call usage including cache reads and
+writes, explicit stop reasons and typed errors; access is by API key from
+the Claude Console and billed per token
+([pricing](https://platform.claude.com/docs/en/about-claude/pricing)). A
+claude.ai subscription is not API access. Checked against the official docs
+for [streaming](https://platform.claude.com/docs/en/build-with-claude/streaming),
+[errors](https://platform.claude.com/docs/en/api/errors) and
+[stop reasons](https://platform.claude.com/docs/en/build-with-claude/handling-stop-reasons)
+in December 2026. There is no official Rust SDK, so the adapter speaks
+HTTP itself.
+
+**Transport.** One streamed `POST` per call through the system's `curl`, as
+deck-server already does for HTTPS (no TLS dependency is added). URL,
+headers, key and body go to curl's stdin as its config (`-K -`), never on
+the command line; `-q` ignores `.curlrc`; curl gets only system paths,
+proxy and CA-bundle variables from the environment. TLS is verified by
+curl as usual; `proto` allows `https` only (plain `http` only to
+127.0.0.1/localhost/[::1] with `allow_loopback_http`, for tests); redirects
+are not followed, so the key goes to the configured endpoint only. No raw
+HTTP is logged or dumped.
+
+**Configuration** (`AnthropicConfig`, all explicit, fixed for the
+provider's life): `model`, `endpoint` (default
+`https://api.anthropic.com/v1/messages`), `api_version` (`anthropic-version`
+header, default `2026-10-21`), `max_output_tokens`, `context_window`,
+optional `effort` (`output_config.effort`), `prompt_cache`,
+`connect_timeout_ms` (15 s), `idle_timeout_ms` (120 s, the head and every
+gap in the stream), `total_timeout_ms` (30 min), `max_response_bytes`
+(64 MiB), `max_event_bytes` (4 MiB). The key is an `ApiKey` (from the
+caller or `ApiKey::from_env`), never serialized or printed, and redacted
+from every error. On failure nothing is retried and no other model or
+endpoint is tried.
+
+**Request.** System layer as `system`; the `shell` tool; the context as
+messages, consecutive messages of one role merged, tool results as
+`tool_result` blocks (with `is_error`) in a user message; an assistant
+message whose `ProviderState` is ours, from the same model and still
+matching its text and calls is sent with its original blocks (thinking
+included), otherwise rebuilt from text and calls. With `prompt_cache` the
+last block of the conversation is marked for caching. The telemetry
+summary goes last, as one text block in the final user message, on this
+request only; it never enters the history. `max_tokens` is
+`max_output_tokens`, lowered to what the context window and the turn's
+token budget leave after the estimated input (bytes / 4). If nothing is
+left, the request is not sent (`ContextOverflow` or `Budget`). The estimate
+is not exact and a sent request is billed by the API's own count, so the
+budget is enforced before each call and checked after it, but it is not a
+hard cap on spend.
+
+**Stream.** Events are cut on line ends, so chunks may split lines and
+UTF-8 anywhere. Text deltas go to the observer at once. An answer is
+returned only after `message_stop`, with every block started, filled and
+stopped in order, tool inputs parsed as JSON objects, ids present and
+unique. Anything else (a cut stream, broken JSON, an unknown block type, a
+delta for a block that is not open, an `error` event) is an error, and none
+of its calls run. Unknown event types are ignored. Stop reasons: `end_turn`,
+`tool_use`, `max_tokens`, `model_context_window_exceeded`
+(`ContextWindow`); any other (`refusal`, `pause_turn`, ...) is
+`Other` and fails the turn.
+
+**Usage.** `input_tokens` from the API is uncached input already;
+`cache_read_input_tokens` and `cache_creation_input_tokens` map to the
+cache figures. `message_delta` usage is cumulative: the last value wins,
+nothing is added up. A figure the API does not send stays `None`. On a
+failure after `message_start` the known input and cache figures are kept
+and output is unknown.
+
+**Errors.** 401/402/403 `Auth`; 429 `RateLimited` (with `retry-after`);
+400 `Invalid`, or `ContextOverflow` when the prompt is too long; 413
+`ContextOverflow`; 3xx `Invalid` (redirect not followed); 5xx `Server`,
+uncertain; no connection, DNS or TLS failure `Unavailable` (not sent);
+a connection lost after sending `Unavailable`, uncertain; time-outs
+`Timeout`, uncertain; cancel `Cancelled` (uncertain once sent). Messages
+carry the API's error type, message (clipped) and request id. Cancel kills
+curl, which closes the connection, at any point: connecting, waiting for
+the head, or in a stalled stream.
 
 ## The loop
 
@@ -163,8 +264,37 @@ and is killed), storage failures at each step via the test-only
 timeout limits and telemetry. `tests/process.rs` runs harmless commands
 (`echo`, `ping`/`sleep`, a background child writing a marker file) in fresh
 directories under the system temp dir to check exit codes, output caps,
-timeout, cancel, killing the process tree and the environment. No network,
-account, model or paid request.
+timeout, cancel, killing the process tree and the environment.
+`tests/anthropic.rs` runs the Claude API adapter against a loopback
+stand-in server (`tests/common/stand_in.rs`) with a synthetic key: exact
+first and follow-up request bodies and headers, text streamed before the
+response ends, input split into small chunks across UTF-8 characters,
+several calls, a second turn and a reopen that sends the signed blocks back
+unchanged, usage (cache, cumulative, unknown, after an error), and the
+failures: 401/403/429/400/500/529, an unreachable port, a cut stream, a
+stalled stream, cancel before the head and in a stalled stream (the server
+sees the connection close), broken or duplicate tool calls, unknown block
+types and stop reasons, output and context limits before and after
+sending, the token budget, and a redirect that must not reach the second
+server. Each checks that no command ran, no second request went out and the
+key is in no error and no session file. Unit tests in `anthropic.rs` feed
+one stream in every chunk size from 1 to 13 bytes. No outside network,
+account or paid request.
+
+`tests/anthropic_live.rs` is an opt-in smoke run against the real API:
+ignored by default, never run in CI, and meant to run only with the key
+owner's permission to spend:
+
+```sh
+DECK_RUNTIME_LIVE=1 DECK_RUNTIME_LIVE_MODEL=claude-opus-5-5 ANTHROPIC_API_KEY=... \
+  cargo test -p deck-runtime --test anthropic_live -- --ignored --nocapture
+```
+
+It asks the model, in a new temporary directory, to write a file with the
+shell tool and then answer; it checks the file, the completed turn and that
+usage is known, and prints an anonymised summary (model, outcome, usage per
+call, journal event types). Caps: 4 model calls, 2 commands, 60 000 tokens,
+4 000 output tokens per call, effort `low`.
 
 CI (`.github/workflows/agent-runtime.yml`, branch `agent-runtime` and pull
 requests) runs fmt, clippy and these tests on Linux and Windows, plus the
@@ -175,8 +305,13 @@ publishes nothing. macOS is not tested.
 
 - No isolation of files, network or processes (NR-05). A process that
   leaves its process group on Unix (`setsid`) escapes the tree kill.
-- No real model API, no streaming (NR-02); no engine contract or deck-server
-  integration (NR-03); no model-driven context editing, skills or external
-  tools (NR-04).
+- One model API (Claude); no engine contract or deck-server integration
+  (NR-03); no model-driven context editing, skills or external tools
+  (NR-04).
+- The pre-call token check uses an estimate (bytes / 4), not the API's
+  count; spend is bounded per call, not capped exactly.
+- `curl` must be on the machine (it is on Linux and Windows 10 1803+).
+- After an `uncertain` failure the turn ends; nothing is replayed, and the
+  model sees no partial answer.
 - Recovery means reopening the session; there is no in-place repair.
 - Calls are synchronous: callers run a turn on a thread of their own.

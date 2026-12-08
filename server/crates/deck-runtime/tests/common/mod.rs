@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod stand_in;
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -54,6 +56,7 @@ pub fn calls(tool_calls: Vec<ToolCall>) -> Step {
         tool_calls,
         usage: usage(10, 5),
         stop_reason: StopReason::ToolUse,
+        provider_state: None,
     })
 }
 
@@ -67,6 +70,7 @@ pub fn final_response(text: &str) -> ModelResponse {
         tool_calls: Vec::new(),
         usage: usage(10, 5),
         stop_reason: StopReason::EndTurn,
+        provider_state: None,
     }
 }
 

@@ -9,7 +9,9 @@
 //! Experimental and not wired into deck-server: nothing here runs in user
 //! sessions. The working directory is not a sandbox.
 
+pub mod anthropic;
 pub mod context;
+mod curl;
 pub mod exec;
 pub mod journal;
 pub mod provider;
@@ -19,6 +21,7 @@ pub mod telemetry;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+pub use anthropic::{AnthropicConfig, AnthropicProvider, ApiKey};
 pub use context::{validate_history, ContextError, ContextSnapshot, WorkingContext};
 pub use exec::{
     minimal_env, ExecError, Executor, ProcessExecutor, ShellOutput, ShellRequest, ShellStatus,
@@ -27,8 +30,9 @@ pub use journal::{
     AppendFault, Event, EventRecord, Fault, Limit, StoreError, ToolOutcome, TurnOutcome, SCHEMA,
 };
 pub use provider::{
-    Message, ModelProvider, ModelRequest, ModelResponse, ProviderError, ProviderErrorKind,
-    ScriptedProvider, Step, StopReason, ToolCall, ToolDefinition, Usage,
+    Message, ModelProvider, ModelRequest, ModelResponse, NoObserver, ProviderError,
+    ProviderErrorKind, ProviderState, ScriptedProvider, Step, StopReason, StreamEvent,
+    StreamObserver, ToolCall, ToolDefinition, Usage,
 };
 pub use session::{
     default_system_prompt, Limits, RuntimeError, Session, SessionConfig, TurnReport, SHELL_TOOL,

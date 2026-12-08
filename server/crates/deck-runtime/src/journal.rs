@@ -155,6 +155,8 @@ pub enum Limit {
     /// The model hit its output limit (`StopReason::MaxTokens`); its answer
     /// may be cut off and was not used.
     OutputTokens,
+    /// The request or the answer did not fit the model's context window.
+    ContextWindow,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

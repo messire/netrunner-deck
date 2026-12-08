@@ -30,8 +30,8 @@ use crate::journal::{
     SESSION_FILE,
 };
 use crate::provider::{
-    Message, ModelProvider, ModelRequest, ModelResponse, ProviderErrorKind, StopReason, ToolCall,
-    ToolDefinition,
+    Message, ModelProvider, ModelRequest, ModelResponse, NoObserver, ProviderErrorKind, StopReason,
+    StreamObserver, ToolCall, ToolDefinition, Usage,
 };
 use crate::telemetry::{
     estimate_tokens, IterationMetrics, Measure, Pricing, Tally, TelemetrySummary, ToolCallCounts,
@@ -262,6 +262,7 @@ fn apply(context: &mut WorkingContext, event: &Event) {
         Event::ModelResponded { response, .. } => context.push(Message::Assistant {
             text: response.text.clone(),
             tool_calls: response.tool_calls.clone(),
+            provider_state: response.provider_state.clone(),
         }),
         Event::ToolResult {
             call_id,
@@ -548,6 +549,17 @@ impl Session {
     /// turn never started, the session needs recovery); every other end is
     /// a [`TurnOutcome`].
     pub fn run_turn(&self, input: &str, cancel: &CancelToken) -> Result<TurnReport, RuntimeError> {
+        self.run_turn_observed(input, cancel, &NoObserver)
+    }
+
+    /// [`run_turn`](Self::run_turn), reporting each model answer to
+    /// `observer` as it streams in.
+    pub fn run_turn_observed(
+        &self,
+        input: &str,
+        cancel: &CancelToken,
+        observer: &dyn StreamObserver,
+    ) -> Result<TurnReport, RuntimeError> {
         let _busy = self.begin()?;
         let turn = {
             let mut state = self.lock();
@@ -568,6 +580,7 @@ impl Session {
             session: self,
             turn,
             cancel,
+            observer,
             started: Instant::now(),
             model_calls: 0,
             tools: ToolCallCounts::default(),
@@ -597,6 +610,7 @@ struct Turn<'a> {
     session: &'a Session,
     turn: u64,
     cancel: &'a CancelToken,
+    observer: &'a dyn StreamObserver,
     started: Instant,
     model_calls: u32,
     tools: ToolCallCounts,
@@ -645,6 +659,24 @@ impl Turn<'_> {
         }
     }
 
+    /// Adds one call's usage to the turn's tallies; returns its cost.
+    fn account(&mut self, usage: &Usage) -> Option<Tally<f64>> {
+        for figure in [
+            usage.input_tokens,
+            usage.output_tokens,
+            usage.cache_read_tokens,
+            usage.cache_write_tokens,
+        ] {
+            self.tokens.add(figure);
+        }
+        let cost = self.session.config.pricing.map(|p| p.estimate(usage));
+        if let (Some(total), Some(cost)) = (&mut self.cost, cost) {
+            total.known += cost.known;
+            total.complete &= cost.complete;
+        }
+        cost
+    }
+
     fn summary(&self, estimate: u64, previous_input: Measure) -> TelemetrySummary {
         let limits = self.limits();
         TelemetrySummary {
@@ -688,43 +720,57 @@ impl Turn<'_> {
             self.model_calls += 1;
             let iteration = self.model_calls;
             let model_started = Instant::now();
-            let response = self.session.provider.complete(&request, self.cancel);
+            let response =
+                self.session
+                    .provider
+                    .complete_streaming(&request, self.cancel, self.observer);
             let model_ms = model_started.elapsed().as_millis() as u64;
 
             let response = match response {
                 Ok(response) => response,
                 Err(error) => {
-                    let outcome = if error.kind == ProviderErrorKind::Cancelled {
-                        TurnOutcome::Cancelled
-                    } else {
-                        TurnOutcome::Failed {
+                    let outcome = match error.kind {
+                        ProviderErrorKind::Cancelled => TurnOutcome::Cancelled,
+                        ProviderErrorKind::ContextOverflow => budget(Limit::ContextWindow),
+                        ProviderErrorKind::Budget => budget(Limit::Tokens),
+                        _ => TurnOutcome::Failed {
                             error: format!("model provider: {error}"),
-                        }
+                        },
                     };
+                    // A failed call that may have been processed counts what
+                    // it reported; the rest of its cost is unknown, never 0.
+                    let metrics = (error.uncertain || error.usage.is_some()).then(|| {
+                        let usage = error.usage.unwrap_or_default();
+                        let cost = self.account(&usage);
+                        IterationMetrics {
+                            turn: self.turn,
+                            iteration,
+                            context_tokens: Measure::Estimate(estimate),
+                            usage,
+                            model_ms,
+                            tools_ms: 0,
+                            tool_calls: ToolCallCounts::default(),
+                            cost_usd: cost,
+                        }
+                    });
                     self.session.record(Event::ProviderFailed {
                         turn: self.turn,
                         iteration,
                         error,
                     })?;
+                    if let Some(metrics) = metrics {
+                        self.session.record(Event::Metrics {
+                            metrics: metrics.clone(),
+                        })?;
+                        self.iterations.push(metrics);
+                    }
                     return Ok(outcome);
                 }
             };
 
             // What the call cost counts whether or not its answer is used.
             let usage = response.usage;
-            for figure in [
-                usage.input_tokens,
-                usage.output_tokens,
-                usage.cache_read_tokens,
-                usage.cache_write_tokens,
-            ] {
-                self.tokens.add(figure);
-            }
-            let cost = self.session.config.pricing.map(|p| p.estimate(&usage));
-            if let (Some(total), Some(cost)) = (&mut self.cost, cost) {
-                total.known += cost.known;
-                total.complete &= cost.complete;
-            }
+            let cost = self.account(&usage);
             let reported_input = usage
                 .context_tokens()
                 .map_or(Measure::Unknown, Measure::Exact);
@@ -825,6 +871,12 @@ impl Turn<'_> {
                 return Err((
                     "the model hit its output limit; the answer may be cut off".into(),
                     budget(Limit::OutputTokens),
+                ))
+            }
+            (StopReason::ContextWindow, _) => {
+                return Err((
+                    "the answer filled the context window and is cut off".into(),
+                    budget(Limit::ContextWindow),
                 ))
             }
             (StopReason::EndTurn, true) | (StopReason::ToolUse, false) => {}

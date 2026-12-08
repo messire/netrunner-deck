@@ -28,6 +28,7 @@ fn respond(text: &str, tool_calls: Vec<ToolCall>, usage: Usage, stop: StopReason
         tool_calls,
         usage,
         stop_reason: stop,
+        provider_state: None,
     })
 }
 

@@ -26,6 +26,7 @@ fn assistant(text: &str, tool_calls: Vec<ToolCall>) -> Message {
     Message::Assistant {
         text: text.into(),
         tool_calls,
+        provider_state: None,
     }
 }
 
@@ -455,6 +456,7 @@ fn token_budget() {
         tool_calls: vec![shell("a", "one")],
         usage: usage(80, 30),
         stop_reason: StopReason::ToolUse,
+        provider_state: None,
     })]));
     let exec = FakeExecutor::echo();
     let mut cfg = config();
@@ -478,6 +480,7 @@ fn unknown_usage_stays_unknown() {
         tool_calls: vec![shell("a", "one")],
         usage: Usage::default(),
         stop_reason: StopReason::ToolUse,
+        provider_state: None,
     };
     let provider = Arc::new(ScriptedProvider::new([
         Step::Respond(unknown),

@@ -27,6 +27,10 @@ pub enum Message {
         text: String,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         tool_calls: Vec<ToolCall>,
+        /// What the provider that wrote this answer needs to send it back
+        /// unchanged; opaque to everything else.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        provider_state: Option<ProviderState>,
     },
     /// The result of one tool call, answered by `call_id`.
     ToolResult {
@@ -44,6 +48,16 @@ pub struct ToolCall {
     pub id: String,
     pub name: String,
     pub arguments: Value,
+}
+
+/// Data a provider keeps with an answer it produced and needs again to
+/// continue the conversation (for example signed reasoning blocks that must
+/// be sent back exactly). The loop stores and replays it without reading it;
+/// only the provider named by `provider` interprets `data`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProviderState {
+    pub provider: String,
+    pub data: Value,
 }
 
 /// A tool the model may call: name, what it does, JSON schema of its input.
@@ -74,6 +88,8 @@ pub enum StopReason {
     EndTurn,
     ToolUse,
     MaxTokens,
+    /// The answer filled the model's context window and is cut off.
+    ContextWindow,
     Other(String),
 }
 
@@ -95,6 +111,9 @@ pub struct ModelResponse {
     pub tool_calls: Vec<ToolCall>,
     pub usage: Usage,
     pub stop_reason: StopReason,
+    /// See [`ProviderState`]; carried into the assistant message.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_state: Option<ProviderState>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -106,30 +125,92 @@ pub enum ProviderErrorKind {
     Auth,
     /// Rate limit, overload, network: the API could not answer now.
     Unavailable,
-    /// The request was refused or the answer could not be understood.
+    /// The request was refused as invalid.
     Invalid,
     Other,
+    /// Rate limit or spend cap.
+    RateLimited,
+    /// The API failed on its side (5xx, overload, an error in the stream).
+    Server,
+    /// No answer, or no further data, within the configured time.
+    Timeout,
+    /// The request does not fit the model's context window.
+    ContextOverflow,
+    /// The request would not fit what is left of the turn's token budget;
+    /// it was not sent.
+    Budget,
+    /// The answer broke the API's own format: cut-off stream, broken JSON,
+    /// unknown block, duplicate id.
+    InvalidResponse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProviderError {
     pub kind: ProviderErrorKind,
     pub message: String,
+    /// The API may have processed (and billed) the request although no
+    /// usable answer came back; what it cost is not fully known.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub uncertain: bool,
+    /// Usage the API reported before the failure, if any. With `uncertain`
+    /// it is a lower bound: the figures it leaves `None` are unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
 }
 
 impl ProviderError {
+    /// A failure that cost nothing: the request was not processed.
     pub fn new(kind: ProviderErrorKind, message: impl Into<String>) -> Self {
         Self {
             kind,
             message: message.into(),
+            uncertain: false,
+            usage: None,
         }
+    }
+
+    /// Marks the request as possibly processed remotely.
+    pub fn uncertain(mut self, usage: Option<Usage>) -> Self {
+        self.uncertain = true;
+        self.usage = usage;
+        self
     }
 }
 
 impl std::fmt::Display for ProviderError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?}: {}", self.kind, self.message)
+        write!(f, "{:?}: {}", self.kind, self.message)?;
+        if self.uncertain {
+            write!(
+                f,
+                " (the request may have been processed; its cost is not fully known)"
+            )?;
+        }
+        Ok(())
     }
+}
+
+/// A piece of an answer as it streams in, before the answer is complete.
+/// Only for display: a streamed tool call is not permission to run it; the
+/// loop acts on the complete, checked [`ModelResponse`] alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StreamEvent<'a> {
+    /// The next fragment of the answer's text.
+    Text(&'a str),
+    /// The model began a tool call.
+    ToolCall { id: &'a str, name: &'a str },
+}
+
+/// Receives [`StreamEvent`]s while a model call runs.
+pub trait StreamObserver: Send + Sync {
+    fn on_stream(&self, event: StreamEvent<'_>);
+}
+
+/// An observer that ignores everything.
+pub struct NoObserver;
+
+impl StreamObserver for NoObserver {
+    fn on_stream(&self, _event: StreamEvent<'_>) {}
 }
 
 /// A model API. One call, blocking; it should give up with
@@ -140,6 +221,18 @@ pub trait ModelProvider: Send + Sync {
         request: &ModelRequest,
         cancel: &CancelToken,
     ) -> Result<ModelResponse, ProviderError>;
+
+    /// [`complete`](Self::complete), reporting the answer to `observer` as
+    /// it streams in. A provider that does not stream reports nothing.
+    fn complete_streaming(
+        &self,
+        request: &ModelRequest,
+        cancel: &CancelToken,
+        observer: &dyn StreamObserver,
+    ) -> Result<ModelResponse, ProviderError> {
+        let _ = observer;
+        self.complete(request, cancel)
+    }
 }
 
 /// One step of a [`ScriptedProvider`].
@@ -208,5 +301,24 @@ impl ModelProvider for ScriptedProvider {
                 "scripted provider has no more steps",
             )),
         }
+    }
+    /// Reports a scripted answer's text and tool calls once, as if streamed.
+    fn complete_streaming(
+        &self,
+        request: &ModelRequest,
+        cancel: &CancelToken,
+        observer: &dyn StreamObserver,
+    ) -> Result<ModelResponse, ProviderError> {
+        let response = self.complete(request, cancel)?;
+        if !response.text.is_empty() {
+            observer.on_stream(StreamEvent::Text(&response.text));
+        }
+        for call in &response.tool_calls {
+            observer.on_stream(StreamEvent::ToolCall {
+                id: &call.id,
+                name: &call.name,
+            });
+        }
+        Ok(response)
     }
 }
