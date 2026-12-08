@@ -92,11 +92,24 @@ pub struct Slice {
     pub remaining: u64,
 }
 
+/// The same rule on every platform: a path written for Windows (a drive, a
+/// leading separator, a `..` between backslashes) is outside on Unix too,
+/// where a backslash is an ordinary character.
+pub(crate) fn written_outside(rel: &str) -> bool {
+    let b = rel.as_bytes();
+    (b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || rel.starts_with(['/', '\\'])
+        || rel.split(['/', '\\']).any(|s| s == "..")
+}
+
 /// Resolves `rel` inside `root`, refusing anything that ends up outside
 /// it once links are followed.
 pub fn resolve(root: &Path, rel: &str) -> Result<PathBuf, ArtifactError> {
     let outside = || ArtifactError::Outside(rel.to_string());
     let candidate = Path::new(rel);
+    if written_outside(rel) {
+        return Err(outside());
+    }
     if rel.is_empty()
         || candidate
             .components()
