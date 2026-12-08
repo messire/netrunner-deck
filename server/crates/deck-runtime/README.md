@@ -1,5 +1,7 @@
 # deck-runtime
 
+> **Archived experiment — superseded 2026-12-08.** The current [subscription-only orchestration plan](../../../docs/plan/native-agent-runtime.md) replaces NR-01/NR-02 as the product direction. This README records the experimental implementation, not features planned for production. Do not connect its model loop or direct API adapter to user sessions, run its real paid API smoke test, or merge the experiment wholesale. Infrastructure ideas (journal, ownership, recovery, cancellation and telemetry) may be reused selectively after checking the existing host. The paid adapter was implemented in this branch; its real API acceptance run was not performed. The code and historical test instructions below are retained for reference and offline regression only.
+
 Core of Deck's own agent runtime, stages NR-01 and NR-02 of
 [the native agent runtime plan](../../../docs/plan/native-agent-runtime.md)
 (issues #4, #5 and #6). It runs the agent loop itself, with no external
