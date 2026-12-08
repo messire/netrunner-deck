@@ -43,8 +43,8 @@ pub fn usage(input: u64, output: u64) -> Usage {
     Usage {
         input_tokens: Some(input),
         output_tokens: Some(output),
-        cache_read_tokens: None,
-        cache_write_tokens: None,
+        cache_read_tokens: Some(0),
+        cache_write_tokens: Some(0),
     }
 }
 

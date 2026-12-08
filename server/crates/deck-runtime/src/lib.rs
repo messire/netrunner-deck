@@ -23,7 +23,9 @@ pub use context::{validate_history, ContextError, ContextSnapshot, WorkingContex
 pub use exec::{
     minimal_env, ExecError, Executor, ProcessExecutor, ShellOutput, ShellRequest, ShellStatus,
 };
-pub use journal::{Event, EventRecord, Limit, StoreError, ToolOutcome, TurnOutcome, SCHEMA};
+pub use journal::{
+    AppendFault, Event, EventRecord, Fault, Limit, StoreError, ToolOutcome, TurnOutcome, SCHEMA,
+};
 pub use provider::{
     Message, ModelProvider, ModelRequest, ModelResponse, ProviderError, ProviderErrorKind,
     ScriptedProvider, Step, StopReason, ToolCall, ToolDefinition, Usage,
@@ -31,7 +33,7 @@ pub use provider::{
 pub use session::{
     default_system_prompt, Limits, RuntimeError, Session, SessionConfig, TurnReport, SHELL_TOOL,
 };
-pub use telemetry::{IterationMetrics, Measure, Pricing, TelemetrySummary};
+pub use telemetry::{IterationMetrics, Measure, Pricing, Tally, TelemetrySummary, ToolCallCounts};
 
 /// Cancels a running turn: the provider call and the running command give
 /// up, and no further tool call starts. Clones share the same flag.

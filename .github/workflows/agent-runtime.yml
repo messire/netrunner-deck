@@ -1,7 +1,8 @@
 name: agent-runtime
 
 # Checks the native agent runtime (server/crates/deck-runtime) on the
-# agent-runtime branch and on pull requests. Builds and publishes nothing;
+# agent-runtime branch and on pull requests, plus a regression pass over the
+# rest of the server workspace and a deck-server build. Publishes nothing:
 # deck-server releases stay in deck-server.yml, which runs on main only.
 
 on:
@@ -55,3 +56,38 @@ jobs:
         run: cargo clippy --locked -p deck-runtime --all-targets -- -D warnings
       - name: test
         run: cargo test --locked -p deck-runtime
+
+  server:
+    name: server workspace (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          components: clippy
+      - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
+        with:
+          version: 0.16.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          key: agent-runtime-server
+      - name: Linux build tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake ninja-build
+      - name: test server crates
+        run: cargo test --locked -p deck-agent -p deck-accounts -p deck-runtime
+      - name: clippy workspace
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: build deck-server (not published)
+        run: cargo build --release --locked --bin deck-server

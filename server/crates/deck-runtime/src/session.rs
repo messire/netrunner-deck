@@ -7,7 +7,13 @@
 //! fails. Every step is journaled before it takes effect, and the working
 //! context is changed only by applying journaled events, so a reopened
 //! session rebuilds exactly the same context.
+//!
+//! An open session owns its directory through an OS file lock. A journal
+//! write that fails after a turn began leaves the session in need of
+//! recovery: it refuses new turns and edits until it is reopened, which
+//! rebuilds the state from the journal.
 
+use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -19,15 +25,16 @@ use serde_json::{json, Value};
 use crate::context::{ContextError, ContextSnapshot, WorkingContext};
 use crate::exec::{ExecError, Executor, ShellOutput, ShellRequest, ShellStatus};
 use crate::journal::{
-    read_versioned, write_versioned, Event, EventRecord, Journal, Limit, StoreError, StoredContext,
-    ToolOutcome, TurnOutcome, CONTEXT_FILE, SESSION_FILE,
+    event_type, lock_dir, read_versioned, write_versioned, Event, EventRecord, Fault, Journal,
+    Limit, StoreError, StoredContext, ToolOutcome, TurnOutcome, CONTEXT_FILE, LOCK_FILE,
+    SESSION_FILE,
 };
 use crate::provider::{
-    Message, ModelProvider, ModelRequest, ModelResponse, ProviderErrorKind, ToolCall,
+    Message, ModelProvider, ModelRequest, ModelResponse, ProviderErrorKind, StopReason, ToolCall,
     ToolDefinition,
 };
 use crate::telemetry::{
-    add_known, estimate_tokens, IterationMetrics, Measure, Pricing, TelemetrySummary,
+    estimate_tokens, IterationMetrics, Measure, Pricing, Tally, TelemetrySummary, ToolCallCounts,
 };
 use crate::CancelToken;
 
@@ -37,14 +44,19 @@ pub const SHELL_TOOL: &str = "shell";
 /// Limits of one turn, enforced by the runtime, not by the model.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Limits {
+    /// Model calls per turn, at least 1.
     pub max_model_calls: u32,
+    /// Commands started per turn, at least 1. Rejected and skipped calls do
+    /// not count.
     pub max_tool_calls: u32,
-    /// Input plus output tokens per turn, as reported; not enforced while
-    /// the provider leaves them unknown.
+    /// Tokens per turn (input, output and both cache figures). While set,
+    /// a call whose usage is not fully reported stops the turn
+    /// ([`Limit::TokenUsageUnknown`]): the budget could not be enforced.
     pub max_turn_tokens: Option<u64>,
-    /// Timeout of a command that names none.
+    /// Timeout of a command that names none; at least 1, at most
+    /// `max_timeout_ms`.
     pub default_timeout_ms: u64,
-    /// The most a command may ask for.
+    /// The longest any command may run; at least 1.
     pub max_timeout_ms: u64,
 }
 
@@ -57,6 +69,40 @@ impl Default for Limits {
             default_timeout_ms: 120_000,
             max_timeout_ms: 600_000,
         }
+    }
+}
+
+impl Limits {
+    pub fn validate(&self) -> Result<(), String> {
+        let positive = [
+            ("max_model_calls", self.max_model_calls as u64),
+            ("max_tool_calls", self.max_tool_calls as u64),
+            ("default_timeout_ms", self.default_timeout_ms),
+            ("max_timeout_ms", self.max_timeout_ms),
+        ];
+        for (name, value) in positive {
+            if value == 0 {
+                return Err(format!("{name} must be at least 1"));
+            }
+        }
+        if self.max_turn_tokens == Some(0) {
+            return Err("max_turn_tokens must be at least 1".into());
+        }
+        if self.default_timeout_ms > self.max_timeout_ms {
+            return Err(format!(
+                "default_timeout_ms ({}) exceeds max_timeout_ms ({})",
+                self.default_timeout_ms, self.max_timeout_ms
+            ));
+        }
+        Ok(())
+    }
+
+    /// The timeout a command runs with: the one asked for or the default,
+    /// never above the maximum.
+    pub fn effective_timeout_ms(&self, requested: Option<u64>) -> u64 {
+        requested
+            .unwrap_or(self.default_timeout_ms)
+            .min(self.max_timeout_ms)
     }
 }
 
@@ -99,13 +145,14 @@ fn shell_tool(limits: &Limits) -> ToolDefinition {
             "Run a command in the working directory. Returns exit code, stdout and \
              stderr. timeout_ms defaults to {} and is capped at {}; on timeout the \
              command and everything it started are killed.",
-            limits.default_timeout_ms, limits.max_timeout_ms
+            limits.effective_timeout_ms(None),
+            limits.max_timeout_ms
         ),
         input_schema: json!({
             "type": "object",
             "properties": {
                 "command": {"type": "string"},
-                "timeout_ms": {"type": "integer", "minimum": 1}
+                "timeout_ms": {"type": "integer", "minimum": 1, "maximum": limits.max_timeout_ms}
             },
             "required": ["command"]
         }),
@@ -114,8 +161,13 @@ fn shell_tool(limits: &Limits) -> ToolDefinition {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuntimeError {
-    /// Another turn of this session is running.
+    /// Another turn or edit of this session is running.
     TurnInProgress,
+    /// The configuration breaks a rule of [`Limits::validate`].
+    InvalidConfig(String),
+    /// A journal write failed mid-turn or with an unknown outcome; reopen
+    /// the session to recover. Carries the original error.
+    NeedsRecovery(String),
     Context(ContextError),
     Storage(StoreError),
 }
@@ -124,6 +176,10 @@ impl std::fmt::Display for RuntimeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RuntimeError::TurnInProgress => write!(f, "a turn is already running"),
+            RuntimeError::InvalidConfig(e) => write!(f, "invalid configuration: {e}"),
+            RuntimeError::NeedsRecovery(e) => {
+                write!(f, "the session must be reopened to recover from: {e}")
+            }
             RuntimeError::Context(e) => e.fmt(f),
             RuntimeError::Storage(e) => e.fmt(f),
         }
@@ -142,32 +198,58 @@ pub struct TurnReport {
     pub turn: u64,
     pub outcome: TurnOutcome,
     pub iterations: Vec<IterationMetrics>,
+    /// The turn is journaled, but `context.json` could not be updated; the
+    /// next open rebuilds it from the journal.
+    pub snapshot_error: Option<String>,
 }
 
 struct State {
     journal: Journal,
     context: WorkingContext,
     turn: u64,
-    last_context_tokens: Measure,
+    /// Reported input of the last model call, in this process.
+    previous_input: Measure,
+    /// Set once the in-memory state may no longer match the journal.
+    broken: Option<String>,
+    snapshot_error: Option<String>,
+    faults: Vec<Fault>,
 }
 
 impl State {
     /// Journals an event, then applies it to the context.
     fn record(&mut self, event: Event) -> Result<(), StoreError> {
-        let record = self.journal.append(event)?;
+        let kind = event_type(&event);
+        let fault = self
+            .faults
+            .iter()
+            .position(|f| matches!(f, Fault::Append { event, .. } if *event == kind))
+            .map(|at| match self.faults.remove(at) {
+                Fault::Append { mode, .. } => mode,
+                Fault::Snapshot => unreachable!(),
+            });
+        let record = self.journal.append(event, fault)?;
         apply(&mut self.context, &record.event);
         Ok(())
     }
 
-    fn save_context(&self, dir: &Path) -> Result<(), StoreError> {
-        write_versioned(
-            dir,
-            CONTEXT_FILE,
-            &StoredContext {
-                journal_seq: self.journal.last_seq(),
-                snapshot: self.context.snapshot(),
-            },
-        )
+    /// Updates `context.json`. A failure is kept, not returned: the journal
+    /// already holds everything.
+    fn save_context(&mut self, dir: &Path) {
+        let result = match self.faults.iter().position(|f| *f == Fault::Snapshot) {
+            Some(at) => {
+                self.faults.remove(at);
+                Err(StoreError::Io("injected fault".into()))
+            }
+            None => write_versioned(
+                dir,
+                CONTEXT_FILE,
+                &StoredContext {
+                    journal_seq: self.journal.last_seq(),
+                    snapshot: self.context.snapshot(),
+                },
+            ),
+        };
+        self.snapshot_error = result.err().map(|e| e.to_string());
     }
 }
 
@@ -205,6 +287,16 @@ impl Drop for Busy<'_> {
     }
 }
 
+/// Whether `dir` holds anything but the lock file.
+fn has_entries(dir: &Path) -> Result<bool, StoreError> {
+    for entry in std::fs::read_dir(dir)? {
+        if entry?.file_name() != LOCK_FILE {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub struct Session {
     dir: PathBuf,
     config: SessionConfig,
@@ -212,6 +304,8 @@ pub struct Session {
     executor: Arc<dyn Executor>,
     busy: AtomicBool,
     state: Mutex<State>,
+    /// Held open for the session's life: the directory's OS lock.
+    _lock: File,
 }
 
 impl Session {
@@ -223,24 +317,36 @@ impl Session {
         executor: Arc<dyn Executor>,
     ) -> Result<Self, RuntimeError> {
         let dir = dir.into();
+        config
+            .limits
+            .validate()
+            .map_err(RuntimeError::InvalidConfig)?;
         std::fs::create_dir_all(&dir).map_err(StoreError::from)?;
-        if std::fs::read_dir(&dir)
-            .map_err(StoreError::from)?
-            .next()
-            .is_some()
-        {
-            return Err(StoreError::Io(format!("{} is not empty", dir.display())).into());
+        let not_empty = || StoreError::Io(format!("{} is not empty", dir.display()));
+        // Lock first when there is a lock file to take (a live owner gets
+        // `Locked`); create none in a directory that is not ours to use.
+        if !dir.join(LOCK_FILE).exists() && has_entries(&dir)? {
+            return Err(not_empty().into());
+        }
+        let lock = lock_dir(&dir)?;
+        if has_entries(&dir)? {
+            return Err(not_empty().into());
         }
         write_versioned(&dir, SESSION_FILE, &config)?;
         let journal = Journal::create(&dir)?;
-        let state = State {
+        let mut state = State {
             journal,
             context: WorkingContext::new(config.system.clone()),
             turn: 0,
-            last_context_tokens: Measure::Unknown,
+            previous_input: Measure::Unknown,
+            broken: None,
+            snapshot_error: None,
+            faults: Vec::new(),
         };
-        state.save_context(&dir)?;
-        Ok(Self::with_state(dir, config, provider, executor, state))
+        state.save_context(&dir);
+        Ok(Self::with_state(
+            dir, config, provider, executor, state, lock,
+        ))
     }
 
     /// Reopens a session. A turn the process did not finish is closed as
@@ -252,7 +358,12 @@ impl Session {
         executor: Arc<dyn Executor>,
     ) -> Result<Self, RuntimeError> {
         let dir = dir.into();
+        let lock = lock_dir(&dir)?;
         let config: SessionConfig = read_versioned(&dir, SESSION_FILE)?;
+        config
+            .limits
+            .validate()
+            .map_err(RuntimeError::InvalidConfig)?;
         let journal = Journal::load(&dir)?;
 
         let stored = match read_versioned::<StoredContext>(&dir, CONTEXT_FILE) {
@@ -288,7 +399,10 @@ impl Session {
             journal,
             context,
             turn,
-            last_context_tokens: Measure::Unknown,
+            previous_input: Measure::Unknown,
+            broken: None,
+            snapshot_error: None,
+            faults: Vec::new(),
         };
         if let Some(turn) = open_turn {
             for call in state.context.open_calls() {
@@ -317,8 +431,10 @@ impl Session {
                 outcome: TurnOutcome::Interrupted,
             })?;
         }
-        state.save_context(&dir)?;
-        Ok(Self::with_state(dir, config, provider, executor, state))
+        state.save_context(&dir);
+        Ok(Self::with_state(
+            dir, config, provider, executor, state, lock,
+        ))
     }
 
     fn with_state(
@@ -327,6 +443,7 @@ impl Session {
         provider: Arc<dyn ModelProvider>,
         executor: Arc<dyn Executor>,
         state: State,
+        lock: File,
     ) -> Self {
         Self {
             dir,
@@ -335,6 +452,7 @@ impl Session {
             executor,
             busy: AtomicBool::new(false),
             state: Mutex::new(state),
+            _lock: lock,
         }
     }
 
@@ -351,26 +469,51 @@ impl Session {
         self.lock().journal.records().to_vec()
     }
 
+    /// Why the session refuses turns and edits until it is reopened.
+    pub fn needs_recovery(&self) -> Option<String> {
+        self.lock().broken.clone()
+    }
+
+    /// Why the last `context.json` update failed, if it did.
+    pub fn snapshot_error(&self) -> Option<String> {
+        self.lock().snapshot_error.clone()
+    }
+
+    /// Test-only: makes the next matching write fail.
+    #[doc(hidden)]
+    pub fn inject_fault(&self, fault: Fault) {
+        self.lock().faults.push(fault);
+    }
+
     /// Replaces the history of the working context, between turns only.
-    /// Returns the new revision; on any error nothing changes.
+    /// Returns the new revision; on any error nothing changes, except that
+    /// a journal write with an unknown outcome leaves the session in need
+    /// of recovery. A failed `context.json` update shows in
+    /// [`Session::snapshot_error`].
     pub fn replace_history(
         &self,
         expected_revision: u64,
         messages: Vec<Message>,
     ) -> Result<u64, RuntimeError> {
-        let _busy = self
-            .claim()
-            .map_err(|_| RuntimeError::Context(ContextError::TurnInProgress))?;
+        let _busy = self.begin().map_err(|e| match e {
+            RuntimeError::TurnInProgress => RuntimeError::Context(ContextError::TurnInProgress),
+            e => e,
+        })?;
         let mut state = self.lock();
         state
             .context
             .check_replacement(expected_revision, &messages)
             .map_err(RuntimeError::Context)?;
-        state.record(Event::ContextReplaced {
+        if let Err(e) = state.record(Event::ContextReplaced {
             from_revision: expected_revision,
             messages,
-        })?;
-        state.save_context(&self.dir)?;
+        }) {
+            if !matches!(e, StoreError::NotWritten(_)) {
+                state.broken = Some(e.to_string());
+            }
+            return Err(e.into());
+        }
+        state.save_context(&self.dir);
         Ok(state.context.revision())
     }
 
@@ -378,28 +521,46 @@ impl Session {
         self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    fn claim(&self) -> Result<Busy<'_>, RuntimeError> {
+    /// Takes the turn slot of a session that is not broken.
+    fn begin(&self) -> Result<Busy<'_>, RuntimeError> {
         if self.busy.swap(true, Ordering::SeqCst) {
             return Err(RuntimeError::TurnInProgress);
         }
-        Ok(Busy(&self.busy))
+        let busy = Busy(&self.busy);
+        if let Some(why) = &self.lock().broken {
+            return Err(RuntimeError::NeedsRecovery(why.clone()));
+        }
+        Ok(busy)
     }
 
+    /// Journals an event of a running turn. Any failure breaks the session:
+    /// the turn is open in the journal and must be closed by recovery.
     fn record(&self, event: Event) -> Result<(), RuntimeError> {
-        Ok(self.lock().record(event)?)
+        let mut state = self.lock();
+        state.record(event).map_err(|e| {
+            state.broken = Some(e.to_string());
+            e.into()
+        })
     }
 
-    /// Runs one user turn to its end. `Err` only for a competing turn or a
-    /// storage failure; every other end is a [`TurnOutcome`].
+    /// Runs one user turn to its end. `Err` for a competing turn, a session
+    /// that needs recovery, or a storage failure (after which, unless the
+    /// turn never started, the session needs recovery); every other end is
+    /// a [`TurnOutcome`].
     pub fn run_turn(&self, input: &str, cancel: &CancelToken) -> Result<TurnReport, RuntimeError> {
-        let _busy = self.claim()?;
+        let _busy = self.begin()?;
         let turn = {
             let mut state = self.lock();
             let turn = state.turn + 1;
-            state.record(Event::TurnStarted {
+            if let Err(e) = state.record(Event::TurnStarted {
                 turn,
                 input: input.to_string(),
-            })?;
+            }) {
+                if !matches!(e, StoreError::NotWritten(_)) {
+                    state.broken = Some(e.to_string());
+                }
+                return Err(e.into());
+            }
             state.turn = turn;
             turn
         };
@@ -409,25 +570,24 @@ impl Session {
             cancel,
             started: Instant::now(),
             model_calls: 0,
-            tool_calls: 0,
-            input_tokens: Some(0),
-            output_tokens: Some(0),
-            cache_read_tokens: Some(0),
-            cost: Some(0.0),
+            tools: ToolCallCounts::default(),
+            tokens: Tally::default(),
+            cost: self.config.pricing.map(|_| Tally::default()),
             iterations: Vec::new(),
         };
         let outcome = run.run()?;
         let iterations = run.iterations;
-        let mut state = self.lock();
-        state.record(Event::TurnFinished {
+        self.record(Event::TurnFinished {
             turn,
             outcome: outcome.clone(),
         })?;
-        state.save_context(&self.dir)?;
+        let mut state = self.lock();
+        state.save_context(&self.dir);
         Ok(TurnReport {
             turn,
             outcome,
             iterations,
+            snapshot_error: state.snapshot_error.clone(),
         })
     }
 }
@@ -439,12 +599,16 @@ struct Turn<'a> {
     cancel: &'a CancelToken,
     started: Instant,
     model_calls: u32,
-    tool_calls: u32,
-    input_tokens: Option<u64>,
-    output_tokens: Option<u64>,
-    cache_read_tokens: Option<u64>,
-    cost: Option<f64>,
+    tools: ToolCallCounts,
+    tokens: Tally<u64>,
+    cost: Option<Tally<f64>>,
     iterations: Vec<IterationMetrics>,
+}
+
+/// What `run_tool` did with a call.
+enum ToolRun {
+    Started,
+    Rejected,
 }
 
 impl Turn<'_> {
@@ -452,67 +616,74 @@ impl Turn<'_> {
         &self.session.config.limits
     }
 
-    fn tokens_left(&self) -> Option<u64> {
+    fn tokens_left(&self) -> Option<Measure> {
         let budget = self.limits().max_turn_tokens?;
-        let used = add_known(self.input_tokens, self.output_tokens).unwrap_or(0);
-        Some(budget.saturating_sub(used))
+        Some(if self.tokens.complete {
+            Measure::Exact(budget.saturating_sub(self.tokens.known))
+        } else {
+            Measure::Unknown
+        })
     }
 
-    /// Why no more work may start, if any.
-    fn stop_before_tool(&self) -> Option<TurnOutcome> {
+    /// Why no more work may start, if any. `commands_run` counts this
+    /// iteration's started commands on top of the turn's.
+    fn stop(&self, before_tool: bool, commands_run: u32) -> Option<TurnOutcome> {
+        let limits = self.limits();
         if self.cancel.is_cancelled() {
-            Some(TurnOutcome::Cancelled)
-        } else if self.tool_calls >= self.limits().max_tool_calls {
-            Some(budget(Limit::ToolCalls))
-        } else if self.tokens_left() == Some(0) {
-            Some(budget(Limit::Tokens))
-        } else {
-            None
+            return Some(TurnOutcome::Cancelled);
+        }
+        if before_tool && self.tools.run + commands_run >= limits.max_tool_calls {
+            return Some(budget(Limit::ToolCalls));
+        }
+        if !before_tool && self.model_calls >= limits.max_model_calls {
+            return Some(budget(Limit::ModelCalls));
+        }
+        match self.tokens_left() {
+            Some(Measure::Unknown) => Some(budget(Limit::TokenUsageUnknown)),
+            Some(Measure::Exact(0)) => Some(budget(Limit::Tokens)),
+            _ => None,
         }
     }
 
-    fn stop_before_model(&self) -> Option<TurnOutcome> {
-        if self.cancel.is_cancelled() {
-            Some(TurnOutcome::Cancelled)
-        } else if self.model_calls >= self.limits().max_model_calls {
-            Some(budget(Limit::ModelCalls))
-        } else if self.tokens_left() == Some(0) {
-            Some(budget(Limit::Tokens))
-        } else {
-            None
-        }
-    }
-
-    fn summary(&self, context_tokens: Measure) -> TelemetrySummary {
+    fn summary(&self, estimate: u64, previous_input: Measure) -> TelemetrySummary {
         let limits = self.limits();
         TelemetrySummary {
-            context_tokens,
-            turn_input_tokens: self.input_tokens,
-            turn_output_tokens: self.output_tokens,
-            turn_cache_read_tokens: self.cache_read_tokens,
-            turn_cost_usd: self.cost.filter(|_| self.session.config.pricing.is_some()),
+            context_tokens: Measure::Estimate(estimate),
+            previous_input_tokens: previous_input,
+            turn_tokens: self.tokens,
+            turn_cost_usd: self.cost,
             turn_elapsed_ms: self.started.elapsed().as_millis() as u64,
             model_calls: self.model_calls,
-            tool_calls: self.tool_calls,
+            tool_calls: self.tools,
             model_calls_left: limits.max_model_calls.saturating_sub(self.model_calls),
-            tool_calls_left: limits.max_tool_calls.saturating_sub(self.tool_calls),
+            tool_calls_left: limits.max_tool_calls.saturating_sub(self.tools.run),
             tokens_left: self.tokens_left(),
         }
     }
 
     fn run(&mut self) -> Result<TurnOutcome, RuntimeError> {
         loop {
-            if let Some(outcome) = self.stop_before_model() {
+            if let Some(outcome) = self.stop(false, 0) {
                 return Ok(outcome);
             }
-            let request = {
+            let (request, estimate) = {
                 let state = self.session.lock();
-                ModelRequest {
-                    system: state.context.system().to_string(),
-                    messages: state.context.messages().to_vec(),
-                    tools: vec![shell_tool(self.limits())],
-                    telemetry: self.summary(state.last_context_tokens),
-                }
+                let system = state.context.system().to_string();
+                let messages = state.context.messages().to_vec();
+                let tools = vec![shell_tool(self.limits())];
+                let estimate = estimate_tokens(
+                    system.len()
+                        + serde_json::to_string(&messages).map_or(0, |s| s.len())
+                        + serde_json::to_string(&tools).map_or(0, |s| s.len()),
+                );
+                let telemetry = self.summary(estimate, state.previous_input);
+                let request = ModelRequest {
+                    system,
+                    messages,
+                    tools,
+                    telemetry,
+                };
+                (request, estimate)
             };
             self.model_calls += 1;
             let iteration = self.model_calls;
@@ -538,65 +709,80 @@ impl Turn<'_> {
                     return Ok(outcome);
                 }
             };
-            if let Err(reason) = self.check_response(&response) {
-                self.session.record(Event::ResponseRejected {
-                    turn: self.turn,
-                    iteration,
-                    reason: reason.clone(),
-                    response,
-                })?;
-                return Ok(TurnOutcome::Failed {
-                    error: format!("invalid model response: {reason}"),
-                });
-            }
-            self.session.record(Event::ModelResponded {
-                turn: self.turn,
-                iteration,
-                response: response.clone(),
-            })?;
 
+            // What the call cost counts whether or not its answer is used.
             let usage = response.usage;
-            self.input_tokens = add_known(self.input_tokens, usage.input_tokens);
-            self.output_tokens = add_known(self.output_tokens, usage.output_tokens);
-            self.cache_read_tokens = add_known(self.cache_read_tokens, usage.cache_read_tokens);
-            let cost = self.session.config.pricing.and_then(|p| p.estimate(&usage));
-            self.cost = self.cost.zip(cost).map(|(a, b)| a + b);
-            let context_tokens = match usage.input_tokens {
-                Some(n) => Measure::Exact(
-                    n + usage.cache_read_tokens.unwrap_or(0)
-                        + usage.cache_write_tokens.unwrap_or(0),
-                ),
-                None => Measure::Estimate(estimate_tokens(
-                    request.system.len()
-                        + serde_json::to_string(&request.messages)
-                            .map(|s| s.len())
-                            .unwrap_or(0),
-                )),
+            for figure in [
+                usage.input_tokens,
+                usage.output_tokens,
+                usage.cache_read_tokens,
+                usage.cache_write_tokens,
+            ] {
+                self.tokens.add(figure);
+            }
+            let cost = self.session.config.pricing.map(|p| p.estimate(&usage));
+            if let (Some(total), Some(cost)) = (&mut self.cost, cost) {
+                total.known += cost.known;
+                total.complete &= cost.complete;
+            }
+            let reported_input = usage
+                .context_tokens()
+                .map_or(Measure::Unknown, Measure::Exact);
+            self.session.lock().previous_input = reported_input;
+            let context_tokens = match reported_input {
+                Measure::Exact(n) => Measure::Exact(n),
+                _ => Measure::Estimate(estimate),
             };
 
             let tools_started = Instant::now();
+            let mut counts = ToolCallCounts {
+                requested: response.tool_calls.len() as u32,
+                ..Default::default()
+            };
             let mut stopped = None;
-            for call in &response.tool_calls {
-                if stopped.is_none() {
-                    stopped = self.stop_before_tool();
-                }
-                match &stopped {
-                    Some(why) => self.session.record(Event::ToolResult {
+            match self.check_response(&response) {
+                Err((reason, outcome)) => {
+                    counts.skipped = counts.requested;
+                    self.session.record(Event::ResponseRejected {
                         turn: self.turn,
-                        call_id: call.id.clone(),
-                        outcome: ToolOutcome::Skipped,
-                        content: format!("not run: {}", describe(why)),
-                        is_error: true,
-                    })?,
-                    None => {
-                        self.tool_calls += 1;
-                        self.run_tool(call)?;
+                        iteration,
+                        reason,
+                        response: response.clone(),
+                    })?;
+                    stopped = Some(outcome);
+                }
+                Ok(()) => {
+                    self.session.record(Event::ModelResponded {
+                        turn: self.turn,
+                        iteration,
+                        response: response.clone(),
+                    })?;
+                    for call in &response.tool_calls {
+                        if stopped.is_none() {
+                            stopped = self.stop(true, counts.run);
+                        }
+                        if let Some(why) = &stopped {
+                            counts.skipped += 1;
+                            self.session.record(Event::ToolResult {
+                                turn: self.turn,
+                                call_id: call.id.clone(),
+                                outcome: ToolOutcome::Skipped,
+                                content: format!("not run: {}", describe(why)),
+                                is_error: true,
+                            })?;
+                            continue;
+                        }
+                        match self.run_tool(call)? {
+                            ToolRun::Started => counts.run += 1,
+                            ToolRun::Rejected => counts.rejected += 1,
+                        }
+                    }
+                    if stopped.is_none() && self.cancel.is_cancelled() {
+                        stopped = Some(TurnOutcome::Cancelled);
                     }
                 }
             }
-            if stopped.is_none() && self.cancel.is_cancelled() {
-                stopped = Some(TurnOutcome::Cancelled);
-            }
+            self.tools.add(&counts);
 
             let metrics = IterationMetrics {
                 turn: self.turn,
@@ -605,16 +791,12 @@ impl Turn<'_> {
                 usage,
                 model_ms,
                 tools_ms: tools_started.elapsed().as_millis() as u64,
-                tool_calls: response.tool_calls.len() as u32,
+                tool_calls: counts,
                 cost_usd: cost,
             };
-            {
-                let mut state = self.session.lock();
-                state.last_context_tokens = context_tokens;
-                state.record(Event::Metrics {
-                    metrics: metrics.clone(),
-                })?;
-            }
+            self.session.record(Event::Metrics {
+                metrics: metrics.clone(),
+            })?;
             self.iterations.push(metrics);
 
             if let Some(outcome) = stopped {
@@ -629,23 +811,46 @@ impl Turn<'_> {
         }
     }
 
-    /// Tool call ids must be non-empty and new to the session.
-    fn check_response(&self, response: &ModelResponse) -> Result<(), String> {
-        let state = self.session.lock();
-        for (i, call) in response.tool_calls.iter().enumerate() {
-            if call.id.is_empty() {
-                return Err("a tool call has an empty id".into());
+    /// An answer is used only when its stop reason matches it: `EndTurn`
+    /// without tool calls, `ToolUse` with tool calls whose ids are non-empty
+    /// and new to the session. Otherwise: why, and how the turn ends.
+    fn check_response(&self, response: &ModelResponse) -> Result<(), (String, TurnOutcome)> {
+        let failed = |reason: String| {
+            let error = format!("invalid model response: {reason}");
+            (reason, TurnOutcome::Failed { error })
+        };
+        let calls = &response.tool_calls;
+        match (&response.stop_reason, calls.is_empty()) {
+            (StopReason::MaxTokens, _) => {
+                return Err((
+                    "the model hit its output limit; the answer may be cut off".into(),
+                    budget(Limit::OutputTokens),
+                ))
             }
-            if response.tool_calls[..i].iter().any(|c| c.id == call.id)
-                || state.context.has_call_id(&call.id)
-            {
-                return Err(format!("tool call id {} is not unique", call.id));
+            (StopReason::EndTurn, true) | (StopReason::ToolUse, false) => {}
+            (StopReason::EndTurn, false) => {
+                return Err(failed("tool calls with stop reason end_turn".into()))
+            }
+            (StopReason::ToolUse, true) => {
+                return Err(failed("stop reason tool_use without tool calls".into()))
+            }
+            (StopReason::Other(reason), _) => {
+                return Err(failed(format!("unsupported stop reason `{reason}`")))
+            }
+        }
+        let state = self.session.lock();
+        for (i, call) in calls.iter().enumerate() {
+            if call.id.is_empty() {
+                return Err(failed("a tool call has an empty id".into()));
+            }
+            if calls[..i].iter().any(|c| c.id == call.id) || state.context.has_call_id(&call.id) {
+                return Err(failed(format!("tool call id {} is not unique", call.id)));
             }
         }
         Ok(())
     }
 
-    fn run_tool(&self, call: &ToolCall) -> Result<(), RuntimeError> {
+    fn run_tool(&self, call: &ToolCall) -> Result<ToolRun, RuntimeError> {
         let result = |outcome, content: String, is_error| Event::ToolResult {
             turn: self.turn,
             call_id: call.id.clone(),
@@ -656,9 +861,9 @@ impl Turn<'_> {
         let request = match self.shell_request(call) {
             Ok(request) => request,
             Err(why) => {
-                return self
-                    .session
-                    .record(result(ToolOutcome::Rejected, why, true))
+                self.session
+                    .record(result(ToolOutcome::Rejected, why, true))?;
+                return Ok(ToolRun::Rejected);
             }
         };
         self.session.record(Event::ToolStarted {
@@ -687,7 +892,8 @@ impl Turn<'_> {
             Err(e @ ExecError::Spawn(_)) => result(ToolOutcome::Failed, e.to_string(), true),
             Err(e @ ExecError::Wait(_)) => result(ToolOutcome::Unknown, e.to_string(), true),
         };
-        self.session.record(event)
+        self.session.record(event)?;
+        Ok(ToolRun::Started)
     }
 
     fn shell_request(&self, call: &ToolCall) -> Result<ShellRequest, String> {
@@ -705,11 +911,10 @@ impl Turn<'_> {
             Some(Value::String(c)) if !c.trim().is_empty() => c.clone(),
             _ => return Err("invalid arguments: `command` must be a non-empty string".into()),
         };
-        let limits = self.limits();
-        let timeout_ms = match args.get("timeout_ms") {
-            None | Some(Value::Null) => limits.default_timeout_ms,
+        let requested = match args.get("timeout_ms") {
+            None | Some(Value::Null) => None,
             Some(v) => match v.as_u64() {
-                Some(ms) if ms > 0 => ms.min(limits.max_timeout_ms),
+                Some(ms) if ms > 0 => Some(ms),
                 _ => {
                     return Err("invalid arguments: `timeout_ms` must be a positive integer".into())
                 }
@@ -717,7 +922,7 @@ impl Turn<'_> {
         };
         Ok(ShellRequest {
             command,
-            timeout: Duration::from_millis(timeout_ms),
+            timeout: Duration::from_millis(self.limits().effective_timeout_ms(requested)),
         })
     }
 }
@@ -735,6 +940,9 @@ fn describe(outcome: &TurnOutcome) -> &'static str {
         TurnOutcome::BudgetExhausted {
             limit: Limit::Tokens,
         } => "the token budget of this turn is spent",
+        TurnOutcome::BudgetExhausted {
+            limit: Limit::TokenUsageUnknown,
+        } => "token usage went unreported, so the token budget cannot be enforced",
         _ => "the turn stopped",
     }
 }

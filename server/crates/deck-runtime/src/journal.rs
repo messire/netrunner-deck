@@ -1,6 +1,6 @@
 //! Session events and their storage.
 //!
-//! A session directory holds three files:
+//! A session directory holds three files and a lock:
 //!
 //! - `session.json`: schema version and the session's fixed configuration;
 //! - `journal.jsonl`: one [`EventRecord`] per line, appended and synced
@@ -9,7 +9,10 @@
 //!   crash left half a line;
 //! - `context.json`: the working context snapshot with the journal `seq` it
 //!   reflects, replaced atomically (written aside, then renamed). It is a
-//!   cache: missing or unreadable, it is rebuilt from the journal.
+//!   cache: missing or unreadable, it is rebuilt from the journal;
+//! - `lock`: empty; an open session holds an OS file lock on it, so one
+//!   directory has one owner across threads, processes and path spellings.
+//!   The OS drops the lock when the owner exits, also when it crashes.
 
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -31,6 +34,7 @@ pub const SCHEMA: u32 = 1;
 pub(crate) const SESSION_FILE: &str = "session.json";
 pub(crate) const JOURNAL_FILE: &str = "journal.jsonl";
 pub(crate) const CONTEXT_FILE: &str = "context.json";
+pub(crate) const LOCK_FILE: &str = "lock";
 
 /// One journal line.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -133,7 +137,8 @@ pub enum TurnOutcome {
     Failed {
         error: String,
     },
-    /// The process stopped mid-turn; found when the session was reopened.
+    /// The process stopped mid-turn, or a journal write failed; found when
+    /// the session was reopened.
     Interrupted,
 }
 
@@ -142,7 +147,14 @@ pub enum TurnOutcome {
 pub enum Limit {
     ModelCalls,
     ToolCalls,
+    /// The turn's token budget is spent.
     Tokens,
+    /// A token budget is set but the provider left usage unknown, so it can
+    /// no longer be enforced.
+    TokenUsageUnknown,
+    /// The model hit its output limit (`StopReason::MaxTokens`); its answer
+    /// may be cut off and was not used.
+    OutputTokens,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,6 +162,14 @@ pub enum StoreError {
     Io(String),
     Corrupt(String),
     UnsupportedSchema(u32),
+    /// Another open session owns the directory.
+    Locked(String),
+    /// A journal write failed before anything reached the file: the event
+    /// did not happen.
+    NotWritten(String),
+    /// A journal write failed part way or could not be synced: the event may
+    /// or may not be in the file. Only reopening the session tells.
+    Uncertain(String),
 }
 
 impl std::fmt::Display for StoreError {
@@ -158,6 +178,9 @@ impl std::fmt::Display for StoreError {
             StoreError::Io(e) => write!(f, "storage: {e}"),
             StoreError::Corrupt(e) => write!(f, "corrupt session data: {e}"),
             StoreError::UnsupportedSchema(v) => write!(f, "unsupported schema version {v}"),
+            StoreError::Locked(e) => write!(f, "session is open elsewhere: {e}"),
+            StoreError::NotWritten(e) => write!(f, "journal write failed, nothing written: {e}"),
+            StoreError::Uncertain(e) => write!(f, "journal write failed, outcome unknown: {e}"),
         }
     }
 }
@@ -166,6 +189,69 @@ impl From<std::io::Error> for StoreError {
     fn from(e: std::io::Error) -> Self {
         StoreError::Io(e.to_string())
     }
+}
+
+/// Takes the session directory's lock, or fails with [`StoreError::Locked`].
+/// The lock lasts as long as the returned file is open.
+///
+/// A lock just released can look held for a moment on Unix: a process forked
+/// by this one (for any command) shares the lock until it execs. So a busy
+/// lock is retried for up to [`LOCK_WAIT`] before it counts as held.
+pub(crate) fn lock_dir(dir: &Path) -> Result<fs::File, StoreError> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(LOCK_FILE))?;
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(fs::TryLockError::WouldBlock) => {
+                return Err(StoreError::Locked(dir.display().to_string()))
+            }
+            Err(fs::TryLockError::Error(e)) => return Err(e.into()),
+        }
+    }
+}
+
+/// How long a busy lock is retried.
+pub(crate) const LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Test-only fault injection: makes the next matching write fail.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Fault {
+    /// The next append of an event of this type (`"tool_started"`, ...).
+    Append {
+        event: &'static str,
+        mode: AppendFault,
+    },
+    /// The next write of `context.json`.
+    Snapshot,
+}
+
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppendFault {
+    /// Nothing reaches the file.
+    BeforeWrite,
+    /// Half the line reaches the file.
+    PartialWrite,
+    /// The whole line reaches the file, then the sync "fails".
+    AfterWrite,
+}
+
+/// The type tag an event is stored under.
+pub(crate) fn event_type(event: &Event) -> String {
+    serde_json::to_value(event)
+        .ok()
+        .and_then(|v| v.get("type").and_then(Value::as_str).map(str::to_string))
+        .unwrap_or_default()
 }
 
 /// The journal file and the records read from or written to it.
@@ -228,17 +314,40 @@ impl Journal {
     }
 
     /// Writes and syncs one event; only then is it part of the journal.
-    pub(crate) fn append(&mut self, event: Event) -> Result<&EventRecord, StoreError> {
+    /// On [`StoreError::Uncertain`] the in-memory records no longer match
+    /// the file, and the session must be reopened.
+    pub(crate) fn append(
+        &mut self,
+        event: Event,
+        fault: Option<AppendFault>,
+    ) -> Result<&EventRecord, StoreError> {
         let record = EventRecord {
             seq: self.last_seq() + 1,
             at_ms: now_ms(),
             event,
         };
-        let mut line = serde_json::to_vec(&record).map_err(|e| StoreError::Io(e.to_string()))?;
+        let mut line =
+            serde_json::to_vec(&record).map_err(|e| StoreError::NotWritten(e.to_string()))?;
         line.push(b'\n');
-        let mut file = OpenOptions::new().append(true).open(&self.path)?;
-        file.write_all(&line)?;
-        file.sync_data()?;
+        let injected = || "injected fault".to_string();
+        if fault == Some(AppendFault::BeforeWrite) {
+            return Err(StoreError::NotWritten(injected()));
+        }
+        let mut file = OpenOptions::new()
+            .append(true)
+            .open(&self.path)
+            .map_err(|e| StoreError::NotWritten(e.to_string()))?;
+        if fault == Some(AppendFault::PartialWrite) {
+            let _ = file.write_all(&line[..line.len() / 2]);
+            return Err(StoreError::Uncertain(injected()));
+        }
+        file.write_all(&line)
+            .map_err(|e| StoreError::Uncertain(e.to_string()))?;
+        file.sync_data()
+            .map_err(|e| StoreError::Uncertain(e.to_string()))?;
+        if fault == Some(AppendFault::AfterWrite) {
+            return Err(StoreError::Uncertain(injected()));
+        }
         self.records.push(record);
         Ok(self.records.last().unwrap())
     }

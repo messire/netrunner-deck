@@ -77,9 +77,17 @@ fn request_carries_the_tool_result_into_the_next_call() {
     // The summary is replaced per call, not appended to the conversation.
     assert_eq!(requests[0].telemetry.model_calls, 0);
     assert_eq!(requests[1].telemetry.model_calls, 1);
-    assert_eq!(requests[1].telemetry.tool_calls, 1);
-    assert_eq!(requests[1].telemetry.turn_input_tokens, Some(10));
-    assert_eq!(requests[1].telemetry.context_tokens, Measure::Exact(10));
+    assert_eq!(requests[1].telemetry.tool_calls.run, 1);
+    assert_eq!(requests[1].telemetry.turn_tokens.known, 15);
+    assert!(requests[1].telemetry.turn_tokens.complete);
+    assert_eq!(
+        requests[1].telemetry.previous_input_tokens,
+        Measure::Exact(10)
+    );
+    assert!(matches!(
+        requests[1].telemetry.context_tokens,
+        Measure::Estimate(_)
+    ));
     assert_eq!(exec.commands(), vec!["echo hi"]);
     assert_eq!(
         exec.requests.lock().unwrap()[0].timeout,
@@ -379,6 +387,7 @@ fn timeout_is_capped_by_the_server() {
     let exec = FakeExecutor::echo();
     let mut cfg = config();
     cfg.limits.max_timeout_ms = 1_000;
+    cfg.limits.default_timeout_ms = 500;
     let s = Session::create(&dir, cfg, provider, exec.clone()).unwrap();
     s.run_turn("go", &CancelToken::new()).unwrap();
     assert_eq!(
@@ -486,16 +495,29 @@ fn unknown_usage_stays_unknown() {
 
     let first = &report.iterations[0];
     assert!(matches!(first.context_tokens, Measure::Estimate(n) if n > 0));
-    assert_eq!(first.cost_usd, None);
+    assert_eq!(
+        first.cost_usd,
+        Some(Tally {
+            known: 0.0,
+            complete: false
+        })
+    );
     let second = &report.iterations[1];
     assert_eq!(second.context_tokens, Measure::Exact(10));
     let cost = second.cost_usd.unwrap();
-    assert!((cost - (10.0 * 3.0 + 5.0 * 15.0) / 1e6).abs() < 1e-12);
+    assert!(cost.complete);
+    assert!((cost.known - (10.0 * 3.0 + 5.0 * 15.0) / 1e6).abs() < 1e-12);
 
     let telemetry = &provider.requests()[1].telemetry;
-    assert_eq!(telemetry.turn_input_tokens, None);
-    assert_eq!(telemetry.turn_output_tokens, None);
-    assert_eq!(telemetry.turn_cost_usd, None);
+    assert_eq!(
+        telemetry.turn_tokens,
+        Tally {
+            known: 0,
+            complete: false
+        }
+    );
+    assert!(!telemetry.turn_cost_usd.unwrap().complete);
+    assert_eq!(telemetry.previous_input_tokens, Measure::Unknown);
     assert!(matches!(telemetry.context_tokens, Measure::Estimate(_)));
 }
 
@@ -667,21 +689,23 @@ fn storage_failure_is_an_error_not_a_silent_loss() {
     let provider = Arc::new(ScriptedProvider::new([answer("never")]));
     let s = session(&dir, &provider, FakeExecutor::echo());
     let before = s.snapshot();
-    std::fs::remove_dir_all(&dir).unwrap();
-    std::fs::write(&dir, b"not a directory").unwrap();
+    s.inject_fault(Fault::Append {
+        event: "turn_started",
+        mode: AppendFault::BeforeWrite,
+    });
 
     assert!(matches!(
         s.run_turn("go", &CancelToken::new()),
-        Err(RuntimeError::Storage(_))
+        Err(RuntimeError::Storage(StoreError::NotWritten(_)))
     ));
     assert_eq!(s.snapshot(), before);
+    assert!(s.history().is_empty());
     assert!(provider.requests().is_empty());
-    // The turn slot was released: the same error again, not "in progress".
-    assert!(matches!(
-        s.run_turn("go", &CancelToken::new()),
-        Err(RuntimeError::Storage(_))
-    ));
-    std::fs::remove_file(&dir).unwrap();
+    // Nothing was written, so nothing needs recovery and the slot is free.
+    assert_eq!(s.needs_recovery(), None);
+    let report = s.run_turn("go", &CancelToken::new()).unwrap();
+    assert_eq!(completed(&report), "never");
+    assert_eq!(s.history()[0].seq, 1);
 }
 
 #[test]
