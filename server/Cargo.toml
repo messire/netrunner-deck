@@ -18,8 +18,8 @@ test = false
 bench = false
 
 [workspace]
-members = ["crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts"]
-default-members = [".", "crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts"]
+members = ["crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-runtime"]
+default-members = [".", "crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-runtime"]
 
 [dependencies]
 ghostty-vt = { path = "crates/ghostty-vt" }

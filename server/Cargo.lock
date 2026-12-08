@@ -386,6 +386,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deck-runtime"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "deck-server"
 version = "0.10.0"
 dependencies = [

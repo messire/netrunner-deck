@@ -42,6 +42,7 @@ jobs:
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
           targets: ${{ matrix.target }}
+          components: clippy, rustfmt
       - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
         with:
           version: 0.16.0
@@ -56,9 +57,14 @@ jobs:
       - name: aarch64 linker
         if: matrix.arch == 'aarch64'
         run: echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-      - name: Test deck-agent and deck-accounts
+      - name: Test deck-agent, deck-accounts and deck-runtime
         if: matrix.arch == 'x86_64'
-        run: cargo test --locked -p deck-agent -p deck-accounts
+        run: cargo test --locked -p deck-agent -p deck-accounts -p deck-runtime
+      - name: Check deck-runtime (fmt, clippy)
+        if: matrix.arch == 'x86_64'
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --locked -p deck-runtime --all-targets -- -D warnings
       - name: Build
         env:
           HERDR_BUILD_COMMIT: ${{ github.sha }}
@@ -89,6 +95,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          components: clippy
       - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
         with:
           version: 0.16.0
@@ -96,6 +103,11 @@ jobs:
         with:
           workspaces: server
           key: windows
+      # The process executor has its own Windows code (Job Objects).
+      - name: Test deck-runtime
+        run: |
+          cargo test --locked -p deck-runtime
+          cargo clippy --locked -p deck-runtime --all-targets -- -D warnings
       - name: Build
         env:
           HERDR_BUILD_COMMIT: ${{ github.sha }}
