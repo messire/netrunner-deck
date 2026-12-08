@@ -162,6 +162,11 @@ try:
     task("start", task_id=t["spec"]["id"], version=t["version"])
     started = time.time()
     t = task_until(t["spec"]["id"], lambda t: not flight(t), wait=180)
+    if t["state"]["state"] == "waiting_subscription":
+        # The agent said the limit is reached: the task waits, nothing more
+        # is sent. That is the expected behaviour; the rest needs a reset.
+        print(f"STOP the subscription's limit is reached: {t['state']}; no further turns")
+        sys.exit(2)
     check(t["state"]["state"] == "done" and "PONG" in t["state"].get("answer", ""),
           f"the real agent answered the task ({time.time() - started:.1f} s)", t["state"])
     tid = t["spec"]["id"]

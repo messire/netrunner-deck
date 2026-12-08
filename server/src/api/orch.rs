@@ -556,7 +556,13 @@ fn task_workspace(pane: &str, given: Option<String>) -> Option<String> {
     let dir = given
         .map(PathBuf::from)
         .or_else(|| stream_facts(pane).and_then(|(_, _, cwd)| cwd))?;
-    Some(dir.canonicalize().unwrap_or(dir).display().to_string())
+    let dir = dir.canonicalize().unwrap_or(dir).display().to_string();
+    // Windows: `\\?\C:\…` from canonicalize is shown (and kept) as `C:\…`;
+    // the artifact checks canonicalize again.
+    Some(match dir.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => rest.to_string(),
+        _ => dir,
+    })
 }
 
 /// Context, handoff and the task's figures (known usage, or unknown).
