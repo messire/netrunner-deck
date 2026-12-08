@@ -62,7 +62,20 @@ use deck_runtime::telemetry::Tally;
 use deck_runtime::tools;
 use serde_json::{json, Value};
 
+mod queue;
+mod workflow;
+
 const PREFIX: &str = "deck.orch.";
+
+/// Starts the workflow driver if a previous run left workflows.
+pub(crate) fn resume_workflows() {
+    if orch_dir().join("workflows").exists() {
+        workflow::ensure_poller();
+    }
+    if orch_dir().join("queue").exists() {
+        queue::ensure_poller();
+    }
+}
 
 pub(crate) fn orch_dir() -> PathBuf {
     crate::config::config_dir().join("orchestrator")
@@ -837,6 +850,12 @@ fn task_call(method: &str, params: &Value) -> Reply {
         }
         "start" => {
             let (id, v) = (need("task_id")?, version()?);
+            if queue::holds(&id) {
+                return Err((
+                    "invalid_state",
+                    "the task is in the queue: the queue starts it (cancel the job to take it out)".into(),
+                ));
+            }
             with_engine(|e| one(e.start(&id, v)))?
         }
         "cancel" => {
@@ -906,6 +925,8 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         },
         m if m.starts_with("task.") => task_call(&m["task.".len()..], &params),
         m if m.starts_with("tools.") => tools_call(&m["tools.".len()..], &params),
+        m if m.starts_with("workflow.") => workflow::call(&m["workflow.".len()..], &params),
+        m if m.starts_with("queue.") => queue::call(&m["queue.".len()..], &params),
         m if m.starts_with("context.") => context_call(&m["context.".len()..], &params),
         m if m.starts_with("artifact.") => artifact_call(&m["artifact.".len()..], &params),
         "turn" => turn(&params),

@@ -108,3 +108,16 @@ jobs:
           cargo build --locked -p deck-runtime --examples
           ext=${{ runner.os == 'Windows' && '.exe' || '' }}
           ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/orch_e2e.py             "target/release/deck-server$ext" "target/debug/examples/fake_agent$ext"             "${{ runner.temp }}/orch-e2e"
+      # The run must leave nothing behind: no process from its folder and no
+      # console host without a parent (each pane's console outlives it).
+      - name: nothing left running after the end to end
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $all = Get-CimInstance Win32_Process
+          $alive = @{}; $all | % { $alive[[int]$_.ProcessId] = 1 }
+          $left = $all | ? { ($_.ExecutablePath -like '*orch-e2e*') -or ($_.CommandLine -like '*orch-e2e*') -or
+            ($_.Name -eq 'OpenConsole.exe' -and -not $alive[[int]$_.ParentProcessId]) }
+          $left | % { "$($_.ProcessId) $($_.Name) parent $($_.ParentProcessId)" }
+          if ($left) { throw "$(@($left).Count) process(es) left after the run" }
+          "OpenConsole: $(@(Get-Process OpenConsole -EA 0).Count), conhost: $(@(Get-Process conhost -EA 0).Count)"

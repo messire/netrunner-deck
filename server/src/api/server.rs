@@ -92,6 +92,8 @@ fn start_server_inner(
     restrict_socket_permissions(&path)?;
     let identity = socket_file_identity(&path)?;
     info!(path = %path.display(), "api server listening");
+    // Workflows left unfinished by a previous run go on without a client.
+    crate::api::orch::resume_workflows();
 
     #[cfg(unix)]
     let ssh_agents = match crate::platform::ssh_agent::SshAgentRegistry::new(

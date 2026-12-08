@@ -264,6 +264,42 @@ export type OrchToolSummary = {
   cancelled: number; lost: number; duration_ms: number; output_bytes: number; by_tool: Record<string, number>;
 };
 
+/** `deck.orch.workflow.*`: executor, Deck's checks, critic and judge (OR-05). */
+export type OrchRole = "executor" | "critic" | "judge";
+export type OrchProfile = "minimal" | "managed" | "orchestrated";
+export type OrchOutcome = "answered" | "approved" | "partial" | "blocked" | "failed" | "cancelled";
+export type OrchWorkflowStage =
+  | { stage: "role"; role: OrchRole; task: string | null }
+  | { stage: "checking" }
+  | { stage: "waiting"; role: OrchRole; task: string; reasons: string[] }
+  | { stage: "finished"; outcome: OrchOutcome; reason: string };
+export type OrchFinding = {
+  id: string; claim: string; proven: boolean; why: string;
+  evidence: { kind: "check"; check: string } | { kind: "file"; path: string; quote: string } | { kind: "none" };
+};
+export type OrchRound = {
+  n: number; executor: string | null; critic: string | null; judge: string | null;
+  files: { path: string; sha256: string | null; size: number | null }[]; revision: string | null;
+  checks: { id: string; passed: boolean; ended: string; tail: string }[];
+  findings: OrchFinding[] | null;
+  verdict: { approve: boolean; revision: string; reasons: string[]; dismissed: Record<string, string> } | null;
+  outcome: string | null;
+};
+export type OrchWorkflow = {
+  spec: { id: string; goal: string; rules: string[]; profile: OrchProfile; panes: Partial<Record<OrchRole, string>>;
+    workspace: string; files: string[]; checks: string[]; identity: string; created_ms: number;
+    budgets: { max_rounds: number; role_turns: number; max_duration_ms: number } };
+  stage: OrchWorkflowStage; rounds: OrchRound[]; version: number; log: [number, string][];
+};
+
+/** `deck.orch.queue.*`: tasks Deck starts within limits (OR-06). */
+export type OrchQueueLimits = { per_server: number; per_workspace: number; per_identity: number; max_waiting: number; aging_ms: number };
+export type OrchJob = {
+  spec: { id: string; task: string; pane: string; workspace: string | null; identity: string; priority: number; after: string[]; created_ms: number };
+  state: { state: "waiting" } | { state: "started"; at_ms: number } | { state: "ended"; how: "done" | "failed" | "cancelled" | "skipped"; reason: string };
+  version: number; starts: number; why: string | null; updated_ms: number;
+};
+
 /**
  * A headless Claude pane reports the agent label `deck-claude` (so Deck can
  * tell it from a terminal one); everywhere it is shown it is just Claude.
@@ -282,6 +318,8 @@ const runServer = new Map<string, string | null>();
 
 export const api = {
   ping: (server?: string | null) => invoke<{ version: string; protocol: number }>("herdr_ping", { server: srv(server) }),
+  /** One server's tree with its own (untagged) ids. */
+  paneTree: (server?: string | null) => invoke<Tree>("herdr_tree", { server: srv(server) }).then(claudeNamed),
   /**
    * Every connected server's tree, ids tagged `<server>|<id>` (see `servers.ts`).
    * Rejects only when every server failed; the others' errors are in `down`.

@@ -20,6 +20,8 @@ import subprocess
 import sys
 import time
 
+STARTED = time.time()
+
 exe, fake, root = (os.path.abspath(a) for a in sys.argv[1:4])
 WINDOWS = os.name == "nt"
 NL = chr(10)
@@ -60,6 +62,22 @@ json.dump({
          {"$mcp": {"tool": "deck_artifact_read", "arguments": {"artifact_id": "a-1"}}},
          {"$mcp": {"tool": "deck_check", "arguments": {"check_id": "smoke", "args": ["--all"]}}},
          {"$text": "checked"}],
+        # A workflow (OR-05): executor, Deck's check, critic, judge, fixes.
+        [{"$write": {"path": "result.txt", "text": "BAD value"}}, {"$text": "EXEC-ANSWER first try"}],
+        [{"$write": {"path": "result.txt", "text": "GOOD value BUG"}}, {"$text": "EXEC-ANSWER fixed the check"}],
+        [{"$text": "{\"findings\": [{\"claim\": \"a bug is left\", \"evidence\": {\"file\": \"result.txt\", \"quote\": \"BUG\"}}, {\"claim\": \"made up\", \"evidence\": {\"file\": \"result.txt\", \"quote\": \"NOPE\"}}]}"}],
+        [{"$verdict": "reject", "$reasons": ["the bug is still there"]}],
+        [{"$write": {"path": "result.txt", "text": "GOOD value"}}, {"$text": "EXEC-ANSWER removed the bug"}],
+        [{"$text": "{\"findings\": []}"}],
+        [{"$verdict": "approve"}],
+        # A minimal workflow: one task.
+        [{"$text": "minimal done"}],
+        # The queue (OR-06): a task the user started holds the workspace;
+        # queued jobs follow it by priority, a dependency waits.
+        [{"$tool": "Read"}, {"$sleep_ms": 12000}, {"$text": "blocker done"}],
+        [{"$text": "high done"}],
+        [{"$text": "low done"}],
+        [{"$text": "dep done"}],
         [{"$tool": "Read"}, {"$wait_interrupt": True}],
         [{"$tool": "Grep"}, {"$sleep_ms": 8000}, {"$text": "after restart"}],
     ],
@@ -127,6 +145,32 @@ def check(cond, what, detail=None):
     if not cond:
         failures.append(what)
     return cond
+
+def end_tree(marker, since):
+    """Ends every process whose path or command line contains `marker`, all
+    their descendants, and the console hosts left without a parent since
+    `since` (on Windows each pane's console host outlives its parent and
+    would pile up run after run)."""
+    if os.name == "nt":
+        ps = (
+            "$all = Get-CimInstance Win32_Process; "
+            "$kids = @{}; $alive = @{}; foreach ($p in $all) { $alive[[int]$p.ProcessId] = 1; "
+            "$kids[[int]$p.ParentProcessId] += ,[int]$p.ProcessId }; "
+            "$since = [datetime]::FromFileTimeUtc([long]$env:END_SINCE); "
+            "$todo = [System.Collections.Generic.Queue[int]]::new(); "
+            "foreach ($p in $all) { "
+            "if (($p.ExecutablePath -and $p.ExecutablePath.Contains($env:END_MARK)) -or "
+            "($p.CommandLine -and $p.CommandLine.Contains($env:END_MARK))) { $todo.Enqueue([int]$p.ProcessId) } "
+            "elseif ($p.Name -in 'OpenConsole.exe','conhost.exe' -and -not $alive[[int]$p.ParentProcessId] -and "
+            "$p.CreationDate.ToUniversalTime() -ge $since) { $todo.Enqueue([int]$p.ProcessId) } }; "
+            "$seen = @{}; while ($todo.Count) { $id = $todo.Dequeue(); if ($seen[$id] -or $id -eq $PID) { continue }; "
+            "$seen[$id] = 1; foreach ($c in $kids[$id]) { $todo.Enqueue($c) } }; "
+            "foreach ($id in $seen.Keys) { Stop-Process -Id $id -Force -EA 0 }"
+        )
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                       env={**os.environ, "END_MARK": marker, "END_SINCE": str(int((since + 11644473600) * 10**7))})
+    else:
+        subprocess.run(["pkill", "-KILL", "-f", marker])
 
 
 def user_messages():
@@ -450,6 +494,122 @@ try:
         time.sleep(0.5)
     check("--mcp-config" not in runs[-1], "turned off, the agent runs without Deck's tools", runs[-1])
 
+    # 8d. A workflow (OR-05): three sessions on one folder, a defect caught
+    # by Deck's check, then by the critic with evidence, rejected by the
+    # judge, fixed, checked again and approved on the current revision.
+    def new_pane(known):
+        call("workspace.create", {"cwd": os.path.join(root, "work")})
+        for _ in range(60):
+            for a in call("deck.agent.list")["result"]["agents"]:
+                if a["pane_id"] not in known and a["connected"] and a["session_id"] and billing(a["pane_id"])["agent_version"]:
+                    return a["pane_id"]
+            time.sleep(0.5)
+        return None
+    critic = new_pane({pane})
+    judge = new_pane({pane, critic})
+    check(critic and judge, "two more sessions on the same folder are up", (critic, judge))
+    prog = ["findstr", "GOOD", "result.txt"] if WINDOWS else ["grep", "-q", "GOOD", "result.txt"]
+    tools("check.set", check={"id": "has-good", "program": prog[0], "args": prog[1:], "timeout_ms": 30000})
+    wfc = lambda m, **p: call("deck.orch.workflow." + m, p)
+    r = wfc("create", goal="put a GOOD value in result.txt", rules=["no other files"], profile="orchestrated",
+            panes={"executor": pane, "critic": pane}, files=["result.txt"], checks=["has-good"])
+    check(r.get("error", {}).get("code") == "invalid_params", "two roles in one session are refused", r)
+    before = len(sent_texts())
+    r = wfc("create", goal="put a GOOD value in result.txt", rules=["no other files"], profile="orchestrated",
+            panes={"executor": pane, "critic": critic, "judge": judge}, files=["result.txt"], checks=["has-good"],
+            budgets={"max_rounds": 3})
+    wf = r.get("result", {}).get("workflow")
+    check(wf is not None, "an orchestrated workflow is created", r)
+    end = time.time() + 90
+    while wf and time.time() < end and wf["stage"]["stage"] != "finished":
+        time.sleep(0.5)
+        wf = wfc("get", workflow_id=wf["spec"]["id"])["result"]["workflow"]
+    check(wf and wf["stage"] == {"stage": "finished", "outcome": "approved",
+                                 "reason": "checks passed and the judge approved revision " + wf["rounds"][-1]["revision"]},
+          "the workflow ends approved on the current revision", wf and wf["stage"])
+    rounds = wf["rounds"] if wf else []
+    check(len(rounds) == 3 and rounds[0]["critic"] is None and "failed checks: has-good" in rounds[0]["outcome"],
+          "round 1: the failing check sent it back without a critic or judge turn", rounds[:1])
+    f = rounds[1]["findings"] if len(rounds) > 1 else None
+    check(f and [x["proven"] for x in f] == [True, False] and "the judge rejected it" in rounds[1]["outcome"],
+          "round 2: the critic's quoted defect is proven, the made-up one not; the judge rejects", rounds[1:2])
+    check(len(rounds) == 3 and rounds[2]["findings"] == [] and rounds[2]["verdict"]["approve"],
+          "round 3: no findings, approved", rounds[2:])
+    texts = sent_texts()[before:]
+    check(len(texts) == 7, "seven role turns, one per task", len(texts))
+    crit = [t for t in texts if t.startswith("You are the critic")]
+    check(crit and not any("EXEC-ANSWER" in t for t in crit) and "[proven]" not in crit[0],
+          "the critic never sees the executor's conversation", crit[:1])
+    fix = [t for t in texts if t.startswith("You are the executor") and "round 3" in t]
+    check(fix and "a bug is left" in fix[0] and "the bug is still there" in fix[0] and "made up" not in fix[0],
+          "the fix round gets the proven finding and the judge's reason, not the unproven one", fix[:1])
+    tasks_by_role = {}
+    for rd in rounds:
+        for role in ("executor", "critic", "judge"):
+            if rd[role]:
+                tasks_by_role.setdefault(role, set()).add(task("get", task_id=rd[role])["result"]["task"]["spec"]["pane"])
+    check(tasks_by_role == {"executor": {pane}, "critic": {critic}, "judge": {judge}},
+          "each role ran in its own session", tasks_by_role)
+    turns = wfc("get", workflow_id=wf["spec"]["id"])["result"]["turns"]
+    check(turns == {"executor": 3, "critic": 2, "judge": 2}, "the turns each role used are reported", turns)
+    r = wfc("create", goal="say hi", profile="minimal", panes={"executor": pane})
+    wm = r["result"]["workflow"]
+    for _ in range(60):
+        wm = wfc("get", workflow_id=wm["spec"]["id"])["result"]["workflow"]
+        if wm["stage"]["stage"] == "finished":
+            break
+        time.sleep(0.5)
+    check(wm["stage"]["outcome"] == "answered" and wm["rounds"][0]["critic"] is None and len(wm["rounds"]) == 1,
+          "a minimal workflow is one task, no critic or judge", wm["stage"])
+
+    # 8e. The queue (OR-06): three sessions on one workspace run one task at
+    # a time; the higher priority goes first; a dependency waits for its
+    # job; a cancelled job skips its dependents and sends nothing.
+    qc = lambda m, **p: call("deck.orch.queue." + m, p)
+    check(qc("limits")["result"]["limits"]["per_workspace"] == 1, "one task per workspace by default")
+    before = len(sent_texts())
+    blocker = task("create", pane_id=pane, goal="Q-BLOCKER")["result"]["task"]
+    task("start", task_id=blocker["spec"]["id"], version=blocker["version"])
+    task_until(blocker["spec"]["id"], lambda t: any(e["detail"] == "Read" for e in t["events"]))
+    def queued(p, goal, **kw):
+        t = task("create", pane_id=p, goal=goal)["result"]["task"]
+        r = qc("enqueue", task_id=t["spec"]["id"], **kw)
+        return t, r.get("result", {}).get("job"), r
+    t_low, j_low, _ = queued(critic, "Q-LOW", priority=1)
+    t_high, j_high, _ = queued(judge, "Q-HIGH", priority=9)
+    t_dep, j_dep, _ = queued(pane, "Q-DEP", priority=9, after=[j_high["spec"]["id"]])
+    t_c0, j_c0, _ = queued(critic, "Q-CANCELLED", priority=0)
+    t_c1, j_c1, _ = queued(judge, "Q-SKIPPED", priority=0, after=[j_c0["spec"]["id"]])
+    check(all([j_low, j_high, j_dep, j_c0, j_c1]), "five jobs are queued")
+    r = task("start", task_id=t_low["spec"]["id"], version=t_low["version"])
+    check(r.get("error", {}).get("code") == "invalid_state", "a queued task is started by the queue only", r)
+    r = qc("enqueue", task_id=blocker["spec"]["id"])
+    check(r.get("error", {}).get("code") == "invalid_state", "a started task does not join the queue", r)
+    time.sleep(1.5)
+    jobs = {j["spec"]["id"]: j for j in qc("list")["result"]["jobs"]}
+    check(all(jobs[j["spec"]["id"]]["state"]["state"] == "waiting" for j in (j_low, j_high, j_c0))
+          and "workspace" in (jobs[j_high["spec"]["id"]]["why"] or ""),
+          "while the user's task runs, the queue waits for the workspace", [(j["spec"]["id"][-2:], j["spec"]["workspace"], j["state"], j["why"]) for j in jobs.values()])
+    check(jobs[j_dep["spec"]["id"]]["why"] == "waits for " + j_high["spec"]["id"], "a dependency waits for its job",
+          jobs[j_dep["spec"]["id"]])
+    qc("cancel", job_id=j_c0["spec"]["id"], version=jobs[j_c0["spec"]["id"]]["version"])
+    def job_end(j, wait=40):
+        end = time.time() + wait
+        while time.time() < end:
+            x = {k["spec"]["id"]: k for k in qc("list")["result"]["jobs"]}[j["spec"]["id"]]
+            if x["state"]["state"] == "ended":
+                return x
+            time.sleep(0.5)
+        return x
+    ends = {n: job_end(j) for n, j in (("high", j_high), ("low", j_low), ("dep", j_dep), ("c0", j_c0), ("c1", j_c1))}
+    check({n: e["state"].get("how") for n, e in ends.items()} == {"high": "done", "low": "done", "dep": "done", "c0": "cancelled", "c1": "skipped"},
+          "every job ended as expected", {n: e["state"] for n, e in ends.items()})
+    goals = [t for t in sent_texts()[before:] if t.startswith("Q-")]
+    check(goals == ["Q-BLOCKER", "Q-HIGH", "Q-LOW", "Q-DEP"] or goals == ["Q-BLOCKER", "Q-HIGH", "Q-DEP", "Q-LOW"],
+          "one at a time, higher priority first, nothing sent for the cancelled and the skipped", goals)
+    check(task("get", task_id=t_c0["spec"]["id"])["result"]["task"]["state"]["state"] == "cancelled",
+          "a cancelled job's task is cancelled")
+
     # 9. Cancelling a running task.
     t = task("create", pane_id=pane, goal="long task")["result"]["task"]
     t = task("start", task_id=t["spec"]["id"], version=t["version"])["result"]["task"]
@@ -468,7 +628,8 @@ try:
     # outcome is unknown and stays so.
     before = len(sent_texts())
     t = task("create", pane_id=pane, goal="survive a restart")["result"]["task"]
-    task("start", task_id=t["spec"]["id"], version=t["version"])
+    # Started by the queue: the restart must not start it twice either.
+    jr = qc("enqueue", task_id=t["spec"]["id"])["result"]["job"]
     task_until(t["spec"]["id"], lambda t: any(e["detail"] == "Grep" for e in t["events"]))
     if WINDOWS:
         call("server.stop")
@@ -498,23 +659,21 @@ try:
         check(t and t["state"].get("answer") == "after restart",
               "after the handoff the task follows the same turn to its end", t)
     check(len(sent_texts()) - before == 1, "the goal was sent once across the restart", sent_texts()[before:])
+    jx = job_end(jr, wait=20)
+    check(jx["starts"] == 1 and jx["state"].get("how") == ("failed" if WINDOWS else "done"),
+          "the queue followed the task across the restart and started it once", jx)
 finally:
     try:
         call("server.stop")
     except Exception:
         pass
+    # Pane hosts, their consoles and agents outlive a stopped server: end
+    # everything this run started (all of it runs from the scratch folder).
+    end_tree(root, STARTED)
     try:
         server.wait(20)
     except Exception:
         server.kill()
-    # Pane hosts outlive a stopped server: end ours (and their agents).
-    if WINDOWS:
-        subprocess.run(["powershell", "-NoProfile", "-Command",
-                        "Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -in @('%s','%s') } | "
-                        "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -EA 0 }" % (exe, claude)])
-    else:
-        subprocess.run(["pkill", "-f", claude])
-        subprocess.run(["pkill", "-f", exe + " agent"])
 
 print(f"\n{len(failures)} failed" if failures else "\nall checks passed")
 sys.exit(1 if failures else 0)

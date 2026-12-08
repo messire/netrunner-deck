@@ -269,7 +269,7 @@ fn not_sent(t: &TaskTurn) -> bool {
 
 impl Task {
     /// Turns that reached the agent (or may have).
-    fn turns_used(&self) -> u32 {
+    pub fn turns_used(&self) -> u32 {
         self.turns.iter().filter(|t| !not_sent(t)).count() as u32
     }
 }

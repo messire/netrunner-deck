@@ -2,6 +2,8 @@ import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { api, type OrchContextView, type OrchSource, type OrchTask } from "../api";
 import { splitId } from "../servers";
 import { OrchTools, TaskTools } from "./OrchTools";
+import OrchWorkflows from "./OrchWorkflows";
+import OrchQueue from "./OrchQueue";
 
 /**
  * Tasks in the ORCH panel (opt-in, OR-02): the user writes a goal, starts
@@ -145,6 +147,8 @@ export default function OrchTasks(p: { paneId: string }) {
   return (
     <>
       <OrchTools server={server} pane={pane} />
+      <OrchQueue server={server} pane={pane} />
+      <OrchWorkflows server={server} pane={pane} />
       <div class="orch-sub">tasks</div>
       <Show when={list()?.halted}>{(h) => <div class="ag-empty">task store halted: {h()}</div>}</Show>
       <div class="orch-task-new">

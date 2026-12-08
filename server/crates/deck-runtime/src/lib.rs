@@ -21,10 +21,12 @@ pub mod agent;
 pub mod artifact;
 pub mod context;
 pub mod exec;
+pub mod queue;
 pub mod store;
 pub mod task;
 pub mod telemetry;
 pub mod tools;
+pub mod workflow;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

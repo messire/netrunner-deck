@@ -16,6 +16,9 @@
 //! `{"$text": ".."}`, `{"$tool": "Bash"}`, `{"$ask": "Bash", "$input": {..}}`
 //! (a permission request, waits for its answer), `{"$wait_interrupt": true}`,
 //! `{"$sleep_ms": n}`, `{"$exit": code}`, `{"$result": {..}}`,
+//! `{"$write": {"path": .., "text": ..}}` (a file in the working folder),
+//! `{"$verdict": "approve"|"reject", "$reasons": [..]}` (a judge's JSON
+//! naming the revision found in its goal),
 //! `{"$mcp": {"tool": "deck_check", "arguments": {..}}}` (starts the `netrunner_deck`
 //! server from `--mcp-config` like the real agent does, lists its tools and
 //! calls one if `--allowedTools` names it; logs `MCP LIST ..` and
@@ -88,7 +91,7 @@ fn main() {
     let stdin = std::io::stdin();
     let mut lines = stdin.lock().lines();
     let mut init_sent = false;
-    let mut turn = logged_user_messages();
+    let mut turn;
     while let Some(Ok(line)) = lines.next() {
         log(&format!("IN {line}"));
         let Ok(msg) = serde_json::from_str::<Value>(&line) else {
@@ -115,6 +118,9 @@ fn main() {
                 );
             }
             Some("user") => {
+                // Counted across every fake agent sharing the log: several
+                // sessions take the scenario's turns in the order they come.
+                turn = logged_user_messages();
                 log(&format!("USER {turn}"));
                 if !init_sent {
                     init_sent = true;
@@ -133,8 +139,8 @@ fn main() {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_else(|| vec![json!({"$text": "ok"})]);
-                turn += 1;
-                run_turn(&steps, &session_id, &args, &mut lines);
+                let prompt = user_text(&msg);
+                run_turn(&steps, &session_id, &args, &prompt, &mut lines);
             }
             _ => {}
         }
@@ -145,6 +151,7 @@ fn run_turn(
     steps: &[Value],
     session_id: &str,
     args: &[String],
+    prompt: &str,
     lines: &mut impl Iterator<Item = std::io::Result<String>>,
 ) {
     let mut last_text = String::new();
@@ -207,6 +214,25 @@ fn run_turn(
                 }
             }
             return;
+        } else if let Some(w) = step.get("$write") {
+            // A file in the working folder, as an agent's edit would leave it.
+            let path = w["path"].as_str().unwrap_or("out.txt");
+            let _ = std::fs::write(path, w["text"].as_str().unwrap_or(""));
+            log(&format!("WRITE {path}"));
+        } else if let Some(v) = step.get("$verdict").and_then(Value::as_str) {
+            // A judge naming the revision its goal gives.
+            let revision = prompt
+                .split("Revision ")
+                .nth(1)
+                .and_then(|r| r.split_whitespace().next())
+                .unwrap_or("none");
+            let mut reply =
+                json!({ "verdict": v, "revision": revision, "reasons": [], "dismissed": [] });
+            if let Some(r) = step.get("$reasons") {
+                reply["reasons"] = r.clone();
+            }
+            last_text = reply.to_string();
+            assistant(json!({"type":"text","text":last_text}));
         } else if let Some(call) = step.get("$mcp") {
             let text = mcp_call(args, call);
             last_text = text.clone();
@@ -227,6 +253,19 @@ fn run_turn(
         }
     }
     result(None, &last_text);
+}
+
+/// The text of a user message.
+fn user_text(msg: &Value) -> String {
+    match &msg["message"]["content"] {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts
+            .iter()
+            .filter_map(|p| p["text"].as_str())
+            .collect::<Vec<_>>()
+            .join(""),
+        _ => String::new(),
+    }
 }
 
 /// The value after `flag` in the agent's arguments.

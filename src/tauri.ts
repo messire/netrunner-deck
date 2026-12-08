@@ -219,6 +219,8 @@ const fake = (() => {
       metrics: { handoff_bytes: text.length, artifact_bytes, artifacts: c.artifacts.length, turns: t.turns.length, elapsed_ms: 4000,
         input_tokens: { known: 1200, complete: true }, output_tokens: { known: 300, complete: true } } };
   };
+  const orchFlows = new Map<string, Record<string, any>>();
+  const orchJobs = new Map<string, Record<string, any>>();
   const orchPolicy: { revision: number; checks: Record<string, Record<string, unknown>>; grants: Record<string, unknown> } =
     { revision: 1, checks: { tests: { id: "tests", program: "npm", args: ["test"], cwd: "", timeout_ms: 120000, max_output_bytes: 65536, isolation: "none" } }, grants: {} };
   const orchCall = (method: string, p: Record<string, unknown>): unknown => {
@@ -245,6 +247,59 @@ const fake = (() => {
     }
     if (method === "tools.log") return { summary: { listed: 1, refused: 1, started: 2, done: 2, failed: 0, timed_out: 0, cancelled: 0, lost: 0,
       duration_ms: 1840, output_bytes: 512, by_tool: { deck_check: 2 } }, entries: [] };
+    if (method === "queue.list") return { jobs: [...orchJobs.values()], halted: null,
+      limits: { per_server: 3, per_workspace: 1, per_identity: 2, max_waiting: 100, aging_ms: 600000 } };
+    if (method === "queue.enqueue") {
+      const t = orchTasks.get(String(p.task_id));
+      if (!t) throw new Error(`not_found: no task ${p.task_id}`);
+      const id = `job-${Date.now()}`;
+      const after = (p.after as string[]) ?? [];
+      const j: Record<string, any> = { spec: { id, task: t.spec.id, pane: t.spec.pane, workspace: "C:/work", identity: t.spec.identity, priority: p.priority ?? 5, after, created_ms: Date.now() },
+        state: { state: "waiting" }, version: 1, starts: 0, why: after.length ? `waits for ${after.join(", ")}` : "its session is busy", updated_ms: Date.now() };
+      orchJobs.set(id, j);
+      if (!after.length) setTimeout(() => { j.state = { state: "started", at_ms: Date.now() }; j.why = null; j.version++; }, 1500);
+      if (!after.length) setTimeout(() => { j.state = { state: "ended", how: "done", reason: "the task answered" }; j.version++; }, 5000);
+      return { job: j };
+    }
+    if (method === "queue.cancel") {
+      const j = orchJobs.get(String(p.job_id));
+      if (!j) throw new Error(`not_found: no job ${p.job_id}`);
+      j.state = { state: "ended", how: "cancelled", reason: "cancelled by the user" }; j.version++;
+      for (const d of orchJobs.values()) if (d.spec.after.includes(j.spec.id) && d.state.state === "waiting") { d.state = { state: "ended", how: "skipped", reason: `job ${j.spec.id} ended cancelled` }; d.version++; }
+      return { job: j };
+    }
+    if (method === "workflow.list") return { workflows: [...orchFlows.values()], halted: null,
+      active: Object.fromEntries([...orchFlows.values()].filter((w) => w.stage.stage === "role" && w.stage.role === "critic")
+        .map((w) => [w.spec.id, { id: w.stage.task, pane: w.spec.panes.critic, state: "waiting_permission" }])) };
+    if (method === "workflow.create") {
+      const panes = p.panes as Record<string, string>;
+      if (p.profile === "orchestrated" && (!panes.critic || !panes.judge)) throw new Error("invalid_params: the critic and the judge each need a session");
+      const id = `wf-${Date.now()}`, now = Date.now();
+      const w: Record<string, any> = { spec: { id, goal: p.goal, rules: p.rules ?? [], profile: p.profile, panes, workspace: "C:/work", files: p.files ?? [],
+        checks: p.checks ?? [], identity: "acct-0123456789abcdef", created_ms: now, budgets: { max_rounds: 3, role_turns: 2, max_duration_ms: 14_400_000, ...(p.budgets as object) } },
+        stage: { stage: "role", role: "executor", task: `task-${now}` }, rounds: [{ n: 1, executor: `task-${now}`, critic: null, judge: null, files: [], revision: null, checks: [], findings: null, verdict: null, outcome: null }],
+        version: 1, log: [[now, "round 1: the executor starts"]], turns: {} };
+      orchFlows.set(id, w);
+      const step = (ms: number, f: () => void) => setTimeout(() => { if (w.stage.stage === "finished") return; f(); w.version++; }, ms);
+      const r = w.rounds[0];
+      step(1500, () => { r.files = (w.spec.files as string[]).map((path) => ({ path, sha256: "ab".repeat(32), size: 120 })); r.revision = "3fa9c1"; w.stage = { stage: "checking" }; w.log.push([Date.now(), "checks run on revision 3fa9c1"]); });
+      step(2500, () => { r.checks = (w.spec.checks as string[]).map((id) => ({ id, passed: true, ended: "exit 0", tail: "ok: 14 passed" }));
+        w.stage = w.spec.profile === "orchestrated" ? { stage: "role", role: "critic", task: `task-${now}-c` } : { stage: "finished", outcome: "approved", reason: "every required check passed" }; });
+      step(4000, () => { r.critic = `task-${now}-c`; r.findings = [{ id: "F1", claim: "result.txt keeps a trailing space", proven: true, why: "the quote is in result.txt at 3fa9c1", evidence: { kind: "file", path: "result.txt", quote: "GOOD " } },
+        { id: "F2", claim: "error handling is weak", proven: false, why: "no evidence", evidence: { kind: "none" } }]; w.stage = { stage: "role", role: "judge", task: `task-${now}-j` }; });
+      step(5500, () => { r.judge = `task-${now}-j`; r.verdict = { approve: true, revision: "3fa9c1", reasons: ["the goal is met"], dismissed: { F1: "the trailing space is allowed by the format" } };
+        r.outcome = "approved"; w.turns = { executor: 1, critic: 1, judge: 1 }; w.stage = { stage: "finished", outcome: "approved", reason: "the judge approved revision 3fa9c1; every check passed" }; w.log.push([Date.now(), "approved"]); });
+      return { workflow: w, turns: {} };
+    }
+    if (method.startsWith("workflow.")) {
+      const w = orchFlows.get(String(p.workflow_id));
+      if (!w) throw new Error(`not_found: no workflow ${p.workflow_id}`);
+      if (p.version !== undefined && p.version !== w.version) throw new Error(`the workflow changed (version ${w.version}): reload it`);
+      if (method === "workflow.cancel") { w.stage = { stage: "finished", outcome: "cancelled", reason: "cancelled by the user" }; w.version++; }
+      else if (method === "workflow.revise") { w.spec.rules = p.rules; w.version++; w.log.push([Date.now(), "rules revised"]); }
+      else if (method !== "workflow.get") throw new Error(`invalid_state: the workflow is not waiting`);
+      return { workflow: w, turns: w.turns };
+    }
     if (method === "task.list") return { tasks: [...orchTasks.values()].filter((t) => t.spec.pane === p.pane_id), halted: null };
     if (method === "task.create") {
       const id = `task-${Date.now()}`;

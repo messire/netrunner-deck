@@ -72,6 +72,13 @@ protocol, shared with deck-server) and `sha2` (the account hash).
   (`CallLog`: intent before a run, lost after a restart), `execute()`
   (artifacts, checks through `ProcessExecutor::run_program`) and `mcp`,
   the stdio MCP server behind `deck-server tools-mcp`.
+- `workflow` (OR-05, [ADR 0011](../../../docs/adr/0011-managed-workflows.md)):
+  `Workflows` — a goal run through roles (executor, Deck's checks, critic,
+  judge), each a task in its own session; the round state machine, the
+  role goals, the critic's findings checked against failed checks or exact
+  quotes at the round's revision, approval only for the checked revision,
+  budgets, the subscription wait; its own journal (intent before a role's
+  task) and recovery.
 
 ## Tests
 
@@ -84,5 +91,5 @@ cargo clippy -p deck-runtime --all-targets -- -D warnings
 for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
 network access or money. `tests/context.rs` covers contexts, artifacts and
-the handoff baseline. `tests/tools.rs` covers Deck's tools. `server/scripts/orch_e2e.py` drives `deck.orch.*`
-(turns, tasks, contexts, tools) on a real deck-server with the fake agent.
+the handoff baseline. `tests/tools.rs` covers Deck's tools, `tests/workflow.rs` workflows. `server/scripts/orch_e2e.py` drives `deck.orch.*`
+(turns, tasks, contexts, tools, workflows) on a real deck-server with the fake agent.
