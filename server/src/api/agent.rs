@@ -13,8 +13,10 @@
 //!
 //! Host side (only `deck-server agent` uses these):
 //!
-//! * `deck.agent.host {pane_id, epoch}`: after the reply the host only
-//!   writes, one `{"seq":N,"msg":{..}}` per event.
+//! * `deck.agent.host {pane_id, epoch, replay_to?}`: after the reply the
+//!   host only writes, one `{"seq":N,"msg":{..}}` per event; it first
+//!   replays its buffer, up to at least `replay_to`, and is reported
+//!   connected once that is here.
 //! * `deck.agent.inbox {pane_id, epoch}`: after the reply the server only
 //!   writes, one operation per line (see `deck_agent::Op`).
 //!
@@ -73,6 +75,10 @@ struct Agent {
     tracker: Tracker,
     last_seq: Option<u64>,
     host_connected: bool,
+    /// The last event the connecting host said it replays: until it is
+    /// here the host is not reported connected, so a reader (the
+    /// orchestrator after a restart) sees the whole buffer.
+    replay_to: Option<u64>,
     inbox: Option<(u64, mpsc::Sender<String>)>,
     queued: VecDeque<String>,
     subscribers: Vec<mpsc::Sender<String>>,
@@ -185,7 +191,10 @@ pub(crate) fn handle(
         ("list", _) => Ok(list()),
         ("attach", _) => attach(&params),
         ("host", Some(pane)) => match epoch {
-            Some(epoch) => return Some(host(&id, &pane, &epoch, stream, running)),
+            Some(epoch) => {
+                let replay_to = params.get("replay_to").and_then(Value::as_u64);
+                return Some(host(&id, &pane, &epoch, replay_to, stream, running));
+            }
             None => missing("epoch"),
         },
         ("inbox", Some(pane)) => match epoch {
@@ -350,6 +359,7 @@ fn host(
     id: &str,
     pane_id: &str,
     epoch: &str,
+    replay_to: Option<u64>,
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
@@ -357,7 +367,10 @@ fn host(
         let mut reg = registry();
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
-        agent.host_connected = true;
+        // A host too old to say what it replays is connected at once.
+        let caught_up = replay_to.is_none_or(|to| agent.last_seq.is_some_and(|last| last >= to));
+        agent.host_connected = caught_up;
+        agent.replay_to = if caught_up { None } else { replay_to };
     }
     let result = (|| {
         set_local_stream_polling(stream, false)?;
@@ -389,6 +402,7 @@ fn host(
     if let Some(agent) = registry().get_mut(pane_id) {
         if agent.epoch == epoch {
             agent.host_connected = false;
+            agent.replay_to = None;
         }
     }
     match result {
@@ -414,6 +428,10 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         agent.answered.remove(id);
     }
     agent.backlog.push(seq, &msg);
+    if agent.replay_to.is_some_and(|to| seq >= to) {
+        agent.replay_to = None;
+        agent.host_connected = true;
+    }
     agent.tracker.observe(&msg);
     crate::api::orch::observe(pane_id, &msg);
     let line = event_line(pane_id, epoch, seq, &msg.to_string());

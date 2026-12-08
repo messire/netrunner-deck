@@ -321,20 +321,20 @@ impl Host {
         }
     }
 
-    fn request_line(&self, method: &str) -> String {
-        json!({
-            "id": format!("deck-agent:{method}"),
-            "method": method,
-            "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id() },
-        })
-        .to_string()
+    fn request_line(&self, method: &str, replay_to: Option<u64>) -> String {
+        let mut params = json!({ "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id() });
+        if let Some(to) = replay_to {
+            params["replay_to"] = json!(to);
+        }
+        json!({ "id": format!("deck-agent:{method}"), "method": method, "params": params })
+            .to_string()
     }
 
     /// Opens a connection, sends `method` and reads its one-line reply
     /// (byte by byte, so nothing after it is taken from the stream).
-    fn open(&self, method: &str) -> io::Result<LocalStream> {
+    fn open(&self, method: &str, replay_to: Option<u64>) -> io::Result<LocalStream> {
         let mut stream = connect_local_stream(&self.socket)?;
-        write_line(&mut stream, &self.request_line(method))?;
+        write_line(&mut stream, &self.request_line(method, replay_to))?;
         let mut reply = Vec::new();
         let mut byte = [0u8; 1];
         loop {
@@ -374,7 +374,10 @@ fn write_line(stream: &mut LocalStream, line: &str) -> io::Result<()> {
 fn keep_events_linked(host: Arc<Host>) {
     loop {
         if host.lock().out.is_none() {
-            match host.open("deck.agent.host") {
+            // The server reports this host connected once the replay has
+            // reached the last event buffered now (later ones follow it).
+            let replay_to = host.lock().backlog.since(None).last().map(|e| e.seq);
+            match host.open("deck.agent.host", replay_to) {
                 Ok(mut stream) => {
                     let mut s = host.lock();
                     let replay = s.backlog.since(None);
@@ -398,7 +401,7 @@ fn keep_events_linked(host: Arc<Host>) {
 /// come back together).
 fn keep_inbox_linked(host: Arc<Host>) {
     loop {
-        match host.open("deck.agent.inbox") {
+        match host.open("deck.agent.inbox", None) {
             Ok(stream) => {
                 for line in BufReader::new(stream).lines() {
                     let Ok(line) = line else { break };

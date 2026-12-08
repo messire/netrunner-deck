@@ -80,7 +80,10 @@ behind). Exclusive ownership through the store's OS lock.
   its session: the session's buffered stream is read with the turn
   adopted as ours (the stream's backlog keeps the turn's own message next
   to its result, `deck_agent::Backlog`, so a turn that ended meanwhile is
-  matched). Ended → its outcome is recorded; still running →
+  matched). A reconnecting host says up to which event it replays its
+  buffer (`deck.agent.host {replay_to}`), and the server reports it
+  connected only once that event is in, so this read sees the whole
+  buffer, not the part that came first. Ended → its outcome is recorded; still running →
   followed again; never seen taken by the agent, or the agent host was
   replaced → `uncertain`. A turn whose intent was never written was
   never sent → `queued`. A session that is not reachable yet (its host
