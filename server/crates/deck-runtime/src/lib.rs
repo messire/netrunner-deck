@@ -5,12 +5,15 @@
 //! runs under their own subscription; the model is only ever called by that
 //! agent. This crate holds the parts that need no server:
 //!
+//! - [`agent`]: the agent session contract, the subscription check and the
+//!   stream-json adapter (OR-01);
 //! - [`store`]: durable journal, exclusive ownership, atomic snapshots and
 //!   the intent-before-action recovery rule (tasks, queue, memory);
 //! - [`exec`]: our own process executor for local deterministic checks;
 //! - [`telemetry`]: neutral figures where unknown is never zero;
 //! - [`CancelToken`].
 
+pub mod agent;
 pub mod exec;
 pub mod store;
 pub mod telemetry;

@@ -389,9 +389,11 @@ dependencies = [
 name = "deck-runtime"
 version = "0.1.0"
 dependencies = [
+ "deck-agent",
  "libc",
  "serde",
  "serde_json",
+ "sha2",
  "windows-sys",
 ]
 
@@ -408,6 +410,7 @@ dependencies = [
  "ctrlc",
  "deck-accounts",
  "deck-agent",
+ "deck-runtime",
  "futures-util",
  "ghostty-vt",
  "interprocess",

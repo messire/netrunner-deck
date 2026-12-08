@@ -33,8 +33,9 @@ not be. OR-00 (#7) removed that code without rewriting history.
 | `tests/anthropic.rs`, `tests/anthropic_live.rs`, `tests/common/stand_in.rs`, `tests/runtime.rs`, `tests/fixes.rs` | delete / port | Tests of deleted code; the #5 storage tests are ported to `tests/store.rs` | — |
 | `tests/process.rs` | keep | Executor tests | OR-04 |
 
-Dependencies stay `serde`, `serde_json`, `libc` (Unix) and `windows-sys`
-(Windows); nothing new.
+OR-00 kept the dependencies at `serde`, `serde_json`, `libc` (Unix) and
+`windows-sys` (Windows). OR-01 adds `deck-agent` (the host's stream-json
+protocol, shared with deck-server) and `sha2` (the account hash).
 
 ## Modules
 
@@ -46,6 +47,13 @@ Dependencies stay `serde`, `serde_json`, `libc` (Unix) and `windows-sys`
   reopened.
 - `exec`: `ProcessExecutor` and the `Executor` trait.
 - `telemetry`: `Measure`, `Tally`.
+- `agent` (OR-01, [ADR 0007](../../../docs/adr/0007-subscription-orchestration.md)):
+  `AgentSession` and its events, `Capabilities`; `ClaudeSession` over a
+  `Transport` (deck-server: the pane's existing host through the agent
+  registry; tests: `pipe::PipeTransport`); `billing` (the verdict
+  `subscription` / `limit_reached` / `unknown` / `refused` and its
+  reasons); `probe` (settings files, `claude auth status`); `runner` (the
+  gate and the journal of orchestrated turns).
 
 ## Tests
 
@@ -54,6 +62,7 @@ cargo test -p deck-runtime
 cargo clippy -p deck-runtime --all-targets -- -D warnings
 ```
 
-CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
+`tests/agent.rs` runs `examples/fake_agent.rs`, a deterministic stand-in
+for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
 network access or money.

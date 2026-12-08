@@ -25,6 +25,7 @@ default-members = [".", "crates/ghostty-vt", "crates/deck-agent", "crates/deck-a
 ghostty-vt = { path = "crates/ghostty-vt" }
 deck-agent = { path = "crates/deck-agent" }
 deck-accounts = { path = "crates/deck-accounts" }
+deck-runtime = { path = "crates/deck-runtime" }
 base64 = "0.22.1"
 bincode = { version = "2", features = ["serde"] }
 bytes = "1"

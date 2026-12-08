@@ -99,6 +99,14 @@ pub trait Runtime: Send + Sync {
     /// `deck.transfer.*`), answered by that machine's bridge: `method` is the
     /// full method name.
     fn machine_call(&self, method: &str, params: Value) -> Result<Value>;
+    /// deck-server's orchestration of subscription agents (`deck.orch.<method>`).
+    fn orch_call(&self, method: &str, params: Value) -> Result<Value> {
+        let _ = params;
+        Err(herdr::HerdrError::Api {
+            method: format!("deck.orch.{method}"),
+            message: "this server has no orchestration".into(),
+        })
+    }
 }
 
 // ---- params ---------------------------------------------------------------------
@@ -617,6 +625,10 @@ impl Runtime for HerdrRuntime {
 
     fn accounts_call(&self, method: &str, params: Value) -> Result<Value> {
         herdr::call(&self.endpoint, &format!("deck.accounts.{method}"), params)
+    }
+
+    fn orch_call(&self, method: &str, params: Value) -> Result<Value> {
+        herdr::call(&self.endpoint, &format!("deck.orch.{method}"), params)
     }
 
     fn repos_list(&self) -> Result<Value> {

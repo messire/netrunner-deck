@@ -3,6 +3,7 @@ mod agent;
 pub mod client;
 mod event_hub;
 mod machine;
+mod orch;
 pub mod schema;
 mod server;
 mod status;

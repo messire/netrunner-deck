@@ -943,3 +943,16 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 /* the dot → line → rectangle a window opens from (Reveal, as="window") */
 .rv-beam{position:fixed;pointer-events:none;color:var(--cy);filter:drop-shadow(0 0 6px currentColor)}.rv-beam i{position:absolute;inset:0;background:currentColor}.rv-beam b{position:absolute;left:0;right:0;height:2px;background:currentColor;opacity:0}
 .dlgbox~.rv-beam{color:var(--red)}
+
+/* ORCH panel: billing verdict and capabilities of a deck-server session */
+.orch-mode{font:700 12px var(--fm);letter-spacing:1px;padding:6px 8px;border:1px solid var(--line);border-left:2px solid var(--mut);margin-bottom:8px}
+.orch-mode.m-subscription{border-left-color:var(--grn);color:var(--grn)}
+.orch-mode.m-limit_reached{border-left-color:var(--org);color:var(--org)}
+.orch-mode.m-unknown{border-left-color:var(--yel);color:var(--yel)}
+.orch-mode.m-refused{border-left-color:var(--red);color:var(--red)}
+.orch-kv{display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font:12px var(--fm);color:var(--mut);margin-bottom:8px}
+.orch-kv b{color:var(--txt);font-weight:400;overflow-wrap:anywhere}
+.orch-kv b.s-yes{color:var(--grn)}.orch-kv b.s-no{color:var(--red)}.orch-kv b.s-unknown{color:var(--mut)}
+.orch-reasons{margin:0 0 8px;padding-left:16px;font:12px var(--fm);color:var(--txt)}
+.orch-confirm{margin-bottom:8px}
+.orch-sub{font:700 11px var(--fh);letter-spacing:1.5px;color:var(--yel);margin:4px 0}

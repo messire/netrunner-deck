@@ -197,6 +197,20 @@ export interface TranscriptChunk { session_id: string; path: string; start: numb
 /** Server of a tagged id; `null` lets the Rust side pick the primary server. */
 const srv = (server?: string | null) => (server ? server : null);
 
+/** `deck.orch.billing`: may automation use this session, and why not. */
+export type OrchBilling = {
+  billing: {
+    mode: "subscription" | "limit_reached" | "unknown" | "refused";
+    reasons: string[];
+    plan: string | null;
+    identity: string | null;
+    extra_usage: "off" | "on" | "unknown";
+    resets_at_ms: number | null;
+    agent_version: string | null;
+  };
+  capabilities: { negotiated: boolean; agent_version: string | null; support: { capability: string; support: "yes" | "no" | "unknown" }[] };
+};
+
 /**
  * A headless Claude pane reports the agent label `deck-claude` (so Deck can
  * tell it from a terminal one); everywhere it is shown it is just Claude.
@@ -244,6 +258,14 @@ export const api = {
     const { server, id } = splitId(paneKey);
     return invoke<unknown>("agent_call", { server: srv(server), method, params: { ...params, pane_id: id } });
   },
+  /**
+   * Orchestration (`deck.orch.*`) on a server: `billing {pane_id}` is the
+   * session's billing verdict and capabilities; `confirm_credits_off
+   * {identity, off}` records the user's word that usage credits are off.
+   */
+  orchCall: <T = unknown>(server: string | null | undefined, method: string, params: Record<string, unknown> = {}) =>
+    invoke<T>("orch_call", { server: srv(server), method, params }),
+  orchBilling: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<OrchBilling>("orch_call", { server: srv(server), method: "billing", params: { pane_id: id } }); },
   /** Stream a headless pane's events (`onAgent`) until `agentUnwatch`. */
   agentWatch: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<void>("agent_watch", { server: srv(server), paneId: id }); },
   agentUnwatch: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<void>("agent_unwatch", { server: srv(server), paneId: id }); },

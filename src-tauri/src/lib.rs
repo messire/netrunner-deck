@@ -538,6 +538,22 @@ fn agent_unwatch(app: AppHandle, server: Option<String>, pane_id: String) {
     agent::unwatch(&app, server.as_deref(), &pane_id);
 }
 
+/// `deck.orch.<method>` on `server`: orchestration of subscription agents
+/// (billing check, tasks; docs/adr/0007-subscription-orchestration.md).
+#[tauri::command]
+async fn orch_call(
+    app: AppHandle,
+    server: Option<String>,
+    method: String,
+    params: Value,
+) -> Result<Value, String> {
+    blocking(move || {
+        let rt = crate::servers::runtime_for(&app, server.as_deref())?;
+        rt.orch_call(&method, params).map_err(|e| e.to_string())
+    })
+    .await
+}
+
 // ---- external links ---------------------------------------------------------
 
 /// Open an http(s) link in the system browser. Chat markdown may carry any
@@ -1162,6 +1178,7 @@ pub fn run() {
             transcript_mtimes,
             transcript_watch,
             agent_call,
+            orch_call,
             agent_watch,
             agent_unwatch,
             servers::servers_list,

@@ -15,6 +15,7 @@ import { serverOf } from "../servers";
 import AskCard from "./AskCard";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } from "../agent";
 import AgentsPanel from "./AgentsPanel";
+import OrchPanel from "./OrchPanel";
 import { subAgents } from "../subagents";
 
 /**
@@ -86,6 +87,9 @@ function foldedChat(id: string): Folded {
 const PANEL_KEY = "deck.chat.agentsPanel";
 const [agentsOpen, setAgentsOpenRaw] = createSignal((() => { try { return localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; } })());
 const setAgentsOpen = (v: boolean) => { setAgentsOpenRaw(v); try { localStorage.setItem(PANEL_KEY, v ? "1" : "0"); } catch { /* storage unavailable */ } };
+
+/** The ORCH panel (billing and capabilities of a deck-server chat), per window. */
+const [orchOpen, setOrchOpen] = createSignal(false);
 
 /** The image shown full-size over the chat (one per window). */
 const [zoom, setZoom] = createSignal<string | null>(null);
@@ -546,6 +550,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         </Show>
         <button class={`abtn ag-toggle${agentsOpen() ? " on" : ""}${agentsRunning() ? " hot" : ""}`} onClick={() => setAgentsOpen(!agentsOpen())}
           title="sub-agents of this session: show or hide the panel">◇ AGENTS {agentsRunning() ? `${agentsRunning()}/${agents().length}` : agents().length}</button>
+        <Show when={headless()}><button class={`abtn${orchOpen() ? " on" : ""}`} onClick={() => setOrchOpen(!orchOpen())}
+          title="orchestration: may automation use this session (billing) and what its agent supports">◈ ORCH</button></Show>
         <Show when={p.onTerminal}>{(t) => <button class="abtn" title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
@@ -693,6 +699,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div>
         </Show>
       </div>
+      <Reveal as="side" when={headless() && orchOpen()}><OrchPanel paneId={p.paneId} onClose={() => setOrchOpen(false)} /></Reveal>
       <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} onClose={() => setAgentsOpen(false)} /></Reveal>
       </div>
     </div>

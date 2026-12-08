@@ -271,6 +271,33 @@ pub(crate) fn restart_all() {
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
     let op = Op::from_request(method, params).map_err(|e| ("invalid_params", e))?;
+    deliver(pane_id, op)
+}
+
+/// Sends one operation to the pane's host, as a client's request would
+/// (the orchestrator's transport).
+pub(crate) fn send_op(pane_id: &str, op: Op) -> Result<(), String> {
+    deliver(pane_id, op).map(|_| ()).map_err(|(_, e)| e)
+}
+
+/// The pane's stream for the orchestrator: the buffered event lines now,
+/// then live ones (`deck.agent.event` / `deck.agent.reset` lines) on the
+/// receiver until it is dropped.
+pub(crate) fn tap(pane_id: &str) -> Option<(mpsc::Receiver<String>, Vec<String>)> {
+    let (tx, rx) = mpsc::channel();
+    let mut reg = registry();
+    let agent = reg.get_mut(pane_id).filter(|a| !a.epoch.is_empty())?;
+    let replay = agent
+        .backlog
+        .since(None)
+        .into_iter()
+        .map(|e| event_line(pane_id, &agent.epoch, e.seq, &e.msg))
+        .collect();
+    agent.subscribers.push(tx);
+    Some((rx, replay))
+}
+
+fn deliver(pane_id: &str, op: Op) -> Reply {
     let mut reg = registry();
     let agent = reg
         .get_mut(pane_id)
@@ -477,4 +504,18 @@ fn subscribe(
         Err(err) if is_connection_closed_error(&err) => Ok(()),
         other => other,
     }
+}
+
+/// The pane's buffered events (its meta events, open requests and current
+/// turn) with the host epoch, for the orchestrator's billing check.
+pub(crate) fn backlog_events(pane_id: &str) -> Option<(String, Vec<(u64, Value)>)> {
+    let reg = registry();
+    let agent = reg.get(pane_id).filter(|a| !a.epoch.is_empty())?;
+    let events = agent
+        .backlog
+        .since(None)
+        .into_iter()
+        .filter_map(|e| Some((e.seq, serde_json::from_str(&e.msg).ok()?)))
+        .collect();
+    Some((agent.epoch.clone(), events))
 }
