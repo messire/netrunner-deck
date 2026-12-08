@@ -147,10 +147,18 @@ pub fn entry_kind<E: Serialize>(entry: &E) -> String {
         .unwrap_or_default()
 }
 
+/// A journal line: the record's fields next to `schema`.
 #[derive(Serialize, Deserialize)]
 struct Versioned<T> {
     schema: u32,
     #[serde(flatten)]
+    body: T,
+}
+
+/// A snapshot file: any serializable body, nested under `body`.
+#[derive(Serialize, Deserialize)]
+struct Nested<T> {
+    schema: u32,
     body: T,
 }
 
@@ -255,6 +263,17 @@ impl<E: Entry> Store<E> {
     pub fn append(&mut self, entry: E) -> Result<&Record<E>, StoreError> {
         if let Some(why) = &self.poisoned {
             return Err(StoreError::Poisoned(why.clone()));
+        }
+        if let Mark::Intent(id) = entry.mark() {
+            if self
+                .open_intents()
+                .iter()
+                .any(|r| r.entry.mark() == Mark::Intent(id))
+            {
+                return Err(StoreError::NotWritten(format!(
+                    "an action with id {id} is already open"
+                )));
+            }
         }
         let kind = entry_kind(&entry);
         let fault = self.take_fault(|f| match f {
@@ -442,7 +461,7 @@ fn write_record<E: Serialize>(
 
 /// Writes `body` to `dir/name` atomically: aside first, synced, renamed.
 fn write_versioned<T: Serialize>(dir: &Path, name: &str, body: &T) -> Result<(), StoreError> {
-    let bytes = serde_json::to_vec_pretty(&Versioned {
+    let bytes = serde_json::to_vec_pretty(&Nested {
         schema: SCHEMA,
         body,
     })
@@ -465,9 +484,9 @@ fn read_versioned<T: DeserializeOwned>(dir: &Path, name: &str) -> Result<T, Stor
     if schema != SCHEMA {
         return Err(StoreError::UnsupportedSchema(schema));
     }
-    let versioned: Versioned<T> =
+    let nested: Nested<T> =
         serde_json::from_value(value).map_err(|e| StoreError::Corrupt(format!("{name}: {e}")))?;
-    Ok(versioned.body)
+    Ok(nested.body)
 }
 
 /// Makes a rename or a new file in `dir` durable (Unix; Windows has no

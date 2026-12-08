@@ -19,11 +19,9 @@ fn unknown_figures_make_the_tally_a_lower_bound() {
 }
 
 #[test]
-fn measures_and_estimates() {
+fn measures() {
     assert_eq!(Measure::Unknown.known(), None);
     assert_eq!(Measure::Exact(3).known(), Some(3));
-    assert_eq!(estimate_tokens("abcdefgh"), Measure::Estimate(2));
-    assert_eq!(estimate_tokens(""), Measure::Estimate(0));
     let json = serde_json::to_string(&Measure::Unknown).unwrap();
     assert_eq!(json, r#"{"kind":"unknown"}"#);
 }

@@ -62,9 +62,3 @@ impl Tally {
         self.complete.then_some(self.known)
     }
 }
-
-/// Rough token count of a text: about four characters a token. Always an
-/// estimate, never presented as a reported figure.
-pub fn estimate_tokens(text: &str) -> Measure {
-    Measure::Estimate(text.chars().count().div_ceil(4) as u64)
-}

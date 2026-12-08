@@ -24,7 +24,7 @@ not be. OR-00 (#7) removed that code without rewriting history.
 | `src/provider.rs` (`ModelProvider`, `ModelRequest/Response`, `ScriptedProvider`, `StopReason`, `Message`, `ToolCall`, `ProviderState`, streaming observer) | delete | Own model contract; the agent owns the model loop | — |
 | `src/session.rs` (agent loop, `default_system_prompt`, limits on model calls and token budgets) | delete | Own model loop and API token budgets | — |
 | `src/context.rs` (model message history) | delete | The agent owns its context; the task context of OR-03 is a different thing | — |
-| `telemetry::Pricing`, `IterationMetrics`, `TelemetrySummary`, cost estimates | delete | API tariffs do not describe subscription use | — |
+| `telemetry::Pricing`, `IterationMetrics`, `TelemetrySummary`, `estimate_tokens`, cost estimates | delete | API tariffs do not describe subscription use | — |
 | `src/journal.rs`: append-only journal, seq check, half-line repair, `File::try_lock` ownership, atomic versioned snapshots, fault injection | adapt → `src/store.rs` (generic `Store<E>`) | Needed by every durable OR state; event types were model-specific | OR-02 task journal and ownership, OR-03 context revisions, OR-06 queue and memory |
 | #5 recovery rules: poison after an uncertain write; started actions become unknown on reopen; nothing replayed | adapt → `Mark::Intent/Outcome`, `Store::open_intents`, `StoreError::Poisoned` | Generic intent-before-action rule | OR-02 commands to the agent, OR-04 tool runs |
 | `src/exec.rs` (`ProcessExecutor`: Job Object / process group, `env_clear` + `minimal_env`, head+tail output cap, timeout, cancel) | keep | Our own executor for local checks | OR-04 local deterministic checks |
@@ -41,11 +41,11 @@ Dependencies stay `serde`, `serde_json`, `libc` (Unix) and `windows-sys`
 - `store`: `Store<E>` — one directory, one owner (OS file lock, dropped by
   the OS when the owner dies, so no stale lease); `journal.jsonl` of
   versioned `Record<E>` lines appended and synced before acting; snapshots
-  `<name>.json` written aside and renamed; `open_intents()` lists actions
+  `<name>.json` (`{schema, body}`) written aside and renamed; `open_intents()` lists actions
   whose outcome nobody saw; an uncertain write poisons the store until it is
   reopened.
 - `exec`: `ProcessExecutor` and the `Executor` trait.
-- `telemetry`: `Measure`, `Tally`, `estimate_tokens` (always an estimate).
+- `telemetry`: `Measure`, `Tally`.
 
 ## Tests
 

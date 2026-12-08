@@ -79,6 +79,37 @@ fn second_open_of_the_same_directory_is_refused() {
 }
 
 #[test]
+fn open_from_another_thread_is_refused_while_owned() {
+    let dir = temp_dir("lock-thread");
+    let mut a = Store::<Ev>::create(&dir, KIND).unwrap();
+    a.append(started("work")).unwrap();
+    let d = dir.clone();
+    let other = std::thread::spawn(move || locked(Store::<Ev>::open(&d, KIND)));
+    assert!(other.join().unwrap());
+    // The owner is not disturbed and finishes its action.
+    a.append(finished("work")).unwrap();
+    drop(a);
+    let d = dir.clone();
+    let reopened =
+        std::thread::spawn(move || Store::<Ev>::open(&d, KIND).map(|s| s.records().len()));
+    assert_eq!(reopened.join().unwrap().unwrap(), 2);
+}
+
+#[test]
+fn a_second_open_intent_with_the_same_id_is_refused() {
+    let mut s = Store::<Ev>::create(temp_dir("dup-intent"), KIND).unwrap();
+    s.append(started("a")).unwrap();
+    assert!(matches!(
+        s.append(started("a")),
+        Err(StoreError::NotWritten(_))
+    ));
+    assert!(!s.is_poisoned());
+    s.append(finished("a")).unwrap();
+    s.append(started("a")).unwrap();
+    assert_eq!(s.open_intents().len(), 1);
+}
+
+#[test]
 fn create_refuses_an_existing_store_and_open_checks_the_kind() {
     let dir = temp_dir("exists");
     drop(Store::<Ev>::create(&dir, KIND).unwrap());
@@ -298,6 +329,22 @@ fn snapshot_roundtrip_missing_and_schema_check() {
     // No temp file is left behind.
     assert!(!dir.join("state.json.tmp").exists());
 
+    // Any body works, also one with its own `schema` field or a list.
+    s.write_snapshot("list", &vec![1u32, 2]).unwrap();
+    assert_eq!(
+        s.read_snapshot::<Vec<u32>>("list").unwrap(),
+        Some(vec![1, 2])
+    );
+    #[derive(Debug, PartialEq, Serialize, Deserialize)]
+    struct WithSchema {
+        schema: u32,
+    }
+    s.write_snapshot("own", &WithSchema { schema: 2 }).unwrap();
+    assert_eq!(
+        s.read_snapshot::<WithSchema>("own").unwrap(),
+        Some(WithSchema { schema: 2 })
+    );
+
     let text = std::fs::read_to_string(dir.join("state.json")).unwrap();
     std::fs::write(
         dir.join("state.json"),
@@ -308,10 +355,50 @@ fn snapshot_roundtrip_missing_and_schema_check() {
         s.read_snapshot::<Snap>("state"),
         Err(StoreError::UnsupportedSchema(7))
     ));
-    // Names cannot leave the directory or clobber the store's own files.
-    for bad in ["../x", "a/b", "", "journal", "store"] {
-        assert!(s.write_snapshot(bad, &1u32).is_err(), "{bad}");
+}
+
+#[test]
+fn snapshot_names_cannot_leave_the_directory_or_clobber_store_files() {
+    let dir = temp_dir("snap-names");
+    let mut s = Store::<Ev>::create(&dir, KIND).unwrap();
+    let snap = Snap {
+        journal_seq: 0,
+        value: "x".into(),
+    };
+    for bad in ["../x", "a/b", "a\\b", "", "journal", "store", "x.json"] {
+        match s.write_snapshot(bad, &snap) {
+            Err(StoreError::Io(m)) => assert!(m.contains("not a snapshot name"), "{bad}: {m}"),
+            other => panic!("{bad}: {other:?}"),
+        }
+        match s.read_snapshot::<Snap>(bad) {
+            Err(StoreError::Io(m)) => assert!(m.contains("not a snapshot name"), "{bad}: {m}"),
+            other => panic!("{bad}: {other:?}"),
+        }
     }
+    assert!(!dir.join("..").join("x.json").exists());
+    s.write_snapshot("ok_name-1", &snap).unwrap();
+}
+
+#[test]
+fn interrupted_snapshot_write_leaves_the_old_snapshot_readable() {
+    let dir = temp_dir("snap-torn");
+    let mut s = Store::<Ev>::create(&dir, KIND).unwrap();
+    let old = Snap {
+        journal_seq: 1,
+        value: "old".into(),
+    };
+    s.write_snapshot("state", &old).unwrap();
+    // A crash mid-write leaves only the temp file, half written.
+    std::fs::write(dir.join("state.json.tmp"), "{\"schema\": 1, \"bo").unwrap();
+    drop(s);
+    let mut s = Store::<Ev>::open(&dir, KIND).unwrap();
+    assert_eq!(s.read_snapshot::<Snap>("state").unwrap(), Some(old));
+    let new = Snap {
+        journal_seq: 2,
+        value: "new".into(),
+    };
+    s.write_snapshot("state", &new).unwrap();
+    assert_eq!(s.read_snapshot::<Snap>("state").unwrap(), Some(new));
 }
 
 #[test]

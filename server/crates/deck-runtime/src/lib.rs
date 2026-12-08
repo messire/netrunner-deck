@@ -22,7 +22,7 @@ pub use exec::{
     minimal_env, ExecError, Executor, ProcessExecutor, ShellOutput, ShellRequest, ShellStatus,
 };
 pub use store::{Entry, Mark, Record, Store, StoreError, SCHEMA};
-pub use telemetry::{estimate_tokens, Measure, Tally};
+pub use telemetry::{Measure, Tally};
 
 /// Cancels running work: a running command is killed and nothing new
 /// starts. Clones share the same flag.
