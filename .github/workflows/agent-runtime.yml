@@ -85,6 +85,15 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq cmake ninja-build
+      # The runner's TEMP is an 8.3 short path (RUNNER~1); one deck-accounts
+      # transfer test compares it with git's long form and fails. A long-form
+      # temp dir keeps that known, separate issue out of this check.
+      - name: long-form temp dir
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          "TEMP=${{ runner.temp }}" >> $env:GITHUB_ENV
+          "TMP=${{ runner.temp }}" >> $env:GITHUB_ENV
       - name: test server crates
         run: cargo test --locked -p deck-agent -p deck-accounts -p deck-runtime
       - name: clippy workspace
