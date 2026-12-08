@@ -1,0 +1,57 @@
+name: agent-runtime
+
+# Checks the native agent runtime (server/crates/deck-runtime) on the
+# agent-runtime branch and on pull requests. Builds and publishes nothing;
+# deck-server releases stay in deck-server.yml, which runs on main only.
+
+on:
+  push:
+    branches: [agent-runtime]
+    paths:
+      - "server/**"
+      - ".github/workflows/agent-runtime.yml"
+  pull_request:
+    paths:
+      - "server/**"
+      - ".github/workflows/agent-runtime.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-runtime-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN_VERSION: 1.96.1
+
+jobs:
+  test:
+    name: deck-runtime (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The process executor has separate Unix and Windows code.
+        os: [ubuntu-latest, windows-2022]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN_VERSION }}
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+          key: agent-runtime
+      - name: fmt
+        if: runner.os == 'Linux'
+        run: cargo fmt --all -- --check
+      - name: clippy
+        run: cargo clippy --locked -p deck-runtime --all-targets -- -D warnings
+      - name: test
+        run: cargo test --locked -p deck-runtime
