@@ -853,7 +853,8 @@ fn task_call(method: &str, params: &Value) -> Reply {
             if queue::holds(&id) {
                 return Err((
                     "invalid_state",
-                    "the task is in the queue: the queue starts it (cancel the job to take it out)".into(),
+                    "the task is in the queue: the queue starts it (cancel the job to take it out)"
+                        .into(),
                 ));
             }
             with_engine(|e| one(e.start(&id, v)))?

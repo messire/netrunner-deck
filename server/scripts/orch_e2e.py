@@ -170,7 +170,14 @@ def end_tree(marker, since):
         subprocess.run(["powershell", "-NoProfile", "-Command", ps],
                        env={**os.environ, "END_MARK": marker, "END_SINCE": str(int((since + 11644473600) * 10**7))})
     else:
-        subprocess.run(["pkill", "-KILL", "-f", marker])
+        # Not this script: its own command line names the folder too.
+        found = subprocess.run(["pgrep", "-f", marker], capture_output=True, text=True).stdout.split()
+        for pid in found:
+            if int(pid) != os.getpid():
+                try:
+                    os.kill(int(pid), 9)
+                except OSError:
+                    pass
 
 
 def user_messages():

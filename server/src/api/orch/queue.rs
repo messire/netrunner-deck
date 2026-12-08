@@ -152,7 +152,9 @@ pub(super) fn tick() {
     // uncertain one holds its session (the agent may still be at work).
     let busy: Vec<Busy> = tasks
         .values()
-        .filter(|t| t.state.turn_in_flight().is_some() || matches!(t.state, TaskState::Uncertain { .. }))
+        .filter(|t| {
+            t.state.turn_in_flight().is_some() || matches!(t.state, TaskState::Uncertain { .. })
+        })
         .map(|t| Busy {
             pane: t.spec.pane.clone(),
             workspace: t.spec.workspace.clone(),
@@ -254,13 +256,18 @@ pub(super) fn room_for(pane: &str, workspace: Option<&str>, identity: &str) -> R
     let tasks = with_engine(|e| e.list()).map_err(|e| e.1)?;
     let busy: Vec<_> = tasks
         .iter()
-        .filter(|t| t.state.turn_in_flight().is_some() || matches!(t.state, TaskState::Uncertain { .. }))
+        .filter(|t| {
+            t.state.turn_in_flight().is_some() || matches!(t.state, TaskState::Uncertain { .. })
+        })
         .collect();
     if busy.iter().any(|t| t.spec.pane == pane) {
         return Err("its session is busy".into());
     }
     if let Some(w) = workspace {
-        if busy.iter().filter(|t| t.spec.workspace.as_deref() == Some(w)).count() as u32
+        if busy
+            .iter()
+            .filter(|t| t.spec.workspace.as_deref() == Some(w))
+            .count() as u32
             >= limits.per_workspace
         {
             return Err("the workspace is busy".into());
@@ -386,4 +393,3 @@ pub(super) fn call(method: &str, params: &Value) -> Reply {
         )),
     }
 }
-
