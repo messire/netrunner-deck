@@ -133,9 +133,27 @@ const POLL: Duration = Duration::from_millis(10);
 /// How long to wait for the output pipes after the tree is gone.
 const DRAIN: Duration = Duration::from_secs(2);
 
-impl Executor for ProcessExecutor {
-    fn run(&self, request: &ShellRequest, cancel: &CancelToken) -> Result<ShellOutput, ExecError> {
-        let mut cmd = shell_command(&request.command);
+impl ProcessExecutor {
+    /// Runs `program` with `args` as given, without a shell (no quoting,
+    /// globbing or chaining), in the executor's folder and environment.
+    pub fn run_program(
+        &self,
+        program: &str,
+        args: &[String],
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<ShellOutput, ExecError> {
+        let mut cmd = Command::new(program);
+        cmd.args(args);
+        self.run_command(cmd, timeout, cancel)
+    }
+
+    fn run_command(
+        &self,
+        mut cmd: Command,
+        timeout: Duration,
+        cancel: &CancelToken,
+    ) -> Result<ShellOutput, ExecError> {
         cmd.current_dir(&self.workdir)
             .env_clear()
             .envs(self.env.iter().map(|(k, v)| (k, v)))
@@ -150,7 +168,7 @@ impl Executor for ProcessExecutor {
         let stdout = read_into(tree.child.stdout.take(), half, done_tx.clone());
         let stderr = read_into(tree.child.stderr.take(), half, done_tx);
 
-        let deadline = started + request.timeout;
+        let deadline = started + timeout;
         let status = loop {
             match tree.child.try_wait() {
                 Ok(Some(status)) => {
@@ -198,6 +216,12 @@ impl Executor for ProcessExecutor {
             stderr_omitted,
             duration: started.elapsed(),
         })
+    }
+}
+
+impl Executor for ProcessExecutor {
+    fn run(&self, request: &ShellRequest, cancel: &CancelToken) -> Result<ShellOutput, ExecError> {
+        self.run_command(shell_command(&request.command), request.timeout, cancel)
     }
 }
 
@@ -294,6 +318,19 @@ mod tree {
     impl Tree {
         pub fn spawn(mut cmd: Command) -> std::io::Result<Self> {
             cmd.process_group(0);
+            // Linux: the command dies with the thread that started it, so a
+            // check does not outlive deck-server (its own children may; the
+            // group is killed only by `kill`).
+            #[cfg(target_os = "linux")]
+            // SAFETY: prctl is async-signal-safe; nothing else runs here.
+            unsafe {
+                cmd.pre_exec(|| {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
             Ok(Self {
                 child: cmd.spawn()?,
             })

@@ -974,3 +974,6 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .orch-ctx-note{overflow-wrap:anywhere}.orch-ctx-note .xbtn{margin-left:4px;background:none;border:0;color:var(--mut);cursor:pointer;font:inherit}.orch-ctx-note .xbtn:hover{color:var(--red)}
 .orch-ctx-add{display:flex;flex-direction:column;gap:4px}
 .orch-ctx-add input{font:12px var(--fm);background:transparent;color:var(--txt);border:1px solid var(--line);padding:3px 4px}
+.orch-tools{display:flex;flex-direction:column;gap:4px;margin-bottom:8px}
+.orch-task-tools{display:flex;flex-direction:column;gap:3px}
+.orch-task-tools label{display:inline-flex;align-items:center;gap:3px;cursor:pointer}

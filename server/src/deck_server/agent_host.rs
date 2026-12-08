@@ -34,13 +34,15 @@ use serde_json::{json, Value};
 use crate::ipc::{connect_local_stream, LocalStream};
 
 const USAGE: &str =
-    "usage: deck-server agent [--resume SESSION_ID] [--model MODEL] [--permission-mode MODE]";
+    "usage: deck-server agent [--resume SESSION_ID] [--model MODEL] [--permission-mode MODE] [--deck-tools]";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Options {
     resume: Option<String>,
     model: Option<String>,
     permission_mode: Option<String>,
+    /// Deck's own tools (OR-04) for this session.
+    deck_tools: bool,
 }
 
 fn parse_options(args: &[String]) -> Result<Options, String> {
@@ -56,6 +58,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
             "--resume" => options.resume = Some(value()?),
             "--model" => options.model = Some(value()?),
             "--permission-mode" => options.permission_mode = Some(value()?),
+            "--deck-tools" => options.deck_tools = true,
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
         }
     }
@@ -120,6 +123,8 @@ struct Host {
     upgrade_pending: AtomicBool,
     /// What this host was started with (kept across an upgrade).
     options: Options,
+    /// Deck's own tools are on: `claude` gets Deck's MCP server.
+    deck_tools: AtomicBool,
 }
 
 impl Host {
@@ -198,6 +203,9 @@ impl Host {
         if let Some(mode) = mode.filter(|m| proto::set_permission_mode("check", m).is_ok()) {
             args.extend(["--permission-mode".to_string(), mode]);
         }
+        if self.deck_tools.load(Ordering::Relaxed) {
+            args.push("--deck-tools".to_string());
+        }
         args
     }
 
@@ -271,6 +279,26 @@ impl Host {
                     Some(&format!("resuming session {session_id}")),
                 ));
                 self.stop_claude();
+                return;
+            }
+            Op::Tools { enabled } => {
+                let was = self.deck_tools.swap(*enabled, Ordering::Relaxed);
+                if was == *enabled {
+                    return;
+                }
+                self.emit(proto::host_state(
+                    "log",
+                    Some(if *enabled {
+                        "Deck tools on: restarting Claude Code on the same conversation"
+                    } else {
+                        "Deck tools off: restarting Claude Code on the same conversation"
+                    }),
+                ));
+                if self.idle() {
+                    self.stop_claude();
+                } else {
+                    self.restart_pending.store(true, Ordering::Relaxed);
+                }
                 return;
             }
             Op::Restart => {
@@ -453,7 +481,11 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
         // that there is nothing to archive or resume.
         if host.used.load(Ordering::Relaxed) {
             params["agent_session_id"] = json!(session);
-            params["resume_argv"] = json!(["deck-server", "agent", "--resume", session]);
+            let mut argv = vec!["deck-server", "agent", "--resume", session.as_str()];
+            if host.deck_tools.load(Ordering::Relaxed) {
+                argv.push("--deck-tools");
+            }
+            params["resume_argv"] = json!(argv);
         }
         let request = json!({
             "id": format!("deck-agent:report:{}", now_ns()),
@@ -469,6 +501,13 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
     }
 }
 
+fn deck_runtime_tool_names() -> Vec<&'static str> {
+    deck_runtime::tools::catalog()
+        .iter()
+        .map(|d| d.name)
+        .collect()
+}
+
 /// The `claude` program: on Windows an npm install is `claude.cmd`.
 fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> io::Result<Child> {
     let mut args = proto::claude_args(
@@ -476,6 +515,28 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
         options.model.as_deref(),
         options.permission_mode.as_deref(),
     );
+    // Deck's own tools (OR-04): its MCP server, by the documented
+    // `--mcp-config`; the calls are checked by deck-server against what the
+    // user granted the task, so they need no prompt in the chat.
+    if host.deck_tools.load(Ordering::Relaxed) {
+        if let Ok(exe) = std::env::current_exe() {
+            let config = json!({ "mcpServers": { "netrunner_deck": {
+                "type": "stdio",
+                "command": exe,
+                "args": ["tools-mcp", "--pane", host.pane_id, "--socket", host.socket],
+            } } });
+            args.extend([
+                "--mcp-config".into(),
+                config.to_string(),
+                "--allowedTools".into(),
+                deck_runtime_tool_names()
+                    .iter()
+                    .map(|d| format!("mcp__netrunner_deck__{d}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ]);
+        }
+    }
     // Files attached in the chat are saved there; reading them needs no prompt.
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
@@ -525,9 +586,10 @@ fn run_claude(host: &Arc<Host>, options: &Options, session: proto::Session<'_>) 
     let (proto::Session::New(id) | proto::Session::Resume(id)) = session;
     // `claude` runs in the host's folder (the pane's).
     let cwd = std::env::current_dir().ok();
-    host.emit(proto::running(
+    host.emit(proto::running_with_tools(
         id,
         cwd.as_deref().and_then(std::path::Path::to_str),
+        host.deck_tools.load(Ordering::Relaxed),
     ));
     let _ = host.write_stdin(&[proto::initialize()]);
 
@@ -625,6 +687,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         restart_pending: AtomicBool::new(false),
         restarting: AtomicBool::new(false),
         upgrade_pending: AtomicBool::new(false),
+        deck_tools: AtomicBool::new(options.deck_tools),
         options: options.clone(),
     });
     println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
@@ -696,5 +759,89 @@ mod tests {
         assert!(parse_options(&args(&["--resume"])).is_err());
         assert!(parse_options(&args(&["--permission-mode", "no such"])).is_err());
         assert!(parse_options(&args(&["--nope"])).is_err());
+    }
+}
+
+/// `deck-server tools-mcp --pane ID --socket PATH`: Deck's MCP server for
+/// the pane's `claude` (OR-04), on stdin/stdout. Each tool call is one
+/// request to deck-server, which checks it against the task's grants and
+/// runs it; this process holds no policy and runs nothing itself.
+pub(crate) fn run_tools_mcp(args: &[String]) -> i32 {
+    let mut pane = None;
+    let mut socket = None;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--pane" => pane = it.next().cloned(),
+            "--socket" => socket = it.next().cloned(),
+            _ => {}
+        }
+    }
+    let (Some(pane), Some(socket)) = (pane, socket) else {
+        eprintln!("usage: deck-server tools-mcp --pane PANE_ID --socket PATH");
+        return 2;
+    };
+    let socket = std::path::PathBuf::from(socket);
+    let call = |tool: &str, input: &Value| -> deck_runtime::tools::mcp::CallResult {
+        let request = json!({
+            "id": format!("deck-tools:{}", now_ns()),
+            "method": "deck.orch.tools.call",
+            "params": { "pane_id": pane, "tool": tool, "input": input },
+        });
+        // Not sent: nothing ran, a refusal.
+        let mut stream = connect_local_stream(&socket)
+            .map_err(|e| format!("deck-server is not reachable: {e}"))?;
+        write_line(&mut stream, &request.to_string())
+            .map_err(|e| format!("deck-server did not take the call: {e}"))?;
+        // Sent, no answer: the call may have run. Never a refusal, which
+        // would invite the agent to call again.
+        let unknown = |why: String| {
+            Ok((
+                json!({ "error": format!(
+                    "the outcome of this call is unknown ({why}); it may have run. Do not call it again: tell the user."
+                ) }),
+                true,
+            ))
+        };
+        let mut reply = String::new();
+        if let Err(e) = BufReader::new(stream).read_line(&mut reply) {
+            return unknown(e.to_string());
+        }
+        let reply: Value = match serde_json::from_str(&reply) {
+            Ok(v) => v,
+            Err(_) => return unknown("deck-server's answer was lost".into()),
+        };
+        if let Some(r) = reply.get("result") {
+            Ok((
+                r.get("result").cloned().unwrap_or(Value::Null),
+                r.get("is_error").and_then(Value::as_bool).unwrap_or(false),
+            ))
+        } else {
+            Err(reply["error"]["message"]
+                .as_str()
+                .unwrap_or("deck-server refused the call")
+                .to_string())
+        }
+    };
+    // Telemetry only: a failure to report a catalog load is not an error.
+    let listed = || {
+        if let Ok(mut stream) = connect_local_stream(&socket) {
+            let request = json!({
+                "id": format!("deck-tools:{}", now_ns()),
+                "method": "deck.orch.tools.listed",
+                "params": { "pane_id": pane },
+            });
+            if write_line(&mut stream, &request.to_string()).is_ok() {
+                let _ = BufReader::new(stream).read_line(&mut String::new());
+            }
+        }
+    };
+    let stdin = io::stdin();
+    match deck_runtime::tools::mcp::serve(stdin.lock(), io::stdout(), call, listed) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("deck-server tools-mcp: {e}");
+            1
+        }
     }
 }

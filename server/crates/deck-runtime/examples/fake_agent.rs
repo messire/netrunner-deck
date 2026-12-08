@@ -15,7 +15,11 @@
 //! is kept in the log). Steps: any event object (sent as is), or
 //! `{"$text": ".."}`, `{"$tool": "Bash"}`, `{"$ask": "Bash", "$input": {..}}`
 //! (a permission request, waits for its answer), `{"$wait_interrupt": true}`,
-//! `{"$sleep_ms": n}`, `{"$exit": code}`, `{"$result": {..}}`. A turn with
+//! `{"$sleep_ms": n}`, `{"$exit": code}`, `{"$result": {..}}`,
+//! `{"$mcp": {"tool": "deck_check", "arguments": {..}}}` (starts the `netrunner_deck`
+//! server from `--mcp-config` like the real agent does, lists its tools and
+//! calls one if `--allowedTools` names it; logs `MCP LIST ..` and
+//! `MCP CALL ..` and says the result as text). A turn with
 //! no result ends with a successful one. Everything read from stdin is
 //! appended to `$FAKE_AGENT_LOG` as `IN <line>`, the arguments as
 //! `ARGS <args>`.
@@ -130,7 +134,7 @@ fn main() {
                     .cloned()
                     .unwrap_or_else(|| vec![json!({"$text": "ok"})]);
                 turn += 1;
-                run_turn(&steps, &session_id, &mut lines);
+                run_turn(&steps, &session_id, &args, &mut lines);
             }
             _ => {}
         }
@@ -140,6 +144,7 @@ fn main() {
 fn run_turn(
     steps: &[Value],
     session_id: &str,
+    args: &[String],
     lines: &mut impl Iterator<Item = std::io::Result<String>>,
 ) {
     let mut last_text = String::new();
@@ -202,6 +207,10 @@ fn run_turn(
                 }
             }
             return;
+        } else if let Some(call) = step.get("$mcp") {
+            let text = mcp_call(args, call);
+            last_text = text.clone();
+            assistant(json!({"type":"text","text":text}));
         } else if let Some(ms) = step.get("$sleep_ms").and_then(Value::as_u64) {
             std::thread::sleep(std::time::Duration::from_millis(ms));
         } else if let Some(code) = step.get("$exit").and_then(Value::as_i64) {
@@ -218,4 +227,113 @@ fn run_turn(
         }
     }
     result(None, &last_text);
+}
+
+/// The value after `flag` in the agent's arguments.
+fn arg_after<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+    args.windows(2)
+        .find(|w| w[0] == flag)
+        .map(|w| w[1].as_str())
+}
+
+/// Talks to the `deck` MCP server the way the agent does: initialize,
+/// tools/list, then tools/call when the tool is allowed.
+fn mcp_call(args: &[String], call: &Value) -> String {
+    let tool = call.get("tool").and_then(Value::as_str).unwrap_or("");
+    let arguments = call.get("arguments").cloned().unwrap_or(json!({}));
+    let Some(config) =
+        arg_after(args, "--mcp-config").and_then(|c| serde_json::from_str::<Value>(c).ok())
+    else {
+        log("MCP NONE");
+        return "no MCP servers".into();
+    };
+    let server = &config["mcpServers"]["netrunner_deck"];
+    let Some(command) = server["command"].as_str() else {
+        log("MCP NONE");
+        return "no deck server".into();
+    };
+    let server_args: Vec<String> = server["args"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut child = match std::process::Command::new(command)
+        .args(&server_args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            log(&format!("MCP SPAWN-FAILED {e}"));
+            return format!("could not start the deck server: {e}");
+        }
+    };
+    let mut stdin = child.stdin.take().expect("piped");
+    let mut stdout = std::io::BufReader::new(child.stdout.take().expect("piped")).lines();
+    let mut ask = |id: u64, method: &str, params: Value| -> Value {
+        let _ = writeln!(
+            stdin,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":method,"params":params})
+        );
+        let _ = stdin.flush();
+        for line in stdout.by_ref() {
+            let Ok(line) = line else { break };
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if v["id"] == json!(id) {
+                    return v;
+                }
+            }
+        }
+        json!({"error":{"message":"the server closed"}})
+    };
+    let init = ask(
+        1,
+        "initialize",
+        json!({"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"fake-agent","version":"0"}}),
+    );
+    if init.get("result").is_none() {
+        log(&format!("MCP INIT-FAILED {init}"));
+        return "the deck server did not start".into();
+    }
+    let list = ask(2, "tools/list", json!({}));
+    let names: Vec<String> = list["result"]["tools"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|t| t["name"].as_str().map(String::from))
+                .collect()
+        })
+        .unwrap_or_default();
+    log(&format!("MCP LIST {}", names.join(",")));
+    let allowed_name = format!("mcp__netrunner_deck__{tool}");
+    let allowed = args
+        .iter()
+        .skip_while(|a| *a != "--allowedTools")
+        .skip(1)
+        .take_while(|a| !a.starts_with("--"))
+        .any(|a| a.split([',', ' ']).any(|t| t == allowed_name));
+    let text = if !allowed {
+        log(&format!("MCP NOT-ALLOWED {tool}"));
+        format!("{allowed_name} is not allowed")
+    } else {
+        let r = ask(
+            3,
+            "tools/call",
+            json!({"name": tool, "arguments": arguments}),
+        );
+        log(&format!("MCP CALL {tool} {}", r["result"]));
+        r["result"]["content"][0]["text"]
+            .as_str()
+            .map(String::from)
+            .unwrap_or_else(|| r.to_string())
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    text
 }

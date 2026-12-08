@@ -1,6 +1,7 @@
 import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { api, type OrchContextView, type OrchSource, type OrchTask } from "../api";
 import { splitId } from "../servers";
+import { OrchTools, TaskTools } from "./OrchTools";
 
 /**
  * Tasks in the ORCH panel (opt-in, OR-02): the user writes a goal, starts
@@ -108,6 +109,7 @@ function TaskContext(p: { server: string | null; pane: string; task: OrchTask; r
                 title="creates a new task in this session that starts from this task's compact handoff">NEXT TASK</button>
             </div>
           </div>
+          <TaskTools server={p.server} task={p.task.spec.id} />
           <details class="orch-ctx-handoff"><summary class="micro">handoff text</summary><pre>{v().handoff.text}</pre></details>
         </>);
       }}</Show>
@@ -142,6 +144,7 @@ export default function OrchTasks(p: { paneId: string }) {
   const byId = (id: string) => list()?.tasks.find((t) => t.spec.id === id);
   return (
     <>
+      <OrchTools server={server} pane={pane} />
       <div class="orch-sub">tasks</div>
       <Show when={list()?.halted}>{(h) => <div class="ag-empty">task store halted: {h()}</div>}</Show>
       <div class="orch-task-new">

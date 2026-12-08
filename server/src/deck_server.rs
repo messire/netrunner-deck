@@ -380,6 +380,10 @@ fn main() -> io::Result<()> {
     if raw.get(1).map(String::as_str) == Some("agent") {
         std::process::exit(agent_host::run(&raw[2..]));
     }
+    // Deck's MCP server for a pane's `claude` (OR-04), started by `claude`.
+    if raw.get(1).map(String::as_str) == Some("tools-mcp") {
+        std::process::exit(agent_host::run_tools_mcp(&raw[2..]));
+    }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {
         return bridge::run();

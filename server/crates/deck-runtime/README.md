@@ -66,6 +66,12 @@ protocol, shared with deck-server) and `sha2` (the account hash).
 - `artifact`: a file in the task's workspace by reference (relative path,
   sha256, size): no path outside the workspace or through a link, no file
   that looks like a secret, bounded reads, stale files reported.
+- `tools` (OR-04, [ADR 0010](../../../docs/adr/0010-deck-tools-over-mcp.md)):
+  the catalog of Deck's tools for the agent, the user's checks and grants
+  per task (`PolicyStore`), `decide()` and its refusals, the call log
+  (`CallLog`: intent before a run, lost after a restart), `execute()`
+  (artifacts, checks through `ProcessExecutor::run_program`) and `mcp`,
+  the stdio MCP server behind `deck-server tools-mcp`.
 
 ## Tests
 
@@ -78,5 +84,5 @@ cargo clippy -p deck-runtime --all-targets -- -D warnings
 for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
 network access or money. `tests/context.rs` covers contexts, artifacts and
-the handoff baseline. `server/scripts/orch_e2e.py` drives `deck.orch.*`
-(turns, tasks, contexts) on a real deck-server with the fake agent.
+the handoff baseline. `tests/tools.rs` covers Deck's tools. `server/scripts/orch_e2e.py` drives `deck.orch.*`
+(turns, tasks, contexts, tools) on a real deck-server with the fake agent.

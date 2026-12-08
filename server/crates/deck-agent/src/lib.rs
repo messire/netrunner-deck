@@ -220,6 +220,13 @@ pub mod proto {
     pub fn running(session_id: &str, cwd: Option<&str>) -> Value {
         json!({ "type": "deck_host", "state": "running", "detail": null, "session_id": session_id, "cwd": cwd })
     }
+
+    /// [`running`], saying whether Deck's own tools (OR-04) are on.
+    pub fn running_with_tools(session_id: &str, cwd: Option<&str>, deck_tools: bool) -> Value {
+        let mut v = running(session_id, cwd);
+        v["deck_tools"] = json!(deck_tools);
+        v
+    }
 }
 
 /// One operation a client asks the host to perform (the server forwards
@@ -243,6 +250,12 @@ pub enum Op {
     /// stops its `claude` and starts it again with `--resume`.
     Resume {
         session_id: String,
+    },
+    /// Turn Deck's own tools for this session on or off (OR-04): once
+    /// idle, the host starts `claude` again on the same conversation, with
+    /// or without Deck's MCP server. Never done by itself.
+    Tools {
+        enabled: bool,
     },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
@@ -335,6 +348,12 @@ impl Op {
                 Ok(Op::Resume { session_id })
             }
             "restart" => Ok(Op::Restart),
+            "tools" => Ok(Op::Tools {
+                enabled: params
+                    .get("enabled")
+                    .and_then(Value::as_bool)
+                    .ok_or("enabled is required")?,
+            }),
             "upgrade" => Ok(Op::Upgrade),
             other => Err(format!("unknown agent operation {other}")),
         }
@@ -361,6 +380,7 @@ impl Op {
             }
             Op::Resume { session_id } => json!({ "op": "resume", "session_id": session_id }),
             Op::Restart => json!({ "op": "restart" }),
+            Op::Tools { enabled } => json!({ "op": "tools", "enabled": enabled }),
             Op::Upgrade => json!({ "op": "upgrade" }),
         }
         .to_string()
@@ -425,7 +445,7 @@ impl Op {
                 lines
             }
             // The host handles these itself; nothing goes to `claude`.
-            Op::Resume { .. } | Op::Restart | Op::Upgrade => Vec::new(),
+            Op::Resume { .. } | Op::Restart | Op::Upgrade | Op::Tools { .. } => Vec::new(),
         })
     }
 }

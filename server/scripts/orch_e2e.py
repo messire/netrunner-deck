@@ -53,6 +53,13 @@ json.dump({
          {"$result": {"subtype": "success", "is_error": True, "api_error_status": 429}}],
         # Tasks (OR-02).
         [{"$tool": "Write"}, {"$text": "task done"}],
+        # Deck's tools (OR-04): a granted check, one not granted, a tool
+        # not granted.
+        [{"$mcp": {"tool": "deck_check", "arguments": {"check_id": "smoke"}}},
+         {"$mcp": {"tool": "deck_check", "arguments": {"check_id": "other"}}},
+         {"$mcp": {"tool": "deck_artifact_read", "arguments": {"artifact_id": "a-1"}}},
+         {"$mcp": {"tool": "deck_check", "arguments": {"check_id": "smoke", "args": ["--all"]}}},
+         {"$text": "checked"}],
         [{"$tool": "Read"}, {"$wait_interrupt": True}],
         [{"$tool": "Grep"}, {"$sleep_ms": 8000}, {"$text": "after restart"}],
     ],
@@ -365,6 +372,83 @@ try:
     check(t2 and t2["spec"]["goal"].startswith(v["handoff"]["text"]) and t2["spec"]["goal"].endswith("now the summary")
           and c2["goal"] == "write the report" and [n["text"] for n in c2["decisions"]] == ["markdown, not pdf"],
           "a follow-up task starts from the handoff and keeps the user's decisions", r)
+
+    # 8c. Deck's tools (OR-04): the user defines a check and grants it to
+    # a task; the pane's agent gets Deck's MCP server and calls it; what
+    # is not granted is refused and journaled.
+    tools = lambda m, **p: call("deck.orch.tools." + m, p)
+    cat = tools("catalog")["result"]
+    names = [d["name"] for d in cat["tools"]]
+    check(names == ["deck_artifacts", "deck_artifact_read", "deck_check"], "the catalog lists Deck's tools", names)
+    prog = ["cmd", "/C", "echo TOOLS-OK"] if WINDOWS else ["sh", "-c", "echo TOOLS-OK"]
+    smoke = {"id": "smoke", "program": prog[0], "args": prog[1:], "timeout_ms": 30000}
+    r = tools("check.set", check=dict(smoke, cwd="../.."))
+    check(r.get("error", {}).get("code") == "invalid_params", "a check outside the workspace is refused", r)
+    r = tools("check.set", check=smoke)
+    check("smoke" in r.get("result", {}).get("policy", {}).get("checks", {}), "the user defines a check", r)
+    tools("check.set", check=dict(smoke, id="other"))
+    t3 = task("create", pane_id=pane, goal="run the checks")["result"]["task"]
+    t3id = t3["spec"]["id"]
+    r = tools("grant", task_id=t3id, tools=["deck_check"], checks=["smoke"])
+    check(r.get("result", {}).get("policy", {}).get("grants", {}).get(t3id) is not None,
+          "the check is granted to the task", r)
+    args_before = sum(1 for l in open(log_path) if l.startswith("ARGS ") and not l.startswith("ARGS auth"))
+    r = tools("enable", pane_id=pane, enabled=True)
+    check(r.get("result", {}).get("enabled") is True, "tools are turned on for the pane", r)
+    mcp_args = None
+    for _ in range(60):
+        runs = [l for l in open(log_path) if l.startswith("ARGS ") and not l.startswith("ARGS auth")]
+        agents = call("deck.agent.list")["result"]["agents"]
+        if len(runs) > args_before and agents and agents[0]["connected"]:
+            mcp_args = runs[-1]
+            break
+        time.sleep(0.5)
+    check(mcp_args and "--mcp-config " in mcp_args and "--resume" in mcp_args
+          and "--allowedTools mcp__netrunner_deck__deck_artifacts,mcp__netrunner_deck__deck_artifact_read,mcp__netrunner_deck__deck_check" in mcp_args,
+          "the agent restarts on the same conversation with Deck's MCP server", mcp_args)
+    before = len(sent_texts())
+    t3 = task("start", task_id=t3id, version=t3["version"])["result"]["task"]
+    t3 = task_until(t3id, lambda t: not flight(t))
+    check(t3 and t3["state"]["state"] == "done", "the task with tool calls ends", t3)
+    mcp = [l.rstrip(NL) for l in open(log_path) if l.startswith("MCP ")]
+    check(mcp and mcp[0] == "MCP LIST deck_artifacts,deck_artifact_read,deck_check",
+          "the agent lists Deck's tools from its MCP server", mcp)
+    calls = [json.loads(l.split(" ", 3)[3]) for l in mcp if l.startswith("MCP CALL ")]
+    ok = calls and calls[0].get("structuredContent", {})
+    check(ok and ok.get("passed") is True and "TOOLS-OK" in ok.get("stdout", "") and calls[0]["isError"] is False,
+          "a granted check runs and returns a structured result", calls and calls[0])
+    check(len(calls) == 4 and all(c["isError"] and c["content"][0]["text"].startswith("refused") for c in calls[1:]),
+          "a check, a tool and an input that are not granted are refused", calls[1:])
+    lg = tools("log", task_id=t3id)["result"]
+    s = lg["summary"]
+    # The fake connects once per call, so it loads the catalog four times.
+    check(s["listed"] == 4 and s["started"] == 1 and s["done"] == 1 and s["refused"] == 3,
+          "the catalog load and every call are journaled, each call with its end", s)
+    check(not any("TOOLS-OK" in json.dumps(e) for e in lg["entries"]),
+          "the journal keeps no output", lg["entries"])
+    purposes = [d["purpose"] for d in cat["tools"]]
+    check(not any(p in x for p in purposes for x in sent_texts()[before:]),
+          "tool descriptions are not sent in the chat", sent_texts()[before:])
+    # Deck's MCP server with no task on the pane refuses.
+    cfg = json.loads(mcp_args.split("--mcp-config ", 1)[1].split(" --allowedTools", 1)[0])["mcpServers"]["netrunner_deck"]
+    lines = [json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+                         "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}}),
+             json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                         "params": {"name": "deck_check", "arguments": {"check_id": "smoke"}}})]
+    p = subprocess.run([cfg["command"]] + cfg["args"], input=NL.join(lines) + NL, capture_output=True,
+                       text=True, timeout=30, env=env)
+    out = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
+    res = out[-1].get("result", {}) if out else {}
+    check(res.get("isError") is True and "no Deck task" in res["content"][0]["text"],
+          "with no task on the pane a call is refused", p.stdout)
+    r = tools("enable", pane_id=pane, enabled=False)
+    for _ in range(60):
+        agents = call("deck.agent.list")["result"]["agents"]
+        runs = [l for l in open(log_path) if l.startswith("ARGS ") and not l.startswith("ARGS auth")]
+        if "--mcp-config" not in runs[-1] and agents and agents[0]["connected"]:
+            break
+        time.sleep(0.5)
+    check("--mcp-config" not in runs[-1], "turned off, the agent runs without Deck's tools", runs[-1])
 
     # 9. Cancelling a running task.
     t = task("create", pane_id=pane, goal="long task")["result"]["task"]

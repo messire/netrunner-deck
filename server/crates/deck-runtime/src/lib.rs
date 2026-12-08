@@ -24,6 +24,7 @@ pub mod exec;
 pub mod store;
 pub mod task;
 pub mod telemetry;
+pub mod tools;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -50,5 +51,10 @@ impl CancelToken {
 
     pub fn is_cancelled(&self) -> bool {
         self.0.load(Ordering::SeqCst)
+    }
+
+    /// Whether `other` is this token (a clone of it), not just as cancelled.
+    pub fn same(&self, other: &CancelToken) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 }

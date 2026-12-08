@@ -219,11 +219,32 @@ const fake = (() => {
       metrics: { handoff_bytes: text.length, artifact_bytes, artifacts: c.artifacts.length, turns: t.turns.length, elapsed_ms: 4000,
         input_tokens: { known: 1200, complete: true }, output_tokens: { known: 300, complete: true } } };
   };
+  const orchPolicy: { revision: number; checks: Record<string, Record<string, unknown>>; grants: Record<string, unknown> } =
+    { revision: 1, checks: { tests: { id: "tests", program: "npm", args: ["test"], cwd: "", timeout_ms: 120000, max_output_bytes: 65536, isolation: "none" } }, grants: {} };
   const orchCall = (method: string, p: Record<string, unknown>): unknown => {
     if (method === "billing") return {
       billing: { mode: "subscription", reasons: [], plan: "Claude Pro", identity: "acct-0123456789abcdef", extra_usage: "off", resets_at_ms: null, agent_version: "2.1.336" },
       capabilities: { negotiated: true, agent_version: "2.1.336", support: [{ capability: "start_turn", support: "yes" }, { capability: "remaining_limit", support: "unknown" }] },
     };
+    if (method === "tools.catalog") return { tools: [
+        { name: "deck_artifacts", version: 1, purpose: "List the files linked to the current Deck task.", rights: ["read the task's file references"] },
+        { name: "deck_artifact_read", version: 1, purpose: "Read part of a file linked to the current Deck task.", rights: ["read linked files"] },
+        { name: "deck_check", version: 1, purpose: "Run a check the user defined and granted to the current Deck task.", rights: ["run granted checks"] }],
+      policy: orchPolicy, digests: Object.fromEntries(Object.keys(orchPolicy.checks).map((k) => [k, "digest"])) };
+    if (method === "tools.enable") return { ok: true, enabled: p.enabled };
+    if (method === "tools.check.set") {
+      const k = p.check as Record<string, unknown>;
+      if (String(k.cwd ?? "").includes("..")) throw new Error("invalid_params: the check's folder must stay inside the workspace");
+      orchPolicy.checks[String(k.id)] = { cwd: "", timeout_ms: 120000, max_output_bytes: 65536, isolation: "none", ...k };
+      orchPolicy.revision++; return { policy: orchPolicy };
+    }
+    if (method === "tools.check.remove") { delete orchPolicy.checks[String(p.id)]; orchPolicy.revision++; return { policy: orchPolicy }; }
+    if (method === "tools.grant") {
+      orchPolicy.grants[String(p.task_id)] = { tools: p.tools as string[], checks: Object.fromEntries((p.checks as string[]).map((c) => [c, "digest"])) };
+      orchPolicy.revision++; return { policy: orchPolicy };
+    }
+    if (method === "tools.log") return { summary: { listed: 1, refused: 1, started: 2, done: 2, failed: 0, timed_out: 0, cancelled: 0, lost: 0,
+      duration_ms: 1840, output_bytes: 512, by_tool: { deck_check: 2 } }, entries: [] };
     if (method === "task.list") return { tasks: [...orchTasks.values()].filter((t) => t.spec.pane === p.pane_id), halted: null };
     if (method === "task.create") {
       const id = `task-${Date.now()}`;

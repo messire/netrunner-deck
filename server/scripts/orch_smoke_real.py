@@ -204,6 +204,33 @@ try:
           "the follow-up task kept the user's decision", c2["context"]["decisions"])
     print(f"     task 2 usage: in {c2['metrics']['input_tokens']}, out {c2['metrics']['output_tokens']}")
 
+    # 3. Deck's tools (OR-04) through the real agent's MCP client: a check
+    # granted to the task runs; nothing else is offered without a prompt.
+    prog = ["cmd", "/C", "echo DECK-CHECK-OK"] if WINDOWS else ["sh", "-c", "echo DECK-CHECK-OK"]
+    r = call("deck.orch.tools.check.set", {"check": {"id": "smoke", "program": prog[0], "args": prog[1:]}})
+    check("result" in r, "the user defines a check", r)
+    t3 = task("create", pane_id=pane_a, max_turns=1,
+              goal="Call the deck_check tool with check_id \"smoke\" and reply with only its stdout.")["result"]["task"]
+    r = call("deck.orch.tools.grant", {"task_id": t3["spec"]["id"], "tools": ["deck_check"], "checks": ["smoke"]})
+    check("result" in r, "the check is granted to the task", r)
+    call("deck.orch.tools.enable", {"pane_id": pane_a, "enabled": True})
+    for _ in range(120):
+        a = [x for x in call("deck.agent.list")["result"]["agents"] if x["pane_id"] == pane_a]
+        b = call("deck.orch.billing", {"pane_id": pane_a})["result"]["billing"]
+        if a and a[0]["connected"] and b["agent_version"] and b["mode"] == "subscription":
+            break
+        time.sleep(0.5)
+    time.sleep(2)
+    task("start", task_id=t3["spec"]["id"], version=t3["version"])
+    started = time.time()
+    t3 = task_until(t3["spec"]["id"], lambda t: not flight(t), wait=180)
+    lg = call("deck.orch.tools.log", {"task_id": t3["spec"]["id"]})["result"]
+    print(f"     tool calls: {lg['summary']}")
+    check(t3["state"]["state"] == "done" and "DECK-CHECK-OK" in t3["state"].get("answer", "")
+          and lg["summary"]["done"] >= 1,
+          f"the real agent ran the granted check through Deck's MCP server ({time.time() - started:.1f} s)",
+          t3["state"])
+
     cfg = env["XDG_CONFIG_HOME"]
     dumped = ""
     for d, _, files in os.walk(cfg):

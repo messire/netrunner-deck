@@ -251,6 +251,19 @@ export type OrchContextView = {
              elapsed_ms: number | null; input_tokens: OrchTally; output_tokens: OrchTally };
 };
 
+/** `deck.orch.tools.*`: Deck's tools for the agent and the user's policy (OR-04). */
+export type OrchToolDescriptor = { name: string; version: number; purpose: string; rights: string[] };
+export type OrchCheck = { id: string; program: string; args: string[]; cwd: string; timeout_ms: number; max_output_bytes: number; isolation: "none" | "required" };
+export type OrchToolPolicy = {
+  revision: number;
+  checks: Record<string, OrchCheck>;
+  grants: Record<string, { tools: string[]; checks: Record<string, string> }>;
+};
+export type OrchToolSummary = {
+  listed: number; refused: number; started: number; done: number; failed: number; timed_out: number;
+  cancelled: number; lost: number; duration_ms: number; output_bytes: number; by_tool: Record<string, number>;
+};
+
 /**
  * A headless Claude pane reports the agent label `deck-claude` (so Deck can
  * tell it from a terminal one); everywhere it is shown it is just Claude.

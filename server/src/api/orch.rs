@@ -40,7 +40,7 @@
 //!   settings are the only control over paid usage past the plan's limits;
 //!   without this confirmation billing stays unknown and blocks automation.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -59,6 +59,7 @@ use deck_runtime::context::{
 };
 use deck_runtime::task::{self, Engine, Limits, Recovery, TaskError};
 use deck_runtime::telemetry::Tally;
+use deck_runtime::tools;
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.orch.";
@@ -467,6 +468,8 @@ impl task::Host for ServerHost {
 
     /// The answer becomes the context's state (see [`task_context`]).
     fn turn_ended(&self, t: &task::Task, _turn: &str, _outcome: &deck_runtime::agent::TurnOutcome) {
+        // A check the turn started does not outlive it.
+        cancel_tool_runs(&t.spec.id);
         if let Err(e) = with_contexts(|cs| task_context(cs, t).map(|_| ())) {
             tracing::warn!(task = %t.spec.id, err = %e, "task context not updated from the answer");
         }
@@ -838,7 +841,12 @@ fn task_call(method: &str, params: &Value) -> Reply {
         }
         "cancel" => {
             let (id, v) = (need("task_id")?, version()?);
-            with_engine(|e| one(e.cancel(&id, v)))?
+            let r = with_engine(|e| one(e.cancel(&id, v)))?;
+            // A check the task's agent started stops with the task.
+            if r.is_ok() {
+                cancel_tool_runs(&id);
+            }
+            r
         }
         "recover" => {
             let (id, v) = (need("task_id")?, version()?);
@@ -897,6 +905,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 .map_err(|e| ("agent_not_found", e)),
         },
         m if m.starts_with("task.") => task_call(&m["task.".len()..], &params),
+        m if m.starts_with("tools.") => tools_call(&m["tools.".len()..], &params),
         m if m.starts_with("context.") => context_call(&m["context.".len()..], &params),
         m if m.starts_with("artifact.") => artifact_call(&m["artifact.".len()..], &params),
         "turn" => turn(&params),
@@ -937,4 +946,255 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+// ------------------------------------------------------------------ OR-04 tools
+
+struct ToolState {
+    policy: tools::PolicyStore,
+    log: tools::CallLog,
+}
+
+/// The user's tool policy and the call log, reopened after a halt.
+fn with_tools<T>(
+    f: impl FnOnce(&mut ToolState) -> Result<T, (&'static str, String)>,
+) -> Result<T, (&'static str, String)> {
+    static TOOLS: OnceLock<Mutex<Option<ToolState>>> = OnceLock::new();
+    let mut guard = TOOLS
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if guard
+        .as_ref()
+        .is_none_or(|t| t.policy.halted().is_some() || t.log.halted().is_some())
+    {
+        *guard = None;
+        let dir = orch_dir().join("tools");
+        let policy = tools::PolicyStore::open(dir.join("policy"))
+            .map_err(|e| ("store_failed", e.to_string()))?;
+        // Calls still running in other connections are not lost: their end
+        // is written when they finish.
+        let running: std::collections::HashSet<String> = tool_runs()
+            .values()
+            .flatten()
+            .filter_map(|r| r.call.clone())
+            .collect();
+        let log = tools::CallLog::open_except(dir.join("calls"), &running)
+            .map_err(|e| ("store_failed", e.to_string()))?;
+        *guard = Some(ToolState { policy, log });
+    }
+    f(guard.as_mut().expect("opened above"))
+}
+
+/// A tool call running for a task: its journal id once its start is written.
+struct ToolRun {
+    call: Option<String>,
+    cancel: deck_runtime::CancelToken,
+}
+
+/// The tool calls running for each task.
+fn tool_runs() -> std::sync::MutexGuard<'static, HashMap<String, Vec<ToolRun>>> {
+    static RUNS: OnceLock<Mutex<HashMap<String, Vec<ToolRun>>>> = OnceLock::new();
+    RUNS.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+fn cancel_tool_runs(task: &str) {
+    if let Some(runs) = tool_runs().get(task) {
+        for r in runs {
+            r.cancel.cancel();
+        }
+    }
+}
+
+fn policy_error(e: tools::PolicyError) -> (&'static str, String) {
+    match e {
+        tools::PolicyError::Invalid(m) => ("invalid_params", m),
+        tools::PolicyError::Store(m) => ("store_failed", m),
+    }
+}
+
+fn tools_call(method: &str, params: &Value) -> Reply {
+    let text = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_string);
+    let need = |k: &str| text(k).ok_or(("invalid_params", format!("{k} is required")));
+    let list = |k: &str| -> Result<Vec<String>, (&'static str, String)> {
+        match params.get(k) {
+            None => Ok(Vec::new()),
+            Some(v) => serde_json::from_value(v.clone())
+                .map_err(|e| ("invalid_params", format!("{k}: {e}"))),
+        }
+    };
+    match method {
+        "catalog" => {
+            with_tools(|t| {
+                let p = t.policy.policy();
+                // Each check's current version: a grant naming another is stale.
+                let digests: BTreeMap<&str, String> = p
+                    .checks
+                    .iter()
+                    .map(|(id, c)| (id.as_str(), c.digest()))
+                    .collect();
+                Ok(json!({ "tools": tools::catalog(), "policy": p, "digests": digests }))
+            })
+        }
+        "check.set" => {
+            let check: tools::Check =
+                serde_json::from_value(params.get("check").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| ("invalid_params", format!("check: {e}")))?;
+            with_tools(|t| {
+                t.policy
+                    .set_check(check)
+                    .map(|p| json!({ "policy": p }))
+                    .map_err(policy_error)
+            })
+        }
+        "check.remove" => {
+            let id = need("id")?;
+            with_tools(|t| {
+                t.policy
+                    .remove_check(&id)
+                    .map(|p| json!({ "policy": p }))
+                    .map_err(policy_error)
+            })
+        }
+        "grant" => {
+            let id = need("task_id")?;
+            with_engine(|e| e.get(&id))?.map_err(task_error)?;
+            let (tl, cl, renew) = (list("tools")?, list("checks")?, list("renew")?);
+            with_tools(|t| {
+                t.policy
+                    .grant(&id, &tl, &cl, &renew)
+                    .map(|p| json!({ "policy": p }))
+                    .map_err(policy_error)
+            })
+        }
+        "enable" => {
+            let pane = need("pane_id")?;
+            let enabled = params
+                .get("enabled")
+                .and_then(Value::as_bool)
+                .ok_or(("invalid_params", "enabled is required".to_string()))?;
+            crate::api::agent::send_op(&pane, deck_agent::Op::Tools { enabled })
+                .map_err(|e| ("unavailable", e))?;
+            Ok(json!({ "ok": true, "enabled": enabled }))
+        }
+        "log" => {
+            let id = need("task_id")?;
+            with_tools(|t| {
+                let entries: Vec<_> = t
+                    .log
+                    .entries()
+                    .into_iter()
+                    .filter(|e| match e {
+                        tools::CallEntry::Listed { task } => task.as_deref() == Some(id.as_str()),
+                        tools::CallEntry::Refused { task, .. } => {
+                            task.as_deref() == Some(id.as_str())
+                        }
+                        tools::CallEntry::Started { task, .. } => *task == id,
+                        tools::CallEntry::Finished { .. } => true,
+                    })
+                    .collect();
+                // Finished entries of other tasks' calls are left out.
+                let mine: std::collections::HashSet<String> = entries
+                    .iter()
+                    .filter_map(|e| match e {
+                        tools::CallEntry::Started { call, .. } => Some(call.clone()),
+                        _ => None,
+                    })
+                    .collect();
+                let entries: Vec<_> = entries
+                    .into_iter()
+                    .filter(|e| !matches!(e, tools::CallEntry::Finished { call, .. } if !mine.contains(call)))
+                    .collect();
+                let tail = entries.len().saturating_sub(100);
+                Ok(json!({ "summary": t.log.summary(&id), "entries": &entries[tail..] }))
+            })
+        }
+        // From Deck's MCP server in the pane's `claude`: the catalog was loaded.
+        "listed" => {
+            let pane = need("pane_id")?;
+            let task_id = active()
+                .get(&pane)
+                .and_then(|(owner, _)| owner.strip_prefix(TASK_OWNER).map(str::to_string));
+            with_tools(|t| {
+                tools::listed(&mut t.log, task_id.as_deref());
+                Ok(json!({ "ok": true }))
+            })
+        }
+        // From Deck's MCP server in the pane's `claude`.
+        "call" => {
+            let pane = need("pane_id")?;
+            let tool = need("tool")?;
+            let input = params.get("input").cloned().unwrap_or(Value::Null);
+            let task_id = active()
+                .get(&pane)
+                .and_then(|(owner, _)| owner.strip_prefix(TASK_OWNER).map(str::to_string));
+            let Some(task_id) = task_id else {
+                with_tools(|t| {
+                    tools::refuse_without_task(&mut t.log, &tool);
+                    Ok(())
+                })?;
+                return Err(("refused", tools::Refusal::NoTask.to_string()));
+            };
+            let task = with_engine(|e| e.get(&task_id))?.map_err(task_error)?;
+            let ctx = with_contexts(|cs| task_context(cs, &task)).map_err(context_error)?;
+            let call = tools::Call {
+                task: task_id.clone(),
+                tool,
+                input,
+            };
+            // Registered before the start is written: a cancel from now on
+            // reaches the run.
+            let cancel = deck_runtime::CancelToken::new();
+            tool_runs()
+                .entry(task_id.clone())
+                .or_default()
+                .push(ToolRun {
+                    call: None,
+                    cancel: cancel.clone(),
+                });
+            let unregister = || {
+                if let Some(runs) = tool_runs().get_mut(&task_id) {
+                    runs.retain(|r| !r.cancel.same(&cancel));
+                }
+            };
+            let begun = with_tools(|t| {
+                let policy = t.policy.policy().clone();
+                let r = tools::begin(&policy, &mut t.log, &call);
+                if let Ok((id, _)) = &r {
+                    if let Some(runs) = tool_runs().get_mut(&task_id) {
+                        for run in runs.iter_mut().filter(|r| r.cancel.same(&cancel)) {
+                            run.call = Some(id.clone());
+                        }
+                    }
+                }
+                Ok(r)
+            });
+            let (call_id, plan) = match begun {
+                Ok(Ok(v)) => v,
+                Ok(Err(r)) => {
+                    unregister();
+                    return Err(("refused", r.to_string()));
+                }
+                Err(e) => {
+                    unregister();
+                    return Err(e);
+                }
+            };
+            let outcome = tools::execute(&plan, &ctx, &cancel);
+            unregister();
+            if let Err(e) = with_tools(|t| {
+                tools::finish(&mut t.log, &call_id, &outcome)
+                    .map_err(|e| ("store_failed", e.to_string()))
+            }) {
+                tracing::warn!(call = %call_id, err = %e.1, "tool call end not journaled");
+            }
+            Ok(json!({ "result": outcome.result, "is_error": outcome.is_error }))
+        }
+        other => Err((
+            "unknown_method",
+            format!("unknown method {PREFIX}tools.{other}"),
+        )),
+    }
 }

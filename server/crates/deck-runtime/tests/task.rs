@@ -363,10 +363,12 @@ fn one_start_wins_and_one_operation_runs_per_session() {
         .filter_map(|r| r.as_ref().err())
         .all(|e| matches!(e, TaskError::Conflict { .. } | TaskError::Busy(_))));
     // Another task in the same session waits its turn.
-    assert!(matches!(
-        engine.start(&b.spec.id, b.version),
-        Err(TaskError::Busy(_))
-    ));
+    let r = engine.start(&b.spec.id, b.version);
+    assert!(
+        matches!(r, Err(TaskError::Busy(_))),
+        "{r:?}; a is {:?}",
+        engine.get(&a.spec.id).map(|t| (t.state, t.events))
+    );
     wait_for(&engine, &a.spec.id, "a to end", settled);
     assert_eq!(fake.user_messages().len(), 1);
     assert_eq!(engine.get(&b.spec.id).unwrap().state, TaskState::Queued);
