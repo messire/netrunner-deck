@@ -2,7 +2,7 @@
 name = "deck-runtime"
 version = "0.1.0"
 edition = "2021"
-description = "Native agent runtime core for deck-server: model provider contract, agent loop, shell executor, event journal and working context"
+description = "Orchestration core for subscription agents in deck-server: durable store with intent-before-action recovery, process executor, neutral telemetry"
 license = "Apache-2.0"
 publish = false
 

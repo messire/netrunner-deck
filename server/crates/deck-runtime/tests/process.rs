@@ -141,24 +141,6 @@ fn parent_environment_is_not_passed_on() {
     let out = run(&exec, &command, 10_000);
     assert!(!out.stdout.contains(VALUE), "{}", out.stdout);
     assert!(minimal_env().iter().all(|(k, _)| k != NAME));
-
-    // Nor does it reach the journal through a session.
-    let dir = temp_dir("proc-env-session");
-    let provider = std::sync::Arc::new(ScriptedProvider::new([
-        calls(vec![shell("c1", &command)]),
-        answer("done"),
-    ]));
-    let session = Session::create(
-        &dir,
-        config(),
-        provider,
-        std::sync::Arc::new(ProcessExecutor::new(&work)),
-    )
-    .unwrap();
-    session.run_turn("show env", &CancelToken::new()).unwrap();
-    let journal = std::fs::read_to_string(dir.join("journal.jsonl")).unwrap();
-    assert!(journal.contains("exit code: 0"));
-    assert!(!journal.contains(VALUE));
 }
 
 #[test]

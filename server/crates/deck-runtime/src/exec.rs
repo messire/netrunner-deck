@@ -1,5 +1,7 @@
-//! The `shell` tool: one command in the session's working directory, with a
-//! timeout, cancellation, capped output and an explicit environment.
+//! Our own process executor: one command in a working directory, with a
+//! timeout, cancellation, capped output and an explicit environment. The
+//! orchestrator uses it for local deterministic checks (OR-04); the agent
+//! runs its own tools itself.
 //!
 //! [`ProcessExecutor`] runs the command in the machine's shell (`cmd.exe` on
 //! Windows, `/bin/sh` elsewhere) inside a process tree it can kill as a
@@ -20,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::CancelToken;
 
-/// What the model asked to run.
+/// A command to run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellRequest {
     pub command: String,
@@ -35,7 +37,7 @@ pub enum ShellStatus {
     Exited { code: Option<i32> },
     /// The timeout ran out and the process tree was killed.
     TimedOut,
-    /// The turn was cancelled and the process tree was killed.
+    /// The work was cancelled and the process tree was killed.
     Cancelled,
 }
 
@@ -70,7 +72,7 @@ impl std::fmt::Display for ExecError {
     }
 }
 
-/// Runs shell commands for the loop. Tests can stand in their own.
+/// Runs commands. Tests can stand in their own.
 pub trait Executor: Send + Sync {
     fn run(&self, request: &ShellRequest, cancel: &CancelToken) -> Result<ShellOutput, ExecError>;
 }

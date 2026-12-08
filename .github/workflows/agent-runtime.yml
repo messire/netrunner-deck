@@ -1,6 +1,6 @@
 name: agent-runtime
 
-# Checks the native agent runtime (server/crates/deck-runtime) on the
+# Checks the orchestration core (server/crates/deck-runtime) on the
 # agent-runtime branch and on pull requests, plus a regression pass over the
 # rest of the server workspace and a deck-server build. Publishes nothing:
 # deck-server releases stay in deck-server.yml, which runs on main only.
