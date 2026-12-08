@@ -207,6 +207,18 @@ const fake = (() => {
     events: { at_ms: number; kind: string; detail: string }[]; updated_ms: number };
   const orchTasks = new Map<string, StandTask>();
   const orchSet = (t: StandTask, state: StandTask["state"]) => { t.state = state; t.version++; t.updated_ms = Date.now(); };
+  type StandNote = { id: string; text: string; source: Record<string, unknown>; revision: number };
+  type StandCtx = { task: string; revision: number; goal: string; workspace: string | null; constraints: StandNote[];
+    decisions: StandNote[]; state: StandNote | null; questions: StandNote[]; artifacts: Record<string, unknown>[]; next: number };
+  const orchCtx = new Map<string, StandCtx>();
+  const ctxView = (c: StandCtx, t: StandTask) => {
+    const text = [`Goal: ${c.goal}`, ...c.constraints.map((n) => `Constraint: ${n.text}`), ...c.decisions.map((n) => `Decision: ${n.text}`),
+      ...(c.state ? [`State: ${c.state.text}`] : []), ...c.artifacts.map((a) => `Artifact ${a.id}: ${a.path} (${a.size} bytes)`)].join(String.fromCharCode(10));
+    const artifact_bytes = c.artifacts.reduce((n, a) => n + Number(a.size), 0);
+    return { context: c, revisions: c.revision, handoff: { text, bytes: text.length, artifact_bytes, artifacts: c.artifacts.length, revision: c.revision },
+      metrics: { handoff_bytes: text.length, artifact_bytes, artifacts: c.artifacts.length, turns: t.turns.length, elapsed_ms: 4000,
+        input_tokens: { known: 1200, complete: true }, output_tokens: { known: 300, complete: true } } };
+  };
   const orchCall = (method: string, p: Record<string, unknown>): unknown => {
     if (method === "billing") return {
       billing: { mode: "subscription", reasons: [], plan: "Claude Pro", identity: "acct-0123456789abcdef", extra_usage: "off", resets_at_ms: null, agent_version: "2.1.336" },
@@ -217,10 +229,33 @@ const fake = (() => {
       const id = `task-${Date.now()}`;
       const t: StandTask = { spec: { id, pane: String(p.pane_id), goal: String(p.goal), identity: "acct-0123456789abcdef", created_ms: Date.now(),
         limits: { max_turns: 3, max_duration_ms: 7_200_000, turn_timeout_ms: 3_600_000 } }, state: { state: "queued" }, version: 1, turns: [], events: [], updated_ms: Date.now() };
-      orchTasks.set(id, t); return { task: t };
+      orchTasks.set(id, t);
+      orchCtx.set(id, { task: id, revision: 1, goal: String(p.goal), workspace: "C:/work", constraints: [], decisions: [], state: null, questions: [], artifacts: [], next: 0 });
+      return { task: t };
     }
     const t = orchTasks.get(String(p.task_id));
     if (!t) throw new Error(`no task ${p.task_id}`);
+    const c = orchCtx.get(t.spec.id)!;
+    if (method === "context.get") return ctxView(c, t);
+    if (method === "context.edit") {
+      if (p.base !== c.revision) throw new Error(`the context changed (revision ${c.revision}): reload it`);
+      c.revision++;
+      for (const ch of p.changes as { op: string; text?: string; id?: string }[]) {
+        const note = () => ({ id: `n${c.next++}`, text: String(ch.text), source: { kind: "user" }, revision: c.revision });
+        if (ch.op === "add_constraint") c.constraints.push(note());
+        else if (ch.op === "add_decision") c.decisions.push(note());
+        else if (ch.op === "remove_constraint") c.constraints = c.constraints.filter((n) => n.id !== ch.id);
+        else if (ch.op === "remove_decision") c.decisions = c.decisions.filter((n) => n.id !== ch.id);
+        else if (ch.op === "unlink_artifact") c.artifacts = c.artifacts.filter((a) => a.id !== ch.id);
+      }
+      return ctxView(c, t);
+    }
+    if (method === "artifact.register") {
+      if (String(p.path).includes("..")) throw new Error("the server refused deck.orch.artifact.register: the path leaves the workspace");
+      c.revision++;
+      const a = { id: `a-${Date.now().toString(16)}`, task: t.spec.id, workspace: "C:/work", path: String(p.path), sha256: "0".repeat(64), size: 10009, source: "user" };
+      c.artifacts.push(a); return { artifact: a };
+    }
     if (p.version !== undefined && p.version !== t.version) throw new Error(`the task changed (version ${t.version}): reload it`);
     if (method === "task.start") {
       const turn = `turn-${Date.now()}`;
@@ -228,7 +263,8 @@ const fake = (() => {
       orchSet(t, { state: "running", turn });
       setTimeout(() => { t.events.push({ at_ms: Date.now(), kind: "tool", detail: "Edit" }); t.version++; }, 1500);
       setTimeout(() => { if (t.state.state !== "running") return; t.turns[t.turns.length - 1].outcome = { kind: "completed" };
-        orchSet(t, { state: "done", answer: "Changed 2 files; tests pass.", review: "unreviewed" }); }, 4000);
+        orchSet(t, { state: "done", answer: "Changed 2 files; tests pass.", review: "unreviewed" });
+        const c = orchCtx.get(t.spec.id)!; c.revision++; c.state = { id: `n${c.next++}`, text: "Changed 2 files; tests pass.", source: { kind: "agent", turn }, revision: c.revision }; }, 4000);
     } else if (method === "task.cancel") {
       orchSet(t, t.state.state === "running" ? { state: "cancelling", turn: String(t.state.turn) } : { state: "cancelled", confirmed: true });
       if (t.state.state === "cancelling") setTimeout(() => orchSet(t, { state: "cancelled", confirmed: true }), 1000);

@@ -7,6 +7,8 @@
 //!
 //! - [`agent`]: the agent session contract, the subscription check and the
 //!   stream-json adapter (OR-01);
+//! - [`context`], [`artifact`]: a task's own revisioned context, its
+//!   compact handoff and its artifact references (OR-03);
 //! - [`store`]: durable journal, exclusive ownership, atomic snapshots and
 //!   the intent-before-action recovery rule (tasks, queue, memory);
 //! - [`exec`]: our own process executor for local deterministic checks;
@@ -16,6 +18,8 @@
 //! - [`CancelToken`].
 
 pub mod agent;
+pub mod artifact;
+pub mod context;
 pub mod exec;
 pub mod store;
 pub mod task;

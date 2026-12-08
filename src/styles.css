@@ -968,3 +968,9 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .orch-task-answer pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:200px;overflow:auto;margin:2px 0 4px;color:var(--txt)}
 .orch-task-events{margin:0 0 4px;padding-left:14px;color:var(--mut)}.orch-task-events span{color:var(--txt)}
 .orch-task-acts{display:flex;flex-wrap:wrap;gap:4px}
+.orch-ctx{border-top:1px dashed var(--line);margin-top:6px;padding-top:4px;display:flex;flex-direction:column;gap:3px}
+.orch-ctx-state span,.orch-ctx-note span{color:var(--mut);text-transform:uppercase;font-size:10px;letter-spacing:1px}
+.orch-ctx-state pre,.orch-ctx-handoff pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto;margin:2px 0;color:var(--txt)}
+.orch-ctx-note{overflow-wrap:anywhere}.orch-ctx-note .xbtn{margin-left:4px;background:none;border:0;color:var(--mut);cursor:pointer;font:inherit}.orch-ctx-note .xbtn:hover{color:var(--red)}
+.orch-ctx-add{display:flex;flex-direction:column;gap:4px}
+.orch-ctx-add input{font:12px var(--fm);background:transparent;color:var(--txt);border:1px solid var(--line);padding:3px 4px}

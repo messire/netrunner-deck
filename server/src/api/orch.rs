@@ -53,7 +53,12 @@ use deck_runtime::agent::runner::{self, Command, StartError, TurnJournal};
 use deck_runtime::agent::{
     probe, AdapterError, AgentSession, Capabilities, ClaudeSession, Recv, Transport,
 };
+use deck_runtime::artifact;
+use deck_runtime::context::{
+    Change, ContextError, Contexts, Edit, Source, TaskContext, MAX_STATE_BYTES,
+};
 use deck_runtime::task::{self, Engine, Limits, Recovery, TaskError};
+use deck_runtime::telemetry::Tally;
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.orch.";
@@ -459,6 +464,242 @@ impl task::Host for ServerHost {
             running.remove(pane);
         }
     }
+
+    /// The answer becomes the context's state (see [`task_context`]).
+    fn turn_ended(&self, t: &task::Task, _turn: &str, _outcome: &deck_runtime::agent::TurnOutcome) {
+        if let Err(e) = with_contexts(|cs| task_context(cs, t).map(|_| ())) {
+            tracing::warn!(task = %t.spec.id, err = %e, "task context not updated from the answer");
+        }
+    }
+}
+
+/// The task's context as it should be now: made from the task if it is
+/// missing (a task from before OR-03, or one whose context write failed),
+/// and with the answer of an answered task as its state (source
+/// `agent:<turn>`, cut to the limit; one that looks like a secret is left
+/// out) unless the context already has it or the user set the state since.
+/// Doing this on every read also covers a stop between the task's answer
+/// and the context's write.
+fn task_context(cs: &mut Contexts, t: &task::Task) -> Result<TaskContext, ContextError> {
+    let id = &t.spec.id;
+    if cs.get(id).is_none() {
+        let goal = match deck_runtime::context::check_goal(&t.spec.goal) {
+            Ok(()) => t.spec.goal.clone(),
+            Err(e) => format!("(the task's goal is not kept here: {e})"),
+        };
+        cs.create(id, &goal, t.spec.workspace.clone())?;
+    }
+    let c = cs.get(id).cloned().expect("created above");
+    let (task::TaskState::Done { answer, .. }, Some(last)) = (&t.state, t.turns.last()) else {
+        return Ok(c);
+    };
+    let agent = Source::Agent {
+        turn: last.id.clone(),
+    };
+    let stale = match &c.state {
+        None => true,
+        Some(n) => matches!(&n.source, Source::Agent { .. }) && n.source != agent,
+    };
+    let mut text = answer.trim().to_string();
+    if !stale || text.is_empty() || artifact::find_secret(&text).is_some() {
+        return Ok(c);
+    }
+    if text.len() > MAX_STATE_BYTES {
+        let mut cut = MAX_STATE_BYTES - 16;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        text.push_str(" …(cut)");
+    }
+    cs.edit(
+        id,
+        Edit {
+            base: c.revision,
+            source: agent,
+            changes: vec![Change::SetState { text }],
+        },
+    )
+    .cloned()
+}
+
+/// The tasks' contexts (OR-03), reopened after a failed open or a halt.
+fn with_contexts<T>(
+    f: impl FnOnce(&mut Contexts) -> Result<T, ContextError>,
+) -> Result<T, ContextError> {
+    static CONTEXTS: OnceLock<Mutex<Option<Contexts>>> = OnceLock::new();
+    let mut guard = CONTEXTS
+        .get_or_init(|| Mutex::new(None))
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if guard.as_ref().is_none_or(|c| c.halted().is_some()) {
+        *guard = None;
+        *guard = Some(Contexts::open(orch_dir().join("contexts"))?);
+    }
+    f(guard.as_mut().expect("opened above"))
+}
+
+fn context_error(e: ContextError) -> (&'static str, String) {
+    let code = match &e {
+        ContextError::NotFound(_) => "not_found",
+        ContextError::Stale { .. } => "conflict",
+        ContextError::Forbidden(_) => "forbidden",
+        ContextError::Invalid(_) => "invalid_params",
+        ContextError::Store(_) => "store_failed",
+    };
+    (code, e.to_string())
+}
+
+/// The folder a task's artifacts live in: its workspace, as given or the
+/// session's own folder, canonical.
+fn task_workspace(pane: &str, given: Option<String>) -> Option<String> {
+    let dir = given
+        .map(PathBuf::from)
+        .or_else(|| stream_facts(pane).and_then(|(_, _, cwd)| cwd))?;
+    Some(dir.canonicalize().unwrap_or(dir).display().to_string())
+}
+
+/// Context, handoff and the task's figures (known usage, or unknown).
+fn context_view(t: &task::Task) -> Reply {
+    let ctx = with_contexts(|cs| task_context(cs, t)).map_err(context_error)?;
+    // Every revision is one journal record of this task.
+    let history = ctx.revision;
+    let handoff = ctx.handoff();
+    let (mut input, mut output) = (Tally::default(), Tally::default());
+    for turn in &t.turns {
+        input.add(turn.usage.as_ref().and_then(|u| u.input_tokens.known()));
+        output.add(turn.usage.as_ref().and_then(|u| u.output_tokens.known()));
+    }
+    let tally = |t: &Tally| json!({ "known": t.known, "complete": t.complete });
+    Ok(json!({
+        "context": ctx,
+        "revisions": history,
+        "handoff": handoff,
+        "metrics": {
+            "handoff_bytes": handoff.bytes,
+            "artifact_bytes": handoff.artifact_bytes,
+            "artifacts": handoff.artifacts,
+            "turns": t.turns.len(),
+            "elapsed_ms": t.started_ms.map(|s| t.updated_ms.saturating_sub(s)),
+            "input_tokens": tally(&input),
+            "output_tokens": tally(&output),
+        },
+    }))
+}
+
+fn context_call(method: &str, params: &Value) -> Reply {
+    let text = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_string);
+    let id = text("task_id").ok_or(("invalid_params", "task_id is required".to_string()))?;
+    let t = with_engine(|e| e.get(&id))?.map_err(task_error)?;
+    match method {
+        "get" => context_view(&t),
+        "edit" => {
+            let base = params
+                .get("base")
+                .and_then(Value::as_u64)
+                .ok_or(("invalid_params", "base is required".to_string()))?;
+            let changes: Vec<Change> =
+                serde_json::from_value(params.get("changes").cloned().unwrap_or(Value::Null))
+                    .map_err(|e| ("invalid_params", format!("changes: {e}")))?;
+            // Artifacts are linked through artifact.register, which checks
+            // the file.
+            if changes
+                .iter()
+                .any(|c| matches!(c, Change::LinkArtifact { .. }))
+            {
+                return Err((
+                    "invalid_params",
+                    "link files with deck.orch.artifact.register".into(),
+                ));
+            }
+            with_contexts(|cs| {
+                task_context(cs, &t)?;
+                cs.edit(
+                    &id,
+                    Edit {
+                        base,
+                        // The client is the user.
+                        source: Source::User,
+                        changes,
+                    },
+                )
+                .map(|_| ())
+            })
+            .map_err(context_error)?;
+            context_view(&t)
+        }
+        "history" => {
+            with_contexts(|cs| Ok(json!({ "revisions": cs.history(&id) }))).map_err(context_error)
+        }
+        other => Err((
+            "unknown_method",
+            format!("unknown method {PREFIX}context.{other}"),
+        )),
+    }
+}
+
+fn artifact_call(method: &str, params: &Value) -> Reply {
+    let text = |k: &str| params.get(k).and_then(Value::as_str).map(str::to_string);
+    let id = text("task_id").ok_or(("invalid_params", "task_id is required".to_string()))?;
+    let t = with_engine(|e| e.get(&id))?.map_err(task_error)?;
+    let ctx = with_contexts(|cs| task_context(cs, &t)).map_err(context_error)?;
+    let root = PathBuf::from(ctx.workspace.clone().ok_or((
+        "invalid_params",
+        "the task has no workspace folder".to_string(),
+    ))?);
+    let art_err = |e: artifact::ArtifactError| {
+        let code = match &e {
+            artifact::ArtifactError::Outside(_) | artifact::ArtifactError::Secret(_) => "forbidden",
+            artifact::ArtifactError::Missing(_) => "not_found",
+            artifact::ArtifactError::Stale { .. } => "stale",
+            _ => "invalid_params",
+        };
+        (code, e.to_string())
+    };
+    match method {
+        "register" => {
+            let path = text("path").ok_or(("invalid_params", "path is required".to_string()))?;
+            let a = artifact::register(&root, &id, &path, "user").map_err(art_err)?;
+            with_contexts(|cs| {
+                // The revision now: the file was hashed meanwhile.
+                let base = task_context(cs, &t)?.revision;
+                cs.edit(
+                    &id,
+                    Edit {
+                        base,
+                        source: Source::User,
+                        changes: vec![Change::LinkArtifact {
+                            artifact: a.clone(),
+                        }],
+                    },
+                )
+                .map(|_| ())
+            })
+            .map_err(context_error)?;
+            Ok(json!({ "artifact": a }))
+        }
+        "read" => {
+            let aid = text("artifact_id")
+                .ok_or(("invalid_params", "artifact_id is required".to_string()))?;
+            let a = ctx
+                .artifacts
+                .iter()
+                .find(|a| a.id == aid)
+                .ok_or(("not_found", format!("no artifact {aid} in task {id}")))?;
+            let offset = params.get("offset").and_then(Value::as_u64).unwrap_or(0);
+            let len = params
+                .get("len")
+                .and_then(Value::as_u64)
+                .unwrap_or(artifact::MAX_READ_BYTES);
+            artifact::read(&root, a, offset, len)
+                .map(|slice| json!({ "artifact": a, "slice": slice }))
+                .map_err(art_err)
+        }
+        other => Err((
+            "unknown_method",
+            format!("unknown method {PREFIX}artifact.{other}"),
+        )),
+    }
 }
 
 /// The task engine, opened on first use (by then the panes' hosts are
@@ -536,7 +777,54 @@ fn task_call(method: &str, params: &Value) -> Reply {
                 turn_timeout_ms: secs("turn_timeout_s", d.turn_timeout_ms)
                     .min(MAX_TURN_TIMEOUT * 1000),
             };
-            with_engine(|e| one(e.create(&pane, text("workspace"), &goal, limits)))?
+            // The context keeps the goal: one it may not keep (a secret,
+            // too long) is refused before the task exists.
+            deck_runtime::context::check_goal(&goal).map_err(context_error)?;
+            let workspace = task_workspace(&pane, text("workspace"));
+            // A new task from another task's handoff: its first message is
+            // the handoff; its context keeps the source's goal and the
+            // user's constraints and decisions.
+            let from = match text("handoff_from") {
+                Some(src) => Some(
+                    with_contexts(|cs| cs.get(&src).cloned().ok_or(ContextError::NotFound(src)))
+                        .map_err(context_error)?,
+                ),
+                None => None,
+            };
+            let (sent, ctx_goal) = match &from {
+                Some(c) => (format!("{}\n\n{}", c.handoff().text, goal), c.goal.clone()),
+                None => (goal.clone(), goal.clone()),
+            };
+            let t = with_engine(|e| e.create(&pane, workspace.clone(), &sent, limits))?
+                .map_err(task_error)?;
+            with_contexts(|cs| {
+                cs.create(&t.spec.id, &ctx_goal, workspace)?;
+                if let Some(c) = &from {
+                    let changes: Vec<Change> = c
+                        .constraints
+                        .iter()
+                        .map(|n| Change::AddConstraint {
+                            text: n.text.clone(),
+                        })
+                        .chain(c.decisions.iter().map(|n| Change::AddDecision {
+                            text: n.text.clone(),
+                        }))
+                        .collect();
+                    if !changes.is_empty() {
+                        cs.edit(
+                            &t.spec.id,
+                            Edit {
+                                base: 1,
+                                source: Source::User,
+                                changes,
+                            },
+                        )?;
+                    }
+                }
+                Ok(())
+            })
+            .map_err(context_error)?;
+            Ok(json!({ "task": t }))
         }
         "start" => {
             let (id, v) = (need("task_id")?, version()?);
@@ -603,6 +891,8 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 .map_err(|e| ("agent_not_found", e)),
         },
         m if m.starts_with("task.") => task_call(&m["task.".len()..], &params),
+        m if m.starts_with("context.") => context_call(&m["context.".len()..], &params),
+        m if m.starts_with("artifact.") => artifact_call(&m["artifact.".len()..], &params),
         "turn" => turn(&params),
         "cancel" => match text("pane_id") {
             None => Err(("invalid_params", "pane_id is required".into())),

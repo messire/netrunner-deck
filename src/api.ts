@@ -233,6 +233,24 @@ export type OrchTask = {
   updated_ms: number;
 };
 
+/** `deck.orch.context.*`: a task's shared context (OR-03). */
+export type OrchSource = { kind: "user" } | { kind: "agent"; turn: string } | { kind: "tool"; name: string } | { kind: "orchestrator" };
+export type OrchNote = { id: string; text: string; source: OrchSource; revision: number };
+export type OrchArtifact = { id: string; task: string; workspace: string; path: string; sha256: string; size: number; source: string };
+export type OrchContext = {
+  task: string; revision: number; goal: string; workspace: string | null;
+  constraints: OrchNote[]; decisions: OrchNote[]; state: OrchNote | null;
+  questions: OrchNote[]; artifacts: OrchArtifact[]; next: number;
+};
+export type OrchTally = { known: number; complete: boolean };
+export type OrchContextView = {
+  context: OrchContext;
+  revisions: number;
+  handoff: { text: string; bytes: number; artifact_bytes: number; artifacts: number; revision: number };
+  metrics: { handoff_bytes: number; artifact_bytes: number; artifacts: number; turns: number;
+             elapsed_ms: number | null; input_tokens: OrchTally; output_tokens: OrchTally };
+};
+
 /**
  * A headless Claude pane reports the agent label `deck-claude` (so Deck can
  * tell it from a terminal one); everywhere it is shown it is just Claude.

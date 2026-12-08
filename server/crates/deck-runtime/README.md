@@ -58,6 +58,14 @@ protocol, shared with deck-server) and `sha2` (the account hash).
   `Engine` over a `Host` — one managed task per session at a time, the
   state table (`allowed`), the task journal and snapshot, local limits,
   cancel, and reconciliation with the session after a restart.
+- `context` (OR-03, [ADR 0009](../../../docs/adr/0009-task-context-and-artifacts.md)):
+  `Contexts` — a task's revised context (goal, the user's constraints and
+  decisions, state and questions with their source, artifact references),
+  optimistic edits on a base revision, who may change what, the compact
+  `handoff()`; its own journal and snapshot.
+- `artifact`: a file in the task's workspace by reference (relative path,
+  sha256, size): no path outside the workspace or through a link, no file
+  that looks like a secret, bounded reads, stale files reported.
 
 ## Tests
 
@@ -69,4 +77,6 @@ cargo clippy -p deck-runtime --all-targets -- -D warnings
 `tests/agent.rs` and `tests/task.rs` run `examples/fake_agent.rs`, a deterministic stand-in
 for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
-network access or money.
+network access or money. `tests/context.rs` covers contexts, artifacts and
+the handoff baseline. `server/scripts/orch_e2e.py` drives `deck.orch.*`
+(turns, tasks, contexts) on a real deck-server with the fake agent.

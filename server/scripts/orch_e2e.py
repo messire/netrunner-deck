@@ -22,6 +22,7 @@ import time
 
 exe, fake, root = (os.path.abspath(a) for a in sys.argv[1:4])
 WINDOWS = os.name == "nt"
+NL = chr(10)
 SESSION = "orch-e2e"
 FAKE_ID = "acct-" + hashlib.sha256(b"user@example.com").hexdigest()[:16]
 
@@ -30,6 +31,10 @@ os.makedirs(os.path.join(root, "bin"))
 os.makedirs(os.path.join(root, "work"))
 claude = os.path.join(root, "bin", "claude.exe" if WINDOWS else "claude")
 shutil.copy(fake, claude)
+# The server runs as a copy in the scratch folder: stopping its pane
+# hosts by path afterwards cannot touch another deck-server.
+os.makedirs(os.path.join(root, "server-bin"), exist_ok=True)
+exe = shutil.copy(exe, os.path.join(root, "server-bin", os.path.basename(exe)))
 log_path = os.path.join(root, "fake.log")
 scenario_path = os.path.join(root, "scenario.json")
 json.dump({
@@ -310,6 +315,57 @@ try:
     l2 = task("list", pane_id=pane)["result"]
     check(l1 == l2 and l1["halted"] is None, "two clients see the same tasks", l1)
 
+    # 8b. The task's context (OR-03): the answer became its state, the
+    # user edits it, files are linked by reference, a handoff starts a
+    # follow-up task.
+    tid = t["spec"]["id"]
+    ctx = lambda m, **p: call("deck.orch.context." + m, dict(task_id=tid, **p))
+    for _ in range(20):
+        v = ctx("get").get("result")
+        if v and v["context"]["state"]:
+            break
+        time.sleep(0.25)
+    check(v and v["context"]["goal"] == "write the report" and v["context"]["state"]
+          and v["context"]["state"]["text"] == "task done"
+          and v["context"]["state"]["source"] == {"kind": "agent", "turn": t["turns"][-1]["id"]},
+          "the answer became the context's state, marked as the agent's", v)
+    check(v and v["metrics"]["turns"] == 1 and v["metrics"]["handoff_bytes"] == v["handoff"]["bytes"],
+          "the context reports its figures", v and v["metrics"])
+    rev = v["context"]["revision"]
+    r = ctx("edit", base=rev - 1, changes=[{"op": "add_constraint", "text": "keep it short"}])
+    check(r.get("error", {}).get("code") == "conflict", "an edit on an old revision is refused", r)
+    r = ctx("edit", base=rev, changes=[{"op": "add_constraint", "text": "keep it short"},
+                                       {"op": "add_decision", "text": "markdown, not pdf"}])
+    v = r.get("result")
+    check(v and v["context"]["revision"] == rev + 1
+          and [n["text"] for n in v["context"]["constraints"]] == ["keep it short"],
+          "the user adds a constraint and a decision in one revision", r)
+    open(os.path.join(root, "work", "report.md"), "w", newline="").write("# Report" + NL + ("line" + NL) * 2000)
+    open(os.path.join(root, "work", ".env"), "w").write("API_TOKEN=abcdef0123456789abcdef" + NL)
+    r = call("deck.orch.artifact.register", {"task_id": tid, "path": "../fake.log"})
+    check(r.get("error", {}).get("code") == "forbidden", "a file outside the workspace is refused", r)
+    r = call("deck.orch.artifact.register", {"task_id": tid, "path": ".env"})
+    check(r.get("error", {}).get("code") == "forbidden", "a file that looks like a secret is refused", r)
+    r = call("deck.orch.artifact.register", {"task_id": tid, "path": "report.md"})
+    a = r.get("result", {}).get("artifact")
+    check(a and a["size"] == 9 + 5 * 2000 and len(a["sha256"]) == 64, "a file is linked by reference", r)
+    r = call("deck.orch.artifact.read", {"task_id": tid, "artifact_id": a["id"], "offset": 0, "len": 9})
+    check(r.get("result", {}).get("slice", {}).get("text") == "# Report" + NL, "a slice of it is read back", r)
+    v = ctx("get")["result"]
+    check(v["metrics"]["artifact_bytes"] == a["size"] and v["handoff"]["bytes"] < a["size"] // 4,
+          "the handoff carries the file's reference, not its content", v["metrics"])
+    open(os.path.join(root, "work", "report.md"), "a", newline="").write("changed" + NL)
+    r = call("deck.orch.artifact.read", {"task_id": tid, "artifact_id": a["id"]})
+    check(r.get("error", {}).get("code") == "stale", "a changed file is reported, not read", r)
+    hist = ctx("history")["result"]["revisions"]
+    check(len(hist) == v["context"]["revision"], "every revision is in the history", hist)
+    r = task("create", pane_id=pane, goal="now the summary", handoff_from=tid)
+    t2 = r.get("result", {}).get("task")
+    c2 = t2 and call("deck.orch.context.get", {"task_id": t2["spec"]["id"]})["result"]["context"]
+    check(t2 and t2["spec"]["goal"].startswith(v["handoff"]["text"]) and t2["spec"]["goal"].endswith("now the summary")
+          and c2["goal"] == "write the report" and [n["text"] for n in c2["decisions"]] == ["markdown, not pdf"],
+          "a follow-up task starts from the handoff and keeps the user's decisions", r)
+
     # 9. Cancelling a running task.
     t = task("create", pane_id=pane, goal="long task")["result"]["task"]
     t = task("start", task_id=t["spec"]["id"], version=t["version"])["result"]["task"]
@@ -321,18 +377,26 @@ try:
     t = task_until(t["spec"]["id"], lambda t: not flight(t))
     check(t and t["state"] == {"state": "cancelled", "confirmed": True}, "the agent confirmed the interrupt", t)
 
-    # 10. The server restarts mid-turn: the task is reconciled with the
-    # session, not sent again.
+    # 10. The server is replaced mid-turn: the task is reconciled with the
+    # session, not sent again. Unix: a live handoff (self-update) keeps the
+    # panes, so the turn is followed to its end. Windows: the server owns
+    # the panes' consoles; a restart replaces the agent and the turn's
+    # outcome is unknown and stays so.
     before = len(sent_texts())
     t = task("create", pane_id=pane, goal="survive a restart")["result"]["task"]
     task("start", task_id=t["spec"]["id"], version=t["version"])
     task_until(t["spec"]["id"], lambda t: any(e["detail"] == "Grep" for e in t["events"]))
-    call("server.stop")
-    try:
-        server.wait(20)
-    except Exception:
-        server.kill()
-    server = start_server()
+    if WINDOWS:
+        call("server.stop")
+        try:
+            server.wait(20)
+        except Exception:
+            server.kill()
+        server = start_server()
+    else:
+        r = call("server.live_handoff", {"import_exe": exe})
+        check("result" in r, "the server hands its panes over to a new process", r)
+        time.sleep(1)
     wait_server()
     for _ in range(60):
         agents = call("deck.agent.list")["result"]["agents"]
@@ -340,19 +404,15 @@ try:
             break
         time.sleep(0.5)
     t = task_until(t["spec"]["id"], lambda t: not flight(t), wait=30)
-    # Where the pane's agent outlived the server the turn is followed to its
-    # end; where the restart replaced it (Windows: the server owns the
-    # panes' consoles) the turn's outcome is unknown and stays so.
-    replaced = t and t["turns"] and (t["turns"][-1]["outcome"] or {}).get("detail") == "the agent host was replaced"
-    if replaced:
-        check(t["state"]["state"] == "uncertain",
+    if WINDOWS:
+        check(t and t["state"]["state"] == "uncertain",
               "after the restart replaced the agent the task is uncertain, not done", t)
         r = task("recover", task_id=t["spec"]["id"], version=t["version"], action="abandon")
         check(r.get("result", {}).get("task", {}).get("state", {}).get("state") == "failed",
               "the user can abandon an uncertain task", r)
     else:
         check(t and t["state"].get("answer") == "after restart",
-              "after the restart the task follows the same turn to its end", t)
+              "after the handoff the task follows the same turn to its end", t)
     check(len(sent_texts()) - before == 1, "the goal was sent once across the restart", sent_texts()[before:])
 finally:
     try:

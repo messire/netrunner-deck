@@ -420,6 +420,10 @@ pub trait Host: Send + Sync + 'static {
     }
     /// Releases what [`Host::begin`] reserved.
     fn end(&self, _pane: &str, _task: &str) {}
+    /// A turn of `task` ended and its end is journaled (deck-server: the
+    /// task's context takes the answer as its state). Called without the
+    /// engine's lock.
+    fn turn_ended(&self, _task: &Task, _turn: &str, _outcome: &TurnOutcome) {}
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1181,13 +1185,16 @@ impl<H: Host> Engine<H> {
                 false,
             ),
         };
-        let _ = g.write(TaskEntry::TurnEnded {
-            task: id.to_string(),
-            turn: turn.to_string(),
-            outcome: outcome.clone(),
-            usage,
-            foreign_input: foreign,
-        });
+        // A failed write halts the engine; the end is then not reported on.
+        let recorded = g
+            .write(TaskEntry::TurnEnded {
+                task: id.to_string(),
+                turn: turn.to_string(),
+                outcome: outcome.clone(),
+                usage,
+                foreign_input: foreign,
+            })
+            .is_ok();
         let cancelling = matches!(
             g.get(id).map(|t| &t.state),
             Ok(TaskState::Cancelling { .. })
@@ -1202,7 +1209,12 @@ impl<H: Host> Engine<H> {
             paid,
             session.facts().resets_at_ms,
         );
-        let _ = g.transition(id, to, "turn ended");
+        let moved = g.transition(id, to, "turn ended").is_ok();
+        let task = g.get(id).cloned();
+        drop(g);
+        if let (true, true, Ok(task)) = (recorded, moved, task) {
+            self.host.turn_ended(&task, turn, &outcome);
+        }
     }
 
     /// Tries again every task left recovering because its session was not
@@ -1271,11 +1283,17 @@ impl<H: Host> Engine<H> {
                         "restart",
                     )?;
                 }
-                return g.transition(
+                let r = g.transition(
                     id,
                     settle(&outcome, cancelling, false, false, None),
                     "restart: the turn had ended",
                 );
+                let task = g.get(id).cloned();
+                drop(g);
+                if let (Ok(()), Ok(task)) = (&r, task) {
+                    self.host.turn_ended(&task, turn, &outcome);
+                }
+                return r;
             }
             if !matches!(t.state, TaskState::Recovering { .. }) {
                 g.transition(
@@ -1367,7 +1385,11 @@ impl<H: Host> Engine<H> {
                 session.facts().paid_signal.is_some(),
                 session.facts().resets_at_ms,
             );
-            return g.transition(id, to, "recovered from the session");
+            g.transition(id, to, "recovered from the session")?;
+            let task = g.get(id)?.clone();
+            drop(g);
+            self.host.turn_ended(&task, turn, &outcome);
+            return Ok(());
         }
         match session.our_turn() {
             Some((t, true)) if t == turn => {
