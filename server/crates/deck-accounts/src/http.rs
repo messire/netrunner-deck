@@ -53,6 +53,8 @@ impl HttpRequest {
 pub struct HttpResponse {
     pub status: u16,
     pub body: String,
+    /// `Retry-After` in seconds, when the answer had one.
+    pub retry_after: Option<u64>,
 }
 
 pub trait Http: Send + Sync {
@@ -114,8 +116,8 @@ fn quoted(s: &str) -> String {
     out
 }
 
-/// The `-K -` config for one request; the status code comes last on its
-/// own line (`write-out`).
+/// The `-K -` config for one request; `write-out` adds two lines after the
+/// body: the `Retry-After` header (empty when absent) and the status code.
 pub fn curl_config(request: &HttpRequest) -> String {
     let mut cfg = String::new();
     cfg.push_str(&format!("url = {}\n", quoted(&request.url)));
@@ -134,17 +136,19 @@ pub fn curl_config(request: &HttpRequest) -> String {
         cfg.push_str(&format!("data-binary = {}\n", quoted(body)));
     }
     cfg.push_str("silent\nshow-error\nmax-time = 20\n");
-    cfg.push_str("write-out = \"\\n%{http_code}\"\n");
+    cfg.push_str("write-out = \"\\n%header{retry-after}\\n%{http_code}\"\n");
     cfg
 }
 
-/// Splits curl's output into the body and the status line `write-out` added.
+/// Splits curl's output into the body and the lines `write-out` added.
 pub fn parse_curl_output(out: &str) -> Option<HttpResponse> {
-    let (body, code) = out.rsplit_once('\n')?;
+    let (rest, code) = out.rsplit_once('\n')?;
     let status: u16 = code.trim().parse().ok()?;
+    let (body, retry) = rest.rsplit_once('\n').unwrap_or((rest, ""));
     (status != 0).then(|| HttpResponse {
         status,
         body: body.to_string(),
+        retry_after: retry.trim().parse().ok(),
     })
 }
 

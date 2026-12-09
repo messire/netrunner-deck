@@ -18,6 +18,7 @@ impl Fake {
             .push(HttpResponse {
                 status,
                 body: body.to_string(),
+                retry_after: None,
             });
     }
     fn seen(&self) -> Vec<HttpRequest> {
@@ -157,14 +158,20 @@ fn curl_config_escapes_and_parses() {
     assert!(cfg.contains("url = \"https://x.example/t\"\n"));
     assert!(cfg.contains("header = \"Authorization: Bearer tok\"\n"));
     assert!(cfg.contains(r#"data-binary = "{\"a\":\"b\\\"c\\\\d\"}""#));
+    assert!(cfg.contains("%header{retry-after}"));
     assert_eq!(
-        http::parse_curl_output("{\"x\":1}\n200"),
+        http::parse_curl_output("{\"x\":1}\n\n200"),
         Some(HttpResponse {
             status: 200,
-            body: "{\"x\":1}".into()
+            body: "{\"x\":1}".into(),
+            retry_after: None,
         })
     );
-    assert_eq!(http::parse_curl_output("\n000"), None);
+    assert_eq!(
+        http::parse_curl_output("{}\n120\n429").unwrap().retry_after,
+        Some(120)
+    );
+    assert_eq!(http::parse_curl_output("\n\n000"), None);
 }
 
 #[test]
@@ -231,15 +238,10 @@ fn switching_saves_the_old_tokens_and_writes_the_new_login() {
 }
 
 #[test]
-fn an_inactive_expired_token_is_refreshed_in_its_slot() {
+fn an_inactive_expired_token_is_not_refreshed() {
     let p = paths();
     let fake = Fake::default();
     fake.answer(USAGE_URL, 200, usage_body(5.0));
-    fake.answer(
-        TOKEN_URL,
-        200,
-        json!({ "access_token": "fresh", "refresh_token": "r-fresh", "expires_in": 3600 }),
-    );
     let accounts = Accounts::new(p.clone(), &fake);
     live_login(&p, "u1", "one@example.com", "a1");
     accounts.list().unwrap();
@@ -249,21 +251,65 @@ fn an_inactive_expired_token_is_refreshed_in_its_slot() {
     let mut slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
     slot1["claudeAiOauth"]["expiresAt"] = json!(1);
     write_json(&accounts.slot_path(1), &slot1, true).unwrap();
-    accounts.usage.lock().unwrap().clear();
+    for c in accounts.usage.lock().unwrap().values_mut() {
+        c.at = None;
+    }
     let list = accounts.list().unwrap();
-    assert_eq!(list["accounts"][0]["usageStatus"], "ok");
+    assert_eq!(list["accounts"][0]["usageStatus"], "stale");
+    assert_eq!(list["accounts"][0]["usage"]["fiveHour"]["pct"], 5.0);
     let slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
-    assert_eq!(slot1["claudeAiOauth"]["accessToken"], "fresh");
-    assert_eq!(slot1["claudeAiOauth"]["refreshToken"], "r-fresh");
-    let refresh = fake
-        .seen()
-        .into_iter()
-        .find(|r| r.url == TOKEN_URL)
-        .unwrap();
-    assert!(refresh
-        .body
+    assert_eq!(slot1["claudeAiOauth"]["refreshToken"], "r-a1");
+    assert!(fake.seen().iter().all(|r| r.url != TOKEN_URL));
+}
+
+#[test]
+fn too_many_requests_backs_off_and_keeps_the_last_figures() {
+    let p = paths();
+    let fake = Fake::default();
+    fake.answer(USAGE_URL, 200, usage_body(40.0));
+    fake.answers
+        .lock()
         .unwrap()
-        .contains("\"grant_type\":\"refresh_token\""));
+        .get_mut(USAGE_URL)
+        .unwrap()
+        .push(HttpResponse {
+            status: 429,
+            body: String::new(),
+            retry_after: Some(600),
+        });
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    assert_eq!(accounts.list().unwrap()["accounts"][0]["usageStatus"], "ok");
+    let asked = || fake.seen().iter().filter(|r| r.url == USAGE_URL).count();
+    let expire = || {
+        for c in accounts.usage.lock().unwrap().values_mut() {
+            c.at = None;
+        }
+    };
+    expire();
+    let list = accounts.list().unwrap();
+    assert_eq!(list["accounts"][0]["usageStatus"], "stale");
+    assert_eq!(list["accounts"][0]["usage"]["fiveHour"]["pct"], 40.0);
+    assert_eq!(asked(), 2);
+    // Within Retry-After the endpoint is not asked, whatever the TTL says.
+    expire();
+    let list = accounts.list().unwrap();
+    assert_eq!(list["accounts"][0]["usageStatus"], "stale");
+    assert_eq!(asked(), 2);
+}
+
+#[test]
+fn usage_backoff_doubles_and_honours_retry_after() {
+    let s = Duration::from_secs;
+    assert_eq!(usage_backoff(1, None, true), s(60));
+    assert_eq!(usage_backoff(2, None, true), s(120));
+    assert_eq!(usage_backoff(3, None, false), s(240));
+    assert_eq!(usage_backoff(1, None, false), s(180), "never below the TTL");
+    assert_eq!(usage_backoff(30, None, true), s(1800));
+    assert_eq!(usage_backoff(1, Some(400), true), s(400));
+    assert_eq!(usage_backoff(1, Some(5), true), s(30));
+    assert_eq!(usage_backoff(1, Some(3600), true), s(3600));
+    assert_eq!(usage_backoff(1, Some(99_999), true), s(7200));
 }
 
 #[test]

@@ -74,6 +74,30 @@ const USAGE_TTL: Duration = Duration::from_secs(180);
 /// AUTO-SWITCH checks it every 30 s and must see the limit within that.
 const ACTIVE_USAGE_TTL: Duration = Duration::from_secs(30);
 
+/// The first wait after the usage endpoint says "too many requests" (or
+/// fails on its side) with no `Retry-After`; it doubles with each failure
+/// in a row, up to [`MAX_BACKOFF`].
+const FIRST_BACKOFF: Duration = Duration::from_secs(60);
+const MAX_BACKOFF: Duration = Duration::from_secs(30 * 60);
+
+/// The longest `Retry-After` honoured.
+const MAX_RETRY_AFTER: Duration = Duration::from_secs(2 * 3600);
+
+/// How long to leave the usage endpoint alone after `fails` refusals in a
+/// row: its `Retry-After` when it gave one (up to [`MAX_RETRY_AFTER`]),
+/// else [`FIRST_BACKOFF`] doubled per refusal (up to [`MAX_BACKOFF`]);
+/// never shorter than the account's own TTL. Meanwhile a session's stream
+/// reporting the limit still triggers AUTO-SWITCH at once.
+pub fn usage_backoff(fails: u32, retry_after: Option<u64>, is_active: bool) -> Duration {
+    let wait = match retry_after {
+        Some(secs) => Duration::from_secs(secs).min(MAX_RETRY_AFTER),
+        None => FIRST_BACKOFF
+            .saturating_mul(1 << fails.saturating_sub(1).min(10))
+            .min(MAX_BACKOFF),
+    };
+    wait.max(usage_ttl(is_active))
+}
+
 /// How long cached usage of an account is reused.
 pub fn usage_ttl(is_active: bool) -> Duration {
     if is_active {
@@ -492,6 +516,24 @@ struct UsageCache {
     usage: Option<Value>,
     last_good: Option<Value>,
     status: String,
+    /// The endpoint refused (429 or its own failure): not asked again
+    /// before this.
+    retry_at: Option<Instant>,
+    /// Refusals in a row.
+    fails: u32,
+}
+
+/// Why no fresh usage came.
+enum NoUsage {
+    /// Too many requests, or the endpoint failed on its side: back off
+    /// (`Retry-After` seconds when given) and show the last known figures.
+    Busy(Option<u64>),
+    /// Not asked: the stored token of an inactive account has expired.
+    /// Only Claude Code refreshes tokens (when the account is active):
+    /// a refresh here would rotate the refresh token and break every
+    /// other copy of the login (Claude Code's, another account tool's).
+    Stale,
+    Failed(String),
 }
 
 struct Pending {
@@ -662,14 +704,14 @@ impl<H: Http> Accounts<H> {
     /// Every account with its usage, as `cswap list --json` prints it, plus
     /// `managed` and `signedIn` (a live login exists).
     pub fn list(&self) -> Result<Value> {
-        let (active, mut slots, signed_in) = {
+        let (active, slots, signed_in) = {
             let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
             self.reconcile()?
         };
         let now = now_ms();
         let now_s = (now / 1000) as i64;
         let mut accounts = Vec::new();
-        for slot in slots.iter_mut() {
+        for slot in &slots {
             let is_active = active == Some(slot.number);
             let (usage, last_good, status) = self.usage_of(slot, is_active, now);
             let org = str_of(slot.account(), "organizationName");
@@ -692,19 +734,21 @@ impl<H: Http> Accounts<H> {
         }))
     }
 
-    /// Usage of one account, from the cache or the endpoint. An inactive
-    /// account's expired token is refreshed (its slot is the only copy);
-    /// the active one is Claude Code's to refresh.
+    /// Usage of one account, from the cache or the endpoint. While the
+    /// endpoint refuses, or the inactive account's token has expired, the
+    /// last known figures are served with status `stale`.
     fn usage_of(
         &self,
-        slot: &mut Slot,
+        slot: &Slot,
         is_active: bool,
         now: u64,
     ) -> (Option<Value>, Option<Value>, String) {
         {
             let cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(c) = cache.get(&slot.number) {
-                if c.at.is_some_and(|at| at.elapsed() < usage_ttl(is_active)) {
+                let fresh = c.at.is_some_and(|at| at.elapsed() < usage_ttl(is_active));
+                let waiting = c.retry_at.is_some_and(|at| Instant::now() < at);
+                if fresh || waiting {
                     return (c.usage.clone(), c.last_good.clone(), c.status.clone());
                 }
             }
@@ -716,12 +760,24 @@ impl<H: Http> Accounts<H> {
         match fetched {
             Ok(usage) => {
                 c.status = "ok".into();
+                c.fails = 0;
+                c.retry_at = None;
                 if usage.is_some() {
                     c.last_good = usage.clone();
                 }
                 c.usage = usage;
             }
-            Err(status) => {
+            Err(NoUsage::Busy(retry_after)) => {
+                c.fails = c.fails.saturating_add(1);
+                c.retry_at = Some(Instant::now() + usage_backoff(c.fails, retry_after, is_active));
+                c.status = "stale".into();
+                c.usage = c.last_good.clone();
+            }
+            Err(NoUsage::Stale) => {
+                c.status = "stale".into();
+                c.usage = c.last_good.clone();
+            }
+            Err(NoUsage::Failed(status)) => {
                 c.status = status;
                 c.usage = None;
             }
@@ -731,18 +787,19 @@ impl<H: Http> Accounts<H> {
 
     fn fetch_usage(
         &self,
-        slot: &mut Slot,
+        slot: &Slot,
         is_active: bool,
         now: u64,
-    ) -> std::result::Result<Option<Value>, String> {
+    ) -> std::result::Result<Option<Value>, NoUsage> {
         if expired(slot.oauth(), now) {
-            if is_active {
-                return Err("expired".into());
-            }
-            self.refresh_slot(slot, now)?;
+            return Err(if is_active {
+                NoUsage::Failed("expired".into())
+            } else {
+                NoUsage::Stale
+            });
         }
         let token = str_of(slot.oauth(), "accessToken")
-            .ok_or("relogin")?
+            .ok_or_else(|| NoUsage::Failed("relogin".into()))?
             .to_string();
         let answer = self
             .http
@@ -751,79 +808,20 @@ impl<H: Http> Accounts<H> {
                     .bearer(&token)
                     .header("anthropic-beta", OAUTH_BETA),
             )
-            .map_err(|_| "error".to_string())?;
+            .map_err(|_| NoUsage::Failed("error".into()))?;
         match answer.status {
             200 => {
-                let data: Value =
-                    serde_json::from_str(&answer.body).map_err(|_| "error".to_string())?;
+                let data: Value = serde_json::from_str(&answer.body)
+                    .map_err(|_| NoUsage::Failed("error".into()))?;
                 Ok(normalize_usage(&data, (now / 1000) as i64))
             }
-            401 if !is_active => {
-                self.refresh_slot(slot, now)?;
-                let token = str_of(slot.oauth(), "accessToken")
-                    .ok_or("relogin")?
-                    .to_string();
-                let again = self
-                    .http
-                    .request(
-                        HttpRequest::get(USAGE_URL)
-                            .bearer(&token)
-                            .header("anthropic-beta", OAUTH_BETA),
-                    )
-                    .map_err(|_| "error".to_string())?;
-                if again.status != 200 {
-                    return Err(format!("http-{}", again.status));
-                }
-                let data: Value =
-                    serde_json::from_str(&again.body).map_err(|_| "error".to_string())?;
-                Ok(normalize_usage(&data, (now / 1000) as i64))
-            }
-            401 => Err("expired".into()),
-            status => Err(format!("http-{status}")),
+            429 | 500..=599 => Err(NoUsage::Busy(answer.retry_after)),
+            // The active login is Claude Code's to refresh; a stored
+            // token that is refused before its expiry was revoked.
+            401 if is_active => Err(NoUsage::Failed("expired".into())),
+            401 => Err(NoUsage::Failed("relogin".into())),
+            status => Err(NoUsage::Failed(format!("http-{status}"))),
         }
-    }
-
-    /// Refresh-token grant for a stored (inactive) account; the rotated
-    /// tokens are saved in its slot.
-    fn refresh_slot(&self, slot: &mut Slot, now: u64) -> std::result::Result<(), String> {
-        let refresh = str_of(slot.oauth(), "refreshToken")
-            .ok_or("relogin")?
-            .to_string();
-        let body = json!({
-            "grant_type": "refresh_token",
-            "refresh_token": refresh,
-            "client_id": CLIENT_ID,
-        });
-        let answer = self
-            .http
-            .request(HttpRequest::post_json(TOKEN_URL, &body))
-            .map_err(|_| "error".to_string())?;
-        if matches!(answer.status, 400 | 401 | 403) {
-            return Err("relogin".into());
-        }
-        if answer.status != 200 {
-            return Err(format!("http-{}", answer.status));
-        }
-        let token: Value = serde_json::from_str(&answer.body).map_err(|_| "error".to_string())?;
-        let mut oauth = slot.oauth().clone();
-        let access = str_of(&token, "access_token").ok_or("error")?;
-        oauth["accessToken"] = json!(access);
-        oauth["expiresAt"] = json!(
-            now + token
-                .get("expires_in")
-                .and_then(Value::as_u64)
-                .unwrap_or(3600)
-                * 1000
-        );
-        if let Some(r) = str_of(&token, "refresh_token") {
-            oauth["refreshToken"] = json!(r);
-        }
-        if let Some(scope) = str_of(&token, "scope") {
-            oauth["scopes"] = json!(scope.split_whitespace().collect::<Vec<_>>());
-        }
-        slot.data["claudeAiOauth"] = oauth;
-        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
-        self.save_slot(slot).map_err(|_| "error".to_string())
     }
 
     /// Makes account `number` the machine's login.
