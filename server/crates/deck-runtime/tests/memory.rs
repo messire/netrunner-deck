@@ -500,3 +500,21 @@ fn many_changes_and_restarts_keep_memory_consistent() {
         assert!(f.hits.iter().all(|h| h.record.head.identity == who));
     }
 }
+
+#[test]
+fn one_tasks_agent_cannot_take_the_accounts_room() {
+    let d = dir("note-cap");
+    let mut m = Memory::open(&d).unwrap();
+    for i in 0..MAX_NOTES_PER_TASK {
+        m.add_note(&agent("/p", "t1"), false, &format!("note {i}"), &[])
+            .unwrap();
+    }
+    assert!(matches!(
+        m.add_note(&agent("/p", "t1"), true, "one more", &[]),
+        Err(MemoryError::Denied(_))
+    ));
+    // Another task and the user still have room.
+    m.add_note(&agent("/p", "t2"), false, "fine", &[]).unwrap();
+    m.add_user(ME, Scope::User, Kind::Rule, "still mine", &[], None)
+        .unwrap();
+}

@@ -4,9 +4,10 @@ Status: accepted, 2026-12-09 (OR-06 on branch `agent-runtime`)
 
 ## Queue
 
-The queue is opt-in. A task the user starts by hand still starts at once.
-A task the user puts in the queue (`deck.orch.queue.enqueue`) is started
-by Deck when the limits allow, in order of priority and wait.
+The queue is opt-in. A task the user starts by hand starts at once if the
+limits below allow it, and is refused otherwise (the user may queue it). A
+task the user puts in the queue (`deck.orch.queue.enqueue`) is started by
+Deck when the limits allow, in order of priority and wait.
 
 * Order. Each waiting job scores `priority × aging_ms + its age`. A low
   priority job therefore overtakes any newer high priority job once it has
@@ -37,7 +38,10 @@ by Deck when the limits allow, in order of priority and wait.
   not tried again for 15 s, doubling up to 5 minutes; such a try does not
   change the job's version, so the user's cancel is not refused for it.
 * Billing is read only for the sessions of jobs that could start now, once
-  per session per pass (each read runs the agent's `auth status`).
+  per session per pass (each read runs the agent's `auth status`). A
+  session found held is not read again for 15 s, doubling up to 5 minutes.
+  A start that did not reach the session (the engine put the task back in
+  `queued`) rests the same way.
 * One gate. A start by the queue and a start of a workflow's role are
   decided and made one at a time, so both see each other's starts against
   the workspace and account limits.

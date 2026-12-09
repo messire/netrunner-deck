@@ -638,6 +638,11 @@ try:
         t = task("create", pane_id=p, goal=goal)["result"]["task"]
         r = qc("enqueue", task_id=t["spec"]["id"], **kw)
         return t, r.get("result", {}).get("job"), r
+    hand = task("create", pane_id=critic, goal="Q-BY-HAND")["result"]["task"]
+    r = task("start", task_id=hand["spec"]["id"], version=hand["version"])
+    check(r.get("error", {}).get("code") == "busy" and "workspace" in r["error"]["message"],
+          "a task started by hand waits for its folder too", r)
+    task("cancel", task_id=hand["spec"]["id"], version=hand["version"])
     t_low, j_low, _ = queued(critic, "Q-LOW", priority=1)
     t_high, j_high, _ = queued(judge, "Q-HIGH", priority=9)
     t_dep, j_dep, _ = queued(pane, "Q-DEP", priority=9, after=[j_high["spec"]["id"]])

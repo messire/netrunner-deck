@@ -43,6 +43,22 @@ fn with_queue<T>(f: impl FnOnce(&mut Queue) -> Result<T, QueueError>) -> Result<
     f(guard.as_mut().expect("opened above")).map_err(q_error)
 }
 
+/// A session whose billing held its jobs: what held them, and until when
+/// it is not probed again.
+struct Held {
+    key: String,
+    why: String,
+    until: u64,
+    rest: u64,
+}
+
+fn held() -> std::sync::MutexGuard<'static, HashMap<String, Held>> {
+    static H: OnceLock<Mutex<HashMap<String, Held>>> = OnceLock::new();
+    H.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Jobs whose last start was refused, and until when they rest.
 fn backoff() -> std::sync::MutexGuard<'static, HashMap<String, u64>> {
     static B: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
@@ -160,10 +176,14 @@ pub(super) fn tick() {
                 }
                 // The send never left (the session was busy or unreachable):
                 // the engine put the task back; so does the queue.
-                (JobState::Started { .. }, TaskState::Queued) => Some(QueueEntry::Requeued {
-                    job: j.spec.id.clone(),
-                    reason: "the start did not reach the session; it is tried again".into(),
-                }),
+                (JobState::Started { .. }, TaskState::Queued) => {
+                    let now = deck_runtime::store::now_ms();
+                    backoff().insert(j.spec.id.clone(), now + 15_000);
+                    Some(QueueEntry::Requeued {
+                        job: j.spec.id.clone(),
+                        reason: "the start did not reach the session; it is tried again".into(),
+                    })
+                }
                 _ => None,
             }
         };
@@ -229,6 +249,17 @@ pub(super) fn tick() {
         }
         for s in unprobed {
             probed.insert(s.pane.clone());
+            // A session seen blocked is not probed again until its rest ends
+            // (each probe runs the agent's `auth status`).
+            if let Some((key, why)) = held()
+                .get(&s.pane)
+                .filter(|h| h.until > now)
+                .map(|h| (h.key.clone(), h.why.clone()))
+            {
+                blocked.insert(key, why);
+                continue;
+            }
+            let before = blocked.len();
             match ServerHost.billing(&s.pane, None) {
                 Ok(b) if b.mode == BillingMode::Subscription => {
                     if b.identity.as_deref() != Some(s.identity.as_str()) {
@@ -254,6 +285,31 @@ pub(super) fn tick() {
                 Err(e) => {
                     blocked.insert(s.pane.clone(), format!("the session: {e}"));
                 }
+            }
+            let mut h = held();
+            if blocked.len() > before {
+                let key = if blocked.contains_key(&s.identity) && !blocked.contains_key(&s.pane) {
+                    s.identity.clone()
+                } else {
+                    s.pane.clone()
+                };
+                let why = blocked[&key].clone();
+                let rest = h
+                    .get(&s.pane)
+                    .map(|x| x.rest * 2)
+                    .unwrap_or(0)
+                    .clamp(15_000, 300_000);
+                h.insert(
+                    s.pane.clone(),
+                    Held {
+                        key,
+                        why,
+                        until: now + rest,
+                        rest,
+                    },
+                );
+            } else {
+                h.remove(&s.pane);
             }
         }
     };
@@ -288,27 +344,25 @@ pub(super) fn tick() {
             e.start(&j.spec.task, t.version)
         });
         let entry = match started {
-            Ok(Ok(_)) => {
+            Ok(Ok(t)) if t.state != TaskState::Queued => {
                 backoff().remove(&job);
                 QueueEntry::Started { job, key }
             }
-            Ok(Err(e)) => {
+            refused => {
+                let reason = match refused {
+                    Ok(Ok(_)) => {
+                        "the start did not reach the session (busy or unreachable)".to_string()
+                    }
+                    Ok(Err(e)) => e.to_string(),
+                    Err(e) => e.1,
+                };
                 // Not tried again at once: 15 s, doubling up to 5 minutes.
                 let mut b = backoff();
                 let prev = b.get(&job).map(|u| u.saturating_sub(now)).unwrap_or(0);
                 let wait = (prev * 2).clamp(15_000, 300_000);
                 b.insert(job.clone(), now + wait);
-                QueueEntry::NotStarted {
-                    job,
-                    key,
-                    reason: e.to_string(),
-                }
+                QueueEntry::NotStarted { job, key, reason }
             }
-            Err(e) => QueueEntry::NotStarted {
-                job,
-                key,
-                reason: e.1,
-            },
         };
         let _ = with_queue(|q| q.write(entry));
     }

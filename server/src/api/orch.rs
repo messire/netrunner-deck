@@ -858,6 +858,19 @@ fn task_call(method: &str, params: &Value) -> Reply {
                         .into(),
                 ));
             }
+            // The same limits as the queue's (one task per folder above all):
+            // a task the user starts by hand runs at once only if there is
+            // room; otherwise the user may queue it.
+            let _g = queue::start_gate();
+            let t = with_engine(|e| e.get(&id))?.map_err(task_error)?;
+            queue::room_for(&t.spec.pane, t.spec.workspace.as_deref(), &t.spec.identity).map_err(
+                |why| {
+                    (
+                        "busy",
+                        format!("{why}: queue the task to start it when there is room"),
+                    )
+                },
+            )?;
             with_engine(|e| one(e.start(&id, v)))?
         }
         "cancel" => {
