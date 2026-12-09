@@ -1,25 +1,35 @@
-import { describe, expect, it } from "vitest";
-import { nextAccount, ordered } from "./accountPrefs";
+import { beforeEach, describe, expect, it } from "vitest";
+import { legacyAutoSwitch, markMigrated, migrationFor, ordered, switchNotice } from "./accountPrefs";
 
-const acc = (number: number, email: string, active: boolean, five: number, week = 0) =>
-  ({ number, email, active, usage: { fiveHour: { pct: five }, sevenDay: { pct: week } } });
+const store = new Map<string, string>();
+beforeEach(() => {
+  store.clear();
+  (globalThis as any).localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+});
 
-describe("auto-switch", () => {
-  const on = { on: true, order: [] as string[], off: [] as string[] };
-  it("stays while the active account has room", () => {
-    expect(nextAccount([acc(1, "a@x", true, 80), acc(2, "b@x", false, 0)], on)).toBeNull();
-  });
-  it("moves to the next account with room when the active one is at its limit", () => {
-    expect(nextAccount([acc(1, "a@x", true, 100), acc(2, "b@x", false, 100), acc(3, "c@x", false, 10)], on)).toBe(3);
-    expect(nextAccount([acc(1, "a@x", true, 10, 100), acc(2, "b@x", false, 0)], on)).toBe(2);
-  });
-  it("follows the user's order and skips accounts taken out", () => {
-    const list = [acc(1, "a@x", true, 100), acc(2, "b@x", false, 0), acc(3, "c@x", false, 0)];
-    expect(nextAccount(list, { on: true, order: ["c@x", "b@x"], off: [] })).toBe(3);
-    expect(nextAccount(list, { on: true, order: ["c@x", "b@x"], off: ["c@x"] })).toBe(2);
-    expect(nextAccount(list, { on: false, order: [], off: [] })).toBeNull();
-  });
+describe("auto-switch on the server", () => {
   it("sorts unknown accounts after the ordered ones", () => {
     expect(ordered([{ email: "a@x" }, { email: "b@x" }, { email: "c@x" }], ["c@x"]).map((a) => a.email)).toEqual(["c@x", "a@x", "b@x"]);
+  });
+  it("sends Deck's older local settings once, only to a server that has none", () => {
+    store.set("deck.accountAutoSwitch", JSON.stringify({ on: false, order: ["b@x"], off: ["c@x"] }));
+    expect(legacyAutoSwitch()).toEqual({ enabled: false, order: ["b@x"], excluded: ["c@x"] });
+    const fresh = { enabled: true, order: [], excluded: [], configured: false };
+    expect(migrationFor("s1", { ...fresh, configured: true })).toBeNull();
+    expect(migrationFor("s1", fresh)).toEqual({ enabled: false, order: ["b@x"], excluded: ["c@x"] });
+    markMigrated("s1");
+    expect(migrationFor("s1", fresh)).toBeNull();
+    expect(migrationFor("s2", fresh)).not.toBeNull();
+  });
+  it("has nothing to send without local settings", () => {
+    expect(migrationFor("s1", { enabled: true, order: [], excluded: [], configured: false })).toBeNull();
+  });
+  it("tells a new switch once", () => {
+    const name = (e: string) => e.toUpperCase();
+    const s = { at_ms: 5, from: "a@x", to: "b@x", reason: "usage at the limit", continued: 2, wait_until: null };
+    expect(switchNotice("box", s, undefined, name)).toBe("box: A@X reached its limit → B@X · 2 sessions will continue");
+    expect(switchNotice("box", s, 5, name)).toBeNull();
+    expect(switchNotice("box", undefined, 0, name)).toBeNull();
+    expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its limit and no other account has room/);
   });
 });

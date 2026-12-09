@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, parseLine, toolSummary, turnFooters } from "./transcript";
+import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, meterText, parseLine, toolSummary, turnFooters } from "./transcript";
 
 const line = (o: unknown) => JSON.stringify(o);
 
@@ -154,5 +154,27 @@ describe("thinking summaries", () => {
       ["user", ""], ["tools", ""], ["assistant", "~Сначала выясняю X."], ["tools", ""], ["assistant", "~Почти готово."], ["assistant", "Готово."],
     ]);
     expect(new Set(s.items.map((i) => i.key)).size).toBe(s.items.length);
+  });
+});
+
+describe("turn meter (ADR 0007)", () => {
+  it("keeps the context of a turn's last main-thread call", () => {
+    const usage = (input: number, cached: number) => ({ input_tokens: input, cache_read_input_tokens: cached, cache_creation_input_tokens: 0 });
+    const lines = [
+      line({ type: "user", uuid: "u1", timestamp: 1000, message: { content: "go" } }),
+      line({ type: "assistant", uuid: "a1", timestamp: 2000, message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Bash", input: { command: "ls" } }], usage: usage(10, 30_000) } }),
+      line({ type: "assistant", uuid: "s1", timestamp: 2500, isSidechain: true, message: { id: "m9", content: [{ type: "text", text: "sub" }], usage: usage(1, 90_000) } }),
+      line({ type: "assistant", uuid: "a2", timestamp: 3000, message: { id: "m2", content: [{ type: "text", text: "done" }], usage: usage(5, 45_000) } }),
+    ];
+    const chat = buildChat(lines.flatMap(parseLine));
+    const turns = [...turnFooters(chat.items).values()];
+    expect(turns).toHaveLength(1);
+    expect(turns[0].ctx).toBe(45_005);
+  });
+  it("formats the meter", () => {
+    expect(meterText(45_005, 200_000, 41.6)).toBe("ctx 45k/200k · 5h 42%");
+    expect(meterText(1_200_000, 1_000_000, null)).toBe("ctx 1.2M/1M");
+    expect(meterText(undefined, 200_000, null)).toBe("");
+    expect(fmtTokens(999)).toBe("1k");
   });
 });

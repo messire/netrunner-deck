@@ -21,7 +21,9 @@ export type Block =
   | { kind: "tool_result"; uuid: string; ts: number; toolUseId: string; text: string; isError: boolean }
   | { kind: "system"; uuid: string; ts: number; subtype: string; text: string }
   | { kind: "title"; ts: number; text: string }
-  | { kind: "task_note"; ts: number; note: TaskNote };
+  | { kind: "task_note"; ts: number; note: TaskNote }
+  /** Tokens in the context at this model call (input + cache), for the turn's meter. */
+  | { kind: "usage"; ts: number; ctx: number };
 
 /**
  * How a background task ended, as Claude Code tells the model: a
@@ -97,6 +99,13 @@ export function userText(raw: string): string {
 const COMPACT_MARK = "This session is being continued from a previous conversation";
 const isCompact = (text: string) => text.startsWith(COMPACT_MARK);
 
+/** Tokens a model call's `usage` puts in the context; 0 when unknown. */
+export function contextOf(usage: unknown): number {
+  const u = rec(usage);
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : 0);
+  return u ? n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens) : 0;
+}
+
 /** Parse one JSONL line into zero or more blocks. Never throws. */
 export function parseLine(line: string): Block[] {
   let o: Record<string, unknown> | null;
@@ -155,6 +164,8 @@ export function parseLine(line: string): Block[] {
       else if (p.type === "thinking") { const text = str(p.thinking).trim(); if (text) out.push({ kind: "assistant", uuid, ts, msgId, text, summary: true }); }
       else if (p.type === "tool_use") out.push({ kind: "tool_use", uuid, ts, msgId, id: str(p.id), name: str(p.name), input: p.input });
     }
+    const ctx = contextOf(message.usage);
+    if (out.length && ctx) out.push({ kind: "usage", ts, ctx });
     return out;
   }
   return [];
@@ -166,8 +177,8 @@ export interface ToolCall { id: string; name: string; summary: string; input: un
 export type ChatItem =
   | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[] }
   | { kind: "compact"; key: string; ts: number; text: string }
-  | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean }
-  | { kind: "tools"; key: string; ts: number; calls: ToolCall[] }
+  | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number }
+  | { kind: "tools"; key: string; ts: number; calls: ToolCall[]; ctx?: number }
   | { kind: "system"; key: string; ts: number; subtype: string; text: string };
 
 export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[] }
@@ -218,6 +229,9 @@ export class ChatBuilder {
       const last = this.items[lastIdx];
       switch (b.kind) {
         case "title": this.title = b.text; break;
+        case "usage":
+          if (last && (last.kind === "assistant" || last.kind === "tools") && last.ctx !== b.ctx) { last.ctx = b.ctx; this.dirty.add(lastIdx); }
+          break;
         case "task_note": {
           const k = b.note.taskId || b.note.toolUseId;
           if (!this.notes.has(k)) { this.notes.set(k, b.note); this.notesList = [...this.notes.values()]; }
@@ -301,7 +315,7 @@ export function backgroundTasks(items: ChatItem[]): Background[] {
 }
 
 /** Per user turn: when it was asked, when the agent last acted, and how long that took (ms); `open` while no later turn exists. */
-export interface Turn { start: number; end: number; ms: number; lastIndex: number; open: boolean }
+export interface Turn { start: number; end: number; ms: number; lastIndex: number; open: boolean; /** Context at the turn's last model call. */ ctx?: number }
 
 /** Turns keyed by the index of their last item, so the view can draw a footer after it. Items before the first user message form no turn. */
 export function turnFooters(items: ChatItem[]): Map<number, Turn> {
@@ -311,18 +325,33 @@ export function turnFooters(items: ChatItem[]): Map<number, Turn> {
   let lastTs = 0;
   let last = -1;
   let acted = false;
-  const close = (open: boolean) => { if (start >= 0 && acted) out.set(last, { start: startTs, end: lastTs, ms: Math.max(0, lastTs - startTs), lastIndex: last, open }); };
+  let ctx: number | undefined;
+  const close = (open: boolean) => { if (start >= 0 && acted) out.set(last, { start: startTs, end: lastTs, ms: Math.max(0, lastTs - startTs), lastIndex: last, open, ...(ctx ? { ctx } : {}) }); };
   items.forEach((it, i) => {
-    if (it.kind === "user") { close(false); start = i; startTs = it.ts; lastTs = it.ts; last = i; acted = false; return; }
+    if (it.kind === "user") { close(false); start = i; startTs = it.ts; lastTs = it.ts; last = i; acted = false; ctx = undefined; return; }
     if (it.kind === "compact") return;
     if (start < 0) return;
     acted = acted || it.kind === "assistant" || it.kind === "tools";
+    if ((it.kind === "assistant" || it.kind === "tools") && it.ctx) ctx = it.ctx;
     last = i;
     const ts = it.kind === "tools" ? Math.max(it.ts, ...it.calls.map((c) => c.ts)) : it.ts;
     if (ts > lastTs) lastTs = ts;
   });
   close(true);
   return out;
+}
+
+/** `45k`, `1.2M` tokens. */
+export function fmtTokens(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(n % 1_000_000 ? 1 : 0)}M` : `${Math.round(n / 1000)}k`;
+}
+
+/** The meter part of a turn's footer: `ctx 45k/200k · 5h 42%` (parts left out when unknown). */
+export function meterText(ctx: number | undefined, window: number | null, fiveHourPct: number | null): string {
+  const parts: string[] = [];
+  if (ctx) parts.push(`ctx ${fmtTokens(ctx)}${window ? `/${fmtTokens(window)}` : ""}`);
+  if (fiveHourPct !== null) parts.push(`5h ${Math.round(fiveHourPct)}%`);
+  return parts.join(" · ");
 }
 
 /** `13s`, `2m 05s`, `1h 12m`. */

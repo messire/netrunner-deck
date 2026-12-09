@@ -318,6 +318,12 @@ const fake = (() => {
             return list();
           }
           case "remove": accounts.accounts = accounts.accounts.filter((a) => a.number !== Number(p.number)); return list();
+          case "autoswitch.get": return { ...((window as any).__deckAuto ??= { enabled: true, order: [], excluded: [], configured: false }) };
+          case "autoswitch.set": {
+            const cur = ((window as any).__deckAuto ??= { enabled: true, order: [], excluded: [], configured: false });
+            (window as any).__deckAuto = { ...cur, ...Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined)), configured: true };
+            return { ...(window as any).__deckAuto };
+          }
           case "login.start": return { login_id: "stand-in", url: "https://claude.com/cai/oauth/authorize?code=true&state=stand-in" };
           case "login.finish": {
             if (!String(p.code ?? "").trim() || String(p.code).includes("bad")) throw new Error("the code was not accepted (it is single-use and expires quickly): start the sign-in again");

@@ -32,39 +32,49 @@ export function setAccountName(email: string, name: string): void {
 export const [renamingAccount, setRenamingAccount] = createSignal<string | null>(null);
 
 /**
- * AUTO-SWITCH (Preferences → ACCOUNTS): when the active account of a machine
- * reaches its limit, Deck switches that machine to the next account, in the
- * user's order, skipping the ones they took out of auto-switching.
- * Also kept on this computer only, by email.
+ * AUTO-SWITCH (Preferences → ACCOUNTS) lives on each deck-server (ADR 0007):
+ * the server switches its machine's account at the limit, with or without
+ * Deck. These are its settings (`deck.accounts.autoswitch.*`).
  */
 export interface AutoSwitch {
-  on: boolean;
+  enabled: boolean;
   /** Emails in the order to switch to; accounts not listed come after, as the server lists them. */
   order: string[];
   /** Emails auto-switch never switches to. */
-  off: string[];
+  excluded: string[];
+  /** False: the server was never configured (Deck sends its older local settings once). */
+  configured?: boolean;
 }
-const AUTO_KEY = "deck.accountAutoSwitch";
 
-function loadAuto(): AutoSwitch {
+/** Deck's older, local auto-switch settings (before ADR 0007), if any. */
+const LEGACY_KEY = "deck.accountAutoSwitch";
+const MIGRATED_KEY = "deck.accountAutoSwitchSent";
+
+export function legacyAutoSwitch(): AutoSwitch | null {
   try {
-    const v = JSON.parse(localStorage.getItem(AUTO_KEY) ?? "{}") as Partial<AutoSwitch>;
-    return { on: v.on ?? true, order: Array.isArray(v.order) ? v.order : [], off: Array.isArray(v.off) ? v.off : [] };
-  } catch { return { on: true, order: [], off: [] }; }
+    const raw = localStorage.getItem(LEGACY_KEY);
+    if (!raw) return null;
+    const v = JSON.parse(raw) as { on?: boolean; order?: unknown; off?: unknown };
+    const list = (x: unknown) => (Array.isArray(x) ? x.filter((e): e is string => typeof e === "string") : []);
+    return { enabled: v.on ?? true, order: list(v.order), excluded: list(v.off) };
+  } catch { return null; }
 }
 
-export const [autoSwitch, setAutoSwitchRaw] = createSignal<AutoSwitch>(loadAuto());
-export function setAutoSwitch(a: AutoSwitch): void {
-  setAutoSwitchRaw(a);
-  try { localStorage.setItem(AUTO_KEY, JSON.stringify(a)); } catch { /* storage unavailable */ }
+function migrated(): string[] {
+  try { const v = JSON.parse(localStorage.getItem(MIGRATED_KEY) ?? "[]"); return Array.isArray(v) ? v : []; } catch { return []; }
 }
 
-interface AccountLike { number: number; email: string; active: boolean; usage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; lastGoodUsage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; usageStatus?: string }
+/**
+ * What to send to a server once: Deck's local settings, when the server has
+ * none yet and they were not sent to it before. Null: nothing to send.
+ */
+export function migrationFor(serverKey: string, server: AutoSwitch): AutoSwitch | null {
+  if (server.configured !== false || migrated().includes(serverKey)) return null;
+  return legacyAutoSwitch();
+}
 
-/** The account has used up its 5-hour or weekly limit. */
-export function exhausted(a: AccountLike): boolean {
-  const u = a.usage ?? a.lastGoodUsage ?? {};
-  return Math.max(u.fiveHour?.pct ?? 0, u.sevenDay?.pct ?? 0) >= 99.5;
+export function markMigrated(serverKey: string): void {
+  try { localStorage.setItem(MIGRATED_KEY, JSON.stringify([...new Set([...migrated(), serverKey])])); } catch { /* storage unavailable */ }
 }
 
 /** The accounts sorted in the user's auto-switch order. */
@@ -73,11 +83,13 @@ export function ordered<T extends { email: string }>(accounts: T[], order: strin
   return accounts.map((a, i) => ({ a, i })).sort((x, y) => at(x.a.email) - at(y.a.email) || x.i - y.i).map((x) => x.a);
 }
 
-/** The account to switch to now, or null: the active one still has room, or no other one does. */
-export function nextAccount(accounts: AccountLike[], s: AutoSwitch): number | null {
-  if (!s.on) return null;
-  const active = accounts.find((a) => a.active);
-  if (!active || !exhausted(active)) return null;
-  const pick = ordered(accounts, s.order).find((a) => !a.active && !s.off.includes(a.email.toLowerCase()) && !exhausted(a) && !/relogin|expired/i.test(a.usageStatus ?? ""));
-  return pick ? pick.number : null;
+/** A server's last auto-switch decision (`switched` in `deck.accounts.list`). */
+export interface Switched { at_ms: number; from: string | null; to: string | null; reason: string; continued: number; wait_until: string | null }
+
+/** The notification text for a decision, or null when it was already shown. */
+export function switchNotice(serverName: string, s: Switched | undefined, seenAt: number | undefined, name: (email: string) => string): string | null {
+  if (!s || !s.at_ms || s.at_ms === seenAt) return null;
+  const from = s.from ? name(s.from) : "—";
+  if (!s.to) return `${serverName}: ${from} reached its limit and no other account has room${s.wait_until ? ` · until ${new Date(s.wait_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`;
+  return `${serverName}: ${from} reached its limit → ${name(s.to)}${s.continued ? ` · ${s.continued} session${s.continued > 1 ? "s" : ""} will continue` : ""}`;
 }

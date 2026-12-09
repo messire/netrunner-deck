@@ -10,7 +10,7 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES } from "../agent";
 import { modelChoices, type ChatDefaults } from "../chatDefaults";
 import type { NotifyKind, NotifySettings } from "../notify";
 import { accountLabel, type Account } from "../api";
-import { autoSwitch, ordered, setAutoSwitch } from "../accountPrefs";
+import { ordered, type AutoSwitch } from "../accountPrefs";
 
 /**
  * PREFERENCES (Ctrl+,): a modal panel with sections on the left. SERVERS:
@@ -42,6 +42,9 @@ export default function Prefs(p: {
   /** ACCOUNTS: the accounts of the selected session's machine, for the auto-switch order. */
   accounts: Account[];
   accountsWhere: string;
+  /** AUTO-SWITCH settings of that server (null: it keeps none, e.g. not a deck-server or not reachable). */
+  autoSwitch: AutoSwitch | null;
+  onAutoSwitch: (s: AutoSwitch) => void;
   /** CHAT: what every new chat starts with (null = the CLI's own default). */
   chatDefaults: ChatDefaults;
   onChatDefaults: (d: ChatDefaults) => void;
@@ -186,41 +189,46 @@ export default function Prefs(p: {
               <span class="sp" />
               <button class="btn" aria-label="close" onClick={close}>✕</button>
             </div>
-            <div class="chat-defaults notify-set">
-              <span class="lbl">AUTO-SWITCH</span>
-              <span class="row-sw"><button class="sw" role="switch" aria-checked={autoSwitch().on} aria-label="switch accounts automatically at the limit" onClick={() => setAutoSwitch({ ...autoSwitch(), on: !autoSwitch().on })} /><span class="micro">on every connected server</span></span>
-            </div>
-            <Show when={p.accounts.length} fallback={<p class="micro">no accounts on {p.accountsWhere || "this machine"}</p>}>
-              <p class="micro">ORDER ON {p.accountsWhere.toUpperCase()} · top first · the switch takes an account out of auto-switching</p>
-              <div class="acc-order">
-                <For each={ordered(p.accounts, autoSwitch().order)}>
-                  {(a, i) => {
-                    const key = a.email.toLowerCase();
-                    const move = (d: number) => {
-                      const list = ordered(p.accounts, autoSwitch().order).map((x) => x.email.toLowerCase());
-                      const j = i() + d;
-                      if (j < 0 || j >= list.length) return;
-                      [list[i()], list[j]] = [list[j], list[i()]];
-                      const rest = autoSwitch().order.filter((e) => !list.includes(e));
-                      setAutoSwitch({ ...autoSwitch(), order: [...list, ...rest] });
-                    };
-                    const included = () => !autoSwitch().off.includes(key);
-                    return (
-                      <div class={`acc-row ${included() ? "" : "off"}`}>
-                        <span class="n">{String(i() + 1).padStart(2, "0")}</span>
-                        <span class="nm" title={a.email}>{accountLabel(a)}</span>
-                        <span class="micro em">{a.email}{a.active ? " · ACTIVE" : ""}</span>
-                        <button class="btn" disabled={i() === 0} aria-label="move up" onClick={() => move(-1)}>▲</button>
-                        <button class="btn" disabled={i() === p.accounts.length - 1} aria-label="move down" onClick={() => move(1)}>▼</button>
-                        <button class="sw" role="switch" aria-checked={included()} aria-label="auto-switch to this account"
-                          onClick={() => { const off = autoSwitch().off.filter((e) => e !== key); setAutoSwitch({ ...autoSwitch(), off: included() ? [...off, key] : off }); }} />
-                      </div>
-                    );
-                  }}
-                </For>
-              </div>
-            </Show>
-            <p class="micro">Names: right-click an account in the ACCOUNTS panel → RENAME. Order and names are kept on this computer.</p>
+            <Show when={p.autoSwitch} fallback={<p class="micro">auto-switch settings are kept by each deck-server: {p.accountsWhere || "this server"} has none to show</p>}>{(cur) => {
+              const set = (patch: Partial<AutoSwitch>) => p.onAutoSwitch({ ...cur(), ...patch });
+              return (<>
+                <div class="chat-defaults notify-set">
+                  <span class="lbl">AUTO-SWITCH</span>
+                  <span class="row-sw"><button class="sw" role="switch" aria-checked={cur().enabled} aria-label="switch accounts automatically at the limit" onClick={() => set({ enabled: !cur().enabled })} /><span class="micro">on {p.accountsWhere || "this server"} · the server switches by itself, also while Deck is closed</span></span>
+                </div>
+                <Show when={p.accounts.length} fallback={<p class="micro">no accounts on {p.accountsWhere || "this machine"}</p>}>
+                  <p class="micro">ORDER ON {p.accountsWhere.toUpperCase()} · top first · the switch takes an account out of auto-switching</p>
+                  <div class="acc-order">
+                    <For each={ordered(p.accounts, cur().order)}>
+                      {(a, i) => {
+                        const key = a.email.toLowerCase();
+                        const move = (d: number) => {
+                          const list = ordered(p.accounts, cur().order).map((x) => x.email.toLowerCase());
+                          const j = i() + d;
+                          if (j < 0 || j >= list.length) return;
+                          [list[i()], list[j]] = [list[j], list[i()]];
+                          const rest = cur().order.filter((e) => !list.includes(e));
+                          set({ order: [...list, ...rest] });
+                        };
+                        const included = () => !cur().excluded.includes(key);
+                        return (
+                          <div class={`acc-row ${included() ? "" : "off"}`}>
+                            <span class="n">{String(i() + 1).padStart(2, "0")}</span>
+                            <span class="nm" title={a.email}>{accountLabel(a)}</span>
+                            <span class="micro em">{a.email}{a.active ? " · ACTIVE" : ""}</span>
+                            <button class="btn" disabled={i() === 0} aria-label="move up" onClick={() => move(-1)}>▲</button>
+                            <button class="btn" disabled={i() === p.accounts.length - 1} aria-label="move down" onClick={() => move(1)}>▼</button>
+                            <button class="sw" role="switch" aria-checked={included()} aria-label="auto-switch to this account"
+                              onClick={() => { const off = cur().excluded.filter((e) => e !== key); set({ excluded: included() ? [...off, key] : off }); }} />
+                          </div>
+                        );
+                      }}
+                    </For>
+                  </div>
+                </Show>
+              </>);
+            }}</Show>
+            <p class="micro">Names: right-click an account in the ACCOUNTS panel → RENAME. Names are kept on this computer; order and auto-switch on the server.</p>
           </div>
         </Show>
         <Show when={section() === "notifications"}>

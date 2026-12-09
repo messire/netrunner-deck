@@ -179,3 +179,20 @@ describe("sign-in needed", () => {
     expect([a.sessionId, a.host.state]).toEqual(["s-9", "running"]);
   });
 });
+
+describe("meter (ADR 0007)", () => {
+  it("takes the context window from a result and the 5-hour use from rate limit events", () => {
+    let a = emptyAgent("e");
+    expect(a.meter).toEqual({ contextWindow: null, fiveHourPct: null });
+    a = applyMsg(a, { type: "rate_limit_event", rate_limit_info: { status: "allowed_warning", rateLimitType: "five_hour", utilization: 0.42 } });
+    expect(a.meter.fiveHourPct).toBeCloseTo(42);
+    a = applyMsg(a, { type: "rate_limit_event", rate_limit_info: { status: "allowed", rateLimitType: "seven_day", utilization: 0.9 } });
+    expect(a.meter.fiveHourPct).toBeCloseTo(42);
+    a = applyMsg(a, { type: "result", subtype: "success", result: "ok", modelUsage: { "claude-x": { contextWindow: 1000000 }, haiku: { contextWindow: 200000 } } });
+    expect(a.meter.contextWindow).toBe(1_000_000);
+  });
+  it("seeds from the server's summary", () => {
+    const a = foldAgentLine(undefined, { result: { epoch: "e", connected: true, meter: { context_window: 200000, five_hour_pct: 12 } } });
+    expect(a.meter).toEqual({ contextWindow: 200000, fiveHourPct: 12 });
+  });
+});

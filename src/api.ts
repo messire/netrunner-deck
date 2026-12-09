@@ -1,5 +1,5 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
-import { accountName } from "./accountPrefs";
+import { accountName, type AutoSwitch, type Switched } from "./accountPrefs";
 import { invoke, listen } from "./tauri";
 import { mergeTrees, splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
 
@@ -83,6 +83,8 @@ export interface AccountList {
   signedIn?: boolean;
   /** After a sign-in: the number of the account it stored. */
   added?: number;
+  /** The server's last AUTO-SWITCH decision (`deck.accounts.switched`). */
+  switched?: Switched;
 }
 /** What a server without accounts (stock Herdr) shows. */
 export const UNMANAGED: AccountList = { managed: false, activeAccountNumber: null, accounts: [] };
@@ -373,6 +375,10 @@ export const api = {
   accountsList: (server: string | null) => { count("accounts_call"); return invoke<AccountList>("accounts_call", { server: srv(server), method: "list", params: {} }); },
   accountsSwitch: (server: string | null, number: number) => invoke<AccountList>("accounts_call", { server: srv(server), method: "switch", params: { number } }),
   accountsRemove: (server: string | null, number: number) => invoke<AccountList>("accounts_call", { server: srv(server), method: "remove", params: { number } }),
+  /** AUTO-SWITCH settings of `server`'s machine (the server switches by itself, ADR 0007). */
+  autoSwitchGet: (server: string | null) => invoke<AutoSwitch>("accounts_call", { server: srv(server), method: "autoswitch.get", params: {} }),
+  autoSwitchSet: (server: string | null, s: Partial<AutoSwitch>) =>
+    invoke<AutoSwitch>("accounts_call", { server: srv(server), method: "autoswitch.set", params: { enabled: s.enabled, order: s.order, excluded: s.excluded } }),
   /** Starts Claude's sign-in on the server: the link to open and the id `accountsLoginFinish` needs. */
   accountsLoginStart: (server: string | null) => invoke<{ login_id: string; url: string }>("accounts_call", { server: srv(server), method: "login.start", params: {} }),
   accountsLoginFinish: (server: string | null, loginId: string, code: string, activate = false) =>

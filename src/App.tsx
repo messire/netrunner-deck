@@ -2,7 +2,7 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type UpdateInfo, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
-import { autoSwitch, nextAccount, setRenamingAccount } from "./accountPrefs";
+import { markMigrated, migrationFor, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
 import Prefs from "./components/Prefs";
@@ -262,27 +262,42 @@ export default function App() {
       .catch((e) => setSwitchError({ number: n, message: String(e) }))
       .finally(() => { setSwitching(null); refetchAccounts(); });
   };
-  // AUTO-SWITCH: every 30 s, each connected deck-server whose active account
-  // reached its limit is switched to the next one in the user's order
-  // (Preferences → ACCOUNTS). At most once in 2 minutes per server.
-  const autoSwitchedAt = new Map<string, number>();
-  const runAutoSwitch = async () => {
-    const s = autoSwitch();
-    if (!s.on || switching() !== null) return;
+  // AUTO-SWITCH runs on each deck-server (ADR 0007). Every 30 s Deck asks
+  // each connected one for its accounts: a new `switched` decision becomes
+  // a notification; a server never configured gets Deck's older local
+  // settings once.
+  const seenSwitch = new Map<string, number>();
+  const watchSwitches = async () => {
     for (const srv of connected()) {
-      if (!onDeckServer(srv.id) || isDown(srv.id) || Date.now() - (autoSwitchedAt.get(srv.id) ?? 0) < 120_000) continue;
+      if (!onDeckServer(srv.id) || isDown(srv.id)) continue;
       try {
         const l = await api.accountsList(srv.id);
-        const n = nextAccount(l.accounts, autoSwitch());
-        if (n === null) continue;
-        autoSwitchedAt.set(srv.id, Date.now());
-        const from = l.accounts.find((a) => a.active), to = l.accounts.find((a) => a.number === n)!;
-        const next = await api.accountsSwitch(srv.id, n);
-        if (srv.id === accountsServer()) setAccounts(next);
-        clearServerErrors(srv.id);
-        api.notify("Account switched", `${srv.name}: ${from ? accountLabel(from) : "—"} reached its limit → ${accountLabel(to)}`).catch(() => {});
-      } catch { /* the server is away or refused; the next round tries again */ }
+        const nameOf = (email: string) => { const a = l.accounts.find((x) => x.email.toLowerCase() === email.toLowerCase()); return a ? accountLabel(a) : email; };
+        const seen = seenSwitch.get(srv.id);
+        const text = seen === undefined ? null : switchNotice(srv.name, l.switched, seen, nameOf);
+        seenSwitch.set(srv.id, l.switched?.at_ms ?? 0);
+        if (text) {
+          api.notify("Account switched", text).catch(() => {});
+          if (srv.id === accountsServer()) setAccounts(l);
+          clearServerErrors(srv.id);
+        }
+        const settings = await api.autoSwitchGet(srv.id);
+        const send = migrationFor(srv.id, settings);
+        if (send) { await api.autoSwitchSet(srv.id, send); if (srv.id === accountsServer()) refetchAutoSwitch(); }
+        if (settings.configured === false) markMigrated(srv.id);
+      } catch { /* the server is away or older; the next round tries again */ }
     }
+  };
+  // The AUTO-SWITCH settings of the server the ACCOUNTS panel shows.
+  const [autoSwitch, { refetch: refetchAutoSwitch, mutate: setAutoSwitchView }] = createResource<AutoSwitch | null, string | false>(accountsKey, async () => {
+    const server = accountsServer();
+    if (!onDeckServer(server)) return null;
+    return api.autoSwitchGet(server).catch(() => null);
+  });
+  const saveAutoSwitch = (next: AutoSwitch) => {
+    const server = accountsServer();
+    setAutoSwitchView(next);
+    api.autoSwitchSet(server, next).then((s) => setAutoSwitchView(s)).catch((e) => { showError(`auto-switch: ${String(e)}`); refetchAutoSwitch(); });
   };
   const removeAccount = (a: Account) =>
     api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(`remove account: ${String(e)}`));
@@ -912,7 +927,8 @@ export default function App() {
     let un3: (() => void) | undefined;
     api.onArchive(() => refetchArchive()).then((u) => (un3 = u));
     const timer = setInterval(() => { refetchTree(); refetchAccounts(); }, 15000);
-    const autoTimer = setInterval(() => { void runAutoSwitch(); }, 30_000);
+    void watchSwitches();
+    const autoTimer = setInterval(() => { void watchSwitches(); }, 30_000);
     onCleanup(() => clearInterval(autoTimer));
     // A release shows as UPDATE within minutes: every 10 minutes, and when the
     // window comes back to the front (at most once a minute).
@@ -1102,7 +1118,7 @@ export default function App() {
                 {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
-              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())}
+              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
                 machine={connected().find((s) => s.id === serverOf(id()))?.name}
                 signIn={() => (
                   // Shown while `signInNeeded` holds; the card itself is created once,
@@ -1142,6 +1158,7 @@ export default function App() {
           active={accountsServer()} notify={notifySettings()} onNotify={(n) => { setNotifySettings(n); saveNotify(n); }}
           onTestSound={(k) => { const a = sounds[k]; a.currentTime = 0; a.play().catch(() => {}); }}
           accounts={accounts()?.managed !== false ? accounts()?.accounts ?? [] : []} accountsWhere={accountsServerName()}
+          autoSwitch={autoSwitch() ?? null} onAutoSwitch={saveAutoSwitch}
           chatDefaults={chatDefaults()} onChatDefaults={(d) => { setChatDefaults(d); saveChatDefaults(d); }}
           models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
           onClose={closePrefs} />
