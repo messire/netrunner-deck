@@ -79,6 +79,13 @@ protocol, shared with deck-server) and `sha2` (the account hash).
   quotes at the round's revision, approval only for the checked revision,
   budgets, the subscription wait; its own journal (intent before a role's
   task) and recovery.
+- `queue` (OR-06, [ADR 0012](../../../docs/adr/0012-queue-and-memory.md)):
+  `Queue` and `plan` — jobs started by priority and wait within limits per
+  session, workspace, account and server; dependencies; holds on the
+  subscription's state; its journal (intent before a start) and recovery.
+- `memory` (OR-06, ADR 0012): `Memory` — the user's rules, facts and notes
+  per account, project and task; unverified agent notes; bounded word
+  search; text kept apart from the journal so a delete erases it.
 
 ## Tests
 
@@ -91,5 +98,5 @@ cargo clippy -p deck-runtime --all-targets -- -D warnings
 for the CLI (`cargo test` builds it). CI: `.github/workflows/agent-runtime.yml` (this branch and pull requests,
 Linux and Windows) and `deck-server.yml` on `main`. No test needs an account,
 network access or money. `tests/context.rs` covers contexts, artifacts and
-the handoff baseline. `tests/tools.rs` covers Deck's tools, `tests/workflow.rs` workflows. `server/scripts/orch_e2e.py` drives `deck.orch.*`
-(turns, tasks, contexts, tools, workflows) on a real deck-server with the fake agent.
+the handoff baseline. `tests/tools.rs` covers Deck's tools, `tests/workflow.rs` workflows, `tests/queue.rs` the queue, `tests/memory.rs` the memory. `server/scripts/orch_e2e.py` drives `deck.orch.*`
+(turns, tasks, contexts, tools, memory, workflows, the queue) on a real deck-server with the fake agent.
