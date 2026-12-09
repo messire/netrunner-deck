@@ -28,9 +28,19 @@ by Deck when the limits allow, in order of priority and wait.
   account is ready again.
 * Durability. The queue is a journal. A start is written as an intent,
   then the task is started, then its outcome. After a restart an open
-  intent is settled from the task engine's own record (a task that has
-  turns or left `queued` was started) and is never started twice.
-* Back-pressure. At most 100 unfinished jobs; one job per task.
+  intent is settled from the task engine's own record (a task that left
+  `queued` was started) and is never started twice. A started job whose
+  task is back in `queued` (the send never reached the session) waits
+  again.
+* Back-pressure. At most 100 unfinished jobs; one job per task. A start the
+  engine refuses (the session is busy with the user's own turn, say) is
+  not tried again for 15 s, doubling up to 5 minutes; such a try does not
+  change the job's version, so the user's cancel is not refused for it.
+* Billing is read only for the sessions of jobs that could start now, once
+  per session per pass (each read runs the agent's `auth status`).
+* One gate. A start by the queue and a start of a workflow's role are
+  decided and made one at a time, so both see each other's starts against
+  the workspace and account limits.
 * Cancel. Cancelling a job cancels its task and its tool calls; jobs that
   depend on it are skipped. A failed job ends only its dependents.
 
@@ -48,11 +58,12 @@ through the `deck_memory_search` tool, which the user grants per task.
   (`deck_memory_note`), always unverified, naming the task that wrote
   them. A search returns verified records first and marks each one, and
   says that unverified notes are hints. The user may confirm a note (it
-  becomes a fact), revise any record by version, or delete it. An agent
+  becomes a fact or a rule), revise any record by version, or delete it. An agent
   cannot revise, confirm or delete.
 * Provenance. Every record has its id, scope, kind, origin, version and
   times, and an optional expiry after which a search no longer returns it.
-* Bounds. 2000 bytes per record, 8 tags, 2000 records per account; a
+* Bounds. 2000 bytes per record, 8 tags, 2000 records per account (of them
+  at most 50 notes of one task's agent); a
   search returns at most 20 records and 8000 bytes, with the number left
   out. Matching is plain word matching: no model, no embedding service.
 * Secrets. Text or tags that look like a credential are refused.
@@ -68,5 +79,11 @@ through the `deck_memory_search` tool, which the user grants per task.
   OS level (ADR 0010 says what checks may run).
 * The account limit is Deck's own cap. The service decides the real limit;
   the queue only stops starting turns once the service reported it.
+* Deck's local API trusts the OS user. An agent's shell runs as that user
+  and could call it directly (add a rule, change the queue) rather than
+  through the note-only tool: the trust split between the user's records
+  and an agent's notes holds against what the agent is given, not against
+  an agent that deliberately goes around Deck. Use a separate OS account or
+  OS isolation where that matters.
 * Records stay readable in the server's data folder to anyone with access
   to the user's files; they are not encrypted.

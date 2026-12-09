@@ -43,6 +43,21 @@ fn with_queue<T>(f: impl FnOnce(&mut Queue) -> Result<T, QueueError>) -> Result<
     f(guard.as_mut().expect("opened above")).map_err(q_error)
 }
 
+/// Jobs whose last start was refused, and until when they rest.
+fn backoff() -> std::sync::MutexGuard<'static, HashMap<String, u64>> {
+    static B: OnceLock<Mutex<HashMap<String, u64>>> = OnceLock::new();
+    B.get_or_init(Default::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Held while a start is decided and made, by the queue's tick and by a
+/// workflow's role: the workspace and account limits see every start.
+pub(super) fn start_gate() -> std::sync::MutexGuard<'static, ()> {
+    static G: Mutex<()> = Mutex::new(());
+    G.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// One tick at a time: a start is decided on what the last one did.
 fn ticking() -> std::sync::MutexGuard<'static, ()> {
     static T: Mutex<()> = Mutex::new(());
@@ -75,7 +90,9 @@ fn settle_intents() {
         let started = with_engine(|e| e.get(&j.spec.task).ok())
             .ok()
             .flatten()
-            .is_some_and(|t| t.turns_used() > 0 || t.state != TaskState::Queued);
+            // Back in `queued` (a send that never left, or never tried): not
+            // started, whatever turns it had before.
+            .is_some_and(|t| t.state != TaskState::Queued);
         let entry = if started {
             QueueEntry::Started { job, key }
         } else {
@@ -101,6 +118,9 @@ fn ended(state: &TaskState) -> Option<(JobEnd, String)> {
 
 pub(super) fn tick() {
     let _t = ticking();
+    // Starts by the queue and by workflows are decided one at a time, on
+    // what the other last started.
+    let _g = start_gate();
     let Ok((jobs, limits)) = with_queue(|q| Ok((q.jobs().clone(), q.limits()))) else {
         return;
     };
@@ -138,6 +158,12 @@ pub(super) fn tick() {
                         reason: format!("waits for the subscription: {}", reasons.join("; ")),
                     })
                 }
+                // The send never left (the session was busy or unreachable):
+                // the engine put the task back; so does the queue.
+                (JobState::Started { .. }, TaskState::Queued) => Some(QueueEntry::Requeued {
+                    job: j.spec.id.clone(),
+                    reason: "the start did not reach the session; it is tried again".into(),
+                }),
                 _ => None,
             }
         };
@@ -160,48 +186,77 @@ pub(super) fn tick() {
             workspace: t.spec.workspace.clone(),
             identity: t.spec.identity.clone(),
         })
+        .chain(
+            super::active()
+                .iter()
+                .filter(|(_, (owner, _))| !owner.starts_with(super::TASK_OWNER))
+                .map(|(pane, _)| Busy {
+                    // A turn the user started outside a task: its session only.
+                    pane: pane.clone(),
+                    workspace: None,
+                    identity: String::new(),
+                }),
+        )
         .collect();
-    // 3. Billing: an account whose limit is reached holds all its jobs;
-    // any other reason holds the session it was seen on.
+    let now = deck_runtime::store::now_ms();
+    let resting: HashMap<String, u64> = backoff()
+        .iter()
+        .filter(|(_, until)| **until > now)
+        .map(|(j, u)| (j.clone(), *u))
+        .collect();
+    let jobs: std::collections::BTreeMap<_, _> = jobs
+        .into_iter()
+        .filter(|(id, _)| !resting.contains_key(id))
+        .collect();
+    // 3. Billing, read only for the sessions of jobs that could start now
+    // (each probe runs the agent's `auth status`), once per session. An
+    // account whose limit is reached holds all its jobs; any other reason
+    // holds the session it was seen on. Planned again until every planned
+    // start was checked.
     let mut blocked: HashMap<String, String> = HashMap::new();
-    for j in jobs.values().filter(|j| j.state == JobState::Waiting) {
-        if blocked.contains_key(&j.spec.identity) || blocked.contains_key(&j.spec.pane) {
-            continue;
+    let mut probed: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let plan = loop {
+        let plan = queue::plan(&jobs, &busy, &blocked, &limits, now);
+        let unprobed: Vec<&JobSpec> = plan
+            .start
+            .iter()
+            .filter_map(|id| jobs.get(id))
+            .map(|j| &j.spec)
+            .filter(|s| !probed.contains(&s.pane))
+            .collect();
+        if unprobed.is_empty() {
+            break plan;
         }
-        match ServerHost.billing(&j.spec.pane, None) {
-            Ok(b) if b.mode == BillingMode::Subscription => {
-                if b.identity.as_deref() != Some(j.spec.identity.as_str()) {
+        for s in unprobed {
+            probed.insert(s.pane.clone());
+            match ServerHost.billing(&s.pane, None) {
+                Ok(b) if b.mode == BillingMode::Subscription => {
+                    if b.identity.as_deref() != Some(s.identity.as_str()) {
+                        blocked.insert(
+                            s.pane.clone(),
+                            "the session now uses another account".into(),
+                        );
+                    }
+                }
+                Ok(b) if b.mode == BillingMode::LimitReached => {
+                    let when = b
+                        .resets_at_ms
+                        .map(|t| format!(" · resets at {t}"))
+                        .unwrap_or_default();
                     blocked.insert(
-                        j.spec.pane.clone(),
-                        "the session now uses another account".into(),
+                        s.identity.clone(),
+                        format!("the subscription's limit is reached{when}"),
                     );
                 }
-            }
-            Ok(b) if b.mode == BillingMode::LimitReached => {
-                let when = b
-                    .resets_at_ms
-                    .map(|t| format!(" · resets at {t}"))
-                    .unwrap_or_default();
-                blocked.insert(
-                    j.spec.identity.clone(),
-                    format!("the subscription's limit is reached{when}"),
-                );
-            }
-            Ok(b) => {
-                blocked.insert(j.spec.pane.clone(), b.reasons.join("; "));
-            }
-            Err(e) => {
-                blocked.insert(j.spec.pane.clone(), format!("the session: {e}"));
+                Ok(b) => {
+                    blocked.insert(s.pane.clone(), b.reasons.join("; "));
+                }
+                Err(e) => {
+                    blocked.insert(s.pane.clone(), format!("the session: {e}"));
+                }
             }
         }
-    }
-    let plan = queue::plan(
-        &jobs,
-        &busy,
-        &blocked,
-        &limits,
-        deck_runtime::store::now_ms(),
-    );
+    };
     for (job, why) in &plan.skip {
         let _ = with_queue(|q| {
             q.write(QueueEntry::Ended {
@@ -233,12 +288,22 @@ pub(super) fn tick() {
             e.start(&j.spec.task, t.version)
         });
         let entry = match started {
-            Ok(Ok(_)) => QueueEntry::Started { job, key },
-            Ok(Err(e)) => QueueEntry::NotStarted {
-                job,
-                key,
-                reason: e.to_string(),
-            },
+            Ok(Ok(_)) => {
+                backoff().remove(&job);
+                QueueEntry::Started { job, key }
+            }
+            Ok(Err(e)) => {
+                // Not tried again at once: 15 s, doubling up to 5 minutes.
+                let mut b = backoff();
+                let prev = b.get(&job).map(|u| u.saturating_sub(now)).unwrap_or(0);
+                let wait = (prev * 2).clamp(15_000, 300_000);
+                b.insert(job.clone(), now + wait);
+                QueueEntry::NotStarted {
+                    job,
+                    key,
+                    reason: e.to_string(),
+                }
+            }
             Err(e) => QueueEntry::NotStarted {
                 job,
                 key,

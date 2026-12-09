@@ -29,7 +29,13 @@ export default function OrchQueue(p: { server: string; pane: string }) {
     if (!g) return;
     const ok = await run(async () => {
       const { task } = await api.orchCall<{ task: OrchTask }>(p.server, "task.create", { pane_id: p.pane, goal: g });
-      await api.orchCall(p.server, "queue.enqueue", { task_id: task.spec.id, priority: prio(), after: after() ? [after()] : [] });
+      try {
+        await api.orchCall(p.server, "queue.enqueue", { task_id: task.spec.id, priority: prio(), after: after() ? [after()] : [] });
+      } catch (e) {
+        // Not queued: the new task is not left behind.
+        await api.orchCall(p.server, "task.cancel", { task_id: task.spec.id, version: task.version }).catch(() => {});
+        throw e;
+      }
     });
     if (ok) { setGoal(""); setAfter(""); }
   };

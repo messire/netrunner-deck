@@ -280,6 +280,7 @@ fn start_role(wf: &Workflow, role: Role) {
     if ours {
         // Within the queue's limits; otherwise it stays queued and the
         // poller starts it when there is room.
+        let _g = super::queue::start_gate();
         if room(&task.spec) {
             let _ = with_engine(|e| e.start(&task.spec.id, task.version));
         }
@@ -312,6 +313,7 @@ fn observe(wf: &Workflow, role: Role, task_id: &str) -> bool {
         task::TaskState::Queued => {
             // Journaled but not started (a restart came between, or no
             // room in the queue's limits yet).
+            let _g = super::queue::start_gate();
             if room(&t.spec) {
                 let _ = with_engine(|e| e.start(task_id, t.version));
             }
@@ -635,8 +637,10 @@ pub(super) fn call(method: &str, params: &Value) -> Reply {
         "create" => {
             let spec = spec_from(params)?;
             let wf = with_workflows(|w| w.create(spec))?;
-            drive(&wf.spec.id);
-            Ok(view(&get(&wf.spec.id).unwrap_or(wf)))
+            // The poller drives it (a check may run long; this call does
+            // not wait for it).
+            ensure_poller();
+            Ok(view(&wf))
         }
         "get" => {
             let id = need("workflow_id")?;
@@ -688,8 +692,13 @@ pub(super) fn call(method: &str, params: &Value) -> Reply {
                 return Err(("invalid_state", "the workflow is not waiting".into()));
             };
             let t = with_engine(|e| e.get(task))?.map_err(super::task_error)?;
-            with_engine(|e| e.start(task, t.version))?.map_err(super::task_error)?;
-            drive(&id);
+            {
+                let _g = super::queue::start_gate();
+                super::queue::room_for(&t.spec.pane, t.spec.workspace.as_deref(), &t.spec.identity)
+                    .map_err(|why| ("busy", why))?;
+                with_engine(|e| e.start(task, t.version))?.map_err(super::task_error)?;
+            }
+            ensure_poller();
             Ok(view(&get(&id).unwrap_or(wf)))
         }
         other => Err((

@@ -122,6 +122,14 @@ pub fn auth_status(
     for (k, v) in env {
         cmd.env(k, v);
     }
+    // deck-server has no console: without this every probe would open a
+    // console window of its own.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("could not run auth status: {e}"))?;

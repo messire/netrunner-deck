@@ -28,6 +28,9 @@ pub const MAX_TAGS: usize = 8;
 pub const MAX_TAG_BYTES: usize = 40;
 /// Live records of one account at most.
 pub const MAX_RECORDS: usize = 2000;
+/// Live notes one task's agent may keep at most (the rest of the
+/// account's room stays the user's).
+pub const MAX_NOTES_PER_TASK: usize = 50;
 pub const MAX_RESULTS: usize = 20;
 pub const DEFAULT_RESULTS: usize = 5;
 /// A search answers with this much text at most.
@@ -502,6 +505,16 @@ impl Memory {
                 "only a task's agent adds notes this way".into(),
             ));
         };
+        let mine = self
+            .heads
+            .values()
+            .filter(|h| h.origin == Origin::Agent { task: task.clone() })
+            .count();
+        if mine >= MAX_NOTES_PER_TASK {
+            return Err(MemoryError::Denied(format!(
+                "this task keeps {mine} notes already, its limit"
+            )));
+        }
         let scope = if for_project {
             let Some(path) = asker.project.clone() else {
                 return Err(MemoryError::Denied("the task has no project folder".into()));

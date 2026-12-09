@@ -566,3 +566,27 @@ fn a_journaled_queue_survives_many_restarts_without_double_starts() {
         }
     }
 }
+
+#[test]
+fn a_tried_start_does_not_change_the_jobs_version() {
+    let dir = temp_dir("queue-version");
+    let mut q = Queue::open(&dir).unwrap();
+    q.enqueue(spec("j1", "p1", "w1", A, 1, &[], 0)).unwrap();
+    let v = q.get("j1").unwrap().version;
+    q.write(QueueEntry::StartIntent {
+        job: "j1".into(),
+        key: "k".into(),
+    })
+    .unwrap();
+    q.write(QueueEntry::NotStarted {
+        job: "j1".into(),
+        key: "k".into(),
+        reason: "busy".into(),
+    })
+    .unwrap();
+    let j = q.get("j1").unwrap();
+    assert_eq!((j.version, &j.state), (v, &JobState::Waiting));
+    assert_eq!(j.why.as_deref(), Some("busy"));
+    // The user's cancel with the version they saw still applies.
+    q.cancel("j1", v).unwrap();
+}

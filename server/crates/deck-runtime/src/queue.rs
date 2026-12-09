@@ -369,7 +369,14 @@ fn fold(
         QueueEntry::Prioritized { priority, .. } => j.spec.priority = *priority,
         _ => {}
     }
-    j.version += 1;
+    // A start that was only tried leaves the job as it was: the user's
+    // version-checked cancel or reprioritize is not refused for it.
+    if !matches!(
+        entry,
+        QueueEntry::StartIntent { .. } | QueueEntry::NotStarted { .. }
+    ) {
+        j.version += 1;
+    }
     j.updated_ms = at_ms;
 }
 

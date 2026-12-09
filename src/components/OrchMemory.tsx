@@ -62,7 +62,9 @@ export default function OrchMemory(p: { server: string; pane: string }) {
             <div class="orch-task-acts">
               <Show when={!r.verified}>
                 <button class="abtn" disabled={busy()} title="you vouch for it: it becomes a fact"
-                  onClick={() => void run("confirm", { id: r.id, version: r.version, kind: "fact" })}>CONFIRM</button>
+                  onClick={() => void run("confirm", { id: r.id, version: r.version, kind: "fact" })}>AS FACT</button>
+                <button class="abtn" disabled={busy()} title="you vouch for it: it becomes a rule"
+                  onClick={() => void run("confirm", { id: r.id, version: r.version, kind: "rule" })}>AS RULE</button>
               </Show>
               <button class="xbtn" disabled={busy()} title="delete: the text is erased"
                 onClick={() => void run("delete", { id: r.id, version: r.version })}>×</button>
