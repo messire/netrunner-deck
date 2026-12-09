@@ -336,6 +336,22 @@ impl Host {
         }
     }
 
+    /// A newer host runs this pane (the server restarted and started it
+    /// again): stop `claude` and end, so one session never runs twice.
+    fn retire(&self) -> ! {
+        if let Some(mut child) = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take()
+        {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+        eprintln!("deck-server agent: a newer host runs this pane; ending");
+        std::process::exit(0);
+    }
+
     fn request_line(&self, method: &str) -> String {
         let started_by = std::env::var(STARTED_BY_ENV).ok().filter(|s| !s.is_empty());
         json!({
@@ -370,6 +386,9 @@ impl Host {
             }
         }
         let reply = String::from_utf8_lossy(&reply);
+        if reply.contains(deck_agent::SUPERSEDED) {
+            self.retire();
+        }
         if !reply.contains("\"result\"") {
             return Err(io::Error::other(format!(
                 "{method} refused: {}",

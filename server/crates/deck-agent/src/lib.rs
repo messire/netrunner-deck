@@ -260,6 +260,25 @@ pub enum Op {
 /// The build a host or server was made from: the commit CI builds, else the
 /// crate version (local builds). A host whose build differs from its
 /// server's is upgraded (see [`Op::Upgrade`]).
+/// The error a host gets when a newer host runs its pane; it then ends.
+pub const SUPERSEDED: &str = "agent_superseded";
+
+/// When the host with this epoch (`<pid>-<unix ms>`) started.
+fn epoch_started_ms(epoch: &str) -> Option<u64> {
+    epoch.rsplit_once('-')?.1.parse().ok()
+}
+
+/// `epoch` started before `current`: an older host of the same pane. On
+/// Windows a restarted server starts the pane's host again while the old
+/// one, cut from its terminal, keeps running and reconnects; the server
+/// refuses it ([`SUPERSEDED`]) so one session never runs `claude` twice.
+/// On Linux the host lives through a restart (or re-execs itself on an
+/// update, keeping its pid with a later time), so it is never older than
+/// the pane's current host.
+pub fn older_epoch(epoch: &str, current: &str) -> bool {
+    matches!((epoch_started_ms(epoch), epoch_started_ms(current)), (Some(a), Some(b)) if a < b)
+}
+
 pub fn build_id() -> &'static str {
     option_env!("HERDR_BUILD_COMMIT").unwrap_or(concat!("local-", env!("CARGO_PKG_VERSION")))
 }

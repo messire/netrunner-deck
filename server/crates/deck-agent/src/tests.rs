@@ -323,3 +323,15 @@ fn refused_control_requests_are_recognised() {
     let ok = json!({"type":"control_response","response":{"subtype":"success","request_id":"deck-mode-3"}});
     assert_eq!(control_error(&ok), None);
 }
+
+#[test]
+fn an_older_host_of_a_pane_is_superseded() {
+    assert!(older_epoch("4100-1796839000000", "5200-1796839500000"));
+    assert!(!older_epoch("5200-1796839500000", "4100-1796839000000"));
+    assert!(!older_epoch("4100-1796839000000", "4100-1796839000000"));
+    // An upgrade re-exec keeps the pid with a later start: the newer one.
+    assert!(older_epoch("4100-1796839000000", "4100-1796839000900"));
+    // Nothing known (no host yet, an odd epoch): never refused.
+    assert!(!older_epoch("4100-1796839000000", ""));
+    assert!(!older_epoch("odd", "4100-1796839000000"));
+}

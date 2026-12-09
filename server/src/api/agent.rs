@@ -203,6 +203,11 @@ pub(crate) fn handle(
         ("list", _) => Ok(list()),
         ("result", Some(pane)) => last_result(&pane),
         ("attach", _) => attach(&params),
+        ("host" | "inbox", Some(pane))
+            if epoch.as_deref().is_some_and(|e| superseded(&pane, e)) =>
+        {
+            Err((SUPERSEDED, "a newer host runs this pane".into()))
+        }
         ("host", Some(pane)) => match epoch {
             Some(epoch) => {
                 let started_by = params
@@ -376,6 +381,14 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
     Ok(json!({ "queued": true }))
 }
 
+use deck_agent::SUPERSEDED;
+
+fn superseded(pane_id: &str, epoch: &str) -> bool {
+    registry()
+        .get(pane_id)
+        .is_some_and(|a| deck_agent::older_epoch(epoch, &a.epoch))
+}
+
 /// The host's event connection: read `{"seq","msg"}` lines until it closes.
 fn host(
     id: &str,
@@ -403,7 +416,14 @@ fn host(
         while running.load(Ordering::Relaxed) {
             match poll_local_stream_read_count(stream, &mut buf)? {
                 LocalStreamReadCount::Closed => break,
-                LocalStreamReadCount::Pending => std::thread::sleep(POLL),
+                LocalStreamReadCount::Pending => {
+                    // A newer host took the pane: let this one go (it is
+                    // refused when it reconnects, and ends).
+                    if superseded(pane_id, epoch) {
+                        break;
+                    }
+                    std::thread::sleep(POLL);
+                }
                 LocalStreamReadCount::Data(n) => {
                     pending.extend_from_slice(&buf[..n]);
                     while let Some(end) = pending.iter().position(|b| *b == b'\n') {
