@@ -122,7 +122,7 @@ export default function App() {
   });
   const [offline, setOffline] = createSignal<string | null>(null);
 
-  // ---- servers (docs/plan/DECK-SERVERS-UI.md) --------------------------------
+  // ---- servers (docs/architecture.md) ----------------------------------------
   // Connection lives in PREFERENCES; the deck tab's menu only filters what is shown.
   const [servers, { refetch: refetchServers, mutate: setServers }] = createResource<ServersView | undefined>(async (_, { value }) => {
     try { return await api.servers(); } catch (e) {

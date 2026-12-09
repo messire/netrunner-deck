@@ -1,5 +1,5 @@
 /**
- * Several servers at once (docs/plan/DECK-SERVERS-UI.md). Pane, tab and
+ * Several servers at once (docs/architecture.md). Pane, tab and
  * workspace ids repeat across servers (`w1:p1` exists on each), so the
  * webview never sees a bare server id: `api.ts` tags every id that comes in
  * as `<server>|<id>` and splits it again on the way out. Everything above the

@@ -1,7 +1,7 @@
-//! The runtime contract (roadmap S0): exactly the part of a terminal/agent
-//! server that Deck uses, behind one object-safe trait. `HerdrRuntime` is the
-//! current implementation, a thin adapter over `herdr.rs`; the own server gets
-//! its own adapter later (S5) on the same contract.
+//! The runtime contract: exactly the part of a terminal/agent server that
+//! Deck uses, behind one object-safe trait. `HerdrRuntime` is the
+//! implementation, a thin adapter over `herdr.rs`, for Herdr and deck-server
+//! alike (deck-server speaks the same protocol).
 //!
 //! One `Runtime` instance stands for one server; `servers::Registry` holds one
 //! per connected server. Nothing outside this file calls

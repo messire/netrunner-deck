@@ -1,5 +1,6 @@
-//! `deck-server` does not update itself (Deck ships it). Only the version
-//! type and the no-op hooks the shared app/server code calls remain.
+//! Herdr's own updater is left out of `deck-server`: deck-server updates
+//! itself in `self_update.rs`. Only the version type and the no-op hooks
+//! the shared app/server code calls remain.
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Version {

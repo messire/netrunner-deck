@@ -5,7 +5,7 @@
 //! `deck-server.json` (the commit the binaries were built from, and a name and
 //! SHA-256 per CPU architecture) next to the binaries. By default it is the
 //! `deck-server-latest` release of the repo, which CI refreshes on every push
-//! to the deck-server branch.
+//! to main that touches the server.
 //!
 //! When the source names another commit than the one this binary was built
 //! from, the new binary is downloaded, checked, put in place of the running

@@ -1,4 +1,4 @@
-//! The servers Deck talks to (docs/plan/DECK-SERVERS-UI.md).
+//! The servers Deck talks to (docs/architecture.md, "Подключение").
 //!
 //! * **Discovery** finds local Herdr-protocol servers: in each known app dir
 //!   (`herdr`, `herdr-dev`, `deck-server`, `deck-server-dev`) the root
