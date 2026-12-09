@@ -1,0 +1,680 @@
+{
+ "agent": {
+  "version": "2.1.336",
+  "plan": "Claude Team"
+ },
+ "results": [
+  {
+   "task": "fix-test",
+   "mode": "minimal",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 16.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 6,
+    "complete": true
+   },
+   "output": {
+    "known": 881,
+    "complete": true
+   },
+   "handoff_bytes": 1047,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "fix-test",
+   "mode": "orchestrated",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 149c90d991e1",
+   "seconds": 30.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 14,
+    "complete": true
+   },
+   "output": {
+    "known": 1549,
+    "complete": true
+   },
+   "handoff_bytes": 3733,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "minimal",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 16.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 612,
+    "complete": true
+   },
+   "handoff_bytes": 718,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "orchestrated",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 1b868cbcd0b6",
+   "seconds": 50.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 32,
+    "complete": true
+   },
+   "output": {
+    "known": 3096,
+    "complete": true
+   },
+   "handoff_bytes": 3437,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "minimal",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 14.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 781,
+    "complete": true
+   },
+   "handoff_bytes": 1036,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "orchestrated",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 5fd6e88b0dcd",
+   "seconds": 52.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 20,
+    "complete": true
+   },
+   "output": {
+    "known": 1443,
+    "complete": true
+   },
+   "handoff_bytes": 3653,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "minimal",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 18.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 1579,
+    "complete": true
+   },
+   "handoff_bytes": 1504,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "orchestrated",
+   "rep": 1,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 8f6f08451f08",
+   "seconds": 36.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 16,
+    "complete": true
+   },
+   "output": {
+    "known": 2403,
+    "complete": true
+   },
+   "handoff_bytes": 4769,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "fix-test",
+   "mode": "orchestrated",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 149c90d991e1",
+   "seconds": 28.0,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 14,
+    "complete": true
+   },
+   "output": {
+    "known": 1408,
+    "complete": true
+   },
+   "handoff_bytes": 3565,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "fix-test",
+   "mode": "minimal",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 16.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 6,
+    "complete": true
+   },
+   "output": {
+    "known": 840,
+    "complete": true
+   },
+   "handoff_bytes": 1062,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "orchestrated",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 1b868cbcd0b6",
+   "seconds": 34.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 20,
+    "complete": true
+   },
+   "output": {
+    "known": 1873,
+    "complete": true
+   },
+   "handoff_bytes": 3267,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "minimal",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 12.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 6,
+    "complete": true
+   },
+   "output": {
+    "known": 664,
+    "complete": true
+   },
+   "handoff_bytes": 803,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "orchestrated",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 5fd6e88b0dcd",
+   "seconds": 58.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 20,
+    "complete": true
+   },
+   "output": {
+    "known": 1477,
+    "complete": true
+   },
+   "handoff_bytes": 3680,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "minimal",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 14.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 720,
+    "complete": true
+   },
+   "handoff_bytes": 1071,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "orchestrated",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 1dc1efd70895",
+   "seconds": 40.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 16,
+    "complete": true
+   },
+   "output": {
+    "known": 2548,
+    "complete": true
+   },
+   "handoff_bytes": 4909,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "minimal",
+   "rep": 2,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 22.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 1546,
+    "complete": true
+   },
+   "handoff_bytes": 1430,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "fix-test",
+   "mode": "minimal",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 14.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 6,
+    "complete": true
+   },
+   "output": {
+    "known": 790,
+    "complete": true
+   },
+   "handoff_bytes": 1032,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "fix-test",
+   "mode": "orchestrated",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 149c90d991e1",
+   "seconds": 30.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 14,
+    "complete": true
+   },
+   "output": {
+    "known": 1412,
+    "complete": true
+   },
+   "handoff_bytes": 3538,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "minimal",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 14.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 617,
+    "complete": true
+   },
+   "handoff_bytes": 673,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "big-log",
+   "mode": "orchestrated",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 1b868cbcd0b6",
+   "seconds": 46.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 28,
+    "complete": true
+   },
+   "output": {
+    "known": 2872,
+    "complete": true
+   },
+   "handoff_bytes": 3474,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "minimal",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 14.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 730,
+    "complete": true
+   },
+   "handoff_bytes": 970,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "slow-build",
+   "mode": "orchestrated",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 5fd6e88b0dcd",
+   "seconds": 54.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 20,
+    "complete": true
+   },
+   "output": {
+    "known": 1397,
+    "complete": true
+   },
+   "handoff_bytes": 3600,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "minimal",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "answered",
+   "reason": "the task answered; your review decides",
+   "seconds": 20.0,
+   "rounds": 1,
+   "turns": {
+    "executor": 1
+   },
+   "turns_total": 1,
+   "input": {
+    "known": 8,
+    "complete": true
+   },
+   "output": {
+    "known": 1621,
+    "complete": true
+   },
+   "handoff_bytes": 1558,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  },
+  {
+   "task": "multi-part",
+   "mode": "orchestrated",
+   "rep": 3,
+   "passed": true,
+   "verdict": "checks pass",
+   "outcome": "approved",
+   "reason": "checks passed and the judge approved revision 7ebf3d8f83fa",
+   "seconds": 38.1,
+   "rounds": 1,
+   "turns": {
+    "critic": 1,
+    "executor": 1,
+    "judge": 1
+   },
+   "turns_total": 3,
+   "input": {
+    "known": 16,
+    "complete": true
+   },
+   "output": {
+    "known": 2548,
+    "complete": true
+   },
+   "handoff_bytes": 4925,
+   "artifact_bytes": 0,
+   "limit_stop": false,
+   "permission_waits": 0
+  }
+ ]
+}
