@@ -295,6 +295,12 @@ mod tests {
     }
 
     #[test]
+    fn the_active_account_is_checked_within_30_s() {
+        assert_eq!(crate::usage_ttl(true), std::time::Duration::from_secs(30));
+        assert!(crate::usage_ttl(false) >= crate::usage_ttl(true));
+    }
+
+    #[test]
     fn settings_round_trip_and_normalize() {
         let dir = std::env::temp_dir().join(format!(
             "deck-autoswitch-{}-{}",

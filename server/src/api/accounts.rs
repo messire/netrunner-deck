@@ -30,10 +30,11 @@
 //! headless agent to start `claude` again at its next idle moment, so it
 //! runs under the new account.
 //!
-//! AUTO-SWITCH runs here, not in Deck: a background check every 2 minutes,
-//! and at once when a session's stream reports the plan's limit
-//! ([`limit_reached`]), switches to the next allowed account with room (at
-//! most once per 2 minutes). The last decision is the list's `switched`
+//! AUTO-SWITCH runs here, not in Deck: a background check every 30 s (the
+//! active account's usage is cached at most 30 s), and at once when a
+//! session's stream reports the plan's limit ([`limit_reached`]), switches
+//! to the next allowed account with room. After a switch that happened the
+//! next one waits 2 minutes; checks without a switch never wait. The last decision is the list's `switched`
 //! (`{at_ms, from, to, reason, continued, wait_until}`; `to: null` = no
 //! account had room, sessions wait until `wait_until`): the
 //! `deck.accounts.switched` event connected Decks pick up with the list.
@@ -204,7 +205,7 @@ fn with_switched(mut list: Value) -> Value {
     list
 }
 
-const CHECK_EVERY: Duration = Duration::from_secs(120);
+const CHECK_EVERY: Duration = Duration::from_secs(30);
 const PAUSE: Duration = Duration::from_secs(120);
 
 static TRIGGER: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
@@ -277,14 +278,13 @@ fn check(forced: bool) {
     } else {
         "usage at the limit"
     };
-    let mut l = last();
-    l.at = Some(Instant::now());
-    drop(l);
     let event = match autoswitch::next_account(&list, &s, forced) {
         Some(n) => {
             let continued = crate::api::agent::continue_cut_turns();
             match accounts().switch(n) {
                 Ok(changed) => {
+                    // The pause after a switch: only a switch that happened starts it.
+                    last().at = Some(Instant::now());
                     restart_agents_if_changed(changed);
                     json!({ "at_ms": now_ms(), "from": from, "to": autoswitch::email_of(&list, n),
                         "reason": reason, "continued": continued, "wait_until": null })

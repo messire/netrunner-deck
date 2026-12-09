@@ -92,10 +92,12 @@ open. It moves into deck-server:
   shows and edits the settings of the selected server.
 * Trigger: a session's stream reports the limit (rate-limit error or
   `rate_limit_event` with the limit reached), or the periodic usage check
-  (every 2 min) finds the active account at >= 99.5% of 5h or 7d.
+  (every 30 s, as Deck did; the active account's usage is cached at most
+  30 s) finds the active account at >= 99.5% of 5h or 7d.
 * Action: switch to the next allowed account that is not exhausted
   (existing `switch`; agents restart `claude` at idle on the new login, as
-  now). At most once per 2 minutes per server. A `deck.accounts.switched`
+  now). After a switch that happened, the next one waits 2 minutes; a
+  check that switched nothing never delays the next. A `deck.accounts.switched`
   event tells connected Decks (notification, account badge).
 * Continue: each session whose turn ended on the limit gets one
   "continue" message after the switch, once its `claude` runs on the new
