@@ -1,0 +1,318 @@
+//! What a session knows about its own use (ADR 0007): context used and the
+//! window, the last turn's length and reply, the plan's 5-hour use as the
+//! stream reports it, and whether the plan's limit cut the turn. Read from
+//! the same events the chat gets; nothing is asked for.
+
+use serde_json::{json, Value};
+
+/// Environment variables that would let `claude` run on a paid API or
+/// another provider instead of the machine's subscription login. The host
+/// starts `claude` without them.
+pub const PROVIDER_ENV: &[&str] = &[
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_BEDROCK_BASE_URL",
+    "ANTHROPIC_VERTEX_BASE_URL",
+    "ANTHROPIC_VERTEX_PROJECT_ID",
+    "ANTHROPIC_FOUNDRY_API_KEY",
+    "ANTHROPIC_FOUNDRY_BASE_URL",
+    "ANTHROPIC_FOUNDRY_RESOURCE",
+    "AWS_BEARER_TOKEN_BEDROCK",
+    "CLAUDE_CODE_USE_BEDROCK",
+    "CLAUDE_CODE_USE_VERTEX",
+    "CLAUDE_CODE_USE_FOUNDRY",
+];
+
+/// The one paragraph Deck adds to every agent's system prompt: what exists
+/// around it, nothing it should do.
+pub fn runtime_prompt(server: &str) -> String {
+    format!(
+        "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
+{server}. The user sees every session of this server in Deck and can open, answer \
+or stop any of them. The command `deck-server work` in your shell reaches this \
+server: `work start [--cwd DIR] [--title T] [--model M] TASK` opens a new session \
+(another Claude Code chat) with TASK as its first message and prints its id; \
+`work list` shows the sessions you started and their state; `work wait ID...` blocks \
+until they are no longer working; `work result ID` prints a session's last reply; \
+`work send ID TEXT` gives it another message; `work stop ID` interrupts its turn. \
+`work meter` shows this server's accounts, their 5-hour and weekly use, and your \
+own context size."
+    )
+}
+
+/// The meter of one session, as its events go by.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Meter {
+    /// Tokens in the context at the last main-thread model call.
+    pub context_used: Option<u64>,
+    /// The model's context window, when a result named it.
+    pub context_window: Option<u64>,
+    /// Length of the last finished turn (ms).
+    pub turn_ms: Option<u64>,
+    /// The plan's 5-hour use (percent) the stream last reported.
+    pub five_hour_pct: Option<f64>,
+    /// The last turn's final reply.
+    pub last_result: Option<String>,
+    /// The plan's limit was reported during the current (or last) turn.
+    pub limit_hit: bool,
+    /// When the limit resets (unix seconds), if said.
+    pub limit_resets_at: Option<u64>,
+    /// Turns finished so far (results seen).
+    pub turns: u64,
+}
+
+fn u(v: Option<&Value>) -> Option<u64> {
+    v.and_then(Value::as_u64)
+}
+
+/// Tokens a model call's `usage` puts in the context.
+pub fn context_of(usage: &Value) -> Option<u64> {
+    let input = u(usage.get("input_tokens"))?;
+    Some(
+        input
+            + u(usage.get("cache_read_input_tokens")).unwrap_or(0)
+            + u(usage.get("cache_creation_input_tokens")).unwrap_or(0),
+    )
+}
+
+/// The plan's usage limit in one event: `Some(resets_at)` when it says the
+/// limit is reached (a rejected `rate_limit_event`, a `rate_limit` error, a
+/// 429 result, or a result that says so).
+pub fn limit_reached(msg: &Value) -> Option<Option<u64>> {
+    let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+    match kind {
+        "rate_limit_event" => {
+            let info = msg.get("rate_limit_info")?;
+            let rejected = info.get("status").and_then(Value::as_str) == Some("rejected");
+            rejected.then(|| u(info.get("resetsAt")))
+        }
+        "assistant" => {
+            (msg.get("error").and_then(Value::as_str) == Some("rate_limit")).then_some(None)
+        }
+        "result" => {
+            let status = u(msg.get("api_error_status")) == Some(429);
+            let text = msg
+                .get("result")
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let said = msg.get("is_error").and_then(Value::as_bool) == Some(true)
+                && (text.contains("hit your limit")
+                    || text.contains("usage limit")
+                    || text.contains("limit reached"));
+            (status || said).then_some(None)
+        }
+        _ => None,
+    }
+}
+
+impl Meter {
+    /// Feeds one event.
+    pub fn observe(&mut self, msg: &Value) {
+        let kind = msg.get("type").and_then(Value::as_str).unwrap_or("");
+        if let Some(resets) = limit_reached(msg) {
+            self.limit_hit = true;
+            self.limit_resets_at = resets.or(self.limit_resets_at);
+        }
+        match kind {
+            "assistant" => {
+                // A sub-agent's calls have their own context.
+                let main = msg.get("parent_tool_use_id").is_none_or(Value::is_null);
+                if let Some(used) = msg.pointer("/message/usage").and_then(context_of) {
+                    if main && used > 0 {
+                        self.context_used = Some(used);
+                    }
+                }
+            }
+            "rate_limit_event" => {
+                let info = msg.get("rate_limit_info").unwrap_or(&Value::Null);
+                let five = info
+                    .get("rateLimitType")
+                    .and_then(Value::as_str)
+                    .is_none_or(|t| t == "five_hour");
+                if let (true, Some(x)) = (five, info.get("utilization").and_then(Value::as_f64)) {
+                    // Reported as a fraction (0.42) by Claude Code.
+                    self.five_hour_pct = Some(if x <= 1.0 { x * 100.0 } else { x });
+                }
+            }
+            "result" => {
+                self.turns += 1;
+                self.turn_ms = u(msg.get("duration_ms")).or(self.turn_ms);
+                if let Some(text) = msg.get("result").and_then(Value::as_str) {
+                    self.last_result = Some(text.to_string());
+                }
+                let window = msg
+                    .get("modelUsage")
+                    .and_then(Value::as_object)
+                    .and_then(|m| m.values().filter_map(|v| u(v.get("contextWindow"))).max());
+                if window.is_some() {
+                    self.context_window = window;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A new user turn starts: the previous turn's limit no longer applies.
+    pub fn turn_started(&mut self) {
+        self.limit_hit = false;
+        self.limit_resets_at = None;
+    }
+
+    /// The window, or a guess from the model name when no result named it.
+    pub fn window_or(&self, model: Option<&str>) -> u64 {
+        self.context_window.unwrap_or_else(|| {
+            if model.is_some_and(|m| m.contains("[1m]")) {
+                1_000_000
+            } else {
+                200_000
+            }
+        })
+    }
+
+    pub fn to_json(&self, model: Option<&str>) -> Value {
+        json!({
+            "context_used": self.context_used,
+            "context_window": self.window_or(model),
+            "turn_ms": self.turn_ms,
+            "five_hour_pct": self.five_hour_pct,
+            "limit_hit": self.limit_hit,
+            "limit_resets_at": self.limit_resets_at,
+            "turns": self.turns,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Tracker;
+
+    fn assistant(input: u64, cached: u64, parent: Option<&str>) -> Value {
+        json!({"type":"assistant","parent_tool_use_id":parent,"message":{"usage":{
+            "input_tokens":input,"cache_read_input_tokens":cached,"cache_creation_input_tokens":10}}})
+    }
+
+    #[test]
+    fn context_follows_main_thread_calls_only() {
+        let mut m = Meter::default();
+        m.observe(&assistant(5, 1000, None));
+        assert_eq!(m.context_used, Some(1015));
+        m.observe(&assistant(1, 99_000, Some("toolu_1")));
+        assert_eq!(
+            m.context_used,
+            Some(1015),
+            "a sub-agent's context is not ours"
+        );
+        m.observe(&assistant(7, 2000, None));
+        assert_eq!(m.context_used, Some(2017));
+    }
+
+    #[test]
+    fn result_gives_turn_length_reply_and_window() {
+        let mut m = Meter::default();
+        assert_eq!(m.window_or(Some("opus")), 200_000);
+        assert_eq!(m.window_or(Some("opus[1m]")), 1_000_000);
+        m.observe(&json!({"type":"result","subtype":"success","duration_ms":4200,"result":"done.",
+            "modelUsage":{"claude-x":{"contextWindow":1000000},"claude-haiku":{"contextWindow":200000}}}));
+        assert_eq!(m.turn_ms, Some(4200));
+        assert_eq!(m.turns, 1);
+        assert_eq!(m.last_result.as_deref(), Some("done."));
+        assert_eq!(m.context_window, Some(1_000_000));
+        assert_eq!(m.to_json(None)["context_window"], 1_000_000);
+    }
+
+    #[test]
+    fn five_hour_use_from_rate_limit_events() {
+        let mut m = Meter::default();
+        m.observe(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","rateLimitType":"five_hour","utilization":0.42}}));
+        assert_eq!(m.five_hour_pct, Some(42.0));
+        m.observe(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed","rateLimitType":"seven_day","utilization":0.9}}));
+        assert_eq!(
+            m.five_hour_pct,
+            Some(42.0),
+            "a weekly figure is not the 5-hour one"
+        );
+        assert!(!m.limit_hit);
+    }
+
+    #[test]
+    fn limit_signals() {
+        let rejected = json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1800003600u64}});
+        assert_eq!(limit_reached(&rejected), Some(Some(1_800_003_600)));
+        assert_eq!(
+            limit_reached(&json!({"type":"assistant","error":"rate_limit"})),
+            Some(None)
+        );
+        assert_eq!(
+            limit_reached(
+                &json!({"type":"result","is_error":true,"result":"You've hit your limit · resets 3pm"})
+            ),
+            Some(None)
+        );
+        assert_eq!(
+            limit_reached(&json!({"type":"result","api_error_status":429})),
+            Some(None)
+        );
+        assert_eq!(
+            limit_reached(
+                &json!({"type":"result","is_error":false,"result":"usage limit explained"})
+            ),
+            None
+        );
+        assert_eq!(
+            limit_reached(
+                &json!({"type":"rate_limit_event","rate_limit_info":{"status":"allowed"}})
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn a_new_user_turn_clears_the_limit() {
+        let mut t = Tracker::default();
+        t.observe(&json!({"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":7}}));
+        t.observe(&json!({"type":"result","is_error":true,"result":"You've hit your limit"}));
+        assert!(t.meter.limit_hit);
+        assert_eq!(t.meter.limit_resets_at, Some(7));
+        t.observe(&json!({"type":"user","message":{"role":"user","content":"continue"}}));
+        assert!(!t.meter.limit_hit);
+    }
+
+    #[test]
+    fn runtime_prompt_is_short_and_descriptive() {
+        let p = runtime_prompt("box");
+        let words = p.split_whitespace().count();
+        assert!((60..=160).contains(&words), "{words} words");
+        assert!(p.contains("machine box."));
+        assert!(
+            !p.contains('"'),
+            "no quotes: claude may be a .cmd on Windows"
+        );
+        for cmd in [
+            "work start",
+            "work list",
+            "work wait",
+            "work result",
+            "work send",
+            "work stop",
+            "work meter",
+        ] {
+            assert!(p.contains(cmd), "{cmd}");
+        }
+        assert!(!p.to_lowercase().contains("you should"));
+        assert!(!p.to_lowercase().contains("you must"));
+    }
+
+    #[test]
+    fn provider_env_covers_api_keys() {
+        for v in [
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_AUTH_TOKEN",
+            "CLAUDE_CODE_USE_BEDROCK",
+        ] {
+            assert!(PROVIDER_ENV.contains(&v));
+        }
+    }
+}

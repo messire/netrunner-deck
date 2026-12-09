@@ -15,6 +15,13 @@
 //! the command that resumes the session, so the tree, the sidebar status
 //! and restore after a restart work as for any agent.
 //!
+//! `claude` gets one descriptive paragraph about Netrunner Deck and
+//! `deck-server work` (`deck_agent::meter::runtime_prompt`, ADR 0007) and
+//! runs without API-key or provider variables, so it can only use the
+//! machine's subscription login. A pane opened by `deck-server work start`
+//! carries the starting pane in `DECK_WORK_STARTED_BY`; the host tells the
+//! server, so `work list` and Deck can show who started it.
+//!
 //! If `claude` exits, it is started again on the same session (with a
 //! growing pause when it keeps failing). If the server goes away (restart,
 //! self-update) the host reconnects and replays the events the server may
@@ -32,6 +39,14 @@ use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use serde_json::{json, Value};
 
 use crate::ipc::{connect_local_stream, LocalStream};
+
+/// Set in a pane `deck-server work start` opened: the pane that opened it.
+pub(crate) const STARTED_BY_ENV: &str = "DECK_WORK_STARTED_BY";
+
+/// The machine name the runtime paragraph gives.
+fn server_name() -> String {
+    crate::platform::hostname().unwrap_or_else(|| "this machine".into())
+}
 
 const USAGE: &str =
     "usage: deck-server agent [--resume SESSION_ID] [--model MODEL] [--permission-mode MODE]";
@@ -322,10 +337,12 @@ impl Host {
     }
 
     fn request_line(&self, method: &str) -> String {
+        let started_by = std::env::var(STARTED_BY_ENV).ok().filter(|s| !s.is_empty());
         json!({
             "id": format!("deck-agent:{method}"),
             "method": method,
-            "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id() },
+            "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
+                "started_by": started_by },
         })
         .to_string()
     }
@@ -477,6 +494,10 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
     }
+    args.extend([
+        "--append-system-prompt".into(),
+        deck_agent::meter::runtime_prompt(&server_name()),
+    ]);
     let candidates: &[&str] = if cfg!(windows) {
         &["claude", "claude.cmd"]
     } else {
@@ -496,6 +517,10 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
             // No one can answer a git login prompt here: fail instead of waiting.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never");
+        // Subscription only: no API key or other provider to fall back to.
+        for var in deck_agent::meter::PROVIDER_ENV {
+            command.env_remove(var);
+        }
         // `claude -p` counts as an SDK host, where Claude Code leaves the
         // claude.ai Artifact tool off unless asked; a chat pane wants it.
         // An explicit CLAUDE_CODE_ARTIFACT (e.g. 0) in the environment wins.

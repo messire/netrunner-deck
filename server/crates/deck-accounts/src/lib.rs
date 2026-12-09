@@ -32,6 +32,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 pub mod archive;
+pub mod autoswitch;
 pub mod clone;
 pub mod github;
 pub mod harness;

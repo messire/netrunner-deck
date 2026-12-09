@@ -17,6 +17,10 @@
 //! same epoch and its last seq gets only what it missed.
 
 pub mod attach;
+pub mod meter;
+pub mod work;
+
+pub use meter::Meter;
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -536,6 +540,8 @@ pub struct Tracker {
     pub session_id: Option<String>,
     pub model: Option<String>,
     pub permission_mode: Option<String>,
+    /// Context, turn length, plan use and limit, from the same events.
+    pub meter: Meter,
     busy: bool,
     open: Vec<String>,
 }
@@ -598,7 +604,9 @@ impl Tracker {
         }
         if is_user_turn(msg) {
             self.busy = true;
+            self.meter.turn_started();
         }
+        self.meter.observe(msg);
         if let Some(id) = permission_request_id(msg) {
             if !self.open.iter().any(|o| o == id) {
                 self.open.push(id.to_string());
