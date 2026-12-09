@@ -32,6 +32,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 pub mod archive;
+pub mod autoswitch;
 pub mod clone;
 pub mod github;
 pub mod harness;
@@ -69,6 +70,18 @@ pub const SCOPES: &[&str] = &[
 /// How long usage numbers are reused before the endpoint is asked again
 /// (it rate-limits; Deck asks every 15 s).
 const USAGE_TTL: Duration = Duration::from_secs(180);
+/// The active account's usage is asked for more often: deck-server's
+/// AUTO-SWITCH checks it every 30 s and must see the limit within that.
+const ACTIVE_USAGE_TTL: Duration = Duration::from_secs(30);
+
+/// How long cached usage of an account is reused.
+pub fn usage_ttl(is_active: bool) -> Duration {
+    if is_active {
+        ACTIVE_USAGE_TTL
+    } else {
+        USAGE_TTL
+    }
+}
 /// A sign-in that was started but not finished is forgotten after this.
 const LOGIN_TTL: Duration = Duration::from_secs(30 * 60);
 /// Tokens this close to expiry count as expired.
@@ -691,7 +704,7 @@ impl<H: Http> Accounts<H> {
         {
             let cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(c) = cache.get(&slot.number) {
-                if c.at.is_some_and(|at| at.elapsed() < USAGE_TTL) {
+                if c.at.is_some_and(|at| at.elapsed() < usage_ttl(is_active)) {
                     return (c.usage.clone(), c.last_good.clone(), c.status.clone());
                 }
             }

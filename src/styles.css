@@ -373,6 +373,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .msg.sys{font-size:13px;color:var(--mut);padding:2px 4px}.msg.sys .who{display:inline;color:var(--tcy);margin-right:6px}
 .chat-note{font-size:12.5px;color:var(--mut);text-align:center;letter-spacing:1px}.chat-note.err{color:var(--red)}
 .turn-foot{color:var(--mut);font:12px var(--fm);padding:0 4px;margin-top:-22px}
+.turn-meter{opacity:.7}
 .fold .when,.tool-head .when{margin-left:auto;color:var(--mut);font:11px var(--fm);flex:none}
 .tool-head .when+.right{margin-left:8px}
 .compact{max-width:80%;position:relative;isolation:isolate;--pc:var(--tcy);--pf:rgba(10,30,32,.55)}
@@ -660,7 +661,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .git.behind{color:var(--org)}.git.ahead{color:var(--cy)}
 .row.sel .git{color:#120A10!important;border-color:#120A10}
 
-/* ---- servers: deck tab scope, server menu, gear, preferences (DECK-SERVERS-UI.md) ---- */
+/* ---- servers: deck tab scope, server menu, gear, preferences ---- */
 .vtab.deck{gap:8px;white-space:nowrap;flex:none}
 .vtabs{flex:none}
 .vtab.deck.on{pointer-events:auto;cursor:pointer}
@@ -743,6 +744,8 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .prefs .chat-defaults .lbl{font:600 11px var(--fm);letter-spacing:1.5px;color:var(--tcy)}
 .prefs .notify-set .row-sw{display:flex;align-items:center;gap:12px}
 .prefs .acc-order{display:flex;flex-direction:column;gap:6px;margin:8px 0 14px;max-width:640px}
+.prefs .acc-server{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
+.prefs .acc-server>summary{cursor:pointer;padding:4px 0;color:var(--cy)}
 .prefs .acc-row{display:grid;grid-template-columns:28px 160px minmax(0,1fr) auto auto auto;align-items:center;gap:10px;border:1px solid var(--line);padding:6px 10px}
 .prefs .acc-row .n{color:var(--cy);font-weight:700}.prefs .acc-row .nm{color:var(--cy);font-family:var(--fh);font-weight:600;letter-spacing:2px;overflow:hidden;text-overflow:ellipsis}
 .prefs .acc-row .em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.prefs .acc-row.off .n,.prefs .acc-row.off .nm{color:var(--mut)}

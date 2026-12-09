@@ -8,7 +8,15 @@ use serde_json::Value;
 use tauri::AppHandle;
 
 /// The methods the webview may call.
-pub const METHODS: &[&str] = &["list", "switch", "remove", "login.start", "login.finish"];
+pub const METHODS: &[&str] = &[
+    "list",
+    "switch",
+    "remove",
+    "login.start",
+    "login.finish",
+    "autoswitch.get",
+    "autoswitch.set",
+];
 
 pub fn allowed(method: &str) -> Result<(), String> {
     if METHODS.contains(&method) {

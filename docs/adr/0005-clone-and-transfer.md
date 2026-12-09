@@ -118,10 +118,11 @@ target: overwrite, skip or keep both (`name-2`).
 
 ## Consequences
 
-* Both machines need this deck-server; a stock Herdr cannot clone or
-  transfer (the menus say so).
+* Both machines need Deck's bridge (built into Deck here, `deck-server
+  bridge` elsewhere); the server there may be deck-server or a stock
+  Herdr.
 * Moving the main checkout alone removes nothing: it is the repository.
 * The GitHub login is per machine and is `gh`'s: git run by an agent or in
   a terminal there uses it too.
-* HARNESS still reads this computer's `~/.claude` itself (ADR 0002, "Not
-  yet remote"); its transfer goes through this computer's deck-server.
+* HARNESS reads each machine's `~/.claude` through that machine's bridge,
+  like ARCHIVE and UPLINK (ADR 0002, "Remote work").

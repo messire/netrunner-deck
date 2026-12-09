@@ -37,6 +37,8 @@ client-only installer and shows no choice.
 ## Consequences
 
 * A server-only machine has no Deck to update it: deck-server keeps itself
-  up to date (ADR 0005's Windows self-update).
+  up to date (`server/src/deck_server/self_update.rs`: it polls the
+  `deck-server-latest` release that CI refreshes on every server change
+  pushed to main, and hands its panes over to the new binary live).
 * The template follows Tauri's; a tauri-cli upgrade must re-apply these
   additions to its new template.

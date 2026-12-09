@@ -17,6 +17,8 @@
 //! * `deck-server agent [--resume ID]` runs Claude Code headless in a pane
 //!   (every pane of the server runs it instead of a shell; Deck shows it as a
 //!   chat, see `deck_server/agent_host.rs`);
+//! * `deck-server work ...` (in an agent's shell) opens other sessions on
+//!   the pane's own server and works with them (`deck_server/work.rs`);
 //! * `deck-server bridge` carries Deck's API connections over stdin/stdout
 //!   (Deck runs it through `ssh` to reach a server on this machine).
 
@@ -86,6 +88,8 @@ mod thread_spawn;
 mod ui;
 #[path = "deck_server/update.rs"]
 mod update;
+#[path = "deck_server/work.rs"]
+mod work;
 mod workspace;
 mod worktree;
 
@@ -107,7 +111,7 @@ const INHERITED_HERDR_VARS: &[&str] = &[
 ];
 
 const USAGE: &str =
-    "usage: deck-server [start|stop|status|update|bridge|agent] [--session NAME] [--foreground]";
+    "usage: deck-server [start|stop|status|update|bridge|agent|work] [--session NAME] [--foreground]";
 
 /// What the command line asks for, after `--session` was taken out.
 #[derive(Debug, PartialEq, Eq)]
@@ -380,6 +384,11 @@ fn main() -> io::Result<()> {
     if raw.get(1).map(String::as_str) == Some("agent") {
         std::process::exit(agent_host::run(&raw[2..]));
     }
+    // `deck-server work ...` in an agent's shell: its own pane's server.
+    if raw.get(1).map(String::as_str) == Some("work") {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(work::run(&raw[2..]));
+    }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {
         return bridge::run();
@@ -392,6 +401,7 @@ fn main() -> io::Result<()> {
         config::set_app_dir_name(APP_DIR_NAME);
         panes_run_agents();
         start_self_update();
+        api::accounts::start_auto_switch();
         return server::headless::run_server();
     }
     for var in INHERITED_HERDR_VARS {
@@ -433,6 +443,7 @@ fn main() -> io::Result<()> {
         Action::Foreground => {
             panes_run_agents();
             start_self_update();
+            api::accounts::start_auto_switch();
             server::headless::run_server()
         }
         Action::Update => update_now(),

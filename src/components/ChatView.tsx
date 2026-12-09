@@ -6,7 +6,7 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { ChatBuilder, fmtDuration, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
 import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
@@ -101,6 +101,8 @@ const clock = (ts: number) => {
 export default function ChatView(p: { paneId: string; sessionId: string; tree?: Tree; outputTick?: number; harness?: HarnessRepo[]; onTerminal?: () => void; agent?: () => AgentLive | undefined;
   /** Name of the server (machine) the session runs on. */
   machine?: string;
+  /** The 5-hour use (percent) of the active account of that machine, as the server last said. */
+  fiveHourPct?: number | null;
   /** Headless: the sign-in card, when the session's machine has no usable Claude login. */
   signIn?: () => JSX.Element | null }) {
   const headless = () => !!p.agent;
@@ -145,6 +147,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   // `✻ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
   const footers = createMemo(() => turnFooters(chat().items));
+  // The meter after a turn (ADR 0007): context used / window on every turn;
+  // the plan's 5-hour use on the last one (live, or the server's figure).
+  const lastFooter = createMemo(() => Math.max(-1, ...footers().keys()));
+  const meterOf = (ctx: number | undefined, index: number): string => {
+    const a = live();
+    const model = a?.model ?? "";
+    const window = a?.meter.contextWindow ?? (headless() ? (model.includes("[1m]") ? 1_000_000 : 200_000) : null);
+    const five = index === lastFooter() ? (a?.meter.fiveHourPct ?? p.fiveHourPct ?? null) : null;
+    return meterText(ctx, window, five);
+  };
   const pane = () => p.tree?.panes.find((x) => x.pane_id === p.paneId);
   const status = () => {
     const a = live();
@@ -585,7 +597,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <Item it={it} enter={enters(it)} />
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
-                  <div class="turn-foot">✻ {fmtDuration(f().ms)} · done {clock(f().end)}</div>
+                  <div class="turn-foot">✻ {fmtDuration(f().ms)} · done {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
                 </Show>
               )}</Show>
             </>

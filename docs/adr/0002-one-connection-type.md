@@ -57,8 +57,11 @@ local data dir, never in the repository. Typing `user@host` lists the servers
 on that host over SSH, connects the preferred one (deck-server, else Herdr)
 and adds the host to discovery.
 
-## Not yet remote
+## Remote work
 
-Archive, harness and uplink still read this machine's files. Clone, GitHub
-sign-in and COPY TO / MOVE TO are the servers' work over this same
-connection ([ADR 0005](0005-clone-and-transfer.md)).
+Clone, GitHub sign-in and COPY TO / MOVE TO are the servers' work over this
+same connection ([ADR 0005](0005-clone-and-transfer.md)). Update (0.11.0):
+ARCHIVE, HARNESS and UPLINK also come from the server's machine
+(`deck.archive.*`, `deck.harness.*`, `deck.uplink.*`, answered by the
+bridge there); Deck keeps only its own notes about them (descriptions,
+pinned hacks, the pull log).

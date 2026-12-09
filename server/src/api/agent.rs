@@ -42,7 +42,16 @@
 //!   written at `offset` under this machine's attachments folder
 //!   (`deck_agent::attach`); Deck names the returned path in the message.
 //! * `deck.agent.list` → `{agents: [{pane_id, epoch, connected, status,
-//!   session_id, model, permission_mode, open_requests}]}`.
+//!   session_id, model, permission_mode, open_requests, started_by,
+//!   last_activity_ms, meter}]}`; `started_by` is the pane whose agent
+//!   opened this one (`deck-server work start`), `meter` its context, last
+//!   turn and plan use (`deck_agent::Meter`).
+//! * `deck.agent.result {pane_id}` → `{pane_id, session_id, status, text}`:
+//!   the last finished turn's reply (`deck-server work result`).
+//!
+//! A turn the plan's limit cut is remembered; after an automatic account
+//! switch (`api/accounts.rs`) it gets one "continue" once its `claude`
+//! runs on the new login.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
@@ -79,6 +88,12 @@ struct Agent {
     /// Requests a client answered whose close has not come back from the
     /// host yet: a second answer is refused at once.
     answered: HashSet<String>,
+    /// The pane whose agent started this one (`work start`).
+    started_by: Option<String>,
+    /// When the last event came (unix ms).
+    last_activity_ms: u64,
+    /// After an account switch: send "continue" when `claude` runs again.
+    continue_pending: bool,
 }
 
 impl Agent {
@@ -113,6 +128,9 @@ impl Agent {
             "model": self.tracker.model,
             "permission_mode": self.tracker.permission_mode,
             "open_requests": self.tracker.open_requests(),
+            "started_by": self.started_by,
+            "last_activity_ms": self.last_activity_ms,
+            "meter": self.tracker.meter.to_json(self.tracker.model.as_deref()),
         })
     }
 }
@@ -183,9 +201,17 @@ pub(crate) fn handle(
 
     let result = match (method.as_str(), pane_id) {
         ("list", _) => Ok(list()),
+        ("result", Some(pane)) => last_result(&pane),
         ("attach", _) => attach(&params),
         ("host", Some(pane)) => match epoch {
-            Some(epoch) => return Some(host(&id, &pane, &epoch, stream, running)),
+            Some(epoch) => {
+                let started_by = params
+                    .get("started_by")
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                return Some(host(&id, &pane, &epoch, started_by, stream, running));
+            }
             None => missing("epoch"),
         },
         ("inbox", Some(pane)) => match epoch {
@@ -214,7 +240,7 @@ pub(crate) fn handle(
         }
         (
             "host" | "inbox" | "subscribe" | "send" | "respond" | "interrupt" | "set" | "resume"
-            | "restart",
+            | "restart" | "result",
             None,
         ) => missing("pane_id"),
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
@@ -251,21 +277,67 @@ fn list() -> Value {
     json!({ "agents": agents })
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+fn last_result(pane_id: &str) -> Reply {
+    let reg = registry();
+    let agent = reg.get(pane_id).filter(|a| !a.epoch.is_empty()).ok_or((
+        "agent_not_found",
+        format!("no headless agent in pane {pane_id}"),
+    ))?;
+    Ok(json!({
+        "pane_id": pane_id,
+        "session_id": agent.tracker.session_id,
+        "status": agent.tracker.status().as_str(),
+        "text": agent.tracker.meter.last_result,
+    }))
+}
+
+/// After an account switch: every agent whose last turn the limit cut gets
+/// one "continue" once its `claude` runs again. Returns how many.
+pub(crate) fn continue_cut_turns() -> usize {
+    let mut n = 0;
+    for agent in registry().values_mut() {
+        if !agent.epoch.is_empty() && agent.tracker.meter.limit_hit && !agent.continue_pending {
+            agent.continue_pending = true;
+            n += 1;
+        }
+    }
+    n
+}
+
+/// The switch did not happen: no "continue" is owed.
+pub(crate) fn forget_continues() {
+    for agent in registry().values_mut() {
+        agent.continue_pending = false;
+    }
+}
+
+/// Sends one operation line to an agent (its inbox, or queued).
+fn deliver(agent: &mut Agent, line: String) {
+    if let Some((_, tx)) = &agent.inbox {
+        if tx.send(line.clone()).is_ok() {
+            return;
+        }
+        agent.inbox = None;
+    }
+    if agent.queued.len() < MAX_QUEUED {
+        agent.queued.push_back(line);
+    }
+}
+
 /// Asks every headless agent to start `claude` again once it is idle (the
 /// machine's account changed; `claude` reads its login when it starts).
 pub(crate) fn restart_all() {
     let line = Op::Restart.to_line();
     let mut reg = registry();
     for agent in reg.values_mut().filter(|a| !a.epoch.is_empty()) {
-        if let Some((_, tx)) = &agent.inbox {
-            if tx.send(line.clone()).is_ok() {
-                continue;
-            }
-            agent.inbox = None;
-        }
-        if agent.queued.len() < MAX_QUEUED {
-            agent.queued.push_back(line.clone());
-        }
+        deliver(agent, line.clone());
     }
 }
 
@@ -309,6 +381,7 @@ fn host(
     id: &str,
     pane_id: &str,
     epoch: &str,
+    started_by: Option<String>,
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
@@ -317,6 +390,9 @@ fn host(
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
         agent.host_connected = true;
+        if started_by.is_some() {
+            agent.started_by = started_by;
+        }
     }
     let result = (|| {
         set_local_stream_polling(stream, false)?;
@@ -374,8 +450,24 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     agent.backlog.push(seq, &msg);
     agent.tracker.observe(&msg);
+    agent.last_activity_ms = now_ms();
     let line = event_line(pane_id, epoch, seq, &msg.to_string());
     agent.broadcast(&line);
+    // A `claude` started on the new login after a switch: go on with the
+    // turn the limit cut, once.
+    let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
+        && msg.get("state").and_then(Value::as_str) == Some("running");
+    if running && agent.continue_pending {
+        agent.continue_pending = false;
+        if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
+            deliver(agent, op.to_line());
+        }
+    }
+    let limit = deck_agent::meter::limit_reached(&msg).is_some();
+    drop(reg);
+    if limit {
+        crate::api::accounts::limit_reached();
+    }
 }
 
 static INBOX_TOKENS: AtomicU64 = AtomicU64::new(1);

@@ -3,7 +3,11 @@
 Status: accepted, 2026-11-24 (implemented: server and Deck). Amended by
 [ADR 0004](0004-chat-only-panes-and-accounts.md): every deck-server pane
 now starts as the host directly (no shell, nothing typed), and sign-in and
-accounts are the server's.
+accounts are the server's. Amended by
+[ADR 0007](0007-self-organizing-agents.md): `claude` also gets a short
+`--append-system-prompt` about Deck and `deck-server work`, and starts
+without `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` or other provider
+variables.
 
 ## Context
 

@@ -1,6 +1,8 @@
 # ADR 0004: deck-server panes are chats; each machine keeps its accounts
 
-Status: accepted, 2026-11-24 (implemented: server and Deck)
+Status: accepted, 2026-11-24 (implemented: server and Deck). Amended by
+[ADR 0007](0007-self-organizing-agents.md): the server also switches its
+accounts by itself at the limit (AUTO-SWITCH), with its own settings.
 
 Builds on [ADR 0003](0003-headless-claude.md) (Claude Code headless on the
 stream-json control protocol) and [ADR 0002](0002-one-connection-type.md)

@@ -5,6 +5,11 @@ Status: **Accepted with amendment** (2026-11-03). Предложено 2026-10-2
 отрисовка на стороне Deck плюс аддитивные поля в `pane.read`. Исходный текст сохранён как история
 рассуждения.
 
+Область действия сегодня: только панели Herdr (терминальный вид TERM). Панели deck-server — чаты
+без терминала ([ADR 0003](0003-headless-claude.md), [ADR 0004](0004-chat-only-panes-and-accounts.md)).
+Поля `cursor`/`alternate_screen` и событие `pane.output_changed` — расширения форка `herdr-punk`;
+на upstream Herdr Deck работает без них (оценка курсора, поллинг).
+
 ## Поправка 2026-11-03
 
 **Что изменилось с момента предложения.** Pane view Deck перестал быть «терминалом с viewport»: с

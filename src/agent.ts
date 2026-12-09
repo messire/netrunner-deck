@@ -85,6 +85,8 @@ export interface AgentLive {
   authRequired: boolean;
   /** Sub-agents and other tasks of the session, by task id. */
   tasks: Record<string, LiveTask>;
+  /** What the stream says about limits (ADR 0007 meter): the model's context window and the plan's 5-hour use, when known. */
+  meter: { contextWindow: number | null; fiveHourPct: number | null };
 }
 
 export const MAX_NOTES = 30;
@@ -93,7 +95,7 @@ export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    authRequired: false, tasks: {},
+    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null },
   };
 }
 
@@ -264,7 +266,17 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       return next.busy ? next : { ...next, busy: true };
     case "user":
       return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "" } : next;
+    case "rate_limit_event": {
+      const info = rec(msg.rate_limit_info);
+      const u = num(info?.utilization);
+      const type = str(info?.rateLimitType);
+      if (u === null || (type && type !== "five_hour")) return next;
+      return { ...next, meter: { ...next.meter, fiveHourPct: u <= 1 ? u * 100 : u } };
+    }
     case "result": {
+      const windows = Object.values(rec(msg.modelUsage) ?? {}).map((m) => num(rec(m)?.contextWindow) ?? 0);
+      const window = windows.length ? Math.max(...windows) : 0;
+      if (window) next = { ...next, meter: { ...next.meter, contextWindow: window } };
       const failed = msg.is_error === true || (str(msg.subtype) !== "" && str(msg.subtype) !== "success");
       const text = str(msg.result) || str(msg.subtype);
       // The written text stays until the transcript shows it (the chat hides it then).
@@ -314,6 +326,10 @@ export function foldAgentLine(prev: AgentLive | undefined, line: unknown): Agent
       sessionId: str(result.session_id) || base.sessionId,
       model: str(result.model) || base.model,
       permissionMode: str(result.permission_mode) || base.permissionMode,
+      meter: {
+        contextWindow: num(rec(result.meter)?.context_window) ?? base.meter.contextWindow,
+        fiveHourPct: num(rec(result.meter)?.five_hour_pct) ?? base.meter.fiveHourPct,
+      },
     };
   }
   const data = rec(o.data);
