@@ -579,6 +579,28 @@ impl<H: Http> Accounts<H> {
         self.paths.store.join("accounts.json")
     }
 
+    /// The last figures each account (by e-mail) got from the endpoint, so
+    /// a restarted server has something to show while the endpoint refuses.
+    fn last_usage_path(&self) -> PathBuf {
+        self.paths.store.join("last-usage.json")
+    }
+
+    fn saved_usage(&self, email: &str) -> Option<Value> {
+        let saved = read_json(&self.last_usage_path()).ok()??;
+        saved.get(email).filter(|u| u.is_object()).cloned()
+    }
+
+    fn save_usage(&self, email: &str, usage: &Value) {
+        let path = self.last_usage_path();
+        let mut saved = read_json(&path)
+            .ok()
+            .flatten()
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        saved[email] = usage.clone();
+        let _ = write_json(&path, &saved, false);
+    }
+
     fn slot_path(&self, number: u32) -> PathBuf {
         self.paths.store.join(format!("slot-{number}.json"))
     }
@@ -754,15 +776,22 @@ impl<H: Http> Accounts<H> {
             }
         }
         let fetched = self.fetch_usage(slot, is_active, now);
+        let email = slot.email();
         let mut cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
         let c = cache.entry(slot.number).or_default();
         c.at = Some(Instant::now());
+        if c.last_good.is_none() {
+            c.last_good = self.saved_usage(email);
+        }
         match fetched {
             Ok(usage) => {
                 c.status = "ok".into();
                 c.fails = 0;
                 c.retry_at = None;
-                if usage.is_some() {
+                if let Some(u) = &usage {
+                    if c.last_good.as_ref() != Some(u) {
+                        self.save_usage(email, u);
+                    }
                     c.last_good = usage.clone();
                 }
                 c.usage = usage;

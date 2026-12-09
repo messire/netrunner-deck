@@ -296,6 +296,11 @@ fn too_many_requests_backs_off_and_keeps_the_last_figures() {
     let list = accounts.list().unwrap();
     assert_eq!(list["accounts"][0]["usageStatus"], "stale");
     assert_eq!(asked(), 2);
+    // A restarted server shows the saved figures while the endpoint refuses.
+    let restarted = Accounts::new(p.clone(), &fake);
+    let list = restarted.list().unwrap();
+    assert_eq!(list["accounts"][0]["usageStatus"], "stale");
+    assert_eq!(list["accounts"][0]["usage"]["fiveHour"]["pct"], 40.0);
 }
 
 #[test]
