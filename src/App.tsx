@@ -2,10 +2,10 @@ import { createEffect, createMemo, createResource, createSignal, For, onCleanup,
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type UpdateInfo, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
-import { markMigrated, migrationFor, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
+import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
-import Prefs from "./components/Prefs";
+import Prefs, { type AccountPage } from "./components/Prefs";
 import { connectedServers, filterTree, keepDown, LEGACY_SERVERS, migrateKey, offeredServers, serverOf, type ServersView } from "./servers";
 import { loadNotify, notifyText, saveNotify, shouldNotify, transitions, type NotifyKind, type NotifySettings } from "./notify";
 import { agentStatus } from "./agent";
@@ -265,8 +265,21 @@ export default function App() {
   // AUTO-SWITCH runs on each deck-server (ADR 0007). Every 30 s Deck asks
   // each connected one for its accounts: a new `switched` decision becomes
   // a notification; a server never configured gets Deck's older local
-  // settings once.
+  // settings once. A deck-server too old to switch by itself is switched by
+  // Deck, with the local settings, as before (at most once in 2 minutes).
   const seenSwitch = new Map<string, number>();
+  const localSwitchedAt = new Map<string, number>();
+  const switchLocally = async (srv: { id: string; name: string }, l: AccountList) => {
+    if (switching() !== null || Date.now() - (localSwitchedAt.get(srv.id) ?? 0) < 120_000) return;
+    const n = nextAccount(l.accounts, localAutoSwitch());
+    if (n === null) return;
+    localSwitchedAt.set(srv.id, Date.now());
+    const from = l.accounts.find((a) => a.active), to = l.accounts.find((a) => a.number === n)!;
+    const next = await api.accountsSwitch(srv.id, n);
+    if (srv.id === accountsServer()) setAccounts(next);
+    clearServerErrors(srv.id);
+    api.notify("Account switched", `${srv.name}: ${from ? accountLabel(from) : "—"} reached its limit → ${accountLabel(to)}`).catch(() => {});
+  };
   const watchSwitches = async () => {
     for (const srv of connected()) {
       if (!onDeckServer(srv.id) || isDown(srv.id)) continue;
@@ -281,23 +294,39 @@ export default function App() {
           if (srv.id === accountsServer()) setAccounts(l);
           clearServerErrors(srv.id);
         }
-        const settings = await api.autoSwitchGet(srv.id);
+        if (l.managed === false) continue;
+        const settings = await api.autoSwitchGet(srv.id).catch(() => null);
+        if (!settings) { await switchLocally(srv, l); continue; }
         const send = migrationFor(srv.id, settings);
-        if (send) { await api.autoSwitchSet(srv.id, send); if (srv.id === accountsServer()) refetchAutoSwitch(); }
+        if (send) { await api.autoSwitchSet(srv.id, send); refetchPages(); }
         if (settings.configured === false) markMigrated(srv.id);
       } catch { /* the server is away or older; the next round tries again */ }
     }
   };
-  // The AUTO-SWITCH settings of the server the ACCOUNTS panel shows.
-  const [autoSwitch, { refetch: refetchAutoSwitch, mutate: setAutoSwitchView }] = createResource<AutoSwitch | null, string | false>(accountsKey, async () => {
-    const server = accountsServer();
-    if (!onDeckServer(server)) return null;
-    return api.autoSwitchGet(server).catch(() => null);
-  });
-  const saveAutoSwitch = (next: AutoSwitch) => {
-    const server = accountsServer();
-    setAutoSwitchView(next);
-    api.autoSwitchSet(server, next).then((s) => setAutoSwitchView(s)).catch((e) => { showError(`auto-switch: ${String(e)}`); refetchAutoSwitch(); });
+  // Preferences → ACCOUNTS: every connected server, with its accounts and
+  // the AUTO-SWITCH settings of whoever keeps them (the server, or Deck for
+  // an older deck-server).
+  const [accountPages, { refetch: refetchPages, mutate: setPages }] = createResource<AccountPage[], string | false>(
+    () => (prefsOpen() ? connected().map((x) => x.id).join("|") : false),
+    () => Promise.all(connected().map(async (srv): Promise<AccountPage> => {
+      const deck = onDeckServer(srv.id);
+      const l = deck && !isDown(srv.id) ? await api.accountsList(srv.id).catch(() => null) : null;
+      const server = l && l.managed !== false ? await api.autoSwitchGet(srv.id).catch(() => null) : null;
+      const mode = accountsMode(!!l, l?.managed !== false, server);
+      return { id: srv.id, name: srv.name, mode, reachable: !deck || !!l, accounts: l?.accounts ?? [], settings: server ?? localAutoSwitch() };
+    })));
+  const saveAutoSwitch = (id: string, next: AutoSwitch) => {
+    const page = accountPages()?.find((x) => x.id === id);
+    if (!page) return;
+    if (page.mode === "local") {
+      setLocalAutoSwitch(next);
+      setPages((ps) => ps?.map((x) => (x.mode === "local" ? { ...x, settings: next } : x)));
+      return;
+    }
+    setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: next } : x)));
+    api.autoSwitchSet(id, next)
+      .then((s) => setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: s } : x))))
+      .catch((e) => { showError(`auto-switch: ${String(e)}`); refetchPages(); });
   };
   const removeAccount = (a: Account) =>
     api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(`remove account: ${String(e)}`));
@@ -1157,8 +1186,7 @@ export default function App() {
           onProbe={api.serverProbe} onAddHost={(u, h, port, sockets) => api.serverAddHost(u, h, port, sockets).then((v) => { setServers(v); setPrefsError(null); })}
           active={accountsServer()} notify={notifySettings()} onNotify={(n) => { setNotifySettings(n); saveNotify(n); }}
           onTestSound={(k) => { const a = sounds[k]; a.currentTime = 0; a.play().catch(() => {}); }}
-          accounts={accounts()?.managed !== false ? accounts()?.accounts ?? [] : []} accountsWhere={accountsServerName()}
-          autoSwitch={autoSwitch() ?? null} onAutoSwitch={saveAutoSwitch}
+          accountPages={accountPages() ?? []} onAutoSwitch={saveAutoSwitch}
           chatDefaults={chatDefaults()} onChatDefaults={(d) => { setChatDefaults(d); saveChatDefaults(d); }}
           models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
           onClose={closePrefs} />

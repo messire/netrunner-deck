@@ -77,6 +77,45 @@ export function markMigrated(serverKey: string): void {
   try { localStorage.setItem(MIGRATED_KEY, JSON.stringify([...new Set([...migrated(), serverKey])])); } catch { /* storage unavailable */ }
 }
 
+/**
+ * Settings for a deck-server too old to keep its own (no
+ * `deck.accounts.autoswitch.*`): kept on this computer, as before ADR 0007,
+ * and Deck switches such servers itself until they update. Then they are
+ * sent to the server once ([`migrationFor`]) and Deck stops.
+ */
+export const [localAutoSwitch, setLocalAutoSwitchRaw] = createSignal<AutoSwitch>(legacyAutoSwitch() ?? { enabled: true, order: [], excluded: [] });
+export function setLocalAutoSwitch(a: AutoSwitch): void {
+  setLocalAutoSwitchRaw(a);
+  try { localStorage.setItem(LEGACY_KEY, JSON.stringify({ on: a.enabled, order: a.order, off: a.excluded })); } catch { /* storage unavailable */ }
+}
+
+interface AccountLike { number: number; email: string; active: boolean; usage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; lastGoodUsage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; usageStatus?: string }
+
+/** The account has used up its 5-hour or weekly limit. */
+export function exhausted(a: AccountLike): boolean {
+  const u = a.usage ?? a.lastGoodUsage ?? {};
+  return Math.max(u.fiveHour?.pct ?? 0, u.sevenDay?.pct ?? 0) >= 99.5;
+}
+
+/** For an older server Deck switches itself: the account to switch to now, or null. */
+export function nextAccount(accounts: AccountLike[], s: AutoSwitch): number | null {
+  if (!s.enabled) return null;
+  const active = accounts.find((a) => a.active);
+  if (!active || !exhausted(active)) return null;
+  const pick = ordered(accounts, s.order).find((a) => !a.active && !s.excluded.includes(a.email.toLowerCase()) && !exhausted(a) && !/relogin|expired/i.test(a.usageStatus ?? ""));
+  return pick ? pick.number : null;
+}
+
+/**
+ * Who keeps a server's auto-switch settings: the server itself, Deck (an
+ * older deck-server), or nobody (Herdr, or accounts not managed there).
+ */
+export type AccountsMode = "server" | "local" | "unmanaged";
+export function accountsMode(deckServer: boolean, managed: boolean, server: AutoSwitch | null): AccountsMode {
+  if (!deckServer || !managed) return "unmanaged";
+  return server ? "server" : "local";
+}
+
 /** The accounts sorted in the user's auto-switch order. */
 export function ordered<T extends { email: string }>(accounts: T[], order: string[]): T[] {
   const at = (e: string) => { const i = order.indexOf(e.toLowerCase()); return i < 0 ? order.length : i; };

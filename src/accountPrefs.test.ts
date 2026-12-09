@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { legacyAutoSwitch, markMigrated, migrationFor, ordered, switchNotice } from "./accountPrefs";
+import { accountsMode, legacyAutoSwitch, markMigrated, migrationFor, nextAccount, ordered, setLocalAutoSwitch, switchNotice } from "./accountPrefs";
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -31,5 +31,29 @@ describe("auto-switch on the server", () => {
     expect(switchNotice("box", s, 5, name)).toBeNull();
     expect(switchNotice("box", undefined, 0, name)).toBeNull();
     expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its limit and no other account has room/);
+  });
+});
+
+describe("older deck-servers keep Deck's local auto-switch", () => {
+  const acc = (number: number, email: string, active: boolean, pct: number) => ({ number, email, active, usage: { fiveHour: { pct } } });
+  it("decides who keeps a server's settings", () => {
+    const on = { enabled: true, order: [], excluded: [] };
+    expect(accountsMode(true, true, on)).toBe("server");
+    expect(accountsMode(true, true, null)).toBe("local");
+    expect(accountsMode(false, true, null)).toBe("unmanaged");
+    expect(accountsMode(true, false, on)).toBe("unmanaged");
+  });
+  it("switches at the limit in the user's order, skipping excluded and full accounts", () => {
+    const list = [acc(1, "a@x", true, 100), acc(2, "b@x", false, 10), acc(3, "c@x", false, 100), acc(4, "d@x", false, 5)];
+    expect(nextAccount(list, { enabled: true, order: [], excluded: [] })).toBe(2);
+    expect(nextAccount(list, { enabled: true, order: ["d@x"], excluded: [] })).toBe(4);
+    expect(nextAccount(list, { enabled: true, order: [], excluded: ["b@x"] })).toBe(4);
+    expect(nextAccount(list, { enabled: false, order: [], excluded: [] })).toBeNull();
+    expect(nextAccount([acc(1, "a@x", true, 50), acc(2, "b@x", false, 0)], { enabled: true, order: [], excluded: [] })).toBeNull();
+  });
+  it("keeps local settings in the old format, so a server that updates gets them once", () => {
+    setLocalAutoSwitch({ enabled: false, order: ["b@x"], excluded: ["c@x"] });
+    expect(legacyAutoSwitch()).toEqual({ enabled: false, order: ["b@x"], excluded: ["c@x"] });
+    expect(migrationFor("srv", { enabled: true, order: [], excluded: [], configured: false })).toEqual({ enabled: false, order: ["b@x"], excluded: ["c@x"] });
   });
 });
