@@ -29,6 +29,9 @@ import sys
 import time
 
 STARTED = time.time()
+# No console window for anything this script starts (Windows would open one
+# per process, in Windows Terminal, and keep it after the process ends).
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
 if "--user-confirmed-credits-off" not in sys.argv:
     sys.exit("refused: run only with the user's OK and their word that usage credits are off "
@@ -129,7 +132,7 @@ def end_tree(marker, since):
             "$seen[$id] = 1; foreach ($c in $kids[$id]) { $todo.Enqueue($c) } }; "
             "foreach ($id in $seen.Keys) { Stop-Process -Id $id -Force -EA 0 }"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], **NO_WINDOW,
                        env={**os.environ, "END_MARK": marker, "END_SINCE": str(int((since + 11644473600) * 10**7))})
     else:
         # Not this script: its own command line names the folder too.
@@ -170,7 +173,7 @@ def pane_for(cwd, known):
 
 
 flight = lambda t: t["state"]["state"] in ("queued", "running", "waiting_permission", "cancelling", "recovering")
-server = subprocess.Popen([exe, "--foreground", "--session", SESSION], env=env,
+server = subprocess.Popen([exe, "--foreground", "--session", SESSION], **NO_WINDOW, env=env,
                           stdout=open(os.path.join(root, "server.out"), "a"), stderr=subprocess.STDOUT)
 try:
     for _ in range(120):

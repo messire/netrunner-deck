@@ -21,6 +21,9 @@ import sys
 import time
 
 STARTED = time.time()
+# No console window for anything this script starts (Windows would open one
+# per process, in Windows Terminal, and keep it after the process ends).
+NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 
 exe, fake, root = (os.path.abspath(a) for a in sys.argv[1:4])
 WINDOWS = os.name == "nt"
@@ -171,7 +174,7 @@ def end_tree(marker, since):
             "$seen[$id] = 1; foreach ($c in $kids[$id]) { $todo.Enqueue($c) } }; "
             "foreach ($id in $seen.Keys) { Stop-Process -Id $id -Force -EA 0 }"
         )
-        subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], **NO_WINDOW,
                        env={**os.environ, "END_MARK": marker, "END_SINCE": str(int((since + 11644473600) * 10**7))})
     else:
         # Not this script: its own command line names the folder too.
@@ -222,7 +225,7 @@ def task_until(task_id, cond, wait=20):
 
 
 def start_server():
-    return subprocess.Popen([exe, "--foreground", "--session", SESSION], env=env,
+    return subprocess.Popen([exe, "--foreground", "--session", SESSION], **NO_WINDOW, env=env,
                             stdout=open(os.path.join(root, "server.out"), "a"),
                             stderr=subprocess.STDOUT)
 
@@ -538,7 +541,7 @@ try:
                          "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "e2e", "version": "0"}}}),
              json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                          "params": {"name": "deck_check", "arguments": {"check_id": "smoke"}}})]
-    p = subprocess.run([cfg["command"]] + cfg["args"], input=NL.join(lines) + NL, capture_output=True,
+    p = subprocess.run([cfg["command"]] + cfg["args"], **NO_WINDOW, input=NL.join(lines) + NL, capture_output=True,
                        text=True, timeout=30, env=env)
     out = [json.loads(l) for l in p.stdout.splitlines() if l.strip()]
     res = out[-1].get("result", {}) if out else {}
