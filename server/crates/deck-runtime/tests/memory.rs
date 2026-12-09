@@ -412,3 +412,91 @@ fn the_account_limit_holds() {
     m.add_user(OTHER, Scope::User, Kind::Note, "fine", &[], None)
         .unwrap();
 }
+
+#[test]
+fn many_changes_and_restarts_keep_memory_consistent() {
+    // Random adds, revisions, confirms and deletes across two accounts and
+    // three folders, reopening often: the store always equals a model kept
+    // alongside, and no deleted text stays on disk.
+    let d = dir("stress");
+    let mut m = Memory::open(&d).unwrap();
+    let mut model: std::collections::BTreeMap<String, (String, String, u64)> = Default::default();
+    let mut seed = 5u64;
+    let mut rnd = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    for i in 0..600u64 {
+        let who = if rnd(2) == 0 { ME } else { OTHER };
+        match rnd(4) {
+            0 | 1 => {
+                let text = format!("word{} entry {i}", rnd(20));
+                let r = m
+                    .add_user(
+                        who,
+                        proj(&format!("/p{}", rnd(3))),
+                        Kind::Fact,
+                        &text,
+                        &[],
+                        None,
+                    )
+                    .unwrap();
+                model.insert(r.head.id.clone(), (who.to_string(), text, 1));
+            }
+            2 if !model.is_empty() => {
+                let id = model
+                    .keys()
+                    .nth(rnd(model.len() as u64) as usize)
+                    .unwrap()
+                    .clone();
+                let (owner, _, v) = model[&id].clone();
+                let text = format!("revised {i}");
+                m.revise(&owner, &id, v, &text, &[], None).unwrap();
+                model.insert(id, (owner, text, v + 1));
+            }
+            3 if !model.is_empty() => {
+                let id = model
+                    .keys()
+                    .nth(rnd(model.len() as u64) as usize)
+                    .unwrap()
+                    .clone();
+                let (owner, _, v) = model.remove(&id).unwrap();
+                // The other account cannot delete it.
+                let stranger = if owner == ME { OTHER } else { ME };
+                assert!(m.delete(stranger, &id, v).is_err());
+                m.delete(&owner, &id, v).unwrap();
+            }
+            _ => {}
+        }
+        if rnd(25) == 0 {
+            drop(m);
+            m = Memory::open(&d).unwrap();
+        }
+    }
+    drop(m);
+    let m = Memory::open(&d).unwrap();
+    for (id, (owner, text, v)) in &model {
+        let r = m.get(id).unwrap();
+        assert_eq!(
+            (&r.head.identity, &r.text, r.head.version),
+            (owner, text, *v)
+        );
+    }
+    let files = std::fs::read_dir(d.join("texts")).unwrap().count();
+    assert_eq!(
+        files,
+        model.len(),
+        "one text file per live record, none for deleted ones"
+    );
+    for who in [ME, OTHER] {
+        let a = Asker {
+            identity: who.into(),
+            project: None,
+            task: None,
+        };
+        let f = m.search(&a, "revised entry word1", MAX_RESULTS, 0).unwrap();
+        assert!(f.hits.iter().all(|h| h.record.head.identity == who));
+    }
+}

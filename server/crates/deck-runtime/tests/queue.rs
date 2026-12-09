@@ -424,3 +424,145 @@ fn many_jobs_respect_every_limit_at_every_step() {
     }
     assert!(js.values().all(|j| j.is_ended()), "every job ran");
 }
+
+#[test]
+fn a_journaled_queue_survives_many_restarts_without_double_starts() {
+    // 60 jobs; the "driver" plans, writes intent then start, ends jobs at
+    // random, and the process "restarts" (reopens the journal) every few
+    // steps, sometimes between an intent and its outcome. An open intent
+    // is settled once (as started), never started again; every job ends.
+    let dir = temp_dir("queue-restarts");
+    let lim = QueueLimits {
+        per_server: 3,
+        per_workspace: 1,
+        per_identity: 2,
+        ..QueueLimits::default()
+    };
+    let mut seed = 11u64;
+    let mut rnd = |n: u64| {
+        seed = seed
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        (seed >> 33) % n
+    };
+    let mut q = Queue::open(&dir).unwrap();
+    q.set_limits(lim).unwrap();
+    for i in 0..60u64 {
+        let p = rnd(5);
+        let after: Vec<String> = if i > 5 && rnd(4) == 0 {
+            vec![format!("j{:02}", rnd(i))]
+        } else {
+            vec![]
+        };
+        let after: Vec<&str> = after.iter().map(String::as_str).collect();
+        q.enqueue(spec(
+            &format!("j{i:02}"),
+            &format!("p{p}"),
+            &format!("w{}", p % 3),
+            if p % 2 == 0 { A } else { B },
+            rnd(10) as u8,
+            &after,
+            i,
+        ))
+        .unwrap();
+    }
+    let mut started = std::collections::HashSet::new();
+    for step in 0..2000u64 {
+        // Settle what a restart left open: the task did start.
+        for (job, key) in q.open_intents() {
+            q.write(QueueEntry::Started {
+                job: job.clone(),
+                key,
+            })
+            .unwrap();
+            assert!(started.insert(job.clone()), "{job} started twice");
+        }
+        let running: Vec<Busy> = q
+            .jobs()
+            .values()
+            .filter(|j| matches!(j.state, JobState::Started { .. }))
+            .map(|j| Busy {
+                pane: j.spec.pane.clone(),
+                workspace: j.spec.workspace.clone(),
+                identity: j.spec.identity.clone(),
+            })
+            .collect();
+        let p = plan(
+            q.jobs(),
+            &running,
+            &HashMap::new(),
+            &q.limits(),
+            1000 + step,
+        );
+        for (id, why) in &p.skip {
+            q.write(QueueEntry::Ended {
+                job: id.clone(),
+                how: JobEnd::Skipped,
+                reason: why.clone(),
+            })
+            .unwrap();
+        }
+        let mut crashed = false;
+        for id in &p.start {
+            let key = format!("k-{id}");
+            q.write(QueueEntry::StartIntent {
+                job: id.clone(),
+                key: key.clone(),
+            })
+            .unwrap();
+            if rnd(8) == 0 {
+                // A crash right after the intent.
+                crashed = true;
+                break;
+            }
+            q.write(QueueEntry::Started {
+                job: id.clone(),
+                key,
+            })
+            .unwrap();
+            assert!(started.insert(id.clone()), "{id} started twice");
+        }
+        let live: Vec<String> = q
+            .jobs()
+            .values()
+            .filter(|j| matches!(j.state, JobState::Started { .. }))
+            .map(|j| j.spec.id.clone())
+            .collect();
+        if !live.is_empty() && rnd(2) == 0 {
+            let id = &live[rnd(live.len() as u64) as usize];
+            let how = if rnd(6) == 0 {
+                JobEnd::Failed
+            } else {
+                JobEnd::Done
+            };
+            q.write(QueueEntry::Ended {
+                job: id.clone(),
+                how,
+                reason: "ended".into(),
+            })
+            .unwrap();
+        }
+        if crashed || rnd(10) == 0 {
+            drop(q);
+            q = Queue::open(&dir).unwrap();
+        }
+        if q.jobs().values().all(Job::is_ended) {
+            break;
+        }
+    }
+    assert!(q.jobs().values().all(Job::is_ended), "every job ended");
+    assert!(
+        q.jobs().values().all(|j| j.starts <= 1),
+        "no job started twice"
+    );
+    // A skipped job never started; a started one ended done or failed.
+    for j in q.jobs().values() {
+        if let JobState::Ended {
+            how: JobEnd::Skipped,
+            ..
+        } = j.state
+        {
+            assert_eq!(j.starts, 0, "{}", j.spec.id);
+        }
+    }
+}
