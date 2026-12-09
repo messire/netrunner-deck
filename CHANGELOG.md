@@ -4,6 +4,14 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.15.0] — 2026-12-09
+- Agents organize their own work: in a deck-server chat, Claude can run `deck-server work` to open other sessions on its server, give them a task, wait for them, read their answer, send more or stop them. Workers are ordinary chats in the tree; their permission questions come to you. Each agent gets a short note about this and about its limits; nothing else is added to what it sees.
+- `deck-server work meter` shows the server's accounts with their 5-hour and weekly use, and the agent's own context. In the chat, each finished turn shows how long it took and how much context it used; the last one also shows the active account's 5-hour use.
+- Account AUTO-SWITCH runs on each deck-server, also while Deck is closed: it checks every 30 seconds and at once when a session hits the limit, switches to the next account in your order, and sends one "continue" to each turn the limit cut. Each server keeps its own order and exclusions; Deck sends its old settings to each server once. Switching by hand works as before.
+- PREFERENCES › ACCOUNTS lists every connected server with its accounts, whichever session is selected. A deck-server that has not updated yet is switched by Deck with the settings kept in Deck, until it updates.
+- Agents on deck-server never use an API key from the environment: `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and similar are removed for Claude Code, so it always runs on the subscription.
+- Documentation brought up to date; old plans removed.
+
 ## [0.14.0] — 2026-12-07
 - SESSIONS: its button cycles collapsed → active sessions only → everything; a click on a branch on screen folds it, another branch opens its session. Panels, lists and menus open and close smoothly; windows (PREFERENCES, dialogs, the palette) boot up from a dot.
 - Chat: an **AGENTS** panel on the right (button **◇ AGENTS** in the chat header shows/hides it) lists the session's sub-agents and background shells: running ones first, type, how long, and for deck-server chats what each is doing now (last tool, tool count, tokens), nested agents too. Click a row for the task it was given and its result. Read from the transcript and the session's live stream, so it works for local and remote servers without a server update.
