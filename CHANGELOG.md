@@ -4,6 +4,11 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.15.1] — 2026-12-09
+- Account usage no longer runs into "too many requests": when the usage service refuses, deck-server waits as long as it asks (or longer after each refusal) and keeps showing the last known figures, marked stale, also after a restart. AUTO-SWITCH still reacts at once when a session reports the limit.
+- deck-server no longer refreshes the sign-in of an account that is not active. Refreshing it replaced the token that Claude Code or another account tool on the same machine still held, so that account then needed a new sign-in. An inactive account whose sign-in has expired shows its last figures until it becomes active again.
+- Windows: after deck-server restarts (also when it updates itself), the agent of a chat that ran before ends on its own. Before, it kept running next to the new one, and Claude processes piled up on the same session.
+
 ## [0.15.0] — 2026-12-09
 - Agents organize their own work: in a deck-server chat, Claude can run `deck-server work` to open other sessions on its server, give them a task, wait for them, read their answer, send more or stop them. Workers are ordinary chats in the tree; their permission questions come to you. Each agent gets a short note about this and about its limits; nothing else is added to what it sees.
 - `deck-server work meter` shows the server's accounts with their 5-hour and weekly use, and the agent's own context. In the chat, each finished turn shows how long it took and how much context it used; the last one also shows the active account's 5-hour use.
