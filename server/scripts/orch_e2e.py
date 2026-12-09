@@ -527,8 +527,9 @@ try:
     check(r.get("result", {}).get("deleted") == rec["id"]
           and not any(x["id"] == rec["id"] for x in mem("list")["result"]["records"]), "the user deletes it", r)
     mdirs = [dp for dp, ds, _ in os.walk(root) if os.path.basename(dp) == "memory" and "texts" in ds]
+    # The journal and the texts (the store's lock file is held open).
     blob = "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read()
-                   for m in mdirs for dp, _, fs in os.walk(m) for f in fs)
+                   for m in mdirs for dp, _, fs in os.walk(m) for f in fs if f != "lock")
     check(len(mdirs) == 1 and "E2E-NOTE" not in blob and "E2E-RULE" in blob,
           "a deleted record's text is erased from disk", mdirs)
     ml = tools("log", task_id=t4id)["result"]
