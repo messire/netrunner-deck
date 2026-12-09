@@ -988,6 +988,11 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .orch-wf-verdict{overflow-wrap:anywhere}
 .orch-queue select,.orch-queue input[type=number]{font:12px var(--fm);background:transparent;color:var(--txt);border:1px solid var(--line);padding:2px 4px}
 .orch-queue input[type=number]{width:3.5em}.orch-queue select option{background:var(--bg)}
+.orch-memory select{font:12px var(--fm);background:transparent;color:var(--txt);border:1px solid var(--line);padding:2px 4px}
+.orch-memory select option{background:var(--bg)}
+.orch-toggle{background:none;border:0;cursor:pointer;padding:0;color:inherit}
+.orch-mem{border-left:2px solid var(--mut);padding:2px 6px;margin-bottom:4px;font:12px var(--fm);overflow-wrap:anywhere}
+.orch-mem>span:first-child{font-weight:700;letter-spacing:1px}.orch-mem.v{border-left-color:var(--cy)}.orch-mem.u{border-left-color:var(--yel)}
 .orch-job{border-left:2px solid var(--mut);padding:2px 6px;margin-bottom:4px;font:12px var(--fm);overflow-wrap:anywhere}
 .orch-job>span{font-weight:700;letter-spacing:1px}.orch-job.j-started{border-left-color:var(--grn)}.orch-job.j-waiting{border-left-color:var(--yel)}
 .orch-job.e-failed,.orch-job.e-skipped{border-left-color:var(--red)}.orch-job.e-done{border-left-color:var(--cy)}

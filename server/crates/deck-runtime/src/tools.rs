@@ -35,6 +35,8 @@ use crate::store::{Entry, Mark, Store, StoreError};
 pub const TOOL_ARTIFACTS: &str = "deck_artifacts";
 pub const TOOL_ARTIFACT_READ: &str = "deck_artifact_read";
 pub const TOOL_CHECK: &str = "deck_check";
+pub const TOOL_MEMORY_SEARCH: &str = "deck_memory_search";
+pub const TOOL_MEMORY_NOTE: &str = "deck_memory_note";
 
 /// A check may run this long at most.
 pub const MAX_CHECK_TIMEOUT_MS: u64 = 10 * 60 * 1000;
@@ -55,7 +57,7 @@ pub struct Descriptor {
     pub rights: &'static [&'static str],
 }
 
-/// The whole catalog: three tools, each short.
+/// The whole catalog: five tools, each short.
 pub fn catalog() -> Vec<Descriptor> {
     vec![
         Descriptor {
@@ -92,6 +94,37 @@ pub fn catalog() -> Vec<Descriptor> {
                 "additionalProperties": false,
             }),
             rights: &["run one user-defined program in the task's workspace"],
+        },
+        Descriptor {
+            name: TOOL_MEMORY_SEARCH,
+            version: 1,
+            purpose: "Find the user's rules, facts and notes for this account, project and task that match some words; returns a few, each marked verified or not.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string", "maxLength": crate::memory::MAX_QUERY_BYTES },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": crate::memory::MAX_RESULTS },
+                },
+                "required": ["query"],
+                "additionalProperties": false,
+            }),
+            rights: &["read Deck's memory for the task's account, project and task"],
+        },
+        Descriptor {
+            name: TOOL_MEMORY_NOTE,
+            version: 1,
+            purpose: "Keep a short note for this task (or its project) in Deck's memory; it stays unverified until the user confirms it.",
+            input_schema: json!({
+                "type": "object",
+                "properties": {
+                    "text": { "type": "string", "maxLength": crate::memory::MAX_TEXT_BYTES },
+                    "for_project": { "type": "boolean" },
+                    "tags": { "type": "array", "items": { "type": "string" }, "maxItems": crate::memory::MAX_TAGS },
+                },
+                "required": ["text"],
+                "additionalProperties": false,
+            }),
+            rights: &["add an unverified note to Deck's memory for the task or its project"],
         },
     ]
 }
@@ -260,8 +293,22 @@ impl std::fmt::Display for Refusal {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Plan {
     ListArtifacts,
-    ReadArtifact { id: String, offset: u64, len: u64 },
+    ReadArtifact {
+        id: String,
+        offset: u64,
+        len: u64,
+    },
     RunCheck(Check),
+    /// Run by the server, which holds the memory.
+    SearchMemory {
+        query: String,
+        limit: usize,
+    },
+    NoteMemory {
+        text: String,
+        for_project: bool,
+        tags: Vec<String>,
+    },
 }
 
 /// Text from the agent as the journal may keep it: a short plain name, or
@@ -287,6 +334,11 @@ impl Plan {
             Plan::ListArtifacts => None,
             Plan::ReadArtifact { id, .. } => Some(label(id)),
             Plan::RunCheck(c) => Some(c.id.clone()),
+            // Free text: only its length.
+            Plan::SearchMemory { query, .. } => {
+                Some(format!("({} characters)", query.chars().count()))
+            }
+            Plan::NoteMemory { text, .. } => Some(format!("({} characters)", text.chars().count())),
         }
     }
 }
@@ -356,6 +408,57 @@ pub fn decide(policy: &Policy, call: &Call) -> Result<Plan, Refusal> {
                     1,
                     artifact::MAX_READ_BYTES,
                 )?,
+            })
+        }
+        TOOL_MEMORY_SEARCH => {
+            let m = object(&call.input, &["query", "limit"])?;
+            let query = match m.get("query") {
+                Some(Value::String(q))
+                    if !q.trim().is_empty() && q.len() <= crate::memory::MAX_QUERY_BYTES =>
+                {
+                    q.clone()
+                }
+                _ => return Err(Refusal::BadInput("query is a short string".into())),
+            };
+            let limit = uint(
+                &m,
+                "limit",
+                crate::memory::DEFAULT_RESULTS as u64,
+                1,
+                crate::memory::MAX_RESULTS as u64,
+            )? as usize;
+            Ok(Plan::SearchMemory { query, limit })
+        }
+        TOOL_MEMORY_NOTE => {
+            let m = object(&call.input, &["text", "for_project", "tags"])?;
+            let text = match m.get("text") {
+                Some(Value::String(t)) if t.len() <= crate::memory::MAX_TEXT_BYTES => t.clone(),
+                _ => {
+                    return Err(Refusal::BadInput(
+                        "text is a string of at most 2000 bytes".into(),
+                    ))
+                }
+            };
+            let for_project = match m.get("for_project") {
+                None => false,
+                Some(Value::Bool(b)) => *b,
+                Some(_) => return Err(Refusal::BadInput("for_project is true or false".into())),
+            };
+            let tags = match m.get("tags") {
+                None => Vec::new(),
+                Some(Value::Array(a)) if a.len() <= crate::memory::MAX_TAGS => a
+                    .iter()
+                    .map(|v| v.as_str().map(str::to_string))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or_else(|| Refusal::BadInput("tags are strings".into()))?,
+                Some(_) => {
+                    return Err(Refusal::BadInput("tags are a short list of strings".into()))
+                }
+            };
+            Ok(Plan::NoteMemory {
+                text,
+                for_project,
+                tags,
             })
         }
         TOOL_CHECK => {
@@ -853,6 +956,66 @@ pub fn finish(log: &mut CallLog, call: &str, outcome: &Outcome) -> Result<(), St
     })
 }
 
+/// Runs a memory plan against Deck's memory for the task `asker` names.
+/// The answer marks each record verified or not; an agent's note is kept
+/// as an unverified note of its task or project.
+pub fn run_memory(
+    plan: &Plan,
+    memory: &mut crate::memory::Memory,
+    asker: &crate::memory::Asker,
+) -> Outcome {
+    let started = std::time::Instant::now();
+    let r = match plan {
+        Plan::SearchMemory { query, limit } => memory
+            .search(asker, query, *limit, crate::store::now_ms())
+            .map(|f| {
+                let hits: Vec<Value> = f
+                    .hits
+                    .iter()
+                    .map(|h| {
+                        json!({
+                            "id": h.record.head.id,
+                            "kind": h.record.head.kind,
+                            "verified": h.record.verified,
+                            "scope": h.record.head.scope,
+                            "text": h.record.text,
+                            "tags": h.record.head.tags,
+                            "updated_ms": h.record.head.updated_ms,
+                        })
+                    })
+                    .collect();
+                json!({ "records": hits, "more": f.more,
+                        "note": "only verified records are the user's rules and facts; unverified notes are hints" })
+            }),
+        Plan::NoteMemory { text, for_project, tags } => memory
+            .add_note(asker, *for_project, text, tags)
+            .map(|r| json!({ "id": r.head.id, "kind": "note", "verified": false })),
+        _ => Err(crate::memory::MemoryError::Invalid("not a memory call".into())),
+    };
+    let duration_ms = started.elapsed().as_millis() as u64;
+    match r {
+        Ok(result) => Outcome {
+            output_bytes: result.to_string().len() as u64,
+            result,
+            is_error: false,
+            ended: Ended::Done { code: None },
+            duration_ms,
+            omitted_bytes: 0,
+        },
+        Err(e) => {
+            let detail = e.to_string();
+            Outcome {
+                result: json!({ "error": detail }),
+                is_error: true,
+                ended: Ended::Failed { detail },
+                duration_ms,
+                output_bytes: 0,
+                omitted_bytes: 0,
+            }
+        }
+    }
+}
+
 /// Does what `plan` says for the task whose context is `ctx`.
 pub fn execute(
     plan: &Plan,
@@ -872,6 +1035,9 @@ pub fn execute(
         return failed(Refusal::NoWorkspace.to_string());
     };
     match plan {
+        Plan::SearchMemory { .. } | Plan::NoteMemory { .. } => {
+            failed("memory calls are run by the server, not here".into())
+        }
         Plan::ListArtifacts => {
             let files: Vec<Value> = ctx
                 .artifacts

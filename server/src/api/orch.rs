@@ -62,6 +62,7 @@ use deck_runtime::telemetry::Tally;
 use deck_runtime::tools;
 use serde_json::{json, Value};
 
+mod memory;
 mod queue;
 mod workflow;
 
@@ -928,6 +929,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         m if m.starts_with("tools.") => tools_call(&m["tools.".len()..], &params),
         m if m.starts_with("workflow.") => workflow::call(&m["workflow.".len()..], &params),
         m if m.starts_with("queue.") => queue::call(&m["queue.".len()..], &params),
+        m if m.starts_with("memory.") => memory::call(&m["memory.".len()..], &params),
         m if m.starts_with("context.") => context_call(&m["context.".len()..], &params),
         m if m.starts_with("artifact.") => artifact_call(&m["artifact.".len()..], &params),
         "turn" => turn(&params),
@@ -1204,7 +1206,12 @@ fn tools_call(method: &str, params: &Value) -> Reply {
                     return Err(e);
                 }
             };
-            let outcome = tools::execute(&plan, &ctx, &cancel);
+            let outcome = match &plan {
+                tools::Plan::SearchMemory { .. } | tools::Plan::NoteMemory { .. } => {
+                    memory::run_for_task(&plan, &task)
+                }
+                _ => tools::execute(&plan, &ctx, &cancel),
+            };
             unregister();
             if let Err(e) = with_tools(|t| {
                 tools::finish(&mut t.log, &call_id, &outcome)

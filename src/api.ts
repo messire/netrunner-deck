@@ -292,6 +292,16 @@ export type OrchWorkflow = {
   stage: OrchWorkflowStage; rounds: OrchRound[]; version: number; log: [number, string][];
 };
 
+/** `deck.orch.memory.*`: Deck's memory (OR-06). */
+export type OrchMemoryRecord = {
+  id: string; identity: string;
+  scope: { scope: "user" } | { scope: "project"; path: string } | { scope: "task"; task: string };
+  kind: "rule" | "fact" | "note"; tags: string[];
+  origin: { by: "user" } | { by: "agent"; task: string };
+  version: number; sha256: string; bytes: number; created_ms: number; updated_ms: number;
+  expires_ms: number | null; confirmed: boolean; text: string; verified: boolean;
+};
+
 /** `deck.orch.queue.*`: tasks Deck starts within limits (OR-06). */
 export type OrchQueueLimits = { per_server: number; per_workspace: number; per_identity: number; max_waiting: number; aging_ms: number };
 export type OrchJob = {

@@ -21,6 +21,7 @@ pub mod agent;
 pub mod artifact;
 pub mod context;
 pub mod exec;
+pub mod memory;
 pub mod queue;
 pub mod store;
 pub mod task;

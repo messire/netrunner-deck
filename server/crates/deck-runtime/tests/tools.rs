@@ -79,7 +79,16 @@ fn task_context(name: &str) -> (TaskContext, std::path::PathBuf) {
 fn the_catalog_is_short_and_each_tool_has_a_schema() {
     let c = catalog();
     let names: Vec<&str> = c.iter().map(|d| d.name).collect();
-    assert_eq!(names, [TOOL_ARTIFACTS, TOOL_ARTIFACT_READ, TOOL_CHECK]);
+    assert_eq!(
+        names,
+        [
+            TOOL_ARTIFACTS,
+            TOOL_ARTIFACT_READ,
+            TOOL_CHECK,
+            TOOL_MEMORY_SEARCH,
+            TOOL_MEMORY_NOTE
+        ]
+    );
     for d in &c {
         assert!(d.purpose.len() < 160, "{}", d.name);
         assert_eq!(d.input_schema["type"], "object");
@@ -503,7 +512,7 @@ fn the_mcp_server_lists_the_catalog_and_hands_calls_on() {
     )
     .unwrap();
     let tools = list["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), catalog().len());
     assert!(tools.iter().all(|t| t["inputSchema"]["type"] == "object"));
     let ok = mcp::handle(
         r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"deck_artifacts","arguments":{}}}"#,
@@ -614,4 +623,102 @@ fn reopening_the_log_leaves_running_calls_alone() {
     finish(&mut log, &id, &out).unwrap();
     let s = log.summary("task-1");
     assert_eq!((s.started, s.done, s.lost), (1, 1, 0));
+}
+
+#[test]
+fn memory_tools_are_granted_checked_and_run_against_the_tasks_scope() {
+    use deck_runtime::memory::{Asker, Kind, Memory, Scope};
+    let mut ps = PolicyStore::open(temp_dir("tools-memory")).unwrap();
+    ps.grant(
+        "task-1",
+        &[TOOL_MEMORY_SEARCH.into(), TOOL_MEMORY_NOTE.into()],
+        &[],
+        &[],
+    )
+    .unwrap();
+    let p = ps.policy().clone();
+    // Not granted to another task.
+    assert!(matches!(
+        decide(
+            &p,
+            &call("task-2", TOOL_MEMORY_SEARCH, json!({"query": "x"}))
+        ),
+        Err(Refusal::NotGranted(_))
+    ));
+    for bad in [
+        json!({}),
+        json!({"query": ""}),
+        json!({"query": "x", "limit": 99}),
+        json!({"query": "x", "other": 1}),
+    ] {
+        assert!(matches!(
+            decide(&p, &call("task-1", TOOL_MEMORY_SEARCH, bad)),
+            Err(Refusal::BadInput(_))
+        ));
+    }
+    for bad in [
+        json!({}),
+        json!({"text": "x", "for_project": "yes"}),
+        json!({"text": "x", "tags": [1]}),
+    ] {
+        assert!(matches!(
+            decide(&p, &call("task-1", TOOL_MEMORY_NOTE, bad)),
+            Err(Refusal::BadInput(_))
+        ));
+    }
+    let plan = decide(
+        &p,
+        &call(
+            "task-1",
+            TOOL_MEMORY_NOTE,
+            json!({"text": "the build needs zig", "for_project": true, "tags": ["build"]}),
+        ),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.subject().as_deref(),
+        Some("(19 characters)"),
+        "the journal keeps no free text"
+    );
+
+    let mut mem = Memory::open(temp_dir("tools-memory-store")).unwrap();
+    mem.add_user(
+        "acct-1",
+        Scope::Project { path: "/w".into() },
+        Kind::Rule,
+        "build with cargo",
+        &[],
+        None,
+    )
+    .unwrap();
+    mem.add_user(
+        "acct-2",
+        Scope::User,
+        Kind::Rule,
+        "build secretly",
+        &[],
+        None,
+    )
+    .unwrap();
+    let asker = Asker {
+        identity: "acct-1".into(),
+        project: Some("/w".into()),
+        task: Some("task-1".into()),
+    };
+    let out = run_memory(&plan, &mut mem, &asker);
+    assert!(!out.is_error, "{:?}", out.result);
+    assert_eq!(out.result["verified"], false);
+    let search = decide(
+        &p,
+        &call("task-1", TOOL_MEMORY_SEARCH, json!({"query": "build"})),
+    )
+    .unwrap();
+    let out = run_memory(&search, &mut mem, &asker);
+    let recs = out.result["records"].as_array().unwrap();
+    let texts: Vec<&str> = recs.iter().map(|r| r["text"].as_str().unwrap()).collect();
+    assert_eq!(texts, ["build with cargo", "the build needs zig"]);
+    assert_eq!(
+        (recs[0]["verified"].as_bool(), recs[1]["verified"].as_bool()),
+        (Some(true), Some(false))
+    );
 }

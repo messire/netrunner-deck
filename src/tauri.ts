@@ -221,6 +221,7 @@ const fake = (() => {
   };
   const orchFlows = new Map<string, Record<string, any>>();
   const orchJobs = new Map<string, Record<string, any>>();
+  const orchMem = new Map<string, Record<string, any>>();
   const orchPolicy: { revision: number; checks: Record<string, Record<string, unknown>>; grants: Record<string, unknown> } =
     { revision: 1, checks: { tests: { id: "tests", program: "npm", args: ["test"], cwd: "", timeout_ms: 120000, max_output_bytes: 65536, isolation: "none" } }, grants: {} };
   const orchCall = (method: string, p: Record<string, unknown>): unknown => {
@@ -247,6 +248,20 @@ const fake = (() => {
     }
     if (method === "tools.log") return { summary: { listed: 1, refused: 1, started: 2, done: 2, failed: 0, timed_out: 0, cancelled: 0, lost: 0,
       duration_ms: 1840, output_bytes: 512, by_tool: { deck_check: 2 } }, entries: [] };
+    if (method === "memory.list") return { records: [...orchMem.values()], damaged: [], halted: null, project: "C:/work" };
+    if (method === "memory.add") {
+      if (/sk-ant-|ghp_/.test(String(p.text))) throw new Error("invalid_params: the text looks like it holds a credential: Deck keeps no credentials in memory");
+      const id = `mem-${Date.now()}`;
+      const r = { id, identity: "acct-0000", scope: p.scope === "user" ? { scope: "user" } : { scope: "project", path: "C:/work" },
+        kind: p.kind ?? "note", tags: [], origin: { by: "user" }, version: 1, sha256: "", bytes: String(p.text).length,
+        created_ms: Date.now(), updated_ms: Date.now(), expires_ms: null, confirmed: false, text: p.text, verified: p.kind !== "note" };
+      orchMem.set(id, r);
+      if (orchMem.size === 1) orchMem.set(`${id}-n`, { ...r, id: `${id}-n`, kind: "note", verified: false,
+        origin: { by: "agent", task: "task-1-2-3" }, text: "the build needs zig 0.16" });
+      return { record: r };
+    }
+    if (method === "memory.confirm") { const r = orchMem.get(String(p.id)); if (!r) throw new Error("not_found"); Object.assign(r, { kind: p.kind, verified: true, confirmed: true, version: r.version + 1 }); return { record: r }; }
+    if (method === "memory.delete") { orchMem.delete(String(p.id)); return { deleted: p.id }; }
     if (method === "queue.list") return { jobs: [...orchJobs.values()], halted: null,
       limits: { per_server: 3, per_workspace: 1, per_identity: 2, max_waiting: 100, aging_ms: 600000 } };
     if (method === "queue.enqueue") {

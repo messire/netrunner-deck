@@ -4,6 +4,7 @@ import { splitId } from "../servers";
 import { OrchTools, TaskTools } from "./OrchTools";
 import OrchWorkflows from "./OrchWorkflows";
 import OrchQueue from "./OrchQueue";
+import OrchMemory from "./OrchMemory";
 
 /**
  * Tasks in the ORCH panel (opt-in, OR-02): the user writes a goal, starts
@@ -148,6 +149,7 @@ export default function OrchTasks(p: { paneId: string }) {
     <>
       <OrchTools server={server} pane={pane} />
       <OrchQueue server={server} pane={pane} />
+      <OrchMemory server={server} pane={pane} />
       <OrchWorkflows server={server} pane={pane} />
       <div class="orch-sub">tasks</div>
       <Show when={list()?.halted}>{(h) => <div class="ag-empty">task store halted: {h()}</div>}</Show>

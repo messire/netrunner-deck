@@ -62,6 +62,10 @@ json.dump({
          {"$mcp": {"tool": "deck_artifact_read", "arguments": {"artifact_id": "a-1"}}},
          {"$mcp": {"tool": "deck_check", "arguments": {"check_id": "smoke", "args": ["--all"]}}},
          {"$text": "checked"}],
+        # Deck's memory (OR-06): a note, then a search.
+        [{"$mcp": {"tool": "deck_memory_note", "arguments": {"text": "E2E-NOTE the build needs zig", "for_project": True}}},
+         {"$mcp": {"tool": "deck_memory_search", "arguments": {"query": "build"}}},
+         {"$text": "remembered"}],
         # A workflow (OR-05): executor, Deck's check, critic, judge, fixes.
         [{"$write": {"path": "result.txt", "text": "BAD value"}}, {"$text": "EXEC-ANSWER first try"}],
         [{"$write": {"path": "result.txt", "text": "GOOD value BUG"}}, {"$text": "EXEC-ANSWER fixed the check"}],
@@ -430,7 +434,8 @@ try:
     tools = lambda m, **p: call("deck.orch.tools." + m, p)
     cat = tools("catalog")["result"]
     names = [d["name"] for d in cat["tools"]]
-    check(names == ["deck_artifacts", "deck_artifact_read", "deck_check"], "the catalog lists Deck's tools", names)
+    ALL = ["deck_artifacts", "deck_artifact_read", "deck_check", "deck_memory_search", "deck_memory_note"]
+    check(names == ALL, "the catalog lists Deck's tools", names)
     prog = ["cmd", "/C", "echo TOOLS-OK"] if WINDOWS else ["sh", "-c", "echo TOOLS-OK"]
     smoke = {"id": "smoke", "program": prog[0], "args": prog[1:], "timeout_ms": 30000}
     r = tools("check.set", check=dict(smoke, cwd="../.."))
@@ -455,14 +460,14 @@ try:
             break
         time.sleep(0.5)
     check(mcp_args and "--mcp-config " in mcp_args and "--resume" in mcp_args
-          and "--allowedTools mcp__netrunner_deck__deck_artifacts,mcp__netrunner_deck__deck_artifact_read,mcp__netrunner_deck__deck_check" in mcp_args,
+          and "--allowedTools " + ",".join("mcp__netrunner_deck__" + n for n in ALL) in mcp_args,
           "the agent restarts on the same conversation with Deck's MCP server", mcp_args)
     before = len(sent_texts())
     t3 = task("start", task_id=t3id, version=t3["version"])["result"]["task"]
     t3 = task_until(t3id, lambda t: not flight(t))
     check(t3 and t3["state"]["state"] == "done", "the task with tool calls ends", t3)
     mcp = [l.rstrip(NL) for l in open(log_path) if l.startswith("MCP ")]
-    check(mcp and mcp[0] == "MCP LIST deck_artifacts,deck_artifact_read,deck_check",
+    check(mcp and mcp[0] == "MCP LIST " + ",".join(ALL),
           "the agent lists Deck's tools from its MCP server", mcp)
     calls = [json.loads(l.split(" ", 3)[3]) for l in mcp if l.startswith("MCP CALL ")]
     ok = calls and calls[0].get("structuredContent", {})
@@ -480,6 +485,53 @@ try:
     purposes = [d["purpose"] for d in cat["tools"]]
     check(not any(p in x for p in purposes for x in sent_texts()[before:]),
           "tool descriptions are not sent in the chat", sent_texts()[before:])
+    # Deck's memory (OR-06): the user keeps a rule for this folder and one
+    # for another folder; a task's agent adds a note and searches; it finds
+    # the rule and its own note (unverified), not the other folder's rule.
+    mem = lambda m, **p: call("deck.orch.memory." + m, dict(p, pane_id=pane))
+    r = mem("add", scope="project", kind="rule", text="E2E-RULE build with the release profile")
+    rule = r.get("result", {}).get("record")
+    check(rule and rule["verified"] and rule["origin"] == {"by": "user"} and rule["scope"]["scope"] == "project",
+          "the user keeps a rule for the project", r)
+    other_dir = os.path.join(root, "elsewhere")
+    os.makedirs(other_dir, exist_ok=True)
+    mem("add", scope="project", project=other_dir, kind="rule", text="E2E-OTHER build elsewhere differently")
+    r = mem("add", scope="user", kind="fact", text="the key is sk-ant-" + "a" * 40)
+    check(r.get("error", {}).get("code") == "invalid_params" and "credential" in r["error"]["message"],
+          "a credential is not kept in memory", r)
+    t4 = task("create", pane_id=pane, goal="remember")["result"]["task"]
+    t4id = t4["spec"]["id"]
+    tools("grant", task_id=t4id, tools=["deck_memory_search", "deck_memory_note"])
+    n_calls = len([l for l in open(log_path) if l.startswith("MCP CALL ")])
+    task("start", task_id=t4id, version=t4["version"])
+    t4 = task_until(t4id, lambda t: not flight(t))
+    check(t4 and t4["state"]["state"] == "done", "the task with memory calls ends", t4)
+    mcalls = [json.loads(l.rstrip(NL).split(" ", 3)[3]) for l in open(log_path) if l.startswith("MCP CALL ")][n_calls:]
+    note = mcalls[0].get("structuredContent", {}) if mcalls else {}
+    check(note.get("verified") is False and note.get("kind") == "note", "the agent's note is kept unverified", mcalls[:1])
+    found = mcalls[1].get("structuredContent", {}) if len(mcalls) > 1 else {}
+    texts = [(x["text"], x["verified"]) for x in found.get("records", [])]
+    check(texts == [("E2E-RULE build with the release profile", True), ("E2E-NOTE the build needs zig", False)],
+          "the search finds the rule first and the note marked unverified, not the other folder's rule", found)
+    lst = mem("list")["result"]["records"]
+    agent_note = [x for x in lst if x["text"].startswith("E2E-NOTE")]
+    check(agent_note and agent_note[0]["origin"] == {"by": "agent", "task": t4id},
+          "the note names the task that wrote it", agent_note)
+    r = mem("confirm", id=agent_note[0]["id"], version=agent_note[0]["version"], kind="fact")
+    check(r.get("result", {}).get("record", {}).get("verified") is True, "the user confirms the note as a fact", r)
+    rec = r["result"]["record"]
+    r = mem("delete", id=rec["id"], version=rec["version"])
+    check(r.get("result", {}).get("deleted") == rec["id"]
+          and not any(x["id"] == rec["id"] for x in mem("list")["result"]["records"]), "the user deletes it", r)
+    mdirs = [dp for dp, ds, _ in os.walk(root) if os.path.basename(dp) == "memory" and "texts" in ds]
+    blob = "".join(open(os.path.join(dp, f), encoding="utf-8", errors="replace").read()
+                   for m in mdirs for dp, _, fs in os.walk(m) for f in fs)
+    check(len(mdirs) == 1 and "E2E-NOTE" not in blob and "E2E-RULE" in blob,
+          "a deleted record's text is erased from disk", mdirs)
+    ml = tools("log", task_id=t4id)["result"]
+    check(not any("E2E-NOTE" in json.dumps(e) or "build" in json.dumps(e) for e in ml["entries"]),
+          "the call journal keeps no memory text", ml["entries"])
+
     # Deck's MCP server with no task on the pane refuses.
     cfg = json.loads(mcp_args.split("--mcp-config ", 1)[1].split(" --allowedTools", 1)[0])["mcpServers"]["netrunner_deck"]
     lines = [json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize",
