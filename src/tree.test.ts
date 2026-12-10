@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Pane, Tab, Tree, Workspace } from "./api";
-import { buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadOpen, nextMode, rollup, saveMode, saveOpen, spaces, toggleFolded, waiting } from "./tree";
+import { buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting } from "./tree";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
   workspace_id: id, number: 1, label, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${id}:t1`, agent_status: "idle", ...extra,
@@ -175,6 +175,20 @@ describe("SESSIONS mode", () => {
     expect(loadMode(st)).toBe("active");
     mem.set("deck.tree.mode", "junk");
     expect(loadMode(st)).toBe("all");
+  });
+});
+
+describe("per-node mode", () => {
+  it("is remembered per repository / worktree and drops junk", () => {
+    const mem = new Map<string, string>();
+    const st = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+    expect(loadNodeModes(st)).toEqual({});
+    saveNodeModes(st, { "repo:x": "closed", w1: "active" });
+    expect(loadNodeModes(st)).toEqual({ "repo:x": "closed", w1: "active" });
+    mem.set("deck.tree.nodeMode", JSON.stringify({ a: "all", b: "junk" }));
+    expect(loadNodeModes(st)).toEqual({ a: "all" });
+    mem.set("deck.tree.nodeMode", "{not json");
+    expect(loadNodeModes(st)).toEqual({});
   });
 });
 

@@ -176,6 +176,19 @@ export function saveMode(storage: Pick<Storage, "setItem"> | undefined, mode: Tr
   try { storage?.setItem(MODE_KEY, mode); } catch { /* private mode etc. */ }
 }
 
+/** Per repository / worktree: the same three-state toggle as SESSIONS, by node id (`deck.tree.nodeMode`). */
+export const NODE_MODE_KEY = "deck.tree.nodeMode";
+export function loadNodeModes(storage: Pick<Storage, "getItem"> | undefined): Record<string, TreeMode> {
+  try {
+    const v = JSON.parse(storage?.getItem(NODE_MODE_KEY) ?? "{}");
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    return Object.fromEntries(Object.entries(v).filter(([, m]) => TREE_MODES.includes(m as TreeMode))) as Record<string, TreeMode>;
+  } catch { return {}; }
+}
+export function saveNodeModes(storage: Pick<Storage, "setItem"> | undefined, modes: Record<string, TreeMode>): void {
+  try { storage?.setItem(NODE_MODE_KEY, JSON.stringify(modes)); } catch { /* storage unavailable */ }
+}
+
 /** Per-node open/closed overrides, kept in localStorage (`deck.tree.open`). */
 export const OPEN_KEY = "deck.tree.open";
 export function loadOpen(storage: Pick<Storage, "getItem"> | undefined): Record<string, boolean> {

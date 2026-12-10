@@ -1,11 +1,11 @@
-import { For, Show, batch, createMemo, createSignal } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { kept } from "../kept";
 import Reveal from "./Reveal";
 import { serverOf } from "../servers";
 import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type GitSync, type Pane, type Tab, type Tree, type Workspace } from "../api";
 import { accountName, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
 import {
-  FOLDED_KEY, buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadOpen, nextMode, saveMode, saveOpen, toggleFolded, waiting,
+  FOLDED_KEY, buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting,
   type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode, type TreeMode,
 } from "../tree";
 
@@ -51,7 +51,7 @@ interface Props {
   /** Right-click on a repository row (COPY TO / MOVE TO). */
   onRepoMenu?: (e: MouseEvent, r: RepoNode) => void;
   /** Create at any level, like Herdr: space (optionally cloned from one), tab, split. */
-  /** "+" next to SESSIONS (or on a server section): open a repository as a new space. */
+  /** + OPEN REPOSITORY (or "+" on a server section): open a repository as a new space. */
   onNewRepo: (server?: string) => void;
   /** More than one server shown: one section each. Empty or one = the plain tree. */
   sections?: SidebarSection[];
@@ -103,7 +103,7 @@ export default function Sidebar(p: Props) {
     return { repos, spaces, sessions };
   });
 
-  // Nodes folded (or unfolded again) by hand; everything else is open.
+  // Split tabs folded (or unfolded again) by hand; everything else is open.
   const [open, setOpen] = createSignal<Record<string, boolean>>(loadOpen(storage()));
   const isOpen = (n: Node) => open()[n.id] ?? true;
   const toggle = (n: Node, e: MouseEvent) => {
@@ -115,6 +115,8 @@ export default function Sidebar(p: Props) {
   // Server sections folded by the user (remembered per server).
   const [srvFolded, setSrvFolded] = createSignal<Record<string, boolean>>(loadFolded(storage()));
   const foldServer = (id: string, e: MouseEvent) => { e.stopPropagation(); setSrvFolded(toggleFolded(storage(), srvFolded(), id)); };
+  // Repository and worktree headers: closed → active only → everything, remembered per node.
+  const [nodeModes, setNodeModes] = createSignal<Record<string, TreeMode>>(loadNodeModes(storage()));
   // SESSIONS: closed → active only → everything; each step starts with nothing folded by hand.
   const [mode, setMode] = createSignal<TreeMode>(loadMode(storage()));
   const cycleMode = () => batch(() => {
@@ -124,11 +126,35 @@ export default function Sidebar(p: Props) {
     saveOpen(storage(), {});
     setSrvFolded({});
     storage()?.removeItem(FOLDED_KEY);
+    setNodeModes({});
+    saveNodeModes(storage(), {});
   });
   const MODE_LABEL: Record<TreeMode, string> = { closed: "▸", active: "◆ active", all: "▾ all" };
   const MODE_HINT: Record<TreeMode, string> = { closed: "collapsed · click: active sessions only", active: "active sessions only · click: show everything", all: "everything · click: collapse" };
+  const MODE_ICON: Record<TreeMode, string> = { closed: "▸", active: "◆", all: "▾" };
   const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
-  /** A click on a branch (or split tab) row shows its session; when that is on screen already, it folds the row like a repository's. */
+  /** A node's own mode; without one it follows its parent (a repository) or SESSIONS. */
+  const baseMode = (): TreeMode => (mode() === "active" ? "active" : "all");
+  const repoMode = (r: RepoNode): TreeMode => nodeModes()[r.id] ?? baseMode();
+  const spaceMode = (s: SpaceNode, parent?: RepoNode): TreeMode => {
+    const inherited = parent ? repoMode(parent) : baseMode();
+    return nodeModes()[s.id] ?? (inherited === "active" ? "active" : baseMode());
+  };
+  const setNodeMode = (id: string, m: TreeMode) => {
+    const next = { ...nodeModes(), [id]: m };
+    setNodeModes(next);
+    saveNodeModes(storage(), next);
+  };
+  const cycleNode = (id: string, current: TreeMode, e: MouseEvent) => { e.stopPropagation(); setNodeMode(id, nextMode(current)); };
+  const shows = (m: TreeMode, n: Node | SessionNode) => m === "all" || (m === "active" && isActive(n));
+  /** A click on a worktree's header shows its session; when that is on screen already, it cycles the header's toggle. */
+  const selectSpace = (s: SpaceNode, m: TreeMode, e: MouseEvent) => {
+    const pane = firstPane(s);
+    if (!pane || contains(s, p.selectedPane)) { cycleNode(s.id, m, e); return; }
+    if (m === "closed") setNodeMode(s.id, "all");
+    p.onSelectPane(pane.pane_id);
+  };
+  /** A click on a split tab shows its session; when that is on screen already, it folds the tab. */
   const select = (n: Node, e: MouseEvent) => {
     const pane = firstPane(n);
     if (!pane || contains(n, p.selectedPane)) { toggle(n, e); return; }
@@ -136,90 +162,105 @@ export default function Sidebar(p: Props) {
     p.onSelectPane(pane.pane_id);
   };
   const stop = (e: MouseEvent, fn: () => void) => { e.stopPropagation(); fn(); };
-
-  const Caret = (q: { node: Node; color: string }) => (
-    <button class={`car ${q.color}`} title={isOpen(q.node) ? "collapse" : "expand"} onClick={(e) => toggle(q.node, e)}>
-      {isOpen(q.node) ? "▾" : "▸"}
-    </button>
-  );
+  const newWorktree = (r: RepoNode) => {
+    const ws = (r.spaces.find((s) => s.root) ?? r.spaces[0])?.workspace;
+    const root = ws?.worktree?.checkout_path;
+    if (root) p.onNewWorktree(r.label, root, serverOf(ws.workspace_id) || undefined);
+  };
+  /** Claude Code is CC; other agents their first two letters; a shell SH. */
+  const kindTag = (k: string | null) => (!k ? "SH" : /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase());
 
   const SessionRow = (q: { s: SessionNode; level: "tab" | "pane"; tab: Tab }) => {
     const ctx = () => ctxPct(q.s.agent?.tokens ?? q.s.pane.tokens);
     const shell = !q.s.agent && !q.s.pane.agent;
+    const word = () => statusWord(q.s.status, shell);
     return (
-      <div class={`row ${q.level} ${q.s.id === p.selectedPane ? "sel" : ""}`}
-           title={q.s.pane.cwd ?? undefined}
-           onClick={() => p.onSelectPane(q.s.id)}
-           onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
-        <span class="car sp" />
-        <span class={`st ${statusClass(q.s.status)}`} />
-        <span class={`nm ${shell ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
-        <span class="kind">{q.s.agentKind ? q.s.agentKind.toUpperCase() : "—"}</span>
-        <Show when={ctx() !== null}>
-          <span class="seg small"><i style={{ width: `${ctx()}%` }} /></span>
-          <span class="pc">{ctx()}</span>
-        </Show>
-        <span class={`tag ${statusClass(q.s.status)}`}>{statusWord(q.s.status, shell)}</span>
-        <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
+      <div class="ss-line">
+        <div class={`ss ${q.s.id === p.selectedPane ? "sel" : ""}`}
+             title={[q.s.pane.cwd, word(), ctx() !== null ? `context ${ctx()}%` : ""].filter(Boolean).join(" · ") || undefined}
+             onClick={() => p.onSelectPane(q.s.id)}
+             onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
+          <span class={`nm ${shell ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
+          <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
+          <span class="kd">{kindTag(q.s.agentKind)}</span>
+        </div>
+        <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || (q.s.status === "working" ? "WORKING" : "IDLE")} />
       </div>
     );
   };
 
-  const TabRow = (q: { t: TabNode }) => (
+  const TabRow = (q: { t: TabNode; m: TreeMode }) => (
     <Show when={!q.t.single} fallback={<SessionRow s={q.t.single!} level="tab" tab={q.t.tab} />}>
-      <div class={`row tab ${!isOpen(q.t) && q.t.sessions.some((s) => s.id === p.selectedPane) ? "sel" : ""}`}
-           onClick={(e) => select(q.t, e)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
-        <Caret node={q.t} color="cy" />
-        <span class={`st ${statusClass(q.t.status)}`} />
-        <span class="nm">{q.t.tab.label}</span>
-        <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => { const pane = firstPane(q.t); if (pane) p.onSplit(pane.pane_id); })}>+</button>
-        <span class="cnt">{q.t.sessions.length}</span>
+      <div class="ss-line">
+        <div class={`ss split ${!isOpen(q.t) && q.t.sessions.some((s) => s.id === p.selectedPane) ? "sel" : ""}`}
+             onClick={(e) => select(q.t, e)} onContextMenu={(e) => { e.preventDefault(); p.onTabMenu(e, q.t.tab); }}>
+          <span class="nm">{q.t.tab.label}</span>
+          <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => { const pane = firstPane(q.t); if (pane) p.onSplit(pane.pane_id); })}>+</button>
+          <span class="kd">{q.t.sessions.length}</span>
+          <button class="tg" title={isOpen(q.t) ? "collapse" : "expand"} onClick={(e) => toggle(q.t, e)}>{isOpen(q.t) ? "▾" : "▸"}</button>
+        </div>
+        <span class={`ss-st ${statusClass(q.t.status)}`} />
       </div>
       <Reveal when={isOpen(q.t)}>
-        <div class="kids t"><For each={q.t.sessions}>{(s) => <Reveal when={seen(s)}><SessionRow s={s} level="pane" tab={q.t.tab} /></Reveal>}</For></div>
+        <div class="ss-kids"><For each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s)}><SessionRow s={s} level="pane" tab={q.t.tab} /></Reveal>}</For></div>
       </Reveal>
     </Show>
   );
 
-  const SpaceRow = (q: { s: SpaceNode }) => (
-    <>
-      <div class={`row space ${!isOpen(q.s) && q.s.tabs.some((t) => t.sessions.some((x) => x.id === p.selectedPane)) ? "sel" : ""}`}
-           title={q.s.workspace.worktree?.checkout_path ?? undefined}
-           onClick={(e) => select(q.s, e)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
-        <Caret node={q.s} color="red" />
-        <span class={`st ${statusClass(q.s.status)}`} />
-        <span class="nm">{q.s.workspace.worktree?.branch ?? q.s.workspace.label}</span>
-        <Show when={q.s.root}><span class="badge root" title="primary checkout">root</span></Show>
-        <Show when={q.s.linked}><span class="badge" title="linked worktree">⎇</span></Show>
-        <Show when={gitOf(q.s)}>{(g) => (
-          <>
-            <Show when={g().behind}><span class="git behind" title={`${g().behind} commit(s) behind ${g().upstream ?? "upstream"} · right-click → PULL`}>↓{g().behind}</span></Show>
-            <Show when={g().ahead}><span class="git ahead" title={`${g().ahead} commit(s) ahead of ${g().upstream ?? "upstream"}`}>↑{g().ahead}</span></Show>
-          </>
-        )}</Show>
-        <button class="add" title="new session in this worktree (tab.create)" onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}>+</button>
-        <span class="cnt">{q.s.tabs.length}</span>
+  const SpaceRow = (q: { s: SpaceNode; repo?: RepoNode }) => {
+    const m = () => spaceMode(q.s, q.repo);
+    return (
+      <div class="wt-grp">
+        <div class={`wt-hd ${m() === "closed" && contains(q.s, p.selectedPane) ? "sel" : ""}`}
+             title={q.s.workspace.worktree?.checkout_path ?? undefined}
+             onClick={(e) => selectSpace(q.s, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onWorkspaceMenu(e, q.s.workspace); }}>
+          <span class="wt-tab">
+            <span class={`wt-dia ${isActive(q.s) ? "on" : ""}`} />
+            <span class="nm">{q.s.workspace.worktree?.branch ?? q.s.workspace.label}</span>
+            <Show when={q.s.root}><span class="badge root" title="primary checkout">root</span></Show>
+            <Show when={q.s.linked}><span class="badge" title="linked worktree">⎇</span></Show>
+          </span>
+          <Show when={gitOf(q.s)}>{(g) => (
+            <>
+              <Show when={g().behind}><span class="git behind" title={`${g().behind} commit(s) behind ${g().upstream ?? "upstream"} · right-click → PULL`}>↓{g().behind}</span></Show>
+              <Show when={g().ahead}><span class="git ahead" title={`${g().ahead} commit(s) ahead of ${g().upstream ?? "upstream"}`}>↑{g().ahead}</span></Show>
+            </>
+          )}</Show>
+          <span class="wt-line" />
+          <span class="wt-cnt">{String(q.s.tabs.length).padStart(2, "0")}</span>
+          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.s.id, m(), e)}>{MODE_ICON[m()]}</button>
+        </div>
+        <Reveal when={m() !== "closed"}>
+          <div class="wt-body">
+            <For each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t)}><TabRow t={t} m={m()} /></Reveal>}</For>
+            <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">no active sessions</div></Reveal>
+            <button class="tr-btn ses ss-new" title="new session in this worktree (tab.create)" onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl">+ New session</span></button>
+          </div>
+        </Reveal>
       </div>
-      <Reveal when={isOpen(q.s)}>
-        <div class="kids w"><For each={q.s.tabs}>{(t) => <Reveal when={seen(t)}><TabRow t={t} /></Reveal>}</For></div>
-      </Reveal>
-    </>
-  );
+    );
+  };
 
-  const RepoRow = (q: { r: RepoNode }) => (
-    <>
-      <div class="row repo" onClick={(e) => toggle(q.r, e)} onContextMenu={(e) => { e.preventDefault(); p.onRepoMenu?.(e, q.r); }}>
-        <Caret node={q.r} color="yel" />
-        <span class="nm">{q.r.label}</span>
-        <button class="add" title="new worktree in this repo (worktree.create)"
-                onClick={(e) => stop(e, () => { const ws = (q.r.spaces.find((s) => s.root) ?? q.r.spaces[0])?.workspace; const root = ws?.worktree?.checkout_path; if (root) p.onNewWorktree(q.r.label, root, serverOf(ws.workspace_id) || undefined); })}>+</button>
-        <span class="cnt">{q.r.spaces.length} · {q.r.agents}</span>
+  const RepoRow = (q: { r: RepoNode }) => {
+    const m = () => repoMode(q.r);
+    return (
+      <div class="rp">
+        <div class={`rp-hd ${m() === "closed" && contains(q.r, p.selectedPane) ? "sel" : ""}`} title={MODE_HINT[m()]}
+             onClick={(e) => cycleNode(q.r.id, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onRepoMenu?.(e, q.r); }}>
+          <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
+          <span class="nm">{q.r.label}</span>
+          <span class="cnt">{q.r.spaces.length}·{q.r.agents}</span>
+          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.r.id, m(), e)}>{MODE_ICON[m()]}</button>
+        </div>
+        <Reveal when={m() !== "closed"}>
+          <div class="rp-body">
+            <For each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s)}><SpaceRow s={s} repo={q.r} /></Reveal>}</For>
+            <button class="tr-btn wt" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}><span class="tab">+ New worktree</span><span class="ln" /></button>
+          </div>
+        </Reveal>
       </div>
-      <Reveal when={isOpen(q.r)}>
-        <div class="kids r"><For each={q.r.spaces}>{(s) => <Reveal when={seen(s)}><SpaceRow s={s} /></Reveal>}</For></div>
-      </Reveal>
-    </>
-  );
+    );
+  };
 
   const Roots = (q: { roots: RootNode[] }) => (
     <For each={q.roots}>{(r) => <Reveal when={seen(r)}>{r.kind === "repo" ? <RepoRow r={r} /> : <SpaceRow s={r} />}</Reveal>}</For>
@@ -229,7 +270,6 @@ export default function Sidebar(p: Props) {
     <aside class="side">
       <div class="plate-row">
         <div class="plate click" title={MODE_HINT[mode()]} onClick={cycleMode}>Sessions {MODE_LABEL[mode()]}</div>
-        <button class="plus" title="open a repository (new space)" onClick={() => p.onNewRepo()}>+</button>
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> session</span>
@@ -262,7 +302,9 @@ export default function Sidebar(p: Props) {
       <Show when={p.tree} fallback={<div class="row micro">connecting…</div>}>
         <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">no active sessions</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
-          <div class="tree"><Roots roots={roots()} /></div>}>
+          <div class="tree"><Roots roots={roots()} />
+            <button class="tr-btn repo" title="open a repository (new space)" onClick={() => p.onNewRepo()}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
+          </div>}>
           <div class="tree">
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
               const sec = createMemo<SidebarSection>((prev) => p.sections?.find((s) => s.id === id) ?? prev, { id, name: id });
@@ -282,6 +324,7 @@ export default function Sidebar(p: Props) {
                     <div class="srv-body" inert={!!sec().error} aria-disabled={!!sec().error}>
                       <Roots roots={secRoots()} />
                       <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
+                      <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
                     </div>
                   </Reveal>
                 </div>
@@ -289,7 +332,7 @@ export default function Sidebar(p: Props) {
             }}</For>
           </div>
         </Show>
-        <div class="lg tree-lg"><span class="y">■ REPO</span><span class="g">■ WORKTREE</span><span class="d">■ SESSION</span><span>□ SHELL</span></div>
+        <div class="lg tree-lg"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">SESSION</span><span class="sh">SHELL</span></div>
       </Show>
       </Show>
       </Reveal>
@@ -309,8 +352,11 @@ export default function Sidebar(p: Props) {
           const u = () => (active() ? usageOf(active()!) : null);
           return (
             <div class="bio fold" onClick={() => setAccountsFolded(false)} title={active()?.email ?? ""}>
-              <div class="hd"><span class="acc">{active() ? accountLabel(active()!) : "—"}</span>
-                <span class="tag">5H <b>{u()?.five ?? "--"}</b> · 7D <b>{u()?.week ?? "--"}</b></span></div>
+              <div class="tm-name"><span class="acc">{active() ? accountLabel(active()!) : "—"}</span></div>
+              <div class="tm-q">
+                <Quota compact id={`${active()?.email ?? ""}:5H:fold`} label="5H" pct={u()?.five ?? null} />
+                <Quota compact id={`${active()?.email ?? ""}:7D:fold`} label="7D" pct={u()?.week ?? null} />
+              </div>
             </div>
           );
         }}
@@ -337,19 +383,13 @@ export default function Sidebar(p: Props) {
                 <div class={`bio ${a.active ? "" : "off"}`} onDblClick={() => renamingAccount() !== a.email && canSwitch() && p.onSwitchAccount(a.number)}
                      onContextMenu={(e) => { e.preventDefault(); p.onAccountMenu(e, a); }}
                      title={a.active ? a.email : `${a.email} — double-click to switch`}>
-                  <div class="hd"><span class="num">{String(i() + 1).padStart(2, "0")}</span><Show when={renamingAccount() === a.email} fallback={<span class="acc">{accountLabel(a)}</span>}>
+                  <div class="hd"><span class="nt"><span class="num">{String(i() + 1).padStart(2, "0")}</span><Show when={renamingAccount() === a.email} fallback={<span class="acc">{accountLabel(a)}</span>}>
                       <AccountNameInput account={a} />
-                    </Show>
-                    <span class="tag">{a.active ? "ACTIVE" : busy() ? "SWITCHING…" : ""}</span></div>
+                    </Show></span>
+                    <Show when={a.active} fallback={<span class="tag">{busy() ? "SWITCHING…" : ""}</span>}><span class="act">◆ ACTIVE</span></Show></div>
                   <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>switch failed: {m()}</div>}</Show>
-                  <Quota label="5H" pct={u.five} />
-                  <Quota label="7D" pct={u.week} />
-                  <Show when={a.active}>
-                    <div class="cool">
-                      <div><div class="ic">⟳</div><div class="t">{u.fiveReset ?? "--"}</div><div class="l">5H RESET</div></div>
-                      <div><div class="ic">⟳</div><div class="t">{u.weekReset ?? "--"}</div><div class="l">7D RESET</div></div>
-                    </div>
-                  </Show>
+                  <Quota id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} />
+                  <Quota id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} />
                 </div>
               );
             }}
@@ -382,13 +422,144 @@ function AccountNameInput(p: { account: Account }) {
   );
 }
 
-function Quota(p: { label: string; pct: number | null }) {
-  const hot = () => (p.pct ?? 0) >= 80;
+/** Segments in a usage bar; a segment is lit once usage reaches it. */
+const QUOTA_SEGS = 40;
+/** Usage colour: cyan to 39 %, green to 69 %, yellow to 89 %, red from 90 %. */
+const quotaTier = (pct: number) => (pct >= 90 ? "q3" : pct >= 70 ? "q2" : pct >= 40 ? "q1" : "q0");
+
+/** Per bar (account + window): its random breathing rhythm and the last value shown. A card is
+ *  rebuilt when new figures arrive, so this keeps the rhythm going and lets the bar move from the
+ *  old value to the new one instead of jumping. */
+const quotaState = new Map<string, { born: number; breath: number; lit: number }>();
+/** How hard a glitch frame hits: ranges for channel offset (px) and opacity, number of torn
+ *  bands, tear offset (px), chance and size of a smear, number of blocks. */
+interface GlitchLevel { ch: [number, number]; chOp: [number, number]; tears: [number, number]; tear: [number, number]; smear: number; smearMax: number; blocks: [number, number] }
+const GLITCH_YELLOW: GlitchLevel = { ch: [1, 3], chOp: [0.4, 0.7], tears: [1, 3], tear: [2, 7], smear: 0.2, smearMax: 1.4, blocks: [0, 2] };
+const GLITCH_RED: GlitchLevel = { ch: [2, 5], chOp: [0.6, 0.95], tears: [3, 6], tear: [4, 14], smear: 0.4, smearMax: 1.9, blocks: [2, 5] };
+const pickOf = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
+
+/** Segments in the compact bar of the folded accounts block. */
+const QUOTA_SEGS_COMPACT = 16;
+
+/** `reset`: the active account shows when the window resets, in a column right of the figure ("" keeps the column empty).
+ *  `compact`: the folded block's small bar — label and figure above, fewer and smaller segments, effects scaled down. */
+function Quota(p: { id: string; label: string; pct: number | null; reset?: string; compact?: boolean }) {
+  const segs = p.compact ? QUOTA_SEGS_COMPACT : QUOTA_SEGS;
+  // Glitch offsets in px scale with the bar; the CSS scales glow and scan.
+  const amp = p.compact ? 0.5 : 1;
+  const st = quotaState.get(p.id) ?? { born: performance.now() - rand(0, 7000), breath: rand(0, 1), lit: 0 };
+  quotaState.set(p.id, st);
+  const target = () => (p.pct == null ? 0 : Math.min(segs, Math.ceil((p.pct * segs) / 100)));
+  const tier = () => quotaTier(p.pct ?? 0);
+  // Start from what was shown last and move to the new value on the next frame.
+  const [lit, setLit] = createSignal(st.lit);
+  const [from, setFrom] = createSignal(st.lit);
+  createEffect(on(target, (t) => {
+    const raf = requestAnimationFrame(() => { setFrom(lit()); setLit(t); st.lit = t; });
+    onCleanup(() => cancelAnimationFrame(raf));
+  }));
+  // Fill left to right, empty right to left, the whole move within 400 ms.
+  const delay = (k: number) => {
+    const a = from(), b = lit();
+    if (a === b) return "0ms";
+    const step = 150 / Math.abs(b - a);
+    return `${Math.max(0, b > a ? (k - a) * step : (a - 1 - k) * step)}ms`;
+  };
+  // Breathing: each bar its own period inside its zone's range, phase kept across rebuilds.
+  const breath = () => {
+    const [lo, hi] = tier() === "q0" ? [5, 7] : [3, 5];
+    const dur = lo + st.breath * (hi - lo);
+    const phase = ((performance.now() - st.born) / 1000) % dur;
+    return { "--bd": `${dur.toFixed(2)}s`, "--bdl": `${(-phase).toFixed(2)}s`, "--lw": `${(lit() / segs) * 100}%`, "--segs": segs };
+  };
+  // Glitch: a damaged digital signal, frame by frame (35–60 ms, hard cuts, no easing):
+  // red/cyan channels slip on their own, bands of the lit part are torn sideways, some
+  // stretched (smear), and short contrasting blocks flash. Every frame is new; when the
+  // burst ends the bar is back at once. Yellow and red share it with different strength.
+  let gx!: HTMLSpanElement;
+  let red!: HTMLSpanElement;
+  let cyan!: HTMLSpanElement;
+  const slices: HTMLSpanElement[] = [];
+  const blocks: HTMLSpanElement[] = [];
+  const calm = () => { gx.style.display = "none"; };
+  const frame = (g: GlitchLevel) => {
+    gx.style.display = "";
+    const lw = (lit() / segs) * 100;
+    const band = (minH: number, maxH: number) => {
+      const top = rand(-5, 90), h = rand(minH, maxH);
+      return [top, Math.max(0, 100 - top - h)];
+    };
+    // channels: independent offsets, their own bands
+    for (const [ch, sign] of [[red, -1], [cyan, 1]] as const) {
+      if (Math.random() < 0.15) { ch.style.opacity = "0"; continue; }
+      const [t, b] = Math.random() < 0.5 ? [0, 0] : band(30, 80);
+      ch.style.clipPath = `inset(${t}% ${100 - lw}% ${b}% 0)`;
+      ch.style.transform = `translate(${(sign * amp * rand(g.ch[0], g.ch[1])).toFixed(1)}px,${(amp * rand(-1, 1)).toFixed(1)}px)`;
+      ch.style.opacity = rand(g.chOp[0], g.chOp[1]).toFixed(2);
+    }
+    // tears and smears over a large part of the lit bar
+    const active = Math.round(rand(g.tears[0], g.tears[1]));
+    slices.forEach((sl, n) => {
+      if (n >= active) { sl.style.opacity = "0"; return; }
+      const [t, b] = band(12, 45);
+      const from = rand(0, lw * 0.5), to = rand(Math.max(from + 10, lw * 0.5), lw);
+      sl.style.clipPath = `inset(${t.toFixed(0)}% ${(100 - to).toFixed(1)}% ${b.toFixed(0)}% ${from.toFixed(1)}%)`;
+      const dx = (Math.random() < 0.5 ? -1 : 1) * amp * rand(g.tear[0], g.tear[1]);
+      const smear = Math.random() < g.smear ? rand(1.15, g.smearMax) : 1;
+      sl.style.transformOrigin = `${rand(from, to).toFixed(0)}% 50%`;
+      sl.style.transform = `translateX(${dx.toFixed(1)}px) scaleX(${smear.toFixed(2)})`;
+      sl.style.color = Math.random() < 0.75 ? "var(--q)" : pickOf(["#FF0033", "#00F0FF", "#fff"]);
+      sl.style.opacity = rand(0.75, 1).toFixed(2);
+    });
+    // block artifacts
+    const nb = Math.round(rand(g.blocks[0], g.blocks[1]));
+    blocks.forEach((bl, n) => {
+      if (n >= nb) { bl.style.opacity = "0"; return; }
+      bl.style.left = `${rand(0, Math.max(0, lw - 4)).toFixed(1)}%`;
+      bl.style.width = `${rand(2, 14).toFixed(1)}%`;
+      bl.style.top = `${rand(0, 75).toFixed(0)}%`;
+      bl.style.height = `${rand(12, 40).toFixed(0)}%`;
+      bl.style.background = pickOf(["#fff", "var(--q)", "#00F0FF", "#FF0033", "#0b0609"]);
+      bl.style.opacity = rand(0.6, 1).toFixed(2);
+    });
+  };
+  let timer = 0;
+  const burst = (ms: number, level: GlitchLevel) => {
+    const end = performance.now() + ms;
+    const step = () => {
+      if (performance.now() >= end) { calm(); schedule(); return; }
+      frame(level);
+      timer = window.setTimeout(step, Math.min(rand(35, 60), Math.max(16, end - performance.now())));
+    };
+    step();
+  };
+  // Yellow: a pause of 2–5 s, then 100–150 ms; red: 1–4 s, then 150–200 ms; all at random.
+  const schedule = () => {
+    const t = tier();
+    if ((t !== "q2" && t !== "q3") || reducedMotion()) { timer = window.setTimeout(schedule, 5000); return; }
+    const [lo, hi, dlo, dhi, level] = t === "q2" ? [2000, 5000, 100, 150, GLITCH_YELLOW] as const : [1000, 4000, 150, 200, GLITCH_RED] as const;
+    timer = window.setTimeout(() => burst(rand(dlo, dhi), level), rand(lo, hi));
+  };
+  schedule();
+  onCleanup(() => clearTimeout(timer));
   return (
-    <div class="qrow">
+    <div class={p.compact ? "qrow cmp" : "qrow"}>
       <span class="lb">{p.label}</span>
-      <span class={`seg ${hot() ? "hot" : ""}`}><i style={{ width: `${p.pct ?? 0}%` }} /></span>
-      <span class={`pc ${hot() ? "hot" : ""}`}>{p.pct ?? "--"}</span>
+      <span class={`seg ${tier()}`} style={breath()}>
+        <span class="glow" />
+        <For each={Array.from({ length: segs }, (_, k) => k)}>{(k) => <i class={k < lit() ? "on" : ""} style={{ "transition-delay": delay(k) }} />}</For>
+        <span class="scan" />
+        <span class="q-gx" ref={gx} style={{ display: "none" }}>
+          <span class="q-ch q-red" ref={red} />
+          <span class="q-ch q-cyan" ref={cyan} />
+          <For each={Array.from({ length: 6 })}>{() => <span class="q-sl" ref={(el) => slices.push(el)} />}</For>
+          <For each={Array.from({ length: 5 })}>{() => <span class="q-bk" ref={(el) => blocks.push(el)} />}</For>
+        </span>
+      </span>
+      <span class={`pc ${tier()}`}>{p.pct != null ? `${p.pct}%` : "--"}</span>
+      <Show when={p.reset !== undefined}><span class="rs" title="resets in">{p.reset ? `↻ ${p.reset}` : ""}</span></Show>
     </div>
   );
 }
@@ -400,6 +571,9 @@ function cellClass(c: { pane?: Pane; status: AgentStatus; last: number }, now: n
   if (c.status === "blocked") return "b";
   return c.last && now - c.last < ACTIVE_MS ? "a" : "i";
 }
+
+/** A count as two digits, as the session map's header shows it. */
+const two = (n: number) => String(n).padStart(2, "0");
 
 /** An agent that stopped less than this long ago is "active" (teal), later "idle" (dark). */
 const ACTIVE_MS = 15 * 60_000;
@@ -442,7 +616,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
       </div>
       <Reveal when={!p.folded}>
       <div class="map">
-        <div class="hd"><span class="micro">{p.repos} REPOS · {p.tree?.workspaces.length ?? 0} SPACES · {p.tree?.tabs.length ?? 0} TABS · {p.tree?.agents.length ?? 0} AGENTS</span></div>
+        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} AGENTS</span></div>
       <div class="cells">
         <For each={cells()}>
           {(c) => (
@@ -451,7 +625,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
           )}
         </For>
       </div>
-      <div class="lg"><span class="r">■ WORKING</span><span class="y">■ WAITING</span><span class="t">■ ACTIVE</span><span class="m">■ IDLE</span><span>□ SHELL</span></div>
+      <div class="lg"><span class="r">WORKING</span><span class="y">WAITING</span><span class="t">ACTIVE</span><span class="m">IDLE</span><span class="sh">SHELL</span></div>
       </div>
       </Reveal>
     </>
