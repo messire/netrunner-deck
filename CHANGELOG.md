@@ -4,6 +4,12 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.16.0] — 2026-12-10
+- Sidebar redesign: the session tree has new repository headers, session indicators and NEW SESSION / WORKTREE / OPEN REPOSITORY buttons; each repository and worktree remembers whether it shows all sessions, active ones only or none.
+- ACCOUNTS cards show 5H and 7D usage as segmented bars coloured by level (cyan, green, yellow, red). Bars breathe softly in cyan and green, glitch now and then in yellow and red, glow and scan on hover, and fill or empty smoothly when the figures change. Animations follow the system's reduced-motion setting.
+- Collapsed ACCOUNTS is one compact line: the active account's name and small 5H / 7D bars with their percentages, with the same colours and effects. In a narrow sidebar the name and percentages stay readable.
+- SESSION MAP restyled to match.
+
 ## [0.15.1] — 2026-12-09
 - Account usage no longer runs into "too many requests": when the usage service refuses, deck-server waits as long as it asks (or longer after each refusal) and keeps showing the last known figures, marked stale, also after a restart. AUTO-SWITCH still reacts at once when a session reports the limit.
 - deck-server no longer refreshes the sign-in of an account that is not active. Refreshing it replaced the token that Claude Code or another account tool on the same machine still held, so that account then needed a new sign-in. An inactive account whose sign-in has expired shows its last figures until it becomes active again.
