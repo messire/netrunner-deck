@@ -6,6 +6,7 @@
  * API (tree, selection, activity, menus) keeps working on plain strings.
  */
 import type { Tree } from "./api";
+import { wording } from "./lexicon/copy";
 
 export const SEP = "|";
 
@@ -71,7 +72,7 @@ export function machineErrorOf(error: string | null | undefined): string {
   if (/host key verification failed|remote host identification has changed/i.test(e))
     return "The machine's SSH host key changed since the last visit, so Deck does not trust it.";
   if (/no deck-server with a bridge|deck-server.*not found|command not found/i.test(e))
-    return "deck-server is not installed on that machine (or is too old to have a bridge). Every server there is reached through it.";
+    return wording.nodeErrors.noBridge;
   if (/no herdr or deck-server is running/i.test(e)) return "The machine answers, but no Herdr or deck-server runs there.";
   if (/cannot start ssh/i.test(e)) return "Deck could not start ssh on this computer (OpenSSH client missing).";
   return e || "The machine cannot be reached.";
@@ -158,11 +159,11 @@ export const dotOf = (s: ServerView) =>
 export function hintOf(error: string | null | undefined): string | null {
   if (!error) return null;
   if (/os error 5|access is denied|permission denied|runs elevated/i.test(error))
-    return "The server runs as administrator. Start it with --allow-unelevated-clients or set [server] allow_unelevated_clients.";
+    return wording.nodeErrors.elevated;
   if (/not reachable|os error 2|cannot find|no such file|is `herdr server` running/i.test(error))
-    return "Nothing answers at this address. Start the server, or check the path.";
+    return wording.nodeErrors.noAnswer;
   if (/bridge on |^ssh |publickey/i.test(error)) return "SSH could not reach the machine. Check that `ssh user@host` works without a password prompt (key or agent).";
-  if (/timed out/i.test(error)) return "The server did not answer in time. It may be busy or hung.";
+  if (/timed out/i.test(error)) return wording.nodeErrors.timeout;
   return null;
 }
 

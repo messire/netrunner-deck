@@ -42,6 +42,10 @@ import { hackItemIn, transferHack } from "./quickhacks";
 import { createLatestGate } from "./latest";
 import { debounceTrailing, outputPaneOf, routeEvent } from "./events";
 import { agentName, commands, hotkeyOf, nextBlockedPane, type Command } from "./actions";
+import { lexicon } from "./lexicon";
+import { wording } from "./lexicon/copy";
+import { nativeError } from "./lexicon/native";
+import { Button } from "./ui";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
 function remembered(key: string): string | null {
@@ -280,7 +284,7 @@ export default function App() {
     const next = await api.accountsSwitch(srv.id, n);
     if (srv.id === accountsServer()) setAccounts(next);
     clearServerErrors(srv.id);
-    api.notify("Account switched", `${srv.name}: ${from ? accountLabel(from) : "—"} reached its limit → ${accountLabel(to)}`).catch(() => {});
+    api.notify(lexicon.messages.identity.switched, wording.alerts.quotaSwitched(srv.name, from ? accountLabel(from) : "—", accountLabel(to))).catch(() => {});
   };
   const watchSwitches = async () => {
     for (const srv of connected()) {
@@ -292,7 +296,7 @@ export default function App() {
         const text = seen === undefined ? null : switchNotice(srv.name, l.switched, seen, nameOf);
         seenSwitch.set(srv.id, l.switched?.at_ms ?? 0);
         if (text) {
-          api.notify("Account switched", text).catch(() => {});
+          api.notify(l.switched?.to ? lexicon.messages.identity.switched : lexicon.messages.quota.depleted, text).catch(() => {});
           if (srv.id === accountsServer()) setAccounts(l);
           clearServerErrors(srv.id);
         }
@@ -328,10 +332,10 @@ export default function App() {
     setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: next } : x)));
     api.autoSwitchSet(id, next)
       .then((s) => setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: s } : x))))
-      .catch((e) => { showError(`auto-switch: ${String(e)}`); refetchPages(); });
+      .catch((e) => { showError(wording.errors.autoSwitch(e)); refetchPages(); });
   };
   const removeAccount = (a: Account) =>
-    api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(`remove account: ${String(e)}`));
+    api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(wording.errors.removeIdentity(e)));
   /** "+ ADD ACCOUNT": the sign-in card for the accounts' server. */
   const [addAccountFor, setAddAccountFor] = createSignal<string | null | undefined>(undefined);
 
@@ -340,7 +344,7 @@ export default function App() {
   const [actionError, setActionError] = createSignal<string | null>(null);
   let errorTimer: number | undefined;
   const showError = (m: string) => {
-    setActionError(m);
+    setActionError(nativeError(m));
     clearTimeout(errorTimer);
     errorTimer = window.setTimeout(() => setActionError(null), 8000);
   };
@@ -355,7 +359,7 @@ export default function App() {
   const installUpdate = () => {
     if (installing()) return;
     setInstalling(true);
-    api.updateInstall().catch((e) => { setInstalling(false); showError(`update: ${e}`); });
+    api.updateInstall().catch((e) => { setInstalling(false); showError(wording.title.updateFailed(e)); });
   };
   const runAction = (action: TreeAction, id?: string | null, options?: ActionOptions) =>
     api.action(action, id, options)
@@ -364,7 +368,7 @@ export default function App() {
         const m = String(e);
         // A primary worktree workspace needs explicit group intent; ask once more with it.
         if (action === "workspace.close" && m.includes("workspace_group_close_required") && !options?.close_group) {
-          showError("space has linked worktrees — right-click again and confirm to close the group");
+          showError(wording.errors.groupHasWorktrees);
           return;
         }
         showError(`${action}: ${m}`);
@@ -405,10 +409,10 @@ export default function App() {
       .catch((e) => {
         const m = String(e);
         if (m.includes("workspace_group_close_required") && !closeGroup) {
-          showError("space has linked worktrees — use CLOSE · ARCHIVE + WORKTREES to close the group");
+          showError(wording.errors.archiveHasWorktrees);
           return;
         }
-        showError(`archive: ${m}`);
+        showError(wording.errors.archive(m));
       });
   // An entry comes back on the server whose archive it is in.
   const archiveRestore = (server: string, id: string) =>
@@ -480,7 +484,7 @@ export default function App() {
       const next = transferHack(saved.hacks, h.id, to.id, mode === "move", harnessOf(to.id));
       saveHacks({ ...saved, hacks: next });
       const there = hackItemIn(h, harnessOf(to.id));
-      showError(`/${h.name} ${mode === "move" ? "moved" : "copied"} to ${to.name}${there === null ? " — not in its harness yet: copy the skill there too (HARNESS › PERSONAL › COPY TO)" : ""}`);
+      showError(wording.transfer.hackMoved(h.name, mode === "move", to.name, there === null));
     });
     setMenu({ x: e.clientX, y: e.clientY, title: `/${h.name}`.toUpperCase(), items });
   };
@@ -553,7 +557,7 @@ export default function App() {
       setUplinkError(null);
       refetchUplink();
       refreshSync(true);
-      showError(u.commits.length ? `pulled ${u.commits.length} commit${u.commits.length > 1 ? "s" : ""} into ${repo} · ${u.branch} — see UPLINK` : `${repo} · ${u.branch}: already up to date`);
+      showError(u.commits.length ? wording.errors.pulled(u.commits.length, repo, u.branch) : `${repo} · ${u.branch}: already up to date`);
     } catch (e) { setUplinkError(String(e)); showError(`pull: ${String(e)}`); }
   };
   onMount(() => { let un: (() => void) | undefined; api.onUplink(() => refetchUplink()).then((u) => (un = u)); onCleanup(() => un?.()); });
@@ -638,7 +642,7 @@ export default function App() {
   /** Opens `root` on the box's server; a failure is thrown for the box to show. */
   const openRepo = async (root: string) => {
     const server = repoTarget();
-    if (server === null) throw new Error("no server connected — ⚙ PREFERENCES");
+    if (server === null) throw new Error(wording.errors.noLinks);
     const r = await api.repoOpen(root, undefined, server);
     refetchTree();
     newTabOrPick(r.workspace_id, r.pane_id);
@@ -651,7 +655,7 @@ export default function App() {
   const createWorktree = async (root: string, branch: string, base: string, server: string | null) => {
     try {
       const target = server ?? targetServer();
-      if (target === null) { showError("no server connected — ⚙ PREFERENCES"); return; }
+      if (target === null) { showError(wording.errors.noLinks); return; }
       const r = await api.worktreeCreate(root, branch, base || undefined, target);
       refetchTree();
       newTabOrPick(r.workspace_id, r.pane_id);
@@ -661,7 +665,7 @@ export default function App() {
   type Xfer = { mode: "copy" | "move"; scope: "repo" | "branch" | "session"; repo: TRepo; branch?: TBranch; session?: string; from: { id: string; name: string }; to: { id: string; name: string } };
   const [xfer, setXfer] = createSignal<Xfer | null>(null);
   const [xferState, setXferState] = createSignal<TransferState | null>(null);
-  const serverName = (id: string) => connected().find((s) => s.id === id)?.name ?? (id || "this server");
+  const serverName = (id: string) => connected().find((s) => s.id === id)?.name ?? (id || wording.common.thisNode);
   /** The sidebar's repository node a space belongs to. */
   const repoNodeOf = (workspaceId: string): RepoNode | null =>
     buildTree(fullTree()).find((r): r is RepoNode => r.kind === "repo" && r.spaces.some((s) => s.id === workspaceId)) ?? null;
@@ -691,10 +695,10 @@ export default function App() {
     const repo = repoOf(node, claudeSession);
     const branch = repo.branches.find((b) => b.workspaceId === workspaceId);
     if (scope === "session" && paneId && !branch?.sessions.find((x) => x.paneId === paneId)?.sessionId) {
-      showError("this session has no conversation yet — nothing to transfer");
+      showError(wording.errors.noConversation);
       return;
     }
-    if (xferRunning()) { showError("a transfer is already running"); return; }
+    if (xferRunning()) { showError(wording.transfer.running); return; }
     const from = serverOf(workspaceId);
     setXferState(null);
     setXfer({ mode, scope, repo, branch, session: paneId, from: { id: from, name: serverName(from) }, to });
@@ -703,7 +707,6 @@ export default function App() {
     const x = xfer();
     if (!x) return;
     const move = x.mode === "move";
-    const verb = move ? "Moved" : "Copied";
     // MOVE: what runs on the source closes once the target has it all.
     const closeOnSource = async () => {
       const root = plan.worktrees.find((w) => w.root);
@@ -735,9 +738,9 @@ export default function App() {
       const sessions = (arrived.sessions as { id: string; cwd: string }[] | undefined) ?? [];
       await api.transferOpen(x.to.id, worktrees, sessions).catch((e) => showError(`opening on ${x.to.name}: ${String(e)}`));
       refetchTree();
-      const text = `${verb} ${plan.name} to ${x.to.name} (${String(arrived.path ?? path)}): ${worktrees.length} ${worktrees.length === 1 ? "branch" : "branches"}, ${sessions.length} ${sessions.length === 1 ? "session" : "sessions"}, opened there${move ? `; removed from ${x.from.name}` : ""}.`;
-      setXferState({ step: { phase: "Done", percent: 100 }, done: text });
-      if (!xfer()) api.notify("Transfer done", text).catch(() => {});
+      const text = wording.transfer.done({ move, name: plan.name, from: x.from.name, to: x.to.name, path: String(arrived.path ?? path), branches: worktrees.length, runs: sessions.length });
+      setXferState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text });
+      if (!xfer()) api.notify(wording.transfer.doneTitle, text).catch(() => {});
     }).catch((e) => {
       const m = String(e).replace(/^Error: /, "").replace(/^the server refused deck\.[\w.]+: /, "");
       setXferState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
@@ -757,16 +760,16 @@ export default function App() {
   const harnessMenu = (server: string, e: MouseEvent, item?: HarnessItem) => {
     const r = harnessOf(server)?.find((x) => x.personal);
     const rel = item && r ? harnessRel(item, r.root) : null;
-    const title = item ? item.name.toUpperCase() : "PERSONAL";
-    if (item && !rel) { setMenu({ x: e.clientX, y: e.clientY, title, items: [{ label: "STAYS ON THIS MACHINE", hint: "settings, MCP and hooks do not travel", disabled: true }] }); return; }
+    const title = item ? item.name.toUpperCase() : wording.loadout.personalTitle;
+    if (item && !rel) { setMenu({ x: e.clientX, y: e.clientY, title, items: [{ label: "STAYS ON THIS MACHINE", hint: wording.loadout.staysHint, disabled: true }] }); return; }
     const src = connected().find((s) => s.id === server);
     const items: MenuItem[] = src
       ? transferItems(src.id, (mode, to) => {
-          if (hxState() && !hxState()!.error && !hxState()!.done) { showError("a harness transfer is already running"); return; }
+          if (hxState() && !hxState()!.error && !hxState()!.done) { showError(wording.loadout.running); return; }
           setHxState(null);
           setHx({ mode, items: personalPicks(src.id), only: rel ?? undefined, from: { id: src.id, name: src.remote ? src.name : "this computer" }, to });
         }, true)
-      : [{ label: "COPY TO · MOVE TO", hint: "that server is not connected", disabled: true }];
+      : [{ label: "COPY TO · MOVE TO", hint: wording.loadout.noLink, disabled: true }];
     if (item && rel && src) items.push({ label: "DELETE", hint: "from this machine", danger: true, items: [{ label: `YES, DELETE ${title}`, danger: true, run: () => deleteHarness(src.id, rel, item.name) }] });
     setMenu({ x: e.clientX, y: e.clientY, title, items });
   };
@@ -789,13 +792,13 @@ export default function App() {
     }).then((arrived) => {
       const n = (k: string) => ((arrived[k] as unknown[] | undefined) ?? []).length;
       const text = `${move ? "Moved" : "Copied"} to ${x.to.name}: ${n("copied")} copied${n("renamed") ? ` (${n("renamed")} kept as -2)` : ""}${n("skipped") ? `, ${n("skipped")} skipped` : ""}.`;
-      setHxState({ step: { phase: "Done", percent: 100 }, done: text });
+      setHxState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text });
       if (move) refetchHarness();
-      if (!hx()) api.notify("Harness transfer done", text).catch(() => {});
+      if (!hx()) api.notify(wording.loadout.transferDone, text).catch(() => {});
     }).catch((e) => {
       const m = String(e).replace(/^Error: /, "").replace(/^the server refused deck\.[\w.]+: /, "");
       setHxState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
-      if (!hx()) showError(`harness transfer: ${m}`);
+      if (!hx()) showError(wording.loadout.transferError(m));
     });
   };
   // RENAME for a space / tab / pane: Deck's prompt → `*.rename {label}`.
@@ -811,15 +814,15 @@ export default function App() {
     items: [
       { label: "FOCUS IN HERDR", hint: "workspace.focus", run: () => api.focus("workspace", w.workspace_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "workspace.rename", run: () => rename("workspace", w.workspace_id, w.label) },
-      ...(w.worktree?.checkout_path ? [{ label: "PULL · UPDATE", hint: "git pull --ff-only · log in UPLINK", run: () => pull(w) }] : []),
+      ...(w.worktree?.checkout_path ? [{ label: "PULL · UPDATE", hint: wording.menu.pullHint, run: () => pull(w) }] : []),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(w.workspace_id) },
       { label: "NEW SPACE", hint: "workspace.create", run: () => runAction("workspace.create", w.workspace_id) },
       ...(w.worktree?.checkout_path ? transferItems(serverOf(w.workspace_id), (mode, to) => openTransfer(mode, "branch", w.workspace_id, to)) : []),
-      { label: "CLOSE · ARCHIVE", hint: "keep for restore", run: () => archiveClose(w) },
+      { label: wording.menu.closeArchive, hint: wording.menu.keepForRestore, run: () => archiveClose(w) },
       { label: "CLOSE SPACE", hint: "workspace.close", danger: true, run: () => runAction("workspace.close", w.workspace_id) },
       // A primary repo workspace with linked worktrees refuses a plain close (workspace_group_close_required).
       ...(w.worktree ? [] : [
-        { label: "CLOSE · ARCHIVE + WORKTREES", hint: "close_group, keep for restore", run: () => archiveClose(w, true) },
+        { label: wording.menu.closeArchiveWorktrees, hint: `close_group, ${wording.menu.keepForRestore}`, run: () => archiveClose(w, true) },
         { label: "CLOSE SPACE + WORKTREES", hint: "close_group", danger: true, run: () => runAction("workspace.close", w.workspace_id, { close_group: true }) },
       ]),
     ],
@@ -857,11 +860,11 @@ export default function App() {
   const accountMenu = (e: MouseEvent, a: Account) => setMenu({
     x: e.clientX, y: e.clientY, title: accountLabel(a).toUpperCase(),
     items: [
-      { label: a.active ? "ACTIVE" : "SWITCH", hint: `this machine: ${accountsServerName()}`, disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
-      { label: "RENAME", hint: "the name Deck shows for it", run: () => setRenamingAccount(a.email) },
-      { label: "ADD ACCOUNT", hint: "sign in on this machine", run: () => setAddAccountFor(accountsServer()) },
-      { label: "REFRESH", hint: "accounts and usage", run: () => refetchAccounts() },
-      { label: "REMOVE", hint: a.active ? "switch to another account first" : "forget it on this machine", danger: true, disabled: a.active, run: () => removeAccount(a) },
+      { label: a.active ? lexicon.states.active : lexicon.actions.identity.switch, hint: wording.menu.thisMachine(accountsServerName()), disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
+      { label: lexicon.actions.identity.rename, hint: wording.menu.renameIdentityHint, run: () => setRenamingAccount(a.email) },
+      { label: lexicon.actions.identity.add, hint: wording.menu.addIdentityHint, run: () => setAddAccountFor(accountsServer()) },
+      { label: lexicon.actions.identities.refresh, hint: wording.menu.refreshIdentitiesHint, run: () => refetchAccounts() },
+      { label: lexicon.actions.identity.remove, hint: wording.menu.removeIdentityHint(a.active), danger: true, disabled: a.active, run: () => removeAccount(a) },
     ],
   });
 
@@ -881,12 +884,12 @@ export default function App() {
   const accountItems = createMemo((): PaletteItem[] =>
     (accounts()?.accounts ?? []).map((a) => {
       const u = usageOf(a);
-      return { id: `acc:${a.number}`, label: accountLabel(a), hint: `${a.active ? "ACTIVE · " : ""}5h ${u.five ?? "--"}% · 7d ${u.week ?? "--"}%`, keys: a.email, run: () => { if (!a.active) switchAccount(a.number); } };
+      return { id: `acc:${a.number}`, label: accountLabel(a), hint: wording.menu.quota(a.active, u.five, u.week), keys: `${a.email} ${lexicon.searchAliases.identity}`, run: () => { if (!a.active) switchAccount(a.number); } };
     }));
   const waiting = () => (tree()?.agents ?? []).filter((a) => a.agent_status === "blocked").length;
   const jump = () => {
     const next = nextBlockedPane(tree(), currentPane());
-    if (next) selectPane(next); else showError("no agent is waiting");
+    if (next) selectPane(next); else showError(wording.errors.noInput);
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey && e.key === ",") {
@@ -1097,18 +1100,18 @@ export default function App() {
   const scopeBad = () => (shown() === "all" ? anyDown() : isDown(shown()));
   const scopeLabel = () => {
     const s = shown();
-    if (s === "all") return `ALL ${connected().filter((x) => !isDown(x.id)).length}/${connected().length}`;
+    if (s === "all") return wording.title.all(connected().filter((x) => !isDown(x.id)).length, connected().length);
     const name = connected().find((x) => x.id === s)?.name ?? s;
-    return isDown(s) ? `${name} · OFFLINE` : name;
+    return isDown(s) ? wording.title.offlineScope(name) : name;
   };
   const linkBad = () => !connected().length || connected().every((s) => isDown(s.id));
   const linkLabel = () => {
     const c = connected();
-    if (!servers()) return "connecting…";
-    if (!c.length) return "NO SERVER";
-    if (c.length === 1) return `${c[0].kind} · ${isDown(c[0].id) ? "OFFLINE" : "LINK OK"}`;
+    if (!servers()) return wording.common.connecting;
+    if (!c.length) return lexicon.empty.activeLinks;
+    if (c.length === 1) return wording.title.link(c[0].kind, isDown(c[0].id));
     const up = c.filter((s) => !isDown(s.id)).length;
-    return `${up}/${c.length} servers · ${up === c.length ? "LINK OK" : up ? "PARTIAL" : "OFFLINE"}`;
+    return wording.title.links(up, c.length);
   };
   const win = getCurrentWindow();
 
@@ -1129,30 +1132,30 @@ export default function App() {
         <div class="vtabs">
           <button ref={deckTab} class={`vtab deck ${view() === "deck" ? "on" : ""}`}
                   aria-haspopup={view() === "deck" ? "menu" : undefined} aria-expanded={view() === "deck" ? srvMenu() : undefined} aria-controls={srvMenu() ? "srv-menu" : undefined}
-                  title={view() === "deck" ? "servers shown here (click)" : undefined}
+                  title={view() === "deck" ? wording.title.scope : undefined}
                   onClick={() => (view() === "deck" ? setSrvMenu(!srvMenu()) : setView("deck"))}
                   onKeyDown={(e) => { if (view() === "deck" && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSrvMenu(true); } }}>
-            ▞ NETRUNNER DECK
-            <Show when={!connected().length && servers()}><span class="scope bad">NO SERVER</span></Show>
+            ▞ {lexicon.sections.app}
+            <Show when={!connected().length && servers()}><span class="scope bad">{lexicon.empty.activeLinks}</span></Show>
             <Show when={connected().length > 1 || shown() !== "all"}><span class={`scope ${scopeBad() ? "bad" : ""}`}>{scopeLabel()}</span></Show>
             <Show when={view() === "deck"}><span class="car">▾</span></Show>
           </button>
-          <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title="Claude Code configuration per repository">▞ HARNESS</button>
-          <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title="what git pull brought in">▞ UPLINK{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</button>
-          <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title="closed spaces kept for restore">▞ ARCHIVE{archiveClosed() ? ` · ${archiveClosed()}` : ""}</button>
+          <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}>▞ {lexicon.sections.loadout}</button>
+          <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}>▞ {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</button>
+          <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}>▞ {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</button>
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${isDown(s.id) ? down()[s.id] ?? s.status.error ?? "offline" : s.status.state}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
         <Reveal as="menu" when={update()}>{(u) => (
-          <button class="micro upd" disabled={installing()} title={u().notes ?? ""} onClick={installUpdate}>
-            {installing() ? "⇣ INSTALLING…" : `⇣ UPDATE v${u().version} — INSTALL`}
+          <button class="micro upd" disabled={installing()} title={wording.title.updateHint(u().notes)} onClick={installUpdate}>
+            {installing() ? wording.title.updateInstalling : wording.title.update(u().version)}
           </button>
         )}</Reveal>
         <span class="sp" />
         <Pulse tree={tree()} />
-        <button class="gear" title="Preferences (Ctrl+,)" aria-label={`Preferences${anyDown() ? " — a server is unreachable" : ""}${offered().some((s) => s.new) ? " — new server found" : ""}${rebootPending() ? " — a server waits for a reboot" : ""}`} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
+        <button class="gear" title={wording.title.config} aria-label={wording.title.configState(anyDown(), offered().some((s) => s.new), !!rebootPending())} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
           <span aria-hidden="true">⚙</span>
-          <Show when={rebootPending()}><Warn title="harness synced: a server waits for a reboot (RIG CONTROL)" /></Show>
+          <Show when={rebootPending()}><Warn title={wording.title.rebootPending} /></Show>
           <Show when={anyDown()}><i class="pip bad" /></Show>
           <Show when={!anyDown() && offered().some((s) => s.new)}><i class="pip new" /></Show>
         </button>
@@ -1199,16 +1202,16 @@ export default function App() {
         sections={sections()}
         empty={servers() && !connected().length ? () => (
           <div class="first-run">
-            <div class="plate">Connect a server</div>
-            <For each={offered()} fallback={<div class="row micro">{servers()?.scanned ? "No servers found. Start Herdr or deck-server." : "looking for servers…"}</div>}>{(s) => (
+            <div class="plate">{wording.firstRun.title}</div>
+            <For each={offered()} fallback={<div class="row micro">{servers()?.scanned ? wording.firstRun.none : wording.firstRun.looking}</div>}>{(s) => (
               <div class="row" title={s.status.error ?? s.address} onClick={() => connectServer(s.id)}>
                 <span class={`dot ${dotOf(s)}`} />
                 <span class="nm">{s.name}</span>
                 <span class="kind">{s.kind.toUpperCase()}</span>
-                <button class="btn pri" onClick={(e) => { e.stopPropagation(); connectServer(s.id); }}>CONNECT</button>
+                <Button variant="primary" size="compact" onClick={(e) => { e.stopPropagation(); connectServer(s.id); }}>{lexicon.actions.link.establish}</Button>
               </div>
             )}</For>
-            <button class="btn" onClick={openPrefs}>⚙ PREFERENCES</button>
+            <Button onClick={openPrefs} icon="⚙">{lexicon.sections.deckConfig}</Button>
           </div>
         ) : undefined}
         onNewTab={newTabOrPick}
@@ -1217,7 +1220,7 @@ export default function App() {
 
       <main class="main">
         <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick} />
-        <Show when={currentPane()} fallback={<div class="empty">NO PANE SELECTED · open a workspace in Herdr</div>}>
+        <Show when={currentPane()} fallback={<div class="empty">{wording.firstRun.noPane}</div>}>
           {(id) => (
             <Show when={headless(id())} fallback={
               <Show when={!termPanes().has(id()) && claudeSession(id())}
@@ -1238,7 +1241,7 @@ export default function App() {
             </Show>
           )}
         </Show>
-        <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {connected().length > 1 ? "NO SERVER REACHABLE" : "HERDR OFFLINE"} — {m()}</div>}</Show>
+        <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()} collapsed={hacksSaved()?.collapsed ?? false}
         onSave={(hacks) => saveHacks({ hacks, collapsed: hacksSaved()?.collapsed ?? false })}
@@ -1260,7 +1263,7 @@ export default function App() {
         <RebootDialog servers={connected().filter((s) => ids().includes(s.id))} rigs={rigs} onClose={() => setRebootAsk(null)} />
       )}</Reveal>
       <Reveal as="window" when={prefsOpen()}>
-        <Prefs rigs={rigs} view={servers()} panes={panesOf} scanning={scanning()} error={prefsError()} onScan={scanServers}
+        <Prefs rigs={rigs} view={servers()} panes={panesOf} scanning={scanning()} error={prefsError() && nativeError(prefsError()!)} onScan={scanServers}
           onConnect={connectServer} onDisconnect={(id) => serverCall(api.serverDisconnect(id))} onStop={(id) => serverCall(api.serverStop(id))}
           onRename={(id, name) => serverCall(api.serverRename(id, name))}
           onForget={(id) => serverCall(api.serverForget(id))} onRemoveHost={(m) => serverCall(api.serverRemoveHost(m))}
@@ -1286,13 +1289,13 @@ export default function App() {
       )}</Reveal>
       <Reveal as="window" when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Reveal>
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
-      <Reveal as="window" when={overlay() === "palette"}><Palette title="Palette" items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
-      <Reveal as="window" when={overlay() === "accounts"}><Palette title="Account" items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
+      <Reveal as="window" when={overlay() === "palette"}><Palette title={lexicon.sections.commandInterface} items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
+      <Reveal as="window" when={overlay() === "accounts"}><Palette title={lexicon.sections.identities} items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={addAccountFor() !== undefined}>
         <div class="veil" onClick={() => setAddAccountFor(undefined)}>
           <div class="dlgbox signin-box" onClick={(e) => e.stopPropagation()}>
-            <SignInCard server={addAccountFor() ?? null} where={accountsServerName()} title="ADD ACCOUNT"
-              intro="Sign in to another Claude account on this machine. It is kept here next to the others; switch to it in ACCOUNTS."
+            <SignInCard server={addAccountFor() ?? null} where={accountsServerName()} title={lexicon.actions.identity.add}
+              intro={wording.signIn.another}
               onDone={(list) => { setAccounts(list); setAddAccountFor(undefined); refetchAccounts(); }} onCancel={() => setAddAccountFor(undefined)} />
           </div>
         </div>

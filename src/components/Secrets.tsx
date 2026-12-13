@@ -3,6 +3,8 @@ import Reveal from "./Reveal";
 import { api } from "../api";
 import { applyRows, mergeEnv, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from "../secrets";
 import type { MachineView } from "../servers";
+import { wording } from "../lexicon/copy";
+import { Button, IconButton } from "../ui";
 
 interface EnvFile { path: string; exists: boolean; text: string }
 interface Row extends EnvRow { shown: boolean }
@@ -28,10 +30,10 @@ export default function Secrets(p: { machines: MachineView[]; active?: string; o
   onCleanup(() => p.onDirty(false));
   return (
     <div class="secrets">
-      <Show when={p.machines.length} fallback={<div class="micro empty-srv">No server connected. Secrets live on a server's machine.</div>}>
+      <Show when={p.machines.length} fallback={<div class="micro empty-srv">{wording.vault.none}</div>}>
         <div class="sec-tabs" role="tablist" aria-label="machine">
           <For each={p.machines}>{(m) => (
-            <button class={`btn${current()?.key === m.key ? " on" : ""}`} role="tab" aria-selected={current()?.key === m.key}
+            <button class={current()?.key === m.key ? "on" : ""} role="tab" aria-selected={current()?.key === m.key}
                     disabled={dirty() && current()?.key !== m.key} title={dirty() && current()?.key !== m.key ? "SAVE or RELOAD first" : m.name}
                     onClick={() => setPicked(m.key)}>{m.name}</button>
           )}</For>
@@ -112,25 +114,25 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
         <span class="micro sec-path" title={file()?.path}>{file()?.path ?? "~/.claude/.env"}</span>
         <span class="sp" />
         <div class="sec-copy">
-          <button class="btn" disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
-                  title={changed() ? "SAVE or RELOAD first" : !p.others.length ? "no other machine connected" : "merge this file into another machine's .env"}
-                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</button>
+          <Button disabled={busy() || !file()?.exists || changed() || !p.others.length || !!pending()} aria-haspopup="menu" aria-expanded={copyMenu()}
+                  title={changed() ? "SAVE or RELOAD first" : !p.others.length ? wording.vault.noTarget : "merge this file into another machine's .env"}
+                  onClick={() => setCopyMenu(!copyMenu())}>COPY TO ▾</Button>
           <Reveal as="menu" when={copyMenu()}>
             <div class="sec-menu" role="menu" onMouseLeave={() => setCopyMenu(false)}>
               <For each={p.others}>{(m) => <button role="menuitem" onClick={() => copyTo(m)}>{m.name}</button>}</For>
             </div>
           </Reveal>
         </div>
-        <button class="btn" disabled={busy()} onClick={load} title={changed() ? "discard the changes and read the file again" : "read the file again"}>RELOAD</button>
-        <button class="btn pri" disabled={!changed() || bad() || busy()} onClick={save}>{saving() ? "…" : "SAVE"}</button>
+        <Button disabled={busy()} onClick={load} title={changed() ? "discard the changes and read the file again" : "read the file again"}>RELOAD</Button>
+        <Button variant="primary" disabled={!changed() || bad() || busy()} onClick={save}>{saving() ? "…" : "SAVE"}</Button>
       </div>
       <Reveal when={pending()}>
         {(c) => (
           <div class="sec-confirm" role="alert">
             <span>{c().added} new, {c().replaced} replaced on <b>{c().to.name}</b></span>
             <span class="sp" />
-            <button class="btn pri" disabled={saving() || (c().added === 0 && c().replaced === 0)} onClick={confirmCopy}>COPY</button>
-            <button class="btn" disabled={saving()} onClick={() => setPending(null)}>CANCEL</button>
+            <Button variant="primary" disabled={saving() || (c().added === 0 && c().replaced === 0)} onClick={confirmCopy}>COPY</Button>
+            <Button disabled={saving()} onClick={() => setPending(null)}>CANCEL</Button>
           </div>
         )}
       </Reveal>
@@ -154,17 +156,17 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
                       <td class="sec-val">
                         <input type={r().shown ? "text" : "password"} value={r().value} placeholder="value" aria-label={`value of ${r().key || "new key"}`}
                                spellcheck={false} autocomplete="off" onInput={(e) => edit(i, { value: e.currentTarget.value })} />
-                        <button class="btn sec-eye" aria-pressed={r().shown} title={r().shown ? "hide the value" : "show the value"}
-                                aria-label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}>{r().shown ? "◉" : "◎"}</button>
+                        <IconButton aria-pressed={r().shown} title={r().shown ? "hide the value" : "show the value"}
+                                label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}>{r().shown ? "◉" : "◎"}</IconButton>
                       </td>
-                      <td class="act"><button class="btn" title="delete this entry" aria-label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}>✕</button></td>
+                      <td class="act"><IconButton variant="danger" title="delete this entry" label={`delete ${r().key || "entry"}`} onClick={() => remove(i)}>✕</IconButton></td>
                     </tr>
                   )}
                 </Index>
               </tbody>
             </table>
             <div class="add">
-              <button class="btn" onClick={add}>+ ADD</button>
+              <Button onClick={add} icon="+">ADD</Button>
               <Show when={bad()}><span class="err">a key is letters, digits and _, not starting with a digit</span></Show>
               <Show when={changed() && !bad()}><span class="micro sec-unsaved">unsaved changes · SAVE or RELOAD</span></Show>
               <Show when={!changed() && copied()}>{(c) => <span class="micro">{c()}</span>}</Show>

@@ -3,6 +3,9 @@ import { kept } from "../kept";
 import Reveal from "./Reveal";
 import { fmtTokens, type SubAgent } from "../subagents";
 import { fmtDuration } from "../transcript";
+import { lexicon, daemonState } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { IconButton } from "../ui";
 
 /**
  * The chat's right-hand AGENTS panel: every sub-agent (and background shell)
@@ -66,14 +69,13 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
     if (a.state === "running") return [a.lastTool && `▸ ${a.lastTool}`, stats(a)].filter(Boolean).join(" · ") || said(a);
     return said(a).split("\n")[0] || stats(a);
   };
-  const STATE: Record<string, string> = { running: "RUN", done: "DONE", failed: "FAIL", stopped: "STOP" };
-  const TABS: [Tab, string][] = [["working", "WORKING"], ["done", "DONE"], ["fail", "FAIL"]];
-  const EMPTY: Record<Tab, string> = { working: "no agent is working now", done: "none finished yet", fail: "none failed or stopped" };
+  const TABS: [Tab, string][] = [["working", wording.daemons.executing], ["done", wording.daemons.complete], ["fail", wording.daemons.failed]];
+  const EMPTY: Record<Tab, string> = { working: wording.daemons.noneExecuting, done: wording.daemons.noneComplete, fail: wording.daemons.noneFailed };
   return (
     <aside class="agents-side">
       <div class="ag-head">
-        <b>AGENTS</b><span class="micro">{p.agents.length} total</span>
-        <button class="x" title="hide the panel" onClick={() => p.onClose()}>»</button>
+        <b>{lexicon.sections.daemons}</b><span class="micro">{p.agents.length} total</span>
+        <IconButton class="x" variant="quiet" size="compact" label="hide the panel" title="hide the panel" onClick={() => p.onClose()}>»</IconButton>
       </div>
       <div class="ag-tabs">
         <For each={TABS}>{([t, name]) => (
@@ -81,13 +83,13 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
         )}</For>
       </div>
       <div class="ag-list">
-        <Show when={shown().length} fallback={<div class="ag-empty">{p.agents.length ? EMPTY[tab()] : "no sub-agents in this session yet"}</div>}>
+        <Show when={shown().length} fallback={<div class="ag-empty">{p.agents.length ? EMPTY[tab()] : wording.daemons.none}</div>}>
           <For each={shown()}>{(a) => (
-            <Show when={phase()[a.key] !== "init"} fallback={<div class="ag-row ag-enter" style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}><span class="ag-init">Initializing...</span></div>}>
+            <Show when={phase()[a.key] !== "init"} fallback={<div class="ag-row ag-enter" style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}><span class="ag-init">{wording.daemons.initializing}</span></div>}>
             <div class={`ag-row st-${a.state}${open() === a.key ? " open" : ""}${phase()[a.key] === "reveal" ? " ag-reveal" : ""}`} style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}
               onClick={() => setOpen(open() === a.key ? null : a.key)}>
               <div class="ag-top">
-                <span class="ag-st">{a.state === "running" ? <i class="ag-dot" /> : null}{STATE[a.state]}</span>
+                <span class="ag-st">{a.state === "running" ? <i class="ag-dot" /> : null}{daemonState(a.state)}</span>
                 <span class="ag-type">{a.kind === "shell" ? "shell" : a.type}{a.background ? " · bg" : ""}</span>
                 <span class="ag-time">{took(a)}</span>
               </div>

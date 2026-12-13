@@ -1,0 +1,65 @@
+/* Deck's shared controls: Button / IconButton and Tag / Badge (docs/ui.md).
+   A screen places them (position, width, gaps) and never restyles them: colour,
+   shape and type change only with the variant, the size and the state. */
+:root{
+  --ui-surface:#130C12;--ui-ink:var(--bg);--ui-focus:var(--yel);
+  --ui-danger-text:#FF7387;
+  --ui-mark-surface:#0C1B20;--ui-mark-line:#39767B;--ui-mark-count:#ABC1C7;
+}
+
+/* The shape: two 45° cuts (top left, bottom right) and one unbroken 1px contour.
+   The straight edges are a real border, so they stay crisp at 125%; the gradients
+   draw the diagonals, and the clip runs 1px outside the box so it never thins an edge. */
+.ui-shape{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;max-width:100%;margin:0;border:0;border-radius:0;background:none;color:var(--ui-text);white-space:nowrap;text-transform:none;font-style:normal;user-select:none}
+.ui-shape::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border:1px solid var(--ui-line);--ui-diag:calc(var(--ui-cut)*.7071 + 1px);
+  background:linear-gradient(135deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill);
+  clip-path:polygon(calc(var(--ui-cut) + 1px) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px),-1px calc(var(--ui-cut) + 1px))}
+/* On the box itself, which is not clipped: the ring is whole. */
+.ui-shape:focus-visible{outline:1px solid var(--ui-focus);outline-offset:2px}
+
+/* ---- Button / IconButton ---- */
+.ui-btn{--ui-cut:6px;height:29px;padding:0 13px;gap:8px;font:650 13px/1 var(--fh);letter-spacing:.7px;cursor:pointer;
+  --ui-fill:var(--ui-surface);--ui-line:var(--ui-rest)}
+.ui-btn.ui-sm{--ui-cut:4px;height:21px;padding:0 8px;gap:6px;font-size:11px;letter-spacing:.5px}
+.ui-btn.ui-sq{width:29px;padding:0;letter-spacing:0}
+.ui-btn.ui-sq.ui-sm{width:21px}
+/* --ui-hue: the variant's colour; --ui-rest: its contour at rest. */
+.ui-btn.v-secondary{--ui-hue:var(--cy);--ui-rest:var(--tcy);--ui-text:var(--cy)}
+.ui-btn.v-quiet{--ui-hue:var(--mut);--ui-rest:color-mix(in srgb,var(--mut) 70%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--mut) 80%,#fff)}
+.ui-btn.v-danger{--ui-hue:var(--red);--ui-rest:var(--red);--ui-text:var(--ui-danger-text)}
+.ui-btn.v-success{--ui-hue:var(--grn);--ui-rest:var(--grn);--ui-text:var(--grn)}
+.ui-btn.v-primary{--ui-hue:var(--cy);--ui-rest:var(--cy);--ui-text:var(--ui-ink);--ui-fill:var(--cy)}
+.ui-btn[aria-pressed=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface))}
+.ui-btn:hover:not(:disabled){--ui-line:color-mix(in srgb,var(--ui-hue) 80%,#fff);--ui-fill:color-mix(in srgb,var(--ui-hue) 14%,var(--ui-surface))}
+.ui-btn:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface))}
+.ui-btn.v-primary:hover:not(:disabled){--ui-fill:color-mix(in srgb,var(--cy) 80%,#fff)}
+.ui-btn.v-primary:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--cy) 80%,var(--bg))}
+.ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink)}
+.ui-btn.is-armed:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--bg))}
+.ui-btn:disabled{opacity:.4;cursor:default}
+.ui-ico{flex:none;line-height:1;letter-spacing:0}
+/* The label and its confirmation share one cell: arming never changes the width. */
+.ui-arm{display:inline-grid;justify-items:center}.ui-arm>*{grid-area:1/1}.ui-arm>.is-off{visibility:hidden}
+
+/* ---- Tag / Badge ---- */
+.ui-mark{--ui-cut:4px;height:21px;padding:0 8px;gap:8px;font:400 12px/1 var(--fm);letter-spacing:0;vertical-align:middle;
+  --ui-text:var(--cy);--ui-line:var(--ui-mark-line);--ui-fill:var(--ui-mark-surface)}
+.ui-mark.ui-sm{--ui-cut:3px;height:16px;padding:0 5px;gap:5px;font-size:10px}
+.ui-mark>.ui-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1.4}
+.ui-mark>.ui-n{line-height:1.4;flex:none;color:var(--ui-mark-count)}
+.ui-mark.tone-info{--ui-line:var(--cy)}
+.ui-mark.tone-success{--ui-text:var(--grn);--ui-line:var(--grn)}
+.ui-mark.tone-warning{--ui-text:var(--org);--ui-line:var(--org)}
+.ui-mark.tone-danger{--ui-text:var(--ui-danger-text);--ui-line:var(--red)}
+/* A domain state keeps the colour its own table gives it (--ui-state). */
+.ui-mark.is-state{--ui-text:var(--ui-state);--ui-line:var(--ui-state)}
+.ui-mark.is-state.is-solid{--ui-text:var(--ui-ink);--ui-line:color-mix(in srgb,var(--ui-state) 70%,#fff);--ui-fill:var(--ui-state)}
+/* Only an interactive tag answers the pointer. */
+button.ui-tag{cursor:pointer}
+button.ui-tag:hover:not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface))}
+button.ui-tag:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface))}
+button.ui-tag:disabled{opacity:.4}
+button.ui-tag[aria-pressed=true]{--ui-hue:var(--cy);--ui-text:var(--ui-ink);--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue)}
+button.ui-tag.is-state[aria-pressed=true]{--ui-hue:var(--ui-state)}
+button.ui-tag[aria-pressed=true]>.ui-n{color:var(--ui-ink)}
+button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,#fff)}

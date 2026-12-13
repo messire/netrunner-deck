@@ -1,5 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import Reveal from "./Reveal";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
 
 /**
  * One menu item. `danger` items are destructive (close): the first click arms
@@ -63,7 +65,7 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
     <div class={`menu-item ${q.item.danger ? "danger" : ""} ${q.item.disabled ? "off" : ""} ${!q.inSub && armed() === q.i ? "armed" : ""} ${!q.inSub && sub()?.at === q.i ? "cur" : ""}`}
       onMouseEnter={(e) => { if (!q.inSub) openSub(q.item, q.i, e.currentTarget); }}
       onClick={(e) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, e.currentTarget); else click(q.item, q.i); }}>
-      <span>{!q.inSub && armed() === q.i ? "CONFIRM?" : q.item.label}</span>
+      <span>{!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}</span>
       <Show when={q.item.hint || q.item.items}><span class="hint">{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</span></Show>
     </div>
   );
@@ -76,7 +78,7 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
       </div>
       <Reveal as="menu" when={sub()}>{(s) => (
         <div class="menu sub" ref={(n) => { subEl = n; queueMicrotask(() => place(n, s().x, s().y)); }} onContextMenu={(e) => e.preventDefault()}>
-          <For each={s().items} fallback={<div class="menu-item off"><span>no other server connected</span></div>}>{(item, i) => <Row item={item} i={i()} inSub />}</For>
+          <For each={s().items} fallback={<div class="menu-item off"><span>{wording.menu.noTarget}</span></div>}>{(item, i) => <Row item={item} i={i()} inSub />}</For>
         </div>
       )}</Reveal>
     </>

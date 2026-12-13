@@ -5,6 +5,7 @@
  * connected server is a source of its own.
  */
 import type { ServerView } from "./servers";
+import { wording } from "./lexicon/copy";
 
 /** What one server contributes to a view. `data` is undefined while loading. */
 export interface Source<T> { id: string; name: string; kind: ServerView["kind"]; remote: boolean; data: T | undefined; error: string | null }
@@ -31,7 +32,7 @@ export function sourcesOf<T>(servers: ServerView[], fetched: Record<string, { da
 export function sourceError(error: unknown): string {
   const e = String(error);
   if (/not a deck machine method|unknown method deck\.(harness|uplink|archive)|unknown machine method/i.test(e))
-    return "deck-server on that machine is older than this Deck: update it to see this here";
+    return wording.errors.olderNode;
   return e;
 }
 

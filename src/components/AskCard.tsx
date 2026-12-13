@@ -1,5 +1,8 @@
 import { For, Show, createSignal } from "solid-js";
 import { allow, answerQuestions, askSummary, deny, questionsOf, type Ask } from "../agent";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 /**
  * A question a headless Claude session waits on, as a card in the chat:
@@ -58,8 +61,8 @@ export default function AskCard(p: {
           </div>
         )}</For>
         <div class="cm-foot">
-          <button class="abtn hot" disabled={busy() || !complete()} onClick={() => send(answerQuestions(ask(), chosen()))}>ANSWER</button>
-          <button class="abtn" disabled={busy()} onClick={() => send(deny("The user did not answer the question."))}>SKIP</button>
+          <Button variant="primary" disabled={busy() || !complete()} onClick={() => send(answerQuestions(ask(), chosen()))}>ANSWER</Button>
+          <Button disabled={busy()} onClick={() => send(deny("The user did not answer the question."))}>SKIP</Button>
           <span class="sp" />
         </div>
       </div>
@@ -74,9 +77,9 @@ export default function AskCard(p: {
         <Show when={sum.body}><div class="mdtext ask-plan" innerHTML={p.md(sum.body)} /></Show>
         <input class="ask-own" placeholder="what to change (for KEEP PLANNING)" value={note()} disabled={busy()} onInput={(e) => setNote(e.currentTarget.value)} />
         <div class="cm-foot">
-          <button class="abtn hot" disabled={busy()} onClick={() => send(allow(ask()), "acceptEdits")}>APPROVE · AUTO-ACCEPT EDITS</button>
-          <button class="abtn" disabled={busy()} onClick={() => send(allow(ask()))}>APPROVE</button>
-          <button class="abtn" disabled={busy()} onClick={() => send(deny(note().trim() || "Keep planning."))}>KEEP PLANNING</button>
+          <Button variant="primary" disabled={busy()} onClick={() => send(allow(ask()), "acceptEdits")}>APPROVE · AUTO-ACCEPT EDITS</Button>
+          <Button disabled={busy()} onClick={() => send(allow(ask()))}>APPROVE</Button>
+          <Button disabled={busy()} onClick={() => send(deny(note().trim() || "Keep planning."))}>KEEP PLANNING</Button>
           <span class="sp" />
         </div>
       </div>
@@ -85,18 +88,18 @@ export default function AskCard(p: {
 
   return (
     <div class="chat-menu ask">
-      <div class="cm-title">▲ ALLOW {ask().tool.toUpperCase()}?</div>
+      <div class="cm-title">▲ {lexicon.actions.request.allow} {ask().tool.toUpperCase()}?</div>
       <div class="ask-head">{sum.head}</div>
       <Show when={sum.body}><pre class="tool-io ask-body">{sum.body}</pre></Show>
       <input class="ask-own" placeholder="…or tell Claude what to do instead (DENY)" value={note()} disabled={busy()}
         onInput={(e) => setNote(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter" && note().trim()) void send(deny(note().trim())); }} />
       <div class="cm-foot">
-        <button class="abtn hot" disabled={busy()} onClick={() => send(allow(ask()))}>ALLOW</button>
+        <Button variant="primary" disabled={busy()} onClick={() => send(allow(ask()))}>{lexicon.actions.request.allow}</Button>
         <Show when={ask().suggestions.length}>
-          <button class="abtn" disabled={busy()} title="allow, and don't ask again for this in this session" onClick={() => send(allow(ask(), ask().input, true))}>ALWAYS ALLOW</button>
+          <Button disabled={busy()} title={wording.comms.allowAlwaysHint} onClick={() => send(allow(ask(), ask().input, true))}>{lexicon.actions.request.alwaysAllow}</Button>
         </Show>
-        <button class="abtn" disabled={busy()} onClick={() => send(deny(note().trim() || undefined))}>DENY</button>
+        <Button disabled={busy()} onClick={() => send(deny(note().trim() || undefined))}>{lexicon.actions.request.deny}</Button>
         <span class="sp" />
       </div>
     </div>

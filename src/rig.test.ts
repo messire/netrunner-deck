@@ -14,8 +14,8 @@ describe("rig control", () => {
   it("says why a server cannot be rebooted", () => {
     expect(rebootBlock("deck-server", true, info())).toBeNull();
     expect(rebootBlock("herdr", true, undefined)).toContain("HERDR");
-    expect(rebootBlock("deck-server", false, info())).toBe("NO SIGNAL");
-    expect(rebootBlock("deck-server", true, { version: "0.9", updates: true })).toContain("OLD FIRMWARE");
+    expect(rebootBlock("deck-server", false, info())).toBe("NODE OFFLINE");
+    expect(rebootBlock("deck-server", true, { version: "0.9", updates: true })).toContain("UPDATE DECK-SERVER");
     expect(rebootNote("windows")).not.toBe(rebootNote("linux"));
   });
 
@@ -29,6 +29,6 @@ describe("rig control", () => {
 
   it("ends with the server's own error, or when nothing comes back", async () => {
     await expect(rebootRig(async (m) => info(m === "deck.server.info" ? { restart_error: "handoff refused" } : {}), async () => {})).rejects.toThrow("handoff refused");
-    await expect(rebootRig(async () => info(), async () => {}, 3)).rejects.toThrow("no signal");
+    await expect(rebootRig(async () => info(), async () => {}, 3)).rejects.toThrow("did not answer after the reboot");
   });
 });

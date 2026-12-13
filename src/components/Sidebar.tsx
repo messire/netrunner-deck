@@ -8,6 +8,9 @@ import {
   FOLDED_KEY, buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting,
   type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode, type TreeMode,
 } from "../tree";
+import { lexicon, runState } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Badge } from "../ui";
 
 export interface SwitchError { number: number; message: string }
 
@@ -69,7 +72,7 @@ type Node = RootNode | TabNode;
 const statusClass = (s: AgentStatus) => (s === "working" ? "w" : s === "blocked" ? "b" : s === "done" ? "d" : "");
 // Only the words the dot cannot carry: working/idle are the dot alone.
 const statusWord = (s: AgentStatus, shell: boolean) =>
-  shell ? "SHELL" : s === "blocked" ? "WAITING" : s === "done" ? "DONE" : "";
+  shell ? "SHELL" : s === "blocked" || s === "done" ? runState(s) : "";
 const storage = () => (typeof localStorage === "undefined" ? undefined : localStorage);
 
 /**
@@ -129,11 +132,11 @@ export default function Sidebar(p: Props) {
     setNodeModes({});
     saveNodeModes(storage(), {});
   });
-  const MODE_LABEL: Record<TreeMode, string> = { closed: "", active: "◆ ACTIVE", all: "ALL" };
+  const MODE_LABEL: Record<TreeMode, string> = { closed: "", active: `◆ ${lexicon.states.active}`, all: "ALL" };
   // The mode badge flashes once when SESSIONS changes mode (a new badge is drawn when it appears).
   let modeBadge: HTMLElement | undefined;
   createEffect(on(mode, () => queueMicrotask(() => modeBadge?.isConnected && pulseBadge(modeBadge)), { defer: true }));
-  const MODE_HINT: Record<TreeMode, string> = { closed: "collapsed · click: active sessions only", active: "active sessions only · click: show everything", all: "everything · click: collapse" };
+  const MODE_HINT: Record<TreeMode, string> = wording.sidebar.modeHint;
   /** Repository / worktree toggle: the section arrow (▶ closed, turned ▼ for everything), a diamond for active only. */
   const MODE_ARROW: Record<TreeMode, string> = { closed: "arr", active: "arr dia", all: "arr on" };
   const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
@@ -188,7 +191,7 @@ export default function Sidebar(p: Props) {
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
           <span class="kd">{kindTag(q.s.agentKind)}</span>
         </div>
-        <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || (q.s.status === "working" ? "WORKING" : "IDLE")} />
+        <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || runState(q.s.status)} />
       </div>
     );
   };
@@ -221,8 +224,8 @@ export default function Sidebar(p: Props) {
           <span class="wt-tab">
             <span class={`wt-dia ${isActive(q.s) ? "on" : ""}`} />
             <span class="nm">{q.s.workspace.worktree?.branch ?? q.s.workspace.label}</span>
-            <Show when={q.s.root}><span class="badge root" title="primary checkout">root</span></Show>
-            <Show when={q.s.linked}><span class="badge" title="linked worktree">⎇</span></Show>
+            <Show when={q.s.root}><Badge size="compact" title="primary checkout">ROOT</Badge></Show>
+            <Show when={q.s.linked}><Badge size="compact" title="linked worktree">⎇</Badge></Show>
           </span>
           <Show when={gitOf(q.s)}>{(g) => (
             <>
@@ -237,8 +240,8 @@ export default function Sidebar(p: Props) {
         <Reveal when={m() !== "closed"}>
           <div class="wt-body">
             <For each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t)}><TabRow t={t} m={m()} /></Reveal>}</For>
-            <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">no active sessions</div></Reveal>
-            <button class="tr-btn ses ss-new" title="new session in this worktree (tab.create)" onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl">+ New session</span></button>
+            <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
+            <button class="tr-btn ses ss-new" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl">{wording.sidebar.newRun}</span></button>
           </div>
         </Reveal>
       </div>
@@ -273,11 +276,11 @@ export default function Sidebar(p: Props) {
   return (
     <aside class="side">
       <div class="plate-row">
-        <SectionHead label="Sessions" open={mode() !== "closed"} badge={MODE_LABEL[mode()]} badgeRef={(el) => (modeBadge = el)} title={MODE_HINT[mode()]} onClick={cycleMode} />
+        <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={MODE_LABEL[mode()]} badgeRef={(el) => (modeBadge = el)} title={MODE_HINT[mode()]} onClick={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
-            <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> session</span>
-            <Show when={waits().length}><span class="o"><b>{waits().length}</b> waiting</span></Show>
+            <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> {wording.sidebar.runWord}</span>
+            <Show when={waits().length}><span class="o"><b>{waits().length}</b> {wording.sidebar.waitingWord}</span></Show>
           </div>
         </Reveal>
       </div>
@@ -285,7 +288,7 @@ export default function Sidebar(p: Props) {
 
       <Reveal when={waits().length > 0}>
         <div class="pin">
-          <div class="pl"><span>WAITING · {waits().length}</span><span>F2 ↵</span></div>
+          <div class="pl"><span>{wording.sidebar.waiting(waits().length)}</span><span>F2 ↵</span></div>
           <For each={waits()}>
             {(w) => {
               const i = w.path.lastIndexOf(" / ");
@@ -303,8 +306,8 @@ export default function Sidebar(p: Props) {
       </Reveal>
 
       <Show when={!p.empty} fallback={p.empty?.() as never}>
-      <Show when={p.tree} fallback={<div class="row micro">connecting…</div>}>
-        <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">no active sessions</div></Reveal>
+      <Show when={p.tree} fallback={<div class="row micro">{wording.sidebar.connecting}</div>}>
+        <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
           <div class="tree"><Roots roots={roots()} />
             <button class="tr-btn repo" title="open a repository (new space)" onClick={() => p.onNewRepo()}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
@@ -320,7 +323,7 @@ export default function Sidebar(p: Props) {
                     <button class="car cy" title={srvFolded()[id] ? "expand" : "collapse"} aria-expanded={!srvFolded()[id]} onClick={(e) => foldServer(id, e)}>{srvFolded()[id] ? "▸" : "▾"}</button>
                     <span class={`dot ${sec().error ? "bad" : sec().connecting ? "wait" : "ok"}`} aria-hidden="true" />
                     <span class="nm">{sec().name.toUpperCase()}</span>
-                    <Show when={sec().error}><span class="tag b">OFFLINE</span></Show>
+                    <Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>
                     <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}>+</button>
                     <span class="cnt">{panes()}</span>
                   </div>
@@ -336,15 +339,15 @@ export default function Sidebar(p: Props) {
             }}</For>
           </div>
         </Show>
-        <div class="lg tree-lg"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">SESSION</span><span class="sh">SHELL</span></div>
+        <div class="lg tree-lg"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">{lexicon.entities.run.one}</span><span class="sh">SHELL</span></div>
       </Show>
       </Show>
       </Reveal>
 
       <div class="plate-row" style="margin-top:14px">
-        <SectionHead label="Accounts" open={!accountsFolded()} title={`Claude accounts of ${p.accountsServer || "this server"} · click to fold / unfold`} onClick={() => setAccountsFolded(!accountsFolded())} />
+        <SectionHead label={lexicon.sections.identities} open={!accountsFolded()} title={wording.sidebar.identitiesHint(p.accountsServer)} onClick={() => setAccountsFolded(!accountsFolded())} />
       </div>
-      <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title="the machine of the selected session">ON {name().toUpperCase()}</div>}</Show>
+      <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title={wording.sidebar.identitiesWhere}>ON {name().toUpperCase()}</div>}</Show>
       <Reveal when={accountsFolded() && p.accounts}>
         {(acc) => {
           const active = () => acc().accounts.find((a) => a.active);
@@ -362,15 +365,15 @@ export default function Sidebar(p: Props) {
       </Reveal>
       <Reveal when={!accountsFolded()}>
       <Show when={p.accountsError}>
-        {(e) => <div class="row micro" style="color:var(--red)" title={e()}>accounts unavailable: {e()}</div>}
+        {(e) => <div class="row micro" style="color:var(--red)" title={e()}>{wording.sidebar.identitiesError(e())}</div>}
       </Show>
       <Show when={p.accounts?.managed === false}>
-        <div class="row micro" title="a stock Herdr server keeps no accounts; deck-server does">accounts are not managed on this server</div>
+        <div class="row micro" title={wording.sidebar.unmanagedHint}>{wording.sidebar.unmanaged}</div>
       </Show>
       <Show when={p.accounts?.managed !== false && p.accounts && !p.accounts.accounts.length}>
-        <div class="row micro click" onClick={() => p.onAddAccount?.()}>no account on this machine · + SIGN IN</div>
+        <div class="row micro click" onClick={() => p.onAddAccount?.()}>{wording.sidebar.signIn}</div>
       </Show>
-      <Show when={p.accounts?.managed !== false ? p.accounts : undefined} fallback={<Show when={!p.accountsError && !p.accounts}><div class="row micro">accounts…</div></Show>}>
+      <Show when={p.accounts?.managed !== false ? p.accounts : undefined} fallback={<Show when={!p.accountsError && !p.accounts}><div class="row micro">{wording.sidebar.identitiesLoading}</div></Show>}>
         {(acc) => (
           <For each={acc().accounts}>
             {(a, i) => {
@@ -381,12 +384,12 @@ export default function Sidebar(p: Props) {
               return (
                 <div class={`bio ${a.active ? "" : "off"}`} onDblClick={() => renamingAccount() !== a.email && canSwitch() && p.onSwitchAccount(a.number)}
                      onContextMenu={(e) => { e.preventDefault(); p.onAccountMenu(e, a); }}
-                     title={a.active ? a.email : `${a.email} — double-click to switch`}>
+                     title={a.active ? a.email : wording.sidebar.switchHint(a.email)}>
                   <div class="hd"><span class="nt"><span class="num">{String(i() + 1).padStart(2, "0")}</span><Show when={renamingAccount() === a.email} fallback={<span class="acc">{accountLabel(a)}</span>}>
                       <AccountNameInput account={a} />
                     </Show></span>
-                    <Show when={a.active} fallback={<span class="tag">{busy() ? "SWITCHING…" : ""}</span>}><span class="act">◆ ACTIVE</span></Show></div>
-                  <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>switch failed: {m()}</div>}</Show>
+                    <Show when={a.active} fallback={<span class="tag">{busy() ? wording.sidebar.switching : ""}</span>}><span class="act">◆ {lexicon.states.active}</span></Show></div>
+                  <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>{wording.sidebar.switchFailed(m())}</div>}</Show>
                   <Quota id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} />
                   <Quota id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} />
                 </div>
@@ -396,7 +399,7 @@ export default function Sidebar(p: Props) {
         )}
       </Show>
       <Show when={p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
-        <button class="tr-btn repo cy" title="add account: sign in to Claude on this machine" onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab">+ Add account</span><span class="ln" /></button>
+        <button class="tr-btn repo cy" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab">{wording.sidebar.addIdentity}</span><span class="ln" /></button>
       </Show>
       </Reveal>
 
@@ -580,7 +583,7 @@ function Quota(p: { id: string; label: string; pct: number | null; reset?: strin
         </span>
       </span>
       <span class={`pc ${tier()}`}>{p.pct != null ? `${p.pct}%` : "--"}</span>
-      <Show when={p.reset !== undefined}><span class="rs" title="resets in">{p.reset ? `↻ ${p.reset}` : ""}</span></Show>
+      <Show when={p.reset !== undefined}><span class="rs" title={wording.sidebar.quotaReset}>{p.reset ? `↻ ${p.reset}` : ""}</span></Show>
     </div>
   );
 }
@@ -628,16 +631,16 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
   return (
     <>
       <div class="plate-row">
-        <SectionHead label="Session map" open={!p.folded} title="click to fold / unfold" style="margin-top:14px" onClick={() => p.onFold(!p.folded)} />
+        <SectionHead label={lexicon.sections.activityMatrix} open={!p.folded} title="click to fold / unfold" style="margin-top:14px" onClick={() => p.onFold(!p.folded)} />
         <Reveal when={p.folded} as="menu">
           <div class="fold-stats map-stats" style="margin-top:14px" onClick={() => p.onFold(false)}>
-            <span class="r"><b>{byState().w}</b> working</span><span class="y"><b>{byState().b}</b> waiting</span><span class="t"><b>{byState().a}</b> active</span><span class="m"><b>{byState().i}</b> idle</span><span><b>{byState()[""]}</b> shell</span>
+            <span class="r"><b>{byState().w}</b> {wording.sidebar.map.executing}</span><span class="y"><b>{byState().b}</b> {wording.sidebar.map.input}</span><span class="t"><b>{byState().a}</b> {wording.sidebar.map.active}</span><span class="m"><b>{byState().i}</b> {wording.sidebar.map.standby}</span><span><b>{byState()[""]}</b> shell</span>
           </div>
         </Reveal>
       </div>
       <Reveal when={!p.folded}>
       <div class="map">
-        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} AGENTS</span></div>
+        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} {lexicon.entities.daemon.many}</span></div>
       <div class="cells">
         <For each={cells()}>
           {(c) => (
@@ -646,7 +649,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
           )}
         </For>
       </div>
-      <div class="lg"><span class="r">WORKING</span><span class="y">WAITING</span><span class="t">ACTIVE</span><span class="m">IDLE</span><span class="sh">SHELL</span></div>
+      <div class="lg"><span class="r">{lexicon.states.executing}</span><span class="y">{lexicon.states.inputRequired}</span><span class="t">{lexicon.states.active}</span><span class="m">{lexicon.states.standby}</span><span class="sh">SHELL</span></div>
       </div>
       </Reveal>
     </>

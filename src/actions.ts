@@ -1,4 +1,6 @@
 import type { Agent, Account, Tree } from "./api";
+import { lexicon, runState } from "./lexicon";
+import { wording } from "./lexicon/copy";
 
 /**
  * M3: global hotkeys and the command palette, as pure functions so they can be
@@ -57,28 +59,28 @@ export function commands(tree: Tree | undefined, accounts: Account[], currentPan
   if (ws) {
     out.push({ id: "tab.new", label: `NEW TAB IN ${ws.label.toUpperCase()}`, hint: "tab.create", do: { kind: "action", action: "tab.create", id: ws.workspace_id } });
     if (tab) out.push({ id: "tab.close", label: `CLOSE TAB ${tab.label.toUpperCase()}`, hint: "tab.close", danger: true, do: { kind: "action", action: "tab.close", id: tab.tab_id } });
-    out.push({ id: "ws.archive", label: `CLOSE · ARCHIVE ${ws.label.toUpperCase()}`, hint: "keep for restore", keys: "archive close store", do: { kind: "archive", id: ws.workspace_id, group: false } });
+    out.push({ id: "ws.archive", label: `${wording.menu.closeArchive} ${ws.label.toUpperCase()}`, hint: wording.menu.keepForRestore, keys: lexicon.searchAliases.archiveSpace, do: { kind: "archive", id: ws.workspace_id, group: false } });
     out.push({ id: "ws.close", label: `CLOSE SPACE ${ws.label.toUpperCase()}`, hint: "workspace.close", danger: true, do: { kind: "action", action: "workspace.close", id: ws.workspace_id } });
   }
-  out.push({ id: "view.harness", label: "OPEN HARNESS", hint: "Claude Code config per repository", keys: "harness config claude.md skills agents", do: { kind: "view", view: "harness" } });
-  out.push({ id: "view.uplink", label: "OPEN UPLINK", hint: "what git pull brought in", keys: "uplink pull updates git", do: { kind: "view", view: "uplink" } });
-  out.push({ id: "view.archive", label: "OPEN ARCHIVE", hint: "cold storage · restore / delete", keys: "history archive sessions", do: { kind: "view", view: "archive" } });
-  out.push({ id: "accounts.refresh", label: "REFRESH ACCOUNTS", hint: "accounts of the server", do: { kind: "refresh" } });
+  out.push({ id: "view.harness", label: lexicon.actions.loadout.open, hint: wording.commands.loadoutHint, keys: lexicon.searchAliases.loadout, do: { kind: "view", view: "harness" } });
+  out.push({ id: "view.uplink", label: lexicon.actions.uplink.open, hint: wording.commands.uplinkHint, keys: lexicon.searchAliases.uplink, do: { kind: "view", view: "uplink" } });
+  out.push({ id: "view.archive", label: lexicon.actions.archives.open, hint: wording.commands.archivesHint, keys: lexicon.searchAliases.archives, do: { kind: "view", view: "archive" } });
+  out.push({ id: "accounts.refresh", label: lexicon.actions.identities.refresh, hint: wording.commands.identitiesHint, keys: lexicon.searchAliases.identities, do: { kind: "refresh" } });
   for (const a of tree?.agents ?? []) {
     out.push({
       id: `agent:${a.pane_id}`,
       label: `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${agentName(tree, a)}`,
-      hint: `${(a.display_agent ?? a.agent ?? "").toUpperCase()} · ${a.agent_status.toUpperCase()}`,
-      keys: `${a.pane_id} ${a.workspace_id} agent open`,
+      hint: `${(a.display_agent ?? a.agent ?? "").toUpperCase()} · ${runState(a.agent_status)}`,
+      keys: `${a.pane_id} ${a.workspace_id} ${lexicon.searchAliases.run}`,
       do: { kind: "select", paneId: a.pane_id },
     });
   }
   for (const acc of accounts) {
     out.push({
       id: `account:${acc.number}`,
-      label: `${acc.active ? "◆" : "◇"} ACCOUNT ${acc.alias ?? acc.email}`,
-      hint: acc.active ? "ACTIVE" : "switch the server's account",
-      keys: `${acc.email} account switch`,
+      label: `${acc.active ? "◆" : "◇"} ${wording.commands.identity(acc.alias ?? acc.email)}`,
+      hint: acc.active ? lexicon.states.active : wording.commands.switchHint,
+      keys: `${acc.email} ${lexicon.searchAliases.identity}`,
       do: { kind: "switch", account: acc.number },
     });
   }

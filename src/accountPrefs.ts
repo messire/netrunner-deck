@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { wording } from "./lexicon/copy";
 
 /**
  * Names the user gave to Claude accounts in Deck (RENAME in an account's
@@ -129,6 +130,6 @@ export interface Switched { at_ms: number; from: string | null; to: string | nul
 export function switchNotice(serverName: string, s: Switched | undefined, seenAt: number | undefined, name: (email: string) => string): string | null {
   if (!s || !s.at_ms || s.at_ms === seenAt) return null;
   const from = s.from ? name(s.from) : "—";
-  if (!s.to) return `${serverName}: ${from} reached its limit and no other account has room${s.wait_until ? ` · until ${new Date(s.wait_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`;
-  return `${serverName}: ${from} reached its limit → ${name(s.to)}${s.continued ? ` · ${s.continued} session${s.continued > 1 ? "s" : ""} will continue` : ""}`;
+  if (!s.to) return wording.alerts.quotaDepleted(serverName, from, s.wait_until && new Date(s.wait_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  return wording.alerts.quotaSwitched(serverName, from, name(s.to), s.continued);
 }

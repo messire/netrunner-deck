@@ -1,6 +1,7 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
 import { sleep } from "../jobs";
+import { Button } from "../ui";
 
 interface LoginStatus { state: string; user_code?: string | null; verification_uri?: string | null; user?: string | null; message?: string | null }
 
@@ -61,8 +62,8 @@ export default function GitHubSignInCard(p: {
           <div class="ask-head">{p.reason ? `${p.reason} ` : ""}Sign in to GitHub once on {where()} with the GitHub CLI; git there (clones, Claude's commands) then reaches your repositories.</div>
           <Show when={error()}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
           <div class="cm-foot">
-            <button class="abtn hot" disabled={busy()} onClick={() => void start()}>{busy() ? "STARTING…" : "SIGN IN TO GITHUB"}</button>
-            <Show when={p.onCancel}><button class="abtn" disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</button></Show>
+            <Button variant="primary" disabled={busy()} onClick={() => void start()}>{busy() ? "STARTING…" : "SIGN IN TO GITHUB"}</Button>
+            <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
             <span class="sp" />
           </div>
         </>
@@ -71,7 +72,7 @@ export default function GitHubSignInCard(p: {
           <Show when={s().user_code} fallback={
             <>
               <div class="ask-head">{s().state === "installing" ? `Getting the GitHub CLI on ${where()}…` : "Starting the GitHub CLI…"}</div>
-              <div class="cm-foot"><span class="micro">one moment</span><Show when={p.onCancel}><button class="abtn" onClick={cancel}>CANCEL</button></Show><span class="sp" /></div>
+              <div class="cm-foot"><span class="micro">one moment</span><Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show><span class="sp" /></div>
             </>
           }>
             <div class="ask-head">GitHub opened in your browser. Enter this code there and approve; Deck goes on by itself.</div>
@@ -79,8 +80,8 @@ export default function GitHubSignInCard(p: {
             <div class="signin-link"><a href={link()}>{link()}</a></div>
             <div class="cm-foot">
               <span class="micro">waiting for GitHub…</span>
-              <button class="abtn" onClick={copy}>COPY CODE</button>
-              <Show when={p.onCancel}><button class="abtn" onClick={cancel}>CANCEL</button></Show>
+              <Button onClick={copy}>COPY CODE</Button>
+              <Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show>
               <span class="sp" />
             </div>
           </Show>

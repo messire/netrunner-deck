@@ -1,5 +1,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { dotOf, labelOf, type ServerView } from "../servers";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
 export { dotOf } from "../servers";
 
 /** What the deck tab shows: every connected server, or one. */
@@ -47,12 +49,12 @@ export default function ServerMenu(p: {
   const online = () => p.connected.filter((s) => s.status.state === "online").length;
 
   return (
-    <div ref={box} class="srv-menu" id="srv-menu" role="menu" aria-label="Servers" onKeyDown={onKey} data-ready={ready()}>
-      <div class="ttl">SHOW SESSIONS OF</div>
+    <div ref={box} class="srv-menu" id="srv-menu" role="menu" aria-label={lexicon.sections.nodes} onKeyDown={onKey} data-ready={ready()}>
+      <div class="ttl">{wording.nodeMenu.show}</div>
       <button role="menuitemradio" aria-checked={p.scope === "all"} onClick={() => pick(() => p.onScope("all"))}>
         <span class="chk">{p.scope === "all" ? "✓" : ""}</span>
         <span class={`dot ${online() === p.connected.length ? "ok" : online() ? "warn" : "bad"}`} />
-        <span class="txt"><span class="nm">ALL SERVERS</span><span class="sub">{online()} of {p.connected.length} online · {total()} panes</span></span>
+        <span class="txt"><span class="nm">{wording.nodeMenu.all}</span><span class="sub">{wording.nodeMenu.summary(online(), p.connected.length, total())}</span></span>
         <span class="cnt">Alt+0</span>
       </button>
       <Show when={p.connected.length}><hr /></Show>
@@ -60,24 +62,24 @@ export default function ServerMenu(p: {
         <button role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? s.address}>
           <span class="chk">{p.scope === s.id ? "✓" : ""}</span>
           <span class={`dot ${dotOf(s)}`} />
-          <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? "OFFLINE" : versionOf(s)}</span></span>
+          <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? lexicon.states.offline : versionOf(s)}</span></span>
           <span class="cnt">{p.panes(s.id)}{i() < 9 ? ` · Alt+${i() + 1}` : ""}</span>
         </button>
       )}</For>
       <Show when={p.offered.length}>
         <hr />
-        <div class="ttl">FOUND, NOT CONNECTED</div>
+        <div class="ttl">{wording.nodeMenu.found}</div>
         <For each={p.offered}>{(s) => (
           <button role="menuitem" class="offer" onClick={() => pick(() => p.onConnect(s.id))} title={s.status.error ?? s.address}>
             <span class="chk" />
             <span class={`dot off ${s.new ? "new" : ""}`} />
-            <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? "no access" : versionOf(s)}</span></span>
-            <span class="cnt cy">+ CONNECT</span>
+            <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? wording.nodeMenu.noAccess : versionOf(s)}</span></span>
+            <span class="cnt cy">{wording.nodeMenu.establish}</span>
           </button>
         )}</For>
       </Show>
       <hr />
-      <button role="menuitem" class="foot" onClick={() => pick(p.onManage)}><span>⚙ MANAGE SERVERS…</span><span class="cnt">Ctrl+,</span></button>
+      <button role="menuitem" class="foot" onClick={() => pick(p.onManage)}><span>{wording.nodeMenu.manage}</span><span class="cnt">Ctrl+,</span></button>
     </div>
   );
 }

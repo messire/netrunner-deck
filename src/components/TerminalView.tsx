@@ -8,6 +8,9 @@ import { planUpdate } from "../render-plan";
 import { hotkeyOf } from "../actions";
 import { throttleLeading } from "../events";
 import type { MenuState } from "./ContextMenu";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 const COLOR: Record<Exclude<LineKind, null>, string> = {
   user: "\x1b[38;2;255;246;168m",
@@ -452,7 +455,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
           const pos = r === first ? (r === last ? "only" : "top") : r === last ? "bottom" : "mid";
           deco.onRender((el) => {
             el.classList.add("dlg", `dlg-${kind}`, `dlg-${pos}`);
-            if (pos === "top" || pos === "only") el.dataset.who = kind === "user" ? "YOU" : (pane()?.display_agent ?? pane()?.agent ?? "AGENT").toUpperCase();
+            if (pos === "top" || pos === "only") el.dataset.who = kind === "user" ? "YOU" : (pane()?.display_agent ?? pane()?.agent ?? lexicon.entities.daemon.one).toUpperCase();
           });
           decorations.push(deco);
         }
@@ -699,7 +702,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
 
   return (
     <div class="term" onContextMenu={openMenu}>
-      <div class="th"><span>◆ {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:#FF2B4A" : held() !== null ? "color:#FCEE0A" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <button class="abtn" style="margin-left:10px" title="back to the chat view" onClick={() => back()()}>CHAT</button>}</Show></div>
+      <div class="th"><span>◆ {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:#FF2B4A" : held() !== null ? "color:#FCEE0A" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
       <div class="pane-body">
         <div class="xterm-host" ref={host} />
         <div class="xterm-input" ref={inputHost} />

@@ -1,0 +1,51 @@
+import { Show, splitProps, type JSX } from "solid-js";
+
+/** What the button does, never where it stands. */
+export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger" | "success";
+/** `compact` is for dense rows only. */
+export type ControlSize = "normal" | "compact";
+
+type Native = JSX.ButtonHTMLAttributes<HTMLButtonElement>;
+
+interface ButtonProps extends Native {
+  variant?: ButtonVariant;
+  size?: ControlSize;
+  /** A glyph before the label; decoration, not read out. */
+  icon?: JSX.Element;
+  /** Second step of a destructive action: shown in the label's place while `armed`, without changing the width. */
+  confirm?: string;
+  armed?: boolean;
+}
+
+const classes = (p: { variant?: ButtonVariant; size?: ControlSize; armed?: boolean; class?: string }, extra = "") =>
+  ["ui-shape ui-btn", `v-${p.variant ?? "secondary"}`, p.size === "compact" && "ui-sm", p.armed && "is-armed", extra, p.class].filter(Boolean).join(" ");
+
+/** The app's button: a native one, so events, keys, title and aria pass through. `class` is for placement only. */
+export function Button(props: ButtonProps) {
+  const [own, rest] = splitProps(props, ["variant", "size", "icon", "confirm", "armed", "class", "children"]);
+  return (
+    <button type="button" {...rest} class={classes(own)}>
+      <Show when={own.icon}><span class="ui-ico" aria-hidden="true">{own.icon}</span></Show>
+      <Show when={own.confirm} fallback={own.children}>
+        <span class="ui-arm"><span classList={{ "is-off": !!own.armed }}>{own.children}</span><span classList={{ "is-off": !own.armed }}>{own.confirm}</span></span>
+      </Show>
+    </button>
+  );
+}
+
+interface IconButtonProps extends Omit<Native, "aria-label"> {
+  variant?: ButtonVariant;
+  size?: ControlSize;
+  /** The accessible name: a glyph alone says nothing. */
+  label: string;
+}
+
+/** A square button with one glyph. The variant follows the action: ✕ that closes is `quiet`, ✕ that removes is `danger`. */
+export function IconButton(props: IconButtonProps) {
+  const [own, rest] = splitProps(props, ["variant", "size", "label", "class", "children"]);
+  return (
+    <button type="button" {...rest} aria-label={own.label} class={classes(own, "ui-sq")}>
+      <span class="ui-ico" aria-hidden="true">{own.children}</span>
+    </button>
+  );
+}

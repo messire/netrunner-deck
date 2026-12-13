@@ -2,9 +2,12 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
+  CLIENTS, KIND_TITLE, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
   type Elsewhere, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Badge, Button, IconButton, Tag } from "../ui";
 
 /**
  * HARNESS › SYNC: the personal harness (`~/.claude`, user MCP servers) and
@@ -55,7 +58,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       api.machine<Manifest>(l, "deck.harness.sync.manifest", { repos: sideRepos(shared, "left") }),
       api.machine<Manifest>(r, "deck.harness.sync.manifest", { repos: sideRepos(shared, "right") }),
     ]);
-    if (left.machine === right.machine) throw new Error("both servers are on the same machine: pick another one");
+    if (left.machine === right.machine) throw new Error(wording.loadoutSync.sameMachine);
     const c = await api.machine<{ rows: SyncRow[]; last_sync_ms: number; skipped?: string[] }>(l, "deck.harness.sync.compare", { peer: right.machine, objects: right.objects, repos: sideRepos(shared, "left") });
     // Repositories only one machine has are not compared, but a thing copied there by hand
     // (another name, or into a repository) must not show up as new: look it up in them too.
@@ -71,7 +74,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   const rows = () => (data.error ? [] : data()?.rows ?? []);
   const errorText = () => {
     const e = String(data.error ?? "");
-    return /unknown (machine )?method/i.test(e) ? "deck-server on one of these machines is older than this Deck: update it to sync here" : e;
+    return /unknown (machine )?method/i.test(e) ? wording.loadoutSync.older : e;
   };
 
   // Per-row choices, reset when the comparison is redone.
@@ -164,12 +167,12 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       await api.machine(pr[0], "deck.harness.sync.record", { peer: d.right.machine, hashes });
       await api.machine(pr[1], "deck.harness.sync.record", { peer: d.left.machine, hashes });
       const made = await renderClients();
-      setNotice(`✓ ${planSize(pl)} applied${made}`);
+      setNotice(wording.loadoutSync.applied(planSize(pl), made));
       setPicked({}); setConfirm(false); setTick((t) => t + 1);
       const changed = [...(pl.pull.length || pl.deleteHere.length ? [pr[0]] : []), ...(pl.push.length || pl.deleteThere.length ? [pr[1]] : [])];
       if (changed.length) p.onApplied?.(changed);
     } catch (e) {
-      setNotice(`✕ ${String(e)}`);
+      setNotice(wording.loadoutSync.failed(e));
     } finally {
       setApplying(false);
     }
@@ -208,7 +211,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   };
 
   const Pill = (q: { s: SyncStatus }) => (
-    <span class={`hs-pill ${STATUS[q.s].fill ? "fill" : ""}`} style={{ "--c": STATUS[q.s].color }}>{STATUS[q.s].label}</span>
+    <Badge color={STATUS[q.s].color} solid={STATUS[q.s].fill}>{STATUS[q.s].label}</Badge>
   );
 
   const Row = (q: { r: SyncRow }) => {
@@ -243,14 +246,14 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   return (
     <section class="archive harness hsync">
       <div class="arc-head">
-        <span class="plate">Harness</span>
+        <span class="plate">{lexicon.sections.loadout}</span>
         {p.modeToggle}
-        <Show when={p.machines.length > 1} fallback={<span class="micro">connect a server on another machine to sync with it</span>}>
+        <Show when={p.machines.length > 1} fallback={<span class="micro">{wording.loadoutSync.needTwo}</span>}>
           <div class="hs-pair">
             <select class="asel" value={pair()?.[0] ?? ""} onChange={(e) => { const r = pair()?.[1] ?? ""; const l = e.currentTarget.value; setPair([l, l === r ? pair()?.[0] ?? r : r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[0]}>{m.name.toUpperCase()}</option>}</For>
             </select>
-            <button class="abtn" title="swap sides" onClick={() => { const pr = pair(); if (pr) setPair([pr[1], pr[0]]); }}>⇄</button>
+            <IconButton label="swap sides" title="swap sides" onClick={() => { const pr = pair(); if (pr) setPair([pr[1], pr[0]]); }}>⇄</IconButton>
             <select class="asel" value={pair()?.[1] ?? ""} onChange={(e) => { const l = pair()?.[0] ?? ""; const r = e.currentTarget.value; setPair([r === l ? pair()?.[1] ?? l : l, r]); }}>
               <For each={p.machines}>{(m) => <option value={m.id} selected={m.id === pair()?.[1]}>{m.name.toUpperCase()}</option>}</For>
             </select>
@@ -260,19 +263,19 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         <input class="arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--red)" : "color:var(--grn)"}>{m()}</span>}</Show>
-        <button class="abtn" disabled={data.loading} onClick={() => { setPicked({}); refetch(); }}>↻ RESCAN</button>
-        <button class="abtn" disabled={!data() || rendering() || applying()} onClick={regenerate}
-          title="make the Codex, Copilot and Gemini files again from the Claude harness, on both machines">{rendering() ? "MAKING…" : "⟳ CLIENT FILES"}</button>
-        <button class="abtn ok" disabled={!planSize(plan()) || applying() || data.loading} onClick={() => setConfirm(true)}
-          title={unresolved() ? `${unresolved()} conflict(s) skipped until you pick a side` : "run every row's action"}>APPLY {planSize(plan())}</button>
+        <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon="↻">{wording.loadout.scan}</Button>
+        <Button disabled={!data() || rendering() || applying()} onClick={regenerate}
+          title={wording.loadoutSync.clientsHint} icon={rendering() ? undefined : "⟳"}>{rendering() ? "MAKING…" : "CLIENT FILES"}</Button>
+        <Button variant="primary" disabled={!planSize(plan()) || applying() || data.loading} onClick={() => setConfirm(true)}
+          title={unresolved() ? `${unresolved()} conflict(s) skipped until you pick a side` : "run every row's action"}>{wording.loadoutSync.apply(planSize(plan()))}</Button>
       </div>
 
       <Show when={rows().length}>
         <div class="hs-sum">
           <span class="micro">{rows().length} objects · {leftName()} ⇄ {rightName()}</span>
-          <button class={`chip ${filter() ? "" : "on"}`} onClick={() => setFilter(null)}>ALL <i>{rows().length}</i></button>
+          <Tag selected={!filter()} count={rows().length} onClick={() => setFilter(null)}>ALL</Tag>
           <For each={STATUS_ORDER.filter((s) => counts()[s])}>{(s) => (
-            <button class={`chip hs-f ${filter() === s ? "on" : ""}`} style={{ "--c": STATUS[s].color }} onClick={() => setFilter(filter() === s ? null : s)}>{STATUS[s].label} <i>{counts()[s]}</i></button>
+            <Tag color={STATUS[s].color} selected={filter() === s} count={counts()[s]} onClick={() => setFilter(filter() === s ? null : s)}>{STATUS[s].label}</Tag>
           )}</For>
         </div>
       </Show>
@@ -291,8 +294,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                         <span class="nm">{sc.title}</span>
                         <span class="hrp-path">{sc.repo ? `${sc.repo.left}  ⇄  ${sc.repo.right}` : "~/.claude · applies everywhere on that machine"}</span>
                       </span>
-                      <Show when={sc.differ} fallback={<span class="hs-pill" style={{ "--c": "var(--grn)" }}>IN SYNC</span>}>
-                        {(n) => <span class="hs-pill" style={{ "--c": "var(--yel)" }}>{n()} DIFFER</span>}
+                      <Show when={sc.differ} fallback={<Badge tone="success">{wording.loadoutSync.inSync}</Badge>}>
+                        {(n) => <Badge color="var(--yel)">{n()} DIFFER</Badge>}
                       </Show>
                       <span class="cnt">{sc.total}</span>
                     </div>
@@ -304,8 +307,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                               <span class="wt-tab"><span class="wt-dia" /><span class="nm">{g.title}</span></span>
                               <span class="wt-line" />
                               <Show when={g.rows.some((r) => r.status !== "same")}>
-                                <button class="abtn hs-bulk" title={`every ${g.title} row here: sync`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, true)); }}>SYNC ALL</button>
-                                <button class="abtn hs-bulk" title={`every ${g.title} row here: skip`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, false)); }}>SKIP ALL</button>
+                                <Button size="compact" title={`every ${g.title} row here: sync`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, true)); }}>SYNC ALL</Button>
+                                <Button size="compact" title={`every ${g.title} row here: skip`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, false)); }}>SKIP ALL</Button>
                               </Show>
                               <span class="wt-cnt">{String(g.rows.length).padStart(2, "0")}</span>
                               <button class="tg"><i class={shut()[`${sc.scope}/${g.kind}`] ? "arr" : "arr on"} /></button>
@@ -315,7 +318,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                             </Reveal>
                           </div>
                         )}</For>
-                        <Show when={!sc.total}><div class="hs-same">no harness in this repository on either machine</div></Show>
+                        <Show when={!sc.total}><div class="hs-same">{wording.loadoutSync.none}</div></Show>
                       </div>
                     </Reveal>
                   </div>
@@ -328,12 +331,12 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                     <div class="hd">▞ REPOSITORIES ON ONE MACHINE ONLY · NOT COMPARED</div>
                     <For each={data()?.onlyLeft ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {leftName()}</span>}</For>
                     <For each={data()?.onlyRight ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {rightName()}</span>}</For>
-                    <div class="m">Clone a repository to the other machine (same name) and its harness shows up here.</div>
+                    <div class="m">{wording.loadoutSync.cloneHint}</div>
                   </div>
                 </Show>
                 <div class="hs-never">
                   <div class="hd">▞ NEVER SYNCED · STAYS ON EACH MACHINE</div>
-                  <span class="k">settings.local.json</span><span class="k">env &amp; API key helpers</span><span class="k">MCP env &amp; headers</span><span class="k">accounts &amp; credentials</span><span class="k">transcripts &amp; history</span><span class="k">CLAUDE.local.md</span>
+                  <span class="k">settings.local.json</span><span class="k">env &amp; API key helpers</span><span class="k">MCP env &amp; headers</span><span class="k">{wording.loadoutSync.neverIdentities}</span><span class="k">transcripts &amp; history</span><span class="k">CLAUDE.local.md</span>
                   <div class="m">The home and repository folders inside settings, hooks and MCP servers are kept as {"{{HOME}}"} and {"{{REPO}}"} and filled in by each machine. Codex, Copilot and Gemini files that Deck makes from the Claude ones are never compared; files you made in those clients yourself are.</div>
                 </div>
               </Show>
@@ -347,7 +350,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
               <>
                 <div class="hvh">
                   <div class="hvh-l">
-                    <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{r().kind.toUpperCase()}</span><Pill s={r().status} /></div>
+                    <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{KIND_TITLE[r().kind] ?? r().kind.toUpperCase()}</span><Pill s={r().status} /></div>
                     <div class="hvh-p">{r().scope ? `${data()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
                   </div>
                 </div>
@@ -361,8 +364,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <Show when={r().status === "conflict"}>
                   <div class="hs-sub" style="color:var(--red)">RESOLVE</div>
                   <div class="hs-resolve">
-                    <button class="abtn" onClick={() => choose({ [r().id]: "push" })}>TAKE {leftName()} →</button>
-                    <button class="abtn" onClick={() => choose({ [r().id]: "pull" })}>← TAKE {rightName()}</button>
+                    <Button onClick={() => choose({ [r().id]: "push" })}>TAKE {leftName()} →</Button>
+                    <Button onClick={() => choose({ [r().id]: "pull" })}>← TAKE {rightName()}</Button>
                     <span class="micro">{r().base ? "changed on both machines since the last sync" : "differs and was never synced: pick the one to keep"}</span>
                   </div>
                 </Show>
@@ -399,7 +402,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       <Reveal as="window" when={confirm()}>
         <div class="veil" onClick={() => !applying() && setConfirm(false)}>
           <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-            <div class="dlgt">▞ APPLY {planSize(plan())} <span class="crumb"><span>› {leftName()} ⇄ {rightName()} · harness</span></span></div>
+            <div class="dlgt">{wording.loadoutSync.title(planSize(plan()))} <span class="crumb"><span>› {leftName()} ⇄ {rightName()}</span></span></div>
             <div class="xfer-list hs-plan">
               <For each={[
                 { title: `→ TO ${rightName()}`, c: "var(--cy)", ids: plan().push },
@@ -410,18 +413,18 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <div class="hs-pg" style={{ "--c": g.c }}>
                   <div class="hd">{g.title} <span class="micro">{g.ids.length}</span></div>
                   <For each={g.ids}>{(id) => { const r = rows().find((x) => x.id === id)!; return (
-                    <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${data()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{r.kind}</span></div>
+                    <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${data()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{KIND_TITLE[r.kind] ?? r.kind}</span></div>
                   ); }}</For>
                 </div>
               )}</For>
             </div>
-            <div class="micro xfer-sum">settings.local.json, CLAUDE.local.md, env, credentials, accounts and transcripts never travel · Codex, Copilot and Gemini files are made again afterwards</div>
+            <div class="micro xfer-sum">{wording.loadoutSync.neverTravel}</div>
             <Show when={unresolved()}><div class="xfer-warn">{unresolved()} conflict{unresolved() === 1 ? "" : "s"} not resolved: skipped, stays CONFLICT.</div></Show>
             <Show when={notice()?.startsWith("✕")}><div class="repo-error"><span>{notice()}</span></div></Show>
             <div class="dlga">
-              <span class="micro">{applying() ? "applying…" : "Esc"}</span><span class="sp" />
-              <button class="abtn" disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</button>
-              <button class="abtn ok" disabled={applying()} onClick={apply}>{applying() ? "APPLYING…" : "APPLY"}</button>
+              <span class="micro">{applying() ? "" : "Esc"}</span><span class="sp" />
+              <Button disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</Button>
+              <Button variant="primary" disabled={applying()} onClick={apply}>{applying() ? wording.loadoutSync.applying : lexicon.actions.loadout.sync}</Button>
             </div>
           </div>
         </div>

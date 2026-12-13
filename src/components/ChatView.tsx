@@ -16,6 +16,14 @@ import AskCard from "./AskCard";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } from "../agent";
 import AgentsPanel from "./AgentsPanel";
 import { subAgents } from "../subagents";
+import { lexicon, runState } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Button, type ButtonVariant } from "../ui";
+
+/** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
+const MODE_VARIANT: Record<string, ButtonVariant> = {
+  default: "quiet", plan: "secondary", dontAsk: "secondary", "accept-edits": "success", acceptEdits: "success", auto: "success", bypass: "danger", bypassPermissions: "danger",
+};
 
 /**
  * Deck's own chat for a pane that runs Claude Code: the conversation is read
@@ -94,7 +102,7 @@ const [zoom, setZoom] = createSignal<string | null>(null);
 const clock = (ts: number) => {
   if (!ts) return "";
   const d = new Date(ts);
-  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
   return d.toDateString() === new Date().toDateString() ? t : `${String(d.getDate()).padStart(2, "0")}.${String(d.getMonth() + 1).padStart(2, "0")} ${t}`;
 };
 
@@ -145,7 +153,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   let input!: HTMLTextAreaElement;
   let disposed = false;
 
-  // `✻ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
+  // `※ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
   const footers = createMemo(() => turnFooters(chat().items));
   // The meter after a turn (ADR 0007): context used / window on every turn;
   // the plan's 5-hour use on the last one (live, or the server's figure).
@@ -284,7 +292,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (headless()) {
       const images = pasted().map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ media_type: m[1], data: m[2] }));
       const list = files();
-      if (list.some((a) => a.error)) { setError("a file could not be uploaded: remove it (×) and attach it again"); return; }
+      if (list.some((a) => a.error)) { setError(wording.comms.uploadFailed); return; }
       if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
       const pane = p.paneId;
       try {
@@ -396,7 +404,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const files = () => attachments()[p.paneId] ?? [];
   const addFiles = (list: File[]) => {
     if (!list.length) return;
-    if (!headless()) { setError("files can be attached only in a deck-server chat"); return; }
+    if (!headless()) { setError(wording.comms.deckOnly); return; }
     const pane = p.paneId;
     for (const file of list) {
       const id = newUploadId();
@@ -405,7 +413,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       uploadFile(file, (params) => api.agentCall(pane, "attach", params), (sent) => patchAttachment(pane, id, { sent }), () => !alive())
         .then((path) => patchAttachment(pane, id, { path }), (err) => {
           if (!alive()) return;
-          const why = /unknown (agent )?method/i.test(String(err)) ? "this server's deck-server is too old to take files; it gets them after its next update" : String(err);
+          const why = /unknown (agent )?method/i.test(String(err)) ? wording.comms.tooOld : String(err);
           patchAttachment(pane, id, { error: why });
           if (p.paneId === pane) setError(`${file.name}: ${why}`);
         });
@@ -454,13 +462,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // Activity line under the log while the agent works (Herdr's status, the
   // same signal the sidebar uses): a pulsing marker, a verb and the elapsed
   // time since the status went to working — what the CLI shows as `· Ripping…`.
-  const VERBS = ["Jacking in", "Ripping", "Decrypting", "Compiling", "Tracing", "Routing", "Splicing", "Hacking"];
   const [since, setSince] = createSignal<number | null>(null);
   const [now, setNow] = createSignal(Date.now());
   createEffect(on(status, (st) => setSince(st === "working" ? (since() ?? Date.now()) : null)));
   onMount(() => { const t = setInterval(() => setNow(Date.now()), 1000); onCleanup(() => clearInterval(t)); });
   const elapsed = () => { const s = since(); if (s === null) return ""; const d = Math.max(0, Math.round((now() - s) / 1000)); return d >= 60 ? `${Math.floor(d / 60)}m ${d % 60}s` : `${d}s`; };
-  const verb = () => { const s = since(); return s === null ? "" : VERBS[Math.floor((now() - s) / 8000) % VERBS.length]; };
 
   // The CLI's own input box, read from the pane after output settles: its
   // ghost suggestion is shown in Deck's input (Tab takes it, as in the CLI)
@@ -548,17 +554,17 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
       <div class="th">
         <span>◆ {header().title}</span><span class="micro">{header().where}</span>
-        <span class={`micro right stat-${status()}`}>{status().toUpperCase()}{chat().pendingTools ? ` · ${chat().pendingTools} TOOL${chat().pendingTools > 1 ? "S" : ""} RUNNING` : ""}</span>
-        <Show when={!headless() && hint().status}><button class={`mode mode-${mode().mode}`} onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">⏵⏵ {MODE_LABEL[mode().mode]}</button></Show>
+        <span class={`micro right stat-${status()}`}>{runState(status())}{chat().pendingTools ? ` · ${wording.comms.tools(chat().pendingTools)}` : ""}</span>
+        <Show when={!headless() && hint().status}><Button variant={MODE_VARIANT[mode().mode]} icon="⏵⏵" onClick={cycleMode} title="Claude Code permission mode · click = Shift+Tab (cycle)">{MODE_LABEL[mode().mode]}</Button></Show>
         <Show when={headless()}>
-          <button class={`mode mode-${({ default: "default", acceptEdits: "accept-edits", plan: "plan", auto: "accept-edits", dontAsk: "plan", bypassPermissions: "bypass" } as Record<string, string>)[agentMode()] ?? "default"}`}
-            onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title="permission mode of this session">⏵⏵ {MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} ▾</button>
-          <button class="abtn model-pick" onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title="model of this session">{(live()?.model ?? "MODEL").toUpperCase()} ▾</button>
-          <Show when={status() !== "idle"}><button class="abtn" onClick={interrupt} title="stop the agent (Esc)">■ STOP</button></Show>
+          <Button variant={MODE_VARIANT[agentMode()] ?? "quiet"} icon="⏵⏵" aria-haspopup="menu" aria-expanded={modeMenu()}
+            onClick={() => { setModelMenu(false); setModeMenu(!modeMenu()); }} title={wording.comms.modeHint}>{MODE_TITLE[agentMode()] ?? agentMode().toUpperCase()} ▾</Button>
+          <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={wording.comms.modelHint}>{(live()?.model ?? "MODEL").toUpperCase()} ▾</Button>
+          <Show when={status() !== "idle"}><Button onClick={interrupt} title={wording.comms.abortHint}>{wording.comms.abort}</Button></Show>
         </Show>
-        <button class={`abtn ag-toggle${agentsOpen() ? " on" : ""}${agentsRunning() ? " hot" : ""}`} onClick={() => setAgentsOpen(!agentsOpen())}
-          title="sub-agents of this session: show or hide the panel">◇ AGENTS {agentsRunning() ? `${agentsRunning()}/${agents().length}` : agents().length}</button>
-        <Show when={p.onTerminal}>{(t) => <button class="abtn" title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</button>}</Show>
+        <Button variant={agentsRunning() ? "secondary" : "quiet"} aria-pressed={agentsOpen()} onClick={() => setAgentsOpen(!agentsOpen())}
+          title={wording.comms.daemonsHint}>{wording.comms.daemons(agentsRunning(), agents().length)}</Button>
+        <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
       <Reveal as="menu" when={headless() && modeMenu()}>
         <div class="model-pop mode-pop" onMouseLeave={() => setModeMenu(false)}>
@@ -571,7 +577,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       </Reveal>
       <Reveal as="menu" when={headless() && modelMenu()}>
         <div class="model-pop" onMouseLeave={() => setModelMenu(false)}>
-          <For each={live()?.models ?? []} fallback={<div class="micro">the session has not listed its models yet</div>}>{(m) => (
+          <For each={live()?.models ?? []} fallback={<div class="micro">{wording.comms.noModels}</div>}>{(m) => (
             <div class="slash-it" onClick={() => { setModelMenu(false); void setAgent({ model: m.value === "default" ? null : m.value }); }}>
               <span class="sn">{m.displayName}</span><span class="sd">{m.description}</span>
             </div>
@@ -589,15 +595,15 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </Show>
           </div></Show>
           <Show when={!chat().items.length && !error() && !streaming() && !live()?.asks.length}><div class="chat-note chat-start">
-            <div>· new session — nothing said yet ·</div>
-            <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || "this server"}</b> in <b>{pane()?.cwd || "its home folder"}</b>: ask it anything there. To work in a repository, open it with + next to SESSIONS.</div></Show>
+            <div>{wording.comms.none}</div>
+            <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || wording.common.thisNode}</b> in <b>{pane()?.cwd || "its home folder"}</b>{wording.comms.noneHint}</div></Show>
           </div></Show>
           <For each={chat().items}>{(it, i) => (
             <>
               <Item it={it} enter={enters(it)} />
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
-                  <div class="turn-foot">✻ {fmtDuration(f().ms)} · done {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
+                  <div class="turn-foot">※ {fmtDuration(f().ms)} · {wording.comms.turnComplete} {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
                 </Show>
               )}</Show>
             </>
@@ -609,32 +615,32 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </div></div>
           )}</Show>
           <Show when={since() !== null}>
-            <div class="chat-working"><Think size={28} /> {hint().activity || `${verb()}…`} <span class="mono">({elapsed()}{chat().pendingTools ? ` · ${chat().pendingTools} tool${chat().pendingTools > 1 ? "s" : ""} running` : ""})</span></div>
+            <div class="chat-working"><Think size={28} /> {hint().activity || wording.comms.executing} <span class="mono">({elapsed()}{chat().pendingTools ? ` · ${wording.comms.toolsMicro(chat().pendingTools)}` : ""})</span></div>
           </Show>
           <Show when={headless()}>
             {p.signIn?.()}
             <For each={live()?.asks ?? []}>{(a) => <AskCard ask={a} md={md} answer={(r, then) => answer(a.requestId, r, then)} />}</For>
             <Show when={live()?.host.state === "exited"}>
-              <div class="chat-note err">· Claude stopped ({live()?.host.detail ?? "exited"}) · starting it again ·</div>
+              <div class="chat-note err">{wording.comms.exited(live()?.host.detail ?? "no detail")}</div>
             </Show>
             <For each={notes()}>{(n) => <div class={`chat-note ${n.kind === "error" ? "err" : ""}`}>{n.text}</div>}</For>
-            <Show when={live()?.linkError}>{(e) => <div class="chat-note err">· no live link to the session: {e()} · reconnecting ·</div>}</Show>
-            <Show when={!live()}><div class="chat-note">· connecting to the session ·</div></Show>
+            <Show when={live()?.linkError}>{(e) => <div class="chat-note err">{wording.comms.linkLost(e())}</div>}</Show>
+            <Show when={!live()}><div class="chat-note">{wording.comms.connecting}</div></Show>
           </Show>
           <Show when={!headless() && menu()} fallback={
             <Show when={!headless() && status() === "blocked"}>
-              <div class="chat-blocked" onClick={() => p.onTerminal?.()}>▲ THE AGENT IS WAITING FOR YOU — a prompt or a question is on the terminal · click to open TERM</div>
+              <div class="chat-blocked" onClick={() => p.onTerminal?.()}>{wording.comms.terminalInput}</div>
             </Show>
           }>
             {(m) => (
               <div class="chat-menu">
-                <div class="cm-title">▲ {m().title || "THE AGENT ASKS"}</div>
+                <div class="cm-title">▲ {m().title || wording.comms.asks}</div>
                 <For each={m().options}>{(o, i) => (
                   <button class={`cm-opt ${i() === m().current ? "cur" : ""}`} disabled={choosing()} onClick={() => choose(i())}>
                     <span class="n">{o.n}</span><span class="lb">{o.label}</span>
                   </button>
                 )}</For>
-                <div class="cm-foot"><span>click an option · it is chosen in the CLI</span><span class="sp" /><button class="abtn" onClick={() => p.onTerminal?.()}>TERM</button></div>
+                <div class="cm-foot"><span>click an option · it is chosen in the CLI</span><span class="sp" /><Button onClick={() => p.onTerminal?.()}>TERM</Button></div>
               </div>
             )}
           </Show>
@@ -655,7 +661,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             <For each={files()}>{(a) => (
               <div class={`fchip${a.error ? " err" : a.path ? " ok" : ""}`} title={a.error ?? a.path ?? "uploading…"}>
                 <span class="fn">{a.name}</span>
-                <span class="fs">{a.error ? "FAILED" : a.path ? sizeLabel(a.size) : `${a.size ? Math.floor((a.sent / a.size) * 100) : 0}%`}</span>
+                <span class="fs">{a.error ? wording.comms.failed : a.path ? sizeLabel(a.size) : `${a.size ? Math.floor((a.sent / a.size) * 100) : 0}%`}</span>
                 <button class="x" title="remove" onClick={() => dropAttachment(p.paneId, a.id)}>×</button>
               </div>
             )}</For>
@@ -664,10 +670,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
-            <button class="chat-attach" title="attach files (or drop them here, or paste a copied file)" onClick={() => picker.click()}>+</button>
+            <button class="chat-attach" title={wording.comms.attach} onClick={() => picker.click()}>+</button>
             <input ref={picker} type="file" multiple hidden onChange={(e) => { addFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ""; }} />
           </Show>
-          <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in the agent's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
+          <Show when={!headless() && pasted().length}><span class="chat-chip" title={headless() ? "sent with the message" : "in Claude's input; Enter sends"}>{pasted().map((_, i) => `[Image #${i + 1}]`).join(" ")}</span></Show>
           <div class="chat-field">
             <Reveal as="up" when={slashOpen()}>
               <div class="slash-pop">
@@ -695,7 +701,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div>
         </div>
         <div class="chat-hints">
-          <span><b>Enter</b> send · <b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {headless() ? "stop" : "interrupt"} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
+          <span><b>Enter</b> send · <b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {wording.comms.abortKey} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
           <span class="sp" />
           <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
         </div>
@@ -755,7 +761,7 @@ function Compact(p: { text: string; ts: number }) {
     <div class={`compact ${open() ? "open" : ""}`}>
       <div class="compact-head" onClick={() => setOpen(!open())}>
         <span class="glyph">▞▚</span>
-        <b>MEMORY DEFRAG</b>
+        <b>{lexicon.flavor.memoryDefrag}</b>
         <span class="sub">context compacted · continuation summary loaded</span>
         <span class="when">{clock(p.ts)}</span>
         <span class="caret">{open() ? "▴" : "▾"}</span>

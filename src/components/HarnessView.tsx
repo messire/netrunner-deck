@@ -9,6 +9,9 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import HarnessSync, { type SyncMachine } from "./HarnessSync";
 import type { RepoRef } from "../harness-sync";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Badge, Button, Tag } from "../ui";
 
 /**
  * HARNESS: Claude Code's configuration per repository — what the agent is
@@ -43,8 +46,8 @@ export default function HarnessView(p: Props) {
   const setMode = (m: "catalogue" | "sync") => { setModeRaw(m); try { localStorage.setItem("deck.harness.mode", m); } catch { /* per-viewer convenience */ } };
   const ModeToggle = () => (
     <div class="hs-mode">
-      <button class={`abtn ${mode() === "catalogue" ? "on" : ""}`} onClick={() => setMode("catalogue")} title="what is on each machine">CATALOGUE</button>
-      <button class={`abtn ${mode() === "sync" ? "on" : ""}`} onClick={() => setMode("sync")} title="compare and sync the personal harness of two machines">⇄ SYNC</button>
+      <button class={mode() === "catalogue" ? "on" : ""} onClick={() => setMode("catalogue")} title={wording.loadout.catalogueHint}>{lexicon.sections.loadoutCatalogue}</button>
+      <button class={mode() === "sync" ? "on" : ""} onClick={() => setMode("sync")} title={wording.loadout.syncHint}>{wording.loadout.sync}</button>
     </div>
   );
   const [query, setQuery] = createSignal("");
@@ -102,7 +105,7 @@ export default function HarnessView(p: Props) {
         <div class="dlgbox" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setAsk(null); }}>
           <div class="dlgt">▞ {q.title}</div>
           <input ref={input} class="arc-q wide" value={q.value} placeholder="group name" />
-          <div class="dlga"><button class="abtn" onClick={() => setAsk(null)}>CANCEL</button><button class="abtn ok" onClick={submit}>OK</button></div>
+          <div class="dlga"><Button onClick={() => setAsk(null)}>CANCEL</Button><Button variant="primary" onClick={submit}>OK</Button></div>
         </div>
       </div>
     );
@@ -128,10 +131,10 @@ export default function HarnessView(p: Props) {
           <span class="hrp-tx"><span class="nm">{q.r.name}</span><span class="hrp-path">{q.r.root}</span></span>
           <Show when={!q.r.exists}><span class="micro hrp-miss">CHECKOUT MISSING</span></Show>
           <Show when={!q.src.remote && untagged(full().items)}>{(n) => (
-            <button class="abtn" disabled={classifying().has(q.r.key)} onClick={(e) => { e.stopPropagation(); classify(q.src.id, full()); }}
-              title={`shadow claude -p (haiku) tags the ${n()} untagged skills/agents/commands/rules and writes tags: into their frontmatter`}>
+            <Button disabled={classifying().has(q.r.key)} onClick={(e) => { e.stopPropagation(); classify(q.src.id, full()); }}
+              title={wording.loadout.classifyHint(n())}>
               {classifying().has(q.r.key) ? "CLASSIFYING…" : `CLASSIFY ${n()}`}
-            </button>
+            </Button>
           )}</Show>
           <Show when={!q.r.personal}>
             <select class="asel" title="move to a group" value={q.group?.id ?? ""} onClick={(e) => e.stopPropagation()} onChange={(e) => p.onGroups(moveRepo(p.groups, q.r.key, e.currentTarget.value || null))}>
@@ -165,8 +168,8 @@ export default function HarnessView(p: Props) {
                               title={`${it.name}${it.description ? ` — ${it.description}` : ""}\n${it.path}`}
                               onContextMenu={(e) => { if (q.r.personal && p.onPersonalMenu) { e.preventDefault(); p.onPersonalMenu(q.src.id, e, it); } }}>
                               <span class="nm">{it.name}</span>
-                              <Show when={it.local}><span class="src">LOCAL</span></Show>
-                              <Show when={it.tags.length}><span class="hf-tags"><For each={it.tags}>{(t) => <button class={`chip ${tags().has(t) ? "on" : ""}`} onClick={(e) => { e.stopPropagation(); toggleTag(t); }}>#{t}</button>}</For></span></Show>
+                              <Show when={it.local}><Badge>LOCAL</Badge></Show>
+                              <Show when={it.tags.length}><span class="hf-tags"><For each={it.tags}>{(t) => <Tag selected={tags().has(t)} title={`#${t}`} onClick={(e) => { e.stopPropagation(); toggleTag(t); }}>#{t}</Tag>}</For></span></Show>
                               <span class="hdesc">{it.description ?? ""}</span>
                               <span class="hf-when">{when(it.mtime_ms)}</span>
                               <span class="hf-size">{kb(it.size)}</span>
@@ -210,21 +213,21 @@ export default function HarnessView(p: Props) {
     <section class="archive harness">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
       <div class="arc-head">
-        <span class="plate">Harness · agent config</span>
+        <span class="plate">{lexicon.sections.loadout}</span>
         <ModeToggle />
         <SourceTag sources={p.sources} />
-        <span class="micro">CLAUDE.md · settings · skills · agents · commands · rules · MCP, per repository</span>
+        <span class="micro">{wording.loadout.about}</span>
         <input class="arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
         <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--red)" : "color:var(--grn)"}>{m()}</span>}</Show>
-        <button class="abtn" onClick={newGroup} title="a group of repositories (shared with ARCHIVE)">+ GROUP</button>
-        <button class="abtn" onClick={p.onRefresh}>↻ RESCAN</button>
+        <Button onClick={newGroup} title={wording.loadout.groupHint} icon="+">GROUP</Button>
+        <Button onClick={p.onRefresh} icon="↻">{wording.loadout.scan}</Button>
       </div>
       <Show when={allTags().length}>
         <div class="htags global">
-          <For each={allTags()}>{(t) => <button class={`chip ${tags().has(t.tag) ? "on" : ""}`} onClick={() => toggleTag(t.tag)} title={tags().has(t.tag) ? "click to deselect" : `show only #${t.tag}`}>#{t.tag} <i>{t.n}</i></button>}</For>
-          <Show when={tags().size}><button class="chip clear" onClick={() => setTags(new Set())} title="deselect all">✕ clear</button></Show>
+          <For each={allTags()}>{(t) => <Tag selected={tags().has(t.tag)} count={t.n} onClick={() => toggleTag(t.tag)} title={tags().has(t.tag) ? `#${t.tag} · click to deselect` : `show only #${t.tag}`}>#{t.tag}</Tag>}</For>
+          <Show when={tags().size}><Button variant="quiet" size="compact" icon="✕" onClick={() => setTags(new Set())} title="deselect all">clear</Button></Show>
         </div>
       </Show>
       <div class="hsplit" ref={split} style={{ "grid-template-columns": listWidth() ? `${listWidth()}px 14px minmax(0,1fr)` : undefined }}>
@@ -232,7 +235,7 @@ export default function HarnessView(p: Props) {
           <ServerSections view="harness" sources={p.sources} count={(s) => (s.data ?? []).reduce((n, r) => n + r.items.length, 0)}>{(src) => {
             const layout = createMemo(() => sectionHarness(matchHarness(src.data ?? [], query(), tags()), p.groups));
             return (
-              <Show when={src.data} fallback={<div class="arc-empty">{src.error ? `✕ ${src.error}` : "▞ SCANNING…"}</div>}>
+              <Show when={src.data} fallback={<div class="arc-empty">{src.error ? `✕ ${src.error}` : wording.common.scanning}</div>}>
                 <Show when={layout().personal}>{(r) => <Repo r={r()} group={null} src={src} />}</Show>
                 <For each={layout().sections}>{(sec) => (
                   <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length}>
@@ -250,7 +253,7 @@ export default function HarnessView(p: Props) {
               </Show>
             );
           }}</ServerSections>
-          <Show when={p.sources.some((s) => s.data) && !shownCount()}><div class="arc-empty">▞ NOTHING MATCHES</div></Show>
+          <Show when={p.sources.some((s) => s.data) && !shownCount()}><div class="arc-empty">{wording.common.nothingMatches}</div></Show>
         </div>
         <div class="hgrip" title="drag to resize · double-click resets" onPointerDown={startSplitDrag} onDblClick={resetSplit} />
         <div class="hview">
@@ -260,9 +263,9 @@ export default function HarnessView(p: Props) {
                 {/* Name and type, then path; tags; size and date in their own columns. */}
                 <div class="hvh">
                   <div class="hvh-l">
-                    <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{KIND_LABEL[it().kind] ?? it().kind.toUpperCase()}</span><span class="src">{ext(it().path)}</span><Show when={it().local}><span class="src">LOCAL</span></Show></div>
+                    <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{KIND_LABEL[it().kind] ?? it().kind.toUpperCase()}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
                     <div class="hvh-p" title={it().path}>{it().path}</div>
-                    <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <span class="chip">#{t}</span>}</For></div></Show>
+                    <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <Tag title={`#${t}`}>#{t}</Tag>}</For></div></Show>
                   </div>
                   <div class="hvh-m"><span class="l">SIZE</span><span>{kb(it().size)}</span><span class="l">MODIFIED</span><span>{when(it().mtime_ms)}</span></div>
                 </div>

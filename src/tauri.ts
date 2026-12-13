@@ -214,7 +214,8 @@ const fake = (() => {
       case "agent_unwatch": return null;
       case "agent_call": return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
-      case "transcript_read": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
+      case "transcript_read": if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);

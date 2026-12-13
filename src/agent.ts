@@ -10,6 +10,8 @@
  * plan approval), the status, model and permission mode, the session's
  * slash commands and models, and what the `claude` process said on stderr.
  */
+import { wording } from "./lexicon/copy";
+
 
 export type AgentStatus = "idle" | "working" | "blocked";
 
@@ -337,7 +339,7 @@ export function foldAgentLine(prev: AgentLive | undefined, line: unknown): Agent
     case "deck.agent.reset":
       return { ...emptyAgent(str(data?.epoch)), connected: true };
     case "deck.agent.link":
-      return { ...a, linkError: str(data?.error) || "link down" };
+      return { ...a, linkError: str(data?.error) || wording.errors.noReason };
     case "deck.agent.event": {
       const msg = rec(data?.msg);
       const seq = typeof data?.seq === "number" ? data.seq : 0;

@@ -1,5 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import { api, type AccountList } from "../api";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 /** A sign-in started per server and not finished yet: survives the card being shown again (another tab, a refresh). */
 const pending = new Map<string, { id: string; url: string }>();
@@ -55,10 +57,10 @@ export default function SignInCard(p: {
       <div class="cm-title">▲ {p.title ?? "SIGN IN TO CLAUDE"}{p.where ? ` · ${p.where.toUpperCase()}` : ""}</div>
       <Show when={login()} fallback={
         <>
-          <div class="ask-head">{p.intro ?? "This machine has no Claude account to run the session. Sign in once; the account stays on this machine."}</div>
+          <div class="ask-head">{p.intro ?? wording.signIn.noIdentity}</div>
           <div class="cm-foot">
-            <button class="abtn hot" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</button>
-            <Show when={p.onCancel}><button class="abtn" disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</button></Show>
+            <Button variant="primary" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</Button>
+            <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
             <span class="sp" />
           </div>
         </>
@@ -71,10 +73,10 @@ export default function SignInCard(p: {
               onInput={(e) => setCode(e.currentTarget.value)}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void finish(); }} />
             <div class="cm-foot">
-              <button class="abtn hot" disabled={busy() || !code().trim()} onClick={finish}>{busy() ? "SIGNING IN…" : "FINISH"}</button>
-              <button class="abtn" disabled={busy()} onClick={copy}>COPY LINK</button>
-              <button class="abtn" disabled={busy()} onClick={start}>NEW LINK</button>
-              <Show when={p.onCancel}><button class="abtn" disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</button></Show>
+              <Button variant="primary" disabled={busy() || !code().trim()} onClick={finish}>{busy() ? "SIGNING IN…" : "FINISH"}</Button>
+              <Button disabled={busy()} onClick={copy}>COPY LINK</Button>
+              <Button disabled={busy()} onClick={start}>NEW LINK</Button>
+              <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
               <span class="sp" />
             </div>
           </>

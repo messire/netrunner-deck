@@ -8,6 +8,7 @@
  * focus back shortly after it (clicking the toast does exactly that).
  */
 import type { AgentStatus } from "./api";
+import { wording } from "./lexicon/copy";
 
 export interface NotifySettings { done: boolean; request: boolean; sound: boolean }
 export type NotifyKind = "done" | "request";
@@ -51,6 +52,6 @@ export function shouldNotify(s: NotifySettings, kind: NotifyKind, pane: string, 
 /** Pure. The notification's words. */
 export function notifyText(kind: NotifyKind, where: string): { title: string; body: string } {
   return kind === "request"
-    ? { title: "Claude needs you", body: `${where} — waiting for an answer` }
-    : { title: "Claude is done", body: `${where} — finished its turn` };
+    ? wording.alerts.input(where)
+    : wording.alerts.complete(where);
 }

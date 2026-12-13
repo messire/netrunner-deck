@@ -4,6 +4,8 @@
  * starts, so after a sync the server says a reboot is pending until it has
  * started again; Deck only shows that.
  */
+import { wording } from "./lexicon/copy";
+
 export interface RigInfo {
   version: string;
   commit?: string | null;
@@ -22,16 +24,16 @@ export const needsReboot = (i: RigInfo | undefined) => !!i?.can_restart && !!i.r
 
 /** Pure. Why a server cannot be rebooted from here; null when it can. */
 export function rebootBlock(kind: string, online: boolean, info: RigInfo | undefined): string | null {
-  if (kind !== "deck-server") return "HERDR RIG · NO REMOTE REBOOT";
-  if (!online) return "NO SIGNAL";
-  if (!info) return "READING RIG…";
-  return info.can_restart ? null : "OLD FIRMWARE · UPDATE DECK-SERVER FIRST";
+  if (kind !== "deck-server") return wording.rig.blockHerdr;
+  if (!online) return wording.rig.blockOffline;
+  if (!info) return wording.rig.blockReading;
+  return info.can_restart ? null : wording.rig.blockOld;
 }
 
 /** Pure. What a reboot does to running sessions. A Windows server cannot hand live sessions over. */
 export const rebootNote = (os: string | undefined) => (os === "windows"
-  ? "Running turns get flatlined, then every chat picks up where it left off."
-  : "Idle chats reload at once, busy ones after their turn. Every chat picks up where it left off.");
+  ? wording.rig.noteWindows
+  : wording.rig.note);
 
 /**
  * Asks the server to reboot and waits until another start answers. A gap in
@@ -46,5 +48,5 @@ export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait
     if (now.started_ms && now.started_ms !== before) return now;
     if (now.restart_error) throw new Error(now.restart_error);
   }
-  throw new Error("no signal from the server after the reboot");
+  throw new Error(wording.rig.noAnswer);
 }

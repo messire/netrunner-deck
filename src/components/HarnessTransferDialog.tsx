@@ -2,6 +2,8 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { api } from "../api";
 import { KIND_LABEL } from "../harness";
 import type { TransferState } from "./TransferDialog";
+import { wording } from "../lexicon/copy";
+import { Badge, Button } from "../ui";
 
 export interface HarnessPick { rel: string; kind: string; name: string }
 
@@ -46,7 +48,7 @@ export default function HarnessTransferDialog(p: {
   return (
     <div class="veil" onClick={p.onClose}>
       <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>› personal harness (~/.claude)</span></span></div>
+        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>{wording.loadout.personalCrumb}</span></span></div>
         <div class="xfer-mode">
           <label><input type="radio" name="hx-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
           <label><input type="radio" name="hx-all" checked={!all()} disabled={running()} onChange={() => setAll(false)} /> Transfer selected</label>
@@ -57,12 +59,12 @@ export default function HarnessTransferDialog(p: {
               <input type="checkbox" checked={picked().has(i.rel)} onChange={() => toggle(i.rel)} />
               <span class="kind micro">{KIND_LABEL[i.kind] ?? i.kind}</span>
               <span class="nm">{i.name}</span>
-              <Show when={existing().includes(i.rel)}><span class="tag b" title={`already on ${p.to.name}`}>THERE ALREADY</span></Show>
+              <Show when={existing().includes(i.rel)}><Badge size="compact" tone="warning" title={`already on ${p.to.name}`}>THERE ALREADY</Badge></Show>
               <span class="micro path">{i.rel}</span>
             </label>
           )}</For>
         </div>
-        <div class="micro xfer-sum">{chosen().length} {chosen().length === 1 ? "item" : "items"} · settings, credentials, accounts and transcripts never travel</div>
+        <div class="micro xfer-sum">{chosen().length} {chosen().length === 1 ? "item" : "items"} · {wording.loadout.neverTravel}</div>
         <Show when={existing().length}>
           <div class="xfer-mode conflict">
             <span>{existing().length} already on {p.to.name}:</span>
@@ -75,16 +77,16 @@ export default function HarnessTransferDialog(p: {
         <Show when={p.state}>{(st) => (
           <div class="xfer-progress">
             <div class="seg"><i style={{ width: `${st().step.percent ?? 0}%` }} /></div>
-            <span class="micro">{st().error ? "✕ stopped" : st().done ? "✓ done" : st().step.phase}</span>
+            <span class="micro">{st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase}</span>
           </div>
         )}</Show>
         <Show when={p.state?.error}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
         <Show when={p.state?.done}>{(d) => <div class="xfer-done">{d()}</div>}</Show>
         <div class="dlga">
           <span class="micro">{running() ? "closing this leaves the transfer running" : "Esc"}</span><span class="sp" />
-          <button class="abtn" onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</button>
+          <Button onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
           <Show when={!p.state?.done}>
-            <button class={`abtn ${p.mode === "move" ? "danger" : "ok"}`} disabled={running() || !chosen().length} onClick={start}>{running() ? `${verb()}ING…` : verb()}</button>
+            <Button variant={p.mode === "move" ? "danger" : "primary"} disabled={running() || !chosen().length} onClick={start}>{running() ? `${verb()}ING…` : verb()}</Button>
           </Show>
         </div>
       </div>

@@ -4,6 +4,8 @@ import { filterItems } from "../quickhacks";
 import { cloneLine, isGitHub, isGitUrl, repoNameOf } from "../transfer";
 import { waitJob } from "../jobs";
 import GitHubSignInCard from "./GitHubSignInCard";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 export interface KnownRepo { name: string; root: string; open: boolean }
 
@@ -136,7 +138,7 @@ export default function NewRepoBox(p: {
                 <span>Clone into</span>
                 <input class="arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
                   onInput={(e) => setTarget(e.currentTarget.value)} title="the folder on that machine (a new or empty one)" />
-                <span>on <b>{p.where || "this server"}</b></span>
+                <span>on <b>{p.where || wording.common.thisNode}</b></span>
               </div>
               <Show when={cloning()}>{(c) => (
                 <div class="clone-progress">
@@ -150,7 +152,7 @@ export default function NewRepoBox(p: {
             </div>
           }>
           <Show when={asPath()} fallback={
-            <Show when={rows().length} fallback={<div class="hk-empty">▞ {p.loading ? "ASKING THE SERVER FOR ITS FOLDERS…" : p.known.length ? "EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "NO KNOWN REPOS — paste a path"}</div>}>
+            <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "▞ EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
               <For each={rows()}>{(r, i) => (
                 <button class={`cm-opt ${i() === at() ? "cur" : ""}`} disabled={busy()} onMouseMove={() => setAt(i())} onClick={() => void open(r.root)}>
                   <span class="n">{i() < 9 ? i() + 1 : ""}</span><span class="lb">{r.name}<span class="hint">{r.root}</span></span>
@@ -165,15 +167,15 @@ export default function NewRepoBox(p: {
         <Show when={missing()}>{(path) => (
           <div class="repo-missing">
             <span>Create folder <b>{path()}</b>{p.where ? ` on ${p.where}` : ""}?</span>
-            <Show when={p.create}><button class="abtn ok" disabled={busy()} onClick={() => void createAndOpen()}>{busy() ? "CREATING…" : "CREATE · OPEN"}</button></Show>
+            <Show when={p.create}><Button variant="primary" disabled={busy()} onClick={() => void createAndOpen()}>{busy() ? "CREATING…" : "CREATE · OPEN"}</Button></Show>
           </div>
         )}</Show>
         <Show when={!needGitHub() && error()}>{(e) => (
           <div class="repo-error"><span>{e().replace(/^the server refused deck\.fs\.\w+: /, "")}</span></div>
         )}</Show>
-        <div class="dlga"><span class="micro">↑↓ · Enter · Esc</span><span class="sp" /><button class="abtn" onClick={p.onClose}>CANCEL</button><Show when={url()} fallback={<button class="abtn ok" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</button>}>
-            <Show when={cloning()?.state === "running"}><button class="abtn" onClick={cancelClone}>STOP CLONE</button></Show>
-            <button class="abtn ok" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</button>
+        <div class="dlga"><span class="micro">↑↓ · Enter · Esc</span><span class="sp" /><Button onClick={p.onClose}>CANCEL</Button><Show when={url()} fallback={<Button variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
+            <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
+            <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
           </Show></div>
       </div>
     </div>

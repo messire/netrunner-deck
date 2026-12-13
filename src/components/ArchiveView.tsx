@@ -5,6 +5,9 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import { describe, resumable, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Badge, Button, IconButton } from "../ui";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -77,11 +80,8 @@ export default function ArchiveView(p: {
   // A repository's own checkout, shown under its name (none when only linked worktrees were seen).
   const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
-  const Danger = (q: { k: string; label: string; title?: string; onFire: () => void }) => (
-    <button class={`abtn ${armed() === q.k ? "armed" : "danger"}`} disabled={busy()} title={q.title} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>
-      {/* Both labels share one cell: arming never changes the button's width. */}
-      <span class="dz"><span classList={{ off: armed() === q.k }}>{q.label}</span><span classList={{ off: armed() !== q.k }}>CONFIRM</span></span>
-    </button>
+  const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: () => void }) => (
+    <Button variant="danger" size={q.size} confirm={lexicon.verbs.confirm} armed={armed() === q.k} disabled={busy()} title={q.title} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
   );
 
   const SessionRow = (q: { e: ArchiveEntry; src: string }) => {
@@ -93,17 +93,17 @@ export default function ArchiveView(p: {
       <div class={`ss as ${q.e.status === "restored" ? "dim" : ""}`}>
         <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
         <span class={`desc ${d.state}`} title={q.e.cwd}>
-          <Show when={tabNames(q.e)}>{(n) => <span class="tabname" title="tab name(s), restored with the session">{n()}</span>}</Show>
+          <Show when={tabNames(q.e)}>{(n) => <span class="tabname" title={wording.archives.tabNames}>{n()}</span>}</Show>
           {d.text}
         </span>
         <span class="ac-cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
         <span class="ac-when">{when(q.e.last_active_ms)}</span>
-        {(() => { const st = () => (q.e.status === "restored" ? `RESTORED${q.e.restored_workspace_id ? ` · ${q.e.restored_workspace_id}` : ""}` : "CLOSED"); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
+        {(() => { const st = () => (q.e.status === "restored" ? wording.archives.restored(q.e.restored_workspace_id) : wording.archives.archived); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
         <span class="ac-acts">
-          <button class="abtn ok" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : "RESTORE"}</button>
-          <Danger k={`s:${q.src}:${q.e.id}`} label="DELETE" title="forget it and delete the transcript(s) under ~/.claude/projects" onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
+          <Button variant="success" size="compact" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : lexicon.actions.run.restore}</Button>
+          <Danger size="compact" k={`s:${q.src}:${q.e.id}`} label={lexicon.actions.run.delete} title={wording.archives.deleteRunHint} onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
           <Show when={q.e.summary_state !== "pending"}>
-            <button class="abtn" disabled={busy()} onClick={() => p.onSummarize(q.src, q.e.id)} title="shadow claude -p writes a 1–2 sentence description">{q.e.summary_state === "ready" ? "REWRITE" : "WRITE"}</button>
+            <Button size="compact" disabled={busy()} onClick={() => p.onSummarize(q.src, q.e.id)} title="shadow claude -p writes a 1–2 sentence description">{q.e.summary_state === "ready" ? "REWRITE" : "WRITE"}</Button>
           </Show>
         </span>
       </div>
@@ -119,16 +119,16 @@ export default function ArchiveView(p: {
         <span class="wt-tab">
           <span class={`wt-dia ${q.w.root ? "on" : ""}`} />
           <span class="nm">{q.w.name}</span>
-          <Show when={q.w.linked}><span class="badge" title="linked worktree">⎇</span></Show>
+          <Show when={q.w.linked}><Badge size="compact" title="linked worktree">⎇</Badge></Show>
         </span>
         <span class="awt-path" title={q.w.path}>{q.w.path}</span>
         <span class="wt-line" />
-        <span class="ac-cnt" title="sessions">{q.w.sessions.length}</span>
+        <span class="ac-cnt" title={lexicon.entities.run.words}>{q.w.sessions.length}</span>
         <span class="ac-when">{when(q.w.lastActive)}</span>
         <span class="ac-stat" />
         <span class="ac-acts">
-          <Danger k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : "DELETE SESSIONS"}
-                  title={q.w.linked ? `all ${q.w.sessions.length} session(s) + git worktree remove --force ${q.w.path}` : `all ${q.w.sessions.length} session(s); the checkout stays`}
+          <Danger size="compact" k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
+                  title={q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
                   onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
           <button class="tg" title={isOpen(k(), "worktree") ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), "worktree"); }}><i class={isOpen(k(), "worktree") ? "arr on" : "arr"} /></button>
         </span>
@@ -151,8 +151,8 @@ export default function ArchiveView(p: {
           <div class="dlgt">▞ {q.title}</div>
           <input ref={input} class="arc-q wide" value={q.value} placeholder="group name" />
           <div class="dlga">
-            <button class="abtn" onClick={() => setAsk(null)}>CANCEL</button>
-            <button class="abtn ok" onClick={submit}>OK</button>
+            <Button onClick={() => setAsk(null)}>CANCEL</Button>
+            <Button variant="primary" onClick={submit}>OK</Button>
           </div>
         </div>
       </div>
@@ -163,24 +163,24 @@ export default function ArchiveView(p: {
     <section class="archive">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
       <div class="arc-head">
-        <span class="plate">Archive · cold storage</span>
+        <span class="plate">{lexicon.sections.archives}</span>
         <SourceTag sources={p.sources} />
-        <span class="micro">closed sessions · {shown()}{query() ? ` of ${total()}` : ""} in {repoCount()} repos</span>
+        <span class="micro">{wording.archives.summary(shown(), query() ? total() : null, repoCount())}</span>
         <input class="arc-q" placeholder="filter: repo, branch, words from the prompt…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
-        <button class="abtn" onClick={newGroup} title="a group of repositories; drag repos onto its header">+ GROUP</button>
-        <button class="abtn" onClick={p.onRefresh}>↻ REFRESH</button>
+        <Button onClick={newGroup} title="a group of repositories; drag repos onto its header" icon="+">GROUP</Button>
+        <Button onClick={p.onRefresh} icon="↻">REFRESH</Button>
       </div>
       <div class="ac-head">
-        <span>ID</span><span>DESCRIPTION</span><span class="r">SESS</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
+        <span>ID</span><span>DESCRIPTION</span><span class="r">{wording.archives.columnRuns}</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
       </div>
       <ServerSections view="archive" sources={p.sources} count={(s) => (s.data ?? []).filter((e) => e.status === "closed").length}>{(src) => {
       const tree = createMemo(() => treeOf(src.data));
       const sections = createMemo(() => groupRepos(tree(), p.groups));
       return (
-      <Show when={src.data} fallback={<div class="arc-empty">▞ SCANNING…</div>}>
-      <Show when={tree().length} fallback={<div class="arc-empty">{query() ? "▞ NOTHING MATCHES" : "▞ NOTHING IN STORAGE — every Claude session there is open"}</div>}>
+      <Show when={src.data} fallback={<div class="arc-empty">{wording.common.scanning}</div>}>
+      <Show when={tree().length} fallback={<div class="arc-empty">{query() ? wording.common.nothingMatches : wording.archives.none}</div>}>
         <For each={sections()}>
           {(sec) => {
             const gid = () => sec.group?.id ?? "main";
@@ -201,8 +201,8 @@ export default function ArchiveView(p: {
                   <span class="sp" />
                   <Show when={sec.group}>{(g) => (
                     <>
-                      <button class="abtn" title="rename" onClick={(e) => { e.stopPropagation(); renameGroup(g()); }}>RENAME</button>
-                      <button class="abtn danger" title="remove the group; its repos go back to MAIN" onClick={(e) => { e.stopPropagation(); removeGroup(g()); }}>✕</button>
+                      <Button size="compact" title="rename" onClick={(e) => { e.stopPropagation(); renameGroup(g()); }}>RENAME</Button>
+                      <IconButton variant="danger" size="compact" label="remove the group" title="remove the group; its repos go back to MAIN" onClick={(e) => { e.stopPropagation(); removeGroup(g()); }}>✕</IconButton>
                       <i class={hidden() ? "arr" : "arr on"} />
                     </>
                   )}</Show>
@@ -220,7 +220,7 @@ export default function ArchiveView(p: {
                             <span class="nm">{r.name}</span>
                             <span class="hrp-path" title={repoPath(r)}>{repoPath(r) ? `${repoPath(r)} · ` : ""}{r.worktrees.length} worktree{r.worktrees.length === 1 ? "" : "s"}</span>
                           </span>
-                          <span class="ac-cnt" title="sessions">{r.sessions}</span>
+                          <span class="ac-cnt" title={lexicon.entities.run.words}>{r.sessions}</span>
                           <span class="ac-when">{when(r.lastActive)}</span>
                           <span class="ac-stat" />
                           <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
@@ -228,7 +228,7 @@ export default function ArchiveView(p: {
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>
-                            <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={`every worktree and session under ${r.name}; the repository's own checkout stays`} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
+                            <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
                             <button class="tg" title={isOpen(keyOf(src.id, r.id), "repo") ? "collapse" : "expand"} onClick={() => toggle(keyOf(src.id, r.id), "repo")}><i class={isOpen(keyOf(src.id, r.id), "repo") ? "arr on" : "arr"} /></button>
                           </span>
                         </div>

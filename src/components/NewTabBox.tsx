@@ -1,10 +1,12 @@
 import { For, createSignal, onCleanup, onMount } from "solid-js";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 /** What a new tab runs. `command` null = a plain shell. */
 export interface TabKind { id: string; label: string; hint: string; command: string | null }
 
 export const TAB_KINDS: TabKind[] = [
-  { id: "claude", label: "CLAUDE", hint: "claude — a new session", command: "claude" },
+  { id: "claude", label: "CLAUDE", hint: wording.newTab.claude, command: "claude" },
 ];
 
 /** Picker shown on "+ new tab": digits or ↑↓ + Enter choose, a typed command runs instead. */
@@ -40,7 +42,7 @@ export default function NewTabBox(p: { initial: string; onPick: (kind: TabKind) 
           </button>
         )}</For>
         <input ref={input} class="arc-q wide" placeholder="…or a command to run instead, e.g. claude --resume (Enter)" value={custom()} onInput={(e) => setCustom(e.currentTarget.value)} />
-        <div class="dlga"><span class="micro">digits · ↑↓ · Enter · Esc</span><span class="sp" /><button class="abtn" onClick={p.onClose}>CANCEL</button><button class="abtn ok" onClick={go}>OPEN</button></div>
+        <div class="dlga"><span class="micro">digits · ↑↓ · Enter · Esc</span><span class="sp" /><Button onClick={p.onClose}>CANCEL</Button><Button variant="primary" onClick={go}>OPEN</Button></div>
       </div>
     </div>
   );

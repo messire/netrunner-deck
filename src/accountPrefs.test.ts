@@ -27,10 +27,10 @@ describe("auto-switch on the server", () => {
   it("tells a new switch once", () => {
     const name = (e: string) => e.toUpperCase();
     const s = { at_ms: 5, from: "a@x", to: "b@x", reason: "usage at the limit", continued: 2, wait_until: null };
-    expect(switchNotice("box", s, undefined, name)).toBe("box: A@X reached its limit → B@X · 2 sessions will continue");
+    expect(switchNotice("box", s, undefined, name)).toBe("box: A@X reached its quota → B@X · 2 runs will resume");
     expect(switchNotice("box", s, 5, name)).toBeNull();
     expect(switchNotice("box", undefined, 0, name)).toBeNull();
-    expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its limit and no other account has room/);
+    expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its quota and no other identity has room/);
   });
 });
 

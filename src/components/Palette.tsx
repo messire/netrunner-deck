@@ -1,4 +1,5 @@
 import { For, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { wording } from "../lexicon/copy";
 
 /** One palette entry; `keys` are extra words the filter matches (ids, agent names). */
 export interface PaletteItem {
@@ -55,7 +56,7 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
   return (
     <div class="palette-backdrop">
       <div class="palette" onKeyDown={onKey}>
-        <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">↑↓ MOVE · ENTER RUN · ESC CLOSE{p.digits ? " · 1-9 PICK" : ""}</span></div>
+        <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
         <input ref={input} class="palette-input" value={q()} onInput={(e) => setQ(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">
           <For each={shown()} fallback={<div class="menu-item off">nothing matches</div>}>

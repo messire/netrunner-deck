@@ -1,6 +1,8 @@
 import { For, createMemo, createSignal, onCleanup } from "solid-js";
 import type { Tab, Tree } from "../api";
 import Glitch from "./Glitch";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
 
 export default function TabBar(p: {
   tree?: Tree;
@@ -50,8 +52,8 @@ export function Pulse(p: { tree?: Tree }) {
   });
   return (
     <div class="pulse-strip">
-      <span class="r" title="agents: working / total">{pulse()}</span><span class="m">▕</span>
-      <Glitch text="▞ AFTER LIFE ▚" />
+      <span class="r" title={wording.title.pulse}>{pulse()}</span><span class="m">▕</span>
+      <Glitch text={wording.title.afterlife(lexicon.flavor.afterlife)} />
     </div>
   );
 }

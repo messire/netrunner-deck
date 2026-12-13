@@ -2,6 +2,9 @@ import { For, Show, createSignal } from "solid-js";
 import type { Update, UplinkCommit } from "../api";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Button, IconButton } from "../ui";
 
 /**
  * UPLINK: what each `git pull` brought into which checkout — PR numbers
@@ -28,19 +31,19 @@ export default function UplinkView(p: Props) {
   return (
     <section class="archive uplink">
       <div class="arc-head">
-        <span class="plate">Uplink · pulled changes</span>
+        <span class="plate">{lexicon.sections.uplink}</span>
         <SourceTag sources={p.sources} />
-        <span class="micro">what each PULL brought into a checkout · {total()} pulls logged</span>
+        <span class="micro">{wording.uplink.summary(total())}</span>
         <input class="arc-q" placeholder="filter: repo, branch, #PR, words from a title…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
-        <button class="abtn" onClick={p.onRefresh}>↻ REFRESH</button>
+        <Button onClick={p.onRefresh} icon="↻">REFRESH</Button>
       </div>
       <div class="ac-head upc">
         <span>PR / SHA</span><span>DESCRIPTION</span><span>AUTHOR</span><span class="r">DATE</span><span />
       </div>
       <ServerSections view="uplink" sources={p.sources} count={(s) => (s.data ?? []).length}>{(src) => (
-      <Show when={matching(src.data ?? []).length} fallback={<div class="arc-empty">{query() ? "▞ NOTHING MATCHES" : "▞ NO PULLS YET — right-click a worktree in SESSIONS → PULL · UPDATE"}</div>}>
+      <Show when={matching(src.data ?? []).length} fallback={<div class="arc-empty">{query() ? wording.common.nothingMatches : wording.uplink.none}</div>}>
         <For each={matching(src.data ?? [])}>{(u) => (
           <div class={`upl ${isNew(u) ? "fresh" : ""}`}>
             {/* A pull: the repository frame of the session tree; branch on a worktree tab, the range on its own. */}
@@ -57,7 +60,7 @@ export default function UplinkView(p: Props) {
               <span class="upd-range" title={`${u.from} → ${u.to}`}><span class="f">{u.from}</span><i>→</i><span class="t">{u.to}</span></span>
               <span class="ac-cnt" title="commits">{u.commits.length}</span>
               <span class="ac-when">{when(u.at_ms)}</span>
-              <button class="abtn danger upd-x" onClick={() => p.onRemove(u.id)} title="forget this entry">✕</button>
+              <IconButton variant="danger" label="forget this entry" onClick={() => p.onRemove(u.id)} title="forget this entry">✕</IconButton>
             </div>
             <div class="upd-list">
               <Show when={u.commits.length} fallback={<div class="hnone">already up to date — nothing came in</div>}>

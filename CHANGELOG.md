@@ -4,6 +4,13 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.18.0] — 2026-12-13
+- One vocabulary everywhere (Netrunner Deck Lexicon v1): sessions are RUNS, accounts IDENTITIES, servers NODES, agents DAEMONS, harness LOADOUT, preferences DECK CONFIG, secrets KEY VAULT, chat COMMS, notifications ALERTS. States read EXECUTING, INPUT REQUIRED, STANDBY, COMPLETE. The old words still find commands in COMMAND INTERFACE. Nothing works differently.
+- One set of buttons, tags and badges on every screen: the same shape, size and colours for the same kind of action. The main action is filled, removing is red, closing is grey, and the second click of a deletion keeps the button's width.
+- The chat's messages, steps and footer have a new look.
+- Paths, dates and small labels use the monospaced font they were designed for; it was not applied before.
+- Longer labels no longer push buttons out of view: the window buttons, the chat header, DECK CONFIG › NODES and LOADOUT SYNC fit in a narrower window.
+
 ## [0.17.0] — 2026-12-13
 - HARNESS › SYNC: compare the personal and repository harness (skills, agents, commands, hooks, settings, instructions, MCP servers) of two machines and sync it both ways. Double-click a row to switch between SYNC and SKIP, or use SYNC ALL / SKIP ALL for a whole section; what you skip is remembered for that pair of machines. Nothing is written before you confirm APPLY.
 - SYNC also covers the own files of Codex, Copilot and Gemini, and can make those clients' files from the synced harness. This computer can be one side even without a deck-server on it.

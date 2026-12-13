@@ -72,16 +72,16 @@ describe("transfer plans from the sidebar's tree", () => {
   it("a busy session refuses the transfer with its name", () => {
     expect(busyOf(planOf(repo(), everything()))).toBeNull();
     const busy = planOf(repo(fixture("working")), everything());
-    expect(busyOf(busy)).toBe("feat chat is busy — wait until it is idle (or stop it) and try again");
+    expect(busyOf(busy)).toBe("feat chat is busy — wait until it is on standby (or abort it) and try again");
     const waiting = planOf(repo(fixture("blocked")), { whole: false, branches: new Set(["w1"]), sessions: new Set() });
     expect(busyOf(waiting)).toBeNull();
   });
 
   it("a move says once what leaves the source", () => {
     const r = repo();
-    expect(removalText(planOf(r, everything()), "laptop", "desktop")).toBe("This removes the repository atlas, all its worktrees and sessions from laptop after it arrives on desktop.");
-    expect(removalText(planOf(r, choiceForBranch(r.branches[1])), "laptop", "desktop")).toBe("This removes the worktree feat/x and its branch and 1 session from laptop after it arrives on desktop.");
-    expect(removalText(planOf(r, choiceForBranch(r.branches[0], "w1:p1")), "laptop", "desktop")).toBe("This removes 1 session from laptop after it arrives on desktop (the main checkout stays).");
+    expect(removalText(planOf(r, everything()), "laptop", "desktop")).toBe("This removes the repository atlas, all its worktrees and runs from laptop after it arrives on desktop.");
+    expect(removalText(planOf(r, choiceForBranch(r.branches[1])), "laptop", "desktop")).toBe("This removes the worktree feat/x and its branch and 1 run from laptop after it arrives on desktop.");
+    expect(removalText(planOf(r, choiceForBranch(r.branches[0], "w1:p1")), "laptop", "desktop")).toBe("This removes 1 run from laptop after it arrives on desktop (the main checkout stays).");
     expect(removalText(planOf(r, { whole: false, branches: new Set(["w1"]), sessions: new Set() }), "laptop", "desktop")).toMatch(/^Nothing is removed from laptop/);
     expect(removeParams(planOf(r, choiceForBranch(r.branches[1])))).toEqual({
       kind: "repo", repo: "C:\\w\\atlas", whole: false, worktrees: [{ path: "C:\\wt\\atlas\\feat" }], sessions: ["s-feat"],

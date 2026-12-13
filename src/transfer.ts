@@ -1,5 +1,7 @@
 import type { AgentStatus, HarnessItem } from "./api";
 import type { RepoNode, SpaceNode } from "./tree";
+import { count, plural } from "./lexicon";
+import { wording } from "./lexicon/copy";
 
 /**
  * COPY TO / MOVE TO another server, and clone addresses — the parts without
@@ -69,19 +71,17 @@ export function busyOf(plan: Plan): string | null {
   const busy = plan.sessions.filter((s) => s.status === "working" || s.status === "blocked");
   if (!busy.length) return null;
   const names = busy.map((s) => s.label).join(", ");
-  return `${names} ${busy.length > 1 ? "are" : "is"} busy — wait until ${busy.length > 1 ? "they are" : "it is"} idle (or stop ${busy.length > 1 ? "them" : "it"}) and try again`;
+  return wording.transfer.busy(names, busy.length);
 }
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The one line a MOVE states before it starts. */
 export function removalText(plan: Plan, source: string, target: string): string {
   const after = `from ${source} after it arrives on ${target}`;
-  if (plan.whole) return `This removes the repository ${plan.name}, all its worktrees and sessions ${after}.`;
+  if (plan.whole) return wording.transfer.removesRepo(plan.name, after);
   const linked = plan.worktrees.filter((w) => !w.root);
   const parts: string[] = [];
   if (linked.length) parts.push(linked.length === 1 ? `the worktree ${linked[0].branch} and its branch` : `${plural(linked.length, "worktree")} and their branches`);
-  if (plan.sessions.length) parts.push(plural(plan.sessions.length, "session"));
+  if (plan.sessions.length) parts.push(count(plan.sessions.length, "run"));
   if (!parts.length) return `Nothing is removed from ${source}: the main checkout is the repository itself and stays (move the whole repository, or a linked worktree).`;
   const what = parts.join(" and ");
   const keeps = plan.worktrees.some((w) => w.root) ? " (the main checkout stays)" : "";

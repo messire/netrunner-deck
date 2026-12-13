@@ -33,7 +33,7 @@ Deck (Tauri: Rust + Solid)
   `ssh host deck-server bridge` (OpenSSH пользователя, Deck ничего не спрашивает). Канал
   открывается вместе с запросом: один запрос — один round trip.
 - Кроме сокетов серверов, мост открывает канал `deck:machine` — работа самой машины
-  (`server/crates/deck-accounts/src/machine.rs`): clone, GitHub, перенос, ARCHIVE, HARNESS, UPLINK.
+  (`server/crates/deck-accounts/src/machine.rs`): clone, GitHub, перенос, ARCHIVES, LOADOUT, UPLINK.
   Поэтому это работает и на машине с обычным Herdr.
 - `src-tauri/src/herdr.rs` — клиент протокола: запрос — строка JSON, ответ — строка JSON;
   дедлайн 15 с, не больше двух параллельных вызовов на сервер; `events.subscribe` держит своё
@@ -41,7 +41,7 @@ Deck (Tauri: Rust + Solid)
 - `src-tauri/src/servers.rs` — реестр серверов. Discovery находит локальные сокеты в каталогах
   `herdr`, `herdr-dev`, `deck-server`, `deck-server-dev` (корень и `sessions/<имя>/`) и на
   добавленных хостах; найденное только **предлагается**, подключает пользователь
-  (PREFERENCES › SERVERS). Подключённые запоминаются и поднимаются при следующем старте. У
+  (DECK CONFIG › NODES). Подключённые запоминаются и поднимаются при следующем старте. У
   каждого подключённого — свой event pump; события помечаются id сервера.
 - Вкладка NETRUNNER DECK — фильтр видимости (ALL или один сервер), подключения не меняет.
 
@@ -101,7 +101,7 @@ Deck (Tauri: Rust + Solid)
   порядку пользователя, исключённые пропускаются; после переключения — одно «continue» каждому
   обрезанному ходу и пауза 2 мин. Настройки — `<config>/accounts/auto-switch.json`,
   `deck.accounts.autoswitch.get/set`; последнее решение — поле `switched` в `deck.accounts.list`.
-- Deck (PREFERENCES › ACCOUNTS): секция на каждый подключённый сервер. Сервер без
+- Deck (DECK CONFIG › IDENTITIES): секция на каждый подключённый сервер. Сервер без
   `autoswitch.*` (старый deck-server) Deck переключает сам по локальным настройкам, пока тот не
   обновится; тогда настройки отправляются серверу один раз. Имена учёток (RENAME) — только в Deck.
 
@@ -112,11 +112,11 @@ Deck (Tauri: Rust + Solid)
 - clone (`deck.git.clone.*`), вход в GitHub через `gh` машины (`deck.github.*`);
 - COPY TO / MOVE TO между любыми серверами: источник пакует, Deck пересылает куски, цель
   распаковывает и открывает сессии (`src-tauri/src/machine.rs`, `src/transfer.ts`);
-- ARCHIVE (`archive.rs`): закрытые сессии машины, описания и надгробия — в `archive.json` Deck;
-- HARNESS (`harness.rs`): `~/.claude` машины (skills, agents, commands), перенос между машинами;
+- ARCHIVES (`archive.rs`): закрытые сессии машины, описания и надгробия — в `archive.json` Deck;
+- LOADOUT (`harness.rs`): `~/.claude` машины (skills, agents, commands), перенос между машинами;
 - UPLINK (`uplink.rs`): git pull на машине, журнал — в `uplink.json` Deck;
 - QUICKHACKS (`quickhacks.rs`): закреплённые skills/commands, запуск в новой сессии;
-- SECRETS: `~/.claude/.env` машины; CONNECTIONS: вход в GitHub по машинам.
+- KEY VAULT: `~/.claude/.env` машины; CONNECTIONS: вход в GitHub по машинам.
 
 Долгое — job: `*.start` → `{job}`, `*.status` (`src/jobs.ts`).
 
@@ -139,7 +139,9 @@ Deck (Tauri: Rust + Solid)
 | Где | Что |
 |---|---|
 | `src/App.tsx` | состояние, события, меню, хоткеи, опрос серверов |
-| `src/components/` | `Sidebar` (дерево, аккаунты, Session Map), `ChatView`, `TerminalView`, `Prefs`, `HarnessView`, `ArchiveView`, `UplinkView`, `QuickHacks`, диалоги |
+| `src/lexicon/` | все слова интерфейса: сущности, разделы, действия, состояния, фразы ([lexicon.md](lexicon.md)) |
+| `src/ui/` | общие кнопки и метки: Button, IconButton, Tag, Badge ([ui.md](ui.md)) |
+| `src/components/` | `Sidebar` (дерево, аккаунты, Activity Matrix), `ChatView`, `TerminalView`, `Prefs`, `HarnessView`, `ArchiveView`, `UplinkView`, `QuickHacks`, диалоги |
 | `src/*.ts` | чистая логика с тестами рядом (`tree`, `agent`, `transcript`, `accountPrefs`, `servers`, `transfer`, …) |
 | `src/tauri.ts` | заглушка Tauri для браузера (`npm run dev`) |
 | `src-tauri/src/` | команды Tauri, мост, реестр серверов, чат, аккаунты, машина, архив, транскрипты |

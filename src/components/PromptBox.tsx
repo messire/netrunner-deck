@@ -1,4 +1,5 @@
 import { onMount } from "solid-js";
+import { Button } from "../ui";
 
 /** One-line text prompt in Deck's own dialog style (centered veil; Enter OK, Esc cancel). */
 export default function PromptBox(q: { title: string; value: string; placeholder?: string; okLabel?: string; ok: (v: string) => void; onClose: () => void }) {
@@ -12,8 +13,8 @@ export default function PromptBox(q: { title: string; value: string; placeholder
         <div class="dlgt">▞ {q.title}</div>
         <input ref={input} class="arc-q wide" value={q.value} placeholder={q.placeholder ?? ""} />
         <div class="dlga">
-          <button class="abtn" onClick={q.onClose}>CANCEL</button>
-          <button class="abtn ok" onClick={submit}>{q.okLabel ?? "OK"}</button>
+          <Button onClick={q.onClose}>CANCEL</Button>
+          <Button variant="primary" onClick={submit}>{q.okLabel ?? "OK"}</Button>
         </div>
       </div>
     </div>

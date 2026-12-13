@@ -1,5 +1,8 @@
 import type { ArchiveEntry, HarnessRepo, HarnessItem, RepoGroup } from "./api";
 import { placement } from "./archive-tree";
+import { wording } from "./lexicon/copy";
+
+const { kinds } = wording.loadout;
 
 /** A repository as the harness scan wants it: key (lowercased name), name, checkout root. */
 export interface RepoRef { key: string; name: string; root: string }
@@ -43,7 +46,7 @@ export function sectionHarness(repos: HarnessRepo[], groups: RepoGroup[]): { per
 }
 
 export const KIND_LABEL: Record<string, string> = {
-  claude_md: "INSTRUCTIONS", settings: "SETTINGS", skill: "SKILLS", agent: "AGENTS", command: "COMMANDS", rule: "RULES", mcp: "MCP", hook: "HOOKS",
+  claude_md: kinds.instructions, settings: kinds.settings, skill: kinds.skills, agent: kinds.daemons, command: kinds.commands, rule: kinds.rules, mcp: kinds.mcp, hook: kinds.hooks,
 };
 const KIND_ORDER = ["claude_md", "settings", "mcp", "skill", "agent", "command", "rule", "hook"];
 

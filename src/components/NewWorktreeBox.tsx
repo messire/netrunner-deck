@@ -1,4 +1,5 @@
 import { onCleanup, onMount } from "solid-js";
+import { Button } from "../ui";
 
 /** "+" on a repository row: a new linked worktree (branch, optional base ref) inside that repository. */
 export default function NewWorktreeBox(p: { repo: string; onCreate: (branch: string, base: string) => void; onClose: () => void }) {
@@ -18,7 +19,7 @@ export default function NewWorktreeBox(p: { repo: string; onCreate: (branch: str
         <div class="dlgt">▞ NEW WORKTREE <span class="crumb"><span>› {p.repo}</span></span></div>
         <label class="wiz-field"><span>branch</span><input ref={branch} class="arc-q wide" placeholder="feature/my-change — existing branch is checked out, a new one is created" /></label>
         <label class="wiz-field"><span>base</span><input ref={base} class="arc-q wide" placeholder="optional: ref to branch from (default HEAD), e.g. origin/main" /></label>
-        <div class="dlga"><span class="micro">git worktree add · opens as a space in this repo</span><span class="sp" /><button class="abtn" onClick={p.onClose}>CANCEL</button><button class="abtn ok" onClick={go}>CREATE</button></div>
+        <div class="dlga"><span class="micro">git worktree add · opens as a space in this repo</span><span class="sp" /><Button onClick={p.onClose}>CANCEL</Button><Button variant="primary" onClick={go}>CREATE</Button></div>
       </div>
     </div>
   );

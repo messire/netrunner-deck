@@ -1,4 +1,5 @@
 import { api, type MachineJob } from "./api";
+import { wording } from "./lexicon/copy";
 
 /**
  * Long work on a server's machine runs there as a job (a clone, a
@@ -89,7 +90,7 @@ export async function runTransfer(o: TransferRun): Promise<MachineJob> {
       const { job } = await api.machine<{ job: string }>(o.from, `${t}remove.start`, o.removeParams);
       ended(await waitJob(() => api.machine(o.from, `${t}status`, { job }), (s) => step(`${s.phase || "Removing"} on ${o.fromName}`, span(90, 100, s.percent))), "removing");
     }
-    step("Done", 100);
+    step(wording.transfer.phase.complete, 100);
     return arrived;
   } catch (e) {
     void api.machine(o.from, `${t}cancel`, { job: exportJob }).catch(() => {});

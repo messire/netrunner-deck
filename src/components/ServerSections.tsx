@@ -1,6 +1,7 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
 import Reveal from "./Reveal";
 import { kindLabel, type Source } from "../sources";
+import { Badge } from "../ui";
 
 /**
  * HARNESS, UPLINK, ARCHIVE and QUICKHACKS show the server picked on the
@@ -36,8 +37,8 @@ export default function ServerSections<T>(p: {
             <button class="car cy" aria-expanded={!folded()[s.id]} title={folded()[s.id] ? "expand" : "collapse"} onClick={(e) => { e.stopPropagation(); fold(s.id); }}>{folded()[s.id] ? "▸" : "▾"}</button>
             <span class={`dot ${s.error ? "bad" : s.data === undefined ? "wait" : "ok"}`} aria-hidden="true" />
             <span class="nm">{s.name.toUpperCase()}</span>
-            <span class="tag srv-kind">{kindLabel(s.kind)}</span>
-            <Show when={s.error}><span class="tag b" title={s.error ?? ""}>UNAVAILABLE</span></Show>
+            <Badge>{kindLabel(s.kind)}</Badge>
+            <Show when={s.error}><Badge tone="warning" title={s.error ?? ""}>UNAVAILABLE</Badge></Show>
             <span class="cnt">{p.count(s)}</span>
           </div>
           <Reveal when={!folded()[s.id]}>

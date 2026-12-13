@@ -7,6 +7,8 @@
  * the message names that path in a trailer Claude reads and the chat shows
  * as file chips (see `splitAttachments`).
  */
+import { wording } from "./lexicon/copy";
+
 
 /** Raw bytes per `deck.agent.attach` call (base64 makes it ~1.4 MB on the wire). */
 export const CHUNK = 1024 * 1024;
@@ -65,7 +67,7 @@ export async function uploadFile(
     if (cancelled()) throw new Error("cancelled");
     const part = new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer());
     const res = (await call({ upload, name: file.name, offset, data: toBase64(part) })) as { path?: unknown };
-    if (typeof res?.path !== "string") throw new Error("the server did not say where the file was saved");
+    if (typeof res?.path !== "string") throw new Error(wording.errors.noSavedPath);
     path = res.path;
     offset += part.length;
     progress(offset);

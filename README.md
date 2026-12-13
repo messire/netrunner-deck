@@ -32,7 +32,7 @@ deck-server starts when you sign in and updates itself. Deck offers its own upda
 Linux node: `server/packaging/deck-server-linux/install.sh` installs deck-server into
 `~/.local/bin` from the `deck-server-latest` release and starts it as a systemd user service.
 
-Add a remote machine in PREFERENCES › SERVERS as `user@host[:port]`. Deck uses your own OpenSSH
+Add a remote machine in DECK CONFIG › NODES as `user@host[:port]`. Deck uses your own OpenSSH
 (keys, agent, `~/.ssh/config`) and never prompts; deck-server must be on that machine's `PATH` or
 in `~/.local/bin`. Addresses are kept only in Deck's local `preferences.json`.
 

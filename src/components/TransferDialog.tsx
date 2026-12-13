@@ -2,6 +2,9 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { api } from "../api";
 import { baseName, busyOf, choiceForBranch, everything, planOf, removalText, type Choice, type Plan, type TBranch, type TRepo } from "../transfer";
 import type { Step } from "../jobs";
+import { runState } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { Badge, Button } from "../ui";
 
 /** What the dialog shows while a transfer runs (owned by App, so it outlives the dialog). */
 export interface TransferState { step: Step; error?: string | null; done?: string | null }
@@ -70,17 +73,17 @@ export default function TransferDialog(p: {
   onCleanup(() => window.removeEventListener("keydown", onKey, true));
 
   const Session = (q: { b: TBranch; s: TBranch["sessions"][number] }) => (
-    <label class={`xfer-row sess ${q.s.sessionId ? "" : "off"}`} title={q.s.sessionId ? q.s.cwd : "no conversation yet — nothing to transfer"}>
+    <label class={`xfer-row sess ${q.s.sessionId ? "" : "off"}`} title={q.s.sessionId ? q.s.cwd : wording.transfer.noConversation}>
       <input type="checkbox" disabled={!q.s.sessionId || running()} checked={sessions().has(q.s.paneId)} onChange={() => toggleSession(q.b, q.s.paneId)} />
       <span class="nm">{q.s.label}</span>
-      <Show when={q.s.status === "working" || q.s.status === "blocked"}><span class="tag b">BUSY</span></Show>
+      <Show when={q.s.status === "working" || q.s.status === "blocked"}><Badge size="compact" tone="warning">{runState(q.s.status)}</Badge></Show>
     </label>
   );
 
   return (
     <div class="veil" onClick={p.onClose}>
       <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>› {p.repo.label}{p.branch && p.scope !== "repo" ? ` / ${p.branch.branch}` : ""}{p.scope === "session" ? ` / ${p.branch?.sessions.find((s) => s.paneId === p.session)?.label ?? "session"}` : ""}</span></span></div>
+        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>› {p.repo.label}{p.branch && p.scope !== "repo" ? ` / ${p.branch.branch}` : ""}{p.scope === "session" ? ` / ${p.branch?.sessions.find((s) => s.paneId === p.session)?.label ?? wording.transfer.runFallback}` : ""}</span></span></div>
         <Show when={p.scope !== "session"}>
           <div class="xfer-mode">
             <label><input type="radio" name="xfer-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
@@ -88,14 +91,14 @@ export default function TransferDialog(p: {
           </div>
           <div class={`xfer-list ${all() ? "dim" : ""}`} inert={all() || running()}>
             <Show when={p.scope === "repo"} fallback={
-              <For each={p.branch?.sessions ?? []} fallback={<div class="hk-empty">no sessions in this branch — only the branch goes</div>}>{(s) => <Session b={p.branch!} s={s} />}</For>
+              <For each={p.branch?.sessions ?? []} fallback={<div class="hk-empty">{wording.transfer.noRuns}</div>}>{(s) => <Session b={p.branch!} s={s} />}</For>
             }>
               <For each={p.repo.branches}>{(b) => (
                 <>
                   <label class="xfer-row br">
                     <input type="checkbox" checked={branches().has(b.workspaceId)} onChange={() => toggleBranch(b)} />
                     <span class="nm">{b.branch}</span>
-                    <Show when={b.root}><span class="badge root">root</span></Show>
+                    <Show when={b.root}><Badge size="compact">ROOT</Badge></Show>
                     <span class="micro path">{b.path}</span>
                   </label>
                   <For each={b.sessions}>{(s) => <Session b={b} s={s} />}</For>
@@ -111,25 +114,25 @@ export default function TransferDialog(p: {
           <span>on <b>{p.to.name}</b></span>
         </div>
         <div class="micro xfer-sum">
-          {plan().worktrees.length} {plan().worktrees.length === 1 ? "branch" : "branches"} · {plan().sessions.length} {plan().sessions.length === 1 ? "session" : "sessions"} · full history, uncommitted and untracked changes (not ignored build output)
+          {wording.transfer.plan(plan().worktrees.length, plan().sessions.length)}
         </div>
         <Show when={p.mode === "move"}><div class="xfer-warn">{removalText(plan(), p.from.name, p.to.name)}</div></Show>
         <Show when={busy() || taken()}>{(m) => <div class="repo-error"><span>{m()}</span></div>}</Show>
         <Show when={p.state}>{(st) => (
           <div class="xfer-progress">
             <div class="seg"><i style={{ width: `${st().step.percent ?? 0}%` }} /></div>
-            <span class="micro">{st().error ? "✕ stopped" : st().done ? "✓ done" : st().step.phase}</span>
+            <span class="micro">{st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase}</span>
           </div>
         )}</Show>
         <Show when={p.state?.error}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
         <Show when={p.state?.done}>{(d) => <div class="xfer-done">{d()}</div>}</Show>
         <div class="dlga">
           <span class="micro">{running() ? "closing this leaves the transfer running" : "Esc"}</span><span class="sp" />
-          <button class="abtn" onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</button>
+          <Button onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
           <Show when={!p.state?.done}>
-            <button class={`abtn ${p.mode === "move" ? "danger" : "ok"}`} disabled={running() || !!busy() || !!taken() || nothing() || !name().trim()} onClick={start}>
+            <Button variant={p.mode === "move" ? "danger" : "primary"} disabled={running() || !!busy() || !!taken() || nothing() || !name().trim()} onClick={start}>
               {running() ? `${verb()}ING…` : p.state?.error ? `${verb()} AGAIN` : verb()}
-            </button>
+            </Button>
           </Show>
         </div>
       </div>

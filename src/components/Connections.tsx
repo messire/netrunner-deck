@@ -2,6 +2,8 @@ import { For, Show, createResource, createSignal } from "solid-js";
 import Reveal from "./Reveal";
 import { api } from "../api";
 import GitHubSignInCard from "./GitHubSignInCard";
+import { wording } from "../lexicon/copy";
+import { Button } from "../ui";
 
 interface GitHubStatus { available: boolean; signed_in: boolean; user?: string | null }
 
@@ -13,7 +15,7 @@ interface GitHubStatus { available: boolean; signed_in: boolean; user?: string |
 export default function Connections(p: { servers: { id: string; name: string }[] }) {
   return (
     <div class="conns">
-      <For each={p.servers} fallback={<div class="micro empty-srv">No server connected. Connections live on a server's machine.</div>}>
+      <For each={p.servers} fallback={<div class="micro empty-srv">{wording.connections.none}</div>}>
         {(s) => <Machine id={s.id} name={s.name} />}
       </For>
     </div>
@@ -43,8 +45,8 @@ function Machine(p: { id: string; name: string }) {
           </Show>
         </span>
         <span class="sp" />
-        <Show when={status()?.signed_in} fallback={<button class="btn pri" disabled={signing() || gh.loading} onClick={() => setSigning(true)}>SIGN IN</button>}>
-          <button class="btn" disabled={busy()} onClick={signOut}>{busy() ? "…" : "SIGN OUT"}</button>
+        <Show when={status()?.signed_in} fallback={<Button variant="primary" disabled={signing() || gh.loading} onClick={() => setSigning(true)}>SIGN IN</Button>}>
+          <Button disabled={busy()} onClick={signOut}>{busy() ? "…" : "SIGN OUT"}</Button>
         </Show>
       </div>
       <Show when={error()}>{(e) => <div class="err">{e()}</div>}</Show>

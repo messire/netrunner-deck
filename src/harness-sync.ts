@@ -4,6 +4,9 @@
  * for the viewer. Rows come from `deck.harness.sync.compare` on the left
  * machine ("here"); the right machine is "there".
  */
+import { wording } from "./lexicon/copy";
+
+const { kinds } = wording.loadout;
 
 /** One object as both machines have it (deck-server's `Row`). */
 export interface SyncRow {
@@ -50,11 +53,11 @@ export const KIND_ORDER = [
   "gemini-instructions", "gemini-command", "gemini-skill", "gemini-mcp", "agents-skill",
 ];
 export const KIND_TITLE: Record<string, string> = {
-  instructions: "INSTRUCTIONS", setting: "SETTINGS", mcp: "MCP", skill: "SKILLS", agent: "AGENTS", command: "COMMANDS", rule: "RULES", hook: "HOOKS",
-  "codex-instructions": "CODEX · INSTRUCTIONS", "codex-prompt": "CODEX · PROMPTS", "codex-mcp": "CODEX · MCP",
-  "copilot-instructions": "COPILOT · INSTRUCTIONS", "copilot-instruction": "COPILOT · RULES", "copilot-agent": "COPILOT · AGENTS", "copilot-skill": "COPILOT · SKILLS", "copilot-mcp": "COPILOT · MCP",
-  "gemini-instructions": "GEMINI · INSTRUCTIONS", "gemini-command": "GEMINI · COMMANDS", "gemini-skill": "GEMINI · SKILLS", "gemini-mcp": "GEMINI · MCP",
-  "agents-skill": "~/.agents · SKILLS",
+  instructions: kinds.instructions, setting: kinds.settings, mcp: kinds.mcp, skill: kinds.skills, agent: kinds.daemons, command: kinds.commands, rule: kinds.rules, hook: kinds.hooks,
+  "codex-instructions": `CODEX · ${kinds.instructions}`, "codex-prompt": `CODEX · ${kinds.prompts}`, "codex-mcp": `CODEX · ${kinds.mcp}`,
+  "copilot-instructions": `COPILOT · ${kinds.instructions}`, "copilot-instruction": `COPILOT · ${kinds.rules}`, "copilot-agent": `COPILOT · ${kinds.daemons}`, "copilot-skill": `COPILOT · ${kinds.skills}`, "copilot-mcp": `COPILOT · ${kinds.mcp}`,
+  "gemini-instructions": `GEMINI · ${kinds.instructions}`, "gemini-command": `GEMINI · ${kinds.commands}`, "gemini-skill": `GEMINI · ${kinds.skills}`, "gemini-mcp": `GEMINI · ${kinds.mcp}`,
+  "agents-skill": `~/.agents · ${kinds.skills}`,
 };
 
 /**
