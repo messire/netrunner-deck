@@ -37,7 +37,7 @@ if (current !== version) {
   // Cargo.lock records the package's own version too; keep it current so CI's
   // --locked build does not fail on a lockfile change.
   const lock = readFileSync(lockPath, "utf8");
-  const entry = new RegExp(`(\\[\\[package\\]\\]\\nname = "netrunner-deck"\\nversion = ")${current.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(")`);
+  const entry = new RegExp(`(\\[\\[package\\]\\]\\r?\\nname = "netrunner-deck"\\r?\\nversion = ")${current.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(")`);
   writeFileSync(lockPath, lock.replace(entry, `$1${version}$2`));
   console.log(`Cargo.toml: ${current} → ${version}`);
 } else {
