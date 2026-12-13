@@ -4,6 +4,16 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.17.0] — 2026-12-13
+- HARNESS › SYNC: compare the personal and repository harness (skills, agents, commands, hooks, settings, instructions, MCP servers) of two machines and sync it both ways. Double-click a row to switch between SYNC and SKIP, or use SYNC ALL / SKIP ALL for a whole section; what you skip is remembered for that pair of machines. Nothing is written before you confirm APPLY.
+- SYNC also covers the own files of Codex, Copilot and Gemini, and can make those clients' files from the synced harness. This computer can be one side even without a deck-server on it.
+- Secrets stay where they are: local settings, credentials, accounts, transcripts, and the env and headers of MCP servers are never copied.
+- After a sync Deck offers to reboot the server, so that open chats pick up the new harness: REBOOT NOW or LATER. A yellow warning sign stays on PREFERENCES until it is done. PREFERENCES › RIG CONTROL reboots any connected deck-server at any time; chats continue where they were. On Windows a running turn is interrupted. Needs the updated deck-server.
+- HARNESS: right-click an item of the personal harness to delete it from that machine. New look for repositories and files, a divider you can drag, and a file's frontmatter shown as a short table.
+- ARCHIVE and UPLINK redesigned to match the session tree. HARNESS and ARCHIVE each remember their own hidden groups.
+- UPLINK also lists pulls made in a terminal or by an agent, from the last two weeks. Needs the updated deck-server.
+- Sidebar: clearer section headers with a fold arrow and a mode badge, and a matching ADD ACCOUNT button.
+
 ## [0.16.0] — 2026-12-10
 - Sidebar redesign: the session tree has new repository headers, session indicators and NEW SESSION / WORKTREE / OPEN REPOSITORY buttons; each repository and worktree remembers whether it shows all sessions, active ones only or none.
 - ACCOUNTS cards show 5H and 7D usage as segmented bars coloured by level (cyan, green, yellow, red). Bars breathe softly in cyan and green, glitch now and then in yellow and red, glow and scan on hover, and fill or empty smoothly when the figures change. Animations follow the system's reduced-motion setting.
