@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ArchiveEntry } from "./api";
-import { buildArchiveTree, deletePlan, groupRepos, moveRepo, placement } from "./archive-tree";
+import type { ArchiveEntry, RepoGroup } from "./api";
+import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, placement, storedHiddenGroups, toggleHiddenGroup } from "./archive-tree";
 
 const e = (over: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "claude", label: "L", cwd: "C:\\x", linked_worktree: false, sessions: [], last_active_ms: 1, prompts: 1,
@@ -78,5 +78,25 @@ describe("groupRepos / moveRepo", () => {
     const back = moveRepo(moved, "atlas", null);
     expect(back.every((g) => !g.repos.includes("atlas"))).toBe(true);
     expect(moveRepo(groups, "lupex", "e").map((g) => g.repos)).toEqual([["gone"], ["lupex"]]);
+  });
+});
+
+describe("per-tab hidden groups", () => {
+  const groups: RepoGroup[] = [{ id: "a", name: "A", repos: ["x"], hidden: true }, { id: "b", name: "B", repos: [], hidden: false }];
+  const mem = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v) }; };
+  it("starts from the shared flag, then each tab keeps its own set", () => {
+    const st = mem();
+    expect([...hiddenGroups(storedHiddenGroups("harness", st), groups)]).toEqual(["a"]);
+    toggleHiddenGroup("harness", hiddenGroups(null, groups), "a", st);
+    expect([...hiddenGroups(storedHiddenGroups("harness", st), groups)]).toEqual([]);
+    expect([...hiddenGroups(storedHiddenGroups("archive", st), groups)]).toEqual(["a"]);
+    toggleHiddenGroup("archive", hiddenGroups(null, groups), "b", st);
+    expect([...hiddenGroups(storedHiddenGroups("archive", st), groups)].sort()).toEqual(["a", "b"]);
+    expect([...hiddenGroups(storedHiddenGroups("harness", st), groups)]).toEqual([]);
+  });
+  it("draws a group on a server only with repos there, or none anywhere", () => {
+    expect(groupShownHere(groups[0], 0)).toBe(false);
+    expect(groupShownHere(groups[0], 2)).toBe(true);
+    expect(groupShownHere(groups[1], 0)).toBe(true);
   });
 });

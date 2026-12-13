@@ -182,6 +182,9 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
     if let Some(m) = method.strip_prefix("deck.secrets.") {
         return crate::secrets::call(m, params);
     }
+    if let Some(m) = method.strip_prefix("deck.harness.sync.") {
+        return crate::harness_sync::call(m, params);
+    }
     if let Some(m) = method.strip_prefix("deck.harness.") {
         return crate::harness::call(m, params);
     }

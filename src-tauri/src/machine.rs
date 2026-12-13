@@ -27,6 +27,7 @@ pub const METHODS: &[&str] = &[
     "deck.git.clone.status",
     "deck.git.clone.cancel",
     "deck.server.info",
+    "deck.server.restart",
     "deck.github.status",
     "deck.github.logout",
     "deck.github.login.start",
@@ -41,7 +42,28 @@ pub const METHODS: &[&str] = &[
     "deck.transfer.finish",
     "deck.secrets.read",
     "deck.secrets.write",
+    "deck.harness.sync.manifest",
+    "deck.harness.sync.compare",
+    "deck.harness.sync.get",
+    "deck.harness.sync.put",
+    "deck.harness.sync.record",
+    "deck.harness.sync.render",
+    "deck.harness.sync.skip",
 ];
+
+/// `server` meaning this computer itself, with or without a server on it:
+/// its `deck:machine` channel through Deck's own in-process bridge (the
+/// same bridge local servers use). HARNESS > SYNC uses it.
+pub const HERE: &str = "@here";
+
+fn call_here(method: &str, params: Value) -> Result<Value, String> {
+    if !deck_accounts::machine::is_machine_method(method) {
+        return Err(format!("{method} needs a server"));
+    }
+    let ch =
+        crate::endpoint::Endpoint::Local(std::path::PathBuf::from(deck_accounts::machine::CHANNEL));
+    crate::herdr::call(&ch, method, params).map_err(|e| e.to_string())
+}
 
 /// One chunk of a relay (raw bytes; base64 on the wire).
 pub const CHUNK: u64 = 512 * 1024;
@@ -62,6 +84,9 @@ pub fn call(
     params: Value,
 ) -> Result<Value, String> {
     allowed(method)?;
+    if server == Some(HERE) {
+        return call_here(method, params);
+    }
     let rt = crate::servers::runtime_for(app, server)?;
     rt.machine_call(method, params).map_err(|e| e.to_string())
 }
@@ -309,6 +334,15 @@ pub fn open_on(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn this_computer_answers_without_a_server() {
+        // An unknown sync method: the answer comes from the machine itself.
+        let e = call_here("deck.harness.sync.nope", json!({})).unwrap_err();
+        assert!(e.contains("unknown method deck.harness.sync.nope"), "{e}");
+        let e = call_here("deck.server.info", json!({})).unwrap_err();
+        assert!(e.contains("needs a server"), "{e}");
+    }
 
     #[test]
     fn only_machine_methods_pass() {

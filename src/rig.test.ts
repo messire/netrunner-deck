@@ -1,0 +1,34 @@
+import { describe, expect, it } from "vitest";
+import { needsReboot, rebootBlock, rebootNote, rebootRig, type RigInfo } from "./rig";
+
+const info = (x: Partial<RigInfo> = {}): RigInfo => ({ version: "1", updates: true, can_restart: true, started_ms: 1, ...x });
+
+describe("rig control", () => {
+  it("warns only for a server that can reboot", () => {
+    expect(needsReboot(info({ restart_pending: true }))).toBe(true);
+    expect(needsReboot(info())).toBe(false);
+    expect(needsReboot(info({ restart_pending: true, can_restart: false }))).toBe(false);
+    expect(needsReboot(undefined)).toBe(false);
+  });
+
+  it("says why a server cannot be rebooted", () => {
+    expect(rebootBlock("deck-server", true, info())).toBeNull();
+    expect(rebootBlock("herdr", true, undefined)).toContain("HERDR");
+    expect(rebootBlock("deck-server", false, info())).toBe("NO SIGNAL");
+    expect(rebootBlock("deck-server", true, { version: "0.9", updates: true })).toContain("OLD FIRMWARE");
+    expect(rebootNote("windows")).not.toBe(rebootNote("linux"));
+  });
+
+  it("waits through the gap until another start answers", async () => {
+    const replies: (RigInfo | Error)[] = [info(), info(), new Error("link down"), info({ started_ms: 2 })];
+    const asked: string[] = [];
+    const call = async (m: string) => { asked.push(m); const r = replies.shift()!; if (r instanceof Error) throw r; return r; };
+    expect((await rebootRig(call, async () => {})).started_ms).toBe(2);
+    expect(asked).toEqual(["deck.server.restart", "deck.server.info", "deck.server.info", "deck.server.info"]);
+  });
+
+  it("ends with the server's own error, or when nothing comes back", async () => {
+    await expect(rebootRig(async (m) => info(m === "deck.server.info" ? { restart_error: "handoff refused" } : {}), async () => {})).rejects.toThrow("handoff refused");
+    await expect(rebootRig(async () => info(), async () => {}, 3)).rejects.toThrow("no signal");
+  });
+});

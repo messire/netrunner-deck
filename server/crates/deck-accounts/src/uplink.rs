@@ -264,6 +264,111 @@ pub fn pull(repo: &str, path: &str) -> Result<Update, String> {
     })
 }
 
+/// One step of a checkout's HEAD reflog that brought in upstream work: a
+/// `git pull`, or a `git merge` of a remote-tracking branch (`origin/main`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PullStep {
+    pub from: String,
+    pub to: String,
+    pub at_ms: u64,
+}
+
+/// The pull steps of a HEAD reflog printed as `%H<US>%gd<US>%gs` with
+/// `--date=unix` (newest first), at or after `since_ms`. The step's old
+/// HEAD is the next (older) line's commit. `remotes` are the repository's
+/// remote names, to tell `merge origin/main` from a merge of a local branch.
+pub fn pull_steps(reflog: &str, remotes: &[String], since_ms: u64) -> Vec<PullStep> {
+    let rows: Vec<(String, u64, String)> = reflog
+        .lines()
+        .filter_map(|l| {
+            let mut it = l.split('\u{1f}');
+            let sha = it.next()?.trim().to_string();
+            let at = it.next()?;
+            let secs = at
+                .rsplit_once('{')?
+                .1
+                .trim_end_matches('}')
+                .parse::<u64>()
+                .ok()?;
+            Some((sha, secs * 1000, it.next().unwrap_or("").to_string()))
+        })
+        .collect();
+    let upstream_merge = |msg: &str| {
+        msg.strip_prefix("merge ")
+            .and_then(|rest| rest.split(':').next())
+            .is_some_and(|r| {
+                r.contains("@{u")
+                    || remotes
+                        .iter()
+                        .any(|name| r.starts_with(&format!("{name}/")))
+            })
+    };
+    rows.iter()
+        .enumerate()
+        .filter(|(_, (_, at, msg))| {
+            *at >= since_ms && (msg.starts_with("pull") || upstream_merge(msg))
+        })
+        .filter_map(|(i, (to, at, _))| {
+            let from = &rows.get(i + 1)?.0;
+            (from != to).then(|| PullStep {
+                from: from.clone(),
+                to: to.clone(),
+                at_ms: *at,
+            })
+        })
+        .collect()
+}
+
+/// Every pull into the checkout since `since_ms`, however it was run (a
+/// terminal, an agent, Deck's PULL), read from its HEAD reflog, oldest first.
+pub fn pulls(repo: &str, path: &str, since_ms: u64) -> Vec<Update> {
+    let Ok(reflog) = git(
+        path,
+        &[
+            "reflog",
+            "show",
+            "-n",
+            "500",
+            "--date=unix",
+            "--format=%H%x1f%gd%x1f%gs",
+            "HEAD",
+        ],
+    ) else {
+        return Vec::new();
+    };
+    let remotes: Vec<String> = git(path, &["remote"])
+        .unwrap_or_default()
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect();
+    let steps = pull_steps(&reflog, &remotes, since_ms);
+    if steps.is_empty() {
+        return Vec::new();
+    }
+    let branch = git(path, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let base = web_base(path);
+    let short = |s: &str| s[..7.min(s.len())].to_string();
+    steps
+        .into_iter()
+        .rev()
+        .map(|st| Update {
+            id: format!("u{}{}", st.at_ms, short(&st.to)),
+            repo: repo.to_string(),
+            path: path.to_string(),
+            branch: branch.clone(),
+            from: short(&st.from),
+            to: short(&st.to),
+            at_ms: st.at_ms,
+            commits: commits_between(path, &st.from, &st.to, base.as_deref()),
+            seen: false,
+            server: None,
+        })
+        .collect()
+}
+
 // ---- deck.uplink.* --------------------------------------------------------------
 
 fn strings(params: &Value, key: &str) -> Vec<String> {
@@ -279,7 +384,8 @@ fn strings(params: &Value, key: &str) -> Vec<String> {
 
 /// `deck.uplink.sync {paths}` → `{path: Sync}`; `deck.uplink.fetch {roots}`
 /// → `{root: error}` for the roots that failed; `deck.uplink.pull {repo,
-/// path}` → the [`Update`].
+/// path}` → the [`Update`]; `deck.uplink.pulls {items: [{repo, path}],
+/// since_ms}` → every pull found in those checkouts' reflogs since then.
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
     match method {
         "sync" => Ok(json!(sync_many(&strings(params, "paths")))),
@@ -300,6 +406,24 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
             };
             Ok(json!(pull(&text("repo")?, &text("path")?)?))
         }
+        "pulls" => {
+            let since = params.get("since_ms").and_then(Value::as_u64).unwrap_or(0);
+            let items = params
+                .get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            let mut out: Vec<Update> = Vec::new();
+            for it in &items {
+                if let (Some(repo), Some(path)) = (
+                    it.get("repo").and_then(Value::as_str),
+                    it.get("path").and_then(Value::as_str),
+                ) {
+                    out.extend(pulls(repo, path, since));
+                }
+            }
+            Ok(json!(out))
+        }
         other => Err(format!("unknown method deck.uplink.{other}")),
     }
 }
@@ -307,6 +431,62 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pulls_come_from_the_reflog() {
+        let us = '\u{1f}';
+        let log = [
+            format!("ccc{us}HEAD@{{300}}{us}merge origin/main: Fast-forward"),
+            format!("bbb{us}HEAD@{{200}}{us}merge fix/local-branch: Fast-forward"),
+            format!("aaa{us}HEAD@{{150}}{us}pull --ff-only --quiet: Fast-forward"),
+            format!("999{us}HEAD@{{120}}{us}commit: work"),
+            format!("888{us}HEAD@{{100}}{us}checkout: moving from x to main"),
+        ]
+        .join("\n");
+        let remotes = vec!["origin".to_string()];
+        let steps = pull_steps(&log, &remotes, 0);
+        assert_eq!(
+            steps,
+            vec![
+                PullStep {
+                    from: "bbb".into(),
+                    to: "ccc".into(),
+                    at_ms: 300_000
+                },
+                PullStep {
+                    from: "999".into(),
+                    to: "aaa".into(),
+                    at_ms: 150_000
+                },
+            ]
+        );
+        assert_eq!(pull_steps(&log, &remotes, 200_000).len(), 1);
+        // The oldest line has nothing before it: no step.
+        assert!(pull_steps(
+            &format!("aaa{us}HEAD@{{1}}{us}pull: Fast-forward"),
+            &remotes,
+            0
+        )
+        .is_empty());
+    }
+
+    /// On this repository's own checkout: `cargo test -- --ignored pulls_of_this_checkout --nocapture`.
+    #[test]
+    #[ignore]
+    fn pulls_of_this_checkout() {
+        let here = env!("CARGO_MANIFEST_DIR");
+        let found = pulls("self", here, 0);
+        for u in &found {
+            println!(
+                "{} {}..{} {} commit(s)",
+                u.at_ms,
+                u.from,
+                u.to,
+                u.commits.len()
+            );
+        }
+        assert!(!found.is_empty());
+    }
 
     #[test]
     fn pr_numbers_and_titles() {

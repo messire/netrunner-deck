@@ -20,11 +20,13 @@ import { isHeadlessAgent } from "./agent";
 import SignInCard from "./components/SignInCard";
 import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
 import KeyBar from "./components/KeyBar";
+import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
+import { needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
 import ContextMenu, { type MenuItem, type MenuState } from "./components/ContextMenu";
 import TransferDialog, { type TransferState } from "./components/TransferDialog";
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
-import { runTransfer } from "./jobs";
+import { ended, runTransfer, sleep, waitJob } from "./jobs";
 import { buildTree, type RepoNode } from "./tree";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
@@ -437,6 +439,19 @@ export default function App() {
     return perServer([...refs.keys()], value, (id) => api.harnessScan(id, refs.get(id) ?? []));
   });
   const harnessSources = createMemo(() => sourcesOf(viewServers(), harnesses() ?? {}));
+  /** HARNESS › SYNC: one reachable server per machine (its deck-server when it has one), whatever the deck tab shows. */
+  const syncMachines = createMemo(() => {
+    const per = new Map<string, ReturnType<typeof connected>[number]>();
+    for (const s of connected()) {
+      if (isDown(s.id)) continue;
+      const have = per.get(machineOf(s));
+      if (!have || (have.kind !== "deck-server" && s.kind === "deck-server")) per.set(machineOf(s), s);
+    }
+    const list = [...per.values()].map((s) => ({ id: s.id, name: s.name, remote: !!s.remote }));
+    // This computer is always there: Deck's own bridge reaches it without a server.
+    if (!list.some((m) => !m.remote)) list.unshift({ id: "@here", name: "this PC", remote: false });
+    return list;
+  });
   /** The harness of one server's machine (chat's slash commands, QUICKHACKS, OPEN REPOSITORY). */
   const harnessOf = (server: string | null | undefined) => (server ? harnesses()?.[server]?.data : undefined);
 
@@ -499,7 +514,20 @@ export default function App() {
       api.uplinkSync(id, [...paths]).catch(() => ({} as Record<string, GitSync>)))); // git missing or busy: nothing new for that server
     setGitSync((prev) => Object.assign({ ...prev }, ...parts));
   };
-  const fetchRoots = () => Promise.all([...checkoutsByServer(true)].map(([id, roots]) => api.uplinkFetch(id, [...roots]).catch(() => ({})))).then(() => refreshSync(true));
+  // Pulls run in a terminal or by an agent never pass through Deck: each
+  // server reads them from its checkouts' reflogs (an older server: none).
+  const scanPulls = () => {
+    const items = new Map<string, { repo: string; path: string }[]>();
+    for (const w of fullTree()?.workspaces ?? []) {
+      const path = w.worktree?.checkout_path;
+      if (!path) continue;
+      const id = serverOf(w.workspace_id);
+      if (!items.has(id)) items.set(id, []);
+      items.get(id)!.push({ repo: w.worktree?.repo_name ?? w.label, path });
+    }
+    return Promise.all([...items].map(([id, list]) => api.uplinkScan(id, list).catch(() => 0)));
+  };
+  const fetchRoots = () => Promise.all([...checkoutsByServer(true)].map(([id, roots]) => api.uplinkFetch(id, [...roots]).catch(() => ({})))).then(() => { void scanPulls(); return refreshSync(true); });
   createEffect(() => { if (fullTree()) void refreshSync(); });
   onMount(() => {
     const t1 = setInterval(() => void refreshSync(true), 60_000);
@@ -529,7 +557,15 @@ export default function App() {
     } catch (e) { setUplinkError(String(e)); showError(`pull: ${String(e)}`); }
   };
   onMount(() => { let un: (() => void) | undefined; api.onUplink(() => refetchUplink()).then((u) => (un = u)); onCleanup(() => un?.()); });
-  createEffect(() => { if (view() === "uplink" && unseenUpdates()) api.uplinkSeen().then((r) => setUplink(r.updates)).catch(() => {}); });
+  // Opening UPLINK marks everything seen; what was new then keeps its NEW mark until the tab is left.
+  const [freshPulls, setFreshPulls] = createSignal<ReadonlySet<string>>(new Set());
+  createEffect(() => {
+    if (view() !== "uplink") { if (freshPulls().size) setFreshPulls(new Set<string>()); return; }
+    if (!unseenUpdates()) return;
+    const ids = uplinkSources().flatMap((s) => (s.data ?? []).filter((u) => !u.seen).map((u) => u.id));
+    setFreshPulls((prev) => new Set([...prev, ...ids]));
+    api.uplinkSeen().then((r) => setUplink(r.updates)).catch(() => {});
+  });
 
   const [menu, setMenu] = createSignal<MenuState | null>(null);
   // "+ new tab" asks what to run: the tab is created, then the command is typed
@@ -731,7 +767,15 @@ export default function App() {
           setHx({ mode, items: personalPicks(src.id), only: rel ?? undefined, from: { id: src.id, name: src.remote ? src.name : "this computer" }, to });
         }, true)
       : [{ label: "COPY TO · MOVE TO", hint: "that server is not connected", disabled: true }];
+    if (item && rel && src) items.push({ label: "DELETE", hint: "from this machine", danger: true, items: [{ label: `YES, DELETE ${title}`, danger: true, run: () => deleteHarness(src.id, rel, item.name) }] });
     setMenu({ x: e.clientX, y: e.clientY, title, items });
+  };
+  /** DELETE in the catalogue: removes one personal item on `server`'s machine (the same removal a MOVE does). */
+  const deleteHarness = (server: string, rel: string, name: string) => {
+    api.machine<{ job: string }>(server, "deck.transfer.remove.start", { kind: "harness", items: [rel] })
+      .then(({ job }) => waitJob(() => api.machine(server, "deck.transfer.status", { job })))
+      .then((s) => { ended(s, "deleting"); refetchHarness(); })
+      .catch((e) => showError(`delete ${name}: ${String(e).replace(/^Error: /, "")}`));
   };
   const startHarnessTransfer = (items: string[], onConflict: "overwrite" | "skip" | "keep_both") => {
     const x = hx();
@@ -1017,6 +1061,39 @@ export default function App() {
   const activeAccount = () => accounts()?.accounts.find((a) => a.active);
   let deckTab: HTMLButtonElement | undefined;
   const anyDown = () => connected().some((s) => isDown(s.id));
+  // ---- RIG CONTROL: what each deck-server says about itself, and its reboot ----
+  const [rigInfo, setRigInfo] = createSignal<Record<string, RigInfo>>({});
+  const [rigPhase, setRigPhase] = createSignal<Record<string, RigPhase>>({});
+  const [rebootAsk, setRebootAsk] = createSignal<string[] | null>(null);
+  const rigIds = createMemo(() => connected().filter((s) => s.kind === "deck-server" && !isDown(s.id)).map((s) => s.id), [], { equals: (a, b) => a.join("|") === b.join("|") });
+  const readRigs = (ids: string[]) => Promise.all(ids.map((id) => api.machine<RigInfo>(id, "deck.server.info")
+    // A deck-server too old for this call cannot reboot itself either; a lost link keeps the last answer.
+    .catch((e) => (/unknown variant|invalid request/.test(String(e)) ? { version: "", updates: false } as RigInfo : null))
+    .then((i) => { if (i) setRigInfo((s) => ({ ...s, [id]: i })); })));
+  createEffect(() => { readRigs(rigIds()); });
+  // Another Deck may have synced, or the server restarted by itself.
+  const rigTimer = setInterval(() => readRigs(rigIds()), 60_000);
+  onCleanup(() => clearInterval(rigTimer));
+  const setPhase = (id: string, ph?: RigPhase) => setRigPhase((s) => { const n = { ...s }; if (ph) n[id] = ph; else delete n[id]; return n; });
+  const rigs: Rigs = {
+    info: (id) => rigInfo()[id],
+    phase: (id) => rigPhase()[id],
+    reboot: (id) => {
+      if (rigPhase()[id]?.state === "rebooting") return;
+      setPhase(id, { state: "rebooting" });
+      rebootRig((m) => api.machine<RigInfo>(id, m), sleep)
+        .then(async (i) => { setRigInfo((s) => ({ ...s, [id]: i })); setPhase(id, { state: "restored" }); await sleep(6000); if (rigPhase()[id]?.state === "restored") setPhase(id); })
+        .catch((e) => setPhase(id, { state: "failed", error: String(e).replace(/^Error: /, "") }));
+    },
+  };
+  const rebootPending = () => connected().some((s) => needsReboot(rigInfo()[s.id]));
+  /** SYNC wrote to these machines: offer the reboot for those whose server runs sessions on the old harness. */
+  const harnessApplied = async (ids: string[]) => {
+    const known = ids.filter((id) => rigIds().includes(id));
+    await readRigs(known);
+    const ask = known.filter((id) => needsReboot(rigInfo()[id]));
+    if (ask.length) setRebootAsk(ask);
+  };
   const scopeBad = () => (shown() === "all" ? anyDown() : isDown(shown()));
   const scopeLabel = () => {
     const s = shown();
@@ -1073,8 +1150,9 @@ export default function App() {
         )}</Reveal>
         <span class="sp" />
         <Pulse tree={tree()} />
-        <button class="gear" title="Preferences (Ctrl+,)" aria-label={`Preferences${anyDown() ? " — a server is unreachable" : ""}${offered().some((s) => s.new) ? " — new server found" : ""}`} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
+        <button class="gear" title="Preferences (Ctrl+,)" aria-label={`Preferences${anyDown() ? " — a server is unreachable" : ""}${offered().some((s) => s.new) ? " — new server found" : ""}${rebootPending() ? " — a server waits for a reboot" : ""}`} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
           <span aria-hidden="true">⚙</span>
+          <Show when={rebootPending()}><Warn title="harness synced: a server waits for a reboot (RIG CONTROL)" /></Show>
           <Show when={anyDown()}><i class="pip bad" /></Show>
           <Show when={!anyDown() && offered().some((s) => s.new)}><i class="pip new" /></Show>
         </button>
@@ -1087,10 +1165,10 @@ export default function App() {
       </header>
 
       <Show when={view() === "harness"}>
-        <HarnessView sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} />
+        <HarnessView sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
       </Show>
       <Show when={view() === "uplink"}>
-        <UplinkView sources={uplinkSources()} error={uplinkError()} onRemove={(id) => api.uplinkRemove(id).then((r) => setUplink(r.updates)).catch((e) => setUplinkError(String(e)))} onRefresh={() => refetchUplink()} />
+        <UplinkView sources={uplinkSources()} fresh={freshPulls()} error={uplinkError()} onRemove={(id) => api.uplinkRemove(id).then((r) => setUplink(r.updates)).catch((e) => setUplinkError(String(e)))} onRefresh={() => { void scanPulls().then(() => refetchUplink()); }} />
       </Show>
       <Show when={view() === "archive"}>
         <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
@@ -1178,8 +1256,11 @@ export default function App() {
             onScope={setScope} onConnect={connectServer} onManage={openPrefs} onClose={() => { setSrvMenu(false); deckTab?.focus(); }} />
         </div>
       </Reveal>
+      <Reveal as="window" when={rebootAsk()}>{(ids) => (
+        <RebootDialog servers={connected().filter((s) => ids().includes(s.id))} rigs={rigs} onClose={() => setRebootAsk(null)} />
+      )}</Reveal>
       <Reveal as="window" when={prefsOpen()}>
-        <Prefs view={servers()} panes={panesOf} scanning={scanning()} error={prefsError()} onScan={scanServers}
+        <Prefs rigs={rigs} view={servers()} panes={panesOf} scanning={scanning()} error={prefsError()} onScan={scanServers}
           onConnect={connectServer} onDisconnect={(id) => serverCall(api.serverDisconnect(id))} onStop={(id) => serverCall(api.serverStop(id))}
           onRename={(id, name) => serverCall(api.serverRename(id, name))}
           onForget={(id) => serverCall(api.serverForget(id))} onRemoveHost={(m) => serverCall(api.serverRemoveHost(m))}

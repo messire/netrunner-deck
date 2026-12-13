@@ -6,6 +6,8 @@ import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, ty
 import AddHostDialog from "./AddHostDialog";
 import Connections from "./Connections";
 import Secrets from "./Secrets";
+import RigControl, { Warn, type Rigs } from "./RigControl";
+import { needsReboot, type RigInfo } from "../rig";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES } from "../agent";
 import { modelChoices, type ChatDefaults } from "../chatDefaults";
 import type { NotifyKind, NotifySettings } from "../notify";
@@ -58,13 +60,15 @@ export default function Prefs(p: {
   onChatDefaults: (d: ChatDefaults) => void;
   /** Models the open sessions listed, for the CHAT model picker. */
   models: string[];
+  /** RIG CONTROL: each deck-server's state and its reboot. */
+  rigs: Rigs;
   onClose: () => void;
 }) {
   let panel!: HTMLDivElement;
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
-  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts">("servers");
+  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "rig">("servers");
   /** The row whose REMOVE MACHINE waits for a second click. */
   const [armed, setArmed] = createSignal<string | null>(null);
   const rows = kept(() => p.view?.servers ?? [], "id");
@@ -73,6 +77,7 @@ export default function Prefs(p: {
   const offered = () => rows().filter((s) => !s.connected);
   const online = () => connected().filter((s) => s.status.state === "online").length;
   const machines = () => machinesOf(rows());
+  const rebootPending = () => connected().some((s) => needsReboot(p.rigs.info(s.id)));
   /** SECRETS has unsaved edits: closing waits for SAVE or RELOAD. */
   const [secretsDirty, setSecretsDirty] = createSignal(false);
   const [held, setHeld] = createSignal(false);
@@ -106,7 +111,7 @@ export default function Prefs(p: {
     const hint = () => hintOf(s().status.error);
     // deck-server says which build it is and whether it keeps itself up to date.
     const [info] = createResource(() => (s().connected && s().kind === "deck-server" && s().status.state === "online" ? s().id : null),
-      (id) => api.machine<{ version: string; commit?: string | null; updates: boolean }>(id, "deck.server.info")
+      (id) => api.machine<RigInfo>(id, "deck.server.info")
         // A deck-server too old to answer does not update itself either.
         .catch((e) => (/unknown variant|invalid request/.test(String(e)) ? { version: "", commit: null, updates: false } : null)));
     return (
@@ -177,7 +182,21 @@ export default function Prefs(p: {
           <a class={section() === "accounts" ? "on" : ""} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>ACCOUNTS</a>
           <a class="soon">VIEW · soon</a>
           <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>NOTIFICATIONS</a>
+          <a class={section() === "rig" ? "on" : ""} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>RIG CONTROL<Show when={rebootPending()}><Warn title="a server waits for a reboot" /></Show></a>
         </nav>
+        <Show when={section() === "rig"}>
+          <div class="pbody">
+            <div class="phead">
+              <h3>RIG CONTROL</h3>
+              <Show when={rebootPending()}><Warn title="a server waits for a reboot" /></Show>
+              <span class="micro">your servers · reboot anytime</span>
+              <span class="sp" />
+              <button class="btn" aria-label="close" onClick={close}>✕</button>
+            </div>
+            <RigControl servers={connected()} rigs={p.rigs} />
+            <p class="micro">A session reads its harness once, when it boots. After SYNC writes to a machine, its server is marked until the next reboot.</p>
+          </div>
+        </Show>
         <Show when={section() === "connections"}>
           <div class="pbody">
             <div class="phead">

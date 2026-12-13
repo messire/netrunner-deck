@@ -14,6 +14,19 @@ pub use deck_accounts::uplink::{Sync, Update};
 pub struct Saved {
     #[serde(default)]
     pub updates: Vec<Update>,
+    /// `server|path|to` of entries the user removed, so a reflog scan does not bring them back.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dismissed: Vec<String>,
+}
+
+/// One pull's identity: the same checkout reaching the same commit.
+fn key_of(u: &Update) -> String {
+    format!(
+        "{}|{}|{}",
+        u.server.as_deref().unwrap_or(""),
+        u.path.to_lowercase(),
+        u.to
+    )
 }
 
 pub struct Store {
@@ -62,6 +75,99 @@ impl Store {
         self.edit(|s| s.updates.iter_mut().for_each(|u| u.seen = true))
     }
     pub fn remove(&self, id: &str) -> Result<Saved, String> {
-        self.edit(|s| s.updates.retain(|u| u.id != id))
+        self.edit(|s| {
+            let gone: Vec<String> = s
+                .updates
+                .iter()
+                .filter(|u| u.id == id)
+                .map(key_of)
+                .collect();
+            s.updates.retain(|u| u.id != id);
+            s.dismissed.extend(gone);
+            let n = s.dismissed.len();
+            if n > 600 {
+                s.dismissed.drain(..n - 600);
+            }
+        })
+    }
+    /// Pulls found in the checkouts' reflogs: the ones not logged yet (nor
+    /// removed by the user) are added, unseen. `None` when nothing was new.
+    pub fn merge_found(&self, found: Vec<Update>) -> Result<Option<Saved>, String> {
+        let have = |s: &Saved, u: &Update| {
+            let k = key_of(u);
+            s.updates.iter().any(|x| key_of(x) == k) || s.dismissed.contains(&k)
+        };
+        let fresh: Vec<Update> = {
+            let g = self
+                .saved
+                .lock()
+                .map_err(|_| "uplink poisoned".to_string())?;
+            found.into_iter().filter(|u| !have(&g, u)).collect()
+        };
+        if fresh.is_empty() {
+            return Ok(None);
+        }
+        self.edit(|s| {
+            for u in fresh {
+                if !have(s, &u) {
+                    s.updates.push(u);
+                }
+            }
+        })
+        .map(Some)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn upd(id: &str, path: &str, to: &str, at: u64) -> Update {
+        Update {
+            id: id.into(),
+            repo: "r".into(),
+            path: path.into(),
+            branch: "main".into(),
+            from: "a".into(),
+            to: to.into(),
+            at_ms: at,
+            commits: vec![],
+            seen: false,
+            server: Some("s1".into()),
+        }
+    }
+
+    #[test]
+    fn found_pulls_merge_once_and_removed_ones_stay_gone() {
+        let dir = std::env::temp_dir().join(format!("uplink-test-{}", std::process::id()));
+        let st = Store::open(&dir);
+        st.push(upd("deck", "C:/w/r", "bbb", 10)).unwrap();
+        // The pull Deck already logged, seen again in the reflog (other id, other case): skipped.
+        let added = st
+            .merge_found(vec![
+                upd("u1", "c:/w/r", "bbb", 10),
+                upd("u2", "C:/w/r", "ccc", 20),
+            ])
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            added
+                .updates
+                .iter()
+                .map(|u| u.to.as_str())
+                .collect::<Vec<_>>(),
+            ["ccc", "bbb"]
+        );
+        assert!(st
+            .merge_found(vec![upd("u2", "C:/w/r", "ccc", 20)])
+            .unwrap()
+            .is_none());
+        st.remove("u2").unwrap();
+        assert!(st
+            .merge_found(vec![upd("u2", "C:/w/r", "ccc", 20)])
+            .unwrap()
+            .is_none());
+        assert_eq!(st.get().updates.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

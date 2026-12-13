@@ -34,7 +34,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 /* Sidebar resize handle on its right edge (rows 2–3 of the frame; the titlebar spans both columns). */
 .side-grip{position:absolute;top:44px;bottom:34px;width:6px;cursor:col-resize;z-index:5;touch-action:none}
 .side-grip.right{left:auto}
-.side-grip:hover,.side-grip:active{background:linear-gradient(90deg,transparent,rgba(255,43,74,.45),transparent)}
+.side-grip:hover,.side-grip:active,.hgrip:hover,.hgrip:active{background:linear-gradient(90deg,transparent,rgba(255,43,74,.45),transparent)}
 /* Panel backdrops: anchored to the WINDOW (background-attachment: fixed), so a
    panel resize only reveals more or less of the picture — nothing slides.
    Left pins to the top-left corner at the panel's maximum width (a third of
@@ -274,11 +274,13 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .tr-btn.wt .ln{margin-left:12px;background:rgba(43,255,136,.6)}
 /* + OPEN REPOSITORY: a slanted yellow plate with a solid stripe before it,
    between two crimson lines. */
-.tr-btn.repo{--b:rgba(252,238,10,.5);--f:#211d0c;margin:16px 0 6px;color:var(--yel);gap:0}
-.tr-btn.repo:hover{--b:var(--yel);--f:#2e290e}
+.tr-btn.repo{--b0:rgba(252,238,10,.5);--f0:#211d0c;--b:var(--b0);--f:var(--f0);--hb:var(--yel);--hf:#2e290e;--ht:rgba(252,238,10,.55);--hi:rgba(252,238,10,.18);--ha:rgba(252,238,10,.5);margin:16px 0 6px;color:var(--yel);gap:0}
+.tr-btn.repo:hover{--b:var(--hb);--f:var(--hf)}
+/* The same button in cyan: + ADD ACCOUNT under the account cards. */
+.tr-btn.repo.cy{--b0:rgba(103,224,227,.5);--f0:#0c2022;--hb:var(--cy);--hf:#103236;--ht:rgba(103,224,227,.6);--hi:rgba(103,224,227,.2);--ha:rgba(103,224,227,.5);margin:10px 0 6px;color:var(--cy)}
 .tr-btn.repo .ln{background:rgba(255,43,74,.6)}
 .tr-btn.repo .acc{width:16px;height:26px;flex:none;margin:0 4px 0 6px;background:var(--b);clip-path:polygon(10px 0,100% 0,6px 100%,0 100%)}
-.tr-btn.repo .tab{color:var(--yel);font:600 12px var(--fm);letter-spacing:2px;padding:0 22px;justify-content:center;margin-right:6px;clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+.tr-btn.repo .tab{color:inherit;font:600 12px var(--fm);letter-spacing:2px;padding:0 22px;justify-content:center;margin-right:6px;clip-path:polygon(14px 0,100% 0,calc(100% - 14px) 100%,0 100%)}
 /* Hover on the three tree buttons: one short pass on entering, a smooth
    return on leaving; nothing moves or scales, only light runs over them.
    NEW SESSION: a solid frame fades in over the dashed one, the glow rises
@@ -303,16 +305,19 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .tr-btn.wt .ln:after{content:"";position:absolute;left:0;right:0;top:-1px;height:3px;pointer-events:none;background:linear-gradient(90deg,transparent,var(--grn) 45% 55%,transparent) no-repeat -56px 0/56px 100%;filter:drop-shadow(0 0 3px var(--grn))}
 .tr-btn.wt:hover .ln:after{animation:tr-pulse .3s ease-out 1}
 @keyframes tr-pulse{from{background-position:-56px 0}to{background-position:calc(100% + 56px) 0}}
-/* OPEN REPOSITORY: plate and stripe brighten, and the two side lines light
-   up from the plate outwards. */
-.tr-btn.repo:hover .tab{text-shadow:0 0 6px rgba(252,238,10,.55)}
-.tr-btn.repo:hover .tab:before{box-shadow:inset 0 0 12px rgba(252,238,10,.18)}
-.tr-btn.repo:hover .acc{box-shadow:0 0 8px rgba(252,238,10,.5)}
+/* OPEN REPOSITORY / ADD ACCOUNT: plate and stripe brighten, one scan crosses
+   the plate, and the two side lines light up from the plate outwards. The
+   palette comes from the variables on .tr-btn.repo (yellow) or .repo.cy. */
+.tr-btn.repo:hover .tab{text-shadow:0 0 6px var(--ht)}
+.tr-btn.repo:hover .tab:before{box-shadow:inset 0 0 12px var(--hi)}
+.tr-btn.repo:hover .acc{box-shadow:0 0 8px var(--ha)}
+.tr-btn.repo .tab:after{content:"";position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:linear-gradient(100deg,transparent 15%,var(--hi) 35%,var(--ht) 50%,var(--hi) 65%,transparent 85%) no-repeat -70% 0/34% 100%}
+.tr-btn.repo:hover .tab:after{animation:tr-scan .3s ease-out 1}
 .tr-btn.repo .ln:after{content:"";position:absolute;left:0;right:0;top:0;height:1px;pointer-events:none;background:linear-gradient(var(--red),var(--red)) no-repeat right/0 100%;box-shadow:0 0 0 transparent;transition:background-size .25s ease-out}
 .tr-btn.repo .ln:last-child:after{background-position:left}
 .tr-btn.repo:hover .ln:after{background-size:100% 100%}
 @media (prefers-reduced-motion: reduce){
-  .tr-btn.ss-new:hover:after,.tr-btn.wt:hover .ln:after{animation:none}
+  .tr-btn.ss-new:hover:after,.tr-btn.wt:hover .ln:after,.tr-btn.repo:hover .tab:after{animation:none}
   .tr-btn.repo .ln:after,.tr-btn.ss-new:before{transition:none}
 }
 .tag.w{color:var(--red)}.tag.b{color:var(--org)}
@@ -358,55 +363,16 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .arc-head{display:flex;align-items:center;gap:16px;margin-bottom:10px}
 .arc-head .micro{font-size:12.5px}
 .arc-empty{margin-top:40px;text-align:center;color:var(--mut);letter-spacing:2px;font-size:16px}
-.arow{display:flex;align-items:center;gap:12px;padding:6px 12px 6px 14px;min-height:36px;position:relative;isolation:isolate;margin:6px 0 6px 18px;--pc:rgba(255,43,74,.5);--pf:rgba(14,5,9,.75)}
-.arow:after{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--pc);background:linear-gradient(135deg,var(--pc) 8.1px,transparent 8.1px),var(--pf);clip-path:polygon(12px 0,100% 0,100% 100%,0 100%,0 12px)}
-.arow:before{content:"";position:absolute;left:-17px;top:6px;width:9px;height:calc(100% - 12px);background:rgba(255,43,74,.5);clip-path:polygon(0 0,100% 25%,100% 100%,0 75%)}
-.arow:hover{--pf:linear-gradient(90deg,rgba(192,19,42,.55),rgba(90,12,28,.35));--pc:var(--red)}
-.arow.head{min-height:26px;margin:0 0 4px 18px;font:11.5px var(--fm);letter-spacing:1.5px;color:var(--mut)}
-.arow.head:after,.arow.head:before{display:none}
-.arow.repo{cursor:grab;min-height:40px}
-.arow.repo.open{--pc:#FF6B7A}
-.arow.wt{cursor:pointer;margin-left:48px}
-.arow.wt.open{--pc:#FF6B7A}
-.arow.sess{margin-left:78px;align-items:flex-start}
-.arow.sess.dim{opacity:.55}
-.arow .tw{width:22px;flex:none;color:var(--cy);font-size:16px;line-height:1;text-align:center;order:50}
-.arow.repo .tw,.arow.wt .tw{margin-left:auto}
-.arow.repo .sp,.arow.wt .sp{flex:0}
-.arow.grp{margin:16px 0 8px 18px;min-height:40px;position:sticky;top:0;z-index:2;cursor:default}
-.arow.grp{--pf:rgba(14,5,9,.8);--pc:rgba(103,224,227,.6)}
-.arow.grp:hover{--pf:rgba(103,224,227,.08);--pc:var(--cy)}
-.arow.grp.over{--pf:rgba(252,238,10,.16);--pc:var(--yel)}
-.arow.grp.over:after{border-style:dashed}
-.arow.grp.hid .gn{color:var(--mut);text-decoration:line-through}
-.arow.grp .tw{order:0;margin-left:0}
-.arow .gn{color:var(--cy);font-size:16px;letter-spacing:3px;text-transform:uppercase}
-.arow.repo.drag{opacity:.5}
 .asel{font:12.5px var(--fm);letter-spacing:1px;padding:3px 6px;margin-left:6px;border:1px solid var(--line);color:var(--mut);background:#120A10;cursor:pointer}
 .asel:hover{border-color:var(--tcy);color:var(--cy)}
-.abtn.eye{border-color:var(--yel);color:var(--yel)}
-.arow .nm{font-weight:700;letter-spacing:.4px}
-.arow .rn{color:var(--yel);font-size:16px;letter-spacing:2px;text-transform:uppercase}
-.arow .wtn{color:var(--grn);font-size:15px;letter-spacing:1px;text-transform:uppercase}
-.arow .cnt,.arow .when{color:var(--yel)}
-.arow .gem{width:10px;height:10px;transform:rotate(45deg);display:inline-block;border:1px solid var(--tcy);flex:none}
-.arow .gem.root{background:var(--tcy)}
-.arow .path{font-size:12.5px;max-width:40%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.arow .mono{font:12.5px var(--fm);color:var(--cy);white-space:nowrap}
-.arow.sess .tw{display:none}
-.arow .id{width:84px;flex:none}
-.arow .desc{flex:1;min-width:0;line-height:1.4;color:var(--txt)}
-.arow .desc .tabname{display:inline-block;margin-right:10px;padding:0 6px;border:1px solid var(--tcy);color:var(--cy);font:600 12px var(--fh);letter-spacing:1px;text-transform:uppercase;vertical-align:1px}
-.arow .desc.pending{color:var(--mut);font-style:italic}
-.arow .desc.failed{color:var(--org)}
-.arow .desc.none{color:var(--mut)}
-.arow .desc.prompt{opacity:.85}
-.arow .cnt{width:60px;flex:none;text-align:right}
-.arow .when{width:120px;flex:none;text-align:right}
-.arow .stat{width:150px;flex:none}
-.arow .acts{flex:none;white-space:nowrap;min-width:330px;text-align:right}
-.arow .src{font:10.5px var(--fm);letter-spacing:1px;padding:0 5px;border:1px solid var(--line);color:var(--mut)}
-.arow .src.herdr{border-color:var(--tcy);color:var(--tcy)}
+.ss.as .desc{flex:1;min-width:0;line-height:1.4;color:var(--txt)}
+.ss.as .desc .tabname{display:inline-block;margin-right:10px;padding:0 6px;border:1px solid var(--tcy);color:var(--cy);font:600 12px var(--fh);letter-spacing:1px;text-transform:uppercase;vertical-align:1px}
+.ss.as .desc.pending{color:var(--mut);font-style:italic}
+.ss.as .desc.failed{color:var(--org)}
+.ss.as .desc.none{color:var(--mut)}
+.ss.as .desc.prompt{opacity:.85}
+/* Small outlined tag (LOCAL, file type). */
+.src{font-size:10.5px;font-family:var(--fm);letter-spacing:1px;padding:0 5px;border:1px solid var(--line);color:var(--mut)}
 .arc-q{width:320px;background:rgba(18,10,16,.8);border:1px solid var(--line);color:var(--txt);font:14px var(--ft);padding:5px 9px;outline:none}
 .arc-q:focus{border-color:var(--cy)}
 .abtn{font:12.5px var(--fm);letter-spacing:1px;padding:4px 10px;margin-left:6px;border:1px solid var(--tcy);color:var(--cy);background:none;cursor:pointer}
@@ -414,6 +380,11 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .abtn:disabled{opacity:.4;cursor:default}
 .abtn.ok{border-color:var(--grn);color:var(--grn)}
 .abtn.danger{border-color:var(--dred);color:#FF6B7A}
+.abtn.ok:hover:not(:disabled){background:rgba(43,255,136,.1)}
+.abtn.danger:hover:not(:disabled){background:rgba(255,43,74,.12);border-color:var(--red)}
+.abtn:focus-visible{outline:1px solid currentColor;outline-offset:2px}
+/* A destructive button's label and CONFIRM share one cell: arming keeps its width. */
+.dz{display:inline-grid}.dz>*{grid-area:1/1}.dz>.off{visibility:hidden}
 .abtn.armed{background:var(--red);border-color:var(--red);color:#120A10}
 /* in-app prompt (archive groups) */
 .veil{position:fixed;inset:0;z-index:50;background:rgba(11,6,9,.72);display:grid;place-items:center;backdrop-filter:blur(2px)}
@@ -660,44 +631,110 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 
 /* ---- harness view ---------------------------------------------------------- */
 .harness{display:flex;flex-direction:column;min-height:0;overflow:hidden}
-.hsplit{display:grid;grid-template-columns:minmax(380px,46%) 1fr;gap:14px;min-height:0;flex:1}
-.hlist{overflow:auto;min-height:0;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+/* Catalogue | divider (dragged, double-click resets) | viewer. */
+.hsplit{display:grid;grid-template-columns:minmax(380px,46%) 14px minmax(0,1fr);min-height:0;flex:1}
+.hlist{overflow:auto;min-height:0;padding-right:6px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;scrollbar-gutter:stable}
+.hgrip{cursor:col-resize;touch-action:none;margin:0 4px}
 .hview{min-height:0;overflow:auto;border:1px solid var(--line);background:rgba(10,5,8,.6);padding:12px 16px;scrollbar-width:thin;scrollbar-color:var(--line) transparent;user-select:text}
-.hvh{display:flex;align-items:center;gap:12px;padding-bottom:8px;margin-bottom:10px;border-bottom:1px solid var(--line);color:var(--mut)}
-.hvh .nm{color:var(--yel);font-weight:700;letter-spacing:1px;font-size:16px}
-.hvh .path{font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.hraw{margin:0;white-space:pre-wrap;word-break:break-word;font:13.5px var(--fm);color:var(--txt);line-height:1.45}
+.hraw{margin:0;white-space:pre-wrap;word-break:break-word;font-size:13.5px;font-family:var(--fm);color:var(--txt);line-height:1.45}
 .hmd{font-size:15px;line-height:1.5;color:var(--txt)}
-.hsec{margin:16px 0 6px 18px;font:12.5px var(--fm);letter-spacing:2px;color:var(--cy)}
+.hsec{margin:16px 0 6px 2px;font-size:12.5px;letter-spacing:2px;color:var(--cy)}
+.hsec.click{cursor:pointer;user-select:none}
 .hsec.hid{color:var(--mut);text-decoration:line-through}
 .hsec .mono{color:var(--mut);margin-left:8px;font:inherit}
-.arow.hrepo{margin-left:18px}
-.arow.hrepo .pn{color:var(--org);font-size:16px;letter-spacing:2px;text-transform:uppercase;font-weight:700}
-.arow.hrepo .path{max-width:38%}
-.arow.hrepo .tw{margin-left:0}
-.hkind{margin:2px 0 6px 48px}
-.hkl{font:11.5px var(--fm);letter-spacing:2px;color:var(--grn);margin:8px 0 2px 18px}
-.hkl .mono{color:var(--mut);margin-left:6px;font:inherit}
-.arow.hitem{margin:4px 0 4px 18px;min-height:32px;padding:4px 12px 4px 14px;cursor:pointer;align-items:center}
-.arow.hitem .nm{color:var(--txt);font-weight:600}
-.arow.hitem.sel{--pf:linear-gradient(90deg,#C0132A,#8a0e22);--pc:#FF6B7A}
-.arow.hitem.sel .nm,.arow.hitem.sel .mono{color:#120A10}
-.hnone{margin:4px 0 10px 66px;color:var(--mut);font-style:italic}
+/* Repository: the session tree's frame (.rp-hd), one height for all, name over path. */
+.rp-hd.hrp{height:50px;box-sizing:border-box;margin:12px 0 10px;padding:0 12px 0 18px;text-transform:none}
+.hrp-tx{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:center;gap:3px}
+.hrp-tx .nm{flex:none;line-height:1.15;text-transform:uppercase}
+.hrp-path{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px;line-height:1.15;font-family:var(--fm);color:var(--mut);letter-spacing:.3px}
+.hrp-miss{color:var(--org);flex:none}
+.rp-hd.hrp .abtn,.rp-hd.hrp .asel{flex:none;margin-left:0}
+.rp-hd.hrp .cnt{min-width:20px;text-align:right}
+.rp-hd.hrp.personal .nm,.rp-hd.hrp.personal .cnt,.rp-hd.hrp.personal .tg{color:var(--org)}
+.hrp-grp>.rp-body{margin:0 0 4px 8px}
+/* Kind: the worktree tab (.wt-hd), its rule, count and arrow. */
+.hcat .wt-tab{max-width:60%}
+.hcat .wt-tab .nm{font-size:13px}
+.hcat .wt-body{padding-top:4px}
+/* File: a chamfered session row (.ss) without the state box beside it;
+   name, tags, description, then date and size in fixed columns. */
+.ss.hf{height:28px;gap:6px;padding-right:8px}
+.ss.hf .nm{flex:0 1 auto;max-width:48%;font-size:13px}
+.ss.hf .src{flex:none}
+.hf-tags{display:flex;gap:2px;flex:0 1 auto;min-width:0;overflow:hidden}
+.ss.hf .hdesc{flex:1 1 0;margin-left:4px}
+.hf-when,.hf-size{flex:none;text-align:right;font-size:11.5px;font-family:var(--fm);color:var(--mut);letter-spacing:.3px}
+.hf-when{width:92px}.hf-size{width:52px}
+.ss.hf.sel .hdesc,.ss.hf.sel .hf-when,.ss.hf.sel .hf-size,.ss.hf.sel .src{color:#120A10;border-color:#120A10}
+.ss.hf.sel .chip{border-color:#120A10;color:#120A10;background:rgba(0,0,0,.15)}
+.hnone{margin:4px 0 10px 18px;color:var(--mut);font-style:italic}
+/* Viewer header: name and type, path, tags; size and date in a column at the right. */
+.hvh{display:flex;align-items:flex-start;gap:16px;padding-bottom:10px;margin-bottom:10px;border-bottom:1px solid var(--line);color:var(--mut)}
+.hvh-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.hvh-t{display:flex;align-items:center;gap:8px;min-width:0}
+.hvh-t .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--cy);font-weight:700;letter-spacing:1px;font-size:16px;text-transform:uppercase}
+.hvh-k{flex:none;color:var(--grn);font-size:11.5px;letter-spacing:1.5px}
+.hvh-t .src{flex:none}
+.hvh-p{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-family:var(--fm)}
+.hvh-tags{display:flex;flex-wrap:wrap;gap:4px}
+.hvh-tags .chip{margin-left:0;cursor:default}
+.hvh-m{flex:none;display:grid;grid-template-columns:auto auto;gap:3px 10px;font-size:12px;font-family:var(--fm);color:var(--txt);text-align:right}
+.hvh-m .l{color:var(--mut);font-size:10.5px;letter-spacing:1.5px;align-self:center}
+/* YAML frontmatter: a compact key / value block above the document. */
+.hfm{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 14px;margin:0 0 12px;padding:8px 12px;border:1px solid var(--line);border-left:2px solid var(--grn);background:rgba(14,5,9,.6);font-size:12.5px;font-family:var(--fm);line-height:1.4}
+.hfm dt{color:var(--grn);letter-spacing:.5px}
+.hfm dd{margin:0;color:var(--txt);white-space:pre-wrap;overflow-wrap:anywhere}
 .chip{display:inline-block;flex:none;padding:0 7px;border:1px solid var(--tcy);color:var(--cy);background:rgba(103,224,227,.08);font:12px var(--fm);letter-spacing:.5px;line-height:18px;cursor:pointer;margin-left:2px}
 .chip:hover{background:rgba(103,224,227,.22)}.chip i{font-style:normal;color:var(--mut);margin-left:3px}
 .chip.on{border-color:var(--yel);color:var(--yel);background:rgba(252,238,10,.12)}.chip.on i{color:var(--yel)}
-.arow.hitem.sel .chip{border-color:#120A10;color:#120A10;background:rgba(0,0,0,.15)}
 .hdesc{color:var(--mut);font-size:13px;margin-left:8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
-.arow.hitem .sp{flex:0}
 .htags{display:flex;flex-wrap:wrap;gap:4px;margin:6px 0 2px 66px}
 .htags.global{margin:0 0 10px 18px;padding:8px 10px;border:1px solid var(--line);background:rgba(10,5,8,.5)}
 .chip.clear{border-color:var(--red);color:var(--red);background:transparent}
 
+/* ---- archive view: the session tree's shapes on one column grid ---------- */
+/* ID | DESCRIPTION | SESS | LAST ACTIVE | STATUS | ACTIONS. Every level ends
+   with the same fixed columns, so they line up whatever the indent. */
+.archive{--ac-id:84px;--ac-cnt:56px;--ac-when:116px;--ac-stat:132px;--ac-acts:290px}
+.ac-head{display:grid;grid-template-columns:var(--ac-id) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;padding:0 12px 0 30px;margin:0 0 2px;font-size:11.5px;font-family:var(--fm);letter-spacing:1.5px;color:var(--mut)}
+.ac-head .r,.ac-cnt,.ac-when{text-align:right}
+.ac-cnt,.ac-when,.ac-stat,.ac-id{flex:none;font-size:12.5px;font-family:var(--fm);white-space:nowrap}
+.ac-cnt{width:var(--ac-cnt);color:var(--yel)}.ac-cnt .m{color:var(--mut)}
+.ac-when{width:var(--ac-when);color:var(--yel)}
+.ac-stat{width:var(--ac-stat);color:var(--cy);overflow:hidden;text-overflow:ellipsis}
+.ac-stat.restored{color:var(--grn)}
+.ac-id{color:var(--cy);overflow:hidden;text-overflow:ellipsis}
+.ac-acts{flex:none;width:var(--ac-acts);display:flex;align-items:center;justify-content:flex-end;gap:6px;white-space:nowrap}
+.ac-acts .abtn,.ac-acts .asel{margin-left:0}
+/* Group: the full-width section header (sticky while its repos scroll). */
+.plate.sec.agrp{position:sticky;top:0;z-index:3;margin:14px 0 6px}
+.plate.sec.agrp .agrp-n{flex:none;font-size:11.5px;font-family:var(--fm);font-weight:400;letter-spacing:1px;color:var(--mut);text-transform:none}
+.plate.sec.agrp .sp{flex:1}
+.plate.sec.agrp .abtn{margin-left:0;padding:2px 8px}
+.plate.sec.agrp .arr{margin-left:0}
+.plate.sec.agrp.hid .sh-t{color:var(--mut);text-decoration:line-through}
+.plate.sec.agrp.over:before{background-color:#2a2608}
+.plate.sec.agrp.over{background:var(--yel)}
+/* Repository: .rp-hd + the harness's name-over-path (.hrp); dragged onto a group. */
+.rp-hd.arp{gap:10px;cursor:grab}
+.rp-hd.arp.drag{opacity:.5}
+/* Worktree: .wt-hd; its checkout path after the tab. */
+.wt-hd.awt{gap:10px;padding-right:12px}
+.awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;font-family:var(--fm);color:var(--mut)}
+/* Session: a chamfered .ss row, grown to the text, on the column grid; no state box. */
+.ss.as{display:grid;grid-template-columns:var(--ac-id) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;align-items:start;height:auto;min-height:30px;margin:0 0 5px;padding:6px 12px 6px 11px;white-space:normal;cursor:default}
+.ss.as>*{width:auto;line-height:20px}
+/* No arrow on a session: its buttons keep clear of the arrow column above. */
+.ss.as .ac-acts{line-height:normal;min-height:20px;padding-right:20px}
+.ss.as .desc{flex:none;overflow-wrap:anywhere}
+.ss.as:hover{--pc:var(--red);--pf:rgba(192,19,42,.14)}
+.ss.as.dim{opacity:.55}
+
 /* ---- type roles --------------------------------------------------------------- */
-.logo,.vtab,.plate,.th,.row .nm,.arow .nm,.arow .rn,.arow .wtn,.arow .gn,.arow.hrepo .pn,.bio .acc,.bio .tag,.hsec,.hkl,.zone,.dlgt,.msg .who,.fold b,.tool-head b,.abtn,.chat-blocked,.hvh .nm,.tab,.kbar b{font-family:var(--fh);font-weight:600}
-.row .nm,.arow .rn,.arow .gn,.arow.hrepo .pn,.vtab,.logo{font-weight:600}
+.logo,.vtab,.plate,.th,.row .nm,.bio .acc,.bio .tag,.hsec,.hkl,.zone,.dlgt,.msg .who,.fold b,.tool-head b,.abtn,.chat-blocked,.hvh .nm,.tab,.kbar b{font-family:var(--fh);font-weight:600}
+.row .nm,.vtab,.logo{font-weight:600}
 /* reading text */
-.msg .bub,.chat-input textarea,.chat-hl,.mdtext,.hmd,.arow .desc,.hdesc,.msg.sys{font-family:var(--ft)}
+.msg .bub,.chat-input textarea,.chat-hl,.mdtext,.hmd,.ss.as .desc,.hdesc,.msg.sys{font-family:var(--ft)}
 .msg .bub{font-size:14.5px;line-height:1.55}
 .mdtext code,.mdtext pre,.tool-io,.hraw,.utext code{font-family:var(--fm)}
 
@@ -772,12 +809,31 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 @keyframes tk-ghost-m{0%,100%{opacity:0;transform:none}8%,12%{opacity:.8;transform:translate(2px,0)}50%,53%{opacity:.7;transform:translate(-2px,0)}85%,89%{opacity:.8;transform:translate(1.5px,-.5px)}}
 
 /* ---- uplink view ------------------------------------------------------------------ */
-.upd{margin-bottom:14px}
-.upd.fresh .upd-head{--pc:var(--grn)}
-.upd-head .range{color:var(--yel)}
-.upd-row{margin-left:48px;min-height:32px;padding:4px 12px 4px 14px;align-items:center}
-.upd-row .pr{width:84px;flex:none;color:var(--cy)}.upd-row .pr a{color:var(--cy);text-decoration:none;border-bottom:1px dotted var(--tcy)}.upd-row .pr a:hover{color:var(--yel);border-color:var(--yel)}
-.upd-row .author{color:var(--mut);flex:none;margin-left:12px}
+/* A pull: .rp-hd frame (name over path, as in HARNESS), the branch on a
+   small .wt-tab, the range FROM → TO, then commits / date / remove at the
+   right. Commits: .ss.as rows on PR / DESCRIPTION / AUTHOR / DATE; the last
+   column stands under the remove button so the dates line up. */
+.uplink{--up-author:150px;--up-x:30px}
+.ac-head.upc,.ss.as.upc{grid-template-columns:var(--ac-id) minmax(0,1fr) var(--up-author) var(--ac-when) var(--up-x)}
+.ac-head.upc{padding-left:30px}
+.upl{margin-bottom:10px}
+.rp-hd.upd-hd{gap:10px;cursor:default}
+.upd-t{display:flex;align-items:center;gap:10px;min-width:0}
+.upd-t>.nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wt-tab.upd-br{height:18px;max-width:45%;flex:0 1 auto;padding:0 16px 0 7px;clip-path:polygon(0 0,calc(100% - 9px) 0,100% 100%,0 100%)}
+.wt-tab.upd-br .nm{font-size:12px}
+.upd-new{flex:none;font-size:10.5px;font-family:var(--fm);font-weight:600;letter-spacing:1.5px;line-height:1;padding:2px 5px;color:#120A10;background:var(--yel);box-shadow:0 0 6px rgba(252,238,10,.55);animation:q-lift1 3.2s ease-in-out infinite}
+.upd-range{flex:none;display:flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--line);background:rgba(14,5,9,.6);font-size:12.5px;font-family:var(--fm)}
+.upd-range .f{color:var(--cy)}.upd-range .t{color:var(--yel)}.upd-range i{font-style:normal;color:var(--mut)}
+.upd-x{flex:none;width:var(--up-x);padding:2px 0;margin-left:0;text-align:center}
+.upd-list{margin-left:8px;padding:2px 0 2px 10px;border-left:1px solid rgba(255,43,74,.6)}
+.upl.fresh .upd-list{border-left-color:var(--yel)}
+.upc-ref a{color:var(--cy);text-decoration:none;border-bottom:1px dotted var(--tcy);transition:color .2s,text-shadow .2s,border-color .2s}
+.upc-ref a:hover{color:#BFFCFD;border-color:var(--cy);text-shadow:0 0 6px rgba(103,224,227,.8)}
+.upc-author{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;font-family:var(--fm);color:var(--mut)}
+.ss.as{transition:background-color .2s}
+.ss.as:after{transition:border-color .2s}
+@media (prefers-reduced-motion: reduce){.upd-new{animation:none}}
 .git{font:600 11px var(--fm);padding:0 5px;border:1px solid currentColor;flex:none;letter-spacing:.5px;line-height:1;box-sizing:border-box;height:16px;display:inline-flex;align-items:center}
 .git.behind{color:var(--org)}.git.ahead{color:var(--cy)}
 .row.sel .git{color:#120A10!important;border-color:#120A10}
@@ -1179,3 +1235,121 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
   .bio .qrow.cmp{grid-template-rows:auto;align-items:center}
   .bio .qrow.cmp .seg{display:none}
 }
+
+/* Section headers (SESSIONS / ACCOUNTS / SESSION MAP): the fold arrow sits at the
+   right edge and turns 90° with the content's fold (150 ms, same easing as Reveal);
+   hover lights the plate and sends one scan across it (300 ms). Nothing runs idle. */
+/* The sidebar keeps its scrollbar gutter, so headers do not change width when a fold adds or removes the scrollbar. */
+.side{scrollbar-gutter:stable}
+.plate.sec{display:flex;align-items:center;gap:10px;flex:1 1 100%;min-width:0;box-sizing:border-box;height:31px;padding:0 12px 0 15px;line-height:1}
+.plate.sec:before{transition:box-shadow .3s,background-color .3s}
+.plate.sec .sh-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:text-shadow .3s}
+.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:polygon(2px 0,12px 6px,2px 12px);transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
+.arr.on{transform:rotate(90deg);transition-timing-function:cubic-bezier(.2,.7,.2,1)}
+.plate.sec .arr{margin-left:auto}
+/* SESSIONS-style mode "active only" on a repository / worktree toggle. */
+.arr.dia{clip-path:polygon(6px 1px,11px 6px,6px 11px,1px 6px)}
+.rp-hd .tg .arr,.wt-hd .tg .arr{margin:auto}
+/* Mode badge: smaller than the title, no frame, a thin divider before the arrow. */
+.plate.sec .md{margin-left:auto;font-size:10.5px;font-weight:600;line-height:1;letter-spacing:1px;padding:2px 3px;white-space:nowrap}
+.plate.sec .md~.arr{margin-left:0}
+.plate.sec .sh-div{flex:none;width:1px;height:14px;background:currentColor;opacity:.45}
+.plate.sec .sh-scan{--sw:48px;position:absolute;inset:0;pointer-events:none;mix-blend-mode:screen;background:linear-gradient(90deg,transparent,rgba(103,224,227,.5),transparent) no-repeat calc(-1 * var(--sw)) 0/var(--sw) 100%}
+.plate.sec:hover:before{box-shadow:inset 0 0 12px rgba(103,224,227,.35);background-color:#10262a}
+.plate.sec:hover .sh-t{text-shadow:0 0 6px rgba(103,224,227,.8)}
+.plate.sec:hover .sh-scan{animation:q-scan .3s ease-out 1}
+@media (prefers-reduced-motion: reduce){
+  .arr,.plate.sec:before,.plate.sec .sh-t{transition:none}
+  .plate.sec:hover .sh-scan{animation:none}
+}
+
+/* HARNESS › SYNC: two machines' personal harness side by side (status, both hashes, action per row). */
+.hs-mode{display:flex;flex:none}.hs-mode .abtn{margin-left:0}.hs-mode .abtn+.abtn{border-left:0}
+.hs-mode .abtn.on{background:var(--cy);border-color:var(--cy);color:#120A10;cursor:default}
+.hsync .arc-head>*{white-space:nowrap;flex:none}
+.hsync .arc-head .hs-q{flex:0 1 220px;width:auto;min-width:120px}
+.hs-pair{display:flex;align-items:center;gap:6px}
+.hs-pair .asel{margin-left:0;color:var(--cy);border-color:var(--tcy)}
+.hs-pair .abtn{margin-left:0}
+.hs-split{grid-template-columns:minmax(520px,58%) 14px minmax(0,1fr)}
+.hs-sum{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 10px 18px;padding:8px 10px;border:1px solid var(--line);background:rgba(10,5,8,.5)}
+.hs-sum>.micro{margin-right:8px}
+.chip.hs-f{border-color:var(--c);color:var(--c);background:transparent}
+.chip.hs-f.on{background:var(--c);color:#120A10}.chip.hs-f.on i{color:#120A10}
+.hsync{--hs:126px minmax(0,1fr) 62px 66px 66px 150px}
+.hs-cols{display:grid;grid-template-columns:var(--hs);gap:8px;padding:0 8px 2px 30px;font-family:var(--fm);font-size:10.5px;letter-spacing:1px;color:var(--mut);overflow:hidden;white-space:nowrap}
+.hs-cols>span{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.ss.hs-row{display:grid;grid-template-columns:var(--hs);gap:8px;height:30px;padding:0 8px 0 11px}
+.ss.hs-row .nm{font-size:13px}
+.ss.hs-row.dim{opacity:.55}
+.hs-h{font-family:var(--fm);font-size:11.5px;color:var(--mut);letter-spacing:.3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-h.on{color:var(--txt)}
+.hs-act{display:block;padding:2px 6px;font-size:11px;letter-spacing:.6px;border:1px solid var(--line,#5a2030);color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;cursor:pointer;user-select:none;text-align:center;transition:color .15s,border-color .15s,background .15s}
+.hs-act.on{color:var(--c);border-color:var(--c)}
+.hs-act:hover{background:color-mix(in srgb,var(--c) 12%,transparent)}
+.hs-also{margin-left:10px;font-size:10.5px;letter-spacing:.4px;color:var(--yel);text-transform:none;font-weight:400}
+.hs-also.same{color:var(--mut)}
+.abtn.hs-bulk{padding:1px 8px;font-size:10px;margin-left:6px;flex:none}
+.hs-pill{font-family:var(--fm);font-size:10.5px;font-weight:600;letter-spacing:1px;color:var(--c);border:1px solid var(--c);padding:0 5px;line-height:17px;white-space:nowrap;justify-self:start;flex:none}
+.hs-pill.fill{background:var(--c);color:#120A10}
+.ss.hs-row.sel .hs-pill,.ss.hs-row.sel .hs-h{color:#120A10;border-color:#120A10}
+.ss.hs-row.sel .hs-pill.fill{background:#120A10;color:#FF6B7A}
+.ss.hs-row.sel .asel{color:#120A10;border-color:#120A10;background:rgba(0,0,0,.12)}
+.hs-same{margin:4px 0 8px 10px;font-family:var(--fm);font-size:12px;color:var(--mut);cursor:pointer}
+.hs-same:hover{color:var(--cy)}
+.hs-never{margin:22px 0 8px 18px;padding:10px 12px;border:1px dashed var(--line);color:var(--mut);font-size:13px}
+.hs-never .hd{font-weight:700;font-size:12.5px;letter-spacing:2px;color:var(--org);margin-bottom:6px}
+.hs-never .k{display:inline-block;margin:2px 6px 2px 0;padding:0 6px;border:1px solid var(--line);font-family:var(--fm);font-size:11.5px;color:var(--txt)}
+.hs-never .m{margin-top:6px}
+.hs-tri{display:grid;grid-template-columns:1fr 30px 1fr 30px 1fr;align-items:stretch;margin:4px 0 14px}
+.hs-tri .m{border:1px solid var(--line);background:rgba(14,5,9,.6);padding:7px 10px;min-width:0}
+.hs-tri .m .l{font-family:var(--fm);font-size:10.5px;letter-spacing:1.5px;color:var(--mut)}
+.hs-tri .m .n{font-weight:700;font-size:13px;letter-spacing:1px;color:var(--cy);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-tri .m .h{font-family:var(--fm);font-size:13px;color:var(--txt)}
+.hs-tri .m .w{font-family:var(--fm);font-size:11px;color:var(--mut)}
+.hs-tri .m.base .n{color:var(--mut)}
+.hs-tri .m.ch{border-color:var(--c)}.hs-tri .m.ch .h{color:var(--c)}
+.hs-tri .ar{display:grid;place-items:center;font-family:var(--fm);font-weight:700;font-size:15px;color:var(--mut)}
+.hs-sub{font-weight:700;font-size:12.5px;letter-spacing:2px;color:var(--cy);margin:16px 0 6px}
+.hs-resolve{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.hs-resolve .abtn{margin-left:0}
+.hs-file{font-family:var(--fm);font-size:12px;color:var(--mut);margin:10px 0 4px}
+.hs-diff{font-family:var(--fm);font-size:12.5px;line-height:1.55;background:rgba(0,0,0,.45);border:1px solid var(--line);padding:6px 0;white-space:pre;overflow:auto}
+.hs-diff div{padding:0 10px}
+.hs-diff .add{color:var(--grn);background:rgba(43,255,136,.07)}
+.hs-diff .del{color:#FF6B7A;background:rgba(255,43,74,.08)}
+.hs-diff .same{color:var(--mut)}
+.hs-diff .f{color:var(--tcy);font-style:italic}
+.hs-plan{max-height:340px}
+.hs-pg .hd{display:flex;gap:8px;align-items:center;font-weight:700;font-size:12.5px;letter-spacing:1.5px;color:var(--c);padding:4px 10px}
+.hs-pg .xfer-row{cursor:default}
+
+/* C X P G: which AI client uses the object */
+.hs-cl{display:flex;gap:3px;font-family:var(--fm);font-size:10.5px;font-style:normal}
+.hs-cl i{font-style:normal;width:12px;text-align:center;color:var(--mut);opacity:.6}
+.hs-cl i.on{color:var(--cy);opacity:1}
+.hs-cl i.off{opacity:.35}
+.ss.hs-row.sel .hs-cl i{color:#120A10}
+.hs-clients{display:grid;gap:2px;margin:4px 0 10px}
+.hs-clients>div{display:grid;grid-template-columns:16px 96px minmax(0,1fr) auto;gap:8px;align-items:center;font-size:12px;padding:3px 6px;border-left:2px solid var(--cy);background:rgba(0,229,255,.04)}
+.hs-clients>div.off{border-left-color:var(--mut);opacity:.5}
+.hs-clients b{font-family:var(--fm);color:var(--cy)}
+.hs-clients .w{font-family:var(--fm);font-size:11px;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Needs attention: a yellow "!" in a triangle (a server waits for a reboot). */
+.warn-tri{display:inline-grid;place-items:end center;width:15px;height:13px;margin:0 6px;flex:none;vertical-align:-2px;background:var(--yel);color:#120A10;clip-path:polygon(50% 0,100% 100%,0 100%);font:900 10px/11px var(--fm);font-style:normal;animation:warn-tri 1.6s ease-in-out infinite}
+@keyframes warn-tri{50%{opacity:.5}}
+.gear .warn-tri{position:absolute;top:6px;left:0;margin:0}
+.prefs .pnav a .warn-tri{float:right;margin:1px 0 0}
+.prefs .pnav a.on .warn-tri{background:#120A10;color:var(--yel)}
+.rigs{display:flex;flex-direction:column;gap:8px;margin:8px 0 14px}
+.rig{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:14px;border:1px solid var(--line);padding:9px 12px}
+.rig.pending{border-color:var(--yel)}
+.rig-who{display:flex;flex-direction:column;gap:3px;min-width:0}
+.rig-who .nm{font-family:var(--fh);font-weight:600;letter-spacing:1.5px;color:var(--cy);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rig-st{font:600 11px var(--fm);letter-spacing:1px;color:var(--cy);max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rig-st.warn{color:var(--yel)}.rig-st.restored{color:var(--grn)}.rig-st.failed{color:var(--red)}
+.rig-st.rebooting{animation:warn-tri 1s ease-in-out infinite}
+.rig-btn{min-width:104px}.rig-btn.warn{border-color:var(--yel);color:var(--yel)}
+.rig-dlg{width:min(680px,92vw)}.rig-dlg p{margin:0;line-height:1.5;color:var(--txt)}
+.rig-dlg .dlga{align-items:center;gap:8px}.rig-dlg .dlga .sp{flex:1}
+@media (prefers-reduced-motion:reduce){.warn-tri,.rig-st.rebooting{animation:none}}

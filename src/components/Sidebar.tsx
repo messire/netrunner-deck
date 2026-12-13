@@ -129,9 +129,13 @@ export default function Sidebar(p: Props) {
     setNodeModes({});
     saveNodeModes(storage(), {});
   });
-  const MODE_LABEL: Record<TreeMode, string> = { closed: "▸", active: "◆ active", all: "▾ all" };
+  const MODE_LABEL: Record<TreeMode, string> = { closed: "", active: "◆ ACTIVE", all: "ALL" };
+  // The mode badge flashes once when SESSIONS changes mode (a new badge is drawn when it appears).
+  let modeBadge: HTMLElement | undefined;
+  createEffect(on(mode, () => queueMicrotask(() => modeBadge?.isConnected && pulseBadge(modeBadge)), { defer: true }));
   const MODE_HINT: Record<TreeMode, string> = { closed: "collapsed · click: active sessions only", active: "active sessions only · click: show everything", all: "everything · click: collapse" };
-  const MODE_ICON: Record<TreeMode, string> = { closed: "▸", active: "◆", all: "▾" };
+  /** Repository / worktree toggle: the section arrow (▶ closed, turned ▼ for everything), a diamond for active only. */
+  const MODE_ARROW: Record<TreeMode, string> = { closed: "arr", active: "arr dia", all: "arr on" };
   const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
   /** A node's own mode; without one it follows its parent (a repository) or SESSIONS. */
   const baseMode = (): TreeMode => (mode() === "active" ? "active" : "all");
@@ -228,7 +232,7 @@ export default function Sidebar(p: Props) {
           )}</Show>
           <span class="wt-line" />
           <span class="wt-cnt">{String(q.s.tabs.length).padStart(2, "0")}</span>
-          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.s.id, m(), e)}>{MODE_ICON[m()]}</button>
+          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.s.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="wt-body">
@@ -250,7 +254,7 @@ export default function Sidebar(p: Props) {
           <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
           <span class="nm">{q.r.label}</span>
           <span class="cnt">{q.r.spaces.length}·{q.r.agents}</span>
-          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.r.id, m(), e)}>{MODE_ICON[m()]}</button>
+          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.r.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
@@ -269,7 +273,7 @@ export default function Sidebar(p: Props) {
   return (
     <aside class="side">
       <div class="plate-row">
-        <div class="plate click" title={MODE_HINT[mode()]} onClick={cycleMode}>Sessions {MODE_LABEL[mode()]}</div>
+        <SectionHead label="Sessions" open={mode() !== "closed"} badge={MODE_LABEL[mode()]} badgeRef={(el) => (modeBadge = el)} title={MODE_HINT[mode()]} onClick={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> session</span>
@@ -338,12 +342,7 @@ export default function Sidebar(p: Props) {
       </Reveal>
 
       <div class="plate-row" style="margin-top:14px">
-        <div class="plate click" title={`Claude accounts of ${p.accountsServer || "this server"} · click to fold / unfold`} onClick={() => setAccountsFolded(!accountsFolded())}>
-          Accounts {accountsFolded() ? "▸" : "▾"}
-        </div>
-        <Show when={p.onAddAccount && p.accounts?.managed !== false}>
-          <button class="plus" title="add account: sign in to Claude on this machine" onClick={() => p.onAddAccount?.()}>+</button>
-        </Show>
+        <SectionHead label="Accounts" open={!accountsFolded()} title={`Claude accounts of ${p.accountsServer || "this server"} · click to fold / unfold`} onClick={() => setAccountsFolded(!accountsFolded())} />
       </div>
       <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title="the machine of the selected session">ON {name().toUpperCase()}</div>}</Show>
       <Reveal when={accountsFolded() && p.accounts}>
@@ -396,6 +395,9 @@ export default function Sidebar(p: Props) {
           </For>
         )}
       </Show>
+      <Show when={p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
+        <button class="tr-btn repo cy" title="add account: sign in to Claude on this machine" onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab">+ Add account</span><span class="ln" /></button>
+      </Show>
       </Reveal>
 
       <SessionMap tree={p.tree} repos={roots().filter((r) => r.kind === "repo").length} selectedPane={p.selectedPane} activity={p.activity} now={p.now} onSelectPane={p.onSelectPane} folded={mapFolded()} onFold={setMapFolded} />
@@ -420,6 +422,25 @@ function AccountNameInput(p: { account: Account }) {
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(e.currentTarget.value); else if (e.key === "Escape") finish(null); }}
       onBlur={(e) => finish(e.currentTarget.value)} />
   );
+}
+
+/** A section header (SESSIONS, ACCOUNTS, SESSION MAP): title, then at the right the
+ *  mode badge (open only) and the fold arrow; the same size in every state. */
+function SectionHead(p: { label: string; open: boolean; badge?: string; badgeRef?: (el: HTMLElement) => void; title: string; style?: string; onClick: () => void }) {
+  return (
+    <div class="plate click sec" title={p.title} style={p.style} onClick={() => p.onClick()}>
+      <span class="sh-t">{p.label}</span>
+      <Show when={p.open && p.badge}>{(b) => <><span class="md" ref={(el) => p.badgeRef?.(el)}>{b()}</span><i class="sh-div" /></>}</Show>
+      <i class={p.open ? "arr on" : "arr"} /><span class="sh-scan" />
+    </div>
+  );
+}
+
+/** One short glow on a section header's mode badge; nothing under reduced motion. */
+function pulseBadge(el: HTMLElement) {
+  if (reducedMotion()) return;
+  const calm = { textShadow: "0 0 0 rgba(103,224,227,0)", filter: "brightness(1)" };
+  el.animate([calm, { textShadow: "0 0 8px rgba(103,224,227,.95)", filter: "brightness(1.7)", offset: 0.3 }, calm], { duration: 420, easing: "ease-out" });
 }
 
 /** Segments in a usage bar; a segment is lit once usage reaches it. */
@@ -607,7 +628,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
   return (
     <>
       <div class="plate-row">
-        <div class="plate click" style="margin-top:14px" title="click to fold / unfold" onClick={() => p.onFold(!p.folded)}>Session map {p.folded ? "▸" : "▾"}</div>
+        <SectionHead label="Session map" open={!p.folded} title="click to fold / unfold" style="margin-top:14px" onClick={() => p.onFold(!p.folded)} />
         <Reveal when={p.folded} as="menu">
           <div class="fold-stats map-stats" style="margin-top:14px" onClick={() => p.onFold(false)}>
             <span class="r"><b>{byState().w}</b> working</span><span class="y"><b>{byState().b}</b> waiting</span><span class="t"><b>{byState().a}</b> active</span><span class="m"><b>{byState().i}</b> idle</span><span><b>{byState()[""]}</b> shell</span>

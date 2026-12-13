@@ -215,10 +215,14 @@ fn panes_run_agents() {
     }
 }
 
-/// Background self-update of a running server.
+/// Background self-update of a running server, and its restart on request
+/// (`deck.server.restart`: the same handoff, to the same binary).
 fn start_self_update() {
     match std::env::current_exe() {
-        Ok(exe) => self_update::spawn_background(exe, handoff),
+        Ok(exe) => {
+            api::machine::set_running(exe.clone(), handoff);
+            self_update::spawn_background(exe, handoff)
+        }
         Err(err) => tracing::warn!(%err, "self-update off: no executable path"),
     }
 }

@@ -312,6 +312,8 @@ export const api = {
   uplinkSync: (server: string, paths: string[]) => invoke<Record<string, GitSync>>("uplink_sync", { server: srv(server), paths }),
   uplinkFetch: (server: string, roots: string[]) => invoke<Record<string, string>>("uplink_fetch", { server: srv(server), roots }),
   uplinkPull: (server: string, repo: string, path: string) => invoke<Update>("uplink_pull", { server: srv(server), repo, path }),
+  /** Log pulls that ran outside Deck, found in the checkouts' reflogs; resolves to 1 when something was added. */
+  uplinkScan: (server: string, items: { repo: string; path: string }[]) => invoke<number>("uplink_scan", { server: srv(server), items }),
   uplinkList: () => invoke<{ updates: Update[] }>("uplink_list"),
   uplinkSeen: () => invoke<{ updates: Update[] }>("uplink_seen"),
   uplinkRemove: (id: string) => invoke<{ updates: Update[] }>("uplink_remove", { id }),

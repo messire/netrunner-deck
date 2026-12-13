@@ -11,6 +11,12 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 
+// Repo groups of the browser stand-in, kept for the page's lifetime.
+let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
+  { id: "gp", name: "Personal", repos: ["elsewhere"], hidden: true },
+  { id: "gt", name: "Tools", repos: ["atlas", "netrunner-deck"], hidden: false },
+];
+
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> =
@@ -358,7 +364,18 @@ const fake = (() => {
             const i = Math.floor(t / 700);
             return i < phases.length ? { state: "running", phase: phases[i][0], percent: phases[i][1], path: j.extra.path } : { state: "done", phase: "Resolving deltas", percent: 100, path: j.extra.path };
           }
-          case "deck.server.info": return args.server === "deck-server/try" ? { version: "0.9.5", commit: null, updates: false } : { version: "0.10.0", commit: "70314e7295e0", updates: true };
+          // `?rig=old`: a deck-server from before RIG CONTROL. A reboot takes a moment, with the link gone meanwhile.
+          case "deck.server.info": case "deck.server.restart": {
+            const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }) as { started: number; changed: number; until: number };
+            if (args.server !== "deck-server/try") return { version: "0.10.0", commit: "70314e7295e0", updates: true };
+            if (q.get("rig") === "old") return { version: "0.9.5", commit: null, updates: false };
+            if (m.endsWith("restart")) { const before = rig.started; rig.until = Date.now() + 2500; rig.started = rig.until; return { started_ms: before }; }
+            if (Date.now() < rig.until) throw new Error("link down");
+            return { version: "0.9.5", commit: null, updates: false, os: "linux", started_ms: rig.started, can_restart: true, restart_pending: rig.changed > rig.started, restart_error: null };
+          }
+          case "deck.harness.sync.put": { const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
+          case "deck.harness.sync.record": return { last_sync_ms: Date.now() };
+          case "deck.harness.sync.render": return { written: [], removed: [], skipped: [] };
           case "deck.secrets.read": {
             const env = ((window as any).__deckEnv ??= new Map<string, string>([["deck-server/try", "# fake values\nFAKE_TOKEN=not-a-secret\nexport FAKE_URL=\"http://example.invalid/a b\"\n"]])) as Map<string, string>;
             const text = env.get(String(args.server));
@@ -381,6 +398,23 @@ const fake = (() => {
             return { job: job("import", { kind: p.kind, path: p.kind === "repo" ? String(p.path).replace(/^~/, "/home/me") : null }), path: p.kind === "repo" ? String(p.path).replace(/^~/, "/home/me") : null };
           }
           case "deck.transfer.import.commit": { const j = jobs.get(String(p.job))!; j.at = Date.now(); j.extra.committed = true; return { job: p.job }; }
+          // HARNESS › SYNC: two machines with one row of most kinds; skips are kept for the page's lifetime.
+          case "deck.harness.sync.manifest": {
+            const here = args.server !== "deck-server/try";
+            const o = (id: string, hash: string) => ({ id, scope: "", kind: id.split("/")[0], name: id.slice(id.indexOf("/") + 1), hash, mtime_ms: Date.now() });
+            return { machine: here ? "pc" : "node", clients: ["codex"], objects: here ? [o("instructions/CLAUDE.md", "aa11"), o("mcp/gh", "bb22"), o("skill/sql-pro", "cc33"), o("skill/deploy", "dd44")] : [o("instructions/CLAUDE.md", "aa99"), o("skill/sql-old-name", "cc33"), o("agent/tester", "ee55")] };
+          }
+          case "deck.harness.sync.compare": {
+            const here = args.server !== "deck-server/try";
+            const r = (id: string, a: string | null, b: string | null, status: string, action: string) => ({ id, scope: "", kind: id.split("/")[0], name: id.slice(id.indexOf("/") + 1), description: null, here: here ? a : b, there: here ? b : a, base: null, here_mtime_ms: Date.now(), there_mtime_ms: Date.now(), status: here || status === "conflict" ? status : status === "newhere" ? "newthere" : "newhere", action: here || status === "conflict" ? action : action === "push" ? "pull" : "push" });
+            return { last_sync_ms: 0, skipped: [...((window as any).__deckSkip ?? [])], rows: [r("instructions/CLAUDE.md", "aa11", "aa99", "conflict", "none"), r("mcp/gh", "bb22", null, "newhere", "push"), r("skill/sql-pro", "cc33", null, "newhere", "push"), r("skill/deploy", "dd44", null, "newhere", "push"), r("skill/sql-old-name", null, "cc33", "newthere", "pull"), r("agent/tester", null, "ee55", "newthere", "pull")] };
+          }
+          case "deck.harness.sync.skip": {
+            const kept = ((window as any).__deckSkip ??= new Set<string>()) as Set<string>;
+            for (const id of p.ids as string[]) p.skip ? kept.add(id) : kept.delete(id);
+            return { skipped: [...kept] };
+          }
+          case "deck.harness.sync.get": return { objects: Object.fromEntries((p.ids as string[]).map((id) => [id, { json: { from: args.server } }])) };
           case "deck.transfer.remove.start": return { job: job("remove") };
           case "deck.transfer.conflicts": return { existing: ((p.items as string[]) ?? []).filter((i) => i === "CLAUDE.md") };
           case "deck.transfer.finish": case "deck.transfer.cancel": return {};
@@ -404,18 +438,39 @@ const fake = (() => {
         { kind: "settings", name: "settings.json", path: "C:/Users/me/.claude/settings.json", size: 300, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "skill", name: "deploy", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", size: 900, mtime_ms: Date.now(), local: false, description: "ship it", tags: ["ops"] },
         { kind: "agent", name: "reviewer", path: "C:/Users/me/.claude/agents/reviewer.md", size: 700, mtime_ms: Date.now(), local: false, tags: [] },
+      ] }, { key: "atlas", name: "atlas", root: "C:/Workspace/atlas", personal: false, exists: true, items: [
+        { kind: "claude_md", name: "CLAUDE.md", path: "C:/Workspace/atlas/CLAUDE.md", size: 4200, mtime_ms: Date.now() - 86400e3, local: false, tags: [] },
+        { kind: "command", name: "release-notes-for-the-whole-quarter", path: "C:/Workspace/atlas/.claude/commands/release-notes-for-the-whole-quarter.md", size: 2600, mtime_ms: Date.now() - 3600e3, local: true, description: "collect merged pull requests since the last tag and write release notes grouped by area", tags: ["release", "docs"] },
+        { kind: "rule", name: "tests", path: "C:/Workspace/atlas/.claude/rules/tests.md", size: 410, mtime_ms: Date.now(), local: false, tags: [] },
       ] }];
-      case "harness_read": return "# stand-in\n\nfile text";
+      // A skill shows its YAML frontmatter; other files plain text.
+      case "harness_read": return /SKILL\.md$/.test(String(args.path)) ? "---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n---\n# Deploy\n\nRun the release pipeline." : "# stand-in\n\nfile text";
       // Per-server views: the remote box answers like a deck-server older than this Deck.
       case "archive_list": {
         if (String(args.server).includes("build-box")) throw new Error("the server refused deck.archive.scan: not a deck machine method");
         const now = Date.now();
         return [{ id: `${args.server}-a1b2c3d4-0000-0000-0000-000000000000`.slice(-36), source: "claude", label: "netrunner-deck", cwd: "C:/Workspace/netrunner-deck", linked_worktree: false,
           sessions: [{ tab_label: "", agent: "claude", session_id: "x", cwd: "C:/Workspace/netrunner-deck", resumable: true }],
-          last_active_ms: now - 3600_000, prompt: `a session on ${args.server}`, prompts: 3, summary_state: "none", status: "closed", server: args.server }];
+          last_active_ms: now - 3600_000, prompt: `a session on ${args.server}`, prompts: 3, summary_state: "none", status: "closed", server: args.server },
+        // A ready description long enough to wrap, a restored one, and a linked worktree.
+        { id: `${args.server}-b2c3d4e5-0000-0000-0000-000000000000`.slice(-36), source: "claude", label: "netrunner-deck", cwd: "C:/Workspace/netrunner-deck", linked_worktree: false,
+          sessions: [{ tab_label: "review", agent: "claude", session_id: "y", cwd: "C:/Workspace/netrunner-deck", resumable: true }, { tab_label: "", agent: "claude", session_id: "z", cwd: "C:/Workspace/netrunner-deck", resumable: false }],
+          last_active_ms: now - 7200_000, prompt: "p", prompts: 9, summary: "Reworked the sidebar section headers into one component, unified their height and arrow position, and moved the sessions mode badge next to the arrow so that nothing jumps when the mode changes or the list scrolls.", summary_state: "ready", status: "restored", restored_workspace_id: "w7", server: args.server },
+        { id: `${args.server}-c3d4e5f6-0000-0000-0000-000000000000`.slice(-36), source: "claude", label: "netrunner-deck", cwd: "C:/Workspace/netrunner-deck.wt/harness-ui", repo_root: "C:/Workspace/netrunner-deck", linked_worktree: true,
+          sessions: [{ tab_label: "", agent: "claude", session_id: "q", cwd: "C:/Workspace/netrunner-deck.wt/harness-ui", resumable: true }],
+          last_active_ms: now - 86400_000, prompt: "restyle the harness tab", prompts: 4, summary_state: "none", status: "closed", server: args.server }];
       }
-      case "archive_groups_get": return [];
-      case "uplink_list": case "uplink_seen": return { updates: [{ id: "u1", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "1db958d", to: "2ab34cd", at_ms: Date.now() - 600_000, commits: [], seen: true, server: "deck-server/try" }] };
+      // "Personal" holds only repos of another machine: no server section here draws it.
+      case "archive_groups_get": return standGroups;
+      case "archive_groups_set": standGroups = args.groups as typeof standGroups; return standGroups;
+      // A fresh pull with PR links and a long title, and an older "already up to date" one.
+      case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
+        { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [
+          { sha: "c41d09a1", title: "feat(ui): archive and harness on the session tree's shapes, one column grid for every level, stable widths while deleting", pr: 214, url: "https://example.invalid/pull/214", author: "khagen", at_ms: Date.now() - 900_000 },
+          { sha: "b77e2c03", title: "fix(server): pulls run outside Deck are logged from the reflog", pr: null, url: null, author: "someone-with-a-very-long-name", at_ms: Date.now() - 3600_000 },
+        ] },
+        { id: "u1", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "1db958d", to: "2ab34cd", at_ms: Date.now() - 86400_000, commits: [], seen: true, server: "deck-server/try" }] };
+      case "uplink_scan": return 0;
       case "uplink_sync": case "uplink_fetch": return {};
       case "quickhacks_get": return { collapsed: false, hacks: [
         { id: "h1", name: "deploy", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", description: "ship it" },

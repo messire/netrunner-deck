@@ -121,3 +121,33 @@ export function moveRepo(groups: RepoGroup[], repoKey: string, groupId: string |
     repos: g.id === groupId ? [...g.repos.filter((r) => r.toLowerCase() !== key), key] : g.repos.filter((r) => r.toLowerCase() !== key),
   }));
 }
+
+/**
+ * Which groups a tab hides: each tab (ARCHIVE, HARNESS) keeps its own set in
+ * the webview's storage under `deck.hiddenGroups.<tab>`. A tab without one
+ * yet (null) follows the groups' shared `hidden` flag, the one setting there
+ * was before, until its eye is first clicked.
+ */
+export function storedHiddenGroups(tab: string, storage: Pick<Storage, "getItem"> | null = safeStorage()): Set<string> | null {
+  try {
+    const raw = storage?.getItem(`deck.hiddenGroups.${tab}`);
+    return raw ? new Set(JSON.parse(raw) as string[]) : null;
+  } catch { return null; }
+}
+export const hiddenGroups = (stored: ReadonlySet<string> | null, groups: RepoGroup[]): ReadonlySet<string> =>
+  stored ?? new Set(groups.filter((g) => g.hidden).map((g) => g.id));
+/** The tab's set with `id` flipped, saved. */
+export function toggleHiddenGroup(tab: string, current: ReadonlySet<string>, id: string, storage: Pick<Storage, "setItem"> | null = safeStorage()): Set<string> {
+  const next = new Set(current);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  try { storage?.setItem(`deck.hiddenGroups.${tab}`, JSON.stringify([...next])); } catch { /* storage unavailable */ }
+  return next;
+}
+function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
+
+/**
+ * Whether a group is drawn in one server's section: when it has repositories
+ * there, or none anywhere (a new group, still to be filled). A group whose
+ * repositories all live on other machines is left out of this one.
+ */
+export const groupShownHere = (group: RepoGroup, reposHere: number) => reposHere > 0 || group.repos.length === 0;

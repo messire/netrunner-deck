@@ -84,3 +84,24 @@ export function matchHarness(repos: HarnessRepo[], query: string, tags: Readonly
     })
     .filter((r): r is HarnessRepo => r !== null);
 }
+
+/**
+ * A markdown file's YAML frontmatter, split off for the viewer's metadata
+ * block: `fields` are its top-level `key: value` lines (a nested or
+ * continued line joins the field above it), `body` is the rest of the file.
+ * Without a leading `---` block, or if it is never closed, all is body.
+ */
+export function splitFrontmatter(text: string): { fields: { key: string; value: string }[]; body: string } {
+  const m = /^﻿?---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(text);
+  if (!m) return { fields: [], body: text };
+  const fields: { key: string; value: string }[] = [];
+  for (const line of m[1].split(/\r?\n/)) {
+    const kv = /^([A-Za-z0-9_.-]+)\s*:\s?(.*)$/.exec(line);
+    if (kv) fields.push({ key: kv[1], value: kv[2].trim() });
+    else if (line.trim() && fields.length) {
+      const f = fields[fields.length - 1];
+      f.value = f.value ? `${f.value}\n${line.trim()}` : line.trim();
+    }
+  }
+  return { fields, body: text.slice(m[0].length) };
+}

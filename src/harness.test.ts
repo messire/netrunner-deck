@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry, HarnessRepo } from "./api";
-import { byKind, harnessRepos, matchHarness, sectionHarness, tagCounts, untagged } from "./harness";
+import { byKind, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "./harness";
 
 const entry = (o: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "herdr", label: "", repo_name: null, branch: null, cwd: "", repo_root: null, linked_worktree: false, sessions: [],
@@ -57,5 +57,18 @@ describe("byKind / matchHarness", () => {
   it("counts tags and the items CLASSIFY would still tag", () => {
     expect(tagCounts(items)).toEqual([{ tag: "analytics", n: 1 }, { tag: "devops", n: 1 }, { tag: "sql", n: 1 }]);
     expect(untagged(items)).toBe(1);
+  });
+});
+
+describe("splitFrontmatter", () => {
+  it("splits fields from the body and keeps continued lines", () => {
+    const r = splitFrontmatter("---\nname: deploy\ndescription: ship it\ntags:\n  - ops\n  - ci\n---\n# Title\nbody");
+    expect(r.fields).toEqual([{ key: "name", value: "deploy" }, { key: "description", value: "ship it" }, { key: "tags", value: "- ops\n- ci" }]);
+    expect(r.body).toBe("# Title\nbody");
+  });
+  it("leaves files without (closed) frontmatter whole", () => {
+    expect(splitFrontmatter("# Title\n---\nx: 1\n---").fields).toEqual([]);
+    expect(splitFrontmatter("---\nname: x\nno end").body).toBe("---\nname: x\nno end");
+    expect(splitFrontmatter("---\r\nname: x\r\n---\r\nbody").body).toBe("body");
   });
 });

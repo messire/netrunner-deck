@@ -1,0 +1,99 @@
+import { describe, expect, it } from "vitest";
+import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, clientUse, pairRepos, scopeRows, skipChange, diffLines, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
+
+const row = (id: string, status: SyncRow["status"], action: SyncRow["action"], here: string | null, there: string | null): SyncRow => {
+  const [kind, name] = [id.split("/")[0], id.slice(id.indexOf("/") + 1)];
+  return { id, kind, name, description: null, here, there, base: null, here_mtime_ms: 0, there_mtime_ms: 0, status, action };
+};
+
+describe("harness sync", () => {
+  const rows = [
+    row("skill/review", "same", "none", "a", "a"),
+    row("skill/pr", "here", "push", "n", "o"),
+    row("hook/Stop", "there", "pull", "o", "n"),
+    row("skill/old", "delhere", "delete_there", null, "o"),
+    row("mcp/gh", "conflict", "none", "x", "y"),
+    row("agent/tester", "newthere", "pull", null, "t"),
+  ];
+
+  it("plans the default actions and the picks", () => {
+    expect(planOf(rows, {})).toEqual({ push: ["skill/pr"], pull: ["hook/Stop", "agent/tester"], deleteHere: [], deleteThere: ["skill/old"] });
+    const picked = { "mcp/gh": "pull" as const, "skill/pr": "none" as const };
+    expect(planOf(rows, picked)).toEqual({ push: [], pull: ["hook/Stop", "mcp/gh", "agent/tester"], deleteHere: [], deleteThere: ["skill/old"] });
+  });
+
+  it("records what matches afterwards and forgets what is gone", () => {
+    const plan = planOf(rows, { "mcp/gh": "push" });
+    expect(baseAfter(rows, plan, { "skill/pr": "n" })).toEqual({
+      "skill/review": "a", "skill/pr": "n", "mcp/gh": "x", "hook/Stop": "n", "agent/tester": "t", "skill/old": null,
+    });
+  });
+
+  it("offers the default first", () => {
+    expect(actionsOf("here", "PC", "NODE")[0]).toEqual({ value: "push", label: "→ TO NODE" });
+    expect(actionsOf("conflict", "PC", "NODE")[0].value).toBe("none");
+    expect(actionsOf("same", "PC", "NODE")).toEqual([]);
+  });
+
+  it("groups by kind with problems first and filters", () => {
+    const g = groupRows(rows);
+    expect(g.map((x) => x.kind)).toEqual(["mcp", "skill", "agent", "hook"]);
+    expect(g[1].rows.map((r) => r.name)).toEqual(["pr", "old", "review"]);
+    expect(filterRows(rows, "same", "").map((r) => r.id)).toEqual(["skill/review"]);
+    expect(filterRows(rows, null, "STOP").map((r) => r.id)).toEqual(["hook/Stop"]);
+  });
+
+  it("diffs lines and folds long unchanged runs", () => {
+    expect(diffLines("a\nb\nc", "a\nB\nc")).toEqual([{ t: "same", s: "a" }, { t: "del", s: "b" }, { t: "add", s: "B" }, { t: "same", s: "c" }]);
+    const long = Array.from({ length: 20 }, (_, i) => `l${i}`);
+    const folded = foldDiff(diffLines(long.join("\n"), [...long.slice(0, 19), "x"].join("\n")), 2);
+    expect(folded[0]).toEqual({ t: "fold", n: 17 });
+  });
+
+  it("reads contents as texts", () => {
+    expect(textsOf({ files: { "SKILL.md": btoa("hi\r\nthere") } })).toEqual({ "SKILL.md": "hi\nthere" });
+    expect(textsOf({ json: { a: 1 } })).toEqual({ json: '{\n  "a": 1\n}' });
+    expect(textsOf(null)).toEqual({});
+  });
+
+  it("pairs repositories by key and splits rows by harness", () => {
+    const p = pairRepos(
+      [{ key: "deck", name: "Deck", root: "C:/w/deck" }, { key: "mine", name: "mine", root: "C:/w/mine" }, { key: "bad key", name: "x", root: "/x" }],
+      [{ key: "deck", name: "deck", root: "/home/u/deck" }, { key: "theirs", name: "theirs", root: "/t" }],
+    );
+    expect(p.shared).toEqual([{ key: "deck", name: "Deck", left: "C:/w/deck", right: "/home/u/deck" }]);
+    expect(p.onlyLeft.map((r) => r.key)).toEqual(["mine"]);
+    expect(p.onlyRight.map((r) => r.key)).toEqual(["theirs"]);
+    const rs = [{ ...row("skill/a", "same", "none", "a", "a"), scope: "" }, { ...row("skill/b", "here", "push", "b", "c"), id: "@deck:skill/b", scope: "deck" }];
+    expect(scopeRows(rs, p.shared).map((g) => [g.scope, g.rows.length])).toEqual([["", 1], ["deck", 1]]);
+  });
+
+  it("knows which client can use what", () => {
+    expect(clientUse("", "agent", "x")).toEqual({ claude: "source", codex: null, copilot: "~/.copilot/agents/*.agent.md", gemini: null });
+    expect(clientUse("deck", "hook", "Stop").codex).toBeNull();
+    expect(clientUse("deck", "instructions", ".claude/CLAUDE.md").gemini).toBeNull();
+    expect(clientUse("", "codex-prompt", "fix")).toEqual({ claude: null, codex: "its own file", copilot: null, gemini: null });
+  });
+
+  it("toggles between sync and skip, and sets a whole group", () => {
+    expect(nextAction("newhere", "push")).toBe("none");
+    expect(nextAction("newhere", "none")).toBe("push");
+    expect(nextAction("conflict", "none")).toBe("push");
+    expect(nextAction("conflict", "pull")).toBe("none");
+    expect(bulkPick(rows, false)).toEqual({ "skill/pr": "none", "hook/Stop": "none", "skill/old": "none", "agent/tester": "none" });
+    expect(bulkPick(rows, true)["skill/old"]).toBe("delete_there");
+    expect(bulkPick(rows, true)["mcp/gh"]).toBeUndefined();
+    expect(skipChange({ "skill/pr": "none", "hook/Stop": "pull" })).toEqual({ skip: ["skill/pr"], unskip: ["hook/Stop"] });
+  });
+
+  it("finds a new object the other machine already has under another id", () => {
+    const o = (id: string, hash: string, scope = "") => ({ id, scope, kind: id.replace(/^@[^:]+:/, "").split("/")[0], name: id.slice(id.lastIndexOf("/") + 1), hash, mtime_ms: 0 });
+    const nr = [row("skill/sql", "newhere", "push", "h1", null), row("skill/ir", "newhere", "push", "h2", null), row("skill/x", "newhere", "push", "h3", null)];
+    const right = [o("@elly:skill/sql", "h1", "elly"), o("@elly:skill/IR", "zz", "elly"), o("skill/old-name", "h3")];
+    expect(elsewhereOf(nr, [], right)).toEqual({
+      "skill/sql": { id: "@elly:skill/sql", scope: "elly", name: "sql", same: true },
+      "skill/ir": { id: "@elly:skill/IR", scope: "elly", name: "IR", same: false },
+      "skill/x": { id: "skill/old-name", scope: "", name: "old-name", same: true },
+    });
+  });
+});

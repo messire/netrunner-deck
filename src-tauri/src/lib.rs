@@ -687,6 +687,44 @@ async fn uplink_pull(
     Ok(u)
 }
 
+/// Pulls into `server`'s checkouts that ran outside Deck (a terminal, an
+/// agent), read from their reflogs for the last two weeks and logged like
+/// Deck's own. A server without `deck.uplink.pulls` (older) finds none.
+#[tauri::command]
+async fn uplink_scan(
+    app: AppHandle,
+    reg: State<'_, servers::Registry>,
+    server: Option<String>,
+    items: Vec<serde_json::Value>,
+) -> Result<usize, String> {
+    let id = server
+        .clone()
+        .or_else(|| reg.primary_id())
+        .ok_or("no server is connected")?;
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+        .saturating_sub(14 * 24 * 3600 * 1000);
+    let v = on_machine(
+        &reg,
+        Some(id.clone()),
+        "deck.uplink.pulls",
+        json!({ "items": items, "since_ms": since }),
+    )
+    .await?;
+    let mut found: Vec<uplink::Update> = serde_json::from_value(v).map_err(|e| e.to_string())?;
+    for u in &mut found {
+        u.server = Some(id.clone());
+    }
+    let added = app.state::<uplink::Store>().merge_found(found)?;
+    let n = added.as_ref().map_or(0, |_| 1);
+    if added.is_some() {
+        let _ = app.emit("deck://uplink", "changed");
+    }
+    Ok(n)
+}
+
 #[tauri::command]
 fn uplink_list(app: AppHandle) -> uplink::Saved {
     app.state::<uplink::Store>().get()
@@ -1155,6 +1193,7 @@ pub fn run() {
             uplink_fetch,
             uplink_pull,
             uplink_list,
+            uplink_scan,
             uplink_seen,
             uplink_remove,
             transcript_read,

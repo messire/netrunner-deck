@@ -4,7 +4,7 @@ import type { ArchiveEntry, RepoGroup } from "../api";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import { describe, resumable, shortId, when } from "../archive";
-import { buildArchiveTree, deletePlan, groupRepos, moveRepo, type RepoNode, type WorktreeNode } from "../archive-tree";
+import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -65,16 +65,22 @@ export default function ArchiveView(p: {
   const [ask, setAsk] = createSignal<{ title: string; value: string; ok: (v: string) => void } | null>(null);
   const newGroup = () => setAsk({ title: "NEW GROUP", value: "", ok: (name) => p.onGroups([...p.groups, { id: `g${Date.now().toString(36)}`, name, repos: [], hidden: false }]) });
   const renameGroup = (g: RepoGroup) => setAsk({ title: `RENAME ${g.name.toUpperCase()}`, value: g.name, ok: (name) => { if (name !== g.name) p.onGroups(p.groups.map((x) => (x.id === g.id ? { ...x, name } : x))); } });
-  const toggleHidden = (g: RepoGroup) => p.onGroups(p.groups.map((x) => (x.id === g.id ? { ...x, hidden: !x.hidden } : x)));
+  // This tab's own hidden groups (HARNESS keeps its own).
+  const [hidOwn, setHidOwn] = createSignal(storedHiddenGroups("archive"));
+  const hiddenSet = () => hiddenGroups(hidOwn(), p.groups);
+  const toggleHidden = (g: RepoGroup) => setHidOwn(toggleHiddenGroup("archive", hiddenSet(), g.id));
   const removeGroup = (g: RepoGroup) => p.onGroups(p.groups.filter((x) => x.id !== g.id)); // its repos fall back to main
   const total = () => p.sources.reduce((n, s) => n + (s.data ?? []).length, 0);
   const shown = () => trees().reduce((n, t) => n + t.reduce((m, r) => m + r.sessions, 0), 0);
   const repoCount = () => trees().reduce((n, t) => n + t.length, 0);
   const busy = () => p.busy !== null;
+  // A repository's own checkout, shown under its name (none when only linked worktrees were seen).
+  const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
   const Danger = (q: { k: string; label: string; title?: string; onFire: () => void }) => (
     <button class={`abtn ${armed() === q.k ? "armed" : "danger"}`} disabled={busy()} title={q.title} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>
-      {armed() === q.k ? "CONFIRM" : q.label}
+      {/* Both labels share one cell: arming never changes the button's width. */}
+      <span class="dz"><span classList={{ off: armed() === q.k }}>{q.label}</span><span classList={{ off: armed() !== q.k }}>CONFIRM</span></span>
     </button>
   );
 
@@ -83,17 +89,17 @@ export default function ArchiveView(p: {
     const own = () => p.busy === `${q.src}|${q.e.id}`;
     const tabNames = (e: ArchiveEntry) => [...new Set(e.sessions.map((x) => x.tab_label).filter(Boolean))].join(" · ");
     return (
-      <div class={`arow sess ${q.e.status === "restored" ? "dim" : ""}`}>
-        <span class="tw" />
-        <span class="mono id" title={q.e.id}>{shortId(q.e)}</span>
+      // A session: the session tree's chamfered row, laid out on the archive's column grid.
+      <div class={`ss as ${q.e.status === "restored" ? "dim" : ""}`}>
+        <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
         <span class={`desc ${d.state}`} title={q.e.cwd}>
           <Show when={tabNames(q.e)}>{(n) => <span class="tabname" title="tab name(s), restored with the session">{n()}</span>}</Show>
           {d.text}
         </span>
-        <span class="mono cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
-        <span class="mono when">{when(q.e.last_active_ms)}</span>
-        <span class="mono stat">{q.e.status === "restored" ? `RESTORED${q.e.restored_workspace_id ? ` · ${q.e.restored_workspace_id}` : ""}` : "CLOSED"}</span>
-        <span class="acts">
+        <span class="ac-cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
+        <span class="ac-when">{when(q.e.last_active_ms)}</span>
+        {(() => { const st = () => (q.e.status === "restored" ? `RESTORED${q.e.restored_workspace_id ? ` · ${q.e.restored_workspace_id}` : ""}` : "CLOSED"); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
+        <span class="ac-acts">
           <button class="abtn ok" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : "RESTORE"}</button>
           <Danger k={`s:${q.src}:${q.e.id}`} label="DELETE" title="forget it and delete the transcript(s) under ~/.claude/projects" onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
           <Show when={q.e.summary_state !== "pending"}>
@@ -107,27 +113,30 @@ export default function ArchiveView(p: {
   const WorktreeRow = (q: { r: RepoNode; w: WorktreeNode; src: string }) => {
     const k = () => keyOf(q.src, q.w.id);
     return (
-    <>
-      <div class={`arow wt ${isOpen(k(), "worktree") ? "open" : ""}`} onClick={() => toggle(k(), "worktree")}>
-        <span class="tw">{isOpen(k(), "worktree") ? "▾" : "▸"}</span>
-        <span class={`gem ${q.w.root ? "root" : ""}`} />
-        <span class="nm wtn">{q.w.name}</span>
-        <Show when={q.w.root}><span class="src">ROOT</span></Show>
-        <Show when={q.w.linked}><span class="src herdr">WORKTREE</span></Show>
-        <span class="micro path" title={q.w.path}>{q.w.path}</span>
-        <span class="sp" />
-        <span class="mono cnt">{q.w.sessions.length}</span>
-        <span class="mono when">{when(q.w.lastActive)}</span>
-        <span class="acts">
+    <div class="wt-grp">
+      {/* A worktree: the session tree's tab, its rule, then the archive's columns. */}
+      <div class="wt-hd awt" onClick={() => toggle(k(), "worktree")}>
+        <span class="wt-tab">
+          <span class={`wt-dia ${q.w.root ? "on" : ""}`} />
+          <span class="nm">{q.w.name}</span>
+          <Show when={q.w.linked}><span class="badge" title="linked worktree">⎇</span></Show>
+        </span>
+        <span class="awt-path" title={q.w.path}>{q.w.path}</span>
+        <span class="wt-line" />
+        <span class="ac-cnt" title="sessions">{q.w.sessions.length}</span>
+        <span class="ac-when">{when(q.w.lastActive)}</span>
+        <span class="ac-stat" />
+        <span class="ac-acts">
           <Danger k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : "DELETE SESSIONS"}
                   title={q.w.linked ? `all ${q.w.sessions.length} session(s) + git worktree remove --force ${q.w.path}` : `all ${q.w.sessions.length} session(s); the checkout stays`}
                   onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
+          <button class="tg" title={isOpen(k(), "worktree") ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), "worktree"); }}><i class={isOpen(k(), "worktree") ? "arr on" : "arr"} /></button>
         </span>
       </div>
       <Reveal when={isOpen(k(), "worktree")}>
-        <For each={q.w.sessions}>{(s) => <SessionRow e={s.entry} src={q.src} />}</For>
+        <div class="wt-body"><For each={q.w.sessions}>{(s) => <SessionRow e={s.entry} src={q.src} />}</For></div>
       </Reveal>
-    </>
+    </div>
     );
   };
 
@@ -163,8 +172,8 @@ export default function ArchiveView(p: {
         <button class="abtn" onClick={newGroup} title="a group of repositories; drag repos onto its header">+ GROUP</button>
         <button class="abtn" onClick={p.onRefresh}>↻ REFRESH</button>
       </div>
-      <div class="arow head">
-        <span class="tw" /><span class="mono id">ID</span><span class="desc">DESCRIPTION</span><span class="mono cnt">SESS</span><span class="mono when">LAST ACTIVE</span><span class="mono stat">STATUS</span><span class="acts" />
+      <div class="ac-head">
+        <span>ID</span><span>DESCRIPTION</span><span class="r">SESS</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
       </div>
       <ServerSections view="archive" sources={p.sources} count={(s) => (s.data ?? []).filter((e) => e.status === "closed").length}>{(src) => {
       const tree = createMemo(() => treeOf(src.data));
@@ -175,48 +184,56 @@ export default function ArchiveView(p: {
         <For each={sections()}>
           {(sec) => {
             const gid = () => sec.group?.id ?? "main";
-            const hidden = () => sec.group?.hidden ?? false;
+            const hidden = () => !!sec.group && hiddenSet().has(sec.group.id);
             const dropZone = {
               onDragOver: (e: DragEvent) => { if (dragging()) { e.preventDefault(); setOver(gid()); } },
               onDragLeave: () => { if (over() === gid()) setOver(null); },
               onDrop: (e: DragEvent) => { e.preventDefault(); dropOn(sec.group?.id ?? null); },
             };
             return (
-              <Show when={sec.group || sec.repos.length || p.groups.length}>
-                <div class={`arow grp ${over() === gid() ? "over" : ""} ${hidden() ? "hid" : ""}`} {...dropZone}>
-                  <span class="tw">{hidden() ? "◌" : "◈"}</span>
-                  <span class="nm gn">{sec.group?.name ?? "MAIN"}</span>
-                  <span class="micro">{sec.repos.length} repo{sec.repos.length === 1 ? "" : "s"}{hidden() ? " · hidden" : ""}{dragging() ? " · drop here" : ""}</span>
+              <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length || p.groups.length}>
+                {/* Group: the full-width section header; a group folds (per tab), MAIN does not. */}
+                <div class={`plate sec agrp ${sec.group ? "click" : ""} ${over() === gid() ? "over" : ""} ${hidden() ? "hid" : ""}`} {...dropZone}
+                     title={sec.group ? (hidden() ? "hidden on this tab · click to show" : "click to hide on this tab") : undefined}
+                     onClick={() => { if (sec.group) toggleHidden(sec.group); }}>
+                  <span class="sh-t">{sec.group?.name ?? "MAIN"}</span>
+                  <span class="agrp-n">{sec.repos.length} repo{sec.repos.length === 1 ? "" : "s"}{hidden() ? " · hidden" : ""}{dragging() ? " · drop here" : ""}</span>
                   <span class="sp" />
                   <Show when={sec.group}>{(g) => (
-                    <span class="acts">
-                      <button class="abtn eye" title={g().hidden ? "show this group" : "hide this group"} onClick={() => toggleHidden(g())}>{g().hidden ? "◌ HIDDEN" : "◉ SHOWN"}</button>
-                      <button class="abtn" title="rename" onClick={() => renameGroup(g())}>RENAME</button>
-                      <button class="abtn danger" title="remove the group; its repos go back to MAIN" onClick={() => removeGroup(g())}>✕</button>
-                    </span>
+                    <>
+                      <button class="abtn" title="rename" onClick={(e) => { e.stopPropagation(); renameGroup(g()); }}>RENAME</button>
+                      <button class="abtn danger" title="remove the group; its repos go back to MAIN" onClick={(e) => { e.stopPropagation(); removeGroup(g()); }}>✕</button>
+                      <i class={hidden() ? "arr" : "arr on"} />
+                    </>
                   )}</Show>
+                  <span class="sh-scan" />
                 </div>
                 <Reveal when={!hidden()}>
                   <For each={sec.repos}>
                     {(r) => (
                       <>
-                        <div class={`arow repo ${isOpen(keyOf(src.id, r.id), "repo") ? "open" : ""} ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
+                        {/* Repository: the session tree's frame, name over path, then the archive's columns. */}
+                        <div class={`rp-hd hrp arp ${dragging() === r.id ? "drag" : ""}`} onClick={() => toggle(keyOf(src.id, r.id), "repo")}
                              draggable onDragStart={(e) => { setDragging(r.id); e.dataTransfer?.setData("text/plain", r.id); }} onDragEnd={() => { setDragging(null); setOver(null); }}>
-                          <span class="tw">{isOpen(keyOf(src.id, r.id), "repo") ? "▾" : "▸"}</span>
-                          <span class="nm rn">{r.name}</span>
-                          <span class="micro">{r.worktrees.length} worktree{r.worktrees.length === 1 ? "" : "s"} · {r.sessions} session{r.sessions === 1 ? "" : "s"}</span>
-                          <span class="sp" />
-                          <span class="mono when">{when(r.lastActive)}</span>
-                          <span class="acts" onClick={(e) => e.stopPropagation()}>
+                          <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
+                          <span class="hrp-tx">
+                            <span class="nm">{r.name}</span>
+                            <span class="hrp-path" title={repoPath(r)}>{repoPath(r) ? `${repoPath(r)} · ` : ""}{r.worktrees.length} worktree{r.worktrees.length === 1 ? "" : "s"}</span>
+                          </span>
+                          <span class="ac-cnt" title="sessions">{r.sessions}</span>
+                          <span class="ac-when">{when(r.lastActive)}</span>
+                          <span class="ac-stat" />
+                          <span class="ac-acts" onClick={(e) => e.stopPropagation()}>
                             <select class="asel" title="move to a group" value={sec.group?.id ?? ""} onChange={(e) => p.onGroups(moveRepo(p.groups, r.id, e.currentTarget.value || null))}>
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>
                             <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={`every worktree and session under ${r.name}; the repository's own checkout stays`} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
+                            <button class="tg" title={isOpen(keyOf(src.id, r.id), "repo") ? "collapse" : "expand"} onClick={() => toggle(keyOf(src.id, r.id), "repo")}><i class={isOpen(keyOf(src.id, r.id), "repo") ? "arr on" : "arr"} /></button>
                           </span>
                         </div>
                         <Reveal when={isOpen(keyOf(src.id, r.id), "repo")}>
-                          <For each={r.worktrees}>{(w) => <WorktreeRow r={r} w={w} src={src.id} />}</For>
+                          <div class="rp-body"><For each={r.worktrees}>{(w) => <WorktreeRow r={r} w={w} src={src.id} />}</For></div>
                         </Reveal>
                       </>
                     )}
