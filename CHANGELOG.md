@@ -3,6 +3,9 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Two release channels, for Deck and deck-server: STABLE (default) and PREVIEW, which also gets early builds. Switch in DECK CONFIG › UPDATES. Back on STABLE, a newer PREVIEW build can be rolled back to the last stable release without reinstalling.
+- DECK CONFIG › UPDATES lists this Deck and every linked deck-server with its version, what its channel offers and an UPDATE button. The update note is gone from the title bar; a yellow warning sign on DECK CONFIG says that an update is available.
+- deck-server still looks for its updates itself, but no longer installs them on its own: it waits for UPDATE in Deck. Older deck-servers update themselves once more, then join the channel.
 
 ## [0.19.0] — 2026-12-14
 - ARCHIVES: a NAME column with each run's name (the tab name from NETRUNNER DECK, else the title Claude gave it, else UNIDENTIFIED), and the filter finds runs by it. A name is no longer lost while other runs of the same space are open. Names of runs closed earlier need the updated deck-server on their node.

@@ -28,6 +28,8 @@ pub const METHODS: &[&str] = &[
     "deck.git.clone.cancel",
     "deck.server.info",
     "deck.server.restart",
+    "deck.server.update.check",
+    "deck.server.update.install",
     "deck.github.status",
     "deck.github.logout",
     "deck.github.login.start",

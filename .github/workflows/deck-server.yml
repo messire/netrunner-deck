@@ -1,8 +1,9 @@
 name: deck-server
 
 # Every push to main that touches the server publishes static Linux builds and
-# a Windows build to the rolling `deck-server-latest` release. Running deck-servers poll its
-# deck-server.json and update themselves (server/src/deck_server/self_update.rs).
+# a Windows build to the rolling `deck-server-latest` release. release.yml takes them from
+# there into each release, where running deck-servers find them (server/src/deck_server/self_update.rs).
+# Only deck-servers from before the release channels still poll deck-server-latest itself.
 
 on:
   push:
@@ -139,7 +140,7 @@ jobs:
           if ! gh release view deck-server-latest >/dev/null 2>&1; then
             gh release create deck-server-latest --prerelease --latest=false \
               --target "$GITHUB_SHA" --title "deck-server (latest main)" \
-              --notes "Rolling Linux and Windows builds of deck-server; running servers update from it."
+              --notes "Rolling Linux and Windows builds of deck-server; releases take theirs from it."
           fi
           # Binaries first, manifest last: a server never sees a manifest
           # that points at binaries not uploaded yet.

@@ -348,46 +348,84 @@ pub struct PendingUpdate(pub std::sync::Mutex<Option<tauri_plugin_updater::Updat
 #[derive(serde::Serialize)]
 pub struct UpdateInfo {
     version: String,
-    current: String,
-    notes: Option<String>,
-    date: Option<String>,
+    /// Installing it goes back to an older release.
+    older: bool,
 }
 
-/// Ask the release endpoint (`plugins.updater` in `tauri.conf.json`) whether a
-/// newer signed build exists. `None` = up to date. Network/endpoint failures are
-/// errors the webview may ignore: the check is advisory.
+/// The newest release, pre-releases included: release.yml keeps the rolling
+/// `preview` release pointing at it. Stable is the endpoint in `tauri.conf.json`.
+const PREVIEW_ENDPOINT: &str =
+    "https://github.com/messire/netrunner-deck/releases/download/preview/latest.json";
+
+/// Whether a channel's release is offered to this build. Stable offers any
+/// other version, so leaving Preview goes back to it; Preview only newer ones.
+fn offered<V: PartialOrd>(preview: bool, current: &V, release: &V) -> bool {
+    if preview {
+        release > current
+    } else {
+        release != current
+    }
+}
+
+fn is_older<V: PartialOrd + std::str::FromStr>(release: &str, than: &V) -> bool {
+    release.parse::<V>().is_ok_and(|r| r < *than)
+}
+
+/// Ask the release channel for a signed build to install instead of this one.
+/// `None` = this is the channel's release. Network/endpoint failures are
+/// errors: the check is advisory.
 #[tauri::command]
-async fn update_check(app: AppHandle) -> Result<Option<UpdateInfo>, String> {
+async fn update_check(app: AppHandle, preview: bool) -> Result<Option<UpdateInfo>, String> {
     use tauri_plugin_updater::UpdaterExt;
-    let updater = app.updater().map_err(|e| e.to_string())?;
-    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
-        return Ok(None);
-    };
-    let info = UpdateInfo {
-        version: update.version.clone(),
-        current: update.current_version.clone(),
-        notes: update.body.clone(),
-        date: update.date.map(|d| d.to_string()),
-    };
+    let mut builder = app
+        .updater_builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .version_comparator(move |current, release| offered(preview, &current, &release.version));
+    if preview {
+        // Before the first pre-release there is no `preview`: what Stable has, then.
+        let stable = app
+            .config()
+            .plugins
+            .0
+            .get("updater")
+            .and_then(|u| u["endpoints"][0].as_str())
+            .ok_or("no updater endpoint")?;
+        let endpoints = [PREVIEW_ENDPOINT, stable]
+            .into_iter()
+            .map(tauri::Url::parse)
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        builder = builder.endpoints(endpoints).map_err(|e| e.to_string())?;
+    }
+    let updater = builder.build().map_err(|e| e.to_string())?;
+    let update = updater.check().await.map_err(|e| e.to_string())?;
+    let info = update.as_ref().map(|u| UpdateInfo {
+        version: u.version.clone(),
+        older: is_older(&u.version, &app.package_info().version),
+    });
     *app.state::<PendingUpdate>()
         .0
         .lock()
-        .map_err(|e| e.to_string())? = Some(update);
-    Ok(Some(info))
+        .map_err(|e| e.to_string())? = update;
+    Ok(info)
 }
 
-/// Download, verify the signature and run the installer of the pending update.
-/// On Windows the installer closes the running app itself (passive mode).
+/// Download, verify the signature and run the installer of `version`, which
+/// `update_check` found. On Windows the installer closes the running app
+/// itself (passive mode).
 #[tauri::command]
-async fn update_install(app: AppHandle) -> Result<(), String> {
+async fn update_install(app: AppHandle, version: String) -> Result<(), String> {
+    if cfg!(debug_assertions) {
+        return Err("a dev build does not install releases".into());
+    }
     let pending = app
         .state::<PendingUpdate>()
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .take();
-    let Some(update) = pending else {
-        return Err("no pending update; run update_check first".into());
+        .clone();
+    let Some(update) = pending.filter(|u| u.version == version) else {
+        return Err("the release changed meanwhile; check again".into());
     };
     update
         .download_and_install(|_, _| {}, || {})
@@ -1241,6 +1279,13 @@ mod tests {
         options: Option<&Value>,
     ) -> Result<(&'static str, Value), String> {
         action_request(action, id, options).map(|r| r.herdr())
+    }
+
+    #[test]
+    fn stable_goes_back_and_preview_only_forward() {
+        assert!(offered(false, &2, &1) && offered(false, &1, &2) && !offered(false, &1, &1));
+        assert!(offered(true, &1, &2) && !offered(true, &2, &1) && !offered(true, &1, &1));
+        assert!(is_older("1", &2) && !is_older("2", &2) && !is_older("not a version", &2));
     }
 
     #[test]

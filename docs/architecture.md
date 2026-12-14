@@ -54,17 +54,18 @@ Deck (Tauri: Rust + Solid)
   Windows: ставится инсталлятором в `%LOCALAPPDATA%\deck-server\bin`, стартует при входе
   ([ADR 0006](adr/0006-installer-kinds.md)). Linux: `server/packaging/deck-server-linux/install.sh`
   (бинарь в `~/.local/bin`, systemd user unit).
-- Самообновление (`server/src/deck_server/self_update.rs`): раз в несколько минут сверяет коммит с
-  релизом `deck-server-latest` (его обновляет `.github/workflows/deck-server.yml` на каждый push в
-  main, затрагивающий `server/`), скачивает, проверяет SHA-256 и передаёт панели новому процессу
-  без остановки (`server.live_handoff`). Локальные сборки не обновляются.
+- Самообновление (`server/src/deck_server/self_update.rs`, [ADR 0008](adr/0008-release-channels.md)):
+  раз в несколько минут сервер читает `deck-server.json` своего канала (Stable или Preview) и
+  сообщает находку в `deck.server.info`; ставит её только по `deck.server.update.install`:
+  скачивает, проверяет SHA-256 и передаёт панели новому процессу без остановки
+  (`server.live_handoff`; на Windows — перезапуск). Локальные сборки не обновляются.
 - Каждая панель — `deck-server agent` (хост, `server/src/deck_server/agent_host.rs`): запускает
   `claude -p` на stream-json control protocol и ретранслирует его на сервер. Хост добавляет
   `--append-system-prompt` с коротким описанием среды и убирает из окружения `claude`
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` и прочие переменные провайдеров — только подписка.
 - Расширения API рядом с Herdr (разбираются до типизированного парсинга, схема Herdr не
   меняется): `deck.agent.*` (`server/src/api/agent.rs`), `deck.transcript.*`, `deck.accounts.*`,
-  `deck.server.info`, методы машины.
+  `deck.server.info`, `deck.server.restart`, `deck.server.update.*`, методы машины.
 
 ## Чат на deck-server
 
@@ -154,7 +155,8 @@ Deck (Tauri: Rust + Solid)
 
 - `build.yml` (push в main, PR): typecheck, vitest, `cargo fmt/clippy/test` для `src-tauri`,
   сборка Windows без updater.
-- `release.yml` (тег `v*`): подписанный NSIS-инсталлятор с deck-server внутри, `latest.json`.
+- `release.yml` (тег `v*`): подписанный NSIS-инсталлятор с deck-server внутри, сборки deck-server,
+  `latest.json` и `deck-server.json`; копия манифестов самого нового релиза — в релизе `preview`.
 - `deck-server.yml` (push в main по `server/**`): статические Linux-сборки и Windows-сборка в
   релиз `deck-server-latest`; тесты `cargo test -p deck-agent -p deck-accounts`. Сборке нужен
   Zig 0.16 (vendored libghostty-vt).

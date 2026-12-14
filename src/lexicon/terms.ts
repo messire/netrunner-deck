@@ -50,6 +50,7 @@ export const sections = {
   connections: "CONNECTIONS",
   alerts: entities.alert.many,
   rigControl: "RIG CONTROL",
+  updates: "UPDATES",
 } as const;
 
 export const verbs = {

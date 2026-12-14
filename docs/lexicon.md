@@ -92,12 +92,13 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 | Transfers | TRANSFER COMPLETE, LOADOUT TRANSFER COMPLETE | v1 has no transfer messages |
 | ARCHIVES | RESTORED | an entry that was reopened; v1 has only LINK RESTORED |
 | RIG CONTROL | READING NODE…, NO REMOTE REBOOT | v1 has no such states |
+| UPDATES | STABLE, PREVIEW, ROLL BACK, CHECK NOW, UP TO DATE | the section was asked for; v1 has no words for channels |
 
 ## Migration checklist (v0.17.0)
 
 | Surface | Source | Status |
 | --- | --- | --- |
-| Title bar, update chip, first start, offline line | `App.tsx` | done |
+| Title bar, first start, offline line | `App.tsx` | done |
 | Node menu | `ServerMenu.tsx`, `ServerSections.tsx` | done; UNAVAILABLE kept (a list that could not be read is not an empty one) |
 | RUNS, IDENTITIES, ACTIVITY MATRIX | `Sidebar.tsx` | done |
 | Key bar, tab bar | `KeyBar.tsx`, `TabBar.tsx` | done |

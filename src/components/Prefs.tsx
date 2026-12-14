@@ -7,6 +7,7 @@ import AddHostDialog from "./AddHostDialog";
 import Connections from "./Connections";
 import Secrets from "./Secrets";
 import RigControl, { Warn, type Rigs } from "./RigControl";
+import UpdatesPage, { type Updates } from "./Updates";
 import { needsReboot, type RigInfo } from "../rig";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES } from "../agent";
 import { modelChoices, type ChatDefaults } from "../chatDefaults";
@@ -65,13 +66,15 @@ export default function Prefs(p: {
   models: string[];
   /** RIG CONTROL: each deck-server's state and its reboot. */
   rigs: Rigs;
+  /** UPDATES: the release channel, this Deck's update and each deck-server's. */
+  updates: Updates;
   onClose: () => void;
 }) {
   let panel!: HTMLDivElement;
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
-  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "rig">("servers");
+  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "rig" | "updates">("servers");
   /** The row whose REMOVE MACHINE waits for a second click. */
   const [armed, setArmed] = createSignal<string | null>(null);
   const rows = kept(() => p.view?.servers ?? [], "id");
@@ -186,7 +189,22 @@ export default function Prefs(p: {
           <a class="soon">VIEW · soon</a>
           <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>{lexicon.sections.alerts}</a>
           <a class={section() === "rig" ? "on" : ""} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>{lexicon.sections.rigControl}<Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show></a>
+          <a class={section() === "updates" ? "on" : ""} aria-current={section() === "updates" ? "page" : undefined} onClick={() => setSection("updates")}>{lexicon.sections.updates}<Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show></a>
         </nav>
+        <Show when={section() === "updates"}>
+          <div class="pbody">
+            <div class="phead">
+              <h3>{lexicon.sections.updates}</h3>
+              <Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show>
+              <span class="micro">{wording.updates.about}</span>
+              <span class="sp" />
+              <Button disabled={p.updates.checking()} onClick={p.updates.check} icon="↻">{wording.updates.check}</Button>
+              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
+            </div>
+            <UpdatesPage servers={connected().filter((s) => s.kind === "deck-server")} rigs={p.rigs} updates={p.updates} />
+            <p class="micro">{wording.updates.explain}</p>
+          </div>
+        </Show>
         <Show when={section() === "rig"}>
           <div class="pbody">
             <div class="phead">

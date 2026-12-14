@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install deck-server on a Linux node as the login user, from the rolling
 # `deck-server-latest` release, and start it with the machine (systemd user
-# unit). After that the server updates itself (src/deck_server/self_update.rs).
+# unit). After that Deck offers its updates (src/deck_server/self_update.rs).
 # Herdr and its service are not touched: deck-server has its own dirs and sockets.
 set -euo pipefail
 SOURCE="${DECK_SERVER_SOURCE:-https://github.com/messire/netrunner-deck/releases/download/deck-server-latest}"

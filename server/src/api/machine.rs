@@ -32,7 +32,7 @@ struct RestartState {
     error: Option<String>,
 }
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64)
@@ -92,9 +92,10 @@ fn restart() -> Result<Value, String> {
 }
 
 /// `deck.server.info` → `{version, commit, updates, os, started_ms,
-/// can_restart, restart_pending, restart_error}`: this build, whether it
-/// keeps itself up to date (a local build without a commit does not), and
-/// whether its sessions wait for a restart to see a synced harness.
+/// can_restart, restart_pending, restart_error, update}`: this build, whether
+/// it can update itself (a local build without a commit cannot), whether its
+/// sessions wait for a restart to see a synced harness, and its release
+/// channel with what that offers (`self_update::status`).
 fn server_info() -> Value {
     let run = RUNNING.get();
     let changed = deck_accounts::harness_sync::changed_here_ms();
@@ -115,18 +116,43 @@ fn server_info() -> Value {
         "can_restart": run.is_some(),
         "restart_pending": run.is_some_and(|r| pending(changed, r.started_ms)),
         "restart_error": error,
+        "update": crate::self_update::status(),
     })
+}
+
+/// `deck.server.update.check` `{channel?}`: follow `channel`, look for its
+/// release now; the reply is `deck.server.info`.
+fn update_check(params: Option<&Value>) -> Result<Value, String> {
+    let channel = match params.and_then(|p| p.get("channel")) {
+        None | Some(Value::Null) => None,
+        Some(c) => Some(serde_json::from_value(c.clone()).map_err(|e| e.to_string())?),
+    };
+    crate::self_update::check(channel)?;
+    Ok(server_info())
+}
+
+/// `deck.server.update.install`: the reply goes out, then the server installs
+/// its channel's build and restarts on it (a new `started_ms`), or reports
+/// `update.error`.
+fn update_install() -> Result<Value, String> {
+    let run = RUNNING.get().ok_or("this server cannot update itself")?;
+    crate::self_update::start_install(run.exe.clone(), run.restart)?;
+    Ok(json!({ "started_ms": run.started_ms }))
 }
 
 /// The reply line for a `deck.git.*`, `deck.github.*`, `deck.transfer.*`,
 /// `deck.secrets.*`, `deck.harness.*`, `deck.uplink.*`, `deck.archive.*`,
-/// `deck.server.info` or `deck.server.restart` request; `None` for any other line.
+/// `deck.server.info`, `deck.server.restart` or `deck.server.update.*` request;
+/// `None` for any other line.
 pub(crate) fn handle(line: &str) -> Option<String> {
     if line.contains("deck.server.") {
         let request: Value = serde_json::from_str(line).ok()?;
-        let result = match request.get("method")?.as_str()? {
+        let method = request.get("method")?.as_str()?;
+        let result = match method {
             "deck.server.info" => Some(Ok(server_info())),
             "deck.server.restart" => Some(restart()),
+            "deck.server.update.check" => Some(update_check(request.get("params"))),
+            "deck.server.update.install" => Some(update_install()),
             _ => None,
         };
         if let Some(result) = result {
@@ -135,7 +161,12 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 match result {
                     Ok(r) => json!({ "id": id, "result": r }),
                     Err(e) => {
-                        json!({ "id": id, "error": { "code": "restart_failed", "message": e } })
+                        let code = if method == "deck.server.restart" {
+                            "restart_failed"
+                        } else {
+                            "update_failed"
+                        };
+                        json!({ "id": id, "error": { "code": code, "message": e } })
                     }
                 }
                 .to_string(),

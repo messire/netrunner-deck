@@ -27,6 +27,13 @@ describe("rig control", () => {
     expect(asked).toEqual(["deck.server.restart", "deck.server.info", "deck.server.info", "deck.server.info"]);
   });
 
+  it("an update waits the same way and ends with the update's error", async () => {
+    const asked: string[] = [];
+    const update = { channel: "stable" as const, error: "checksum mismatch" };
+    await expect(rebootRig(async (m) => { asked.push(m); return info({ update }); }, async () => {}, 3, "deck.server.update.install")).rejects.toThrow("checksum mismatch");
+    expect(asked).toEqual(["deck.server.update.install", "deck.server.info"]);
+  });
+
   it("ends with the server's own error, or when nothing comes back", async () => {
     await expect(rebootRig(async (m) => info(m === "deck.server.info" ? { restart_error: "handoff refused" } : {}), async () => {})).rejects.toThrow("handoff refused");
     await expect(rebootRig(async () => info(), async () => {}, 3)).rejects.toThrow("did not answer after the reboot");

@@ -1,0 +1,60 @@
+/**
+ * UPDATES: Deck and each deck-server look for releases of one channel and say
+ * what they found; nothing installs until the user asks. Stable (default) has
+ * finished releases, Preview also the early ones. Going back to Stable offers
+ * its release even when it is older. The channel is chosen once, in Deck, and
+ * handed to every linked deck-server, which checks and installs by itself
+ * (`deck.server.update.*`).
+ */
+import { wording } from "./lexicon/copy";
+import type { RigInfo } from "./rig";
+
+export type Channel = "stable" | "preview";
+/** A release to install; `older`: it goes back to it. */
+export interface Offer { version: string; older: boolean }
+/** The `update` part of `deck.server.info`. */
+export interface NodeUpdate {
+  channel: Channel;
+  /** Why it never updates: a local build, or switched off there. */
+  off?: string | null;
+  /** The release the running build belongs to, when it knows. */
+  release?: string | null;
+  available?: (Offer & { commit: string }) | null;
+  checked_ms?: number | null;
+  installing?: boolean;
+  error?: string | null;
+}
+
+const KEY = "deck.updateChannel";
+export function loadChannel(): Channel {
+  try { return localStorage.getItem(KEY) === "preview" ? "preview" : "stable"; } catch { return "stable"; }
+}
+export function saveChannel(c: Channel) {
+  try { localStorage.setItem(KEY, c); } catch { /* storage unavailable */ }
+}
+
+/** Deck's own update, as the last check left it. */
+export interface DeckUpdate { offer: Offer | null; checked: boolean; installing: boolean; error: string | null }
+
+/** Pure. A failed check, in words: a channel may have no release yet. */
+export const checkError = (e: string) => (/\b404\b|valid release JSON/i.test(e) ? wording.updates.noRelease : wording.updates.checkFailed);
+
+/** Pure. The release a deck-server can install now. */
+export const nodeOffer = (i: RigInfo | undefined): Offer | null => (i?.update && !i.update.off ? i.update.available ?? null : null);
+
+/** Pure. The running build: its release when known, and the commit. */
+export const nodeBuild = (i: RigInfo | undefined) =>
+  [i?.update?.release && `v${i.update.release}`, i?.commit?.slice(0, 7)].filter(Boolean).join(" · ");
+
+/** Pure. What a deck-server without an offer says about itself. */
+export function nodeNote(online: boolean, i: RigInfo | undefined): string {
+  if (!online) return wording.rig.blockOffline;
+  if (!i) return wording.rig.blockReading;
+  if (!i.update) return i.updates ? wording.updates.oldNode : wording.updates.localBuild;
+  if (i.update.off) return /local build/.test(i.update.off) ? wording.updates.localBuild : wording.updates.off;
+  if (i.update.error) return checkError(i.update.error);
+  return i.update.checked_ms ? wording.updates.current : wording.updates.checking;
+}
+
+/** Pure. Whether this server still has to be told Deck's channel. */
+export const needsChannel = (i: RigInfo | undefined, channel: Channel) => !!i?.update && !i.update.off && !i.update.installing && i.update.channel !== channel;

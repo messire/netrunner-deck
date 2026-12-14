@@ -131,8 +131,8 @@ const count = (name: string) => {
   if (typeof window !== "undefined") window.__deckCalls = callCounts;
 };
 
-/** A newer signed release the updater found (M5). */
-export type UpdateInfo = { version: string; current: string; notes: string | null; date: string | null };
+/** The signed release Deck's channel offers instead of this build (M5). */
+export type UpdateInfo = { version: string; older: boolean };
 
 /**
  * Session archive ("cold storage"): every Claude session on this computer that
@@ -293,8 +293,8 @@ export const api = {
   /** OS notification (M4); used when an agent starts waiting while its pane is not on screen. */
   notify: (title: string, body: string) => invoke<void>("notify", { title, body }),
   /** Updater (M5): `null` when up to date; errors (offline, no release yet) are advisory. */
-  updateCheck: () => invoke<UpdateInfo | null>("update_check"),
-  updateInstall: () => invoke<void>("update_install"),
+  updateCheck: (preview: boolean) => invoke<UpdateInfo | null>("update_check", { preview }),
+  updateInstall: (version: string) => invoke<void>("update_install", { version }),
   /** The archive of `server`'s machine (`deck.archive.*`), entries tagged with that server. */
   archiveList: (server: string) => invoke<ArchiveEntry[]>("archive_list", { server: srv(server) }),
   archiveClose: (workspaceKey: string, closeGroup = false) => { const { server, id } = splitId(workspaceKey); return invoke<{ id: string | null }>("archive_close", { server: srv(server), workspaceId: id, closeGroup }); },

@@ -5,6 +5,7 @@
  * started again; Deck only shows that.
  */
 import { wording } from "./lexicon/copy";
+import type { NodeUpdate } from "./updates";
 
 export interface RigInfo {
   version: string;
@@ -15,6 +16,8 @@ export interface RigInfo {
   can_restart?: boolean;
   restart_pending?: boolean;
   restart_error?: string | null;
+  /** Its release channel and what that offers; absent from a deck-server older than this Deck. */
+  update?: NodeUpdate;
 }
 
 export type RigPhase = { state: "rebooting" } | { state: "restored" } | { state: "failed"; error: string };
@@ -36,17 +39,19 @@ export const rebootNote = (os: string | undefined) => (os === "windows"
   : wording.rig.note);
 
 /**
- * Asks the server to reboot and waits until another start answers. A gap in
- * the link meanwhile is the reboot itself; the server's own error ends it.
+ * Asks the server to reboot (or to install its update, which ends with a
+ * reboot) and waits until another start answers. A gap in the link meanwhile
+ * is the reboot itself; the server's own error ends it.
  */
-export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>, tries = 80): Promise<RigInfo> {
-  const { started_ms: before } = await call("deck.server.restart");
+export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>, tries = 80, method = "deck.server.restart"): Promise<RigInfo> {
+  const { started_ms: before } = await call(method);
   for (let i = 0; i < tries; i++) {
     await wait(1500);
     const now = await call("deck.server.info").catch(() => null);
     if (!now) continue;
     if (now.started_ms && now.started_ms !== before) return now;
-    if (now.restart_error) throw new Error(now.restart_error);
+    const error = method === "deck.server.restart" ? now.restart_error : now.update?.error;
+    if (error) throw new Error(error);
   }
   throw new Error(wording.rig.noAnswer);
 }

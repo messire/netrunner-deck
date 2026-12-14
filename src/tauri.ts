@@ -297,10 +297,11 @@ const fake = (() => {
         return null;
       }
       case "notify": console.info("[notify]", args.title, "—", args.body); return null;
-      // `?update=1` in the browser shows the update offer; install just waits a bit.
-      case "update_check":
-        return new URLSearchParams(location.search).has("update")
-          ? { version: "9.9.9", current: "0.1.0", notes: "browser stand-in", date: null } : null;
+      // `?update=1` in the browser shows update offers; PREVIEW has a newer one, and STABLE then goes back.
+      case "update_check": {
+        if (!new URLSearchParams(location.search).has("update")) return null;
+        return args.preview ? { version: "9.10.0-preview.1", older: false } : { version: "9.9.9", older: false };
+      }
       case "update_install": await new Promise((r) => setTimeout(r, 1500)); return null;
       case "fs_call": {
         // A deck-server on another machine keeps folders in its user's home (/home/me).
@@ -369,10 +370,27 @@ const fake = (() => {
           case "deck.server.info": case "deck.server.restart": {
             const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }) as { started: number; changed: number; until: number };
             if (args.server !== "deck-server/try") return { version: "0.10.0", commit: "70314e7295e0", updates: true };
+            if (q.has("update")) {
+              const u = ((window as any).__deckUpd ??= { channel: "stable", release: "9.8.0", started: 1, until: 0 }) as { channel: string; release: string; started: number; until: number };
+              if (Date.now() < u.until) throw new Error("link down");
+              const latest = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9";
+              const available = u.release !== latest ? { version: latest, commit: "c0ffee0", older: u.channel === "stable" && u.release === "9.10.0-preview.1" } : null;
+              return { version: "0.10.0", commit: "70314e7295e0", updates: true, os: "linux", started_ms: u.started, can_restart: true,
+                update: { channel: u.channel, off: null, release: u.release, available, checked_ms: 1, installing: false, error: null } };
+            }
             if (q.get("rig") === "old") return { version: "0.9.5", commit: null, updates: false };
             if (m.endsWith("restart")) { const before = rig.started; rig.until = Date.now() + 2500; rig.started = rig.until; return { started_ms: before }; }
             if (Date.now() < rig.until) throw new Error("link down");
             return { version: "0.9.5", commit: null, updates: false, os: "linux", started_ms: rig.started, can_restart: true, restart_pending: rig.changed > rig.started, restart_error: null };
+          }
+          case "deck.server.update.check": {
+            const u = ((window as any).__deckUpd ??= { channel: "stable", release: "9.8.0", started: 1, until: 0 }); u.channel = p.channel ?? u.channel;
+            return invoke("machine_call", { ...args, method: "deck.server.info" });
+          }
+          case "deck.server.update.install": {
+            const u = (window as any).__deckUpd; const before = u.started;
+            u.release = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9"; u.until = Date.now() + 3000; u.started = u.until;
+            return { started_ms: before };
           }
           case "deck.harness.sync.put": { const rig = ((window as any).__deckRig ??= { started: 1, changed: 0, until: 0 }); if (args.server === "deck-server/try") rig.changed = Date.now(); return { written: Object.keys(p.objects as object), objects: [] }; }
           case "deck.harness.sync.record": return { last_sync_ms: Date.now() };

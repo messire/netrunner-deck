@@ -27,7 +27,10 @@ install ([ADR 0006](docs/adr/0006-installer-kinds.md)):
 - **Client only**: Deck, connecting to servers elsewhere.
 - **Server only**: deck-server alone, for Decks on other machines.
 
-deck-server starts when you sign in and updates itself. Deck offers its own updates in the title bar.
+deck-server starts when you sign in. DECK CONFIG › UPDATES shows this Deck and every linked
+deck-server with what its channel offers; nothing installs until you say so. **Stable** (default) has
+finished releases, **Preview** also early builds. Back on Stable, a newer Preview build can be rolled
+back without reinstalling.
 
 Linux node: `server/packaging/deck-server-linux/install.sh` installs deck-server into
 `~/.local/bin` from the `deck-server-latest` release and starts it as a systemd user service.
@@ -100,14 +103,15 @@ git commit -am "release: v0.15.0" && git tag v0.15.0 && git push && git push --t
 
 `.github/workflows/release.yml` builds the signed NSIS installer on the tag, with the Windows
 deck-server from `deck-server-latest` inside, and publishes a GitHub Release with `latest.json`
-for the updater. A tag with a suffix (`v0.15.0-rc.1`) is a pre-release and is never offered as an
-update. The signing key lives outside the repository; the workflow reads it from the secrets
+and `deck-server.json` for the updaters. A tag with a suffix (`v0.20.0-preview.1`) is a pre-release:
+only the Preview channel offers it. The rolling `preview` release points at the newest release of
+either kind. The signing key lives outside the repository; the workflow reads it from the secrets
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Its public half is
 `plugins.updater.pubkey` in `tauri.conf.json`.
 
-deck-server has no tags: every push to main that touches `server/` refreshes the
-`deck-server-latest` release (`.github/workflows/deck-server.yml`), and running servers update
-from it.
+Every push to main that touches `server/` refreshes the `deck-server-latest` builds
+(`.github/workflows/deck-server.yml`); a release takes its deck-server from there, so wait for that
+workflow before tagging. Running servers are offered it with the release, not with the push.
 
 ## License
 

@@ -215,13 +215,14 @@ fn panes_run_agents() {
     }
 }
 
-/// Background self-update of a running server, and its restart on request
-/// (`deck.server.restart`: the same handoff, to the same binary).
+/// Background update check of a running server, and what Deck may ask of it:
+/// a restart (`deck.server.restart`: the same handoff, to the same binary)
+/// and the update (`deck.server.update.install`).
 fn start_self_update() {
     match std::env::current_exe() {
         Ok(exe) => {
-            api::machine::set_running(exe.clone(), handoff);
-            self_update::spawn_background(exe, handoff)
+            api::machine::set_running(exe, handoff);
+            self_update::spawn_background()
         }
         Err(err) => tracing::warn!(%err, "self-update off: no executable path"),
     }
@@ -288,11 +289,10 @@ fn live_handoff(exe: &std::path::Path) -> Result<(), String> {
     }
 }
 
-/// `deck-server update`: check now and, if newer, install and hand off.
+/// `deck-server update`: install what the channel offers and hand off.
 fn update_now() -> io::Result<()> {
     let exe = std::env::current_exe()?;
-    match self_update::check_and_apply(&exe, &handoff) {
-        Ok(self_update::Outcome::Disabled(why)) => println!("self-update off: {why}"),
+    match self_update::install(&exe, &handoff) {
         Ok(self_update::Outcome::UpToDate(c)) => println!("deck-server is up to date ({c})"),
         Ok(self_update::Outcome::Updated { from, to }) => {
             println!("deck-server updated {from} -> {to}")

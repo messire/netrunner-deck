@@ -1,7 +1,7 @@
 import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
-import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type UpdateInfo, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
+import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
 import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
@@ -22,6 +22,9 @@ import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
 import KeyBar from "./components/KeyBar";
 import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
 import { needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
+import { loadChannel, needsChannel, nodeOffer, saveChannel, type Channel, type DeckUpdate } from "./updates";
+import type { Updates } from "./components/Updates";
+import { buildLine } from "./build";
 import ContextMenu, { type MenuItem, type MenuState } from "./components/ContextMenu";
 import TransferDialog, { type TransferState } from "./components/TransferDialog";
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
@@ -348,18 +351,23 @@ export default function App() {
     clearTimeout(errorTimer);
     errorTimer = window.setTimeout(() => setActionError(null), 8000);
   };
-  // M5: a newer signed release is offered in the title bar; nothing installs by itself.
-  // `tauri dev` skips the check (it would offer the GitHub build over the dev binary).
-  const [update, setUpdate] = createSignal<UpdateInfo | null>(null);
-  const [installing, setInstalling] = createSignal(false);
+  // M5: the signed release of the chosen channel (updates.ts), offered in DECK
+  // CONFIG › UPDATES; nothing installs by itself. A dev build shows it but installs nothing.
+  const devBuild = inTauri && import.meta.env.DEV;
+  const [channel, setChannelRaw] = createSignal<Channel>(loadChannel());
+  const [deckUpdate, setDeckUpdate] = createSignal<DeckUpdate>({ offer: null, checked: false, installing: false, error: null });
   const checkUpdate = () => {
-    if (inTauri && import.meta.env.DEV) return;
-    api.updateCheck().then(setUpdate).catch((e) => console.info("[update] check skipped:", String(e)));
+    const asked = channel();
+    const set = (x: Partial<DeckUpdate>) => { if (channel() === asked) setDeckUpdate((s) => ({ ...s, ...x })); };
+    return api.updateCheck(asked === "preview")
+      .then((offer) => set({ offer, checked: true, error: null }))
+      .catch((e) => { console.info("[update] check failed:", String(e)); set({ error: String(e) }); });
   };
   const installUpdate = () => {
-    if (installing()) return;
-    setInstalling(true);
-    api.updateInstall().catch((e) => { setInstalling(false); showError(wording.title.updateFailed(e)); });
+    const { offer, installing } = deckUpdate();
+    if (installing || !offer) return;
+    setDeckUpdate((s) => ({ ...s, installing: true }));
+    api.updateInstall(offer.version).catch((e) => { setDeckUpdate((s) => ({ ...s, installing: false })); showError(wording.updates.failed(e)); });
   };
   const runAction = (action: TreeAction, id?: string | null, options?: ActionOptions) =>
     api.action(action, id, options)
@@ -1006,7 +1014,7 @@ export default function App() {
     void watchSwitches();
     const autoTimer = setInterval(() => { void watchSwitches(); }, 30_000);
     onCleanup(() => clearInterval(autoTimer));
-    // A release shows as UPDATE within minutes: every 10 minutes, and when the
+    // A release shows within minutes: every 10 minutes, and when the
     // window comes back to the front (at most once a minute).
     checkUpdate();
     let lastUpdCheck = Date.now();
@@ -1090,6 +1098,59 @@ export default function App() {
     },
   };
   const rebootPending = () => connected().some((s) => needsReboot(rigInfo()[s.id]));
+  // ---- UPDATES: Deck's channel goes to every deck-server; each checks and installs by itself ----
+  const [updPhase, setUpdPhase] = createSignal<Record<string, RigPhase>>({});
+  const [checking, setChecking] = createSignal(false);
+  const setUpd = (id: string, ph?: RigPhase) => setUpdPhase((s) => { const n = { ...s }; if (ph) n[id] = ph; else delete n[id]; return n; });
+  const checkNode = (id: string) => api.machine<RigInfo>(id, "deck.server.update.check", { channel: channel() })
+    .then((i) => { setRigInfo((s) => ({ ...s, [id]: i })); });
+  const checkAll = () => {
+    if (checking()) return;
+    setChecking(true);
+    // Deck-servers older than this are left alone: they update by themselves.
+    const nodes = rigIds().filter((id) => rigInfo()[id]?.update && updPhase()[id]?.state !== "rebooting");
+    nodes.forEach((id) => setUpd(id));
+    void Promise.allSettled([checkUpdate(), ...nodes.map(checkNode)]).finally(() => setChecking(false));
+  };
+  // Told once per server and channel, so two Decks on different channels do not fight over a server.
+  const told = new Set<string>();
+  createEffect(() => {
+    const c = channel();
+    for (const id of rigIds()) {
+      const key = `${id}|${c}`;
+      if (told.has(key) || !needsChannel(rigInfo()[id], c)) continue;
+      told.add(key);
+      checkNode(id).catch(() => told.delete(key));
+    }
+  });
+  const updatePending = () => (!devBuild && !!deckUpdate().offer) || connected().some((s) => !isDown(s.id) && nodeOffer(rigInfo()[s.id]));
+  const updates: Updates = {
+    pending: updatePending,
+    channel,
+    setChannel: (c) => {
+      if (c === channel()) return;
+      saveChannel(c);
+      told.clear();
+      setDeckUpdate((s) => ({ ...s, offer: null, checked: false, error: null }));
+      setChannelRaw(c);
+      void checkUpdate();
+    },
+    deck: deckUpdate,
+    deckBuild: buildLine(__DECK_VERSION__, __DECK_COMMIT__, import.meta.env.DEV),
+    deckBlock: devBuild ? wording.updates.devBuild : null,
+    installDeck: installUpdate,
+    phase: (id) => updPhase()[id],
+    installNode: (id) => {
+      if (updPhase()[id]?.state === "rebooting") return;
+      setUpd(id, { state: "rebooting" });
+      // The download comes first: up to five minutes of it, then the reboot.
+      rebootRig((m) => api.machine<RigInfo>(id, m), sleep, 280, "deck.server.update.install")
+        .then(async (i) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored" }); await sleep(6000); if (updPhase()[id]?.state === "restored") setUpd(id); })
+        .catch((e) => setUpd(id, { state: "failed", error: String(e).replace(/^Error: /, "") }));
+    },
+    check: checkAll,
+    checking,
+  };
   /** SYNC wrote to these machines: offer the reboot for those whose server runs sessions on the old harness. */
   const harnessApplied = async (ids: string[]) => {
     const known = ids.filter((id) => rigIds().includes(id));
@@ -1146,16 +1207,11 @@ export default function App() {
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${isDown(s.id) ? down()[s.id] ?? s.status.error ?? "offline" : s.status.state}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
-        <Reveal as="menu" when={update()}>{(u) => (
-          <button class="micro upd" disabled={installing()} title={wording.title.updateHint(u().notes)} onClick={installUpdate}>
-            {installing() ? wording.title.updateInstalling : wording.title.update(u().version)}
-          </button>
-        )}</Reveal>
         <span class="sp" />
         <Pulse tree={tree()} />
-        <button class="gear" title={wording.title.config} aria-label={wording.title.configState(anyDown(), offered().some((s) => s.new), !!rebootPending())} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
+        <button class="gear" title={wording.title.config} aria-label={wording.title.configState(anyDown(), offered().some((s) => s.new), rebootPending(), updatePending())} onClick={() => (prefsOpen() ? closePrefs() : openPrefs())}>
           <span aria-hidden="true">⚙</span>
-          <Show when={rebootPending()}><Warn title={wording.title.rebootPending} /></Show>
+          <Show when={rebootPending() || updatePending()}><Warn title={[rebootPending() && wording.title.rebootPending, updatePending() && wording.title.updates].filter(Boolean).join("\n")} /></Show>
           <Show when={anyDown()}><i class="pip bad" /></Show>
           <Show when={!anyDown() && offered().some((s) => s.new)}><i class="pip new" /></Show>
         </button>
@@ -1263,7 +1319,7 @@ export default function App() {
         <RebootDialog servers={connected().filter((s) => ids().includes(s.id))} rigs={rigs} onClose={() => setRebootAsk(null)} />
       )}</Reveal>
       <Reveal as="window" when={prefsOpen()}>
-        <Prefs rigs={rigs} view={servers()} panes={panesOf} scanning={scanning()} error={prefsError() && nativeError(prefsError()!)} onScan={scanServers}
+        <Prefs rigs={rigs} updates={updates} view={servers()} panes={panesOf} scanning={scanning()} error={prefsError() && nativeError(prefsError()!)} onScan={scanServers}
           onConnect={connectServer} onDisconnect={(id) => serverCall(api.serverDisconnect(id))} onStop={(id) => serverCall(api.serverStop(id))}
           onRename={(id, name) => serverCall(api.serverRename(id, name))}
           onForget={(id) => serverCall(api.serverForget(id))} onRemoveHost={(m) => serverCall(api.serverRemoveHost(m))}
