@@ -3,7 +3,9 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
-- ARCHIVES: a NAME column with each run's name (the tab name from NETRUNNER DECK, else the title Claude gave it, else UNIDENTIFIED), and the filter finds runs by it. A name is no longer lost while other runs of the same space are open. On a remote node this needs the updated deck-server.
+
+## [0.19.0] — 2026-12-14
+- ARCHIVES: a NAME column with each run's name (the tab name from NETRUNNER DECK, else the title Claude gave it, else UNIDENTIFIED), and the filter finds runs by it. A name is no longer lost while other runs of the same space are open. Names of runs closed earlier need the updated deck-server on their node.
 - A run keeps the name you gave it: Deck remembers it while the run is open, shows it in ARCHIVES, gives it back on RESTORE RUN and takes it along on COPY TO / MOVE TO. Before, a restored run was named after its repository.
 
 ## [0.18.0] — 2026-12-13
