@@ -1,6 +1,6 @@
 import { describe as suite, expect, it } from "vitest";
 import type { ArchiveEntry } from "./api";
-import { describe, matches, nameOf, resumable, shortId, sorted, when, worktreeRemovable } from "./archive";
+import { describe, matches, nameOf, resumable, sessionNames, shortId, sorted, when, worktreeRemovable } from "./archive";
 
 const base = (over: Partial<ArchiveEntry> = {}): ArchiveEntry => ({
   id: "7f0cff8f-729c-4907-b694-6f5ace18360e", source: "herdr", label: "auto-recover", repo_name: "Atlas-Tools", branch: "auto-recover",
@@ -26,6 +26,13 @@ suite("archive helpers", () => {
     expect(describe(base({ summary_state: "failed", summary_error: "no claude" })).text).toContain("no claude");
     expect(describe(base({ summary_state: "none" }))).toEqual({ text: "почини мониторинг", state: "prompt" });
     expect(describe(base({ summary_state: "none", prompt: null })).state).toBe("none");
+  });
+  it("sessionNames prefers the tab's name, joins each once; none from an older deck-server", () => {
+    const s = (title?: string | null) => ({ tab_label: "", session_id: "x", cwd: "c", resumable: true, title });
+    expect(sessionNames(base({ sessions: [s("Fix alerts"), s("Fix alerts"), s(null), s("Review")] }))).toBe("Fix alerts · Review");
+    expect(sessionNames(base({ sessions: [{ ...s("Claude's title"), tab_label: "actualize tasks" }] }))).toBe("actualize tasks");
+    expect(sessionNames(base({ sessions: [s()] }))).toBe("");
+    expect(matches(base({ sessions: [s("Fix alerts")] }), "alerts")).toBe(true);
   });
   it("resumable counts sessions whose transcript still exists", () => {
     expect(resumable(base())).toBe(1);

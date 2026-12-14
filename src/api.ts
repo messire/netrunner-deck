@@ -139,7 +139,9 @@ export type UpdateInfo = { version: string; current: string; notes: string | nul
  * is not open in Herdr — scanned from Herdr's session snapshots and Claude's
  * transcripts, so nothing has to be archived first. Keyed by session ids.
  */
-export interface ArchivedSession { tab_label: string; agent?: string | null; session_id?: string | null; cwd: string; resumable: boolean }
+export interface ArchivedSession { tab_label: string; agent?: string | null; session_id?: string | null; cwd: string; resumable: boolean;
+  /** The session's name in Claude; absent from a deck-server older than this Deck. */
+  title?: string | null }
 export interface ArchiveEntry {
   id: string;
   source: "herdr" | "claude";

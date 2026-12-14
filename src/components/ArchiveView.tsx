@@ -3,7 +3,7 @@ import Reveal from "./Reveal";
 import type { ArchiveEntry, RepoGroup } from "../api";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
-import { describe, resumable, shortId, when } from "../archive";
+import { describe, resumable, sessionNames, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -87,13 +87,12 @@ export default function ArchiveView(p: {
   const SessionRow = (q: { e: ArchiveEntry; src: string }) => {
     const d = describe(q.e);
     const own = () => p.busy === `${q.src}|${q.e.id}`;
-    const tabNames = (e: ArchiveEntry) => [...new Set(e.sessions.map((x) => x.tab_label).filter(Boolean))].join(" · ");
     return (
       // A session: the session tree's chamfered row, laid out on the archive's column grid.
       <div class={`ss as ${q.e.status === "restored" ? "dim" : ""}`}>
         <span class="ac-id" title={q.e.id}>{shortId(q.e)}</span>
+        <span class={`ac-name ${sessionNames(q.e) ? "" : "none"}`}>{sessionNames(q.e) || wording.archives.unnamed}</span>
         <span class={`desc ${d.state}`} title={q.e.cwd}>
-          <Show when={tabNames(q.e)}>{(n) => <span class="tabname" title={wording.archives.tabNames}>{n()}</span>}</Show>
           {d.text}
         </span>
         <span class="ac-cnt" title="resumable / panes">{resumable(q.e)}<span class="m">/{q.e.sessions.length}</span></span>
@@ -173,7 +172,7 @@ export default function ArchiveView(p: {
         <Button onClick={p.onRefresh} icon="↻">REFRESH</Button>
       </div>
       <div class="ac-head">
-        <span>ID</span><span>DESCRIPTION</span><span class="r">{wording.archives.columnRuns}</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
+        <span>ID</span><span>NAME</span><span>DESCRIPTION</span><span class="r">{wording.archives.columnRuns}</span><span class="r">LAST ACTIVE</span><span>STATUS</span><span class="r">ACTIONS</span>
       </div>
       <ServerSections view="archive" sources={p.sources} count={(s) => (s.data ?? []).filter((e) => e.status === "closed").length}>{(src) => {
       const tree = createMemo(() => treeOf(src.data));

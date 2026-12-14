@@ -3,6 +3,8 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- ARCHIVES: a NAME column with each run's name (the tab name from NETRUNNER DECK, else the title Claude gave it, else UNIDENTIFIED), and the filter finds runs by it. A name is no longer lost while other runs of the same space are open. On a remote node this needs the updated deck-server.
+- A run keeps the name you gave it: Deck remembers it while the run is open, shows it in ARCHIVES, gives it back on RESTORE RUN and takes it along on COPY TO / MOVE TO. Before, a restored run was named after its repository.
 
 ## [0.18.0] — 2026-12-13
 - One vocabulary everywhere (Netrunner Deck Lexicon v1): sessions are RUNS, accounts IDENTITIES, servers NODES, agents DAEMONS, harness LOADOUT, preferences DECK CONFIG, secrets KEY VAULT, chat COMMS, notifications ALERTS. States read EXECUTING, INPUT REQUIRED, STANDBY, COMPLETE. The old words still find commands in COMMAND INTERFACE. Nothing works differently.

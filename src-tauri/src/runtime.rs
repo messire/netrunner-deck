@@ -779,17 +779,22 @@ pub(crate) mod tests {
         assert_eq!(SplitDirection::parse("left"), None);
     }
 
-    /// Records the request each trait method stands for.
+    /// Records the request each trait method stands for; answers by method name, else `null`.
     #[derive(Default)]
-    pub(crate) struct Recorder(Mutex<Vec<Request>>);
+    pub(crate) struct Recorder(
+        pub(crate) Mutex<Vec<Request>>,
+        pub(crate) Vec<(&'static str, Value)>,
+    );
 
     impl Recorder {
         pub(crate) fn requests(&self) -> Vec<Request> {
             self.0.lock().unwrap().clone()
         }
         fn rec(&self, r: Request) -> Result<Value> {
+            let (method, _) = r.clone().herdr();
             self.0.lock().unwrap().push(r);
-            Ok(Value::Null)
+            let answer = self.1.iter().find(|(m, _)| *m == method);
+            Ok(answer.map(|(_, v)| v.clone()).unwrap_or_default())
         }
     }
 

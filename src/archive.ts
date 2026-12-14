@@ -11,6 +11,11 @@ export function shortId(e: ArchiveEntry): string {
   return (sid ?? e.id).slice(0, 8);
 }
 
+/** The sessions' names: the tab's, as in the Sessions tree, else Claude's own title; "" when none has one. */
+export function sessionNames(e: ArchiveEntry): string {
+  return [...new Set(e.sessions.map((s) => s.tab_label.trim() || s.title?.trim()).filter(Boolean))].join(" · ");
+}
+
 /** Space label plus repo/branch when the space was a worktree. */
 export function nameOf(e: ArchiveEntry): { title: string; sub: string } {
   const repo = e.repo_name ? `${e.repo_name}${e.branch ? ` › ${e.branch}` : ""}` : "";
@@ -62,10 +67,10 @@ export function sorted(entries: ArchiveEntry[]): ArchiveEntry[] {
   return [...entries].sort((a, b) => (a.status === b.status ? b.last_active_ms - a.last_active_ms : a.status === "closed" ? -1 : 1));
 }
 
-/** Filter by free text over label, repo, branch, cwd, prompt, summary and id. */
+/** Filter by free text over label, repo, branch, cwd, prompt, summary, id, tab and session names. */
 export function matches(e: ArchiveEntry, query: string): boolean {
   const q = query.trim().toLowerCase();
   if (!q) return true;
-  const hay = [e.label, e.repo_name, e.branch, e.cwd, e.prompt, e.summary, e.id, ...e.sessions.map((s) => s.tab_label)].filter(Boolean).join(" ").toLowerCase();
+  const hay = [e.label, e.repo_name, e.branch, e.cwd, e.prompt, e.summary, e.id, ...e.sessions.flatMap((s) => [s.tab_label, s.title])].filter(Boolean).join(" ").toLowerCase();
   return q.split(/\s+/).every((w) => hay.includes(w));
 }

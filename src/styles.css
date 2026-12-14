@@ -362,7 +362,8 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .asel{font:12.5px var(--fm);letter-spacing:1px;padding:3px 6px;margin-left:6px;border:1px solid var(--line);color:var(--mut);background:#120A10;cursor:pointer}
 .asel:hover{border-color:var(--tcy);color:var(--cy)}
 .ss.as .desc{flex:1;min-width:0;line-height:1.4;color:var(--txt)}
-.ss.as .desc .tabname{display:inline-block;margin-right:10px;padding:0 6px;border:1px solid var(--tcy);color:var(--cy);font:600 12px var(--fh);letter-spacing:1px;text-transform:uppercase;vertical-align:1px}
+.ss.as .ac-name{min-width:0;overflow-wrap:anywhere;font-family:var(--ft);font-weight:600;color:var(--yel)}
+.ss.as .ac-name.none{font:12.5px/20px var(--fm);color:var(--mut)}
 .ss.as .desc.pending{color:var(--mut);font-style:italic}
 .ss.as .desc.failed{color:var(--org)}
 .ss.as .desc.none{color:var(--mut)}
@@ -668,8 +669,8 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 /* ---- archive view: the session tree's shapes on one column grid ---------- */
 /* ID | DESCRIPTION | SESS | LAST ACTIVE | STATUS | ACTIONS. Every level ends
    with the same fixed columns, so they line up whatever the indent. */
-.archive{--ac-id:84px;--ac-cnt:56px;--ac-when:116px;--ac-stat:132px;--ac-acts:290px}
-.ac-head{display:grid;grid-template-columns:var(--ac-id) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;padding:0 12px 0 30px;margin:0 0 2px;font-size:11.5px;font-family:var(--fm);letter-spacing:1.5px;color:var(--mut)}
+.archive{--ac-name:clamp(120px,15vw,280px);--ac-id:84px;--ac-cnt:56px;--ac-when:116px;--ac-stat:132px;--ac-acts:290px}
+.ac-head{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;padding:0 12px 0 30px;margin:0 0 2px;font-size:11.5px;font-family:var(--fm);letter-spacing:1.5px;color:var(--mut)}
 .ac-head .r,.ac-cnt,.ac-when{text-align:right}
 .ac-cnt,.ac-when,.ac-stat,.ac-id{flex:none;font-size:12.5px;font-family:var(--fm);white-space:nowrap}
 .ac-cnt{width:var(--ac-cnt);color:var(--yel)}.ac-cnt .m{color:var(--mut)}
@@ -694,7 +695,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .wt-hd.awt{gap:10px;padding-right:12px}
 .awt-path{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:11.5px;font-family:var(--fm);color:var(--mut)}
 /* Session: a chamfered .ss row, grown to the text, on the column grid; no state box. */
-.ss.as{display:grid;grid-template-columns:var(--ac-id) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;align-items:start;height:auto;min-height:30px;margin:0 0 5px;padding:6px 12px 6px 11px;white-space:normal;cursor:default}
+.ss.as{display:grid;grid-template-columns:var(--ac-id) var(--ac-name) minmax(0,1fr) var(--ac-cnt) var(--ac-when) var(--ac-stat) var(--ac-acts);gap:10px;align-items:start;height:auto;min-height:30px;margin:0 0 5px;padding:6px 12px 6px 11px;white-space:normal;cursor:default}
 .ss.as>*{width:auto;line-height:20px}
 /* No arrow on a session: its buttons keep clear of the arrow column above. */
 .ss.as .ac-acts{line-height:normal;min-height:20px;padding-right:20px}

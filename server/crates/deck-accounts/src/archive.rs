@@ -18,7 +18,7 @@
 //! a workspace with several Claude panes is one entry.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -35,6 +35,8 @@ const HEAD_BYTES: u64 = 256 * 1024;
 /// A transcript can be hundreds of MB; the description needs its start and its end only.
 const EXCERPT_HEAD_BYTES: u64 = 512 * 1024;
 const EXCERPT_TAIL_BYTES: u64 = 2 * 1024 * 1024;
+/// Claude Code repeats a session's title near the transcript's end.
+const TITLE_TAIL_BYTES: u64 = 128 * 1024;
 
 // ---- public model ------------------------------------------------------------
 
@@ -49,6 +51,9 @@ pub struct ArchivedSession {
     /// The transcript exists, so `claude --resume` can bring it back.
     #[serde(default)]
     pub resumable: bool,
+    /// The session's name in Claude: the one given by hand, else Claude's own.
+    #[serde(default)]
+    pub title: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -215,6 +220,7 @@ pub fn workspaces_in(session_json: &Value, seen_ms: u64) -> Vec<WorkspaceRecord>
                     session_id: sid.map(str::to_string),
                     cwd: str_at(pane, &["cwd"]).map(plain_path).unwrap_or_default(),
                     resumable: false,
+                    title: None,
                 });
             }
         }
@@ -264,6 +270,17 @@ pub fn workspaces_in(session_json: &Value, seen_ms: u64) -> Vec<WorkspaceRecord>
     out
 }
 
+/// The last name each session's tab had, by session id. A workspace is one
+/// entry only while none of its sessions is open; the others are listed one by
+/// one from their transcripts, and this is where those get their names.
+fn remember_tab_names(names: &mut HashMap<String, String>, w: &WorkspaceRecord) {
+    for s in &w.sessions {
+        if let (Some(id), false) = (&s.session_id, s.tab_label.trim().is_empty()) {
+            names.insert(id.clone(), s.tab_label.clone());
+        }
+    }
+}
+
 /// Last segment of a path written on any OS (`\` or `/`): a server's
 /// session file may name Windows paths while this code runs on Linux.
 pub fn basename(p: &str) -> String {
@@ -282,14 +299,20 @@ fn snapshot_time_ms(name: &str) -> Option<u64> {
     Some((ns / 1_000_000) as u64)
 }
 
-/// Every workspace Herdr has described, newest description per key, plus the live ids.
-pub fn herdr_workspaces(
-    dir: Option<PathBuf>,
-) -> (HashMap<String, WorkspaceRecord>, HashSet<String>) {
-    let mut by_key: HashMap<String, WorkspaceRecord> = HashMap::new();
-    let mut live = HashSet::new();
+/// What the server's session files say.
+#[derive(Default)]
+struct Described {
+    /// Every workspace, newest description per key.
+    by_key: HashMap<String, WorkspaceRecord>,
+    /// Session ids open right now.
+    live: HashSet<String>,
+    tab_names: HashMap<String, String>,
+}
+
+fn herdr_workspaces(dir: Option<PathBuf>) -> Described {
+    let mut out = Described::default();
     let Some(dir) = dir.or_else(herdr_dir) else {
-        return (by_key, live);
+        return out;
     };
     let mut files: Vec<(u64, PathBuf)> = Vec::new();
     if let Ok(rd) = std::fs::read_dir(dir.join("session-snapshots")) {
@@ -313,12 +336,14 @@ pub fn herdr_workspaces(
         let is_current = i + 1 == files.len();
         for w in workspaces_in(&v, if is_current { now_ms() } else { *ms }) {
             if is_current {
-                live.extend(w.sessions.iter().filter_map(|s| s.session_id.clone()));
+                out.live
+                    .extend(w.sessions.iter().filter_map(|s| s.session_id.clone()));
             }
-            by_key.insert(w.key.clone(), w);
+            remember_tab_names(&mut out.tab_names, &w);
+            out.by_key.insert(w.key.clone(), w);
         }
     }
-    (by_key, live)
+    out
 }
 
 /// Ids open in Herdr right now, from the API when it answers (else `session.json`).
@@ -485,6 +510,49 @@ fn transcript_head_uncached(path: &Path) -> PromptInfo {
     info
 }
 
+/// Titles already read, by path: `(file length when read, title)`.
+type TitleCache = Mutex<HashMap<PathBuf, (u64, Option<String>)>>;
+fn title_cache() -> &'static TitleCache {
+    static CACHE: std::sync::OnceLock<TitleCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The session's name, from the end of its transcript; re-read only when the file has changed size.
+fn transcript_title(path: &Path) -> Option<String> {
+    let len = std::fs::metadata(path).ok()?.len();
+    if let Ok(cache) = title_cache().lock() {
+        if let Some((seen, title)) = cache.get(path) {
+            if *seen == len {
+                return title.clone();
+            }
+        }
+    }
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(len.saturating_sub(TITLE_TAIL_BYTES)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.take(TITLE_TAIL_BYTES).read_to_end(&mut bytes).ok()?;
+    let title = title_in(&String::from_utf8_lossy(&bytes));
+    if let Ok(mut cache) = title_cache().lock() {
+        cache.insert(path.to_path_buf(), (len, title.clone()));
+    }
+    title
+}
+
+/// The last name given by hand (`custom-title`), else the last one Claude wrote (`ai-title`).
+fn title_in(text: &str) -> Option<String> {
+    let last = |kind: &str, key: &str| {
+        text.lines()
+            .rev()
+            .filter(|l| l.contains(kind))
+            .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+            .find(|v| str_at(v, &["type"]) == Some(kind))
+            .and_then(|v| str_at(&v, &[key]).map(|t| t.trim().to_string()))
+            .filter(|t| !t.is_empty())
+    };
+    last("custom-title", "customTitle").or_else(|| last("ai-title", "aiTitle"))
+}
+
 // ---- the scan -----------------------------------------------------------------
 
 /// What the scan needs besides this machine's disk.
@@ -545,8 +613,13 @@ fn blank(id: String, source: &str, label: String, cwd: String) -> Entry {
 /// Everything restorable on this machine that is not open on the server.
 pub fn scan(input: &ScanInput) -> Vec<Entry> {
     let dir = input.config_dir.as_deref().map(expand_home);
-    let (mut groups, live_fallback) = herdr_workspaces(dir);
+    let Described {
+        by_key: mut groups,
+        live: live_fallback,
+        mut tab_names,
+    } = herdr_workspaces(dir);
     for w in &input.closed {
+        remember_tab_names(&mut tab_names, w);
         let newer = groups
             .get(&w.key)
             .map(|g| g.seen_ms < w.seen_ms)
@@ -573,11 +646,9 @@ pub fn scan(input: &ScanInput) -> Vec<Entry> {
         }
         let mut sessions = w.sessions.clone();
         for s in sessions.iter_mut() {
-            s.resumable = s
-                .session_id
-                .as_deref()
-                .map(|id| files.contains_key(id))
-                .unwrap_or(false);
+            let file = s.session_id.as_deref().and_then(|id| files.get(id));
+            s.resumable = file.is_some();
+            s.title = file.and_then(|t| transcript_title(&t.path));
         }
         if !sessions.iter().any(|s| s.resumable) {
             continue; // transcripts gone: nothing to come back to
@@ -631,11 +702,12 @@ pub fn scan(input: &ScanInput) -> Vec<Entry> {
         let cwd = info.cwd.clone();
         entries.push(Entry {
             sessions: vec![ArchivedSession {
-                tab_label: String::new(),
+                tab_label: tab_names.get(id).cloned().unwrap_or_default(),
                 agent: Some("claude".into()),
                 session_id: Some(id.clone()),
                 cwd: info.cwd.clone(),
                 resumable: true,
+                title: transcript_title(&t.path),
             }],
             last_active_ms: active,
             prompt: (!info.first.is_empty()).then_some(info.first),
@@ -820,7 +892,6 @@ pub fn transcript_excerpt(jsonl: &str) -> String {
 /// The first `head` bytes and the last `tail` bytes of a file as text, joined
 /// with a newline; whole-line boundaries are kept (a cut line is dropped).
 pub fn read_head_and_tail(path: &Path, head: u64, tail: u64) -> std::io::Result<String> {
-    use std::io::{Seek, SeekFrom};
     let mut file = std::fs::File::open(path)?;
     let len = file.metadata()?.len();
     if len <= head + tail {
@@ -1001,6 +1072,41 @@ mod tests {
             Some(1_794_418_690_757)
         );
         assert_eq!(snapshot_time_ms("other.json"), None);
+    }
+
+    #[test]
+    fn tab_names_survive_a_later_unnamed_description() {
+        let ws = |name: Value| {
+            let v = json!({ "workspaces": [{ "identity_cwd": "/r", "tabs": [
+                { "custom_name": name, "panes": { "1": { "cwd": "/r", "agent_session": { "kind": "id", "value": "s1" } } } },
+                { "custom_name": null, "panes": { "2": { "cwd": "/r", "agent_session": { "kind": "id", "value": "s2" } } } } ] }] });
+            workspaces_in(&v, 0).remove(0)
+        };
+        let mut names = HashMap::new();
+        for w in [ws(json!("old")), ws(json!("new")), ws(Value::Null)] {
+            remember_tab_names(&mut names, &w);
+        }
+        assert_eq!(names.get("s1").map(String::as_str), Some("new"));
+        assert_eq!(names.get("s2"), None);
+    }
+
+    #[test]
+    fn title_is_the_last_custom_one_then_the_last_ai_one() {
+        let ai = concat!(
+            "cut line\"}\n",
+            r#"{"type":"ai-title","aiTitle":"old","sessionId":"s"}"#,
+            "\n",
+            r#"{"type":"ai-title","aiTitle":"Разбор алертов","sessionId":"s"}"#,
+            "\n",
+            r#"{"type":"user","message":{"content":"about \"ai-title\" lines"}}"#,
+        );
+        assert_eq!(title_in(ai).as_deref(), Some("Разбор алертов"));
+        let custom = format!(
+            "{}\n{ai}",
+            r#"{"type":"custom-title","customTitle":"Mine","sessionId":"s"}"#
+        );
+        assert_eq!(title_in(&custom).as_deref(), Some("Mine"));
+        assert_eq!(title_in(r#"{"type":"user"}"#), None);
     }
 
     #[test]

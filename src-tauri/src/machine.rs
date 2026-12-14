@@ -10,13 +10,13 @@
 //! decoded, never written to Deck's disk), on its own thread so the
 //! dialog may close.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use serde::Deserialize;
 use serde_json::{json, Value};
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 
 use crate::archive::str_at;
 use crate::runtime::{self, Runtime};
@@ -241,11 +241,13 @@ pub fn home_of<'a>(worktrees: &'a [Placed], cwd: &str) -> Option<&'a Placed> {
 
 /// After an import: every worktree that arrived opens as a space on the
 /// target (the main checkout first, so the others join its group), and
-/// each session resumes in a tab of its worktree.
+/// each session resumes in a tab of its worktree, under the name it had on
+/// the source (`names`, by session id).
 pub fn open_arrived(
     rt: &dyn Runtime,
     worktrees: &[Placed],
     sessions: &[Arrived],
+    names: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, String)>, String> {
     let root = worktrees.iter().find(|w| w.root).map(|w| w.path.clone());
     let mut order: Vec<&Placed> = worktrees.iter().filter(|w| w.root).collect();
@@ -264,8 +266,14 @@ pub fn open_arrived(
             crate::quickhacks::open_session_dir(rt, &wt.path, root.as_deref(), None, false)?;
         let mut free = Some(first);
         for s in mine {
+            let name = names.get(&s.id);
             let pane = match free.take() {
-                Some(p) => p,
+                Some(p) => {
+                    if let Some(name) = name {
+                        crate::archive::name_tab_of(rt, &p, name);
+                    }
+                    p
+                }
                 None => {
                     let ws = crate::quickhacks::open_workspace_for(rt, &wt.path)
                         .ok_or("the new space is gone")?;
@@ -273,7 +281,7 @@ pub fn open_arrived(
                         .tab_create(runtime::TabCreate {
                             workspace_id: ws,
                             cwd: Some(wt.path.clone()),
-                            label: None,
+                            label: name.cloned(),
                             focus: false,
                         })
                         .map_err(|e| e.to_string())?;
@@ -298,7 +306,8 @@ pub fn open_on(
     sessions: Vec<Arrived>,
 ) -> Result<Value, String> {
     let rt = crate::servers::runtime_for(app, server)?;
-    let resume = open_arrived(&*rt, &worktrees, &sessions)?;
+    let names = app.state::<crate::archive::Store>().snapshot().names;
+    let resume = open_arrived(&*rt, &worktrees, &sessions, &names)?;
     let n = resume.len();
     // deck-server: every pane is already a headless Claude, told which
     // conversation to open. Herdr: a pane is a shell; `claude --resume` is
@@ -395,6 +404,49 @@ mod tests {
             home_of(&w, "/home/me/atlas2").unwrap().path,
             "/home/me/atlas"
         );
+    }
+
+    #[test]
+    fn arrived_sessions_keep_their_names() {
+        use crate::runtime::{tests::Recorder, Request};
+        let rt = Recorder(
+            Default::default(),
+            vec![
+                (
+                    "workspace.list",
+                    json!({ "workspaces": [{ "workspace_id": "w", "cwd": "/a" }] }),
+                ),
+                ("tab.create", json!({ "root_pane": { "pane_id": "p" } })),
+                ("pane.get", json!({ "pane": { "tab_id": "t" } })),
+            ],
+        );
+        let worktrees = [Placed {
+            path: "/a".into(),
+            root: true,
+        }];
+        let sessions = ["s1", "s2", "s3"].map(|id| Arrived {
+            id: id.into(),
+            cwd: "/a".into(),
+        });
+        let names = [("s1", "first"), ("s2", "second")]
+            .map(|(id, n)| (id.to_string(), n.to_string()))
+            .into();
+        assert_eq!(
+            open_arrived(&rt, &worktrees, &sessions, &names)
+                .unwrap()
+                .len(),
+            3
+        );
+        let mut seen = Vec::new();
+        for r in rt.requests() {
+            match r {
+                Request::TabCreate(t) => seen.push(t.label),
+                Request::TabRename { label, .. } => seen.push(Some(format!("renamed {label}"))),
+                _ => {}
+            }
+        }
+        let want = [None, Some("renamed first"), Some("second"), None];
+        assert_eq!(seen, want.map(|l| l.map(str::to_string)));
     }
 
     /// base64 of `n` zero bytes.

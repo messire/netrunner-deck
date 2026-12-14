@@ -53,6 +53,7 @@ async fn herdr_ping(
 /// panes and agents straight from the server.
 #[tauri::command]
 async fn herdr_tree(
+    app: AppHandle,
     reg: State<'_, servers::Registry>,
     server: Option<String>,
 ) -> herdr::Result<Value> {
@@ -72,6 +73,9 @@ async fn herdr_tree(
                     }
                 }
             }
+        }
+        if let Some(panes) = panes.get("panes").and_then(Value::as_array) {
+            app.state::<archive::Store>().learn_names(&tabs, panes);
         }
         Ok(json!({
             "workspaces": workspaces.get("workspaces").cloned().unwrap_or(Value::Array(vec![])),

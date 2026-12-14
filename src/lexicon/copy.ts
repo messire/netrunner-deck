@@ -211,7 +211,7 @@ export const wording = {
 
   archives: {
     summary: (shown: number, total: number | null, repos: number) => `${states.archived.toLowerCase()} ${runs} · ${shown}${total === null ? "" : ` of ${total}`} in ${plural(repos, "repo")}`,
-    tabNames: `tab name(s), restored with the ${run}`,
+    unnamed: "UNIDENTIFIED",
     restored: (workspace: string | null | undefined) => `RESTORED${tail(workspace)}`,
     archived: states.archived,
     deleteRunHint: "forget it and delete the transcript(s) under ~/.claude/projects",

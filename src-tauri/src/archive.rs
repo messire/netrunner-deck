@@ -75,6 +75,10 @@ pub struct Saved {
     /// Workspaces Deck itself closed, so a short-lived space missing from every Herdr snapshot is still known.
     #[serde(default)]
     pub closed: Vec<WorkspaceRecord>,
+    /// The last name each session had while open, by session id. The server's
+    /// snapshots are minutes apart and miss a tab closed soon after its rename.
+    #[serde(default)]
+    pub names: BTreeMap<String, String>,
     /// User-made repository groups for the ARCHIVE tree (repos not listed are in the main group).
     #[serde(default)]
     pub groups: Vec<RepoGroup>,
@@ -151,6 +155,21 @@ impl Store {
         Ok(out)
     }
 
+    /// Remember the names of the sessions open right now (`tabs` and `panes` of the server's tree).
+    pub fn learn_names(&self, tabs: &[Value], panes: &[Value]) {
+        let known = self.snapshot().names;
+        let fresh: Vec<(String, String)> = session_names(tabs, panes)
+            .into_iter()
+            .filter(|(id, name)| known.get(id) != Some(name))
+            .collect();
+        if fresh.is_empty() {
+            return;
+        }
+        if let Err(e) = self.update(|s| s.names.extend(fresh)) {
+            tracing::warn!(%e, "session names not saved");
+        }
+    }
+
     fn record(&self, id: &str, f: impl FnOnce(&mut Record)) -> Result<(), String> {
         self.update(|s| f(s.records.entry(id.to_string()).or_default()))
     }
@@ -182,6 +201,43 @@ pub fn environmental_failure(err: &str) -> bool {
     ]
     .iter()
     .any(|m| e.contains(m))
+}
+
+/// Tab names by tab id. An unnamed tab is labelled with its position in its
+/// workspace, and that is not a name.
+fn tab_names(tabs: &[Value]) -> BTreeMap<String, String> {
+    let mut position: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut out = BTreeMap::new();
+    for tab in tabs {
+        let at = position
+            .entry(str_at(tab, &["workspace_id"]).unwrap_or(""))
+            .or_default();
+        *at += 1;
+        let label = str_at(tab, &["label"]).unwrap_or("").trim();
+        if let (Some(id), false) = (
+            str_at(tab, &["tab_id"]),
+            label.is_empty() || label == at.to_string(),
+        ) {
+            out.insert(id.to_string(), label.to_string());
+        }
+    }
+    out
+}
+
+/// `(session id, name)` of every named open session: its pane's name, else its tab's.
+fn session_names(tabs: &[Value], panes: &[Value]) -> Vec<(String, String)> {
+    let tabs = tab_names(tabs);
+    panes
+        .iter()
+        .filter_map(|p| {
+            let id = str_at(p, &["agent_session", "value"])?;
+            let name = str_at(p, &["label"])
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .or_else(|| tabs.get(str_at(p, &["tab_id"])?).map(String::as_str))?;
+            Some((id.to_string(), name.to_string()))
+        })
+        .collect()
 }
 
 // ---- the scan (on the server's machine) ----------------------------------------
@@ -243,8 +299,13 @@ fn scan(app: &AppHandle, server: &str) -> Result<(Vec<Entry>, SharedRuntime), St
     Ok((entries, rt))
 }
 
-/// Overlay Deck's record (description, status, label) on a scanned entry.
+/// Overlay Deck's record (names, description, status, label) on a scanned entry.
 fn finish(mut e: Entry, saved: &Saved) -> Entry {
+    for s in e.sessions.iter_mut() {
+        if let Some(name) = s.session_id.as_ref().and_then(|id| saved.names.get(id)) {
+            s.tab_label = name.clone();
+        }
+    }
     if let Some(r) = saved.records.get(&e.id) {
         if let Some(l) = &r.label {
             e.label = l.clone();
@@ -331,19 +392,18 @@ pub fn archive_and_close(
     let ws = ws.get("workspace").cloned().unwrap_or(ws);
     let tabs = rt.tab_list(workspace_id).map_err(|e| e.to_string())?;
     let panes = rt.pane_list().map_err(|e| e.to_string())?;
-    // Reuse the session.json shape so one parser serves both.
-    let mut tab_objs: BTreeMap<String, Value> = BTreeMap::new();
-    for tab in tabs
+    let tabs = tabs
         .get("tabs")
         .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
+        .cloned()
+        .unwrap_or_default();
+    let names = tab_names(&tabs);
+    // Reuse the session.json shape so one parser serves both.
+    let mut tab_objs: BTreeMap<String, Value> = BTreeMap::new();
+    for tab in &tabs {
         let tid = str_at(tab, &["tab_id"]).unwrap_or("").to_string();
-        tab_objs.insert(
-            tid,
-            json!({ "custom_name": str_at(tab, &["label"]).unwrap_or(""), "panes": {} }),
-        );
+        let name = names.get(&tid).cloned().unwrap_or_default();
+        tab_objs.insert(tid, json!({ "custom_name": name, "panes": {} }));
     }
     for pane in panes
         .get("panes")
@@ -412,27 +472,40 @@ fn find_entry(app: &AppHandle, server: &str, id: &str) -> Result<(Entry, SharedR
     Ok((entry, rt))
 }
 
-/// Reopen `id` of `server`'s archive on that server (`None` = the primary server).
-pub fn restore(app: &AppHandle, server: Option<&str>, id: &str) -> Result<Value, String> {
-    let server = server_id(app, server)?;
-    let (entry, rt) = find_entry(app, &server, id)?;
-    let is_dir = |p: &str| {
-        rt.machine_call("deck.archive.dir", json!({ "path": p }))
-            .ok()
-            .and_then(|v| v.get("exists").and_then(Value::as_bool))
-            .unwrap_or(false)
-    };
-    if !is_dir(&entry.cwd) {
-        return Err(format!("directory is gone: {}", entry.cwd));
+fn is_dir(rt: &dyn Runtime, path: &str) -> bool {
+    rt.machine_call("deck.archive.dir", json!({ "path": path }))
+        .ok()
+        .and_then(|v| v.get("exists").and_then(Value::as_bool))
+        .unwrap_or(false)
+}
+
+/// Name the tab `pane` is in.
+pub(crate) fn name_tab_of(rt: &dyn Runtime, pane: &str, name: &str) {
+    let tab_id = rt.pane_get(pane).ok().and_then(|v| {
+        str_at(&v, &["pane", "tab_id"])
+            .or_else(|| str_at(&v, &["tab_id"]))
+            .map(str::to_string)
+    });
+    if let Some(tab_id) = tab_id {
+        if let Err(e) = rt.tab_rename(&tab_id, name) {
+            tracing::warn!(%e, "reopened tab not renamed");
+        }
     }
+}
+
+/// A named tab for every resumable session of `entry`: `(workspace id, [(pane id, session id)])`.
+fn reopen_tabs(rt: &dyn Runtime, entry: &Entry) -> Result<(String, Vec<(String, String)>), String> {
     // A root session goes back into the repository's ROOT space (a new tab
     // when it is open, `worktree.open` on the main checkout otherwise), a
     // worktree session into its worktree's space — never a detached folder.
+    // The label is the space's: a new tab in an open space gets the session's
+    // own name below, or none.
+    let open = crate::quickhacks::open_workspace_for(rt, &entry.cwd).is_some();
     let (workspace_id, root_pane) = crate::quickhacks::open_session_dir(
-        &*rt,
+        rt,
         &entry.cwd,
         entry.repo_root.as_deref(),
-        Some(entry.label.as_str()),
+        (!open).then_some(entry.label.as_str()),
         true,
     )
     .map_err(|e| format!("restore: {e}"))?;
@@ -443,24 +516,20 @@ pub fn restore(app: &AppHandle, server: Option<&str>, id: &str) -> Result<Value,
         let Some(sid) = s.session_id.as_deref() else {
             continue;
         };
+        // The name ARCHIVES shows: the tab's, else Claude's own title.
+        let name = Some(s.tab_label.as_str())
+            .filter(|n| !n.trim().is_empty())
+            .or(s.title.as_deref());
         let pane = match root_free.take() {
             Some(p) => {
                 // The first session lands in the fresh tab: give it the saved tab name too.
-                if !s.tab_label.is_empty() {
-                    if let Some(tab_id) = rt.pane_get(&p).ok().and_then(|v| {
-                        str_at(&v, &["pane", "tab_id"])
-                            .or_else(|| str_at(&v, &["tab_id"]))
-                            .map(str::to_string)
-                    }) {
-                        if let Err(e) = rt.tab_rename(&tab_id, &s.tab_label) {
-                            tracing::warn!(%e, "restored tab not renamed");
-                        }
-                    }
+                if let Some(name) = name {
+                    name_tab_of(rt, &p, name);
                 }
                 p
             }
             None => {
-                let cwd = if is_dir(&s.cwd) {
+                let cwd = if is_dir(rt, &s.cwd) {
                     s.cwd.as_str()
                 } else {
                     entry.cwd.as_str()
@@ -469,7 +538,7 @@ pub fn restore(app: &AppHandle, server: Option<&str>, id: &str) -> Result<Value,
                     .tab_create(runtime::TabCreate {
                         workspace_id: workspace_id.clone(),
                         cwd: Some(cwd.to_string()),
-                        label: (!s.tab_label.is_empty()).then(|| s.tab_label.clone()),
+                        label: name.map(str::to_string),
                         focus: false,
                     })
                     .map_err(|e| e.to_string())?;
@@ -481,6 +550,17 @@ pub fn restore(app: &AppHandle, server: Option<&str>, id: &str) -> Result<Value,
         };
         targets.push((pane, sid.to_string()));
     }
+    Ok((workspace_id, targets))
+}
+
+/// Reopen `id` of `server`'s archive on that server (`None` = the primary server).
+pub fn restore(app: &AppHandle, server: Option<&str>, id: &str) -> Result<Value, String> {
+    let server = server_id(app, server)?;
+    let (entry, rt) = find_entry(app, &server, id)?;
+    if !is_dir(&*rt, &entry.cwd) {
+        return Err(format!("directory is gone: {}", entry.cwd));
+    }
+    let (workspace_id, targets) = reopen_tabs(&*rt, &entry)?;
     let resumed = targets.len();
     // deck-server: every pane already runs Claude headless (only ever a
     // chat, docs/adr/0003-headless-claude.md); it is told which
@@ -546,6 +626,9 @@ pub fn delete(
         .filter_map(|s| s.session_id.clone())
         .collect();
     app.state::<Store>().update(|s| {
+        for id in &ids {
+            s.names.remove(id);
+        }
         s.deleted.extend(ids);
         s.records.remove(id);
         s.closed.retain(|c| c.key != id);
@@ -818,6 +901,89 @@ mod tests {
         assert!(!environmental_failure(
             "transcript not found under ~/.claude/projects"
         ));
+    }
+
+    #[test]
+    fn names_come_from_the_pane_then_the_tab_but_never_its_position() {
+        let tab = |ws: &str, id: &str, label: &str| json!({ "workspace_id": ws, "tab_id": id, "label": label });
+        let pane = |tab: &str, sid: &str, label: Value| json!({ "tab_id": tab, "label": label, "agent_session": { "value": sid } });
+        let tabs = [
+            tab("w1", "t1", "last_report_123"),
+            tab("w1", "t7", "2"),
+            tab("w2", "t1b", "7"),
+        ];
+        let panes = [
+            pane("t1", "a", Value::Null),
+            pane("t1", "b", json!("mine")),
+            pane("t7", "c", Value::Null),
+            pane("t1b", "d", Value::Null),
+            json!({ "tab_id": "t1" }),
+        ];
+        let got = session_names(&tabs, &panes);
+        let want = [("a", "last_report_123"), ("b", "mine"), ("d", "7")];
+        assert_eq!(got, want.map(|(a, b)| (a.to_string(), b.to_string())));
+    }
+
+    #[test]
+    fn a_learned_name_outlives_the_tab_and_lands_on_the_archived_session() {
+        let dir = std::env::temp_dir().join(format!("deck-archive-names-{}", now_ms()));
+        let tabs = [json!({ "workspace_id": "w", "tab_id": "t", "label": "last_report_123" })];
+        let panes = [json!({ "tab_id": "t", "agent_session": { "value": "s1" } })];
+        let store = Store::open(&dir);
+        store.learn_names(&tabs, &panes);
+        store.learn_names(&[], &[]); // the tab was closed
+        let saved = Store::open(&dir).snapshot();
+        let mut e = entry(false, None, "/a");
+        e.sessions = serde_json::from_value(
+            json!([{ "tab_label": "", "session_id": "s1", "cwd": "/a", "resumable": true }]),
+        )
+        .unwrap();
+        assert_eq!(finish(e, &saved).sessions[0].tab_label, "last_report_123");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restore_names_the_tab_after_the_session_never_after_the_repository() {
+        use crate::runtime::{tests::Recorder, Request};
+        let restored = |label: &str, title: Value| {
+            let rt = Recorder(
+                Default::default(),
+                vec![
+                    (
+                        "workspace.list",
+                        json!({ "workspaces": [{ "workspace_id": "w2", "cwd": "/a" }] }),
+                    ),
+                    ("tab.create", json!({ "root_pane": { "pane_id": "p1" } })),
+                    ("pane.get", json!({ "pane": { "tab_id": "t1" } })),
+                ],
+            );
+            let mut e = entry(false, None, "/a");
+            e.label = "Repo".into();
+            e.sessions = serde_json::from_value(
+                json!([{ "tab_label": label, "title": title, "session_id": "s1", "cwd": "/a", "resumable": true }]),
+            )
+            .unwrap();
+            let opened = reopen_tabs(&rt, &e).unwrap();
+            assert_eq!(opened, ("w2".into(), vec![("p1".into(), "s1".into())]));
+            let mut names = Vec::new();
+            for r in rt.requests() {
+                match r {
+                    Request::TabCreate(t) => assert_eq!(t.label, None),
+                    Request::TabRename { label, .. } => names.push(label),
+                    _ => {}
+                }
+            }
+            names
+        };
+        assert_eq!(
+            restored("last_report_123", json!("AI title")),
+            ["last_report_123"]
+        );
+        assert_eq!(restored("", json!("AI title")), ["AI title"]);
+        assert!(
+            restored("", Value::Null).is_empty(),
+            "an unnamed session stays unnamed"
+        );
     }
 
     #[test]
