@@ -4,6 +4,11 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.20.1] — 2026-12-15
+- IDENTITIES: the 5H / 7D bars fit the width they have: the number of segments follows the sidebar, and in a narrow one the bar moves under its figures instead of being squeezed or hidden.
+- A segment of a usage bar is always whole, lit or dark, also while the bar fills, empties or glitches. Any use above 0 % lights at least one segment, and only 100 % lights them all. Segments are parallelograms now.
+- Chat: the coloured left edge of messages and steps follows the cut corner.
+
 ## [0.20.0] — 2026-12-14
 - Two release channels, for Deck and deck-server: STABLE (default) and PREVIEW, which also gets early builds. Switch in DECK CONFIG › UPDATES. Back on STABLE, a newer PREVIEW build can be rolled back to the last stable release without reinstalling.
 - DECK CONFIG › UPDATES lists this Deck and every linked deck-server with its version, what its channel offers and an UPDATE button. The update note is gone from the title bar; a yellow warning sign on DECK CONFIG says that an update is available.
