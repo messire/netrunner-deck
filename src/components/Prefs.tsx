@@ -5,6 +5,8 @@ import { api } from "../api";
 import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, type Probed, type ServerView, type ServersView } from "../servers";
 import AddHostDialog from "./AddHostDialog";
 import Connections from "./Connections";
+import Ice from "./Ice";
+import Cyberware from "./Cyberware";
 import Secrets from "./Secrets";
 import RigControl, { Warn, type Rigs } from "./RigControl";
 import UpdatesPage, { type Updates } from "./Updates";
@@ -74,7 +76,7 @@ export default function Prefs(p: {
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
   const [adding, setAdding] = createSignal(false);
-  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "rig" | "updates">("servers");
+  const [section, setSection] = createSignal<"servers" | "connections" | "secrets" | "chat" | "notifications" | "accounts" | "ice" | "cyberware" | "rig" | "updates">("servers");
   /** The row whose REMOVE MACHINE waits for a second click. */
   const [armed, setArmed] = createSignal<string | null>(null);
   const rows = kept(() => p.view?.servers ?? [], "id");
@@ -82,6 +84,8 @@ export default function Prefs(p: {
   const connected = () => rows().filter((s) => s.connected);
   const offered = () => rows().filter((s) => !s.connected);
   const online = () => connected().filter((s) => s.status.state === "online").length;
+  /** Connected servers that answer now (of one kind, if given): ICE and CYBERWARE ask each of them. */
+  const onlineOf = (kind?: string) => connected().filter((s) => s.status.state === "online" && (!kind || s.kind === kind));
   const machines = () => machinesOf(rows());
   const rebootPending = () => connected().some((s) => needsReboot(p.rigs.info(s.id)));
   /** SECRETS has unsaved edits: closing waits for SAVE or RELOAD. */
@@ -188,6 +192,8 @@ export default function Prefs(p: {
           <a class={section() === "accounts" ? "on" : ""} aria-current={section() === "accounts" ? "page" : undefined} onClick={() => setSection("accounts")}>{lexicon.sections.identities}</a>
           <a class="soon">VIEW · soon</a>
           <a class={section() === "notifications" ? "on" : ""} aria-current={section() === "notifications" ? "page" : undefined} onClick={() => setSection("notifications")}>{lexicon.sections.alerts}</a>
+          <a class={section() === "ice" ? "on" : ""} aria-current={section() === "ice" ? "page" : undefined} onClick={() => setSection("ice")}>{lexicon.sections.ice}</a>
+          <a class={section() === "cyberware" ? "on" : ""} aria-current={section() === "cyberware" ? "page" : undefined} onClick={() => setSection("cyberware")}>{lexicon.sections.cyberware}</a>
           <a class={section() === "rig" ? "on" : ""} aria-current={section() === "rig" ? "page" : undefined} onClick={() => setSection("rig")}>{lexicon.sections.rigControl}<Show when={rebootPending()}><Warn title={wording.rig.waits} /></Show></a>
           <a class={section() === "updates" ? "on" : ""} aria-current={section() === "updates" ? "page" : undefined} onClick={() => setSection("updates")}>{lexicon.sections.updates}<Show when={p.updates.pending()}><Warn title={lexicon.messages.update.available} /></Show></a>
         </nav>
@@ -203,6 +209,30 @@ export default function Prefs(p: {
             </div>
             <UpdatesPage servers={connected().filter((s) => s.kind === "deck-server")} rigs={p.rigs} updates={p.updates} />
             <p class="micro">{wording.updates.explain}</p>
+          </div>
+        </Show>
+        <Show when={section() === "ice"}>
+          <div class="pbody">
+            <div class="phead">
+              <h3>{lexicon.sections.ice}</h3>
+              <span class="micro">{wording.ice.about}</span>
+              <span class="sp" />
+              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
+            </div>
+            <Ice servers={onlineOf("deck-server")} />
+            <p class="micro">{wording.ice.explain}</p>
+          </div>
+        </Show>
+        <Show when={section() === "cyberware"}>
+          <div class="pbody">
+            <div class="phead">
+              <h3>{lexicon.sections.cyberware}</h3>
+              <span class="micro">{wording.cyberware.about}</span>
+              <span class="sp" />
+              <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
+            </div>
+            <Cyberware servers={onlineOf()} />
+            <p class="micro">{wording.cyberware.explain}</p>
           </div>
         </Show>
         <Show when={section() === "rig"}>

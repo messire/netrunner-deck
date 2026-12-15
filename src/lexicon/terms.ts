@@ -51,6 +51,10 @@ export const sections = {
   alerts: entities.alert.many,
   rigControl: "RIG CONTROL",
   updates: "UPDATES",
+  /** Each node's checks of a run's commands before they execute (guards). */
+  ice: "ICE",
+  /** Each node's plugins (Herdr's plugin format). */
+  cyberware: "CYBERWARE",
 } as const;
 
 export const verbs = {

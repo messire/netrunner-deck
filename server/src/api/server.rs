@@ -352,6 +352,10 @@ fn handle_connection_with_stop(
     if let Some(result) = crate::api::agent::handle(line, &mut stream, running) {
         return result;
     }
+    // ICE before the rest: a checked command may mention any other method name.
+    if let Some(response) = crate::api::guard::handle(line) {
+        return write_text_line_allow_disconnect(&mut stream, &response);
+    }
     if let Some(response) = crate::api::transcript::handle(line) {
         return write_text_line_allow_disconnect(&mut stream, &response);
     }

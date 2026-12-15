@@ -50,6 +50,8 @@ mod config;
 mod copy_mode;
 mod detect;
 mod events;
+#[path = "deck_server/guard_hook.rs"]
+mod guard_hook;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
 mod input;
@@ -387,6 +389,11 @@ fn main() -> io::Result<()> {
     // the env is cleaned, it talks to the server in HERDR_SOCKET_PATH.
     if raw.get(1).map(String::as_str) == Some("agent") {
         std::process::exit(agent_host::run(&raw[2..]));
+    }
+    // `deck-server guard`: the PreToolUse hook of a headless `claude` (ICE).
+    if raw.get(1).map(String::as_str) == Some("guard") && raw.len() == 2 {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(guard_hook::run());
     }
     // `deck-server work ...` in an agent's shell: its own pane's server.
     if raw.get(1).map(String::as_str) == Some("work") {

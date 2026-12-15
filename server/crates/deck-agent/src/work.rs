@@ -5,7 +5,10 @@
 use serde_json::{json, Value};
 
 pub const USAGE: &str = "usage: deck-server work <command> [--json]
-  start [--cwd DIR] [--title T] [--model M] TASK|-   open a session, TASK as its first message
+  start [--key K] [--cwd DIR] [--title T] [--model M] TASK|-
+                                                    open a session, TASK as its first message;
+                                                    with --key, a live session of that key gets TASK instead
+  task [ID]                                         the task a session was started with (default: your own)
   list [--all]                                      the sessions you started (--all: every one)
   wait ID... [--timeout S]                          until none is working (exit 0 idle, 2 timeout, 3 needs the user)
   result ID                                         its last reply
@@ -21,6 +24,7 @@ pub struct Args {
     pub cwd: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,
+    pub key: Option<String>,
     pub timeout: Option<u64>,
     pub words: Vec<String>,
 }
@@ -45,6 +49,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--cwd" => out.cwd = Some(value()?),
             "--title" => out.title = Some(value()?),
             "--model" => out.model = Some(value()?),
+            "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
             "--timeout" => {
                 out.timeout = Some(
                     value()?
@@ -63,6 +68,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let ok = match out.command.as_str() {
         "start" => n >= 1,
         "list" | "meter" => n == 0,
+        "task" => n <= 1,
         "wait" => n >= 1,
         "result" | "stop" => n == 1,
         "send" => n >= 2,
@@ -73,6 +79,45 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         return Err(format!("wrong arguments for {}\n{USAGE}", out.command));
     }
     Ok(out)
+}
+
+/// What `work start` keeps about a session it opened (one JSON file per
+/// session on the server's machine): the task as given, so the session
+/// can read it again after its context was compacted, and the key that
+/// makes a second `start` of the same work go to it.
+pub fn task_record(task: &str, key: Option<&str>, started_by: Option<&str>, now_ms: u64) -> Value {
+    json!({ "task": task, "key": key, "started_by": started_by, "started_ms": now_ms })
+}
+
+/// File name of a session's task record: its pane id, made safe.
+pub fn task_file_name(pane_id: &str) -> String {
+    let safe: String = pane_id
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    format!("{safe}.json")
+}
+
+/// The live session already doing work `key`: among `agents`
+/// (`deck.agent.list`), a connected one whose record (`key_of`) has it.
+pub fn session_with_key<'a>(
+    agents: &'a [Value],
+    key: &str,
+    key_of: impl Fn(&str) -> Option<String>,
+) -> Option<&'a Value> {
+    agents.iter().find(|a| {
+        a.get("connected").and_then(Value::as_bool) == Some(true)
+            && a.get("pane_id")
+                .and_then(Value::as_str)
+                .and_then(&key_of)
+                .is_some_and(|k| k.eq_ignore_ascii_case(key))
+    })
 }
 
 /// A session's state as `work` reports it.
@@ -134,10 +179,14 @@ pub fn list_text(v: &Value, now: u64) -> String {
     rows.iter()
         .map(|s| {
             format!(
-                "{}  {}  {}  {}",
+                "{}  {}  {}  {}{}",
                 s["id"].as_str().unwrap_or(""),
                 s["state"].as_str().unwrap_or(""),
                 ago(s["last_activity_ms"].as_u64().unwrap_or(0), now),
+                s["key"]
+                    .as_str()
+                    .map(|k| format!("[{k}] "))
+                    .unwrap_or_default(),
                 s["title"].as_str().unwrap_or("")
             )
         })
@@ -223,6 +272,47 @@ pub fn meter_text(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn key_and_task() {
+        let a = parse(&args(&["start", "--key", "NR-12", "fix", "it"])).unwrap();
+        assert_eq!((a.key.as_deref(), a.words.len()), (Some("NR-12"), 2));
+        assert_eq!(
+            parse(&args(&["start", "--key", " ", "x"])).unwrap().key,
+            None
+        );
+        assert!(parse(&args(&["task"])).is_ok());
+        assert_eq!(
+            parse(&args(&["task", "w1:p2"])).unwrap().words,
+            vec!["w1:p2"]
+        );
+        assert!(parse(&args(&["task", "a", "b"])).is_err());
+        assert_eq!(task_file_name("w1:p2/x"), "w1_p2_x.json");
+        let r = task_record("do x", Some("K"), None, 5);
+        assert_eq!(
+            (
+                r["task"].as_str(),
+                r["key"].as_str(),
+                r["started_ms"].as_u64()
+            ),
+            (Some("do x"), Some("K"), Some(5))
+        );
+        let agents = vec![
+            json!({"pane_id":"p1","connected":true}),
+            json!({"pane_id":"p2","connected":false}),
+            json!({"pane_id":"p3","connected":true}),
+        ];
+        let keys = |p: &str| match p {
+            "p1" => None,
+            "p2" | "p3" => Some("nr-12".to_string()),
+            _ => None,
+        };
+        let found = session_with_key(&agents, "NR-12", keys).unwrap();
+        assert_eq!(found["pane_id"], "p3", "a gone session does not count");
+        assert!(session_with_key(&agents, "other", keys).is_none());
+        let list = json!({"sessions":[{"id":"p3","state":"idle","last_activity_ms":0,"key":"NR-12","title":"fix"}]});
+        assert_eq!(list_text(&list, 0), "p3  idle  -  [NR-12] fix");
+    }
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()

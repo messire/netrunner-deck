@@ -29,15 +29,16 @@ pub const PROVIDER_ENV: &[&str] = &[
 pub fn runtime_prompt(server: &str) -> String {
     format!(
         "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
-{server}. The user sees every session of this server in Deck and can open, answer \
-or stop any of them. The command `deck-server work` in your shell reaches this \
-server: `work start [--cwd DIR] [--title T] [--model M] TASK` opens a new session \
-(another Claude Code chat) with TASK as its first message and prints its id; \
-`work list` shows the sessions you started and their state; `work wait ID...` blocks \
-until they are no longer working; `work result ID` prints a session's last reply; \
-`work send ID TEXT` gives it another message; `work stop ID` interrupts its turn. \
-`work meter` shows this server's accounts, their 5-hour and weekly use, and your \
-own context size."
+{server}. The user sees and can answer or stop every session. `deck-server work` in \
+your shell reaches this server: `work start [--key K] [--cwd DIR] [--title T] [--model M] TASK` opens a new \
+session (a Claude Code chat) with TASK as its first message and prints its id \
+(--key: a live session of that key gets it instead); `work task [ID]` prints the \
+task a session was started with, word for word; `work list` shows your sessions and \
+their state; `work wait ID...` blocks until they stop working; `work result ID` prints \
+the last reply; `work send ID TEXT` sends another message; `work stop ID` interrupts. \
+`work meter` shows the accounts, their 5-hour and weekly use, and your context. Risky \
+commands are checked (ICE): some wait for the user's OK, some are refused; after a \
+refusal only reading tools work until the user writes."
     )
 }
 
@@ -60,6 +61,8 @@ pub struct Meter {
     pub limit_resets_at: Option<u64>,
     /// Turns finished so far (results seen).
     pub turns: u64,
+    /// The last turn ended on a passing API or network failure.
+    pub api_failed: bool,
 }
 
 fn u(v: Option<&Value>) -> Option<u64> {
@@ -107,6 +110,47 @@ pub fn limit_reached(msg: &Value) -> Option<Option<u64>> {
     }
 }
 
+/// A turn that ended on a passing failure of the API or the network
+/// (overloaded, a 5xx, a timeout, a lost connection): worth one more try.
+/// Not the plan's limit (an account switch handles that) and not a request
+/// the API refused (4xx: trying again changes nothing).
+pub fn api_failure(msg: &Value) -> bool {
+    if msg.get("type").and_then(Value::as_str) != Some("result")
+        || msg.get("is_error").and_then(Value::as_bool) != Some(true)
+        || limit_reached(msg).is_some()
+    {
+        return false;
+    }
+    if let Some(status) = u(msg.get("api_error_status")) {
+        return (500..600).contains(&status);
+    }
+    let text = msg
+        .get("result")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if text.contains("api error: 4") {
+        return false;
+    }
+    [
+        "api error: 5",
+        "overloaded",
+        "connection error",
+        "timed out",
+        "timeout",
+        "econnreset",
+        "econnrefused",
+        "fetch failed",
+        "socket hang up",
+        "network error",
+        "internal server error",
+        "service unavailable",
+        "bad gateway",
+    ]
+    .iter()
+    .any(|m| text.contains(m))
+}
+
 impl Meter {
     /// Feeds one event.
     pub fn observe(&mut self, msg: &Value) {
@@ -138,6 +182,7 @@ impl Meter {
             }
             "result" => {
                 self.turns += 1;
+                self.api_failed = api_failure(msg);
                 self.turn_ms = u(msg.get("duration_ms")).or(self.turn_ms);
                 if let Some(text) = msg.get("result").and_then(Value::as_str) {
                     self.last_result = Some(text.to_string());
@@ -180,6 +225,7 @@ impl Meter {
             "limit_hit": self.limit_hit,
             "limit_resets_at": self.limit_resets_at,
             "turns": self.turns,
+            "api_failed": self.api_failed,
         })
     }
 }
@@ -188,6 +234,56 @@ impl Meter {
 mod tests {
     use super::*;
     use crate::Tracker;
+
+    fn failed(status: Option<u64>, text: &str) -> Value {
+        json!({"type":"result","subtype":"success","is_error":true,"api_error_status":status,"result":text})
+    }
+
+    #[test]
+    fn api_failures_worth_a_retry() {
+        assert!(api_failure(&failed(
+            Some(529),
+            "API Error: 529 {\"type\":\"overloaded_error\"}"
+        )));
+        assert!(api_failure(&failed(
+            Some(500),
+            "API Error: 500 Internal server error"
+        )));
+        assert!(api_failure(&failed(None, "API Error: Connection error.")));
+        assert!(api_failure(&failed(None, "API Error: Request timed out.")));
+        assert!(api_failure(&failed(
+            None,
+            "API Error: 503 Service Unavailable"
+        )));
+        assert!(
+            !api_failure(&failed(Some(429), "API Error: 429 rate limited")),
+            "the limit is not a failure"
+        );
+        assert!(!api_failure(&failed(
+            None,
+            "You've hit your limit · resets 5pm"
+        )));
+        assert!(!api_failure(&failed(
+            Some(400),
+            "API Error: 400 prompt is too long"
+        )));
+        assert!(!api_failure(&failed(
+            None,
+            "API Error: 401 OAuth token has expired"
+        )));
+        assert!(!api_failure(
+            &json!({"type":"result","is_error":false,"result":"timed out tests fixed"})
+        ));
+        assert!(!api_failure(
+            &json!({"type":"assistant","is_error":true,"result":"overloaded"})
+        ));
+        let mut m = Meter::default();
+        m.observe(&failed(Some(529), "API Error: 529"));
+        assert!(m.api_failed);
+        assert_eq!(m.to_json(None)["api_failed"], true);
+        m.observe(&json!({"type":"result","is_error":false,"result":"ok"}));
+        assert!(!m.api_failed);
+    }
 
     fn assistant(input: u64, cached: u64, parent: Option<&str>) -> Value {
         json!({"type":"assistant","parent_tool_use_id":parent,"message":{"usage":{
@@ -298,6 +394,8 @@ mod tests {
             "work send",
             "work stop",
             "work meter",
+            "work task",
+            "--key",
         ] {
             assert!(p.contains(cmd), "{cmd}");
         }

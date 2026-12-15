@@ -1258,3 +1258,17 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .rig-dlg{width:min(680px,92vw)}.rig-dlg p{margin:0;line-height:1.5;color:var(--txt)}
 .rig-dlg .dlga{align-items:center;gap:8px}.rig-dlg .dlga .sp{flex:1}
 @media (prefers-reduced-motion:reduce){.warn-tri,.rig-st.rebooting{animation:none}}
+
+/* PREFERENCES › ICE and › CYBERWARE (Ice.tsx, Cyberware.tsx) */
+.prefs .ice{display:flex;flex-direction:column;gap:6px}
+.prefs .ice-rules{display:flex;flex-direction:column;gap:4px;margin:4px 0 8px}
+.prefs .ice-rules.off{opacity:.45}
+.prefs .ice-rule{display:grid;grid-template-columns:auto minmax(90px,auto) minmax(0,1fr) auto auto auto;align-items:center;gap:10px;border:1px solid var(--line);padding:5px 10px}
+.prefs .ice-rule.off{opacity:.5}
+.prefs .ice-rule .nm{font:600 12px var(--fm);letter-spacing:1px;color:var(--cy);white-space:nowrap}
+.prefs .ice-rule .micro{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prefs .ice-locked{display:flex;flex-direction:column;gap:4px;margin:6px 0}
+.prefs .ice-locked .lbl{font:600 11px var(--fm);letter-spacing:1.5px;color:var(--red)}
+.prefs .ice-install{display:flex;gap:8px;align-items:center;margin:4px 0 8px}
+.prefs .ice-install input{flex:1;min-width:0}
+.prefs .ice-log{font:11px var(--fm);color:var(--txt);background:#0B0609;border:1px solid var(--line);padding:6px 10px;margin:0;white-space:pre-wrap;max-height:160px;overflow:auto}

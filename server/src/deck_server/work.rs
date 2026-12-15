@@ -4,9 +4,16 @@
 //! caller is the pane in `HERDR_PANE_ID`. A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
-//! * `work start [--cwd DIR] [--title T] [--model M] TASK` (`-` = TASK from
-//!   stdin): a new tab in the workspace of DIR (default: the caller's
-//!   workspace and cwd), TASK as its first message; prints the new id.
+//! * `work start [--key K] [--cwd DIR] [--title T] [--model M] TASK` (`-` =
+//!   TASK from stdin): a new tab in the workspace of DIR (default: the
+//!   caller's workspace and cwd), TASK as its first message; prints the new
+//!   id. With `--key`, a live session started under that key gets TASK as
+//!   its next message instead, and its id is printed (one session per
+//!   piece of work, ADR 0009).
+//! * `work task [ID]`: the task a session was started with, word for word
+//!   (default: the caller's own), so it can be read again after the
+//!   context was compacted. Kept in `work/<pane>.json` next to the server's
+//!   socket.
 //! * `work list [--all]`: the sessions the caller started (or all).
 //! * `work wait ID... [--timeout S]`: until none is working; exit 0 idle,
 //!   2 timeout, 3 one waits for the user.
@@ -21,7 +28,8 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 use deck_agent::work::{
-    list_text, meter_text, parse, same_dir, state_of, title_of, wait_code, Args,
+    list_text, meter_text, parse, same_dir, session_with_key, state_of, task_file_name,
+    task_record, title_of, wait_code, Args,
 };
 use serde_json::{json, Value};
 
@@ -52,6 +60,89 @@ fn caller() -> Option<String> {
 
 fn now_ms() -> u64 {
     deck_accounts::now_ms()
+}
+
+/// Next to this server's socket: pane ids repeat between the servers of
+/// one machine.
+fn records_dir() -> std::path::PathBuf {
+    crate::api::socket_path().with_file_name("work")
+}
+
+/// The server says there is no such pane (any other failure is not a no).
+/// Asked by id, so a pane moved to another workspace is still found.
+fn pane_gone(id: &str) -> bool {
+    call("pane.get", json!({ "pane_id": id })).is_err_and(|e| e.contains("not found"))
+}
+
+/// Deletes the records of closed panes.
+fn drop_stale_records() {
+    for entry in std::fs::read_dir(records_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let path = entry.path();
+        let gone = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|r| r["pane_id"].as_str().map(pane_gone));
+        if gone == Some(true) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+/// What `work start` kept about the session in pane `id`, if that pane
+/// still runs the same conversation (a pane id can come back later for
+/// another session).
+fn record(id: &str) -> Option<Value> {
+    let text = std::fs::read_to_string(records_dir().join(task_file_name(id))).ok()?;
+    let r: Value = serde_json::from_str(&text).ok()?;
+    let kept = r.get("session_id").and_then(Value::as_str);
+    let now = session_of(id);
+    match (kept, now.as_deref()) {
+        (Some(kept), Some(now)) if kept != now => None,
+        _ => Some(r),
+    }
+}
+
+/// The conversation the pane's agent runs now.
+fn session_of(id: &str) -> Option<String> {
+    agents()
+        .ok()?
+        .iter()
+        .find(|a| a.get("pane_id").and_then(Value::as_str) == Some(id))?
+        .get("session_id")?
+        .as_str()
+        .map(str::to_string)
+}
+
+fn key_of(id: &str) -> Option<String> {
+    record(id)?.get("key")?.as_str().map(str::to_string)
+}
+
+fn keep_record(id: &str, v: &Value) -> Result<(), String> {
+    let dir = records_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(task_file_name(id));
+    std::fs::write(&path, v.to_string()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// `work task [ID]`: the task as given to `work start`.
+fn task(a: &Args) -> Result<Value, String> {
+    let id = match a.words.first() {
+        Some(id) => id.clone(),
+        None => {
+            caller().ok_or("not run in a Deck session (HERDR_PANE_ID is not set): give an ID")?
+        }
+    };
+    let r = record(&id).ok_or_else(|| {
+        format!("no task kept for {id}: it was not opened by `deck-server work start`")
+    })?;
+    Ok(
+        json!({ "id": id, "task": r["task"], "key": r["key"], "started_by": r["started_by"],
+        "started_ms": r["started_ms"] }),
+    )
 }
 
 fn agents() -> Result<Vec<Value>, String> {
@@ -129,6 +220,21 @@ fn start(a: &Args) -> Result<Value, String> {
         return Err("the task is empty".into());
     }
     let me = caller();
+    drop_stale_records();
+    // One session per piece of work: the live one of this key gets it.
+    if let Some(key) = &a.key {
+        let list = agents()?;
+        if let Some(found) = session_with_key(&list, key, key_of) {
+            let id = found["pane_id"].as_str().unwrap_or_default().to_string();
+            let turns = turns_of(&id);
+            call(
+                "deck.agent.send",
+                json!({ "pane_id": id, "text": task, "from": "agent" }),
+            )?;
+            await_pickup(&id, turns);
+            return Ok(json!({ "id": id, "key": key, "existing": true }));
+        }
+    }
     let cwd = absolute(&match &a.cwd {
         Some(dir) => dir.clone(),
         None => std::env::current_dir()
@@ -200,14 +306,21 @@ fn start(a: &Args) -> Result<Value, String> {
         }
         std::thread::sleep(Duration::from_millis(250));
     }
+    let mut kept = task_record(&task, a.key.as_deref(), me.as_deref(), now_ms());
+    kept["pane_id"] = json!(id);
+    kept["session_id"] = json!(session_of(&id));
+    keep_record(&id, &kept)?;
     if let Some(model) = &a.model {
         call("deck.agent.set", json!({ "pane_id": id, "model": model }))?;
         std::thread::sleep(Duration::from_millis(300));
     }
     let turns = turns_of(&id);
-    call("deck.agent.send", json!({ "pane_id": id, "text": task }))?;
+    call(
+        "deck.agent.send",
+        json!({ "pane_id": id, "text": task, "from": "agent" }),
+    )?;
     await_pickup(&id, turns);
-    Ok(json!({ "id": id, "title": title, "cwd": cwd }))
+    Ok(json!({ "id": id, "title": title, "cwd": cwd, "key": a.key }))
 }
 
 fn list(a: &Args) -> Result<Value, String> {
@@ -246,6 +359,7 @@ fn list(a: &Args) -> Result<Value, String> {
                 "state": state_of(g),
                 "last_activity_ms": g.get("last_activity_ms"),
                 "started_by": g.get("started_by"),
+                "key": key_of(id),
             })
         })
         .collect();
@@ -340,7 +454,15 @@ pub(crate) fn run(args: &[String]) -> i32 {
         Ok(match a.command.as_str() {
             "start" => {
                 let v = start(&a)?;
-                let text = v["id"].as_str().unwrap_or("").to_string();
+                let mut text = v["id"].as_str().unwrap_or("").to_string();
+                if v["existing"].as_bool() == Some(true) {
+                    text.push_str("  (already working on this key: the task was sent to it)");
+                }
+                (v, text, 0)
+            }
+            "task" => {
+                let v = task(&a)?;
+                let text = v["task"].as_str().unwrap_or("").to_string();
                 (v, text, 0)
             }
             "list" => {
@@ -370,7 +492,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "send" => {
                 let text = a.words[1..].join(" ");
                 let turns = turns_of(&id());
-                let v = call("deck.agent.send", json!({ "pane_id": id(), "text": text }))?;
+                let v = call(
+                    "deck.agent.send",
+                    json!({ "pane_id": id(), "text": text, "from": "agent" }),
+                )?;
                 await_pickup(&id(), turns);
                 (v, "sent".into(), 0)
             }

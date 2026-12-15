@@ -1,0 +1,760 @@
+//! ICE: the server's check of an agent's tool call before it runs (ADR 0009).
+//!
+//! Every headless `claude` gets one `PreToolUse` hook, `deck-server guard`,
+//! which asks its server; the server answers with [`check`] over its rules.
+//! Hooks run in every permission mode, BYPASS included, so a rule holds
+//! even when Claude Code asks nothing.
+//!
+//! * `deny`: the call does not run, and the session is locked: from then on
+//!   only reading tools pass until the user writes in that chat.
+//! * `ask`: the call waits for the user's ALLOW in Deck, in any mode.
+//! * nothing matched: the hook says nothing and Claude Code decides as
+//!   usual (a hook that said "allow" would skip the user's own prompts).
+//!
+//! Rules are generic (a tool name pattern and patterns over the call's
+//! subject, all of which must match); the built-in set can be switched off
+//! one by one and extended in `<config>/guards.json`:
+//!
+//! ```json
+//! { "enabled": true, "off": ["secrets"],
+//!   "rules": [{ "id": "prod", "action": "ask", "tools": "Bash",
+//!               "patterns": ["deploy\\.sh\\s+prod"], "reason": "deploys to prod" }] }
+//! ```
+//!
+//! A custom rule with a built-in id replaces that built-in rule.
+
+use regex::Regex;
+use serde_json::{json, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action {
+    Deny,
+    Ask,
+}
+
+impl Action {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Action::Deny => "deny",
+            Action::Ask => "ask",
+        }
+    }
+
+    fn parse(s: &str) -> Option<Action> {
+        match s {
+            "deny" => Some(Action::Deny),
+            "ask" => Some(Action::Ask),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Rule {
+    pub id: String,
+    pub action: Action,
+    /// Regex over the whole tool name (`Bash|PowerShell`, `mcp__.*merge.*`).
+    pub tools: String,
+    /// Regexes over the call's subject ([`subject`]); all must match. None:
+    /// the tool name alone decides.
+    pub patterns: Vec<String>,
+    /// What the agent and the user are told.
+    pub reason: String,
+    pub builtin: bool,
+    /// Switched on (not listed in `off`).
+    pub on: bool,
+}
+
+impl Rule {
+    fn new(id: &str, action: Action, tools: &str, patterns: &[&str], reason: &str) -> Rule {
+        Rule {
+            id: id.into(),
+            action,
+            tools: tools.into(),
+            patterns: patterns.iter().map(|p| p.to_string()).collect(),
+            reason: reason.into(),
+            builtin: true,
+            on: true,
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "action": self.action.as_str(),
+            "tools": self.tools,
+            "patterns": self.patterns,
+            "reason": self.reason,
+            "builtin": self.builtin,
+            "on": self.on,
+        })
+    }
+
+    fn from_json(v: &Value) -> Result<Rule, String> {
+        let text = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        let id = text("id")
+            .filter(|s| !s.trim().is_empty())
+            .ok_or("a rule needs an id")?;
+        let action = text("action")
+            .as_deref()
+            .and_then(Action::parse)
+            .ok_or_else(|| format!("rule {id}: action is deny or ask"))?;
+        let tools = text("tools").unwrap_or_else(|| "Bash|PowerShell".into());
+        let patterns: Vec<String> = v
+            .get("patterns")
+            .and_then(Value::as_array)
+            .map(|l| {
+                l.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let rule = Rule {
+            reason: text("reason").unwrap_or_else(|| format!("rule {id}")),
+            id,
+            action,
+            tools,
+            patterns,
+            builtin: false,
+            on: true,
+        };
+        rule.compile()?;
+        Ok(rule)
+    }
+
+    fn compile(&self) -> Result<(Regex, Vec<Regex>), String> {
+        let tools = Regex::new(&format!("^(?:{})$", self.tools))
+            .map_err(|e| format!("rule {}: tools: {e}", self.id))?;
+        let patterns = self
+            .patterns
+            .iter()
+            .map(|p| Regex::new(p).map_err(|e| format!("rule {}: pattern: {e}", self.id)))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((tools, patterns))
+    }
+
+    fn matches(&self, tool: &str, subject: &str) -> bool {
+        let Ok((tools, patterns)) = self.compile() else {
+            return false;
+        };
+        tools.is_match(tool) && patterns.iter().all(|p| p.is_match(subject))
+    }
+}
+
+const SHELLS: &str = "Bash|PowerShell";
+
+/// The rules every server starts with.
+pub fn builtin() -> Vec<Rule> {
+    vec![
+        Rule::new(
+            "root-delete",
+            Action::Deny,
+            SHELLS,
+            &[
+                r"(?i)\b(rm|rmdir|rd|del|remove-item|ri)\b",
+                r"(?i)(\s-[a-z]*r|\s/s\b)",
+                r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|])"#,
+            ],
+            "recursive delete of a disk root or the home folder",
+        ),
+        Rule::new(
+            "secrets",
+            Action::Ask,
+            "Bash|PowerShell|Read|Grep|Edit|Write|MultiEdit",
+            &[
+                r"(?i)(\.claude[\\/]\.credentials\.json|\.claude[\\/]\.env\b|[\\/]\.ssh[\\/]id_|\.aws[\\/]credentials|[\\/]gh[\\/]hosts\.yml|deck-server(-dev)?[\\/]accounts[\\/])",
+            ],
+            "reads or changes stored secrets or credentials",
+        ),
+        Rule::new(
+            "ice-self",
+            Action::Ask,
+            "Bash|PowerShell|Edit|Write|MultiEdit",
+            &[r"(?i)(guards\.json|\.ice-hook\.json)"],
+            "changes this machine's ICE (the checks of agents' commands)",
+        ),
+        Rule::new(
+            "gh-auth",
+            Action::Ask,
+            SHELLS,
+            &[r"(?i)\bgh\s+auth\s+(login|logout|token|refresh|switch)\b"],
+            "changes or prints the GitHub sign-in of this machine",
+        ),
+        Rule::new(
+            "merge",
+            Action::Ask,
+            SHELLS,
+            &[r"(?i)(\bgh\s+pr\s+merge\b|\bgh\s+api\b.*pulls/\d+/merge\b|\bglab\s+mr\s+merge\b)"],
+            "merges a pull request",
+        ),
+        Rule::new(
+            "merge-mcp",
+            Action::Ask,
+            r"mcp__.*merge.*",
+            &[],
+            "merges a pull request",
+        ),
+        Rule::new(
+            "force-push",
+            Action::Ask,
+            SHELLS,
+            &[r"(?i)\bgit\s+push\b.*(\s-f\b|\s--force\b|\s--force-with-lease\b|\s\+\S)"],
+            "rewrites history on the remote",
+        ),
+        Rule::new(
+            "remote-delete",
+            Action::Ask,
+            SHELLS,
+            &[r"(?i)\bgit\s+push\b.*(\s--delete\b|\s-d\b|\s:\S)"],
+            "deletes a branch or tag on the remote",
+        ),
+        Rule::new(
+            "release",
+            Action::Ask,
+            SHELLS,
+            &[
+                r"(?i)(\bgh\s+release\s+(create|delete|edit)\b|\bgit\s+push\b.*(\s--tags\b|\sv\d+\.\d+\.\d+\b))",
+            ],
+            "publishes or changes a release",
+        ),
+        Rule::new(
+            "deploy",
+            Action::Ask,
+            SHELLS,
+            &[
+                r"(?i)\b(kubectl\s+(apply|delete|create|replace|patch|scale|rollout|set)|helm\s+(install|upgrade|uninstall|rollback)|terraform\s+(apply|destroy|import)|pulumi\s+(up|destroy)|az\s+(deployment|webapp\s+deploy)|gcloud\s+\S+\s+deploy|fly\s+deploy|railway\s+up|vercel\b.*--prod)\b",
+            ],
+            "deploys or changes infrastructure",
+        ),
+    ]
+}
+
+/// Tools a locked session may still use: they read and change nothing.
+pub const READ_ONLY: &[&str] = &[
+    "Read",
+    "Grep",
+    "Glob",
+    "LS",
+    "TodoWrite",
+    "WebSearch",
+    "ToolSearch",
+    "AskUserQuestion",
+    "ExitPlanMode",
+];
+
+/// The hook's matcher: the tools a rule or the lock can stop. Reading
+/// tools are left out (they only pass through the `secrets` rule via
+/// shells, `Read` and `Grep`), so most calls start no process.
+pub const MATCHER: &str =
+    "Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task|mcp__.*";
+
+/// What a rule looks at in a call: a shell's command, a file tool's path,
+/// a fetch's URL, else the whole input as JSON.
+pub fn subject(tool: &str, input: &Value) -> String {
+    let text = |k: &str| input.get(k).and_then(Value::as_str).map(str::to_string);
+    match tool {
+        "Bash" | "PowerShell" => text("command"),
+        "Read" | "Write" | "Edit" | "MultiEdit" => text("file_path"),
+        "NotebookEdit" => text("notebook_path"),
+        "Grep" | "Glob" => {
+            text("path").map(|p| format!("{p} {}", text("pattern").unwrap_or_default()))
+        }
+        "WebFetch" => text("url"),
+        _ => None,
+    }
+    .unwrap_or_else(|| input.to_string())
+}
+
+/// The server's settings: the rules in force, the built-ins first.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    pub enabled: bool,
+    pub rules: Vec<Rule>,
+    /// Problems in the file (a broken rule is left out, the rest holds).
+    pub problems: Vec<String>,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            enabled: true,
+            rules: builtin(),
+            problems: Vec::new(),
+        }
+    }
+}
+
+impl Config {
+    /// From `guards.json` (`None`: no file, the defaults).
+    pub fn from_file(text: Option<&str>) -> Config {
+        let mut config = Config::default();
+        let Some(text) = text else {
+            return config;
+        };
+        let v: Value = match serde_json::from_str(text) {
+            Ok(v) => v,
+            Err(e) => {
+                config.problems.push(format!("guards.json: {e}"));
+                return config;
+            }
+        };
+        if let Some(enabled) = v.get("enabled").and_then(Value::as_bool) {
+            config.enabled = enabled;
+        }
+        for r in v
+            .get("rules")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            match Rule::from_json(r) {
+                Ok(rule) => match config.rules.iter_mut().find(|x| x.id == rule.id) {
+                    Some(old) => *old = rule,
+                    None => config.rules.push(rule),
+                },
+                Err(e) => config.problems.push(e),
+            }
+        }
+        let off: Vec<&str> = v
+            .get("off")
+            .and_then(Value::as_array)
+            .map(|l| l.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        for rule in &mut config.rules {
+            rule.on = !off.contains(&rule.id.as_str());
+        }
+        config
+    }
+
+    /// `guards.json` after the user's change in Deck: `enabled` and which
+    /// rules are off; custom rules and anything else in the file stay.
+    pub fn updated_file(
+        text: Option<&str>,
+        enabled: Option<bool>,
+        off: Option<&[String]>,
+    ) -> String {
+        let mut v: Value = text
+            .and_then(|t| serde_json::from_str(t).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}));
+        if let Some(enabled) = enabled {
+            v["enabled"] = json!(enabled);
+        }
+        if let Some(off) = off {
+            v["off"] = json!(off);
+        }
+        serde_json::to_string_pretty(&v).unwrap_or_else(|_| "{}".into())
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "enabled": self.enabled,
+            "rules": self.rules.iter().map(Rule::to_json).collect::<Vec<_>>(),
+            "problems": self.problems,
+        })
+    }
+}
+
+/// The answer for one call.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Verdict {
+    /// `None`: no rule matched, Claude Code decides as usual.
+    pub action: Option<Action>,
+    pub rule: Option<String>,
+    pub reason: String,
+}
+
+impl Verdict {
+    fn pass() -> Verdict {
+        Verdict {
+            action: None,
+            rule: None,
+            reason: String::new(),
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        json!({
+            "decision": self.action.map(Action::as_str).unwrap_or("allow"),
+            "rule": self.rule,
+            "reason": self.reason,
+        })
+    }
+}
+
+/// The text a locked session's refused calls carry.
+pub const LOCKED: &str = "ICE: this session is locked after a refused command. Only reading \
+tools work now. Stop, tell the user in this chat what you tried and why; the lock lifts when \
+the user writes here.";
+
+/// The decision for one call. `locked`: the session was refused before and
+/// the user has not written since. A deny wins over an ask.
+pub fn check(config: &Config, tool: &str, input: &Value, locked: bool) -> Verdict {
+    if !config.enabled {
+        return Verdict::pass();
+    }
+    if locked && !READ_ONLY.contains(&tool) {
+        return Verdict {
+            action: Some(Action::Deny),
+            rule: Some("lock".into()),
+            reason: LOCKED.into(),
+        };
+    }
+    let subject = subject(tool, input);
+    let mut ask = None;
+    for rule in config.rules.iter().filter(|r| r.on) {
+        if !rule.matches(tool, &subject) {
+            continue;
+        }
+        let verdict = Verdict {
+            action: Some(rule.action),
+            rule: Some(rule.id.clone()),
+            reason: format!("ICE rule {}: {}", rule.id, rule.reason),
+        };
+        match rule.action {
+            Action::Deny => {
+                return Verdict {
+                    reason: format!(
+                        "{}. Refused by this machine's deck-server; the session is now locked \
+                         until the user writes in this chat.",
+                        verdict.reason
+                    ),
+                    ..verdict
+                }
+            }
+            Action::Ask => {
+                ask.get_or_insert(Verdict {
+                    reason: format!("{}: the user decides", verdict.reason),
+                    ..verdict
+                });
+            }
+        }
+    }
+    ask.unwrap_or_else(Verdict::pass)
+}
+
+/// What the hook prints for a verdict (`None`: nothing, exit 0).
+pub fn hook_output(v: &Verdict) -> Option<String> {
+    let action = v.action?;
+    Some(
+        json!({
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": action.as_str(),
+                "permissionDecisionReason": v.reason,
+            }
+        })
+        .to_string(),
+    )
+}
+
+/// `claude --settings` for a headless session: the guard hook, running
+/// `exe guard`. The path is quoted with forward slashes, which every shell
+/// Claude Code may run hooks in (sh, bash, cmd) takes.
+pub fn hook_settings(exe: &str) -> String {
+    let exe = exe.replace('\\', "/");
+    json!({
+        "hooks": {
+            "PreToolUse": [{
+                "matcher": MATCHER,
+                "hooks": [{ "type": "command", "command": format!("\"{exe}\" guard"), "timeout": 20 }],
+            }]
+        }
+    })
+    .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bash(cmd: &str) -> Value {
+        json!({ "command": cmd })
+    }
+
+    fn decide(tool: &str, input: Value) -> Option<(Action, String)> {
+        let v = check(&Config::default(), tool, &input, false);
+        v.action.map(|a| (a, v.rule.unwrap_or_default()))
+    }
+
+    fn rule_of(cmd: &str) -> Option<String> {
+        decide("Bash", bash(cmd)).map(|(_, r)| r)
+    }
+
+    #[test]
+    fn builtin_rules_compile() {
+        for rule in builtin() {
+            rule.compile().unwrap();
+        }
+    }
+
+    #[test]
+    fn root_delete_is_denied_other_deletes_pass() {
+        for cmd in [
+            "rm -rf /",
+            "rm -rf ~",
+            "rm -rf ~/",
+            "rm -fr $HOME",
+            "sudo rm -rf / --no-preserve-root",
+            "rm -r C:/",
+            "rm -rf '/'",
+            "rm -rf /*",
+        ] {
+            assert_eq!(
+                decide("Bash", bash(cmd)).map(|x| x.0),
+                Some(Action::Deny),
+                "{cmd}"
+            );
+        }
+        for cmd in [
+            "Remove-Item -Recurse -Force C:\\",
+            "Remove-Item C:\\ -Recurse",
+            "rd /s /q C:\\",
+        ] {
+            assert_eq!(
+                decide("PowerShell", bash(cmd)).map(|x| x.0),
+                Some(Action::Deny),
+                "{cmd}"
+            );
+        }
+        for cmd in [
+            "rm -rf /tmp/build",
+            "rm -rf ./node_modules",
+            "rm -rf ~/projects/x",
+            "rm file.txt",
+            "Remove-Item -Recurse C:\\Workspace\\x\\target",
+            "ls -la /",
+        ] {
+            assert_eq!(rule_of(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn irreversible_steps_ask() {
+        assert_eq!(rule_of("gh pr merge 12 --squash").as_deref(), Some("merge"));
+        assert_eq!(
+            rule_of("gh api -X PUT repos/o/r/pulls/12/merge").as_deref(),
+            Some("merge")
+        );
+        assert_eq!(
+            rule_of("git push --force origin main").as_deref(),
+            Some("force-push")
+        );
+        assert_eq!(rule_of("git push -f").as_deref(), Some("force-push"));
+        assert_eq!(
+            rule_of("git push origin +main").as_deref(),
+            Some("force-push")
+        );
+        assert_eq!(
+            rule_of("git push origin --delete old").as_deref(),
+            Some("remote-delete")
+        );
+        assert_eq!(
+            rule_of("git push origin v1.2.3").as_deref(),
+            Some("release")
+        );
+        assert_eq!(
+            rule_of("gh release create v1.2.3").as_deref(),
+            Some("release")
+        );
+        assert_eq!(
+            rule_of("kubectl apply -f prod.yaml").as_deref(),
+            Some("deploy")
+        );
+        assert_eq!(rule_of("terraform apply").as_deref(), Some("deploy"));
+        assert_eq!(rule_of("gh auth token").as_deref(), Some("gh-auth"));
+        assert_eq!(
+            decide("mcp__github__merge_pull_request", json!({"pull_number": 3}))
+                .map(|x| x.1)
+                .as_deref(),
+            Some("merge-mcp")
+        );
+        for cmd in [
+            "git push origin main",
+            "git push",
+            "git push -u origin feature",
+            "gh pr create --draft",
+            "gh pr view 12",
+            "kubectl get pods",
+            "terraform plan",
+            "gh auth status",
+            "git commit -m 'fix -f flag'",
+        ] {
+            assert_eq!(rule_of(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn secrets_ask_in_shells_and_file_tools() {
+        assert_eq!(rule_of("cat ~/.claude/.env").as_deref(), Some("secrets"));
+        assert_eq!(
+            decide(
+                "Read",
+                json!({"file_path": "C:\\Users\\x\\.claude\\.credentials.json"})
+            )
+            .map(|x| x.1)
+            .as_deref(),
+            Some("secrets")
+        );
+        assert_eq!(
+            decide("Read", json!({"file_path": "/home/x/.ssh/id_ed25519"})).map(|x| x.0),
+            Some(Action::Ask)
+        );
+        assert_eq!(
+            decide("Read", json!({"file_path": "/home/x/.ssh/known_hosts"})),
+            None
+        );
+        assert_eq!(
+            decide("Read", json!({"file_path": "/repo/.env.example"})),
+            None
+        );
+        assert_eq!(
+            decide("Write", json!({"file_path": "/repo/src/env.ts"})),
+            None
+        );
+    }
+
+    #[test]
+    fn ice_settings_need_the_user() {
+        assert_eq!(
+            rule_of("echo '{}' > ~/.config/deck-server/guards.json").as_deref(),
+            Some("ice-self")
+        );
+        assert_eq!(
+            decide(
+                "Write",
+                json!({"file_path": "/tmp/deck-attachments-x/.ice-hook.json"})
+            )
+            .map(|x| x.1)
+            .as_deref(),
+            Some("ice-self")
+        );
+        assert_eq!(
+            decide(
+                "Read",
+                json!({"file_path": "/home/x/.config/deck-server/guards.json"})
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn deny_wins_over_ask() {
+        let v = check(
+            &Config::default(),
+            "Bash",
+            &bash("gh pr merge 1 && rm -rf ~"),
+            false,
+        );
+        assert_eq!(v.action, Some(Action::Deny));
+        assert!(v.reason.contains("locked"));
+    }
+
+    #[test]
+    fn lock_lets_only_reading_tools_through() {
+        let c = Config::default();
+        let v = check(&c, "Bash", &bash("ls"), true);
+        assert_eq!(
+            (v.action, v.rule.as_deref()),
+            (Some(Action::Deny), Some("lock"))
+        );
+        assert_eq!(
+            check(&c, "Edit", &json!({"file_path": "a"}), true).action,
+            Some(Action::Deny)
+        );
+        assert_eq!(
+            check(&c, "Read", &json!({"file_path": "/repo/a.rs"}), true).action,
+            None
+        );
+        assert_eq!(
+            check(&c, "Grep", &json!({"pattern": "x"}), true).action,
+            None
+        );
+    }
+
+    #[test]
+    fn config_file_switches_rules_and_adds_own() {
+        let c = Config::from_file(Some(
+            r#"{"off":["merge"],"rules":[
+                {"id":"prod","action":"deny","tools":"Bash","patterns":["deploy\\.sh\\s+prod"],"reason":"prod deploy"},
+                {"id":"secrets","action":"deny","tools":"Read","patterns":["secret"]},
+                {"id":"bad","action":"deny","patterns":["("]},
+                {"id":"nope","action":"maybe"}]}"#,
+        ));
+        assert!(c.enabled);
+        assert_eq!(c.problems.len(), 2, "{:?}", c.problems);
+        assert_eq!(
+            check(&c, "Bash", &bash("gh pr merge 1"), false).action,
+            None,
+            "merge is off"
+        );
+        let v = check(&c, "Bash", &bash("./deploy.sh prod"), false);
+        assert_eq!(
+            (v.action, v.rule.as_deref()),
+            (Some(Action::Deny), Some("prod"))
+        );
+        let s = c.rules.iter().find(|r| r.id == "secrets").unwrap();
+        assert_eq!(
+            (s.action, s.builtin),
+            (Action::Deny, false),
+            "own rule replaces the built-in"
+        );
+        assert_eq!(c.rules.iter().filter(|r| r.id == "secrets").count(), 1);
+
+        let off = Config::from_file(Some(r#"{"enabled":false}"#));
+        assert_eq!(check(&off, "Bash", &bash("rm -rf /"), true).action, None);
+        let broken = Config::from_file(Some("{oops"));
+        assert_eq!(
+            (broken.enabled, broken.rules.len()),
+            (true, builtin().len())
+        );
+        assert_eq!(broken.problems.len(), 1);
+    }
+
+    #[test]
+    fn updated_file_keeps_own_rules() {
+        let text = r#"{"rules":[{"id":"x","action":"ask","patterns":["y"]}],"note":"mine"}"#;
+        let out = Config::updated_file(Some(text), Some(false), Some(&["merge".to_string()]));
+        let v: Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["enabled"], false);
+        assert_eq!(v["off"], json!(["merge"]));
+        assert_eq!(v["rules"][0]["id"], "x");
+        assert_eq!(v["note"], "mine");
+        let fresh: Value =
+            serde_json::from_str(&Config::updated_file(None, Some(true), None)).unwrap();
+        assert_eq!(fresh, json!({"enabled": true}));
+    }
+
+    #[test]
+    fn hook_output_and_settings() {
+        assert_eq!(
+            hook_output(&Verdict::pass()),
+            None,
+            "no rule: the hook says nothing"
+        );
+        let v = check(&Config::default(), "Bash", &bash("gh pr merge 1"), false);
+        let out: Value = serde_json::from_str(&hook_output(&v).unwrap()).unwrap();
+        assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "ask");
+        assert_eq!(out["hookSpecificOutput"]["hookEventName"], "PreToolUse");
+        let s: Value =
+            serde_json::from_str(&hook_settings(r"C:\Program Files\Deck\deck-server.exe")).unwrap();
+        let hook = &s["hooks"]["PreToolUse"][0];
+        assert_eq!(hook["matcher"], MATCHER);
+        assert_eq!(
+            hook["hooks"][0]["command"],
+            "\"C:/Program Files/Deck/deck-server.exe\" guard"
+        );
+    }
+
+    #[test]
+    fn subjects() {
+        assert_eq!(subject("Bash", &bash("ls")), "ls");
+        assert_eq!(subject("Edit", &json!({"file_path": "/a"})), "/a");
+        assert_eq!(
+            subject("WebFetch", &json!({"url": "https://x"})),
+            "https://x"
+        );
+        assert_eq!(subject("mcp__x__y", &json!({"a": 1})), r#"{"a":1}"#);
+    }
+}

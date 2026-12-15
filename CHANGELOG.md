@@ -4,6 +4,13 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.21.0] — 2026-12-15
+- ICE (DECK CONFIG › ICE): each deck-server checks every command of its runs before it executes, in every permission mode, BYPASS included. Deleting a disk root or the home folder is refused, and the run is locked to reading until you write in it. Merging a PR, force push, deleting on the remote, releases, deploys, the GitHub sign-in and secrets wait for your ALLOW. Rules can be switched off one by one; own rules go in the node's guards.json.
+- `deck-server work start --key K`: work under a key already running goes to that run instead of a second one. `deck-server work task` prints the task a run was started with, word for word, for after its context was compacted.
+- A run whose turn ended on a passing API or network error (overload, 5xx, timeout, lost connection) continues by itself after 30 s, up to three times in a row, unless you write first.
+- CYBERWARE (DECK CONFIG › CYBERWARE): each node's plugins, in Herdr's plugin format: install from a folder on that machine, switch on and off, remove, read their log. How to write one: docs/plugins.md.
+- Windows: closing a tab, pane or space now ends its run on the node. Before, its processes stayed behind unseen, and `work start --key` could send work to a closed run. Stopping a deck-server on Windows now ends its runs too.
+
 ## [0.20.1] — 2026-12-15
 - IDENTITIES: the 5H / 7D bars fit the width they have: the number of segments follows the sidebar, and in a narrow one the bar moves under its figures instead of being squeezed or hidden.
 - A segment of a usage bar is always whole, lit or dark, also while the bar fills, empties or glitches. Any use above 0 % lights at least one segment, and only 100 % lights them all. Segments are parallelograms now.

@@ -17,6 +17,7 @@
 //! same epoch and its last seq gets only what it missed.
 
 pub mod attach;
+pub mod guard;
 pub mod meter;
 pub mod work;
 

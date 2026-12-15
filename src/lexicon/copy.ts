@@ -251,6 +251,33 @@ export const wording = {
     noAnswer: `the ${node} did not answer after the reboot`,
   },
 
+  ice: {
+    about: `each ${node} checks every command of its ${runs} before it executes`,
+    explain: `deck-server checks each command a ${run} gives, in every PERMISSION MODE, BYPASS included. DENY refuses it and locks the ${run}: only reading tools work until you write in it. ASK waits for your ${verbs.allow} in the ${run}. Own rules go in the file shown for each ${node}.`,
+    toggle: (name: string) => `ICE on ${name}`,
+    rule: (id: string, on: boolean) => `rule ${id} ${on ? "on" : "off"}`,
+    deny: verbs.deny,
+    ask: "ASK",
+    locked: `LOCKED ${entities.run.many}`,
+    unlock: "UNLOCK",
+    unsupported: `no ICE on this ${node} · update deck-server`,
+    unreachable: (e: string) => `${messages.node.offline} · ${e}`,
+    file: (f: string) => `own rules: ${f}`,
+  },
+
+  cyberware: {
+    about: `plugins of each ${node}, executed by it`,
+    explain: `A plugin is a folder on that machine with herdr-plugin.toml (Herdr's plugin format): commands at start, on events of ${runs} and tabs, and its own actions. It reaches the ${node} through HERDR_SOCKET_PATH, the same API Deck uses. How to write one: docs/plugins.md.`,
+    toggle: (name: string) => `plugin ${name}`,
+    none: "NO PLUGINS",
+    path: "folder of the plugin on that machine",
+    install: "INSTALL",
+    remove: verbs.remove,
+    log: "LOG",
+    unsupported: `no plugins on this ${node}`,
+    unreachable: (e: string) => `${messages.node.offline} · ${e}`,
+  },
+
   updates: {
     about: `this Deck and each ${node}`,
     channel: "CHANNEL",

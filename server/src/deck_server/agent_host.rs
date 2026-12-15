@@ -502,6 +502,27 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
     }
 }
 
+/// The settings file that gives `claude` the guard hook (this binary,
+/// `guard`), written next to the attachments (a folder only this user
+/// reads). A file, not inline JSON: on Windows `claude` may be a `.cmd`,
+/// and quotes do not survive its command line. `None` when it cannot be
+/// written: the session then runs without ICE, as before.
+fn ice_settings_file() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let exe = exe.to_string_lossy();
+    // A binary replaced by an update reads "<path> (deleted)": the hook
+    // runs the new one at <path>.
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
+    let path = deck_agent::attach::ensure_dir()
+        .ok()?
+        .join(".ice-hook.json");
+    let body = deck_agent::guard::hook_settings(exe);
+    if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
+        std::fs::write(&path, body).ok()?;
+    }
+    Some(path.to_string_lossy().into_owned())
+}
+
 /// The `claude` program: on Windows an npm install is `claude.cmd`.
 fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> io::Result<Child> {
     let mut args = proto::claude_args(
@@ -517,6 +538,11 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
         "--append-system-prompt".into(),
         deck_agent::meter::runtime_prompt(&server_name()),
     ]);
+    // ICE: every tool call this `claude` makes is checked by its server
+    // first (`deck-server guard`, ADR 0009), in every permission mode.
+    if let Some(settings) = ice_settings_file() {
+        args.extend(["--settings".into(), settings]);
+    }
     let candidates: &[&str] = if cfg!(windows) {
         &["claude", "claude.cmd"]
     } else {

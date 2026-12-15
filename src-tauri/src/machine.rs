@@ -51,6 +51,17 @@ pub const METHODS: &[&str] = &[
     "deck.harness.sync.record",
     "deck.harness.sync.render",
     "deck.harness.sync.skip",
+    // ICE (ADR 0009): the server's checks of its agents' commands.
+    "deck.guard.get",
+    "deck.guard.set",
+    "deck.guard.unlock",
+    // CYBERWARE: the server's plugins (Herdr's own plugin methods).
+    "plugin.list",
+    "plugin.link",
+    "plugin.unlink",
+    "plugin.enable",
+    "plugin.disable",
+    "plugin.log.list",
 ];
 
 /// `server` meaning this computer itself, with or without a server on it:

@@ -51,7 +51,12 @@
 //!
 //! A turn the plan's limit cut is remembered; after an automatic account
 //! switch (`api/accounts.rs`) it gets one "continue" once its `claude`
-//! runs on the new login.
+//! runs on the new login. A turn that ended on a passing API or network
+//! failure gets "continue" after a pause (30 s, 60 s, 90 s; at most three
+//! in a row) while the session stays idle and nobody writes to it.
+//!
+//! `deck.agent.send` from Deck lifts the session's ICE lock
+//! (`api/guard.rs`); `work send` marks itself `from: "agent"` and does not.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write};
@@ -94,6 +99,13 @@ struct Agent {
     last_activity_ms: u64,
     /// After an account switch: send "continue" when `claude` runs again.
     continue_pending: bool,
+    /// "continue"s sent in a row after turns that ended on an API or
+    /// network failure; a turn that ends well or a message from the user
+    /// starts the count again.
+    api_retries: u32,
+    /// Which scheduled retry is still wanted (a newer one or a user's
+    /// message makes the older one moot).
+    retry_token: u64,
 }
 
 impl Agent {
@@ -282,6 +294,19 @@ fn list() -> Value {
     json!({ "agents": agents })
 }
 
+/// Panes were closed (their processes are ended by now): drops the agents
+/// of those no longer open, with their ICE locks.
+pub(crate) fn forget_closed(is_open: impl Fn(&str) -> bool) {
+    registry().retain(|pane, agent| {
+        // No epoch: only subscribed to, its host has yet to connect.
+        let keep = agent.epoch.is_empty() || is_open(pane);
+        if !keep {
+            crate::api::guard::unlock(pane);
+        }
+        keep
+    });
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -323,6 +348,35 @@ pub(crate) fn forget_continues() {
     }
 }
 
+/// At most this many "continue"s in a row after API or network failures.
+const MAX_API_RETRIES: u32 = 3;
+/// The wait before the n-th of them (n from 1): 30 s, 60 s, 90 s.
+const API_RETRY_STEP: Duration = Duration::from_secs(30);
+
+/// A turn ended on a passing API or network failure: after a pause, if the
+/// session is still idle and nobody wrote meanwhile, it gets "continue".
+fn schedule_api_retry(pane_id: &str, agent: &mut Agent) {
+    if agent.api_retries >= MAX_API_RETRIES {
+        return;
+    }
+    agent.api_retries += 1;
+    agent.retry_token += 1;
+    let (n, token, pane) = (agent.api_retries, agent.retry_token, pane_id.to_string());
+    std::thread::spawn(move || {
+        std::thread::sleep(API_RETRY_STEP * n);
+        let mut reg = registry();
+        let Some(agent) = reg.get_mut(&pane) else {
+            return;
+        };
+        let idle = agent.tracker.status() == deck_agent::Status::Idle;
+        if agent.retry_token == token && idle && agent.tracker.meter.api_failed {
+            if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
+                deliver(agent, op.to_line());
+            }
+        }
+    });
+}
+
 /// Sends one operation line to an agent (its inbox, or queued).
 fn deliver(agent: &mut Agent, line: String) {
     if let Some((_, tx)) = &agent.inbox {
@@ -356,6 +410,15 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
             "agent_not_found",
             format!("no headless agent in pane {pane_id}"),
         ))?;
+    // A message from the user (Deck; `work send` says `from: agent`) lifts
+    // the ICE lock of that session and replaces any automatic retry.
+    if method == "send" {
+        agent.api_retries = 0;
+        agent.retry_token += 1;
+        if params.get("from").and_then(Value::as_str) != Some("agent") {
+            crate::api::guard::unlock(pane_id);
+        }
+    }
     if let Op::Respond { request_id, .. } = &op {
         if !agent.backlog.is_open(request_id) || !agent.answered.insert(request_id.clone()) {
             return Err((
@@ -484,6 +547,13 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         }
     }
     let limit = deck_agent::meter::limit_reached(&msg).is_some();
+    if msg.get("type").and_then(Value::as_str) == Some("result") {
+        if agent.tracker.meter.api_failed {
+            schedule_api_retry(pane_id, agent);
+        } else {
+            agent.api_retries = 0;
+        }
+    }
     drop(reg);
     if limit {
         crate::api::accounts::limit_reached();

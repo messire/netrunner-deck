@@ -1,7 +1,8 @@
 pub(crate) mod accounts;
-mod agent;
+pub(crate) mod agent;
 pub mod client;
 mod event_hub;
+pub(crate) mod guard;
 pub(crate) mod machine;
 pub mod schema;
 mod server;
