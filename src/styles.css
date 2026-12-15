@@ -399,7 +399,7 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
    fill, both clipped to the shape (a CSS border would be cut off by the clip). */
 .msg .bub,.fold,.tool{position:relative;isolation:isolate;--cut:10px;--bar:5px}
 .msg .bub:before,.msg .bub:after,.fold:before,.fold:after,.tool:before,.tool:after{content:"";position:absolute;inset:0;pointer-events:none}
-.msg .bub:before,.fold:before,.tool:before{z-index:-2;background:linear-gradient(90deg,var(--pb) var(--bar),transparent var(--bar)),var(--pl);clip-path:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut))}
+.msg .bub:before,.fold:before,.tool:before{z-index:-2;background:linear-gradient(135deg,var(--pb) 11.3px,transparent 11.3px),linear-gradient(90deg,var(--pb) var(--bar),transparent var(--bar)),var(--pl);clip-path:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut))}
 .msg .bub:after,.fold:after,.tool:after{z-index:-1;background:var(--pf);clip-path:polygon(calc(var(--cut) + var(--bar)) 1px,calc(100% - 1px) 1px,calc(100% - 1px) calc(100% - var(--cut) - .4px),calc(100% - var(--cut) - .4px) calc(100% - 1px),var(--bar) calc(100% - 1px),var(--bar) calc(var(--cut) + 1px))}
 .msg.agent .bub{width:80%;--pb:var(--grn);--pl:#2e9a6a;--pf:#0b1716}
 .msg.user .bub{--pb:var(--yel);--pl:#b3a80f;--pf:#1c180e}
