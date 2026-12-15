@@ -70,3 +70,33 @@ Left as they are, on purpose:
 - the QuickHacks card itself, the Daemons panel's tabs;
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
+
+## QuotaBar
+
+One usage bar of a 5h / 7d window: label, segmented bar, figure and, optionally,
+the time to reset. `compact` is the folded block's small bar (label and figure
+above, square segments below, effects scaled down); the default is the card row
+(leaning segments). Pass `muted` for an identity that is not the active one.
+
+- The number of segments follows the bar's own width (ResizeObserver):
+  `floor((width + gap) / (seg + gap))`; what is left over is shared by them.
+  `src/ui/quota.ts` holds the arithmetic, `src/ui/quota.test.ts` its tests.
+- A segment is lit or dark, whole, in every frame: the fill is the nearest whole
+  number of segments for the figure, and it moves one segment at a time, each
+  switching at once. 0 % lights none, 100 % all; any other figure lights at least
+  one and leaves at least one dark. `pct: null` (no figure) is drawn dim, not as 0 %.
+- Glow, scan and glitch end at a segment edge; the glitch cuts and moves whole
+  segments only.
+- A width change is not a new figure: segments come and go without the fill sweep,
+  and breathing and glitch keep their rhythm.
+- The card row moves its bar under the label and figure when the row is 260px or
+  narrower; every row of a card wraps together.
+
+| Token | Use |
+| --- | --- |
+| `--ui-quota-seg`, `--ui-quota-gap` | target segment width, space between segments |
+| `--ui-quota-seg-min` | a bar narrower than one segment still shows one from this width |
+| `--ui-quota-h`, `--ui-quota-h-compact` | bar height, card and compact |
+| `--ui-quota-slant` | how much the card segments (parallelograms) lean: top against bottom |
+
+QuotaBar reads the geometry tokens off the bar, so a size lives in `ui.css` only.

@@ -1094,43 +1094,6 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .bio .act{position:relative;isolation:isolate;margin-left:auto;margin-right:-2px;padding:4px 14px 4px 20px;font:12px var(--fm);letter-spacing:1px;color:var(--cy);background:var(--cy);clip-path:polygon(10px 0,100% 0,100% 100%,0 100%)}
 .bio .act:before{content:"";position:absolute;inset:1px;z-index:-1;background:#123a3c;clip-path:polygon(9.6px 0,100% 0,100% 100%,0 100%)}
 .bio .hd .tag{margin-left:auto}
-/* Usage: 40 segments with a slanted left edge, lit whole, coloured by level. */
-.bio .qrow{height:24px;gap:10px}
-.bio .seg{--q:var(--cy);position:relative;isolation:isolate;display:flex;gap:1.5px;height:12px;background:none;clip-path:none}
-.bio .seg i{position:static;flex:1;min-width:0;background:#3a1422;clip-path:polygon(2.5px 0,100% 0,100% 100%,0 100%);transition:background-color .25s}
-.bio .seg i.on{background:var(--q)}
-.bio .q1{--q:var(--grn)}.bio .q2{--q:var(--yel)}.bio .q3{--q:var(--red)}
-.bio .pc{color:var(--q,var(--cy));transition:color .25s}
-/* Neon round the lit part only; it breathes in cyan and green. */
-.bio .seg .glow{position:absolute;left:0;top:0;bottom:0;width:var(--lw);z-index:-1;pointer-events:none;box-shadow:0 0 var(--gb,7px) var(--gs,1px) var(--q);opacity:.35;transition:width .4s,opacity .25s,box-shadow .25s}
-.bio .seg.q0 .glow{animation:q-breath0 var(--bd) ease-in-out var(--bdl) infinite}
-.bio .seg.q1 .glow{animation:q-breath1 var(--bd) ease-in-out var(--bdl) infinite}
-.bio .seg.q0 i.on{animation:q-lift0 var(--bd) ease-in-out var(--bdl) infinite}
-.bio .seg.q1 i.on{animation:q-lift1 var(--bd) ease-in-out var(--bdl) infinite}
-@keyframes q-breath0{0%,100%{opacity:.18}50%{opacity:.5}}
-@keyframes q-breath1{0%,100%{opacity:.25}50%{opacity:.85}}
-@keyframes q-lift0{0%,100%{filter:brightness(.95)}50%{filter:brightness(1.12)}}
-@keyframes q-lift1{0%,100%{filter:brightness(.92)}50%{filter:brightness(1.22)}}
-/* Hover: stronger neon and one scan over the lit part. */
-.bio .qrow:hover .seg .glow{animation:none;opacity:1;box-shadow:0 0 var(--hb,10px) var(--hs,2px) var(--q)}
-.bio .qrow:hover .seg i.on{animation:none;filter:brightness(1.2)}
-.bio .seg .scan{--sw:24px;position:absolute;left:0;top:-1px;bottom:-1px;width:var(--lw);pointer-events:none;mix-blend-mode:screen;background:linear-gradient(90deg,transparent,rgba(255,255,255,.75),transparent) no-repeat calc(-1 * var(--sw)) 0/var(--sw) 100%}
-.bio .qrow:hover .seg .scan{animation:q-scan .35s ease-out 1}
-@keyframes q-scan{from{background-position:calc(-1 * var(--sw)) 0}to{background-position:calc(100% + var(--sw)) 0}}
-/* Glitch (yellow, red), drawn frame by frame from Quota: channel copies, torn
-   and smeared bands of the lit part, block artifacts. All inside the bar's own
-   box (overflow hidden), so nothing beside it is touched. */
-.bio .seg .q-gx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
-.bio .seg .q-ch,.bio .seg .q-sl{position:absolute;inset:0;opacity:0;background:linear-gradient(90deg,var(--gc) 0 calc(100% - 1.5px),transparent 0) 0 0/calc((100% + var(--sg,1.5px)) / var(--segs,40)) 100%}
-.bio .seg .q-red{--gc:#FF0033;mix-blend-mode:screen}
-.bio .seg .q-cyan{--gc:#00F0FF;mix-blend-mode:screen}
-.bio .seg .q-sl{--gc:currentColor;background-color:var(--bg)}
-.bio .seg .q-bk{position:absolute;opacity:0}
-@media (prefers-reduced-motion: reduce){
-  .bio .seg .glow,.bio .seg i.on,.bio .seg .scan{animation:none!important}
-}
-.bio .pc{width:40px;font-size:15px}
-.bio.off .pc{font-size:13px}
 .cool{gap:0;margin-top:10px;padding-top:10px;border-top:1px dashed rgba(255,43,74,.35)}
 .cool>div{flex:1;padding:0 0 0 2px}.cool div{text-align:left}
 .cool>div+div{border-left:1px solid rgba(255,43,74,.4);padding-left:18px}
@@ -1159,11 +1122,6 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .bio .hd{margin:-10px 0 10px -14px;min-height:30px}
 .bio .nt{height:30px}
 .bio .act{padding:3px 14px 3px 20px;margin-right:-4px;margin-top:4px}
-.bio .qrow{height:21px;gap:0}
-.bio .qrow .lb{width:34px;flex:none}
-.bio .seg{height:10px}
-.bio .pc{width:52px;flex:none;font-size:14px}
-.bio .rs{width:74px;flex:none;padding-left:16px;font:12.5px var(--fm);color:var(--cy);white-space:nowrap}
 
 /* Accounts folded — micro telemetry: the active account's name on a dark tab
    with a slanted right edge, then 5H and 7D as compact bars (Quota compact) in
@@ -1174,21 +1132,14 @@ body:before{content:"";position:fixed;inset:0;background-image:radial-gradient(#
 .bio.fold .tm-name{display:flex;align-items:center;flex:0 100 auto;min-width:0;max-width:46%;margin:1px 0 1px 1px;padding:0 24px 0 11px;background:rgba(40,36,42,.75);clip-path:polygon(-1px -1px,calc(100% - 12px) -1px,100% calc(100% + 1px),-1px calc(100% + 1px))}
 .bio.fold .acc{font-weight:700;font-size:15px;letter-spacing:2px;color:var(--cy)}
 .bio.fold .tm-q{flex:1 1 auto;display:flex;align-items:center;gap:14px;min-width:0}
-/* Compact bar: label top left, figure top right, 16 square segments below. */
-.bio .qrow.cmp{flex:1 1 0;min-width:max-content;display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;row-gap:3px;align-items:end;height:auto}
-.bio .qrow.cmp .lb{grid-area:1/1;width:auto;font:10.5px/1 var(--fm);letter-spacing:.5px;color:var(--mut)}
-.bio .qrow.cmp .pc{grid-area:1/2;justify-self:end;width:auto;padding-left:8px;font-size:12.5px;line-height:1}
-.bio .qrow.cmp .seg{--sg:1.5px;--gb:4px;--gs:0px;--hb:6px;--hs:1px;grid-area:2/1/3/3;height:6px;gap:var(--sg)}
-.bio .qrow.cmp .seg i{clip-path:none}
-.bio .qrow.cmp .seg .scan{--sw:12px;top:0;bottom:0}
-/* Narrow: segments shrink first, then go; the name ellipsizes; labels and figures stay. */
+/* Compact bars (QuotaBar compact) share the row. */
+.bio.fold .ui-quota{flex:1 1 0}
+/* Narrow: the name ellipsizes; labels, figures and bars stay (the bars hold fewer segments). */
 @container (max-width:250px){
   .bio.fold{gap:10px}
   .bio.fold .tm-name{padding-right:18px}
   .bio.fold .tm-q{gap:10px}
-  .bio .qrow.cmp .pc{padding-left:5px}
-  .bio .qrow.cmp{grid-template-rows:auto;align-items:center}
-  .bio .qrow.cmp .seg{display:none}
+  .bio.fold .ui-q-pc{padding-left:5px}
 }
 
 /* Section headers (SESSIONS / ACCOUNTS / SESSION MAP): the fold arrow sits at the

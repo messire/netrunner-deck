@@ -10,7 +10,7 @@ import {
 } from "../tree";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge } from "../ui";
+import { Badge, QuotaBar } from "../ui";
 
 export interface SwitchError { number: number; message: string }
 
@@ -356,8 +356,8 @@ export default function Sidebar(p: Props) {
             <div class="bio fold" onClick={() => setAccountsFolded(false)} title={active()?.email ?? ""}>
               <div class="tm-name"><span class="acc">{active() ? accountLabel(active()!) : "—"}</span></div>
               <div class="tm-q">
-                <Quota compact id={`${active()?.email ?? ""}:5H:fold`} label="5H" pct={u()?.five ?? null} />
-                <Quota compact id={`${active()?.email ?? ""}:7D:fold`} label="7D" pct={u()?.week ?? null} />
+                <QuotaBar compact id={`${active()?.email ?? ""}:5H:fold`} label="5H" pct={u()?.five ?? null} />
+                <QuotaBar compact id={`${active()?.email ?? ""}:7D:fold`} label="7D" pct={u()?.week ?? null} />
               </div>
             </div>
           );
@@ -390,8 +390,8 @@ export default function Sidebar(p: Props) {
                     </Show></span>
                     <Show when={a.active} fallback={<span class="tag">{busy() ? wording.sidebar.switching : ""}</span>}><span class="act">◆ {lexicon.states.active}</span></Show></div>
                   <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>{wording.sidebar.switchFailed(m())}</div>}</Show>
-                  <Quota id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} />
-                  <Quota id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} />
+                  <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                  <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                 </div>
               );
             }}
@@ -446,147 +446,8 @@ function pulseBadge(el: HTMLElement) {
   el.animate([calm, { textShadow: "0 0 8px rgba(103,224,227,.95)", filter: "brightness(1.7)", offset: 0.3 }, calm], { duration: 420, easing: "ease-out" });
 }
 
-/** Segments in a usage bar; a segment is lit once usage reaches it. */
-const QUOTA_SEGS = 40;
-/** Usage colour: cyan to 39 %, green to 69 %, yellow to 89 %, red from 90 %. */
-const quotaTier = (pct: number) => (pct >= 90 ? "q3" : pct >= 70 ? "q2" : pct >= 40 ? "q1" : "q0");
-
-/** Per bar (account + window): its random breathing rhythm and the last value shown. A card is
- *  rebuilt when new figures arrive, so this keeps the rhythm going and lets the bar move from the
- *  old value to the new one instead of jumping. */
-const quotaState = new Map<string, { born: number; breath: number; lit: number }>();
-/** How hard a glitch frame hits: ranges for channel offset (px) and opacity, number of torn
- *  bands, tear offset (px), chance and size of a smear, number of blocks. */
-interface GlitchLevel { ch: [number, number]; chOp: [number, number]; tears: [number, number]; tear: [number, number]; smear: number; smearMax: number; blocks: [number, number] }
-const GLITCH_YELLOW: GlitchLevel = { ch: [1, 3], chOp: [0.4, 0.7], tears: [1, 3], tear: [2, 7], smear: 0.2, smearMax: 1.4, blocks: [0, 2] };
-const GLITCH_RED: GlitchLevel = { ch: [2, 5], chOp: [0.6, 0.95], tears: [3, 6], tear: [4, 14], smear: 0.4, smearMax: 1.9, blocks: [2, 5] };
-const pickOf = <T,>(xs: T[]) => xs[Math.floor(Math.random() * xs.length)];
+/** The user asked for less motion. */
 const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-const rand = (lo: number, hi: number) => lo + Math.random() * (hi - lo);
-
-/** Segments in the compact bar of the folded accounts block. */
-const QUOTA_SEGS_COMPACT = 16;
-
-/** `reset`: the active account shows when the window resets, in a column right of the figure ("" keeps the column empty).
- *  `compact`: the folded block's small bar — label and figure above, fewer and smaller segments, effects scaled down. */
-function Quota(p: { id: string; label: string; pct: number | null; reset?: string; compact?: boolean }) {
-  const segs = p.compact ? QUOTA_SEGS_COMPACT : QUOTA_SEGS;
-  // Glitch offsets in px scale with the bar; the CSS scales glow and scan.
-  const amp = p.compact ? 0.5 : 1;
-  const st = quotaState.get(p.id) ?? { born: performance.now() - rand(0, 7000), breath: rand(0, 1), lit: 0 };
-  quotaState.set(p.id, st);
-  const target = () => (p.pct == null ? 0 : Math.min(segs, Math.ceil((p.pct * segs) / 100)));
-  const tier = () => quotaTier(p.pct ?? 0);
-  // Start from what was shown last and move to the new value on the next frame.
-  const [lit, setLit] = createSignal(st.lit);
-  const [from, setFrom] = createSignal(st.lit);
-  createEffect(on(target, (t) => {
-    const raf = requestAnimationFrame(() => { setFrom(lit()); setLit(t); st.lit = t; });
-    onCleanup(() => cancelAnimationFrame(raf));
-  }));
-  // Fill left to right, empty right to left, the whole move within 400 ms.
-  const delay = (k: number) => {
-    const a = from(), b = lit();
-    if (a === b) return "0ms";
-    const step = 150 / Math.abs(b - a);
-    return `${Math.max(0, b > a ? (k - a) * step : (a - 1 - k) * step)}ms`;
-  };
-  // Breathing: each bar its own period inside its zone's range, phase kept across rebuilds.
-  const breath = () => {
-    const [lo, hi] = tier() === "q0" ? [5, 7] : [3, 5];
-    const dur = lo + st.breath * (hi - lo);
-    const phase = ((performance.now() - st.born) / 1000) % dur;
-    return { "--bd": `${dur.toFixed(2)}s`, "--bdl": `${(-phase).toFixed(2)}s`, "--lw": `${(lit() / segs) * 100}%`, "--segs": segs };
-  };
-  // Glitch: a damaged digital signal, frame by frame (35–60 ms, hard cuts, no easing):
-  // red/cyan channels slip on their own, bands of the lit part are torn sideways, some
-  // stretched (smear), and short contrasting blocks flash. Every frame is new; when the
-  // burst ends the bar is back at once. Yellow and red share it with different strength.
-  let gx!: HTMLSpanElement;
-  let red!: HTMLSpanElement;
-  let cyan!: HTMLSpanElement;
-  const slices: HTMLSpanElement[] = [];
-  const blocks: HTMLSpanElement[] = [];
-  const calm = () => { gx.style.display = "none"; };
-  const frame = (g: GlitchLevel) => {
-    gx.style.display = "";
-    const lw = (lit() / segs) * 100;
-    const band = (minH: number, maxH: number) => {
-      const top = rand(-5, 90), h = rand(minH, maxH);
-      return [top, Math.max(0, 100 - top - h)];
-    };
-    // channels: independent offsets, their own bands
-    for (const [ch, sign] of [[red, -1], [cyan, 1]] as const) {
-      if (Math.random() < 0.15) { ch.style.opacity = "0"; continue; }
-      const [t, b] = Math.random() < 0.5 ? [0, 0] : band(30, 80);
-      ch.style.clipPath = `inset(${t}% ${100 - lw}% ${b}% 0)`;
-      ch.style.transform = `translate(${(sign * amp * rand(g.ch[0], g.ch[1])).toFixed(1)}px,${(amp * rand(-1, 1)).toFixed(1)}px)`;
-      ch.style.opacity = rand(g.chOp[0], g.chOp[1]).toFixed(2);
-    }
-    // tears and smears over a large part of the lit bar
-    const active = Math.round(rand(g.tears[0], g.tears[1]));
-    slices.forEach((sl, n) => {
-      if (n >= active) { sl.style.opacity = "0"; return; }
-      const [t, b] = band(12, 45);
-      const from = rand(0, lw * 0.5), to = rand(Math.max(from + 10, lw * 0.5), lw);
-      sl.style.clipPath = `inset(${t.toFixed(0)}% ${(100 - to).toFixed(1)}% ${b.toFixed(0)}% ${from.toFixed(1)}%)`;
-      const dx = (Math.random() < 0.5 ? -1 : 1) * amp * rand(g.tear[0], g.tear[1]);
-      const smear = Math.random() < g.smear ? rand(1.15, g.smearMax) : 1;
-      sl.style.transformOrigin = `${rand(from, to).toFixed(0)}% 50%`;
-      sl.style.transform = `translateX(${dx.toFixed(1)}px) scaleX(${smear.toFixed(2)})`;
-      sl.style.color = Math.random() < 0.75 ? "var(--q)" : pickOf(["#FF0033", "#00F0FF", "#fff"]);
-      sl.style.opacity = rand(0.75, 1).toFixed(2);
-    });
-    // block artifacts
-    const nb = Math.round(rand(g.blocks[0], g.blocks[1]));
-    blocks.forEach((bl, n) => {
-      if (n >= nb) { bl.style.opacity = "0"; return; }
-      bl.style.left = `${rand(0, Math.max(0, lw - 4)).toFixed(1)}%`;
-      bl.style.width = `${rand(2, 14).toFixed(1)}%`;
-      bl.style.top = `${rand(0, 75).toFixed(0)}%`;
-      bl.style.height = `${rand(12, 40).toFixed(0)}%`;
-      bl.style.background = pickOf(["#fff", "var(--q)", "#00F0FF", "#FF0033", "#0b0609"]);
-      bl.style.opacity = rand(0.6, 1).toFixed(2);
-    });
-  };
-  let timer = 0;
-  const burst = (ms: number, level: GlitchLevel) => {
-    const end = performance.now() + ms;
-    const step = () => {
-      if (performance.now() >= end) { calm(); schedule(); return; }
-      frame(level);
-      timer = window.setTimeout(step, Math.min(rand(35, 60), Math.max(16, end - performance.now())));
-    };
-    step();
-  };
-  // Yellow: a pause of 2–5 s, then 100–150 ms; red: 1–4 s, then 150–200 ms; all at random.
-  const schedule = () => {
-    const t = tier();
-    if ((t !== "q2" && t !== "q3") || reducedMotion()) { timer = window.setTimeout(schedule, 5000); return; }
-    const [lo, hi, dlo, dhi, level] = t === "q2" ? [2000, 5000, 100, 150, GLITCH_YELLOW] as const : [1000, 4000, 150, 200, GLITCH_RED] as const;
-    timer = window.setTimeout(() => burst(rand(dlo, dhi), level), rand(lo, hi));
-  };
-  schedule();
-  onCleanup(() => clearTimeout(timer));
-  return (
-    <div class={p.compact ? "qrow cmp" : "qrow"}>
-      <span class="lb">{p.label}</span>
-      <span class={`seg ${tier()}`} style={breath()}>
-        <span class="glow" />
-        <For each={Array.from({ length: segs }, (_, k) => k)}>{(k) => <i class={k < lit() ? "on" : ""} style={{ "transition-delay": delay(k) }} />}</For>
-        <span class="scan" />
-        <span class="q-gx" ref={gx} style={{ display: "none" }}>
-          <span class="q-ch q-red" ref={red} />
-          <span class="q-ch q-cyan" ref={cyan} />
-          <For each={Array.from({ length: 6 })}>{() => <span class="q-sl" ref={(el) => slices.push(el)} />}</For>
-          <For each={Array.from({ length: 5 })}>{() => <span class="q-bk" ref={(el) => blocks.push(el)} />}</For>
-        </span>
-      </span>
-      <span class={`pc ${tier()}`}>{p.pct != null ? `${p.pct}%` : "--"}</span>
-      <Show when={p.reset !== undefined}><span class="rs" title={wording.sidebar.quotaReset}>{p.reset ? `↻ ${p.reset}` : ""}</span></Show>
-    </div>
-  );
-}
 
 /** red = working · yellow = waiting for you · teal = stopped recently · dark = idle · outline = shell. */
 function cellClass(c: { pane?: Pane; status: AgentStatus; last: number }, now: number): string {

@@ -63,3 +63,79 @@ button.ui-tag[aria-pressed=true]{--ui-hue:var(--cy);--ui-text:var(--ui-ink);--ui
 button.ui-tag.is-state[aria-pressed=true]{--ui-hue:var(--ui-state)}
 button.ui-tag[aria-pressed=true]>.ui-n{color:var(--ui-ink)}
 button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,#fff)}
+
+/* ---- QuotaBar (usage of a 5h / 7d window) ----
+   Geometry tokens: QuotaBar reads them off the bar to count segments (src/ui/quota.ts),
+   so the numbers live here only. The bar holds as many --ui-quota-seg wide segments
+   with --ui-quota-gap between as fit its own width; the remainder is shared by them. */
+:root{
+  --ui-quota-seg:8px;--ui-quota-gap:2px;--ui-quota-seg-min:6px;
+  --ui-quota-h:10px;--ui-quota-h-compact:6px;
+  /* card segments are parallelograms: the top sits this far right of the bottom */
+  --ui-quota-slant:2px;
+}
+.ui-quota{min-width:0}
+.ui-q-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;min-height:21px}
+.ui-q-lb{grid-area:1/1;width:34px;font:11.5px var(--fm);color:var(--mut)}
+.ui-q-bar{--q:var(--cy);grid-area:1/2;position:relative;isolation:isolate;display:flex;gap:var(--ui-quota-gap);min-width:0;height:var(--ui-quota-h)}
+/* A segment is lit or dark, whole: it switches at once at its turn (step-start), never fades or fills in part. */
+.ui-q-bar i{flex:1;min-width:0;background:#3a1422;transition:background-color 1ms step-start}
+/* The lean: every layer of the bar is skewed the same, so glow, scan and glitch keep to the
+   segments' edges; width and gap stay as laid out. */
+.ui-q-bar>*{transform:skewX(calc(-1 * atan2(var(--ui-quota-slant),var(--ui-quota-h))))}
+.ui-q-bar i.on{background:var(--q)}
+/* no figure: dim segments, nothing lit (0 % is bright segments, unlit) */
+.ui-q-bar.is-none i{opacity:.45}
+/* the bar's width is changing: segments come and go as they are, nothing sweeps */
+.ui-q-bar.is-resizing i,.ui-q-bar.is-resizing .ui-q-glow,.ui-q-bar.is-resizing .ui-q-scan{transition:none}
+.ui-quota .q1{--q:var(--grn)}.ui-quota .q2{--q:var(--yel)}.ui-quota .q3{--q:var(--red)}
+.ui-q-pc{grid-area:1/3;width:52px;text-align:right;font-weight:700;font-size:14px;color:var(--q,var(--cy));transition:color .25s}
+.ui-quota.is-muted .ui-q-pc{font-size:13px}
+.ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:12.5px var(--fm);color:var(--cy);white-space:nowrap}
+/* Neon round the lit segments only; it breathes in cyan and green. While the fill moves it
+   grows and shrinks a whole segment per step (--dn steps), with the segments. */
+.ui-q-glow{position:absolute;left:0;top:0;bottom:0;width:var(--lw);z-index:-1;pointer-events:none;box-shadow:0 0 var(--gb,7px) var(--gs,1px) var(--q);opacity:.35;transition:width 150ms steps(var(--dn,1),jump-start),opacity .25s,box-shadow .25s}
+.ui-q-bar.q0 .ui-q-glow{animation:q-breath0 var(--bd) ease-in-out var(--bdl) infinite}
+.ui-q-bar.q1 .ui-q-glow{animation:q-breath1 var(--bd) ease-in-out var(--bdl) infinite}
+.ui-q-bar.q0 i.on{animation:q-lift0 var(--bd) ease-in-out var(--bdl) infinite}
+.ui-q-bar.q1 i.on{animation:q-lift1 var(--bd) ease-in-out var(--bdl) infinite}
+@keyframes q-breath0{0%,100%{opacity:.18}50%{opacity:.5}}
+@keyframes q-breath1{0%,100%{opacity:.25}50%{opacity:.85}}
+@keyframes q-lift0{0%,100%{filter:brightness(.95)}50%{filter:brightness(1.12)}}
+@keyframes q-lift1{0%,100%{filter:brightness(.92)}50%{filter:brightness(1.22)}}
+/* Hover: stronger neon and one scan over the lit part. */
+.ui-q-row:hover .ui-q-glow{animation:none;opacity:1;box-shadow:0 0 var(--hb,10px) var(--hs,2px) var(--q)}
+.ui-q-row:hover .ui-q-bar i.on{animation:none;filter:brightness(1.2)}
+.ui-q-scan{--sw:24px;position:absolute;left:0;top:-1px;bottom:-1px;width:var(--lw);pointer-events:none;mix-blend-mode:screen;background:linear-gradient(90deg,transparent,rgba(255,255,255,.75),transparent) no-repeat calc(-1 * var(--sw)) 0/var(--sw) 100%}
+.ui-q-row:hover .ui-q-scan{animation:q-scan .35s ease-out 1}
+@keyframes q-scan{from{background-position:calc(-1 * var(--sw)) 0}to{background-position:calc(100% + var(--sw)) 0}}
+/* Glitch (yellow, red), drawn frame by frame by QuotaBar: channel copies, torn runs
+   and block artifacts. Each layer is a row of real segments laid out like the bar,
+   showing only the whole segments --a..--z-1 (by each segment's --k) and moved by
+   whole segments, so a segment is never shown in part. All inside the bar's own box
+   (overflow hidden), so nothing beside it is touched. */
+.ui-q-gx{position:absolute;inset:0;overflow:hidden;pointer-events:none;z-index:1}
+.ui-q-ov{position:absolute;inset:0;display:flex;gap:var(--ui-quota-gap);opacity:0}
+.ui-q-bar .ui-q-ov i{background:var(--gc);transition:none;animation:none;
+  opacity:calc(clamp(0, var(--k) - var(--a,0) + 1, 1) * clamp(0, var(--z,0) - var(--k), 1))}
+.ui-q-red{--gc:#FF0033;mix-blend-mode:screen}
+.ui-q-cyan{--gc:#00F0FF;mix-blend-mode:screen}
+@media (prefers-reduced-motion: reduce){
+  .ui-q-glow,.ui-q-bar i.on,.ui-q-scan{animation:none!important}
+}
+/* Expanded, short of room: the bar moves under its label, figure and reset time.
+   The query is on the row's own width, so every row of a card wraps together.
+   (A size query cannot read a custom property: 260px = 160px of columns + a 100px bar.) */
+.ui-quota:not(.is-compact){container:ui-quota/inline-size}
+@container ui-quota (max-width:260px){
+  .ui-q-row{row-gap:3px;padding-bottom:4px}
+  .ui-q-bar{grid-area:2/1/3/-1}
+}
+/* Compact: label top left, figure top right, square segments below, effects scaled down. */
+.ui-quota.is-compact{min-width:max-content}
+.is-compact .ui-q-row{grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;row-gap:3px;align-items:end;min-height:0}
+.is-compact .ui-q-lb{width:auto;font:10.5px/1 var(--fm);letter-spacing:.5px}
+.is-compact .ui-q-pc{grid-area:1/2;justify-self:end;width:auto;padding-left:8px;font-size:12.5px;line-height:1}
+.is-compact .ui-q-bar{--gb:4px;--gs:0px;--hb:6px;--hs:1px;grid-area:2/1/3/3;height:var(--ui-quota-h-compact)}
+.is-compact .ui-q-bar>*{transform:none}
+.is-compact .ui-q-scan{--sw:12px;top:0;bottom:0}
