@@ -475,9 +475,11 @@ fn transcript_head_uncached(path: &Path) -> PromptInfo {
     let Ok(file) = std::fs::File::open(path) else {
         return info;
     };
-    let mut text = String::new();
-    let _ = file.take(HEAD_BYTES).read_to_string(&mut text);
-    for line in text.lines() {
+    // Not `read_to_string`: the cut can fall inside a letter, and that would
+    // lose the whole head, not only its last line.
+    let mut bytes = Vec::new();
+    let _ = file.take(HEAD_BYTES).read_to_end(&mut bytes);
+    for line in String::from_utf8_lossy(&bytes).lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
@@ -610,6 +612,28 @@ fn blank(id: String, source: &str, label: String, cwd: String) -> Entry {
     }
 }
 
+/// The spaces that still describe their runs. Snapshots know a space under
+/// every set of tabs it ever had; a run belongs to the last space that held it,
+/// so an older set is dropped and its other runs are listed one by one.
+fn last_spaces(groups: HashMap<String, WorkspaceRecord>) -> Vec<(String, WorkspaceRecord)> {
+    let mut last: HashMap<&str, (u64, &str)> = HashMap::new();
+    for (key, w) in &groups {
+        for id in key.split('+') {
+            let seen = last.entry(id).or_default();
+            *seen = (*seen).max((w.seen_ms, key));
+        }
+    }
+    let kept: HashSet<String> = groups
+        .keys()
+        .filter(|key| key.split('+').all(|id| last[id].1 == key.as_str()))
+        .cloned()
+        .collect();
+    groups
+        .into_iter()
+        .filter(|(key, _)| kept.contains(key))
+        .collect()
+}
+
 /// Everything restorable on this machine that is not open on the server.
 pub fn scan(input: &ScanInput) -> Vec<Entry> {
     let dir = input.config_dir.as_deref().map(expand_home);
@@ -636,7 +660,7 @@ pub fn scan(input: &ScanInput) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
     let mut claimed: HashSet<String> = HashSet::new();
 
-    for (key, w) in groups {
+    for (key, w) in last_spaces(groups) {
         let ids: Vec<&str> = key.split('+').collect();
         if ids
             .iter()
@@ -1116,6 +1140,70 @@ mod tests {
         ));
         assert!(!looks_like_session_id("agent-7f0cff8f"));
         assert!(!looks_like_session_id("sessions-index"));
+    }
+
+    /// `HEAD_BYTES` can end inside a letter of two or more bytes; such a
+    /// transcript used to read as empty, and its run was missing from ARCHIVES.
+    #[test]
+    fn a_head_cut_inside_a_letter_is_still_read() {
+        let dir = std::env::temp_dir().join(format!("deck-cut-{}", now_ms()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("t.jsonl");
+        let first = r#"{"type":"user","cwd":"/repo","message":{"content":"сделай X"}}"#;
+        let open = "{\"pad\":\"";
+        let mut text = format!("{first}\n{open}");
+        if (HEAD_BYTES as usize - text.len()).is_multiple_of(2) {
+            text.push(' ');
+        }
+        text.push_str(&"я".repeat(HEAD_BYTES as usize / 2));
+        text.push_str("\"}\n");
+        assert!(!text.is_char_boundary(HEAD_BYTES as usize));
+        std::fs::write(&p, &text).unwrap();
+        let info = transcript_head_uncached(&p);
+        assert_eq!(info.cwd, "/repo");
+        assert_eq!(info.first, "сделай X");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_run_is_in_one_space_only() {
+        let space = |ids: &[&str], seen_ms: u64| {
+            let key = key_of(&ids.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+            let w = WorkspaceRecord {
+                key: key.clone(),
+                label: "L".into(),
+                cwd: "/repo".into(),
+                repo_name: None,
+                branch: None,
+                repo_root: None,
+                linked_worktree: false,
+                sessions: vec![],
+                seen_ms,
+                server: None,
+            };
+            (key, w)
+        };
+        let kept = |groups: Vec<(String, WorkspaceRecord)>| {
+            let mut keys: Vec<String> = last_spaces(groups.into_iter().collect())
+                .into_iter()
+                .map(|(key, _)| key)
+                .collect();
+            keys.sort();
+            keys
+        };
+        // Tabs came and went; `open` is still there. No old set comes back.
+        assert_eq!(
+            kept(vec![
+                space(&["a", "b"], 1),
+                space(&["a", "b", "c"], 2),
+                space(&["a", "open"], 3),
+                space(&["open"], 4),
+                space(&["x", "y"], 1),
+            ]),
+            ["open", "x+y"]
+        );
+        // A space closed whole stays one entry, whatever it held before.
+        assert_eq!(kept(vec![space(&["a"], 1), space(&["a", "b"], 2)]), ["a+b"]);
     }
 
     #[test]

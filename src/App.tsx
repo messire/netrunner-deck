@@ -371,7 +371,7 @@ export default function App() {
   };
   const runAction = (action: TreeAction, id?: string | null, options?: ActionOptions) =>
     api.action(action, id, options)
-      .then(() => refetchTree())
+      .then(() => { refetchTree(); if (action.endsWith(".close")) refetchArchive(); })
       .catch((e) => {
         const m = String(e);
         // A primary worktree workspace needs explicit group intent; ask once more with it.

@@ -4,6 +4,11 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 
+## [0.21.1] — 2026-12-15
+- ARCHIVES: some closed runs were missing, and REFRESH did not bring them back. It depended on where a long transcript with non-English text was cut when it was read. Such runs are listed again, earlier ones included; their node needs the updated deck-server.
+- ARCHIVES: a closed run is listed once. Before, it came back once for every set of tabs its space had ever had.
+- ARCHIVES: closing a tab or pane updates the list by itself.
+
 ## [0.21.0] — 2026-12-15
 - ICE (DECK CONFIG › ICE): each deck-server checks every command of its runs before it executes, in every permission mode, BYPASS included. Deleting a disk root or the home folder is refused, and the run is locked to reading until you write in it. Merging a PR, force push, deleting on the remote, releases, deploys, the GitHub sign-in and secrets wait for your ALLOW. Rules can be switched off one by one; own rules go in the node's guards.json.
 - `deck-server work start --key K`: work under a key already running goes to that run instead of a second one. `deck-server work task` prints the task a run was started with, word for word, for after its context was compacted.
