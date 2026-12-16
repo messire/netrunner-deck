@@ -87,7 +87,7 @@ describe("Dialog", () => {
     expect(dlg({})).not.toContain("role=");
   });
   it("a heading and its crumb: plain text or parts, the crumb after a space", () => {
-    // Whether the space is its own text node is `joinedHeading` (dialog.test.ts); the markup is the same.
+    // Whether the space is its own text node is `joinedHeading` (dialogRules.test.ts); the markup is the same.
     expect(dlg({ title: "▞ NEW WORKTREE", crumb: "› repo" })).toContain('<div class="dlgt">▞ NEW WORKTREE <span class="crumb">› repo</span></div>');
     expect(dlg({ title: ["▞ SYNC 3"], crumb: "› a" })).toContain('<div class="dlgt">▞ SYNC 3 <span class="crumb">› a</span></div>');
     expect(dlg({ title: "▞ RENAME" })).toContain('<div class="dlgt">▞ RENAME</div>');

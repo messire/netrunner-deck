@@ -2,7 +2,7 @@ import { focusNow, nextTick, type Focusable, type Later } from "./focus";
 
 /**
  * The keyboard and pointer rules of a modal dialog, without the DOM: `Dialog.tsx`
- * wires them to the page, `dialog.test.ts` drives them with fakes.
+ * wires them to the page, `dialogRules.test.ts` drives them with fakes.
  */
 
 /** The part of a key event the rules read and act on. */
