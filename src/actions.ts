@@ -1,6 +1,7 @@
 import type { Agent, Account, Tree } from "./api";
-import { lexicon, runState } from "./lexicon";
-import { wording } from "./lexicon/copy";
+import { LEXICON_IDS, lexicon, lexiconFor, type Terms } from "./lexicon";
+import { wording, wordingFor, type Wording } from "./lexicon/copy";
+import { LEGACY_SEARCH, runStateIn } from "./lexicon/terms";
 
 /**
  * M3: global hotkeys and the command palette, as pure functions so they can be
@@ -49,6 +50,29 @@ export interface Command {
     | { kind: "view"; view: "deck" | "harness" | "archive" | "uplink" };
 }
 
+/** A command's words in one set. */
+type Words = (t: Terms, w: Wording) => { label: string; hint?: string };
+
+/** Pure. Words of every registered set, deduplicated: what a command is found by, whatever set is shown. */
+export function searchWords(words: (t: Terms, w: Wording) => string | undefined): string {
+  const all = LEXICON_IDS.flatMap((id) => (words(lexiconFor(id), wordingFor(id)) ?? "").split(/\s+/));
+  return [...new Set(all.filter(Boolean))].join(" ");
+}
+
+/**
+ * A command whose words come from the lexicon. `label` and `hint` are getters in the active
+ * set, read where the palette shows them, so a switch reaches an open palette without new
+ * entries. `keys` holds every set's label and hint, then `legacy` (hand-kept pre-v1 words):
+ * Netrunner's words find it in Standard and the other way round, with no second dictionary.
+ */
+function worded(c: Omit<Command, "label" | "hint">, words: Words, legacy = ""): Command {
+  const keys = [c.keys ?? "", searchWords((t, w) => { const x = words(t, w); return `${x.label} ${x.hint ?? ""}`; }), legacy].filter(Boolean).join(" ");
+  return Object.defineProperties({ ...c, keys } as Command, {
+    label: { get: () => words(lexicon, wording).label, enumerable: true },
+    hint: { get: () => words(lexicon, wording).hint, enumerable: true },
+  });
+}
+
 /** Palette entries for the current tree and accounts; order: context actions, agents, accounts. */
 export function commands(tree: Tree | undefined, accounts: Account[], currentPane: string | null): Command[] {
   const out: Command[] = [];
@@ -59,30 +83,23 @@ export function commands(tree: Tree | undefined, accounts: Account[], currentPan
   if (ws) {
     out.push({ id: "tab.new", label: `NEW TAB IN ${ws.label.toUpperCase()}`, hint: "tab.create", do: { kind: "action", action: "tab.create", id: ws.workspace_id } });
     if (tab) out.push({ id: "tab.close", label: `CLOSE TAB ${tab.label.toUpperCase()}`, hint: "tab.close", danger: true, do: { kind: "action", action: "tab.close", id: tab.tab_id } });
-    out.push({ id: "ws.archive", label: `${wording.menu.closeArchive} ${ws.label.toUpperCase()}`, hint: wording.menu.keepForRestore, keys: lexicon.searchAliases.archiveSpace, do: { kind: "archive", id: ws.workspace_id, group: false } });
+    out.push(worded({ id: "ws.archive", do: { kind: "archive", id: ws.workspace_id, group: false } },
+      (_, w) => ({ label: `${w.menu.closeArchive} ${ws.label.toUpperCase()}`, hint: w.menu.keepForRestore }), LEGACY_SEARCH.archiveSpace));
     out.push({ id: "ws.close", label: `CLOSE SPACE ${ws.label.toUpperCase()}`, hint: "workspace.close", danger: true, do: { kind: "action", action: "workspace.close", id: ws.workspace_id } });
   }
-  out.push({ id: "view.harness", label: lexicon.actions.loadout.open, hint: wording.commands.loadoutHint, keys: lexicon.searchAliases.loadout, do: { kind: "view", view: "harness" } });
-  out.push({ id: "view.uplink", label: lexicon.actions.uplink.open, hint: wording.commands.uplinkHint, keys: lexicon.searchAliases.uplink, do: { kind: "view", view: "uplink" } });
-  out.push({ id: "view.archive", label: lexicon.actions.archives.open, hint: wording.commands.archivesHint, keys: lexicon.searchAliases.archives, do: { kind: "view", view: "archive" } });
-  out.push({ id: "accounts.refresh", label: lexicon.actions.identities.refresh, hint: wording.commands.identitiesHint, keys: lexicon.searchAliases.identities, do: { kind: "refresh" } });
+  out.push(worded({ id: "view.harness", do: { kind: "view", view: "harness" } }, (t, w) => ({ label: t.actions.loadout.open, hint: w.commands.loadoutHint }), LEGACY_SEARCH.loadout));
+  out.push(worded({ id: "view.uplink", do: { kind: "view", view: "uplink" } }, (t, w) => ({ label: t.actions.uplink.open, hint: w.commands.uplinkHint }), LEGACY_SEARCH.uplink));
+  out.push(worded({ id: "view.archive", do: { kind: "view", view: "archive" } }, (t, w) => ({ label: t.actions.archives.open, hint: w.commands.archivesHint }), LEGACY_SEARCH.archives));
+  out.push(worded({ id: "accounts.refresh", do: { kind: "refresh" } }, (t, w) => ({ label: t.actions.identities.refresh, hint: w.commands.identitiesHint }), LEGACY_SEARCH.identities));
   for (const a of tree?.agents ?? []) {
-    out.push({
-      id: `agent:${a.pane_id}`,
-      label: `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${agentName(tree, a)}`,
-      hint: `${(a.display_agent ?? a.agent ?? "").toUpperCase()} · ${runState(a.agent_status)}`,
-      keys: `${a.pane_id} ${a.workspace_id} ${lexicon.searchAliases.run}`,
-      do: { kind: "select", paneId: a.pane_id },
-    });
+    const label = `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${agentName(tree, a)}`;
+    // Found by every set's word for a run, too.
+    out.push(worded({ id: `agent:${a.pane_id}`, keys: `${a.pane_id} ${a.workspace_id} ${searchWords((t) => t.entities.run.word)}`, do: { kind: "select", paneId: a.pane_id } },
+      (t) => ({ label, hint: `${(a.display_agent ?? a.agent ?? "").toUpperCase()} · ${runStateIn(t, a.agent_status)}` }), LEGACY_SEARCH.run));
   }
   for (const acc of accounts) {
-    out.push({
-      id: `account:${acc.number}`,
-      label: `${acc.active ? "◆" : "◇"} ${wording.commands.identity(acc.alias ?? acc.email)}`,
-      hint: acc.active ? lexicon.states.active : wording.commands.switchHint,
-      keys: `${acc.email} ${lexicon.searchAliases.identity}`,
-      do: { kind: "switch", account: acc.number },
-    });
+    out.push(worded({ id: `account:${acc.number}`, keys: acc.email, do: { kind: "switch", account: acc.number } },
+      (t, w) => ({ label: `${acc.active ? "◆" : "◇"} ${w.commands.identity(acc.alias ?? acc.email)}`, hint: acc.active ? t.states.active : w.commands.switchHint }), LEGACY_SEARCH.identity));
   }
   return out;
 }

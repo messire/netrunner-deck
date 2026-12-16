@@ -4,9 +4,8 @@
  * for the viewer. Rows come from `deck.harness.sync.compare` on the left
  * machine ("here"); the right machine is "there".
  */
-import { wording } from "./lexicon/copy";
-
-const { kinds } = wording.loadout;
+import { activeLexicon, cached, live } from "./lexicon";
+import { wordingFor } from "./lexicon/copy";
 
 /** One object as both machines have it (deck-server's `Row`). */
 export interface SyncRow {
@@ -35,14 +34,14 @@ export interface Manifest { machine: string; objects: SyncObj[]; clients?: strin
 export type SyncContent = { files: Record<string, string> } | { json: unknown } | null;
 
 export const STATUS: Record<SyncStatus, { label: string; color: string; fill?: boolean }> = {
-  conflict: { label: "CONFLICT", color: "var(--red)", fill: true },
-  here: { label: "CHANGED HERE", color: "var(--cy)" },
-  there: { label: "CHANGED THERE", color: "var(--yel)" },
-  newhere: { label: "NEW HERE", color: "var(--grn)" },
-  newthere: { label: "NEW THERE", color: "var(--grn)" },
-  delhere: { label: "DELETED HERE", color: "var(--org)" },
-  delthere: { label: "DELETED THERE", color: "var(--org)" },
-  same: { label: "MATCH", color: "var(--mut)" },
+  conflict: { label: "CONFLICT", color: "var(--status-sync-conflict)", fill: true },
+  here: { label: "CHANGED HERE", color: "var(--status-sync-here)" },
+  there: { label: "CHANGED THERE", color: "var(--status-sync-there)" },
+  newhere: { label: "NEW HERE", color: "var(--status-sync-new)" },
+  newthere: { label: "NEW THERE", color: "var(--status-sync-new)" },
+  delhere: { label: "DELETED HERE", color: "var(--status-sync-deleted)" },
+  delthere: { label: "DELETED THERE", color: "var(--status-sync-deleted)" },
+  same: { label: "MATCH", color: "var(--status-sync-same)" },
 };
 export const STATUS_ORDER: SyncStatus[] = ["conflict", "here", "there", "newhere", "newthere", "delhere", "delthere", "same"];
 
@@ -52,13 +51,21 @@ export const KIND_ORDER = [
   "copilot-instructions", "copilot-instruction", "copilot-agent", "copilot-skill", "copilot-mcp",
   "gemini-instructions", "gemini-command", "gemini-skill", "gemini-mcp", "agents-skill",
 ];
-export const KIND_TITLE: Record<string, string> = {
+/** One set's kind titles, built once per set. */
+const kindTitles = cached((id): Readonly<Record<string, string>> => {
+  const { kinds } = wordingFor(id).loadout;
+  return {
   instructions: kinds.instructions, setting: kinds.settings, mcp: kinds.mcp, skill: kinds.skills, agent: kinds.daemons, command: kinds.commands, rule: kinds.rules, hook: kinds.hooks,
   "codex-instructions": `CODEX · ${kinds.instructions}`, "codex-prompt": `CODEX · ${kinds.prompts}`, "codex-mcp": `CODEX · ${kinds.mcp}`,
   "copilot-instructions": `COPILOT · ${kinds.instructions}`, "copilot-instruction": `COPILOT · ${kinds.rules}`, "copilot-agent": `COPILOT · ${kinds.daemons}`, "copilot-skill": `COPILOT · ${kinds.skills}`, "copilot-mcp": `COPILOT · ${kinds.mcp}`,
   "gemini-instructions": `GEMINI · ${kinds.instructions}`, "gemini-command": `GEMINI · ${kinds.commands}`, "gemini-skill": `GEMINI · ${kinds.skills}`, "gemini-mcp": `GEMINI · ${kinds.mcp}`,
   "agents-skill": `~/.agents · ${kinds.skills}`,
-};
+  };
+});
+/** In the active lexicon: read on use, never kept. */
+export const KIND_TITLE: Readonly<Record<string, string>> = live(() => kindTitles(activeLexicon()));
+/** A kind's title in the active set; read it where it is shown, not into a kept group. */
+export const kindTitle = (kind: string) => KIND_TITLE[kind] ?? kind.toUpperCase();
 
 /**
  * Pure. The actions a row can take, its default first; labels use the two machines' names.
@@ -181,8 +188,11 @@ export function countByStatus(rows: SyncRow[]): Partial<Record<SyncStatus, numbe
   return n;
 }
 
-/** Pure. Rows grouped by kind in a fixed order; inside a kind, problems first, then by name. */
-export function groupRows(rows: SyncRow[]): { kind: string; title: string; rows: SyncRow[] }[] {
+/**
+ * Pure. Rows grouped by kind in a fixed order; inside a kind, problems first, then by name.
+ * No title in the groups: a lexicon switch must not make new groups (`kindTitle` where shown).
+ */
+export function groupRows(rows: SyncRow[]): { kind: string; rows: SyncRow[] }[] {
   const by = new Map<string, SyncRow[]>();
   for (const r of rows) (by.get(r.kind) ?? by.set(r.kind, []).get(r.kind)!).push(r);
   const rank = (s: SyncStatus) => STATUS_ORDER.indexOf(s);
@@ -190,7 +200,6 @@ export function groupRows(rows: SyncRow[]): { kind: string; title: string; rows:
     .sort((a, b) => (KIND_ORDER.indexOf(a) + 99) % 99 - (KIND_ORDER.indexOf(b) + 99) % 99 || a.localeCompare(b))
     .map((k) => ({
       kind: k,
-      title: KIND_TITLE[k] ?? k.toUpperCase(),
       rows: [...by.get(k)!].sort((a, b) => rank(a.status) - rank(b.status) || a.name.toLowerCase().localeCompare(b.name.toLowerCase())),
     }));
 }

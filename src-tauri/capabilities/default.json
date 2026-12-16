@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/capabilities/2",
   "identifier": "default",
-  "description": "Main window: core window controls, the Herdr bridge commands, notifications.",
+  "description": "Main window: core window controls, its background colour (follows the theme), the Herdr bridge commands, notifications.",
   "windows": [
     "main"
   ],
@@ -11,6 +11,8 @@
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
+    "core:window:allow-set-background-color",
+    "core:webview:allow-set-webview-background-color",
     "notification:default"
   ]
 }

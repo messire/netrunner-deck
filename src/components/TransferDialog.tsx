@@ -1,13 +1,12 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { api } from "../api";
 import { baseName, busyOf, choiceForBranch, everything, planOf, removalText, type Choice, type Plan, type TBranch, type TRepo } from "../transfer";
-import type { Step } from "../jobs";
 import { runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button } from "../ui";
+import { Badge, Notice } from "../ui";
+import TransferShell, { transferRunning, type TransferState } from "./TransferShell";
 
-/** What the dialog shows while a transfer runs (owned by App, so it outlives the dialog). */
-export interface TransferState { step: Step; error?: string | null; done?: string | null }
+export type { TransferState } from "./TransferShell";
 
 /**
  * COPY TO / MOVE TO another server: a repository (everything, or the
@@ -54,7 +53,7 @@ export default function TransferDialog(p: {
   }));
   onCleanup(() => clearTimeout(timer));
   const nothing = () => !plan().worktrees.length;
-  const running = () => !!p.state && !p.state.error && !p.state.done;
+  const running = () => transferRunning(p.state);
   const toggle = (set: (f: (s: Set<string>) => Set<string>) => void, id: string) => set((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const toggleBranch = (b: TBranch) => {
     const on = branches().has(b.workspaceId);
@@ -66,11 +65,7 @@ export default function TransferDialog(p: {
     toggle(setSessions, pane);
     setBranches((s) => new Set(s).add(b.workspaceId));
   };
-  const verb = () => (p.mode === "move" ? "MOVE" : "COPY");
   const start = () => { if (!running() && !busy() && !taken() && !nothing() && name().trim()) p.onStart(plan(), path()); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); p.onClose(); } };
-  onMount(() => window.addEventListener("keydown", onKey, true));
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
 
   const Session = (q: { b: TBranch; s: TBranch["sessions"][number] }) => (
     <label class={`xfer-row sess ${q.s.sessionId ? "" : "off"}`} title={q.s.sessionId ? q.s.cwd : wording.transfer.noConversation}>
@@ -81,9 +76,9 @@ export default function TransferDialog(p: {
   );
 
   return (
-    <div class="veil" onClick={p.onClose}>
-      <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>› {p.repo.label}{p.branch && p.scope !== "repo" ? ` / ${p.branch.branch}` : ""}{p.scope === "session" ? ` / ${p.branch?.sessions.find((s) => s.paneId === p.session)?.label ?? wording.transfer.runFallback}` : ""}</span></span></div>
+    <TransferShell mode={p.mode} to={p.to} state={p.state} retryLabel={wording.transfer.again(p.mode === "move")} onStart={start} onClose={() => p.onClose()}
+      ready={!busy() && !taken() && !nothing() && !!name().trim()}
+      crumb={<span>› {p.repo.label}{p.branch && p.scope !== "repo" ? ` / ${p.branch.branch}` : ""}{p.scope === "session" ? ` / ${p.branch?.sessions.find((s) => s.paneId === p.session)?.label ?? wording.transfer.runFallback}` : ""}</span>}>
         <Show when={p.scope !== "session"}>
           <div class="xfer-mode">
             <label><input type="radio" name="xfer-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
@@ -116,26 +111,8 @@ export default function TransferDialog(p: {
         <div class="micro xfer-sum">
           {wording.transfer.plan(plan().worktrees.length, plan().sessions.length)}
         </div>
-        <Show when={p.mode === "move"}><div class="xfer-warn">{removalText(plan(), p.from.name, p.to.name)}</div></Show>
-        <Show when={busy() || taken()}>{(m) => <div class="repo-error"><span>{m()}</span></div>}</Show>
-        <Show when={p.state}>{(st) => (
-          <div class="xfer-progress">
-            <div class="seg"><i style={{ width: `${st().step.percent ?? 0}%` }} /></div>
-            <span class="micro">{st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase}</span>
-          </div>
-        )}</Show>
-        <Show when={p.state?.error}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
-        <Show when={p.state?.done}>{(d) => <div class="xfer-done">{d()}</div>}</Show>
-        <div class="dlga">
-          <span class="micro">{running() ? "closing this leaves the transfer running" : "Esc"}</span><span class="sp" />
-          <Button onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
-          <Show when={!p.state?.done}>
-            <Button variant={p.mode === "move" ? "danger" : "primary"} disabled={running() || !!busy() || !!taken() || nothing() || !name().trim()} onClick={start}>
-              {running() ? `${verb()}ING…` : p.state?.error ? `${verb()} AGAIN` : verb()}
-            </Button>
-          </Show>
-        </div>
-      </div>
-    </div>
+        <Show when={p.mode === "move"}><Notice tone="warning">{removalText(plan(), p.from.name, p.to.name)}</Notice></Show>
+        <Show when={busy() || taken()}>{(m) => <Notice tone="danger">{m()}</Notice>}</Show>
+    </TransferShell>
   );
 }

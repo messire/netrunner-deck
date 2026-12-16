@@ -1,5 +1,6 @@
-import { For, Show, createMemo, createSignal, onMount } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import Reveal from "./Reveal";
+import PromptBox from "./PromptBox";
 import type { ArchiveEntry, RepoGroup } from "../api";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
@@ -7,7 +8,7 @@ import { describe, resumable, sessionNames, shortId, when } from "../archive";
 import { buildArchiveTree, deletePlan, groupRepos, groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup, type RepoNode, type WorktreeNode } from "../archive-tree";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, IconButton } from "../ui";
+import { Badge, Button, IconButton, createArmed } from "../ui";
 
 /**
  * ARCHIVE — cold storage as a tree, like the Sessions tree: repository ›
@@ -45,14 +46,9 @@ export default function ArchiveView(p: {
     setOpen(next);
     try { localStorage.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* per-viewer convenience only */ }
   };
-  const [armed, setArmed] = createSignal<string | null>(null);
-  let disarm: number | undefined;
-  const arm = (key: string, fire: () => void) => {
-    if (armed() === key) { setArmed(null); clearTimeout(disarm); fire(); return; }
-    setArmed(key);
-    clearTimeout(disarm);
-    disarm = window.setTimeout(() => setArmed(null), 3000);
-  };
+  const arming = createArmed<string>({ timeoutMs: 3000 });
+  const armed = arming.armed;
+  const arm = arming.press;
   const treeOf = (entries: ArchiveEntry[] | undefined) => buildArchiveTree(entries ?? [], query());
   const trees = createMemo(() => p.sources.map((s) => treeOf(s.data)));
   // Two servers may hold the same repository: under ALL its fold state is per server.
@@ -139,28 +135,9 @@ export default function ArchiveView(p: {
     );
   };
 
-  const PromptBox = (q: { title: string; value: string; ok: (v: string) => void }) => {
-    let input!: HTMLInputElement;
-    onMount(() => { input.focus(); input.select(); });
-    // Read the props before closing: once `ask` is null the <Show> accessor behind them is gone.
-    const submit = () => { const v = input.value.trim(); const ok = q.ok; setAsk(null); if (v) ok(v); };
-    return (
-      <div class="veil" onClick={() => setAsk(null)}>
-        <div class="dlgbox" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setAsk(null); }}>
-          <div class="dlgt">▞ {q.title}</div>
-          <input ref={input} class="arc-q wide" value={q.value} placeholder="group name" />
-          <div class="dlga">
-            <Button onClick={() => setAsk(null)}>CANCEL</Button>
-            <Button variant="primary" onClick={submit}>OK</Button>
-          </div>
-        </div>
-      </div>
-    );
-  };
-
   return (
     <section class="archive">
-      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
+      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
         <span class="plate">{lexicon.sections.archives}</span>
         <SourceTag sources={p.sources} />

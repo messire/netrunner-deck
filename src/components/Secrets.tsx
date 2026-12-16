@@ -149,12 +149,12 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
                   {(r, i) => (
                     <tr>
                       <td>
-                        <input class={`sec-key${r().key && !validKey(r().key) ? " invalid" : ""}`} value={r().key} placeholder="KEY"
+                        <input class={`ui-field sec-key${r().key && !validKey(r().key) ? " invalid" : ""}`} value={r().key} placeholder="KEY"
                                aria-label="key" spellcheck={false} autocomplete="off"
                                onInput={(e) => edit(i, { key: e.currentTarget.value.trim() })} />
                       </td>
                       <td class="sec-val">
-                        <input type={r().shown ? "text" : "password"} value={r().value} placeholder="value" aria-label={`value of ${r().key || "new key"}`}
+                        <input class="ui-field" type={r().shown ? "text" : "password"} value={r().value} placeholder="value" aria-label={`value of ${r().key || "new key"}`}
                                spellcheck={false} autocomplete="off" onInput={(e) => edit(i, { value: e.currentTarget.value })} />
                         <IconButton aria-pressed={r().shown} title={r().shown ? "hide the value" : "show the value"}
                                 label={r().shown ? "hide value" : "show value"} onClick={() => edit(i, { shown: !r().shown })}>{r().shown ? "◉" : "◎"}</IconButton>

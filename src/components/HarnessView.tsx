@@ -1,9 +1,10 @@
 import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import Reveal from "./Reveal";
+import PromptBox from "./PromptBox";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
-import { KIND_LABEL, byKind, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "../harness";
+import { byKind, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "../harness";
 import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup } from "../archive-tree";
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
@@ -96,21 +97,6 @@ export default function HarnessView(p: Props) {
 
   const newGroup = () => setAsk({ title: "NEW GROUP", value: "", ok: (name) => p.onGroups([...p.groups, { id: `g${Date.now().toString(36)}`, name, repos: [], hidden: false }]) });
 
-  const PromptBox = (q: { title: string; value: string; ok: (v: string) => void }) => {
-    let input!: HTMLInputElement;
-    onMount(() => { input.focus(); input.select(); });
-    const submit = () => { const v = input.value.trim(); const ok = q.ok; setAsk(null); if (v) ok(v); };
-    return (
-      <div class="veil" onClick={() => setAsk(null)}>
-        <div class="dlgbox" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === "Enter") submit(); if (e.key === "Escape") setAsk(null); }}>
-          <div class="dlgt">▞ {q.title}</div>
-          <input ref={input} class="arc-q wide" value={q.value} placeholder="group name" />
-          <div class="dlga"><Button onClick={() => setAsk(null)}>CANCEL</Button><Button variant="primary" onClick={submit}>OK</Button></div>
-        </div>
-      </div>
-    );
-  };
-
   // Kind groups inside a repository fold on their own (open by default), per repository.
   const [kindShut, setKindShut] = createSignal<Record<string, boolean>>({});
   const toggleKind = (key: string) => setKindShut((s) => ({ ...s, [key]: !s[key] }));
@@ -155,7 +141,7 @@ export default function HarnessView(p: Props) {
                   <div class="wt-grp hcat">
                     {/* Kind: the worktree tab of the session tree, a rule, the count and the arrow. */}
                     <div class="wt-hd" onClick={() => toggleKind(kk())}>
-                      <span class="wt-tab"><span class="wt-dia" /><span class="nm">{g.label}</span></span>
+                      <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindLabel(g.kind)}</span></span>
                       <span class="wt-line" />
                       <span class="wt-cnt">{String(g.items.length).padStart(2, "0")}</span>
                       <button class="tg" title={kindOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleKind(kk()); }}><i class={kindOpen() ? "arr on" : "arr"} /></button>
@@ -211,7 +197,7 @@ export default function HarnessView(p: Props) {
   return (
     <Show when={mode() === "catalogue"} fallback={<HarnessSync machines={p.machines} onApplied={p.onApplied} reposOf={p.reposOf} modeToggle={<ModeToggle />} />}>
     <section class="archive harness">
-      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} ok={q().ok} />}</Reveal>
+      <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">
         <span class="plate">{lexicon.sections.loadout}</span>
         <ModeToggle />
@@ -220,7 +206,7 @@ export default function HarnessView(p: Props) {
         <input class="arc-q" placeholder="search: repo, name, kind, description…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={p.sources.length === 1 && p.sources[0].error}>{(m) => <span class="micro toast">✕ {m()}</span>}</Show>
-        <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--red)" : "color:var(--grn)"}>{m()}</span>}</Show>
+        <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>
         <Button onClick={newGroup} title={wording.loadout.groupHint} icon="+">GROUP</Button>
         <Button onClick={p.onRefresh} icon="↻">{wording.loadout.scan}</Button>
       </div>
@@ -263,7 +249,7 @@ export default function HarnessView(p: Props) {
                 {/* Name and type, then path; tags; size and date in their own columns. */}
                 <div class="hvh">
                   <div class="hvh-l">
-                    <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{KIND_LABEL[it().kind] ?? it().kind.toUpperCase()}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
+                    <div class="hvh-t"><span class="nm" title={it().name}>{it().name}</span><span class="hvh-k">{kindLabel(it().kind)}</span><Badge>{ext(it().path)}</Badge><Show when={it().local}><Badge>LOCAL</Badge></Show></div>
                     <div class="hvh-p" title={it().path}>{it().path}</div>
                     <Show when={it().tags.length}><div class="hvh-tags"><For each={it().tags}>{(t) => <Tag title={`#${t}`}>#{t}</Tag>}</For></div></Show>
                   </div>

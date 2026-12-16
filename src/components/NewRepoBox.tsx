@@ -1,11 +1,11 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { api, type MachineJob } from "../api";
 import { filterItems } from "../quickhacks";
 import { cloneLine, isGitHub, isGitUrl, repoNameOf } from "../transfer";
 import { waitJob } from "../jobs";
 import GitHubSignInCard from "./GitHubSignInCard";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, Dialog, Notice, Option, TaskProgress, cursorAfter } from "../ui";
 
 export interface KnownRepo { name: string; root: string; open: boolean }
 
@@ -117,67 +117,58 @@ export default function NewRepoBox(p: {
   };
   let cloneJob: string | null = null;
   const cancelClone = () => { if (cloneJob) void api.machine(p.server ?? null, "deck.git.clone.cancel", { job: cloneJob }).catch(() => {}); };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); p.onClose(); }
-    else if (e.key === "Enter") { e.preventDefault(); if (url()) void clone(); else if (missing()) void createAndOpen(); else void go(); }
-    else if (e.key === "ArrowDown") { e.preventDefault(); setAt((i) => Math.min(rows().length - 1, i + 1)); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); setAt((i) => Math.max(0, i - 1)); }
-    e.stopPropagation();
+  const onEnter = () => { if (url()) void clone(); else if (missing()) void createAndOpen(); else void go(); };
+  const onKey = (e: { key: string }) => {
+    const to = cursorAfter(e.key, at(), rows().length, "clamp");
+    if (to === null) return false;
+    setAt(to);
+    return true;
   };
-  onMount(() => { input.focus(); window.addEventListener("keydown", onKey, true); });
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
   return (
-    <div class="veil" onClick={p.onClose}>
-      <div class="dlgbox wiz" onClick={(e) => e.stopPropagation()}>
-        <div class="dlgt">▞ OPEN REPOSITORY <span class="crumb"><span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span></span></div>
-        <input ref={input} class="arc-q wide" placeholder={p.remote ? "search its folders… a folder in your home there… or paste a git URL" : "search known repos… a path (C:\\Workspace\\…) or a git URL"} value={q()} onInput={(e) => { setQ(e.currentTarget.value); setAt(0); setMissing(null); setError(null); setTarget(null); setNeedGitHub(false); }} />
-        <div class="wiz-list">
-          <Show when={!url()} fallback={
-            <div class="clone-box">
-              <div class="clone-line">
-                <span>Clone into</span>
-                <input class="arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
-                  onInput={(e) => setTarget(e.currentTarget.value)} title="the folder on that machine (a new or empty one)" />
-                <span>on <b>{p.where || wording.common.thisNode}</b></span>
-              </div>
-              <Show when={cloning()}>{(c) => (
-                <div class="clone-progress">
-                  <div class="seg"><i style={{ width: `${c().percent ?? 4}%` }} /></div>
-                  <span class="micro">{cloneLine(c())}</span>
-                </div>
-              )}</Show>
-              <Show when={needGitHub()}>
-                <GitHubSignInCard server={p.server ?? null} where={p.where} onDone={() => { setNeedGitHub(false); void clone(); }} onCancel={() => setNeedGitHub(false)} />
-              </Show>
+    <Dialog onClose={() => p.onClose()} size="wide" keyStop="all" onEnter={onEnter} onKey={onKey} initialFocus={() => input}
+      title="▞ OPEN REPOSITORY" crumb={<span>› {p.where ? `on ${p.where}` : "a known repo, or a folder path"}</span>} hint="↑↓ · Enter · Esc"
+      actions={<><Button onClick={() => p.onClose()}>CANCEL</Button><Show when={url()} fallback={<Button variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
+          <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
+          <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
+        </Show></>}>
+      <input ref={input} class="arc-q wide" placeholder={p.remote ? "search its folders… a folder in your home there… or paste a git URL" : "search known repos… a path (C:\\Workspace\\…) or a git URL"} value={q()} onInput={(e) => { setQ(e.currentTarget.value); setAt(0); setMissing(null); setError(null); setTarget(null); setNeedGitHub(false); }} />
+      <div class="wiz-list">
+        <Show when={!url()} fallback={
+          <div class="clone-box">
+            <div class="clone-line">
+              <span>Clone into</span>
+              <input class="arc-q clone-target" value={cloneTarget()} disabled={!!cloning()} spellcheck={false}
+                onInput={(e) => setTarget(e.currentTarget.value)} title="the folder on that machine (a new or empty one)" />
+              <span>on <b>{p.where || wording.common.thisNode}</b></span>
             </div>
-          }>
-          <Show when={asPath()} fallback={
-            <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "▞ EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
-              <For each={rows()}>{(r, i) => (
-                <button class={`cm-opt ${i() === at() ? "cur" : ""}`} disabled={busy()} onMouseMove={() => setAt(i())} onClick={() => void open(r.root)}>
-                  <span class="n">{i() < 9 ? i() + 1 : ""}</span><span class="lb">{r.name}<span class="hint">{r.root}</span></span>
-                </button>
-              )}</For>
+            <Show when={cloning()}>{(c) => (
+              <TaskProgress percent={c().percent ?? 4} label={cloneLine(c())} />
+            )}</Show>
+            <Show when={needGitHub()}>
+              <GitHubSignInCard server={p.server ?? null} where={p.where} onDone={() => { setNeedGitHub(false); void clone(); }} onCancel={() => setNeedGitHub(false)} />
             </Show>
-          }>
-            <button class="cm-opt cur" disabled={busy()} onClick={() => void go()}><span class="n">↵</span><span class="lb">open folder<span class="hint">{resolved()?.path ?? q().trim()}{resolved() && !resolved()!.exists ? " · not there yet" : ""}</span></span></button>
-          </Show>
-          </Show>
-        </div>
-        <Show when={missing()}>{(path) => (
-          <div class="repo-missing">
-            <span>Create folder <b>{path()}</b>{p.where ? ` on ${p.where}` : ""}?</span>
-            <Show when={p.create}><Button variant="primary" disabled={busy()} onClick={() => void createAndOpen()}>{busy() ? "CREATING…" : "CREATE · OPEN"}</Button></Show>
           </div>
-        )}</Show>
-        <Show when={!needGitHub() && error()}>{(e) => (
-          <div class="repo-error"><span>{e().replace(/^the server refused deck\.fs\.\w+: /, "")}</span></div>
-        )}</Show>
-        <div class="dlga"><span class="micro">↑↓ · Enter · Esc</span><span class="sp" /><Button onClick={p.onClose}>CANCEL</Button><Show when={url()} fallback={<Button variant="primary" disabled={busy()} onClick={() => void go()}>{busy() ? "…" : "OPEN"}</Button>}>
-            <Show when={cloning()?.state === "running"}><Button onClick={cancelClone}>{wording.openRepo.abortClone}</Button></Show>
-            <Button variant="primary" disabled={!!cloning()} onClick={() => void clone()}>{cloning() ? "CLONING…" : "CLONE · OPEN"}</Button>
-          </Show></div>
+        }>
+        <Show when={asPath()} fallback={
+          <Show when={rows().length} fallback={<div class="hk-empty">{p.loading ? wording.openRepo.asking : p.known.length ? "▞ EVERYTHING KNOWN IS OPEN — paste a path" : p.remote ? "▞ NO KNOWN FOLDERS ON THAT MACHINE — type a path there" : "▞ NO KNOWN REPOS — paste a path"}</div>}>
+            <For each={rows()}>{(r, i) => (
+              <Option mark={i() < 9 ? i() + 1 : ""} label={r.name} hint={r.root} state={i() === at() ? "cursor" : undefined} disabled={busy()} onPoint={() => setAt(i())} onPick={() => void open(r.root)} />
+            )}</For>
+          </Show>
+        }>
+          <Option mark="↵" label="open folder" hint={<>{resolved()?.path ?? q().trim()}{resolved() && !resolved()!.exists ? " · not there yet" : ""}</>} state="cursor" disabled={busy()} onPick={() => void go()} />
+        </Show>
+        </Show>
       </div>
-    </div>
+      <Show when={missing()}>{(path) => (
+        <div class="repo-missing">
+          <span>Create folder <b>{path()}</b>{p.where ? ` on ${p.where}` : ""}?</span>
+          <Show when={p.create}><Button variant="primary" disabled={busy()} onClick={() => void createAndOpen()}>{busy() ? "CREATING…" : "CREATE · OPEN"}</Button></Show>
+        </div>
+      )}</Show>
+      <Show when={!needGitHub() && error()}>{(e) => (
+        <Notice tone="danger">{e().replace(/^the server refused deck\.fs\.\w+: /, "")}</Notice>
+      )}</Show>
+    </Dialog>
   );
 }

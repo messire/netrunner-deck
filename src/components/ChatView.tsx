@@ -18,7 +18,7 @@ import AgentsPanel from "./AgentsPanel";
 import { subAgents } from "../subagents";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, type ButtonVariant } from "../ui";
+import { ActionCard, Button, CardActions, Option, cursorAfter, type ButtonVariant } from "../ui";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
 const MODE_VARIANT: Record<string, ButtonVariant> = {
@@ -367,9 +367,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   const onKey = (e: KeyboardEvent) => {
     if (slashOpen()) {
-      const n = slash().length;
-      if (e.key === "ArrowDown") { e.preventDefault(); setSlashAt((i) => (i + 1) % n); return; }
-      if (e.key === "ArrowUp") { e.preventDefault(); setSlashAt((i) => (i - 1 + n) % n); return; }
+      const to = cursorAfter(e.key, slashAt(), slash().length, "wrap");
+      if (to !== null) { e.preventDefault(); setSlashAt(to); return; }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) { e.preventDefault(); complete(slash()[slashAt()].name); return; }
       if (e.key === "Escape") { e.preventDefault(); setSlashOff(true); return; }
     }
@@ -633,15 +632,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             </Show>
           }>
             {(m) => (
-              <div class="chat-menu">
-                <div class="cm-title">▲ {m().title || wording.comms.asks}</div>
+              <ActionCard kind="menu" heading={<>▲ {m().title || wording.comms.asks}</>}>
                 <For each={m().options}>{(o, i) => (
-                  <button class={`cm-opt ${i() === m().current ? "cur" : ""}`} disabled={choosing()} onClick={() => choose(i())}>
-                    <span class="n">{o.n}</span><span class="lb">{o.label}</span>
-                  </button>
+                  <Option mark={o.n} label={o.label} state={i() === m().current ? "selected" : undefined} disabled={choosing()} onPick={() => choose(i())} />
                 )}</For>
-                <div class="cm-foot"><span>click an option · it is chosen in the CLI</span><span class="sp" /><Button onClick={() => p.onTerminal?.()}>TERM</Button></div>
-              </div>
+                <CardActions align="end" note={<span>click an option · it is chosen in the CLI</span>}><Button onClick={() => p.onTerminal?.()}>TERM</Button></CardActions>
+              </ActionCard>
             )}
           </Show>
           <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>

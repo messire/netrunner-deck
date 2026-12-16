@@ -1,7 +1,7 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
 import { sleep } from "../jobs";
-import { Button } from "../ui";
+import { ActionCard, Button, CardActions, Notice } from "../ui";
 
 interface LoginStatus { state: string; user_code?: string | null; verification_uri?: string | null; user?: string | null; message?: string | null }
 
@@ -55,38 +55,34 @@ export default function GitHubSignInCard(p: {
   const link = () => st()?.verification_uri ?? "https://github.com/login/device";
   const cancel = () => { alive = false; p.onCancel?.(); };
   return (
-    <div class="chat-menu ask signin gh">
-      <div class="cm-title">▲ SIGN IN TO GITHUB{p.where ? ` ON ${p.where.toUpperCase()}` : ""}</div>
+    <ActionCard kind="signin" width="fill" heading={<>▲ SIGN IN TO GITHUB{p.where ? ` ON ${p.where.toUpperCase()}` : ""}</>}>
       <Show when={st()} fallback={
         <>
           <div class="ask-head">{p.reason ? `${p.reason} ` : ""}Sign in to GitHub once on {where()} with the GitHub CLI; git there (clones, Claude's commands) then reaches your repositories.</div>
-          <Show when={error()}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
-          <div class="cm-foot">
+          <Show when={error()}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
+          <CardActions>
             <Button variant="primary" disabled={busy()} onClick={() => void start()}>{busy() ? "STARTING…" : "SIGN IN TO GITHUB"}</Button>
             <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
-            <span class="sp" />
-          </div>
+          </CardActions>
         </>
       }>
         {(s) => (
           <Show when={s().user_code} fallback={
             <>
               <div class="ask-head">{s().state === "installing" ? `Getting the GitHub CLI on ${where()}…` : "Starting the GitHub CLI…"}</div>
-              <div class="cm-foot"><span class="micro">one moment</span><Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show><span class="sp" /></div>
+              <CardActions note={<span class="micro">one moment</span>}><Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show></CardActions>
             </>
           }>
             <div class="ask-head">GitHub opened in your browser. Enter this code there and approve; Deck goes on by itself.</div>
             <div class="gh-code" title="click to copy" onClick={copy}>{s().user_code}</div>
             <div class="signin-link"><a href={link()}>{link()}</a></div>
-            <div class="cm-foot">
-              <span class="micro">waiting for GitHub…</span>
+            <CardActions note={<span class="micro">waiting for GitHub…</span>}>
               <Button onClick={copy}>COPY CODE</Button>
               <Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show>
-              <span class="sp" />
-            </div>
+            </CardActions>
           </Show>
         )}
       </Show>
-    </div>
+    </ActionCard>
   );
 }

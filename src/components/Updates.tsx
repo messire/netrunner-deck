@@ -1,11 +1,11 @@
-import { For, Show, createSignal, onMount, type JSX } from "solid-js";
+import { For, Show, onMount, type JSX } from "solid-js";
 import { Warn, type Rigs } from "./RigControl";
 import type { RigPhase } from "../rig";
 import { labelOf, type ServerView } from "../servers";
 import { checkError, nodeBuild, nodeNote, nodeOffer, type Channel, type DeckUpdate, type Offer } from "../updates";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { Button, createArmed } from "../ui";
 
 export interface Updates {
   channel: () => Channel;
@@ -26,7 +26,8 @@ export interface Updates {
 
 /** One program: what runs, what its channel offers, and the button for it (two clicks). */
 function Row(p: { name: string; build: string; note: string; hint?: string | null; offer: Offer | null; effect: string; block?: string | null; phase?: RigPhase; onInstall: () => void }): JSX.Element {
-  const [armed, setArmed] = createSignal(false);
+  const arming = createArmed<"install">();
+  const armed = () => arming.is("install");
   const busy = () => p.phase?.state === "rebooting";
   const failed = () => (p.phase?.state === "failed" ? p.phase.error : null);
   const verb = () => (p.offer?.older ? wording.updates.rollBack : lexicon.verbs.update);
@@ -46,7 +47,7 @@ function Row(p: { name: string; build: string; note: string; hint?: string | nul
       </Show>
       <Show when={p.offer || busy()} fallback={<span />}>
         <Button variant="primary" class="rig-btn" disabled={busy() || !!p.block} confirm={`${verb()}?`} armed={armed() && !busy()} aria-label={`${verb()} ${p.name}`}
-          onBlur={() => setArmed(false)} onClick={() => { if (!armed()) { setArmed(true); return; } setArmed(false); p.onInstall(); }}>{verb()}</Button>
+          {...arming.confirm()} onClick={() => arming.press("install", () => p.onInstall())}>{verb()}</Button>
       </Show>
     </div>
   );

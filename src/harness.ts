@@ -1,8 +1,7 @@
 import type { ArchiveEntry, HarnessRepo, HarnessItem, RepoGroup } from "./api";
 import { placement } from "./archive-tree";
-import { wording } from "./lexicon/copy";
-
-const { kinds } = wording.loadout;
+import { LEXICON_IDS, activeLexicon, cached, live } from "./lexicon";
+import { wordingFor } from "./lexicon/copy";
 
 /** A repository as the harness scan wants it: key (lowercased name), name, checkout root. */
 export interface RepoRef { key: string; name: string; root: string }
@@ -45,17 +44,28 @@ export function sectionHarness(repos: HarnessRepo[], groups: RepoGroup[]): { per
   return { personal, sections: [main, ...groups.map((g) => byId.get(g.id)!)] };
 }
 
-export const KIND_LABEL: Record<string, string> = {
-  claude_md: kinds.instructions, settings: kinds.settings, skill: kinds.skills, agent: kinds.daemons, command: kinds.commands, rule: kinds.rules, mcp: kinds.mcp, hook: kinds.hooks,
-};
+/** One set's kind labels, built once per set. */
+const kindLabels = cached((id): Readonly<Record<string, string>> => {
+  const { kinds } = wordingFor(id).loadout;
+  return {
+    claude_md: kinds.instructions, settings: kinds.settings, skill: kinds.skills, agent: kinds.daemons, command: kinds.commands, rule: kinds.rules, mcp: kinds.mcp, hook: kinds.hooks,
+  };
+});
+/** In the active lexicon: read on use, never kept. */
+export const KIND_LABEL: Readonly<Record<string, string>> = live(() => kindLabels(activeLexicon()));
+/** A kind's label in the active set; read it where it is shown, not into a kept row. */
+export const kindLabel = (kind: string) => KIND_LABEL[kind] ?? kind.toUpperCase();
 const KIND_ORDER = ["claude_md", "settings", "mcp", "skill", "agent", "command", "rule", "hook"];
 
-/** Items of one repo by kind, in a fixed order, kinds without items omitted; inside a kind by first tag, then name. */
-export function byKind(items: HarnessItem[]): { kind: string; label: string; items: HarnessItem[] }[] {
+/**
+ * Items of one repo by kind, in a fixed order, kinds without items omitted; inside a kind by first tag, then name.
+ * No label in the groups: a lexicon switch must not make new groups (`kindLabel` where shown).
+ */
+export function byKind(items: HarnessItem[]): { kind: string; items: HarnessItem[] }[] {
   const m = new Map<string, HarnessItem[]>();
   for (const i of items) (m.get(i.kind) ?? m.set(i.kind, []).get(i.kind)!).push(i);
   const order = (i: HarnessItem) => (i.tags[0] ?? "\uffff") + "\u0000" + i.name.toLowerCase();
-  return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, label: KIND_LABEL[k] ?? k.toUpperCase(), items: [...m.get(k)!].sort((a, b) => order(a).localeCompare(order(b))) }));
+  return KIND_ORDER.filter((k) => m.has(k)).map((k) => ({ kind: k, items: [...m.get(k)!].sort((a, b) => order(a).localeCompare(order(b))) }));
 }
 
 /** Tags used across a repo's items with their counts, most used first. */
@@ -78,7 +88,8 @@ export function matchHarness(repos: HarnessRepo[], query: string, tags: Readonly
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length && !tags.size) return repos;
   const tagged = (i: HarnessItem) => !tags.size || i.tags.some((t) => tags.has(t));
-  const hay = (i: HarnessItem) => `${i.kind} ${KIND_LABEL[i.kind] ?? ""} ${i.name} ${i.description ?? ""}`.toLowerCase();
+  // Every set's kind label finds it, so the result does not depend on (or follow) the active set.
+  const hay = (i: HarnessItem) => `${i.kind} ${LEXICON_IDS.map((id) => kindLabels(id)[i.kind] ?? "").join(" ")} ${i.name} ${i.description ?? ""}`.toLowerCase();
   return repos
     .map((r) => {
       const repoHit = words.every((w) => r.name.toLowerCase().includes(w));

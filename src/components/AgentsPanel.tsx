@@ -1,4 +1,6 @@
-import { For, Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createSignal, onMount } from "solid-js";
+import { effectOn } from "../theme/engine";
+import { createEntrance, type EntrancePhase } from "./entrance";
 import { kept } from "../kept";
 import Reveal from "./Reveal";
 import { fmtTokens, type SubAgent } from "../subagents";
@@ -13,10 +15,6 @@ import { IconButton } from "../ui";
  * with what each is doing now. A row opens to show the task it was given
  * and what it reported.
  */
-const INIT_MS = 1900;
-const REVEAL_MS = 500;
-/** Agents started together come in one after another, this far apart. */
-const STAGGER_MS = 650;
 const FRESH_MS = 10_000;
 
 type Tab = "working" | "done" | "fail";
@@ -30,13 +28,12 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
   // opens to its three lines. Several at once queue up and come one by one
   // (a queued row is not shown yet). Rows that were already there before the
   // panel opened come without it.
-  const [phase, setPhase] = createSignal<Record<string, "wait" | "init" | "reveal">>({});
+  const [phase, setPhase] = createSignal<Record<string, EntrancePhase>>({});
   const known = new Set<string>();
   let primed = false;
-  let nextStart = 0;
-  const timers: number[] = [];
-  const later = (ms: number, f: () => void) => { timers.push(window.setTimeout(f, Math.max(0, ms))); };
-  const setKey = (k: string, v: "wait" | "init" | "reveal" | null) => setPhase((m) => { const n = { ...m }; if (v) n[k] = v; else delete n[k]; return n; });
+  const setKey = (k: string, v: EntrancePhase | null) => setPhase((m) => { const n = { ...m }; if (v) n[k] = v; else delete n[k]; return n; });
+  // The entrance is the theme's reveal effect (./entrance.ts): off, a new row is simply there.
+  const entrance = createEntrance({ on: () => effectOn("reveal"), set: setKey });
   createEffect(() => {
     for (const a of p.agents) {
       if (known.has(a.key)) continue;
@@ -44,16 +41,10 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
       const now = Date.now();
       // On opening, only what started just now (e.g. the batch that made the panel appear) comes in.
       if (!primed && !(a.since && now - a.since < FRESH_MS)) continue;
-      const start = Math.max(now, nextStart);
-      nextStart = start + STAGGER_MS;
-      setKey(a.key, "wait");
-      later(start - now, () => setKey(a.key, "init"));
-      later(start - now + INIT_MS, () => setKey(a.key, "reveal"));
-      later(start - now + INIT_MS + REVEAL_MS, () => setKey(a.key, null));
+      entrance.enter(a.key, now);
     }
   });
   onMount(() => { primed = true; });
-  onCleanup(() => timers.forEach(clearTimeout));
 
   const count = (t: Tab) => p.agents.filter((a) => tabOf(a) === t).length;
   const shown = kept(() => p.agents.filter((a) => tabOf(a) === tab() && phase()[a.key] !== "wait"), "key");
@@ -69,8 +60,8 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
     if (a.state === "running") return [a.lastTool && `▸ ${a.lastTool}`, stats(a)].filter(Boolean).join(" · ") || said(a);
     return said(a).split("\n")[0] || stats(a);
   };
-  const TABS: [Tab, string][] = [["working", wording.daemons.executing], ["done", wording.daemons.complete], ["fail", wording.daemons.failed]];
-  const EMPTY: Record<Tab, string> = { working: wording.daemons.noneExecuting, done: wording.daemons.noneComplete, fail: wording.daemons.noneFailed };
+  const TABS: [Tab, () => string][] = [["working", () => wording.daemons.executing], ["done", () => wording.daemons.complete], ["fail", () => wording.daemons.failed]];
+  const empty = (t: Tab) => ({ working: wording.daemons.noneExecuting, done: wording.daemons.noneComplete, fail: wording.daemons.noneFailed })[t];
   return (
     <aside class="agents-side">
       <div class="ag-head">
@@ -79,11 +70,11 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
       </div>
       <div class="ag-tabs">
         <For each={TABS}>{([t, name]) => (
-          <button class={`ag-tab t-${t}${tab() === t ? " cur" : ""}`} onClick={() => setTab(t)}>{name} <span class="n">{count(t)}</span></button>
+          <button class={`ag-tab t-${t}${tab() === t ? " cur" : ""}`} onClick={() => setTab(t)}>{name()} <span class="n">{count(t)}</span></button>
         )}</For>
       </div>
       <div class="ag-list">
-        <Show when={shown().length} fallback={<div class="ag-empty">{p.agents.length ? EMPTY[tab()] : wording.daemons.none}</div>}>
+        <Show when={shown().length} fallback={<div class="ag-empty">{p.agents.length ? empty(tab()) : wording.daemons.none}</div>}>
           <For each={shown()}>{(a) => (
             <Show when={phase()[a.key] !== "init"} fallback={<div class="ag-row ag-enter" style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}><span class="ag-init">{wording.daemons.initializing}</span></div>}>
             <div class={`ag-row st-${a.state}${open() === a.key ? " open" : ""}${phase()[a.key] === "reveal" ? " ag-reveal" : ""}`} style={{ "margin-left": `${Math.min(a.depth, 4) * 10}px` }}

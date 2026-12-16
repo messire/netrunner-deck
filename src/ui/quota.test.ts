@@ -1,18 +1,32 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { litSegments, litShare, readTokens, segmentCount, segmentWidth, type QuotaTokens } from "./quota";
+import { fillDelay, glitchFrame, GLITCH_LAYERS, GLITCH_RED, GLITCH_YELLOW, litAt, litSegments, litShare, readTokens, segmentCount, segmentWidth, type QuotaTokens } from "./quota";
+import { createQuotaGeometry, RESIZE_QUIET_MS } from "./quotaGeometry";
+import { createRoot } from "solid-js";
+import { effectivePolicy } from "../theme/engine";
+import { plain } from "../theme/fixtures/plain";
+import { fakeClock } from "../theme/testing";
+import { resolveToken } from "../theme/engine";
+import type { ThemeVariant, TokenName } from "../theme/contract";
+import { netrunner } from "../theme/themes/netrunner";
 
-// The geometry the app uses: the tokens as ui.css declares them.
+// The geometry the app uses: ui.css's component variables, which read the theme's tokens
+// (Netrunner Dark here), resolved as the browser would.
 const css = readFileSync(new URL("./ui.css", import.meta.url), "utf8");
-const t: QuotaTokens = readTokens({
-  getPropertyValue: (name: string) => css.match(new RegExp(`${name}:([^;}]+)`))?.[1] ?? "",
+const styleOf = (v: ThemeVariant) => ({
+  getPropertyValue: (name: string) => {
+    const decl = css.match(new RegExp(`${name}:([^;}]+)`))?.[1] ?? "";
+    const ref = decl.match(/^var\(--([a-z0-9-]+)\)$/)?.[1];
+    return ref ? resolveToken(v, ref as TokenName) : decl;
+  },
 });
+const t: QuotaTokens = readTokens(styleOf(netrunner.variants.dark!));
 
 const WIDTHS = [70, 100, 150, 200, 250, 300, 400, 500];
 const FIGURES = [0, 1, 2, 25, 50, 67, 90, 91, 99, 100];
 
 describe("tokens", () => {
-  it("come from ui.css", () => expect(t).toEqual({ seg: 8, gap: 2, segMin: 6 }));
+  it("come from the theme through ui.css", () => expect(t).toEqual({ seg: 8, gap: 2, segMin: 6 }));
   it("a missing token is an error, not a silent 0", () => {
     expect(() => readTokens({ getPropertyValue: () => "" })).toThrow(/--ui-quota-seg/);
   });
@@ -118,5 +132,119 @@ describe("lit share (glow, scan)", () => {
     expect(litShare(0, w, n, t.gap)).toBe(0);
     expect(litShare(n, w, n, t.gap)).toBe(1);
     expect(litShare(null, w, n, t.gap)).toBe(0);
+  });
+});
+
+describe("geometry from the theme", () => {
+  const nr = readTokens(styleOf(netrunner.variants.dark!));
+  const fx = readTokens(styleOf(plain.variants.dark!));
+  it("each family gives its own segment sizes", () => {
+    expect(nr).toEqual({ seg: 8, gap: 2, segMin: 6 });
+    expect(fx).toEqual({ seg: 10, gap: 2, segMin: 6 });
+  });
+
+  it("follows the width, one resize at a time, and re-reads the tokens at the same width", () => {
+    const c = fakeClock();
+    let tokens = nr;
+    const g = createRoot(() => createQuotaGeometry(() => tokens, c.clock));
+    g.measure(200);
+    expect([g.count(), g.resizing()]).toEqual([20, false]); // the first measure is not a resize
+    g.measure(200);
+    expect(g.resizing()).toBe(false); // same width, same tokens: nothing
+    g.measure(150);
+    expect([g.count(), g.resizing()]).toEqual([15, true]);
+    c.advance(RESIZE_QUIET_MS);
+    expect(g.resizing()).toBe(false);
+
+    // Another theme at the same width: the observer would not fire, the engine's hook does.
+    tokens = fx;
+    g.measure(150);
+    expect([g.width(), g.count(), g.resizing()]).toEqual([150, segmentCount(150, fx), true]);
+    expect(g.count()).toBe(12);
+    c.advance(RESIZE_QUIET_MS);
+    tokens = nr;
+    g.measure(150);
+    expect(g.count()).toBe(15);
+    g.measure(0); // hidden: keep what is there
+    expect(g.count()).toBe(15);
+    g.dispose();
+    c.advance(RESIZE_QUIET_MS);
+    expect(c.pending()).toBe(0);
+  });
+
+  it("a geometry change keeps the figure: the same share, recounted, and no sweep (the bar is resizing)", () => {
+    for (const pct of FIGURES) {
+      const a = litSegments(pct, segmentCount(150, nr))!, b = litSegments(pct, segmentCount(150, fx))!;
+      expect(Math.abs(a / 15 - b / 12)).toBeLessThanOrEqual(0.5 / 12 + 0.5 / 15 + 1e-9);
+      if (pct === 0) expect([a, b]).toEqual([0, 0]);
+      if (pct === 100) expect([a, b]).toEqual([15, 12]);
+    }
+  });
+});
+
+describe("the fill moves by whole segments", () => {
+  it("every frame of a move shows whole segments only, the lit ones from the start, one more (or less) at a time", () => {
+    for (const [n, a, b] of [[20, 0, 13], [20, 13, 4], [15, 15, 0], [7, 1, 6], [30, 10, 10]]) {
+      let last: number = a;
+      for (let t = 0; t <= 160; t += 0.5) {
+        const on = litAt(t, n, a, b);
+        expect(on.every((x) => typeof x === "boolean")).toBe(true);
+        const k = on.filter(Boolean).length;
+        // contiguous from the start: a bar, never a hole
+        expect(on.slice(0, k).every(Boolean)).toBe(true);
+        expect(Math.abs(k - last)).toBeLessThanOrEqual(1);
+        expect(b >= a ? k >= last : k <= last).toBe(true);
+        last = k;
+      }
+      expect(last).toBe(b);
+    }
+  });
+  it("each segment waits its turn, the whole move in 150 ms", () => {
+    expect([0, 1, 2, 3].map((k) => fillDelay(k, 0, 3))).toEqual([0, 50, 100, 0]);
+    expect([0, 1, 2].map((k) => fillDelay(k, 3, 0))).toEqual([100, 50, 0]);
+    expect(fillDelay(5, 4, 4)).toBe(0);
+  });
+});
+
+describe("glitch frames", () => {
+  // A seeded generator, so every run checks the same thousands of frames.
+  const seeded = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+  it("every layer of every frame shows whole lit segments and moves by whole segments", () => {
+    const random = seeded(7);
+    for (let i = 0; i < 1500; i++) {
+      const n = Math.floor(random() * 30);
+      const level = random() < 0.5 ? GLITCH_YELLOW : GLITCH_RED;
+      const layers = glitchFrame(n, level, random() < 0.5 ? 1 : 0.5, random);
+      expect(layers.length).toBe(GLITCH_LAYERS);
+      for (const l of layers) {
+        if (!l) continue;
+        expect(n).toBeGreaterThan(0);
+        for (const x of [l.a, l.z, l.shift]) expect(Number.isInteger(x)).toBe(true);
+        expect(0 <= l.a && l.a < l.z && l.z <= n).toBe(true);
+        expect(l.opacity).toBeGreaterThan(0);
+      }
+      if (n === 0) expect(layers.every((l) => l === null)).toBe(true);
+    }
+  });
+});
+
+describe("motion policy", () => {
+  const ui = css;
+  const styles = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
+  it("reduced motion stops the bar's glitch, breathing and scan; its glow (light, not motion) stays", () => {
+    expect(effectivePolicy(netrunner.variants.dark!.motion, true)).toMatchObject({ glitch: false, breathe: false, scan: false, glow: true });
+  });
+  it("each decorative layer of the bar is switched by its own effect, the segments never", () => {
+    expect(styles).toMatch(/:root\[data-fx-breathe="off"\] \.ui-q-bar \.ui-q-glow,:root\[data-fx-breathe="off"\] \.ui-q-bar i\.on/);
+    expect(styles).toMatch(/:root\[data-fx-scan="off"\] \.ui-q-row:hover \.ui-q-scan/);
+    expect(styles).toMatch(/:root\[data-fx-glow="off"\] \.ui-q-glow\{display:none\}/);
+    expect(ui).toMatch(/@media \(prefers-reduced-motion: reduce\)\{\s*\.ui-q-glow,\.ui-q-bar i\.on,\.ui-q-scan\{animation:none!important\}/);
+    // a segment switches whole (step-start), whatever the effects
+    expect(ui).toMatch(/\.ui-q-bar i\{[^}]*transition:background-color 1ms step-start\}/);
+  });
+  it("the glow's strength is a token: 0 draws none", () => {
+    expect(netrunner.variants.dark!.tokens["quota-glow"]).toBe("1");
+    expect(plain.variants.dark!.tokens["quota-glow"]).toBe("0");
+    expect(ui).toMatch(/--gb:calc\(7px \* var\(--ui-quota-glow\)\)/);
   });
 });

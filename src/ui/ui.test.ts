@@ -5,7 +5,7 @@ import solid from "vite-plugin-solid";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // The tests run without a DOM, so the components are compiled to strings here.
-type Name = "Button" | "IconButton" | "Tag" | "Badge";
+type Name = "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
 let vite: ViteDevServer;
 let web: typeof Web;
 let ui: Record<Name, (p: never) => never>;
@@ -61,25 +61,299 @@ describe("Tag and Badge", () => {
   });
   it("a badge is passive, and a domain colour wins over the tone", () => {
     expect(html("Badge", { children: "LOCAL", tone: "warning" })).toMatch(/^<span class="[^"]*tone-warning/);
-    const s = open(html("Badge", { children: "NEW", tone: "warning", color: "var(--yel)" }));
+    const s = open(html("Badge", { children: "NEW", tone: "warning", color: "var(--status-sync-there)" }));
     expect(s).toContain("is-state");
     expect(s).not.toContain("tone-");
-    expect(s).toContain("--ui-state:var(--yel)");
+    expect(s).toContain("--ui-state:var(--status-sync-there)");
+  });
+});
+
+describe("Dialog", () => {
+  const dlg = (p: Record<string, unknown>) => html("Dialog", { onClose: () => {}, ...p });
+  it("is the veil with the box as its first child (what <Reveal as=\"window\"> animates)", () => {
+    const s = dlg({ title: "▞ NEW TAB", children: "body" });
+    expect(s).toMatch(/^<div class="veil"><div class="dlgbox"><div class="dlgt">▞ NEW TAB<\/div>body<\/div><\/div>$/);
+  });
+  it("size, layer and the box's layout class map to the existing classes", () => {
+    expect(open(dlg({ size: "wide", class: "xfer" }))).toBe('<div class="veil">');
+    expect(dlg({ size: "wide", class: "xfer" })).toContain('<div class="dlgbox wiz xfer"');
+    expect(open(dlg({ layer: "over-panel" }))).toBe('<div class="veil addhost-veil">');
+  });
+  it("a label makes it a named modal dialog; without one it adds no role", () => {
+    const named = dlg({ label: "ADD NODE" });
+    expect(named).toContain('role="dialog"');
+    expect(named).toContain('aria-modal="true"');
+    expect(named).toContain('aria-label="ADD NODE"');
+    expect(dlg({})).not.toContain("role=");
+  });
+  it("a heading and its crumb: plain text or parts, the crumb after a space", () => {
+    // Whether the space is its own text node is `joinedHeading` (dialog.test.ts); the markup is the same.
+    expect(dlg({ title: "▞ NEW WORKTREE", crumb: "› repo" })).toContain('<div class="dlgt">▞ NEW WORKTREE <span class="crumb">› repo</span></div>');
+    expect(dlg({ title: ["▞ SYNC 3"], crumb: "› a" })).toContain('<div class="dlgt">▞ SYNC 3 <span class="crumb">› a</span></div>');
+    expect(dlg({ title: "▞ RENAME" })).toContain('<div class="dlgt">▞ RENAME</div>');
+  });
+  it("the footer: hint at the left and a spacer, then the actions; none without actions", () => {
+    expect(dlg({ hint: "Esc", actions: "A" })).toContain('<div class="dlga"><span class="micro">Esc</span><span class="sp"></span>A</div>');
+    expect(dlg({ hint: "", actions: "A" })).toContain('<span class="micro"></span><span class="sp"></span>A');
+    expect(dlg({ actions: "A" })).toContain('<div class="dlga">A</div>');
+    expect(dlg({ hint: "Esc" })).not.toContain("dlga");
+  });
+  it("a split footer keeps its spacer without a hint (the dialog draws it, not the actions)", () => {
+    expect(dlg({ footer: "split", actions: "A" })).toContain('<div class="dlga"><span class="sp"></span>A</div>');
+    expect(dlg({ footer: "split", hint: "Esc", actions: "A" })).toContain('<div class="dlga"><span class="micro">Esc</span><span class="sp"></span>A</div>');
+  });
+});
+
+describe("Notice", () => {
+  it("each tone keeps its look: danger a red line, warning and success a framed box", () => {
+    expect(html("Notice", { tone: "danger", children: "failed" })).toBe('<div class="repo-error"><span>failed</span></div>');
+    expect(html("Notice", { tone: "warning", children: "removes" })).toBe('<div class="xfer-warn">removes</div>');
+    expect(html("Notice", { tone: "success", children: "done" })).toBe('<div class="xfer-done">done</div>');
+  });
+});
+
+describe("Switch", () => {
+  it("is a native switch button that says its state and its name", () => {
+    const on = html("Switch", { checked: true, label: "alerts", onChange: () => {} });
+    expect(on).toMatch(/^<button class="sw" role="switch" aria-checked="true" aria-label="alerts"/);
+    expect(html("Switch", { checked: false, label: "x", onChange: () => {} })).toContain('aria-checked="false"');
+    expect(html("Switch", { checked: false, label: "x", disabled: true, onChange: () => {} })).toContain("disabled");
+    expect(html("Switch", { checked: false, label: "x", onChange: () => {} })).not.toContain("disabled");
+  });
+});
+
+describe("ServerSection", () => {
+  const sec = (p: Record<string, unknown>) => html("ServerSection", { name: "deck", link: "ok", down: false, folded: false, onFold: () => {}, title: "t", count: 3, children: "body", ...p });
+  it("keeps the classes of both places it replaced", () => {
+    expect(open(sec({ variant: "tree" }))).toBe('<div class="srv-sec ">');
+    expect(open(sec({ variant: "view", down: true }))).toBe('<div class="srv-sec view-sec down">');
+  });
+  it("a down server's tree is locked; a view shows its error instead, so it has nothing to lock", () => {
+    expect(sec({ variant: "tree", down: true })).toMatch(/class="srv-body"[^>]*inert/);
+    expect(sec({ variant: "tree", down: false })).toContain('aria-disabled="false"');
+    expect(sec({ variant: "view", down: true })).toContain('<div class="srv-body">body</div>');
+  });
+  it("the header: fold arrow that says its state, link pip, name, marks, count", () => {
+    const s = sec({ variant: "view", folded: true, link: "wait", marks: "M" });
+    expect(s).toContain('aria-expanded="false"');
+    expect(s).toMatch(/▸<\/button><span class="dot wait" aria-hidden="true"><\/span><span class="nm">DECK<\/span>M<span class="cnt">3<\/span>/);
+  });
+});
+
+describe("ActionCard, CardActions", () => {
+  it("each kind keeps the classes the chat and the dialogs style", () => {
+    const card = (kind: string, width?: string) => open(html("ActionCard", { kind, width, heading: "▲ H", children: "" }));
+    expect(card("menu")).toBe('<div class="chat-menu">');
+    expect(card("question")).toBe('<div class="chat-menu ask">');
+    expect(card("plan")).toBe('<div class="chat-menu ask plan">');
+    expect(card("signin")).toBe('<div class="chat-menu ask signin">');
+    expect(card("signin", "fill")).toBe('<div class="chat-menu ask signin gh">');
+    expect(html("ActionCard", { kind: "plan", heading: "▲ THE PLAN IS READY", children: "B" })).toBe('<div class="chat-menu ask plan"><div class="cm-title">▲ THE PLAN IS READY</div>B</div>');
+  });
+  it("the action row: buttons then a spacer, or a note at the left and the buttons at the right", () => {
+    expect(html("CardActions", { children: "B" })).toBe('<div class="cm-foot">B<span class="sp"></span></div>');
+    expect(html("CardActions", { note: "N", children: "B" })).toBe('<div class="cm-foot">NB<span class="sp"></span></div>');
+    expect(html("CardActions", { align: "end", note: "N", children: "B" })).toBe('<div class="cm-foot">N<span class="sp"></span>B</div>');
+  });
+});
+
+describe("Option", () => {
+  it("mark, label and hint; the cursor or the selected value marked with `cur`", () => {
+    expect(html("Option", { mark: 1, label: "CLAUDE", hint: "a run", state: "cursor", onPick: () => {} })).toBe('<button class="cm-opt cur"><span class="n">1</span><span class="lb">CLAUDE<span class="hint">a run</span></span></button>');
+    expect(html("Option", { mark: "", label: "a", hint: "", disabled: true, onPick: () => {} })).toBe('<button class="cm-opt " disabled><span class="n"></span><span class="lb">a</span></button>');
+  });
+  it("the selected value also says so to assistive tech; the cursor does not", () => {
+    expect(open(html("Option", { mark: "□", label: "a", state: "selected", onPick: () => {} }))).toBe('<button class="cm-opt cur" aria-current="true">');
+    expect(html("Option", { mark: 1, label: "a", state: "cursor", onPick: () => {} })).not.toContain("aria-current");
+    expect(html("Option", { mark: 1, label: "a", onPick: () => {} })).not.toContain("aria-current");
+  });
+});
+
+describe("MenuRow", () => {
+  const row = (p: Record<string, unknown>) => html("MenuRow", { onPick: () => {}, label: "CLOSE", ...p });
+  it("a menu row keeps the menu's class form: danger, off, armed, cursor", () => {
+    expect(row({ list: "menu" })).toBe('<div class="menu-item    "><span>CLOSE</span></div>');
+    expect(open(row({ list: "menu", danger: true, state: "armed" }))).toBe('<div class="menu-item danger  armed ">');
+    expect(open(row({ list: "menu", disabled: true, state: "cursor" }))).toBe('<div class="menu-item  off  cur">');
+  });
+  it("a filter row keeps the filter list's class form: danger, cursor", () => {
+    expect(row({ list: "filter", hint: "Ctrl+K" })).toBe('<div class="menu-item  "><span>CLOSE</span><span class="hint">Ctrl+K</span></div>');
+    expect(open(row({ list: "filter", danger: true, state: "cursor" }))).toBe('<div class="menu-item danger cur">');
+  });
+});
+
+describe("InlineEdit", () => {
+  it("is the screen's own field: its class and attributes pass through, the value is the name", () => {
+    const s = html("InlineEdit", { class: "ren", value: "deck", "aria-label": "node name", blur: "cancel", onSave: () => {}, onCancel: () => {} });
+    // (The server renderer pads a spread class with a space; the page sets it as given.)
+    expect(s).toMatch(/^<input class="ren ?" aria-label="node name" value="deck"/);
+  });
+});
+
+describe("NodeSection", () => {
+  it("an open fold with the node's name; a service shows its last error under the body", () => {
+    expect(html("NodeSection", { kind: "settings", name: "deck", children: "B" })).toBe('<details class="acc-server" open><summary><span class="lbl">DECK</span></summary>B</details>');
+    expect(html("NodeSection", { kind: "service", name: "deck", error: "down", children: "B" })).toBe('<details class="acc-server ice-node" open><summary><span class="lbl">DECK</span></summary>B<div class="err">down</div></details>');
+  });
+});
+
+describe("TaskProgress", () => {
+  it("a bar filled to the percentage and the phase; one class for every job", () => {
+    expect(html("TaskProgress", { percent: 40, label: "Receiving" })).toBe('<div class="task-progress"><div class="seg"><i style="width:40%"></i></div><span class="micro">Receiving</span></div>');
+  });
+});
+
+// ---- Source scans -------------------------------------------------------------------
+// They read the source as text, so each one is proved on a planted sample first: a scan
+// that cannot fire is no check.
+
+/** The text from the bracket at `at` to its partner (strings and templates are skipped over). */
+function balanced(src: string, at: number): string {
+  const open = src[at], close = open === "{" ? "}" : open === "(" ? ")" : "]";
+  let depth = 0;
+  for (let i = at; i < src.length; i++) {
+    const c = src[i];
+    if (c === '"' || c === "'") { const j = src.indexOf(c, i + 1); if (j < 0) break; i = j; continue; }
+    if (c === open) depth++;
+    else if (c === close && --depth === 0) return src.slice(at, i + 1);
+  }
+  return src.slice(at);
+}
+
+/**
+ * Every class expression of a source, whatever its form: `class="…"`, `class={…}`,
+ * `className`, `classList={{…}}`, and in code `el.className = …`, `el.classList.add(…)`.
+ */
+function classExprs(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/\b(?:class|className|classList)\s*=\s*|\.classList\.(?:add|toggle|replace)\(/g)) {
+    const i = m.index + m[0].length;
+    if (m[0].endsWith("(")) { out.push(balanced(src, i - 1)); continue; }
+    const c = src[i];
+    if (c === '"' || c === "'" || c === "`") out.push(src.slice(i, src.indexOf(c, i + 1) + 1));
+    else if (c === "{") out.push(balanced(src, i));
+    else out.push(src.slice(i, src.indexOf(";", i) < 0 ? undefined : src.indexOf(";", i)));
+  }
+  return out;
+}
+
+/** The class names an expression can produce: the words of its string literals (a template's `${…}` parts left out). */
+function classTokens(expr: string): Set<string> {
+  const words = new Set<string>();
+  for (const [lit] of expr.matchAll(/"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`/g)) {
+    for (const w of lit.slice(1, -1).replace(/\$\{[^}]*\}/g, " ").split(/\s+/)) if (w) words.add(w);
+  }
+  return words;
+}
+
+/** Class expressions of a source that use any of `names`, unless `allowed` accepts the expression. */
+const classUses = (src: string, names: string[], allowed: (tokens: Set<string>) => boolean = () => false) =>
+  classExprs(src).filter((e) => { const t = classTokens(e); return names.some((n) => t.has(n)) && !allowed(t); });
+
+/** Window, document or element listeners for keys and presses, however they are added. */
+const pressListeners = (src: string) =>
+  [...src.matchAll(/\baddEventListener\(\s*["'`](keydown|keyup|mousedown|pointerdown)["'`]|\.on(keydown|keyup|mousedown|pointerdown)\s*=(?!=)/g)].map((m) => m[0]);
+
+/**
+ * A hand-made armed confirm or a hand-made "focus after the tick": a timer whose callback
+ * focuses or selects, a timer that disarms, a blur handler that disarms by hand.
+ */
+const handTimers = (src: string) => [
+  ...[...src.matchAll(/\b(?:window\.)?(?:setTimeout|requestAnimationFrame)\(/g)].map((m) => balanced(src, m.index + m[0].length - 1)).filter((call) => /\.(focus|select)\(|\b(disarm|setArmed)\b/.test(call)),
+  ...[...src.matchAll(/\bonBlur=\{/g)].map((m) => balanced(src, m.index + m[0].length - 1)).filter((h) => /\bdisarm\b/.test(h)),
+];
+
+describe("the source scans fire on planted samples", () => {
+  it("class expressions in every form", () => {
+    const sample = [
+      '<div class="repo-error x">', "<div class={ok() ? 'a' : \"xfer-warn\"}>", '<div classList={{ "xfer-done": done() }} />',
+      "<div class={`a ${b()} repo-error`} />", 'el.classList.add("xfer-warn")', 'el.className = "repo-error";',
+    ];
+    for (const s of sample) expect(classUses(s, ["repo-error", "xfer-warn", "xfer-done"]), s).toHaveLength(1);
+    expect(classUses('<div class="repo-errors">repo-error</div>', ["repo-error"])).toEqual([]);
+    expect(classUses('<div class={`seg ${x}`}><i /></div>', ["seg"])).toHaveLength(1);
+    expect(classUses('<div class="veil zoom">', ["veil"], (t) => t.has("zoom"))).toEqual([]);
+    expect(classUses('<div class={x ? "veil" : "veil other"}>', ["veil"], (t) => t.has("zoom"))).toHaveLength(1);
+  });
+  it("key and press listeners", () => {
+    for (const s of ['window.addEventListener("keydown", f, true)', "document.addEventListener('mousedown', f)", "el.addEventListener(`pointerdown`, f)", "window.onkeydown = f"]) expect(pressListeners(s), s).toHaveLength(1);
+    expect(pressListeners('window.addEventListener("resize", f); if (window.onkeydown == null) {}')).toEqual([]);
+  });
+  it("hand-made timers that focus or disarm, and blur handlers that disarm", () => {
+    for (const s of [
+      "ref={(el) => setTimeout(() => el.focus(), 0)}", "setTimeout(() => { el.focus(); el.select(); })", "window.setTimeout(() => input?.focus(), 0)",
+      "requestAnimationFrame(() => box.querySelector('x')?.focus())", "setTimeout(() => setArmed(null), 3000)", "onBlur={() => arming.disarm()}",
+    ]) expect(handTimers(s), s).toHaveLength(1);
+    expect(handTimers("setTimeout(() => setHeld(false), 2500); onBlur={() => save()}")).toEqual([]);
   });
 });
 
 describe("one implementation", () => {
   const src = new URL("../", import.meta.url);
   const screens = readFileSync(new URL("styles.css", src), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  const all = readdirSync(src, { recursive: true, encoding: "utf8" }).map((f) => f.replace(/\\/g, "/")).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
+  const tsx = all.filter((f) => f.endsWith(".tsx"));
+  const read = (f: string) => readFileSync(new URL(f, src), "utf8");
+  /** Screens: everything outside the shared controls. */
+  const outsideUi = (fs: string[]) => fs.filter((f) => !f.startsWith("ui/"));
+  const using = (fs: string[], names: string[], allowed?: (t: Set<string>) => boolean) => fs.filter((f) => classUses(read(f), names, allowed).length);
+
+  it("the scans see the tree (the file list is not empty, the samples above are found in it)", () => {
+    expect(tsx.length).toBeGreaterThan(30);
+    expect(using(["ui/Notice.tsx"], ["repo-error"])).toEqual(["ui/Notice.tsx"]);
+    expect(using(["ui/Dialog.tsx"], ["dlgbox"])).toEqual(["ui/Dialog.tsx"]);
+    expect(pressListeners(read("ui/dialogRules.ts"))).toHaveLength(1);
+  });
   it("screens only place the shared controls", () => {
     const look = /(^|;)\s*(color|background[\w-]*|border[\w-]*|clip-path|box-shadow|text-shadow|filter|font[\w-]*|letter-spacing|--ui-[\w-]*)\s*:/;
     const bad = [...screens.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter(([, sel, body]) => /\.ui-/.test(sel) && look.test(body)).map(([rule]) => rule.trim());
     expect(bad).toEqual([]);
   });
   it("the replaced families are gone from the styles and the screens", () => {
-    expect(screens).not.toMatch(/\.(abtn|hs-pill|btn|chip)(?![\w-])/);
-    const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".tsx"));
-    const old = files.filter((f) => /class="(?:[^"]* )?(abtn|hs-pill|btn|chip)[ "]/.test(readFileSync(new URL(f.replace(/\\/g, "/"), src), "utf8")));
-    expect(old).toEqual([]);
+    expect(screens).not.toMatch(/\.(abtn|hs-pill|btn|chip|clone-progress|xfer-progress)(?![\w-])/);
+    expect(using(tsx, ["abtn", "hs-pill", "btn", "chip", "clone-progress", "xfer-progress"])).toEqual([]);
+  });
+  it("every modal dialog is the one Dialog: no screen builds its own veil, box, heading or footer", () => {
+    // The chat's image zoom is a lightbox, not a dialog: it shares the backdrop only.
+    expect(using(tsx.filter((f) => f !== "ui/Dialog.tsx"), ["veil", "addhost-veil", "dlgbox", "dlgt", "dlga", "wiz"], (t) => t.has("zoom"))).toEqual([]);
+  });
+  it("dialog and card notices are the one Notice", () => {
+    expect(using(tsx.filter((f) => f !== "ui/Notice.tsx"), ["repo-error", "xfer-warn", "xfer-done"])).toEqual([]);
+  });
+  it("every on/off switch is the one Switch (the static mark of a gone machine is not a control)", () => {
+    expect(using(tsx.filter((f) => f !== "ui/Switch.tsx"), ["sw"], (t) => t.has("off"))).toEqual([]);
+    expect(tsx.filter((f) => f !== "ui/Switch.tsx").filter((f) => /role=["{'`]*switch/.test(read(f)))).toEqual([]);
+  });
+  it("server sections are the one ServerSection (the run tree and the views)", () => {
+    expect(using(tsx.filter((f) => f !== "ui/ServerSection.tsx"), ["srv-sec", "srv-body"])).toEqual([]);
+  });
+  it("cards that wait for the user are the one ActionCard with CardActions", () => {
+    expect(using(tsx.filter((f) => f !== "ui/Card.tsx"), ["chat-menu", "cm-title", "cm-foot"])).toEqual([]);
+  });
+  it("pick-list options are the one Option", () => {
+    expect(using(tsx.filter((f) => f !== "ui/Option.tsx"), ["cm-opt"])).toEqual([]);
+  });
+  it("popup list rows are the one MenuRow (a list's static \"nothing here\" line is not a row)", () => {
+    expect(using(tsx.filter((f) => f !== "ui/MenuRow.tsx"), ["menu-item"], (t) => t.has("off") && t.size === 2)).toEqual([]);
+  });
+  it("node sections in Deck Config are the one NodeSection", () => {
+    expect(using(tsx.filter((f) => f !== "ui/NodeSection.tsx"), ["acc-server"])).toEqual([]);
+  });
+  it("job progress is the one TaskProgress (QuotaBar stays the quota gauge)", () => {
+    expect(using(tsx.filter((f) => f !== "ui/TaskProgress.tsx"), ["seg", "task-progress"])).toEqual([]);
+  });
+  it("two-step confirms and late focus go through createArmed / focusSoon: no hand-made timer focuses or disarms", () => {
+    expect(outsideUi(all).filter((f) => handTimers(read(f)).length).map((f) => `${f}: ${handTimers(read(f))[0]}`)).toEqual([]);
+  });
+  it("key and press listeners are the shared ones (Dialog, listenWindowKeys, listenOutsidePress), except the app's own", () => {
+    // App: the global shortcuts. ChatView: the image zoom (a lightbox, not a dialog).
+    // TerminalView: a left press inside xterm stays there (selection), it does not close anything.
+    const allowed: Record<string, number> = { "App.tsx": 1, "components/ChatView.tsx": 1, "components/TerminalView.tsx": 1 };
+    const found = Object.fromEntries(outsideUi(all).map((f) => [f, pressListeners(read(f)).length]).filter(([, n]) => n));
+    expect(found).toEqual(allowed);
+  });
+  it("the text prompt exists once (no local PromptBox copies)", () => {
+    const copies = tsx.filter((f) => f !== "components/PromptBox.tsx").filter((f) => /(const|function)\s+PromptBox\b/.test(read(f)));
+    expect(copies).toEqual([]);
   });
 });

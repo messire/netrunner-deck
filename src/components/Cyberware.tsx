@@ -2,7 +2,7 @@ import { For, Show, createResource, createSignal } from "solid-js";
 import { api } from "../api";
 import { logLines, pluginHooks, unknownMethod, type PluginInfo, type PluginLog } from "../ice";
 import { wording } from "../lexicon/copy";
-import { Badge, Button } from "../ui";
+import { Badge, Button, NodeSection, Switch } from "../ui";
 
 /**
  * PREFERENCES › CYBERWARE: the plugins of each connected server (Herdr's
@@ -42,8 +42,7 @@ function Node(p: { id: string; name: string }) {
   };
   const install = () => { const dir = path().trim(); if (dir) call("plugin.link", { path: dir, enabled: true }, () => setPath("")); };
   return (
-    <details class="acc-server ice-node" open>
-      <summary><span class="lbl">{p.name.toUpperCase()}</span></summary>
+    <NodeSection kind="service" name={p.name} error={error()}>
       <Show when={plugins()} fallback={
         <p class="micro">{list.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.cyberware.unsupported : wording.cyberware.unreachable(failure() ?? "")}</p>}>
         {(ps) => (
@@ -58,8 +57,7 @@ function Node(p: { id: string; name: string }) {
                       <span class="micro" title={x.description ?? undefined}>{pluginHooks(x) || x.description || x.plugin_id}</span>
                       <Button size="compact" onClick={() => setOpen(open() === x.plugin_id ? null : x.plugin_id)}>{wording.cyberware.log}</Button>
                       <Button size="compact" variant="danger" disabled={busy()} onClick={() => call("plugin.unlink", { plugin_id: x.plugin_id })}>{wording.cyberware.remove}</Button>
-                      <button class="sw" role="switch" aria-checked={x.enabled} aria-label={wording.cyberware.toggle(x.name)} disabled={busy()}
-                              onClick={() => call(x.enabled ? "plugin.disable" : "plugin.enable", { plugin_id: x.plugin_id })} />
+                      <Switch checked={x.enabled} label={wording.cyberware.toggle(x.name)} disabled={busy()} onChange={(on) => call(on ? "plugin.enable" : "plugin.disable", { plugin_id: x.plugin_id })} />
                     </div>
                     <For each={x.warnings ?? []}>{(w) => <div class="err">{w}</div>}</For>
                     <Show when={open() === x.plugin_id}>
@@ -77,7 +75,6 @@ function Node(p: { id: string; name: string }) {
           </>
         )}
       </Show>
-      <Show when={error()}>{(e) => <div class="err">{e()}</div>}</Show>
-    </details>
+    </NodeSection>
   );
 }

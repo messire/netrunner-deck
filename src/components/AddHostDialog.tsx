@@ -1,7 +1,7 @@
-import { For, Show, createSignal, onMount } from "solid-js";
+import { For, Show, createSignal } from "solid-js";
 import { machineErrorOf, validateHostForm, type HostForm, type Probed } from "../servers";
 import { wording } from "../lexicon/copy";
-import { Badge, Button } from "../ui";
+import { Badge, Button, Dialog } from "../ui";
 
 /**
  * SERVERS → + ADD: a machine by user, host and port. CHECK lists its servers
@@ -23,7 +23,6 @@ export default function AddHostDialog(p: {
   /** The fields the shown result belongs to (editing them drops it). */
   let checkedFor = "";
   let user!: HTMLInputElement;
-  onMount(() => setTimeout(() => user.focus(), 0));
 
   const set = (k: keyof HostForm, v: string) => {
     setForm({ ...form(), [k]: v });
@@ -69,58 +68,55 @@ export default function AddHostDialog(p: {
     if (s.has(socket)) s.delete(socket); else s.add(socket);
     setChecked(s);
   };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); p.onClose(); }
-    else if (e.key === "Enter" && (e.target as HTMLElement).tagName === "INPUT" && (e.target as HTMLInputElement).type !== "checkbox") {
-      e.preventDefault(); e.stopPropagation();
-      if (found()?.length && JSON.stringify(form()) === checkedFor) add(); else check();
-    }
+  /** Enter in a text field checks, or adds what was checked; elsewhere (a checkbox, a button) it keeps its own meaning. */
+  const onEnter = (e: { target?: EventTarget | null }) => {
+    const t = e.target as HTMLInputElement | null;
+    if (t?.tagName !== "INPUT" || t.type === "checkbox") return false;
+    if (found()?.length && JSON.stringify(form()) === checkedFor) add(); else check();
   };
   const field = (k: keyof HostForm, label: string, extra: Record<string, unknown> = {}) => (
     <label class={`hf ${k}${bad()?.field === k ? " bad" : ""}`}>
       <span class="micro">{label}</span>
-      <input value={form()[k]} onInput={(e) => set(k, e.currentTarget.value)} spellcheck={false} autocomplete="off"
+      <input class="ui-field" value={form()[k]} onInput={(e) => set(k, e.currentTarget.value)} spellcheck={false} autocomplete="off"
              aria-label={label} aria-invalid={bad()?.field === k} disabled={!!busy()} {...extra} />
     </label>
   );
 
   return (
-    <div class="veil addhost-veil" onMouseDown={(e) => { if (e.target === e.currentTarget) p.onClose(); }}>
-      <div class="dlgbox addhost" role="dialog" aria-modal="true" aria-label={wording.addNode.title} onKeyDown={onKey}>
-        <div class="dlgt">▞ {wording.addNode.title} <span class="crumb">{wording.addNode.about}</span></div>
-        <div class="hrow">
-          {field("user", "USER", { ref: (el: HTMLInputElement) => (user = el), placeholder: "dev" })}
-          <span class="at">@</span>
-          {field("host", "HOST / ADDRESS", { placeholder: "build-box.example.com" })}
-          <span class="at">:</span>
-          {field("port", "PORT", { inputmode: "numeric", placeholder: "22" })}
-        </div>
-        <Show when={bad()}>{(b) => <div class="herr" role="alert">{b().error}</div>}</Show>
-        <Show when={busy() === "check"}>
-          <div class="hbusy micro">{wording.addNode.busy}</div>
-        </Show>
-        <Show when={error()}>{(e) => <div class="herr" role="alert" title={e()}>{machineErrorOf(e())}<span class="raw">{e()}</span></div>}</Show>
-        <Show when={found()}>{(list) => (
-          <div class="hfound">
-            <div class="micro">{wording.addNode.found(list().length)}</div>
-            <For each={list()}>{(s) => (
-              <label class={`hsrv${s.connected ? " on" : ""}`}>
-                <input type="checkbox" checked={s.connected || checked().has(s.socket)} disabled={s.connected || !!busy()} onChange={() => toggle(s.socket)} aria-label={wording.addNode.pick(s.name)} />
-                <span class="nm">{s.name}<span class="addr">{s.socket}</span></span>
-                <Badge>{s.kind}</Badge>
-                <span class="ver">{s.version ? `${s.version}${s.protocol != null ? ` · p${s.protocol}` : ""}` : "—"}</span>
-                <Show when={s.connected}><Badge tone="success">{wording.addNode.linked}</Badge></Show>
-              </label>
-            )}</For>
-          </div>
-        )}</Show>
-        <div class="dlga">
-          <span class="micro">Enter · Esc</span><span class="sp" />
-          <Button onClick={p.onClose}>CANCEL</Button>
-          <Button disabled={!!busy()} onClick={check}>{busy() === "check" ? "CHECKING…" : "CHECK"}</Button>
-          <Button variant="primary" disabled={!!busy() || !found()?.length || !checked().size} onClick={add}>{busy() === "add" ? wording.addNode.adding : wording.addNode.ok}</Button>
-        </div>
+    <Dialog onClose={() => p.onClose()} layer="over-panel" class="addhost" label={wording.addNode.title} dismiss="press" keys="box"
+      onEnter={onEnter} initialFocus={() => user} focus="next-tick"
+      title={<>▞ {wording.addNode.title}</>} crumb={wording.addNode.about} hint="Enter · Esc"
+      actions={<>
+        <Button onClick={() => p.onClose()}>CANCEL</Button>
+        <Button disabled={!!busy()} onClick={check}>{busy() === "check" ? "CHECKING…" : "CHECK"}</Button>
+        <Button variant="primary" disabled={!!busy() || !found()?.length || !checked().size} onClick={add}>{busy() === "add" ? wording.addNode.adding : wording.addNode.ok}</Button>
+      </>}>
+      <div class="hrow">
+        {field("user", "USER", { ref: (el: HTMLInputElement) => (user = el), placeholder: "dev" })}
+        <span class="at">@</span>
+        {field("host", "HOST / ADDRESS", { placeholder: "build-box.example.com" })}
+        <span class="at">:</span>
+        {field("port", "PORT", { inputmode: "numeric", placeholder: "22" })}
       </div>
-    </div>
+      <Show when={bad()}>{(b) => <div class="herr" role="alert">{b().error}</div>}</Show>
+      <Show when={busy() === "check"}>
+        <div class="hbusy micro">{wording.addNode.busy}</div>
+      </Show>
+      <Show when={error()}>{(e) => <div class="herr" role="alert" title={e()}>{machineErrorOf(e())}<span class="raw">{e()}</span></div>}</Show>
+      <Show when={found()}>{(list) => (
+        <div class="hfound">
+          <div class="micro">{wording.addNode.found(list().length)}</div>
+          <For each={list()}>{(s) => (
+            <label class={`hsrv${s.connected ? " on" : ""}`}>
+              <input type="checkbox" checked={s.connected || checked().has(s.socket)} disabled={s.connected || !!busy()} onChange={() => toggle(s.socket)} aria-label={wording.addNode.pick(s.name)} />
+              <span class="nm">{s.name}<span class="addr">{s.socket}</span></span>
+              <Badge>{s.kind}</Badge>
+              <span class="ver">{s.version ? `${s.version}${s.protocol != null ? ` · p${s.protocol}` : ""}` : "—"}</span>
+              <Show when={s.connected}><Badge tone="success">{wording.addNode.linked}</Badge></Show>
+            </label>
+          )}</For>
+        </div>
+      )}</Show>
+    </Dialog>
   );
 }

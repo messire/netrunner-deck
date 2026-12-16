@@ -1,5 +1,6 @@
-import { For, createEffect, createMemo, createSignal, onCleanup, onMount } from "solid-js";
+import { For, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
+import { MenuRow, cursorAfter, digitPick, focusSoon, listenOutsidePress } from "../ui";
 
 /** One palette entry; `keys` are extra words the filter matches (ids, agent names). */
 export interface PaletteItem {
@@ -25,7 +26,9 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
     const words = q().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return p.items;
     return p.items.filter((it) => {
-      const hay = `${it.label} ${it.hint ?? ""} ${it.keys ?? ""}`.toLowerCase();
+      // Not tracked: `keys` hold every lexicon set's words, so a switch finds the same entries
+      // and must not re-filter (that would put the cursor back on the first row).
+      const hay = untrack(() => `${it.label} ${it.hint ?? ""} ${it.keys ?? ""}`).toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   });
@@ -35,36 +38,30 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); p.onClose(); return; }
-    if (e.key === "ArrowDown") { e.preventDefault(); setCur((c) => Math.min(shown().length - 1, c + 1)); return; }
-    if (e.key === "ArrowUp") { e.preventDefault(); setCur((c) => Math.max(0, c - 1)); return; }
+    const to = cursorAfter(e.key, cur(), shown().length, "clamp");
+    if (to !== null) { e.preventDefault(); setCur(to); return; }
     if (e.key === "Enter") { e.preventDefault(); run(shown()[cur()]); return; }
-    if (p.digits && q() === "" && /^[1-9]$/.test(e.key)) {
-      const it = p.items[Number(e.key) - 1];
-      if (it) { e.preventDefault(); run(it); }
-    }
+    const n = p.digits && q() === "" ? digitPick(e.key, p.items.length) : null;
+    if (n !== null) { e.preventDefault(); run(p.items[n]); }
   };
 
   onMount(() => {
     // Focus after the keydown that opened us has fully dispatched; focusing
     // synchronously inside that handler loses to xterm's textarea.
-    setTimeout(() => input.focus(), 0);
-    const onDown = (e: MouseEvent) => { if (!(e.target as HTMLElement).closest(".palette")) p.onClose(); };
-    window.addEventListener("mousedown", onDown, true);
-    onCleanup(() => window.removeEventListener("mousedown", onDown, true));
+    focusSoon(() => input);
+    onCleanup(listenOutsidePress(window, (t) => !!t.closest(".palette"), () => p.onClose()));
   });
 
   return (
     <div class="palette-backdrop">
       <div class="palette" onKeyDown={onKey}>
         <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
-        <input ref={input} class="palette-input" value={q()} onInput={(e) => setQ(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
+        <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => setQ(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">
           <For each={shown()} fallback={<div class="menu-item off">nothing matches</div>}>
             {(it, i) => (
-              <div class={`menu-item ${it.danger ? "danger" : ""} ${i() === cur() ? "cur" : ""}`} onMouseEnter={() => setCur(i())} onClick={() => run(it)}>
-                <span>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}{it.label}</span>
-                {it.hint ? <span class="hint">{it.hint}</span> : null}
-              </div>
+              <MenuRow list="filter" danger={it.danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => setCur(i())} onPick={() => run(it)}
+                label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}{it.label}</>} hint={it.hint} />
             )}
           </For>
         </div>

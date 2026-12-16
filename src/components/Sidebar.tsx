@@ -10,7 +10,8 @@ import {
 } from "../tree";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, QuotaBar } from "../ui";
+import { Badge, InlineEdit, QuotaBar, ServerSection } from "../ui";
+import { effectOn, tokenValue } from "../theme/engine";
 
 export interface SwitchError { number: number; message: string }
 
@@ -132,11 +133,13 @@ export default function Sidebar(p: Props) {
     setNodeModes({});
     saveNodeModes(storage(), {});
   });
-  const MODE_LABEL: Record<TreeMode, string> = { closed: "", active: `◆ ${lexicon.states.active}`, all: "ALL" };
+  const modeLabel = (m: TreeMode) => ({ closed: "", active: `◆ ${lexicon.states.active}`, all: "ALL" })[m];
   // The mode badge flashes once when SESSIONS changes mode (a new badge is drawn when it appears).
   let modeBadge: HTMLElement | undefined;
-  createEffect(on(mode, () => queueMicrotask(() => modeBadge?.isConnected && pulseBadge(modeBadge)), { defer: true }));
-  const MODE_HINT: Record<TreeMode, string> = wording.sidebar.modeHint;
+  let badgePulse: Animation | undefined;
+  createEffect(on(mode, () => queueMicrotask(() => { if (modeBadge?.isConnected) badgePulse = pulseBadge(modeBadge); }), { defer: true }));
+  createEffect(() => { if (!effectOn("pulse")) { badgePulse?.cancel(); badgePulse = undefined; } });
+  const modeHint = (m: TreeMode) => wording.sidebar.modeHint[m];
   /** Repository / worktree toggle: the section arrow (▶ closed, turned ▼ for everything), a diamond for active only. */
   const MODE_ARROW: Record<TreeMode, string> = { closed: "arr", active: "arr dia", all: "arr on" };
   const seen = (n: Node | SessionNode) => mode() !== "active" || isActive(n);
@@ -235,7 +238,7 @@ export default function Sidebar(p: Props) {
           )}</Show>
           <span class="wt-line" />
           <span class="wt-cnt">{String(q.s.tabs.length).padStart(2, "0")}</span>
-          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.s.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
+          <button class="tg" title={modeHint(m())} onClick={(e) => cycleNode(q.s.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="wt-body">
@@ -252,12 +255,12 @@ export default function Sidebar(p: Props) {
     const m = () => repoMode(q.r);
     return (
       <div class="rp">
-        <div class={`rp-hd ${m() === "closed" && contains(q.r, p.selectedPane) ? "sel" : ""}`} title={MODE_HINT[m()]}
+        <div class={`rp-hd ${m() === "closed" && contains(q.r, p.selectedPane) ? "sel" : ""}`} title={modeHint(m())}
              onClick={(e) => cycleNode(q.r.id, m(), e)} onContextMenu={(e) => { e.preventDefault(); p.onRepoMenu?.(e, q.r); }}>
           <i class="rp-ac tl" /><i class="rp-ac br" /><i class="rp-dash t" /><i class="rp-dash b" />
           <span class="nm">{q.r.label}</span>
           <span class="cnt">{q.r.spaces.length}·{q.r.agents}</span>
-          <button class="tg" title={MODE_HINT[m()]} onClick={(e) => cycleNode(q.r.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
+          <button class="tg" title={modeHint(m())} onClick={(e) => cycleNode(q.r.id, m(), e)}><i class={MODE_ARROW[m()]} /></button>
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
@@ -276,7 +279,7 @@ export default function Sidebar(p: Props) {
   return (
     <aside class="side">
       <div class="plate-row">
-        <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={MODE_LABEL[mode()]} badgeRef={(el) => (modeBadge = el)} title={MODE_HINT[mode()]} onClick={cycleMode} />
+        <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> {wording.sidebar.runWord}</span>
@@ -318,23 +321,16 @@ export default function Sidebar(p: Props) {
               const secRoots = kept(() => buildTree(sec().tree), "id");
               const panes = () => sec().tree?.panes.length ?? 0;
               return (
-                <div class={`srv-sec ${sec().error ? "down" : ""}`}>
-                  <div class="row srv" title={`${sec().error ?? sec().name} · click to ${srvFolded()[id] ? "unfold" : "fold"}`} onClick={(e) => foldServer(id, e)}>
-                    <button class="car cy" title={srvFolded()[id] ? "expand" : "collapse"} aria-expanded={!srvFolded()[id]} onClick={(e) => foldServer(id, e)}>{srvFolded()[id] ? "▸" : "▾"}</button>
-                    <span class={`dot ${sec().error ? "bad" : sec().connecting ? "wait" : "ok"}`} aria-hidden="true" />
-                    <span class="nm">{sec().name.toUpperCase()}</span>
+                <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
+                  folded={!!srvFolded()[id]} onFold={(e) => foldServer(id, e)} title={`${sec().error ?? sec().name} · click to ${srvFolded()[id] ? "unfold" : "fold"}`}
+                  marks={<>
                     <Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>
                     <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}>+</button>
-                    <span class="cnt">{panes()}</span>
-                  </div>
-                  <Reveal when={!srvFolded()[id]}>
-                    <div class="srv-body" inert={!!sec().error} aria-disabled={!!sec().error}>
-                      <Roots roots={secRoots()} />
-                      <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
-                      <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
-                    </div>
-                  </Reveal>
-                </div>
+                  </>} count={panes()}>
+                  <Roots roots={secRoots()} />
+                  <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
+                  <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
+                </ServerSection>
               );
             }}</For>
           </div>
@@ -365,7 +361,7 @@ export default function Sidebar(p: Props) {
       </Reveal>
       <Reveal when={!accountsFolded()}>
       <Show when={p.accountsError}>
-        {(e) => <div class="row micro" style="color:var(--red)" title={e()}>{wording.sidebar.identitiesError(e())}</div>}
+        {(e) => <div class="row micro" style="color:var(--text-danger)" title={e()}>{wording.sidebar.identitiesError(e())}</div>}
       </Show>
       <Show when={p.accounts?.managed === false}>
         <div class="row micro" title={wording.sidebar.unmanagedHint}>{wording.sidebar.unmanaged}</div>
@@ -389,7 +385,7 @@ export default function Sidebar(p: Props) {
                       <AccountNameInput account={a} />
                     </Show></span>
                     <Show when={a.active} fallback={<span class="tag">{busy() ? wording.sidebar.switching : ""}</span>}><span class="act">◆ {lexicon.states.active}</span></Show></div>
-                  <Show when={failed()}>{(m) => <div class="micro" style="color:var(--red)" title={m()}>{wording.sidebar.switchFailed(m())}</div>}</Show>
+                  <Show when={failed()}>{(m) => <div class="micro" style="color:var(--text-danger)" title={m()}>{wording.sidebar.switchFailed(m())}</div>}</Show>
                   <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                   <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                 </div>
@@ -410,20 +406,11 @@ export default function Sidebar(p: Props) {
 
 /** Edits an account's name in place: Enter or leaving the field saves, Esc cancels, empty brings back the default. */
 function AccountNameInput(p: { account: Account }) {
-  let done = false;
-  const finish = (value: string | null) => {
-    if (done) return;
-    done = true;
-    if (value !== null) setAccountName(p.account.email, value);
-    setRenamingAccount(null);
-  };
   return (
-    <input class="acc acc-edit" value={accountName(p.account.email) ?? accountLabel(p.account)} spellcheck={false}
+    <InlineEdit class="acc acc-edit" value={accountName(p.account.email) ?? accountLabel(p.account)} spellcheck={false} blur="save"
       title="Enter to save · Esc to cancel · empty for the default name"
-      ref={(el) => setTimeout(() => { el.focus(); el.select(); })}
-      onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") finish(e.currentTarget.value); else if (e.key === "Escape") finish(null); }}
-      onBlur={(e) => finish(e.currentTarget.value)} />
+      onClick={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}
+      onSave={(v) => { setAccountName(p.account.email, v); setRenamingAccount(null); }} onCancel={() => setRenamingAccount(null)} />
   );
 }
 
@@ -439,15 +426,13 @@ function SectionHead(p: { label: string; open: boolean; badge?: string; badgeRef
   );
 }
 
-/** One short glow on a section header's mode badge; nothing under reduced motion. */
-function pulseBadge(el: HTMLElement) {
-  if (reducedMotion()) return;
-  const calm = { textShadow: "0 0 0 rgba(103,224,227,0)", filter: "brightness(1)" };
-  el.animate([calm, { textShadow: "0 0 8px rgba(103,224,227,.95)", filter: "brightness(1.7)", offset: 0.3 }, calm], { duration: 420, easing: "ease-out" });
+/** One short glow on a section header's mode badge: the theme's `pulse` effect (off: nothing, and a running one is cancelled). */
+function pulseBadge(el: HTMLElement): Animation | undefined {
+  if (!effectOn("pulse")) return undefined;
+  // A transparent start blends like the old transparent cyan (premultiplied); the glow's colour is the theme's.
+  const calm = { textShadow: "0 0 0 transparent", filter: "brightness(1)" };
+  return el.animate([calm, { textShadow: `0 0 8px ${tokenValue("fx-badge-glow")}`, filter: "brightness(1.7)", offset: 0.3 }, calm], { duration: 420, easing: "ease-out" });
 }
-
-/** The user asked for less motion. */
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /** red = working · yellow = waiting for you · teal = stopped recently · dark = idle · outline = shell. */
 function cellClass(c: { pane?: Pane; status: AgentStatus; last: number }, now: number): string {

@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { dotOf, labelOf, type ServerView } from "../servers";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
+import { cursorAfter, focusSoon, listenOutsidePress } from "../ui";
 export { dotOf } from "../servers";
 
 /** What the deck tab shows: every connected server, or one. */
@@ -29,8 +30,8 @@ export default function ServerMenu(p: {
   const items = () => [...box.querySelectorAll<HTMLElement>("[role^=menuitem]:not([aria-disabled=true])")];
   const move = (d: number) => {
     const xs = items();
-    const i = xs.indexOf(document.activeElement as HTMLElement);
-    xs[(i + d + xs.length) % xs.length]?.focus();
+    const to = cursorAfter(d > 0 ? "ArrowDown" : "ArrowUp", xs.indexOf(document.activeElement as HTMLElement), xs.length, "wrap");
+    if (to !== null) xs[to]?.focus();
   };
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); p.onClose(); }
@@ -39,10 +40,9 @@ export default function ServerMenu(p: {
   };
   const [ready, setReady] = createSignal(false);
   onMount(() => {
-    setTimeout(() => { (box.querySelector<HTMLElement>("[aria-checked=true]") ?? items()[0])?.focus(); setReady(true); }, 0);
-    const onDown = (e: MouseEvent) => { const t = e.target as HTMLElement; if (!t.closest(".srv-menu") && !t.closest(".vtab.deck")) p.onClose(); };
-    window.addEventListener("mousedown", onDown, true);
-    onCleanup(() => window.removeEventListener("mousedown", onDown, true));
+    focusSoon(() => box.querySelector<HTMLElement>("[aria-checked=true]") ?? items()[0], { then: () => setReady(true) });
+    // The DECK tab opened it and toggles it: a press there is not "outside".
+    onCleanup(listenOutsidePress(window, (t) => !!t.closest(".srv-menu") || !!t.closest(".vtab.deck"), () => p.onClose()));
   });
   const pick = (fn: () => void) => { p.onClose(); fn(); };
   const total = () => p.connected.reduce((n, s) => n + p.panes(s.id), 0);

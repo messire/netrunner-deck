@@ -53,6 +53,7 @@ export function Pulse(p: { tree?: Tree }) {
   return (
     <div class="pulse-strip">
       <span class="r" title={wording.title.pulse}>{pulse()}</span><span class="m">▕</span>
+      {/* The decoration stays in every set; a set without the sign leaves only its phrase out. */}
       <Glitch text={wording.title.afterlife(lexicon.flavor.afterlife)} />
     </div>
   );

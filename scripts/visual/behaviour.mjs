@@ -1,0 +1,699 @@
+#!/usr/bin/env node
+/**
+ * Dialog behaviour in the running app (the browser stand-in, as capture.mjs drives it).
+ *
+ *   node scripts/visual/behaviour.mjs --url http://localhost:PORT [--chrome PATH] [--only test,test]
+ *
+ * The unit tests run without a DOM; this opens real dialogs and checks what a person does
+ * with them: Esc closes, one Enter is one action, a busy dialog holds Esc and the backdrop,
+ * the backdrop closes on a click or on a press as the dialog says, the keyboard starts in
+ * the first field, the window's keydown listeners are back to where they were once a
+ * dialog closes (counted by an init script that wraps window.addEventListener /
+ * removeEventListener), an input method's Enter and Esc are left to it, and an armed
+ * confirm disarms when the focus leaves it. Theme and lexicon switches keep the UI in place; a
+ * theme switch with a terminal streaming output keeps its xterm instances, buffer and selection
+ * and starts no read, subscription or command of its own (the stand-in counts them:
+ * `window.__deckCalls`, src/tauri.ts).
+ * Prints one line per check and exits 1 if any failed.
+ */
+import { FIXED_TIME } from "./scenarios.mjs";
+import { PageErrors, launchChrome, loadScenario, newScenarioPage, settle, warmUp } from "./standin.mjs";
+
+const args = process.argv.slice(2);
+const opt = (name, dflt) => { const i = args.indexOf(`--${name}`); return i >= 0 ? args[i + 1] : dflt; };
+const url = (opt("url") ?? "").replace(/\/$/, "");
+if (!url) { console.error("usage: node behaviour.mjs --url http://localhost:PORT [--chrome /usr/bin/google-chrome]"); process.exit(2); }
+const chrome = opt("chrome", process.env.CHROME_PATH || "/usr/bin/google-chrome");
+// --only name,name: run only these tests (by the name given to `run`).
+const only = opt("only") ? new Set(opt("only").split(",")) : null;
+
+const CHAT = { "deck.selectedPane": "deck-server/try|w1:p2" };
+const TERM = { "deck.selectedPane": "herdr|w1:p1" };
+
+/** Page-side: counts the window's live keydown listeners (a listener and its capture flag are one). */
+const countKeyListeners = () => {
+  const live = new Map();
+  const capture = (o) => (typeof o === "boolean" ? o : !!o?.capture);
+  const add = window.addEventListener.bind(window), remove = window.removeEventListener.bind(window);
+  window.addEventListener = (type, l, o) => {
+    if (type === "keydown" && l) { const caps = live.get(l) ?? new Set(); caps.add(capture(o)); live.set(l, caps); }
+    return add(type, l, o);
+  };
+  window.removeEventListener = (type, l, o) => {
+    if (type === "keydown" && l) { const caps = live.get(l); caps?.delete(capture(o)); if (caps && !caps.size) live.delete(l); }
+    return remove(type, l, o);
+  };
+  window.__keydownListeners = () => [...live.values()].reduce((n, c) => n + c.size, 0);
+};
+
+const results = [];
+const emit = ({ name, ok, detail }) => { results.push({ name, ok }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? `  (${detail})` : ""}`); };
+// A test's checks are held until its attempt counts (see run).
+let held = null;
+const check = (name, ok, detail = "") => { const r = { name, ok, detail }; if (held) held.push(r); else emit(r); };
+
+const browser = await launchChrome(chrome);
+await warmUp(browser, url);
+
+/**
+ * One fresh page per test, loaded like a capture scenario, with the listener counter. An attempt
+ * whose load had page errors, or under which Vite re-optimised its dependencies, does not count:
+ * its checks are dropped and the test runs again from scratch (up to 3 times; the last one counts).
+ */
+async function run(name, sc, body) {
+  if (only && !only.has(name)) return;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    held = [];
+    const again = await runOnce(name, sc, body, attempt === 3);
+    const checks = held;
+    held = null;
+    if (!again) { checks.forEach(emit); return; }
+    console.log(`retry ${name} (attempt ${attempt + 1})`);
+  }
+}
+
+/** True when the attempt should be run again (and `last` is not set). */
+async function runOnce(name, sc, body, last) {
+  const { context, page, ctx, errors } = await newScenarioPage(browser, 1);
+  const flake = () => !last && errors.some((e) => e.includes("[vite] optimized dependencies changed"));
+  try {
+    await loadScenario(page, ctx, { name, init: countKeyListeners, ...sc }, { url, fixedTime: FIXED_TIME });
+    const t = {
+      page,
+      settle: (ms = 600) => settle(page, ctx, ms),
+      /** Elements that match and are not the dead copy of a closed one (Reveal leaves it inert while it fades). */
+      live: (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => !e.closest("[inert]")).length),
+      keys: () => page.evaluate(() => window.__keydownListeners()),
+      active: () => page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName ?? "", text: (a?.textContent ?? "").trim(), cls: a?.className ?? "", sel: a && "selectionStart" in a ? [a.selectionStart, a.selectionEnd, a.value.length] : null }; }),
+      focusedIn: (sel) => page.evaluate((s) => !!document.activeElement?.closest(s), sel),
+      /** A press on the veil, outside the box: the top left corner of the window. */
+      veil: { x: 6, y: 6 },
+    };
+    await body(t);
+    if (flake()) return true;
+    if (errors.length) check(`${name}: no page errors`, false, errors.join(" | "));
+  } catch (e) {
+    if (flake() || (!last && e instanceof PageErrors)) return true;
+    check(`${name}: ran`, false, String(e.message ?? e).split("\n")[0]);
+  } finally {
+    await context.close();
+  }
+  return false;
+}
+
+// NEW TAB: window keys, keyStop all, click on the backdrop, focus now.
+await run("new-tab", { storage: TERM }, async (t) => {
+  const box = ".dlgbox.newtab";
+  const keys0 = await t.keys();
+  const tabs = () => t.live(".tabs .tab:not(.add)");
+  const tabs0 = await tabs();
+  await t.page.click(".tabs .tab.add"); await t.settle();
+  check("new tab: opens", (await t.live(box)) === 1);
+  check("new tab: the keyboard starts in its field", await t.focusedIn(`${box} input.arc-q`));
+  check("new tab: its window keydown listener is added", (await t.keys()) === keys0 + 1, `${keys0} → ${await t.keys()}`);
+  // An input method's Enter and Esc are its own.
+  await t.page.evaluate(() => { for (const key of ["Enter", "Escape"]) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true })); });
+  await t.settle();
+  check("new tab: Enter and Esc of a composing IME do nothing", (await t.live(box)) === 1 && (await tabs()) === tabs0);
+  await t.page.keyboard.press("Enter"); await t.settle(1500);
+  check("new tab: one Enter opens one tab and closes the dialog", (await tabs()) === tabs0 + 1 && (await t.live(box)) === 0, `tabs ${tabs0} → ${await tabs()}`);
+  check("new tab: the listener is gone after Enter closed it", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+  await t.page.keyboard.press("Enter"); await t.settle(1500);
+  check("new tab: an Enter after closing does nothing more", (await tabs()) === tabs0 + 1);
+
+  await t.page.click(".tabs .tab.add"); await t.settle();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("new tab: Esc closes", (await t.live(box)) === 0);
+  check("new tab: the listener is gone after Esc", (await t.keys()) === keys0);
+
+  await t.page.click(".tabs .tab.add"); await t.settle();
+  await t.page.mouse.move(t.veil.x, t.veil.y); await t.page.mouse.down(); await t.settle(100);
+  check("new tab (click): a press alone on the backdrop does not close", (await t.live(box)) === 1);
+  await t.page.mouse.up(); await t.settle();
+  check("new tab (click): a click on the backdrop closes", (await t.live(box)) === 0);
+  await t.page.click(".tabs .tab.add"); await t.settle();
+  await t.page.click(`${box} input.arc-q`); await t.settle(100);
+  check("new tab (click): a click inside the box does not close", (await t.live(box)) === 1);
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("new tab: listeners back to the start after three openings", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+});
+
+// RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
+await run("rename", { storage: TERM }, async (t) => {
+  const keys0 = await t.keys();
+  const open = async () => { await t.page.click('.side .ss:has(.nm:text-is("tests"))', { button: "right" }); await t.settle(); await t.page.click('.menu >> text="RENAME"'); await t.settle(); };
+  await open();
+  check("rename: opens", (await t.live(".veil .dlgbox")) === 1);
+  const a = await t.active();
+  check("rename: the keyboard starts in its field, the name selected", a.tag === "INPUT" && !!a.sel && a.sel[0] === 0 && a.sel[1] === a.sel[2] && a.sel[2] > 0, JSON.stringify(a.sel));
+  check("rename: keys in the box add no window listener", (await t.keys()) === keys0);
+  await t.page.keyboard.type("renamed"); await t.page.keyboard.press("Enter"); await t.settle(1500);
+  check("rename: Enter submits and closes", (await t.live(".veil .dlgbox")) === 0);
+  await open();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("rename: Esc closes", (await t.live(".veil .dlgbox")) === 0);
+  check("rename: listeners back to the start", (await t.keys()) === keys0);
+});
+
+// ADD NODE (over Deck Config): box keys, press on the backdrop, focus on the next tick.
+await run("add-node", {}, async (t) => {
+  const box = ".dlgbox.addhost";
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  const keys0 = await t.keys();
+  const open = async () => { await t.page.click('.prefs button:has-text("ADD NODE")'); await t.settle(); };
+  await open();
+  check("add node: opens over Deck Config", (await t.live(box)) === 1 && (await t.live(".prefs")) === 1);
+  check("add node: the keyboard starts in USER (after the tick)", await t.focusedIn(`${box} label.hf.user`));
+  check("add node: keys in the box add no window listener", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+  // A selection dragged out of a field and released on the backdrop does not close it.
+  const r = await t.page.locator(`${box} label.hf.user input`).boundingBox();
+  await t.page.mouse.move(r.x + 5, r.y + r.height / 2); await t.page.mouse.down();
+  await t.page.mouse.move(t.veil.x, t.veil.y, { steps: 4 }); await t.page.mouse.up(); await t.settle();
+  check("add node (press): a drag released on the backdrop does not close", (await t.live(box)) === 1);
+  await t.page.mouse.move(t.veil.x, t.veil.y); await t.page.mouse.down(); await t.settle(100);
+  check("add node (press): a press on the backdrop closes at once", (await t.live(box)) === 0);
+  await t.page.mouse.up(); await t.settle();
+  check("add node: Deck Config stays open under it", (await t.live(".prefs")) === 1);
+  await open();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("add node: Esc closes it, not Deck Config", (await t.live(box)) === 0 && (await t.live(".prefs")) === 1);
+  check("add node: listeners back to the start", (await t.keys()) === keys0);
+});
+
+// + ADD IDENTITY: busy while the sign-in starts (the stand-in answers only when the clock moves).
+await run("add-identity", { storage: CHAT }, async (t) => {
+  const box = ".dlgbox.signin-box";
+  const keys0 = await t.keys();
+  await t.page.locator('.side .plate.sec:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await t.settle();
+  await t.page.click(".side .tr-btn.repo.cy"); await t.settle();
+  check("add identity: opens", (await t.live(box)) === 1);
+  await t.page.click(`${box} button:has-text("SIGN IN")`);
+  check("add identity: SIGN IN makes it busy", (await t.live(`${box} button:has-text("STARTING")`)) === 1);
+  await t.page.keyboard.press("Escape");
+  check("add identity: busy holds off Esc", (await t.live(box)) === 1);
+  await t.page.mouse.click(t.veil.x, t.veil.y);
+  check("add identity: busy holds off the backdrop", (await t.live(box)) === 1);
+  await t.settle(1000);
+  check("add identity: the sign-in went on (the code field)", (await t.live(`${box} input.ask-own`)) === 1);
+  await t.page.mouse.click(t.veil.x, t.veil.y); await t.settle();
+  check("add identity: not busy, the backdrop closes", (await t.live(box)) === 0);
+  check("add identity: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+});
+
+// Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
+await run("armed-confirm", {}, async (t) => {
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  const confirm = '.prefs button:has-text("REMOVE MACHINE?")';
+  await t.page.click('.prefs tr.gone button[aria-label^="remove machine"]'); await t.settle();
+  check("armed confirm: CONFIRM replaces the first button", (await t.live(confirm)) === 1);
+  check("armed confirm: it takes the focus", (await t.active()).text === "REMOVE MACHINE?", (await t.active()).text);
+  await t.page.keyboard.press("Tab"); await t.settle();
+  check("armed confirm: focus leaving it disarms", (await t.live(confirm)) === 0 && (await t.live('.prefs tr.gone button[aria-label^="remove machine"]')) === 1);
+  await t.page.click('.prefs tr.gone button[aria-label^="remove machine"]'); await t.settle();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("armed confirm: Esc disarms, Deck Config stays", (await t.live(confirm)) === 0 && (await t.live(".prefs")) === 1);
+});
+
+// LEXICON and THEME switches at run time (#21): the words change, nothing is remounted, no cursor
+// or focus moves. The switch goes through the app's own appearance module (the same module
+// instance Vite serves to the app), as the Appearance settings will.
+const appearance = (t, call) => t.page.evaluate(async (c) => { const m = await import("/src/appearance.ts"); m[c[0]](c[1]); }, call);
+const switches = [["lexicon", ["setLexiconPreference", "standard"]], ["theme", ["setThemePreference", "plain-fixture"]], ["mode", ["setModePreference", "light"]]];
+for (const [what, call] of switches) {
+  await run(`${what}-switch`, { storage: TERM }, async (t) => {
+    const row = '.side .ss:has(.nm:text-is("tests"))';
+    const head = () => t.page.locator(".side .plate.sec").first().innerText();
+    await t.page.locator(row).first().evaluate((el) => { window.__row = el; });
+    const head0 = await head();
+    await t.page.keyboard.press("Control+k"); await t.settle();
+    await t.page.keyboard.press("ArrowDown"); await t.page.keyboard.press("ArrowDown"); await t.settle();
+    const palette = () => t.page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".palette .palette-list > *")];
+      if (!window.__rows) window.__rows = rows;
+      return { cur: rows.findIndex((r) => r.classList.contains("cur")), same: rows.length === window.__rows.length && rows.every((r, i) => r === window.__rows[i]), title: document.querySelector(".palette .plate")?.textContent ?? "", focused: document.activeElement?.classList.contains("palette-input") ?? false };
+    });
+    const before = await palette();
+    await appearance(t, call); await t.settle();
+    const after = await palette();
+    const rowSame = await t.page.locator(row).first().evaluate((el) => el === window.__row && el.isConnected);
+    if (what === "lexicon") check("lexicon switch: the words change at once", (await head()) !== head0 && after.title !== before.title, `${head0} → ${await head()}, ${before.title} → ${after.title}`);
+    else check(`${what} switch: the words stay`, (await head()) === head0 && after.title === before.title);
+    check(`${what} switch: a tree row is the same node`, rowSame);
+    check(`${what} switch: the open palette keeps its rows and its cursor`, after.same && after.cur === before.cur && before.cur === 2, JSON.stringify({ before, after }));
+    check(`${what} switch: the palette input keeps the focus`, after.focused);
+    await t.page.keyboard.press("Escape"); await t.settle();
+  });
+}
+
+// An open context menu follows a lexicon switch.
+await run("lexicon-switch-menu", { storage: CHAT }, async (t) => {
+  await t.page.locator('.side .plate.sec:has-text("IDENTITIES")').first().evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await t.settle();
+  await t.page.click(".side .bio:has-text('SPARE')", { button: "right" }); await t.settle();
+  const items = () => t.page.locator(".menu .menu-item").allInnerTexts();
+  const before = (await items()).join(" | ");
+  await appearance(t, ["setLexiconPreference", "standard"]); await t.settle();
+  const after = (await items()).join(" | ");
+  check("lexicon switch: an open context menu shows the new words", /SWITCH IDENTITY/.test(before) && /SWITCH ACCOUNT/.test(after) && !/IDENTITY/.test(after), `${before} → ${after}`);
+});
+
+// EFFECTS follow the theme at run time (#19): Netrunner → the plain fixture → Netrunner.
+// Decorative timers are counted by an instrument installed after load (it wraps the page's fake
+// setTimeout / setInterval / requestAnimationFrame and keeps those created from the effect
+// modules, by stack: src/theme/fx.ts and what runs through it). Under the fixture nothing of the
+// kind is pending or scheduled for 2 s and no CSS animation is declared; the tree, the figures,
+// the scroll and the focus stay; back on Netrunner the same number of chains runs again.
+const countFx = () => {
+  const FX = /\/src\/(theme\/fx|components\/(glitch|entrance))\.ts/;
+  const live = new Map(); let calls = 0;
+  const wrap = (set, clear, kind) => {
+    const s = window[set].bind(window), c = window[clear].bind(window);
+    window[set] = (fn, ...a) => {
+      const fx = FX.test(new Error().stack ?? "");
+      let id;
+      id = s(typeof fn === "function" ? (...x) => { if (kind !== "interval") live.delete(`${kind}:${id}`); return fn(...x); } : fn, ...a);
+      if (fx) { calls++; live.set(`${kind}:${id}`, true); }
+      return id;
+    };
+    window[clear] = (id) => { live.delete(`${kind}:${id}`); return c(id); };
+  };
+  wrap("setTimeout", "clearTimeout", "timeout");
+  wrap("setInterval", "clearInterval", "interval");
+  wrap("requestAnimationFrame", "cancelAnimationFrame", "frame");
+  window.__fx = { live: () => live.size, calls: () => calls, reset: () => { calls = 0; } };
+};
+await run("effects-switch", { storage: CHAT, query: "?hotquota" }, async (t) => {
+  const p = t.page;
+  await p.evaluate(countFx);
+  await t.settle(6000); // every chain under the instrument: the title's and one per yellow/red bar
+  const hot = await p.locator(".ui-q-bar.q2, .ui-q-bar.q3").count();
+  const chains = await p.evaluate(() => window.__fx.live());
+  check("effects: Netrunner runs one glitch chain for the title and one per yellow/red bar", hot >= 2 && chains === 1 + hot, `${chains} chains, ${hot} hot bars`);
+  // State to keep: a tree row node, the figures, the sidebar's scroll, the focus.
+  const state = () => p.evaluate(() => ({
+    row: window.__row === document.querySelector('.side .ss .nm') && !!window.__row?.isConnected,
+    figures: [...document.querySelectorAll(".ui-q-pc")].map((e) => e.textContent).join(" "),
+    tree: [...document.querySelectorAll(".side .ss .nm, .side .rp-hd .nm")].map((e) => e.textContent).join("|"),
+    scroll: document.querySelector(".side").scrollTop,
+    focus: document.activeElement === window.__focus,
+  }));
+  await p.evaluate(() => { window.__row = document.querySelector(".side .ss .nm"); const side = document.querySelector(".side"); window.__focus = side.querySelector(".tr-btn.repo.cy"); window.__focus.focus({ preventScroll: true }); side.scrollTop = 140; });
+  await t.settle(200);
+  const before = await state();
+  // The scroll offset is kept; the browser's scroll anchoring may move it by what the other
+  // theme's type changes above the anchored row (a pixel or two), never back to the top.
+  const kept = (a, b) => a.row && b.figures === a.figures && b.tree === a.tree && b.scroll > 0 && Math.abs(b.scroll - a.scroll) <= 2 && b.focus;
+  const switchTo = (theme) => p.evaluate(async (th) => { const m = await import("/src/appearance.ts"); m.setThemePreference(th); }, theme);
+
+  await switchTo("plain-fixture"); await t.settle();
+  await p.evaluate(() => window.__fx.reset());
+  await t.settle(2000);
+  const fx = await p.evaluate(() => ({ live: window.__fx.live(), calls: window.__fx.calls() }));
+  check("effects: under the fixture no decorative timer or frame is pending or scheduled for 2 s", fx.live === 0 && fx.calls === 0, JSON.stringify(fx));
+  const anim = await p.evaluate(() => {
+    const out = [];
+    for (const el of document.querySelectorAll("*")) for (const ps of [null, "::before", "::after"]) {
+      const n = getComputedStyle(el, ps).animationName;
+      if (n && n !== "none") out.push(`${el.className || el.tagName}${ps ?? ""}:${n}`);
+    }
+    return out;
+  });
+  const ours = anim.filter((a) => !/xterm/.test(a));
+  check("effects: under the fixture no CSS animation is declared (xterm's own cursor aside: #20)", ours.length === 0, ours.slice(0, 8).join(", "));
+  const look = await p.evaluate(() => {
+    const g = document.querySelector(".glitch");
+    const bg = [document.querySelector(".side"), document.querySelector(".main"), document.body].map((e, i) => getComputedStyle(e, i === 2 ? "::before" : null).backgroundImage);
+    return {
+      calm: !!g && !g.classList.contains("hot") && [...g.children].every((c) => !c.style.transform && !c.style.clipPath),
+      pictures: bg.some((b) => /url\(/.test(b)),
+      pattern: getComputedStyle(document.body, "::before").backgroundImage,
+      gx: [...document.querySelectorAll(".ui-q-gx")].every((x) => x.style.display === "none"),
+      square: getComputedStyle(document.querySelector(".side .ss"), "::after").clipPath,
+      bars: [...document.querySelectorAll(".ui-q-bar")].map((b) => ({ w: b.getBoundingClientRect().width, n: b.querySelectorAll(":scope > i").length, on: b.querySelectorAll(":scope > i.on").length, pct: b.parentElement.querySelector(".ui-q-pc")?.textContent })),
+    };
+  });
+  check("effects: the title is plain text again (no burst class, no inline offsets)", look.calm);
+  check("effects: no pictures and no pattern under the fixture", !look.pictures && look.pattern === "none", JSON.stringify(look.pattern));
+  check("effects: the bars' glitch layers are hidden", look.gx);
+  check("effects: chamfers collapse to rectangles", /^polygon\(0px -1px, calc\(100% \+ 1px\) -1px, calc\(100% \+ 1px\) calc\(100% \+ 1px\), -1px calc\(100% \+ 1px\), -1px 0px\)$/.test(look.square), look.square);
+  // The fixture's segments are 10px with 2px gaps: the bars are recounted at the same width.
+  const recount = look.bars.every((b) => b.w <= 0 || b.n === Math.max(Math.floor((b.w + 2) / 12), b.w >= 6 ? 1 : 0));
+  check("effects: the bars are recounted for the fixture's segment size at the same width", recount, JSON.stringify(look.bars.slice(0, 4)));
+  const lit = look.bars.every((b) => { const pct = parseFloat(b.pct); if (!Number.isFinite(pct) || b.n < 1) return true; if (pct <= 0) return b.on === 0; if (pct >= 100) return b.on === b.n; return b.on === Math.min(b.n - 1, Math.max(1, Math.round((pct / 100) * b.n))); });
+  check("effects: each bar lights the whole segments of its figure (no sweep left half-way)", lit, JSON.stringify(look.bars.slice(0, 4)));
+  const mid = await state();
+  check("effects: tree, figures, scroll and focus are kept through the switch", mid.row && kept(before, mid), JSON.stringify({ before, mid }));
+
+  await switchTo("netrunner"); await t.settle(200);
+  await p.evaluate(() => window.__fx.reset());
+  await t.settle(6000);
+  const back = await p.evaluate(() => ({ live: window.__fx.live(), calls: window.__fx.calls() }));
+  check("effects: back on Netrunner the effects run again, the same chains, none doubled", back.calls > 0 && back.live === chains, JSON.stringify({ back, chains }));
+  const after = await state();
+  check("effects: tree, figures, scroll and focus are kept on the way back", after.row && kept(before, after), JSON.stringify({ before, after }));
+  const pics = await p.evaluate(() => getComputedStyle(document.querySelector(".side")).backgroundImage);
+  check("effects: Netrunner's backdrop is back", /bg-left\.jpg/.test(pics), pics);
+});
+
+// THEME SWITCH with a terminal open and output streaming (#20): both xterms take the new palette in
+// place. Checked: the same xterm elements, the same buffer length, the browser selection in the chat
+// kept, no new subscription and no command but pane reads for the output ticks; the ground, the ink
+// and Deck's dialogue tint change (the tint once the selection is gone), new output keeps coming, and
+// the way back restores Netrunner's values.
+await run("terminal-theme-switch", { storage: TERM }, async (t) => {
+  // The pane's text is scripted (src/tauri.ts test hook): a long dialogue that grows on each tick.
+  await t.page.evaluate(() => {
+    window.__n = 0; window.__rev = 1000;
+    const line = (i) => [`❯ question ${i} about the deck`, "", `● answer ${i}: the terminal keeps its buffer while the theme changes`, "", `  plain output ${i}`, ""];
+    window.__deckPaneRead = (paneId) => paneId === "w1:p1" ? { text: Array.from({ length: window.__n }, (_, i) => line(i)).flat().join("\n"), revision: window.__rev } : { text: "PS> ", revision: 0 };
+    window.__stream = (k) => { window.__n += k; window.__rev += 2; window.__deckEmit("herdr://event", { server: "herdr", event: "pane_output_changed", data: { type: "pane_output_changed", pane_id: "w1:p1", workspace_id: "w1", revision: window.__rev } }); };
+    window.__xterm = document.querySelector(".xterm-host").xterm; window.__xtermInput = document.querySelector(".xterm-input").xterm;
+    window.__xtermEl = window.__xterm.element; window.__xtermInputEl = window.__xtermInput.element;
+  });
+  const term = () => t.page.evaluate(() => {
+    const host = document.querySelector(".xterm-host .xterm"), input = document.querySelector(".xterm-input .xterm");
+    const rows = host.querySelector(".xterm-rows"), xterm = document.querySelector(".xterm-host").xterm;
+    const sel = window.getSelection();
+    return {
+      same: xterm === window.__xterm && document.querySelector(".xterm-input").xterm === window.__xtermInput && host === window.__xtermEl && input === window.__xtermInputEl && host.isConnected && input.isConnected,
+      lines: xterm.buffer.active.length,
+      bg: getComputedStyle(host.querySelector(".xterm-viewport")).backgroundColor,
+      fg: getComputedStyle(rows).color,
+      inputBg: input ? getComputedStyle(input.querySelector(".xterm-viewport")).backgroundColor : "",
+      tints: [...new Set([...rows.querySelectorAll("span[style]")].map((e) => e.style.color).filter(Boolean))].sort().join(" "),
+      selection: sel && sel.rangeCount && !sel.isCollapsed && host.contains(sel.anchorNode) ? sel.toString() : "",
+      listen: JSON.stringify(window.__deckCalls.listen),
+      invoke: { ...window.__deckCalls.invoke },
+    };
+  });
+  /** Commands run since `a`, other than reading panes and the tree (output ticks and the poll do that). */
+  const otherCalls = (a, b) => Object.keys(b.invoke).filter((k) => !/^herdr_(pane_read|tree)$/.test(k) && b.invoke[k] !== a.invoke[k]);
+  const stream = async (k) => { await t.page.evaluate((n) => window.__stream(n), k); await t.settle(600); };
+  const switchTo = async (theme, mode) => { await appearance(t, ["setThemePreference", theme]); await appearance(t, ["setModePreference", mode]); await t.settle(300); };
+  const NR_TINTS = "rgb(143, 245, 184) rgb(255, 246, 168)", LIGHT_TINTS = "rgb(107, 79, 0) rgb(25, 100, 63)";
+
+  await stream(40);
+  const before = await term();
+  check("terminal theme switch: the scripted output is in the buffer, past the screen", before.lines > 100 && before.tints === NR_TINTS, JSON.stringify({ lines: before.lines, tints: before.tints }));
+  // A selection of the chat text, the browser's way (inside the text nodes of two rows near the bottom).
+  await t.page.evaluate(() => {
+    const rows = [...document.querySelectorAll(".xterm-host .xterm-rows > div")].filter((r) => /answer|output/.test(r.textContent));
+    const texts = (r) => { const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT), out = []; let n; while ((n = w.nextNode())) if (/\S/.test(n.textContent)) out.push(n); return out; };
+    const a = texts(rows[rows.length - 3])[1], bs = texts(rows[rows.length - 2]), b = bs[bs.length - 2];
+    window.getSelection().setBaseAndExtent(a, 0, b, b.textContent.length);
+  });
+  const sel0 = (await term()).selection;
+
+  await switchTo("plain-fixture", "light");
+  const light = await term();
+  check("terminal theme switch: the same xterm instances (nothing re-created)", light.same);
+  check("terminal theme switch: the buffer keeps its length", light.lines === before.lines, `${before.lines} → ${light.lines}`);
+  check("terminal theme switch: the selection in the chat is kept", sel0.length > 4 && light.selection === sel0, `${JSON.stringify(sel0)} → ${JSON.stringify(light.selection)}`);
+  check("terminal theme switch: the ground and the ink change, in both xterms", light.bg === "rgb(252, 252, 251)" && light.inputBg === light.bg && light.fg === "rgb(31, 35, 40)" && before.bg === "rgb(8, 4, 6)" && before.fg === "rgb(207, 233, 234)", JSON.stringify([before.bg, before.fg, light.bg, light.inputBg, light.fg]));
+  check("terminal theme switch: no subscription, no command but reads", light.listen === before.listen && otherCalls(before, light).length === 0, `${before.listen} → ${light.listen}; ${otherCalls(before, light)}`);
+
+  await stream(10);
+  const more = await term();
+  check("terminal theme switch: output keeps streaming into the same terminal", more.same && more.lines > light.lines && more.tints.includes("rgb(107, 79, 0)"), JSON.stringify({ lines: [light.lines, more.lines], tints: more.tints }));
+  await t.page.evaluate(() => window.getSelection().removeAllRanges()); await t.settle(300);
+  const retinted = await term();
+  check("terminal theme switch: with the selection gone Deck's dialogue tint is the theme's, lines unchanged", retinted.tints === LIGHT_TINTS && retinted.lines === more.lines && retinted.same, JSON.stringify({ tints: retinted.tints, lines: [more.lines, retinted.lines] }));
+
+  await switchTo("netrunner", "dark");
+  const back = await term();
+  check("terminal theme switch: back to Netrunner: its ground, ink and tints, same instances and lines", back.same && back.bg === before.bg && back.fg === before.fg && back.inputBg === before.inputBg && back.tints === NR_TINTS && back.lines === retinted.lines,
+    JSON.stringify({ bg: back.bg, fg: back.fg, tints: back.tints, lines: [retinted.lines, back.lines] }));
+  check("terminal theme switch: no subscription or other command over the whole run", back.listen === before.listen && otherCalls(before, back).length === 0, `${otherCalls(before, back)}`);
+});
+
+// DECK CONFIG › OPTICS (#22): the three choices, by keyboard and by mouse, through the UI. Each applies
+// at once (data-theme / data-mode on <html>, a known label), Deck Config stays open on the same
+// section with the focus on the control used, a terminal (or a chat and its unsaved draft) is the same
+// node, a Key Vault field keeps its unsaved text, System follows the OS while it runs, another window's
+// change is taken over, and after a reload the choice is back. A broken stored record gives the defaults.
+const html = (t) => t.page.evaluate(() => ({ theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode }));
+const stored = (t) => t.page.evaluate(() => { try { return JSON.parse(localStorage.getItem("deck.appearance")); } catch { return null; } });
+const group = (n) => `.prefs .ui-choice >> nth=${n}`;
+const radio = (n, i) => `${group(n)} >> [role=radio] >> nth=${i}`;
+/** Where the keyboard is: the radio's group (0 theme, 1 mode, 2 lexicon) and label; the section shown. */
+const where = (t) => t.page.evaluate(() => {
+  const a = document.activeElement;
+  const groups = [...document.querySelectorAll(".prefs .ui-choice")];
+  return {
+    group: groups.indexOf(a?.closest(".ui-choice")), text: (a?.textContent ?? "").trim(), checked: a?.getAttribute("aria-checked") ?? "",
+    section: document.querySelector(".prefs .pnav a.on")?.textContent?.trim() ?? "", head: document.querySelector(".prefs .pbody:not([hidden]) .phead h3")?.textContent ?? "",
+    prefs: document.querySelector(".prefs") === window.__prefs, term: !!window.__term && window.__term.isConnected && document.querySelector(".xterm") === window.__term,
+    chat: !!window.__chat && window.__chat.isConnected && document.querySelector(".chat-log") === window.__chat,
+  };
+});
+const openOptics = async (t, label = "OPTICS") => {
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click(`.prefs .pnav a:has-text("${label}")`); await t.settle();
+};
+
+await run("appearance-settings", { storage: TERM }, async (t) => {
+  await t.page.emulateMedia({ colorScheme: "light" });
+  const vault = '.prefs .pbody:has(h3:text-is("KEY VAULT")) input.ui-field >> nth=0';
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("KEY VAULT")'); await t.settle();
+  const hasVault = (await t.page.locator(vault).count()) > 0;
+  if (hasVault) await t.page.fill(vault, "UNSAVED_KEY");
+  await t.page.click('.prefs .pnav a:has-text("OPTICS")'); await t.settle();
+  await t.page.evaluate(() => { window.__prefs = document.querySelector(".prefs"); window.__term = document.querySelector(".xterm"); });
+  const h0 = await html(t);
+  check("appearance: defaults are Netrunner, dark", h0.theme === "netrunner" && h0.mode === "dark", JSON.stringify(h0));
+  const states = await t.page.locator(radio(1, 0)).evaluateAll(() => [...document.querySelectorAll(".prefs .ui-choice")[1].children].map((b) => `${b.textContent}:${b.getAttribute("aria-checked")}:${b.getAttribute("aria-disabled") ?? ""}:${b.tabIndex}`));
+  check("appearance: Netrunner offers Dark; Light and System are disabled, one tab stop", JSON.stringify(states) === JSON.stringify(["DARK:true::0", "LIGHT:false:true:-1", "SYSTEM:false:true:-1"]), JSON.stringify(states));
+
+  // Lexicon by keyboard: focus the checked one, ArrowRight.
+  await t.page.focus(`${group(2)} >> [aria-checked=true]`);
+  await t.page.keyboard.press("ArrowRight"); await t.settle();
+  let w = await where(t);
+  check("appearance (keyboard): lexicon switch applies at once (section name, heading)", w.section === "APPEARANCE" && w.head === "APPEARANCE", JSON.stringify(w));
+  check("appearance (keyboard): the focus stays on the control used, now checked", w.group === 2 && w.text === "STANDARD" && w.checked === "true", JSON.stringify(w));
+  check("appearance (keyboard): Deck Config and the terminal are the same nodes", w.prefs && w.term, JSON.stringify(w));
+  check("appearance (keyboard): only the lexicon is stored as changed", JSON.stringify(await stored(t)) === JSON.stringify({ v: 1, theme: "netrunner", mode: "dark", lexicon: "standard" }), JSON.stringify(await stored(t)));
+
+  // Theme by mouse.
+  await t.page.click(radio(0, 1)); await t.settle();
+  w = await where(t);
+  const h1 = await html(t);
+  check("appearance (mouse): theme switch applies at once", h1.theme === "plain-fixture" && h1.mode === "dark", JSON.stringify(h1));
+  check("appearance (mouse): the clicked choice keeps the focus, same section, same nodes", w.group === 0 && w.checked === "true" && /TEST FIXTURE/.test(w.text) && w.section === "APPEARANCE" && w.prefs && w.term, JSON.stringify(w));
+
+  // Mode by keyboard: Dark → Light → System (follows the OS at run time).
+  await t.page.focus(`${group(1)} >> [aria-checked=true]`);
+  await t.page.keyboard.press("ArrowRight"); await t.settle();
+  w = await where(t);
+  check("appearance (keyboard): mode switch to Light applies at once, focus on LIGHT", (await html(t)).mode === "light" && w.group === 1 && w.text === "LIGHT" && w.checked === "true" && w.prefs && w.term, JSON.stringify([await html(t), w]));
+  await t.page.keyboard.press("ArrowRight"); await t.settle();
+  const sysLight = await html(t);
+  await t.page.emulateMedia({ colorScheme: "dark" }); await t.settle();
+  const sysDark = await html(t);
+  w = await where(t);
+  check("appearance: System follows the OS while Deck runs", sysLight.mode === "light" && sysDark.mode === "dark" && w.text === "SYSTEM" && w.checked === "true", JSON.stringify([sysLight, sysDark, w]));
+
+  // Back to Netrunner (Dark only): System is kept as the choice, the line says what is shown.
+  await t.page.click(radio(0, 0)); await t.settle();
+  const note = await t.page.locator(`${group(1)} >> xpath=following-sibling::span[1]`).textContent();
+  const s1 = await stored(t);
+  check("appearance: a family without the stored mode shows its own and keeps the choice", (await html(t)).theme === "netrunner" && (await html(t)).mode === "dark" && s1.mode === "system" && s1.lexicon === "standard" && /SYSTEM is not available for NETRUNNER — showing DARK/.test(note ?? ""), JSON.stringify([s1, note]));
+  await t.page.click(radio(0, 1)); await t.settle();
+  check("appearance: back on the fixture, System is shown again; the lexicon never moved", (await html(t)).theme === "plain-fixture" && (await stored(t)).mode === "system" && (await stored(t)).lexicon === "standard");
+
+  if (hasVault) {
+    await t.page.click('.prefs .pnav a:has-text("SECRETS")'); await t.settle();
+    check("appearance: a Key Vault field keeps its unsaved text through the switches", (await t.page.inputValue('.prefs .pbody:has(h3:text-is("SECRETS")) input.ui-field >> nth=0')) === "UNSAVED_KEY");
+  } else check("appearance: a Key Vault field to type into", false, "no field in the stand-in's Key Vault");
+
+  // Another window writes the record: this one takes it over.
+  const other = await t.page.context().newPage();
+  await other.goto(`${url}/`, { waitUntil: "domcontentloaded" });
+  await other.evaluate(() => localStorage.setItem("deck.appearance", JSON.stringify({ v: 1, theme: "plain-fixture", mode: "light", lexicon: "netrunner" })));
+  await other.close();
+  await t.settle();
+  w = await where(t);
+  check("appearance: another window's change is taken over (storage event)", (await html(t)).mode === "light" && w.section === "KEY VAULT" && w.prefs && w.term, JSON.stringify([await html(t), w]));
+
+  // After a reload the choice is back.
+  await t.page.reload({ waitUntil: "load" }); await t.settle(2500);
+  const h2 = await html(t);
+  await openOptics(t, "OPTICS");
+  const checked = await t.page.locator(".prefs .ui-choice [aria-checked=true]").allTextContents();
+  check("appearance: after a reload the choice is restored", h2.theme === "plain-fixture" && h2.mode === "light" && JSON.stringify(checked) === JSON.stringify(["PLAIN · TEST FIXTURE", "LIGHT", "NETRUNNER"]), JSON.stringify([h2, checked]));
+});
+
+await run("appearance-settings-chat", { storage: CHAT }, async (t) => {
+  await t.page.click(".chat-row textarea"); await t.page.keyboard.type("a draft not sent"); await t.settle();
+  await openOptics(t);
+  await t.page.evaluate(() => { window.__prefs = document.querySelector(".prefs"); window.__chat = document.querySelector(".chat-log"); });
+  await t.page.click(radio(2, 1)); await t.settle();
+  await t.page.click(radio(0, 1)); await t.settle();
+  const w = await where(t);
+  check("appearance: a chat is the same node through lexicon and theme switches", w.chat && w.prefs && w.section === "APPEARANCE", JSON.stringify(w));
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("appearance: the chat's unsent draft is kept", (await t.page.inputValue(".chat-row textarea")) === "a draft not sent");
+});
+
+await run("appearance-invalid", { storage: { ...TERM, "deck.appearance": '{"v":1,"theme":"../x","mode":"neon","lexicon":"klingon"}' } }, async (t) => {
+  const h = await html(t);
+  await openOptics(t);
+  const checked = await t.page.locator(".prefs .ui-choice [aria-checked=true]").allTextContents();
+  check("appearance: an invalid stored record gives the defaults", h.theme === "netrunner" && h.mode === "dark" && JSON.stringify(checked) === JSON.stringify(["NETRUNNER", "DARK", "NETRUNNER"]), JSON.stringify([h, checked]));
+});
+
+// ROLES that Netrunner paints alike are told apart by their consumers (#23). Under Netrunner Dark the
+// accent (a primary button's fill) and the selection (Deck Config's selected section) are the same
+// cyan, the danger hue (a danger button's contour) and the brand (the active view tab) the same red,
+// and each shows exactly its v0.21.1 colour. Under the fixture, in both modes, every one of them and
+// the selected tree row has its own colour: a consumer that read the wrong role would show it here.
+// Back on Netrunner the original colours return.
+await run("role-split", { storage: TERM }, async (t) => {
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  const look = () => t.page.evaluate(() => {
+    const cs = (sel, ps = null) => { const e = document.querySelector(sel); return e ? getComputedStyle(e, ps) : null; };
+    const row = cs(".side .ss.sel", "::after");
+    return {
+      accent: cs(".prefs .ui-btn.v-primary", "::before")?.backgroundColor,
+      selected: cs(".prefs .pnav a.on")?.backgroundColor,
+      danger: cs(".prefs .ui-btn.v-danger", "::before")?.borderTopColor,
+      brand: cs(".vtab.on")?.backgroundColor,
+      // The selected tree row's fill: a gradient in Netrunner, a plain colour in the fixture.
+      row: row && (row.backgroundImage.match(/linear-gradient\(90deg, ([^)]*\)), ([^)]*\))\)/)?.[1] ?? row.backgroundColor),
+    };
+  });
+  const NR = { accent: "rgb(103, 224, 227)", selected: "rgb(103, 224, 227)", danger: "rgb(255, 43, 74)", brand: "rgb(255, 43, 74)", row: "rgb(224, 24, 58)" };
+  const nr = await look();
+  check("role split: Netrunner Dark paints accent and selection alike, danger and brand alike, all as v0.21.1", JSON.stringify(nr) === JSON.stringify(NR), JSON.stringify(nr));
+  for (const mode of ["dark", "light"]) {
+    await appearance(t, ["setThemePreference", "plain-fixture"]); await appearance(t, ["setModePreference", mode]); await t.settle(300);
+    const fx = await look();
+    const values = Object.values(fx);
+    check(`role split: under the fixture (${mode}) accent, selection, danger, brand and the selected row each have their own colour`,
+      values.every(Boolean) && new Set(values).size === values.length && values.every((v, i) => v !== Object.values(NR)[i]), JSON.stringify(fx));
+  }
+  await appearance(t, ["setThemePreference", "netrunner"]); await appearance(t, ["setModePreference", "dark"]); await t.settle(300);
+  const back = await look();
+  check("role split: back on Netrunner Dark every consumer shows its original colour again", JSON.stringify(back) === JSON.stringify(NR), JSON.stringify(back));
+});
+
+// A→B→A without piling up (#23): theme Netrunner → fixture → Netrunner, lexicon Netrunner ↔ Standard and
+// mode dark ↔ light (under the fixture, and under Netrunner where light is not available), three rounds,
+// with a terminal open. Counted from before the first load (init script): live event listeners on any
+// target (window, document, elements, media queries), observing MutationObservers, targets watched by Resize/IntersectionObservers, and the theme engine's
+// onThemeApplied subscribers; from after load, pending timeouts and frames and live intervals. After
+// every round all of them are back where they started.
+const countLive = () => {
+  const ids = new WeakMap(); let next = 0;
+  const idOf = (o) => { if (!ids.has(o)) ids.set(o, ++next); return ids.get(o); };
+  const cap = (o) => (typeof o === "boolean" ? o : !!o?.capture);
+  const listeners = new Map();
+  const key = (target, type, l, o) => `${idOf(target)}|${type}|${idOf(l)}|${cap(o)}`;
+  const P = EventTarget.prototype, add = P.addEventListener, remove = P.removeEventListener;
+  P.addEventListener = function (type, l, o) { if (l && (typeof l === "function" || typeof l === "object")) { const k = key(this, type, l, o); if (!listeners.has(k)) listeners.set(k, new WeakRef(this)); } return add.call(this, type, l, o); };
+  P.removeEventListener = function (type, l, o) { if (l) listeners.delete(key(this, type, l, o)); return remove.call(this, type, l, o); };
+  const mql = window.MediaQueryList?.prototype;
+  if (mql?.addListener) {
+    const al = mql.addListener, rl = mql.removeListener;
+    mql.addListener = function (l) { if (l) listeners.set(key(this, "change", l, false), new WeakRef(this)); return al.call(this, l); };
+    mql.removeListener = function (l) { if (l) listeners.delete(key(this, "change", l, false)); return rl.call(this, l); };
+  }
+  const mo = new Set();
+  const MOP = MutationObserver.prototype, obs = MOP.observe, disc = MOP.disconnect;
+  MOP.observe = function (...a) { mo.add(this); return obs.apply(this, a); };
+  MOP.disconnect = function () { mo.delete(this); return disc.call(this); };
+  // Resize / IntersectionObserver: the stand-in's own classes are in place (its init runs first).
+  const watched = (Ctor) => {
+    const live = new Map();
+    const PR = Ctor.prototype, o = PR.observe, u = PR.unobserve, d = PR.disconnect;
+    PR.observe = function (el, ...a) { if (!live.has(this)) live.set(this, new Set()); live.get(this).add(el); return o.call(this, el, ...a); };
+    PR.unobserve = function (el) { live.get(this)?.delete(el); return u.call(this, el); };
+    PR.disconnect = function () { live.delete(this); return d.call(this); };
+    return () => [...live.values()].reduce((n, s) => n + s.size, 0);
+  };
+  const ro = watched(window.ResizeObserver), io = watched(window.IntersectionObserver);
+  const describe = (t) => t === window ? "window" : t === document ? "document" : t instanceof Element ? `${t.tagName.toLowerCase()}.${[...t.classList].join(".")}` : t?.constructor?.name ?? "?";
+  window.__liveList = () => [...listeners.entries()].filter(([, r]) => { const t = r.deref(); return t && (!(t instanceof Node) || t.isConnected); }).map(([k, r]) => `${describe(r.deref())} ${k.split("|")[1]}`).sort();
+  window.__live = () => ({
+    // A listener on a node that left the document and was collected no longer counts.
+    listeners: [...listeners.values()].filter((r) => { const t = r.deref(); return t && (!(t instanceof Node) || t.isConnected); }).length,
+    mutationObservers: mo.size, resizeTargets: ro(), intersectionTargets: io(),
+  });
+};
+/**
+ * Page-side, after load: pending timeouts and frames, live intervals. (Playwright's fake clock is
+ * installed after the init scripts and replaces the timer functions, so these are wrapped once the
+ * page has loaded; timers created before are not seen, which is why the baseline is taken after a
+ * few seconds: a recurring chain has re-armed itself under the wrapper by then.)
+ */
+const countTimers = () => {
+  const pending = { timeout: new Set(), frame: new Set(), interval: new Set() };
+  const wrap = (set, clear, kind) => {
+    const s = window[set], c = window[clear];
+    window[set] = function (fn, ...a) {
+      let id;
+      const run = typeof fn === "function" ? function (...x) { if (kind !== "interval") pending[kind].delete(id); return fn.apply(this, x); } : fn;
+      id = s.call(window, run, ...a);
+      pending[kind].add(id);
+      return id;
+    };
+    window[clear] = function (id) { pending[kind].delete(id); return c.call(window, id); };
+  };
+  wrap("setTimeout", "clearTimeout", "timeout");
+  wrap("setInterval", "clearInterval", "interval");
+  wrap("requestAnimationFrame", "cancelAnimationFrame", "frame");
+  window.__timers = () => ({ timeouts: pending.timeout.size, frames: pending.frame.size, intervals: pending.interval.size });
+};
+
+const switchCycles = async (t) => {
+  const p = t.page;
+  await p.evaluate(countTimers);
+  const live = async () => ({ ...(await p.evaluate(() => window.__live())), ...(await p.evaluate(() => window.__timers())), themeSubscribers: await p.evaluate(async () => (await import("/src/theme/engine.ts")).themeSubscribers()) });
+  const set = async (...calls) => { for (const c of calls) await appearance(t, c); await t.settle(300); };
+  await t.settle(6000);
+  const base = await live();
+  const list0 = await p.evaluate(() => window.__liveList());
+  check("switch cycles: the instruments see the app (listeners, an observer, timers, a theme subscriber)", base.listeners > 10 && base.resizeTargets > 0 && base.timeouts > 0 && base.themeSubscribers > 0, JSON.stringify(base));
+  for (let round = 1; round <= 3; round++) {
+    await set(["setThemePreference", "plain-fixture"]);
+    await set(["setThemePreference", "netrunner"]);
+    await set(["setLexiconPreference", "standard"]);
+    await set(["setLexiconPreference", "netrunner"]);
+    await set(["setModePreference", "light"]);
+    await set(["setModePreference", "dark"]);
+    await set(["setThemePreference", "plain-fixture"], ["setModePreference", "light"]);
+    await set(["setLexiconPreference", "standard"]);
+    await set(["setModePreference", "dark"]);
+    await set(["setLexiconPreference", "netrunner"]);
+    await set(["setThemePreference", "netrunner"]);
+    await t.settle(6000);
+    const now = await live();
+    const diff = Object.keys(base).filter((k) => now[k] !== base[k]).map((k) => `${k} ${base[k]} → ${now[k]}`);
+    if (now.listeners !== base.listeners) {
+      const list = await p.evaluate(() => window.__liveList());
+      diff.push(`added: ${list.filter((x) => !list0.includes(x)).join("; ")}; gone: ${list0.filter((x) => !list.includes(x)).join("; ")}`);
+    }
+    check(`switch cycles: round ${round}: every count is back at the start`, diff.length === 0, diff.join(", "));
+  }
+  check("switch cycles: Netrunner Dark with Netrunner words at the end", JSON.stringify(await html(t)) === JSON.stringify({ theme: "netrunner", mode: "dark" }));
+  console.log(`     counts at the start and after each round: ${JSON.stringify(base)}`);
+  // The counts can see a leak: a planted subscriber, listener, observer and interval each show.
+  await p.evaluate(async () => {
+    (await import("/src/theme/engine.ts")).onThemeApplied(() => {});
+    window.addEventListener("resize", () => {});
+    new MutationObserver(() => {}).observe(document.body, { childList: true });
+    new ResizeObserver(() => {}).observe(document.body);
+    setInterval(() => {}, 1000);
+  });
+  const leak = await live();
+  const seen = ["themeSubscribers", "listeners", "mutationObservers", "resizeTargets", "intervals"].filter((k) => leak[k] === base[k] + 1);
+  check("switch cycles: a planted subscriber, listener, observers and interval each show in the counts", seen.length === 5, JSON.stringify({ base, leak }));
+};
+await run("switch-cycles", { storage: TERM, init: countLive }, switchCycles);
+await run("switch-cycles-chat", { storage: CHAT, init: countLive }, switchCycles);
+
+await browser.close();
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
+process.exit(failed.length ? 1 : 0);

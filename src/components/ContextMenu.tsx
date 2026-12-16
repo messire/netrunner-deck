@@ -1,4 +1,5 @@
-import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
+import { For, createSignal, onCleanup, onMount } from "solid-js";
+import { MenuRow, createArmed, listenOutsidePress, listenWindowKeys } from "../ui";
 import Reveal from "./Reveal";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -23,16 +24,15 @@ export interface MenuState { x: number; y: number; title: string; items: MenuIte
 export default function ContextMenu(p: { menu: MenuState; onClose: () => void }) {
   let el!: HTMLDivElement;
   let subEl: HTMLDivElement | undefined;
-  const [armed, setArmed] = createSignal<number | null>(null);
+  // A danger item asks once more; it disarms by itself after 3 s.
+  const arming = createArmed<number>({ timeoutMs: 3000 });
+  const armed = arming.armed;
   const [sub, setSub] = createSignal<{ at: number; items: MenuItem[]; x: number; y: number } | null>(null);
-  let disarm: number | undefined;
 
   const click = (item: MenuItem, i: number) => {
     if (item.disabled || item.items) return;
     if (item.danger && armed() !== i) {
-      setArmed(i);
-      clearTimeout(disarm);
-      disarm = window.setTimeout(() => setArmed(null), 3000);
+      arming.arm(i);
       return;
     }
     p.onClose();
@@ -55,19 +55,17 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
     // Keep the menu inside the window.
     place(el, p.menu.x, p.menu.y);
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); if (sub()) setSub(null); else p.onClose(); } };
-    const onDown = (e: MouseEvent) => { const t = e.target as Node; if (!el.contains(t) && !subEl?.contains(t)) p.onClose(); };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("mousedown", onDown, true);
-    onCleanup(() => { window.removeEventListener("keydown", onKey, true); window.removeEventListener("mousedown", onDown, true); clearTimeout(disarm); });
+    onCleanup(listenWindowKeys(window, onKey));
+    onCleanup(listenOutsidePress(window, (t) => el.contains(t) || !!subEl?.contains(t), () => p.onClose()));
   });
 
   const Row = (q: { item: MenuItem; i: number; inSub: boolean }) => (
-    <div class={`menu-item ${q.item.danger ? "danger" : ""} ${q.item.disabled ? "off" : ""} ${!q.inSub && armed() === q.i ? "armed" : ""} ${!q.inSub && sub()?.at === q.i ? "cur" : ""}`}
-      onMouseEnter={(e) => { if (!q.inSub) openSub(q.item, q.i, e.currentTarget); }}
-      onClick={(e) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, e.currentTarget); else click(q.item, q.i); }}>
-      <span>{!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}</span>
-      <Show when={q.item.hint || q.item.items}><span class="hint">{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</span></Show>
-    </div>
+    <MenuRow list="menu" danger={q.item.danger} disabled={q.item.disabled}
+      state={!q.inSub && armed() === q.i ? "armed" : !q.inSub && sub()?.at === q.i ? "cursor" : undefined}
+      label={!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}
+      hint={q.item.hint || q.item.items ? <>{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</> : undefined}
+      onPoint={(row) => { if (!q.inSub) openSub(q.item, q.i, row); }}
+      onPick={(row) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, row); else click(q.item, q.i); }} />
   );
 
   return (

@@ -10,6 +10,7 @@
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -28,6 +29,16 @@ export const listen: <T>(event: string, cb: (e: { payload: T }) => void) => Prom
 export const getCurrentWindow = inTauri
   ? tauriWindow
   : () => ({ minimize: async () => {}, toggleMaximize: async () => {}, close: async () => { window.close(); } });
+
+/**
+ * The native window's and the webview's background (what shows before the page
+ * paints and while the window is resized). Needs `core:window:allow-set-background-color`
+ * and `core:webview:allow-set-webview-background-color` (src-tauri/capabilities).
+ * In a browser there is no native window: nothing to do.
+ */
+export const setWindowBackground: (rgb: [number, number, number]) => Promise<void> = inTauri
+  ? (rgb) => getCurrentWebviewWindow().setBackgroundColor([...rgb, 255])
+  : async () => {};
 
 // ---------------------------------------------------------------------------
 // Browser stand-in. Deterministic, mutable through the same actions the UI
@@ -72,6 +83,9 @@ const fake = (() => {
         { number: 2, email: "two@example.com", alias: "SPARE", active: false, usage: { fiveHour: { pct: 4 }, sevenDay: { pct: 24 } } },
       ],
     };
+  // ?hotquota: the second identity near its limits (yellow and red bars, which glitch), for
+  // scripts/visual/behaviour.mjs; the captures never set it.
+  if (new URLSearchParams(location.search).has("hotquota") && accounts.accounts[1]) accounts.accounts[1].usage = { fiveHour: { pct: 93 }, sevenDay: { pct: 76 } };
 
   // A Claude Code-like transcript that grows a line every few seconds.
   const DIM = "\x1b[2m", RST = "\x1b[0m", BAND = "\x1b[48;2;40;40;40m";
@@ -207,7 +221,11 @@ const fake = (() => {
     }
     return { queued: false };
   };
+  // Test hook: what the page asked of the stand-in, by command and by event (behaviour.mjs
+  // checks that a theme switch reads, subscribes and sends nothing).
+  const calls = ((window as any).__deckCalls ??= { invoke: {}, listen: {} }) as { invoke: Record<string, number>; listen: Record<string, number> };
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
+    calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     await new Promise((r) => setTimeout(r, 30));
     switch (cmd) {
       case "agent_watch": if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
@@ -500,6 +518,7 @@ const fake = (() => {
     }
   };
   const listen = async (event: string, cb: Listener): Promise<UnlistenFn> => {
+    calls.listen[event] = (calls.listen[event] ?? 0) + 1;
     if (!listeners.has(event)) listeners.set(event, new Set());
     listeners.get(event)!.add(cb);
     return () => { listeners.get(event)?.delete(cb); };

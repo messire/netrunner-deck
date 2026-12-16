@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
@@ -44,11 +44,12 @@ import { harnessRepos } from "./harness";
 import { hackItemIn, transferHack } from "./quickhacks";
 import { createLatestGate } from "./latest";
 import { debounceTrailing, outputPaneOf, routeEvent } from "./events";
-import { agentName, commands, hotkeyOf, nextBlockedPane, type Command } from "./actions";
+import { agentName, commands, hotkeyOf, nextBlockedPane, searchWords, type Command } from "./actions";
 import { lexicon } from "./lexicon";
 import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
-import { Button } from "./ui";
+import { LEGACY_SEARCH } from "./lexicon/terms";
+import { Button, Dialog } from "./ui";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
 function remembered(key: string): string | null {
@@ -769,7 +770,7 @@ export default function App() {
     const r = harnessOf(server)?.find((x) => x.personal);
     const rel = item && r ? harnessRel(item, r.root) : null;
     const title = item ? item.name.toUpperCase() : wording.loadout.personalTitle;
-    if (item && !rel) { setMenu({ x: e.clientX, y: e.clientY, title, items: [{ label: "STAYS ON THIS MACHINE", hint: wording.loadout.staysHint, disabled: true }] }); return; }
+    if (item && !rel) { setMenu({ x: e.clientX, y: e.clientY, title, items: [{ label: "STAYS ON THIS MACHINE", get hint() { return wording.loadout.staysHint; }, disabled: true }] }); return; }
     const src = connected().find((s) => s.id === server);
     const items: MenuItem[] = src
       ? transferItems(src.id, (mode, to) => {
@@ -777,7 +778,7 @@ export default function App() {
           setHxState(null);
           setHx({ mode, items: personalPicks(src.id), only: rel ?? undefined, from: { id: src.id, name: src.remote ? src.name : "this computer" }, to });
         }, true)
-      : [{ label: "COPY TO · MOVE TO", hint: wording.loadout.noLink, disabled: true }];
+      : [{ label: "COPY TO · MOVE TO", get hint() { return wording.loadout.noLink; }, disabled: true }];
     if (item && rel && src) items.push({ label: "DELETE", hint: "from this machine", danger: true, items: [{ label: `YES, DELETE ${title}`, danger: true, run: () => deleteHarness(src.id, rel, item.name) }] });
     setMenu({ x: e.clientX, y: e.clientY, title, items });
   };
@@ -822,15 +823,15 @@ export default function App() {
     items: [
       { label: "FOCUS IN HERDR", hint: "workspace.focus", run: () => api.focus("workspace", w.workspace_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "workspace.rename", run: () => rename("workspace", w.workspace_id, w.label) },
-      ...(w.worktree?.checkout_path ? [{ label: "PULL · UPDATE", hint: wording.menu.pullHint, run: () => pull(w) }] : []),
+      ...(w.worktree?.checkout_path ? [{ label: "PULL · UPDATE", get hint() { return wording.menu.pullHint; }, run: () => pull(w) }] : []),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(w.workspace_id) },
       { label: "NEW SPACE", hint: "workspace.create", run: () => runAction("workspace.create", w.workspace_id) },
       ...(w.worktree?.checkout_path ? transferItems(serverOf(w.workspace_id), (mode, to) => openTransfer(mode, "branch", w.workspace_id, to)) : []),
-      { label: wording.menu.closeArchive, hint: wording.menu.keepForRestore, run: () => archiveClose(w) },
+      { get label() { return wording.menu.closeArchive; }, get hint() { return wording.menu.keepForRestore; }, run: () => archiveClose(w) },
       { label: "CLOSE SPACE", hint: "workspace.close", danger: true, run: () => runAction("workspace.close", w.workspace_id) },
       // A primary repo workspace with linked worktrees refuses a plain close (workspace_group_close_required).
       ...(w.worktree ? [] : [
-        { label: wording.menu.closeArchiveWorktrees, hint: `close_group, ${wording.menu.keepForRestore}`, run: () => archiveClose(w, true) },
+        { get label() { return wording.menu.closeArchiveWorktrees; }, get hint() { return `close_group, ${wording.menu.keepForRestore}`; }, run: () => archiveClose(w, true) },
         { label: "CLOSE SPACE + WORKTREES", hint: "close_group", danger: true, run: () => runAction("workspace.close", w.workspace_id, { close_group: true }) },
       ]),
     ],
@@ -868,11 +869,12 @@ export default function App() {
   const accountMenu = (e: MouseEvent, a: Account) => setMenu({
     x: e.clientX, y: e.clientY, title: accountLabel(a).toUpperCase(),
     items: [
-      { label: a.active ? lexicon.states.active : lexicon.actions.identity.switch, hint: wording.menu.thisMachine(accountsServerName()), disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
-      { label: lexicon.actions.identity.rename, hint: wording.menu.renameIdentityHint, run: () => setRenamingAccount(a.email) },
-      { label: lexicon.actions.identity.add, hint: wording.menu.addIdentityHint, run: () => setAddAccountFor(accountsServer()) },
-      { label: lexicon.actions.identities.refresh, hint: wording.menu.refreshIdentitiesHint, run: () => refetchAccounts() },
-      { label: lexicon.actions.identity.remove, hint: wording.menu.removeIdentityHint(a.active), danger: true, disabled: a.active, run: () => removeAccount(a) },
+      // Getters: an open menu follows a lexicon switch.
+      { get label() { return a.active ? lexicon.states.active : lexicon.actions.identity.switch; }, get hint() { return wording.menu.thisMachine(accountsServerName()); }, disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
+      { get label() { return lexicon.actions.identity.rename; }, get hint() { return wording.menu.renameIdentityHint; }, run: () => setRenamingAccount(a.email) },
+      { get label() { return lexicon.actions.identity.add; }, get hint() { return wording.menu.addIdentityHint; }, run: () => setAddAccountFor(accountsServer()) },
+      { get label() { return lexicon.actions.identities.refresh; }, get hint() { return wording.menu.refreshIdentitiesHint; }, run: () => refetchAccounts() },
+      { get label() { return lexicon.actions.identity.remove; }, get hint() { return wording.menu.removeIdentityHint(a.active); }, danger: true, disabled: a.active, run: () => removeAccount(a) },
     ],
   });
 
@@ -888,11 +890,12 @@ export default function App() {
     else runAction(d.action, d.id);
   };
   const paletteItems = createMemo((): PaletteItem[] =>
-    commands(tree(), accounts()?.accounts ?? [], currentPane()).map((c) => ({ id: c.id, label: c.label, hint: c.hint, keys: c.keys, danger: c.danger, run: () => perform(c) })));
+    // Getters: the words are read where the palette shows them, so a lexicon switch keeps these entries (and the cursor).
+    commands(tree(), accounts()?.accounts ?? [], currentPane()).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, keys: c.keys, danger: c.danger, run: () => perform(c) })));
   const accountItems = createMemo((): PaletteItem[] =>
     (accounts()?.accounts ?? []).map((a) => {
       const u = usageOf(a);
-      return { id: `acc:${a.number}`, label: accountLabel(a), hint: wording.menu.quota(a.active, u.five, u.week), keys: `${a.email} ${lexicon.searchAliases.identity}`, run: () => { if (!a.active) switchAccount(a.number); } };
+      return { id: `acc:${a.number}`, label: accountLabel(a), get hint() { return wording.menu.quota(a.active, u.five, u.week); }, keys: `${a.email} ${searchWords((t) => t.entities.identity.word)} ${LEGACY_SEARCH.identity}`, run: () => { if (!a.active) switchAccount(a.number); } };
     }));
   const waiting = () => (tree()?.agents ?? []).filter((a) => a.agent_status === "blocked").length;
   const jump = () => {
@@ -1050,7 +1053,8 @@ export default function App() {
       if (!shouldNotify(s, kind, pane, look)) continue;
       const a = t.agents.find((x) => x.pane_id === pane);
       const srv = connected().length > 1 ? ` @ ${connected().find((x) => x.id === serverOf(pane))?.name ?? serverOf(pane)}` : "";
-      const { title, body } = notifyText(kind, `${a ? agentName(t, a) : pane}${srv}`);
+      // The words are read, not followed: a lexicon switch must not re-run this effect.
+      const { title, body } = untrack(() => notifyText(kind, `${a ? agentName(t, a) : pane}${srv}`));
       api.notify(title, body).catch(() => {});
       if (!look.focused) pendingJump = { pane, at: Date.now() };
       if (kind === "request" || !sound) sound = kind;
@@ -1137,7 +1141,7 @@ export default function App() {
     },
     deck: deckUpdate,
     deckBuild: buildLine(__DECK_VERSION__, __DECK_COMMIT__, import.meta.env.DEV),
-    deckBlock: devBuild ? wording.updates.devBuild : null,
+    get deckBlock() { return devBuild ? wording.updates.devBuild : null; },
     installDeck: installUpdate,
     phase: (id) => updPhase()[id],
     installNode: (id) => {
@@ -1348,14 +1352,27 @@ export default function App() {
       <Reveal as="window" when={overlay() === "palette"}><Palette title={lexicon.sections.commandInterface} items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={overlay() === "accounts"}><Palette title={lexicon.sections.identities} items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={addAccountFor() !== undefined}>
-        <div class="veil" onClick={() => setAddAccountFor(undefined)}>
-          <div class="dlgbox signin-box" onClick={(e) => e.stopPropagation()}>
-            <SignInCard server={addAccountFor() ?? null} where={accountsServerName()} title={lexicon.actions.identity.add}
-              intro={wording.signIn.another}
-              onDone={(list) => { setAccounts(list); setAddAccountFor(undefined); refetchAccounts(); }} onCancel={() => setAddAccountFor(undefined)} />
-          </div>
-        </div>
+        <AddIdentityDialog server={addAccountFor() ?? null} where={accountsServerName()}
+          onAdded={(list) => { setAccounts(list); refetchAccounts(); }} onClose={() => setAddAccountFor(undefined)} />
       </Reveal>
     </div>
+  );
+}
+
+/**
+ * + ADD IDENTITY: the Claude sign-in card in a dialog. While the card starts or finishes
+ * a sign-in, Esc and the backdrop do not close it. A sign-in that finishes after this
+ * dialog closed still updates the list, but no longer closes anything (a dialog opened
+ * again meanwhile is another one).
+ */
+function AddIdentityDialog(p: { server: string | null; where: string | undefined; onAdded: (list: AccountList) => void; onClose: () => void }) {
+  const [busy, setBusy] = createSignal(false);
+  let open = true;
+  onCleanup(() => { open = false; });
+  return (
+    <Dialog onClose={() => p.onClose()} busy={busy()} class="signin-box">
+      <SignInCard server={p.server} where={p.where} title={lexicon.actions.identity.add} intro={wording.signIn.another} onBusy={setBusy}
+        onDone={(list) => { p.onAdded(list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
+    </Dialog>
   );
 }

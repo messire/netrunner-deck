@@ -1,7 +1,6 @@
 import { For, Show, createSignal, type JSX } from "solid-js";
-import Reveal from "./Reveal";
 import { kindLabel, type Source } from "../sources";
-import { Badge } from "../ui";
+import { Badge, ServerSection } from "../ui";
 
 /**
  * HARNESS, UPLINK, ARCHIVE and QUICKHACKS show the server picked on the
@@ -32,21 +31,14 @@ export default function ServerSections<T>(p: {
       <Show when={!(s().error && s().data === undefined)} fallback={<div class="arc-empty src-err" title={s().error ?? ""}>✕ {s().error}</div>}>{p.children(s())}</Show>
     )}</Show>}>
       <For each={p.sources}>{(s) => (
-        <div class={`srv-sec view-sec ${s.error ? "down" : ""}`}>
-          <div class="row srv" title={`${s.error ?? s.name} · click to ${folded()[s.id] ? "unfold" : "fold"}`} onClick={() => fold(s.id)}>
-            <button class="car cy" aria-expanded={!folded()[s.id]} title={folded()[s.id] ? "expand" : "collapse"} onClick={(e) => { e.stopPropagation(); fold(s.id); }}>{folded()[s.id] ? "▸" : "▾"}</button>
-            <span class={`dot ${s.error ? "bad" : s.data === undefined ? "wait" : "ok"}`} aria-hidden="true" />
-            <span class="nm">{s.name.toUpperCase()}</span>
+        <ServerSection variant="view" name={s.name} link={s.error ? "bad" : s.data === undefined ? "wait" : "ok"} down={!!s.error}
+          folded={!!folded()[s.id]} onFold={() => fold(s.id)} title={`${s.error ?? s.name} · click to ${folded()[s.id] ? "unfold" : "fold"}`}
+          marks={<>
             <Badge>{kindLabel(s.kind)}</Badge>
             <Show when={s.error}><Badge tone="warning" title={s.error ?? ""}>UNAVAILABLE</Badge></Show>
-            <span class="cnt">{p.count(s)}</span>
-          </div>
-          <Reveal when={!folded()[s.id]}>
-            <div class="srv-body">
-              <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
-            </div>
-          </Reveal>
-        </div>
+          </>} count={p.count(s)}>
+          <Show when={s.error} fallback={p.children(s)}>{(m) => <div class="arc-empty src-err" title={m()}>✕ {m()}</div>}</Show>
+        </ServerSection>
       )}</For>
     </Show>
   );

@@ -1,9 +1,10 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { api } from "../api";
 import { KIND_LABEL } from "../harness";
-import type { TransferState } from "./TransferDialog";
+import TransferShell, { transferRunning, type TransferState } from "./TransferShell";
+import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button } from "../ui";
+import { Badge, Notice } from "../ui";
 
 export interface HarnessPick { rel: string; kind: string; name: string }
 
@@ -38,17 +39,12 @@ export default function HarnessTransferDialog(p: {
     }, 150);
   }));
   onCleanup(() => clearTimeout(timer));
-  const running = () => !!p.state && !p.state.error && !p.state.done;
-  const verb = () => (p.mode === "move" ? "MOVE" : "COPY");
+  const running = () => transferRunning(p.state);
   const toggle = (rel: string) => setPicked((s) => { const n = new Set(s); if (n.has(rel)) n.delete(rel); else n.add(rel); return n; });
   const start = () => { if (!running() && chosen().length) p.onStart(chosen(), conflict()); };
-  const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); p.onClose(); } };
-  onMount(() => window.addEventListener("keydown", onKey, true));
-  onCleanup(() => window.removeEventListener("keydown", onKey, true));
   return (
-    <div class="veil" onClick={p.onClose}>
-      <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-        <div class="dlgt">▞ {verb()} TO {p.to.name.toUpperCase()} <span class="crumb"><span>{wording.loadout.personalCrumb}</span></span></div>
+    <TransferShell mode={p.mode} to={p.to} state={p.state} retryLabel={p.mode === "move" ? lexicon.verbs.move : lexicon.verbs.copy} ready={!!chosen().length} onStart={start} onClose={() => p.onClose()}
+      crumb={<span>{wording.loadout.personalCrumb}</span>}>
         <div class="xfer-mode">
           <label><input type="radio" name="hx-all" checked={all()} disabled={running()} onChange={() => setAll(true)} /> Transfer everything</label>
           <label><input type="radio" name="hx-all" checked={!all()} disabled={running()} onChange={() => setAll(false)} /> Transfer selected</label>
@@ -73,23 +69,7 @@ export default function HarnessTransferDialog(p: {
             <label><input type="radio" name="hx-c" checked={conflict() === "keep_both"} disabled={running()} onChange={() => setConflict("keep_both")} /> keep both</label>
           </div>
         </Show>
-        <Show when={p.mode === "move"}><div class="xfer-warn">This removes {chosen().length === 1 ? "this item" : `these ${chosen().length} items`} from {p.from.name} after {chosen().length === 1 ? "it arrives" : "they arrive"} on {p.to.name}.</div></Show>
-        <Show when={p.state}>{(st) => (
-          <div class="xfer-progress">
-            <div class="seg"><i style={{ width: `${st().step.percent ?? 0}%` }} /></div>
-            <span class="micro">{st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase}</span>
-          </div>
-        )}</Show>
-        <Show when={p.state?.error}>{(e) => <div class="repo-error"><span>{e()}</span></div>}</Show>
-        <Show when={p.state?.done}>{(d) => <div class="xfer-done">{d()}</div>}</Show>
-        <div class="dlga">
-          <span class="micro">{running() ? "closing this leaves the transfer running" : "Esc"}</span><span class="sp" />
-          <Button onClick={p.onClose}>{p.state?.done || running() ? "CLOSE" : "CANCEL"}</Button>
-          <Show when={!p.state?.done}>
-            <Button variant={p.mode === "move" ? "danger" : "primary"} disabled={running() || !chosen().length} onClick={start}>{running() ? `${verb()}ING…` : verb()}</Button>
-          </Show>
-        </div>
-      </div>
-    </div>
+        <Show when={p.mode === "move"}><Notice tone="warning">This removes {chosen().length === 1 ? "this item" : `these ${chosen().length} items`} from {p.from.name} after {chosen().length === 1 ? "it arrives" : "they arrive"} on {p.to.name}.</Notice></Show>
+    </TransferShell>
   );
 }

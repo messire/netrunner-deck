@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ArchiveEntry, HarnessRepo } from "./api";
-import { byKind, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "./harness";
+import { byKind, kindLabel, harnessRepos, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "./harness";
 
 const entry = (o: Partial<ArchiveEntry>): ArchiveEntry => ({
   id: "x", source: "herdr", label: "", repo_name: null, branch: null, cwd: "", repo_root: null, linked_worktree: false, sessions: [],
@@ -42,7 +42,7 @@ describe("byKind / matchHarness", () => {
     { kind: "settings", name: "settings.local.json", path: "/a/.claude/settings.local.json", size: 1, mtime_ms: 0, local: true, tags: [] },
   ];
   it("groups items in a fixed kind order; inside a kind tagged first, by first tag then name", () => {
-    expect(byKind(items).map((g) => [g.label, g.items.map((i) => i.name)])).toEqual([["INSTRUCTIONS", ["CLAUDE.md"]], ["SETTINGS", ["settings.local.json"]], ["SKILLS", ["analyze", "deploy", "zzz"]]]);
+    expect(byKind(items).map((g) => [kindLabel(g.kind), g.items.map((i) => i.name)])).toEqual([["INSTRUCTIONS", ["CLAUDE.md"]], ["SETTINGS", ["settings.local.json"]], ["SKILLS", ["analyze", "deploy", "zzz"]]]);
   });
   it("text filters by repo name, item, kind or description — not tags; selected tags narrow by any-of", () => {
     const repos = [hr("alpha", false, items), hr("beta", false, items)];

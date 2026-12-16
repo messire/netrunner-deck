@@ -53,3 +53,71 @@ export function litShare(lit: number | null, width: number, count: number, gap: 
   const s = segmentWidth(width, count, gap);
   return Math.min(1, Math.max(0, (lit * (s + gap) - gap) / width));
 }
+
+/** When the lit count moves from `a` to `b` segments, the delay before segment `k` switches:
+ *  only the segments between the two counts switch, one after another (filling left to
+ *  right, emptying right to left), the whole move in `ms`. Each switches at once at its turn. */
+export function fillDelay(k: number, a: number, b: number, ms = 150): number {
+  if (a === b || k < Math.min(a, b) || k >= Math.max(a, b)) return 0;
+  const step = ms / Math.abs(b - a);
+  return b > a ? (k - a) * step : (a - 1 - k) * step;
+}
+
+/** Which segments are lit `t` ms into a move from `a` to `b` lit (the CSS does this with
+ *  transition-delay and step-start): a whole segment is on or off, never between. */
+export function litAt(t: number, count: number, a: number, b: number, ms = 150): boolean[] {
+  return Array.from({ length: count }, (_, k) => {
+    const before = k < a, after = k < b;
+    return before === after ? after : t >= fillDelay(k, a, b, ms) ? after : before;
+  });
+}
+
+/** How hard a glitch frame hits: ranges for channel offset (px) and opacity, number of torn
+ *  runs, tear offset (in whole segments), number of blocks. */
+export interface GlitchLevel { ch: [number, number]; chOp: [number, number]; tears: [number, number]; tear: [number, number]; blocks: [number, number] }
+export const GLITCH_YELLOW: GlitchLevel = { ch: [1, 3], chOp: [0.4, 0.7], tears: [1, 3], tear: [1, 1], blocks: [0, 2] };
+export const GLITCH_RED: GlitchLevel = { ch: [2, 5], chOp: [0.6, 0.95], tears: [3, 6], tear: [1, 2], blocks: [2, 5] };
+
+/** One glitch layer in one frame: hidden, or the whole segments [a, z) shifted by `shift`
+ *  whole segments, in colour `gc` (unchanged when absent). */
+export type GlitchLayer = null | { a: number; z: number; shift: number; opacity: number; gc?: string };
+/** Layers 0, 1: red and cyan channels; 2–7: tears; 8–12: blocks. */
+export const GLITCH_LAYERS = 13;
+
+/**
+ * A glitch frame over `n` lit segments: a damaged digital signal. Red/cyan channel copies
+ * slip sideways on their own, runs of lit segments are torn out of place, short contrasting
+ * blocks flash. Every layer shows whole segments and moves by whole segments, so no frame
+ * shows a part of one. `amp` scales the channel offsets (the compact bar's is half).
+ */
+export function glitchFrame(n: number, g: GlitchLevel, amp: number, random: () => number = Math.random): GlitchLayer[] {
+  const rand = (lo: number, hi: number) => lo + random() * (hi - lo);
+  const int = (lo: number, hi: number) => Math.floor(rand(lo, hi + 1 - 1e-9));
+  const pickOf = <T,>(xs: T[]) => xs[Math.floor(random() * xs.length)];
+  const side = () => (random() < 0.5 ? -1 : 1);
+  const out: GlitchLayer[] = [];
+  // channels: the lit run, shifted by whole segments
+  for (const sign of [-1, 1]) {
+    if (n < 1 || random() < 0.15) { out.push(null); continue; }
+    const shift = sign * Math.max(1, Math.round((amp * rand(g.ch[0], g.ch[1])) / 2));
+    out.push({ a: 0, z: n, shift, opacity: rand(g.chOp[0], g.chOp[1]) });
+  }
+  // tears: runs of lit segments moved sideways by whole segments
+  const active = Math.round(rand(g.tears[0], g.tears[1]));
+  for (let j = 0; j < 6; j++) {
+    if (j >= active || n < 1) { out.push(null); continue; }
+    const a = int(0, Math.floor(n / 2)), z = int(Math.max(a + 1, Math.ceil(n / 2)), n);
+    const gc = random() < 0.75 ? "var(--q)" : pickOf(["var(--fx-channel-a)", "var(--fx-channel-b)", "var(--fx-flash)"]);
+    const shift = side() * int(g.tear[0], g.tear[1]);
+    out.push({ a, z, shift, opacity: rand(0.75, 1), gc });
+  }
+  // block artifacts: one to three whole segments of the lit run, in place
+  const nb = Math.round(rand(g.blocks[0], g.blocks[1]));
+  for (let j = 0; j < 5; j++) {
+    if (j >= nb || n < 1) { out.push(null); continue; }
+    const a = int(0, n - 1);
+    const gc = pickOf(["var(--fx-flash)", "var(--q)", "var(--fx-channel-b)", "var(--fx-channel-a)", "var(--fx-void)"]);
+    out.push({ a, z: Math.min(n, a + int(1, 3)), shift: 0, opacity: rand(0.6, 1), gc });
+  }
+  return out;
+}

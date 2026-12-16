@@ -1,4 +1,5 @@
-import { Show, children, createComputed, createEffect, createMemo, on, type Accessor, type JSX } from "solid-js";
+import { Show, children, createComputed, createEffect, createMemo, createRoot, on, type Accessor, type JSX } from "solid-js";
+import { effectOn, reducedMotion } from "../theme/engine";
 
 /**
  * `<Show>` that opens and closes smoothly:
@@ -11,6 +12,11 @@ import { Show, children, createComputed, createEffect, createMemo, on, type Acce
  * Only a change of `when` is animated, never the first render. The content is
  * disposed at once on closing (no key handlers linger); only its dead, inert
  * DOM stays on screen until the closing animation ends.
+ *
+ * Motion policy: reduced motion (read live from the engine) animates nothing.
+ * The `window` boot (beam, flicker, scan) is the theme's `reveal` effect: without
+ * it a window opens and closes like `veil`, and if it goes off while a window is
+ * booting, that boot ends at once (its beam removed, its animations finished).
  */
 type Motion = "fold" | "menu" | "up" | "veil" | "window" | "side";
 
@@ -50,7 +56,25 @@ function beam(veil: HTMLElement, win: HTMLElement, closing: boolean) {
   scan.animate([{ top: "0", opacity: 0.8 }, { top: "100%", opacity: 0.8 }], { delay: BOOT.text, duration: BOOT.scan + 60 }).onfinish = () => box.remove();
 }
 
+/** Veils that have played a window boot (or shutdown); forgotten once out of the page. */
+const booting = new Set<HTMLElement>();
+/** Ends every window boot now: the beam goes, the animations jump to their end (a closing one then removes its window). */
+function settleWindows() {
+  for (const veil of [...booting]) {
+    booting.delete(veil);
+    if (!veil.isConnected) continue;
+    veil.querySelector(":scope > .rv-beam")?.remove();
+    for (const a of veil.getAnimations({ subtree: true })) a.finish();
+  }
+}
+if (typeof window !== "undefined") {
+  const dispose = createRoot((d) => { createEffect(on(() => effectOn("reveal"), (v) => { if (!v) settleWindows(); }, { defer: true })); return d; });
+  if (import.meta.hot) import.meta.hot.dispose(dispose);
+}
+
 function playWindow(veil: HTMLElement, closing: boolean): Animation {
+  for (const v of booting) if (!v.isConnected) booting.delete(v);
+  booting.add(veil);
   const win = veil.firstElementChild as HTMLElement;
   beam(veil, win, closing);
   if (closing) {
@@ -78,7 +102,10 @@ function playWindow(veil: HTMLElement, closing: boolean): Animation {
 }
 
 function play(el: HTMLElement, as: Motion, closing: boolean): Animation {
-  if (as === "window") return playWindow(el, closing);
+  if (as === "window") {
+    if (effectOn("reveal")) return playWindow(el, closing);
+    as = "veil";
+  }
   const ms = as === "fold" || as === "side" ? [450, 300] : [250, 180];
   const run = (n: Element, from: Keyframe, to: Keyframe = {}) =>
     n.animate(closing ? [to, from] : [from, to], { duration: ms[closing ? 1 : 0], easing: closing ? CLOSE : OPEN, fill: closing ? "forwards" : "none" });
@@ -111,7 +138,7 @@ export default function Reveal<T>(p: {
   const open = createMemo(() => !!p.when);
   const nodes = children(() => <Show when={p.when}>{p.children as JSX.Element}</Show>);
   const as = () => p.as ?? "fold";
-  const quiet = () => p.still?.() || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const quiet = () => p.still?.() || reducedMotion();
   let live: HTMLElement[] = [];
   let leaving: HTMLElement[] = [];
   let was = open();

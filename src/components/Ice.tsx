@@ -3,7 +3,7 @@ import { api } from "../api";
 import { toggledOff, unknownMethod, type IceState } from "../ice";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button } from "../ui";
+import { Badge, Button, NodeSection, Switch } from "../ui";
 
 /**
  * PREFERENCES › ICE: each connected deck-server's checks of its agents'
@@ -37,8 +37,7 @@ function Node(p: { id: string; name: string }) {
       .finally(() => setBusy(false));
   };
   return (
-    <details class="acc-server ice-node" open>
-      <summary><span class="lbl">{p.name.toUpperCase()}</span></summary>
+    <NodeSection kind="service" name={p.name} error={error()}>
       <Show when={ice()} fallback={
         <p class="micro">{state.loading ? "…" : failure() && unknownMethod(failure()!) ? wording.ice.unsupported : wording.ice.unreachable(failure() ?? "")}</p>}>
         {(v) => (
@@ -46,8 +45,7 @@ function Node(p: { id: string; name: string }) {
             <div class="chat-defaults notify-set">
               <span class="lbl">{lexicon.sections.ice}</span>
               <span class="row-sw">
-                <button class="sw" role="switch" aria-checked={v().enabled} aria-label={wording.ice.toggle(p.name)} disabled={busy()}
-                        onClick={() => call("deck.guard.set", { enabled: !v().enabled })} />
+                <Switch checked={v().enabled} label={wording.ice.toggle(p.name)} disabled={busy()} onChange={(enabled) => call("deck.guard.set", { enabled })} />
               </span>
             </div>
             <div class={`ice-rules ${v().enabled ? "" : "off"}`}>
@@ -56,8 +54,7 @@ function Node(p: { id: string; name: string }) {
                   <Badge size="compact" tone={r.action === "deny" ? "danger" : "warning"}>{r.action === "deny" ? wording.ice.deny : wording.ice.ask}</Badge>
                   <span class="nm" title={`${r.tools}\n${r.patterns.join("\n")}`}>{r.id}</span>
                   <span class="micro">{r.reason}</span>
-                  <button class="sw" role="switch" aria-checked={r.on} aria-label={wording.ice.rule(r.id, r.on)} disabled={busy() || !v().enabled}
-                          onClick={() => call("deck.guard.set", { off: toggledOff(v().rules, r.id) })} />
+                  <Switch checked={r.on} label={wording.ice.rule(r.id, r.on)} disabled={busy() || !v().enabled} onChange={() => call("deck.guard.set", { off: toggledOff(v().rules, r.id) })} />
                 </div>
               )}</For>
             </div>
@@ -78,7 +75,6 @@ function Node(p: { id: string; name: string }) {
           </>
         )}
       </Show>
-      <Show when={error()}>{(e) => <div class="err">{e()}</div>}</Show>
-    </details>
+    </NodeSection>
   );
 }

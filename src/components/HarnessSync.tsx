@@ -2,12 +2,12 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, KIND_TITLE, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
+  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
   type Elsewhere, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, IconButton, Tag } from "../ui";
+import { Badge, Button, Dialog, IconButton, Notice, Tag } from "../ui";
 
 /**
  * HARNESS › SYNC: the personal harness (`~/.claude`, user MCP servers) and
@@ -262,7 +262,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         <span class="micro">{data() ? (data()!.lastSync ? `last sync ${when(data()!.lastSync)}` : "never synced") : ""}</span>
         <input class="arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
-        <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--red)" : "color:var(--grn)"}>{m()}</span>}</Show>
+        <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>
         <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon="↻">{wording.loadout.scan}</Button>
         <Button disabled={!data() || rendering() || applying()} onClick={regenerate}
           title={wording.loadoutSync.clientsHint} icon={rendering() ? undefined : "⟳"}>{rendering() ? "MAKING…" : "CLIENT FILES"}</Button>
@@ -295,7 +295,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                         <span class="hrp-path">{sc.repo ? `${sc.repo.left}  ⇄  ${sc.repo.right}` : "~/.claude · applies everywhere on that machine"}</span>
                       </span>
                       <Show when={sc.differ} fallback={<Badge tone="success">{wording.loadoutSync.inSync}</Badge>}>
-                        {(n) => <Badge color="var(--yel)">{n()} DIFFER</Badge>}
+                        {(n) => <Badge color="var(--status-sync-summary)">{n()} DIFFER</Badge>}
                       </Show>
                       <span class="cnt">{sc.total}</span>
                     </div>
@@ -304,11 +304,11 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                         <For each={sc.groups}>{(g) => (
                           <div class="wt-grp hcat">
                             <div class="wt-hd" onClick={() => setShut((s) => ({ ...s, [`${sc.scope}/${g.kind}`]: !s[`${sc.scope}/${g.kind}`] }))}>
-                              <span class="wt-tab"><span class="wt-dia" /><span class="nm">{g.title}</span></span>
+                              <span class="wt-tab"><span class="wt-dia" /><span class="nm">{kindTitle(g.kind)}</span></span>
                               <span class="wt-line" />
                               <Show when={g.rows.some((r) => r.status !== "same")}>
-                                <Button size="compact" title={`every ${g.title} row here: sync`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, true)); }}>SYNC ALL</Button>
-                                <Button size="compact" title={`every ${g.title} row here: skip`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, false)); }}>SKIP ALL</Button>
+                                <Button size="compact" title={`every ${kindTitle(g.kind)} row here: sync`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, true)); }}>SYNC ALL</Button>
+                                <Button size="compact" title={`every ${kindTitle(g.kind)} row here: skip`} onClick={(e) => { e.stopPropagation(); choose(bulkPick(g.rows, false)); }}>SKIP ALL</Button>
                               </Show>
                               <span class="wt-cnt">{String(g.rows.length).padStart(2, "0")}</span>
                               <button class="tg"><i class={shut()[`${sc.scope}/${g.kind}`] ? "arr" : "arr on"} /></button>
@@ -350,7 +350,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
               <>
                 <div class="hvh">
                   <div class="hvh-l">
-                    <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{KIND_TITLE[r().kind] ?? r().kind.toUpperCase()}</span><Pill s={r().status} /></div>
+                    <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{kindTitle(r().kind)}</span><Pill s={r().status} /></div>
                     <div class="hvh-p">{r().scope ? `${data()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
                   </div>
                 </div>
@@ -362,7 +362,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                   <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n">{rightName()}</div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
                 </div>
                 <Show when={r().status === "conflict"}>
-                  <div class="hs-sub" style="color:var(--red)">RESOLVE</div>
+                  <div class="hs-sub" style="color:var(--status-sync-conflict)">RESOLVE</div>
                   <div class="hs-resolve">
                     <Button onClick={() => choose({ [r().id]: "push" })}>TAKE {leftName()} →</Button>
                     <Button onClick={() => choose({ [r().id]: "pull" })}>← TAKE {rightName()}</Button>
@@ -399,35 +399,33 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         </div>
       </div>
 
+      {/* The heading as a list of parts, not plain text: its text and the space before the crumb stay two text nodes, as they always were here (Dialog's `title`). */}
       <Reveal as="window" when={confirm()}>
-        <div class="veil" onClick={() => !applying() && setConfirm(false)}>
-          <div class="dlgbox wiz xfer" onClick={(e) => e.stopPropagation()}>
-            <div class="dlgt">{wording.loadoutSync.title(planSize(plan()))} <span class="crumb"><span>› {leftName()} ⇄ {rightName()}</span></span></div>
-            <div class="xfer-list hs-plan">
-              <For each={[
-                { title: `→ TO ${rightName()}`, c: "var(--cy)", ids: plan().push },
-                { title: `← TO ${leftName()}`, c: "var(--yel)", ids: plan().pull },
-                { title: `✕ DELETE ON ${rightName()}`, c: "var(--org)", ids: plan().deleteThere },
-                { title: `✕ DELETE ON ${leftName()}`, c: "var(--org)", ids: plan().deleteHere },
-              ].filter((g) => g.ids.length)}>{(g) => (
-                <div class="hs-pg" style={{ "--c": g.c }}>
-                  <div class="hd">{g.title} <span class="micro">{g.ids.length}</span></div>
-                  <For each={g.ids}>{(id) => { const r = rows().find((x) => x.id === id)!; return (
-                    <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${data()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{KIND_TITLE[r.kind] ?? r.kind}</span></div>
-                  ); }}</For>
-                </div>
-              )}</For>
-            </div>
-            <div class="micro xfer-sum">{wording.loadoutSync.neverTravel}</div>
-            <Show when={unresolved()}><div class="xfer-warn">{unresolved()} conflict{unresolved() === 1 ? "" : "s"} not resolved: skipped, stays CONFLICT.</div></Show>
-            <Show when={notice()?.startsWith("✕")}><div class="repo-error"><span>{notice()}</span></div></Show>
-            <div class="dlga">
-              <span class="micro">{applying() ? "" : "Esc"}</span><span class="sp" />
-              <Button disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</Button>
-              <Button variant="primary" disabled={applying()} onClick={apply}>{applying() ? wording.loadoutSync.applying : lexicon.actions.loadout.sync}</Button>
-            </div>
+        <Dialog onClose={() => setConfirm(false)} busy={applying()} size="wide" class="xfer"
+          title={[wording.loadoutSync.title(planSize(plan()))]} crumb={<span>› {leftName()} ⇄ {rightName()}</span>} hint={applying() ? "" : "Esc"}
+          actions={<>
+            <Button disabled={applying()} onClick={() => setConfirm(false)}>CANCEL</Button>
+            <Button variant="primary" disabled={applying()} onClick={apply}>{applying() ? wording.loadoutSync.applying : lexicon.actions.loadout.sync}</Button>
+          </>}>
+          <div class="xfer-list hs-plan">
+            <For each={[
+              { title: `→ TO ${rightName()}`, c: "var(--status-sync-here)", ids: plan().push },
+              { title: `← TO ${leftName()}`, c: "var(--status-sync-there)", ids: plan().pull },
+              { title: `✕ DELETE ON ${rightName()}`, c: "var(--status-sync-deleted)", ids: plan().deleteThere },
+              { title: `✕ DELETE ON ${leftName()}`, c: "var(--status-sync-deleted)", ids: plan().deleteHere },
+            ].filter((g) => g.ids.length)}>{(g) => (
+              <div class="hs-pg" style={{ "--c": g.c }}>
+                <div class="hd">{g.title} <span class="micro">{g.ids.length}</span></div>
+                <For each={g.ids}>{(id) => { const r = rows().find((x) => x.id === id)!; return (
+                  <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${data()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{KIND_TITLE[r.kind] ?? r.kind}</span></div>
+                ); }}</For>
+              </div>
+            )}</For>
           </div>
-        </div>
+          <div class="micro xfer-sum">{wording.loadoutSync.neverTravel}</div>
+          <Show when={unresolved()}><Notice tone="warning">{unresolved()} conflict{unresolved() === 1 ? "" : "s"} not resolved: skipped, stays CONFLICT.</Notice></Show>
+          <Show when={notice()?.startsWith("✕")}><Notice tone="danger">{notice()}</Notice></Show>
+        </Dialog>
       </Reveal>
     </section>
   );

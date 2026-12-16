@@ -11,11 +11,8 @@ import type { MenuState } from "./ContextMenu";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Button } from "../ui";
-
-const COLOR: Record<Exclude<LineKind, null>, string> = {
-  user: "\x1b[38;2;255;246;168m",
-  agent: "\x1b[38;2;143;245;184m",
-};
+import { onThemeApplied, theme } from "../theme/engine";
+import { applyTerminalLook, dialogueLine, recolourDialogueLine, terminalLook, type TerminalLook } from "../theme/terminal";
 
 /**
  * Pane view: an xterm that shows Herdr's ANSI snapshot of the pane
@@ -70,6 +67,11 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
   // indices stop matching `rendered` once its window has slid past history.
   let renderedPlain: string[] = [];
   let decorations: IDecoration[] = [];
+  // The theme's terminal look (src/theme/terminal.ts); `dialogue` tints the framed blocks.
+  let look: TerminalLook = terminalLook(theme().variant);
+  // The tint changed while the user was reading or selecting: the buffer still
+  // shows the old one and is repainted once they are back (like a held snapshot).
+  let recolourDue = false;
   // Last few render steps, for the diagnostic record `verify` writes.
   const trail: string[] = [];
   const note = (s: string) => { trail.push(`${new Date().toISOString().slice(11, 23)} ${s}`); if (trail.length > 16) trail.shift(); };
@@ -120,6 +122,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     return lines.map((l) => l.slice(Math.min(common, l.length))).join("\n");
   }
   const applyHeld = () => {
+    if (recolourDue) repaintTint();
     const snap = held();
     if (snap === null || disposed || userIsReading()) return;
     setHeld(null);
@@ -188,6 +191,90 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     if (inputTerm.cols !== cols) inputTerm.resize(cols, inputTerm.rows);
   }
 
+  /**
+   * After a font change: the rows follow the new cell height; the columns stay
+   * as they are while they still fit beside the scrollbar (a few hundredths of
+   * a cell between monospace fonts), so the chat keeps its layout and its
+   * history. Only a font too wide for them refits the columns like a window
+   * resize. Returns whether the column count changed.
+   */
+  function refitForFont(): boolean {
+    const dims = fit.proposeDimensions();
+    if (!dims) return false;
+    const vp = host.querySelector<HTMLElement>(".xterm-viewport");
+    const scrollbarPx = vp ? vp.offsetWidth - vp.clientWidth : 0;
+    const cellPx = host.clientWidth / Math.max(1, dims.cols);
+    note(`refit for a new typeface: ${dims.cols}x${dims.rows} fit, ${term.cols}x${term.rows} shown`);
+    if (term.cols <= dims.cols - Math.ceil(scrollbarPx / cellPx)) {
+      if (dims.rows !== term.rows) term.resize(term.cols, dims.rows);
+      return false;
+    }
+    const before = term.cols;
+    fitCols();
+    return term.cols !== before;
+  }
+
+  /**
+   * The browser selection in the chat rows, kept as (row, text offset) at both
+   * ends (by buffer line, as the row count may change) and put back after each
+   * repaint of the rows in the next moment (xterm replaces the rows' text nodes
+   * when it repaints them, e.g. for a new palette), unless the user has pressed
+   * in the chat, cleared the selection or made one elsewhere meanwhile.
+   */
+  let keeping: { extend: () => void; stop: () => void } | null = null;
+  // Presses in the chat (counted by its mousedown listener in onMount).
+  let presses = 0;
+  // Disposed while keeping one: its timer and observer go with the view.
+  onCleanup(() => keeping?.stop());
+  function keepSelectionThroughRepaint() {
+    // Already keeping one (two switches before a render): the rows on screen are still the ones it saved from.
+    if (keeping) { keeping.extend(); return; }
+    const sel = window.getSelection();
+    const rowsEl = host.querySelector(".xterm-rows");
+    if (!sel || sel.rangeCount === 0 || sel.isCollapsed || !rowsEl || !rowsEl.contains(sel.anchorNode) || !rowsEl.contains(sel.focusNode)) return;
+    const rows = [...rowsEl.children];
+    // Rows by buffer line: a new cell height changes the row count and moves the viewport's first line.
+    const top = () => term.buffer.active.viewportY;
+    const save = (node: Node, offset: number) => {
+      const row = rows.findIndex((r) => r === node || r.contains(node));
+      if (row < 0) return null;
+      const r = document.createRange();
+      r.setStart(rows[row], 0);
+      r.setEnd(node, offset);
+      return { line: top() + row, at: r.toString().length };
+    };
+    const a = save(sel.anchorNode!, sel.anchorOffset), f = save(sel.focusNode!, sel.focusOffset);
+    if (!a || !f) return;
+    const text = sel.toString();
+    const find = ({ line, at }: { line: number; at: number }): [Node, number] | null => {
+      const el = rowsEl.children[line - top()];
+      if (!el) return null;
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      let left = at;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) {
+        const len = n.textContent?.length ?? 0;
+        if (left <= len) return [n, left];
+        left -= len;
+      }
+      return [el, el.childNodes.length];
+    };
+    // A press in the chat, a selection cleared or moved elsewhere is the user's: leave it as they made it.
+    const pressed = presses;
+    const restore = () => {
+      const s = window.getSelection();
+      if (disposed || presses !== pressed || !s || s.rangeCount === 0 || !rowsEl.contains(s.anchorNode) || !rowsEl.contains(s.focusNode) || s.toString() === text) return;
+      const x = find(a), y = find(f);
+      if (x && y) s.setBaseAndExtent(x[0], x[1], y[0], y[1]);
+    };
+    // Every repaint of the rows, whichever path xterm takes to it, is a change of their children.
+    const watch = new MutationObserver(restore);
+    watch.observe(rowsEl, { childList: true, subtree: true });
+    let timer = 0;
+    const stop = () => { clearTimeout(timer); keeping = null; watch.disconnect(); };
+    timer = window.setTimeout(stop, 400);
+    keeping = { extend: () => { clearTimeout(timer); timer = window.setTimeout(stop, 400); }, stop };
+  }
+
   /** Split a snapshot into the chat part (processed lines) and the input box. */
   function prepare(text: string) {
     const all = text.replace(/\r\n?/g, "\n").split("\n").map((l) => fitRules(l, term.cols));
@@ -224,13 +311,13 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       // The pad before a right-aligned bubble is drawn in palette colour 16 so
       // its DOM spans get their own class (`xterm-fg-16`): a browser selection
       // across the bubble does not paint the empty space to its left.
-      const padAnsi = `\x1b[38;5;16m${pad}${COLOR[k]}`;
-      push(padAnsi, pad, k, off);
-      for (let r = 0; r < body.length; r++) push(`${padAnsi}${body[r]}`, `${pad}${bodyPlain[r]}`, k, off);
-      push(padAnsi, pad, k, off);
+      const tint = look.dialogue[k];
+      push(dialogueLine(tint, pad, ""), pad, k, off);
+      for (let r = 0; r < body.length; r++) push(dialogueLine(tint, pad, body[r]), `${pad}${bodyPlain[r]}`, k, off);
+      push(dialogueLine(tint, pad, ""), pad, k, off);
       i = j + 1;
     }
-    const coloured = lines.map((line, i) => (kinds[i] ? `${COLOR[kinds[i]!]}${line}\x1b[39m` : line));
+    const coloured = lines;
     return { coloured, plain, kinds, offsets, box };
   }
 
@@ -252,6 +339,8 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       pending = null;
       if (next && !disposed) {
         if (render(next.snap, next.canHold)) { setHeld(null); last = next.snap; } else setHeld(next.snap);
+      } else if (recolourDue && !disposed) {
+        repaintTint();
       } else if (!disposed) {
         // The DOM paints on the next frame; check once it has.
         window.setTimeout(() => verify("write"), 80);
@@ -588,9 +677,56 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     decorations = [];
   }
 
+  /**
+   * Repaint the buffer from `rendered` (whose tints are already the new ones):
+   * the same lines, so the scrollback keeps its length, and the view is at the
+   * bottom as it was. Waits while a write is pending or the user is reading or
+   * selecting (a reset would move their view and drop the selection).
+   */
+  function repaintTint() {
+    if (disposed) return;
+    if (writing || userIsReading()) { recolourDue = true; return; }
+    recolourDue = false;
+    if (rendered.length === 0) return;
+    for (const d of decorations) d.dispose();
+    decorations = [];
+    note(`retint ${rendered.length}`);
+    term.reset();
+    writing = true;
+    term.write(rendered.join("\r\n"), writeDone(() => decorateFrom(0)));
+  }
+
+  /**
+   * A new theme variant: both xterms take the new palette, contrast floor and
+   * font in place (src/theme/terminal.ts) — nothing is disposed or re-created,
+   * the pane is not read again and nothing is sent to it. A new font may change
+   * the cell size: the view refits, and a new column count re-lays the chat out
+   * like a window resize does. A new dialogue tint is swapped in `rendered` where
+   * Deck put it and the buffer repainted with the same lines.
+   */
+  function applyLook(next: TerminalLook) {
+    const prev = look;
+    look = next;
+    // xterm repaints every row for a new palette, which drops the browser's
+    // selection in the chat (its text nodes are replaced): put it back.
+    keepSelectionThroughRepaint();
+    const { fontChanged } = applyTerminalLook([term, inputTerm], next);
+    if (fontChanged && refitForFont() && last) {
+      invalidate();
+      if (userIsReading()) setHeld(last); else render(last, false);
+      return;
+    }
+    if (prev.dialogue.user === next.dialogue.user && prev.dialogue.agent === next.dialogue.agent) return;
+    rendered = rendered.map((line, i) => {
+      const k = renderedKinds[i];
+      return k ? recolourDialogueLine(line, prev.dialogue[k], next.dialogue[k]) : line;
+    });
+    repaintTint();
+  }
+
   onMount(() => {
     term = new Terminal({
-      fontFamily: '"JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace',
+      fontFamily: look.fontFamily,
       fontSize: FONT,
       lineHeight: 1.25,
       cursorBlink: false,
@@ -598,20 +734,17 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       cursorInactiveStyle: "none",
       scrollback: 5000,
       allowProposedApi: true,
-      theme: {
-        background: "#080406", foreground: "#cfe9ea", cursor: "#67E0E3", cursorAccent: "#120A10",
-        selectionBackground: "#143A3C",
-        black: "#120A10", red: "#FF2B4A", green: "#3FA7AA", yellow: "#FCEE0A", blue: "#67E0E3",
-        magenta: "#C0132A", cyan: "#67E0E3", white: "#9BE8EA",
-        brightBlack: "#7A5C6E", brightRed: "#FF6B7A", brightGreen: "#2BFF88", brightYellow: "#FFF6A8",
-        brightBlue: "#9BE8EA", brightMagenta: "#FF2B4A", brightCyan: "#9BE8EA", brightWhite: "#FFFFFF",
-      },
+      minimumContrastRatio: look.minimumContrastRatio,
+      theme: { ...look.theme },
     });
     fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
     inputTerm = new Terminal({ ...term.options, scrollback: 0, rows: 1, cols: term.cols, cursorBlink: true });
     inputTerm.open(inputHost);
+    // Test hook (scripts/visual/behaviour.mjs): the instances behind the two hosts.
+    Object.assign(host, { xterm: term });
+    Object.assign(inputHost, { xterm: inputTerm });
     inputTerm.onData(onData);
     // Keys typed anywhere in the pane go to the CLI; the caret lives in the
     // input box while there is one (agent CLIs), in the terminal otherwise (shells).
@@ -646,7 +779,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     // Left-button presses in the chat never reach xterm's selection service;
     // the browser selects text instead. A plain click (nothing selected) puts
     // the caret back into the input box, as xterm's own mousedown would have.
-    host.addEventListener("mousedown", (e) => { if (e.button === 0) e.stopPropagation(); }, true);
+    host.addEventListener("mousedown", (e) => { presses++; if (e.button === 0) e.stopPropagation(); }, true);
     host.addEventListener("mouseup", () => { if (nativeSelection() === null) focusTyping(); });
     const onSel = () => applyHeld();
     document.addEventListener("selectionchange", onSel);
@@ -676,7 +809,9 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       }, seenTick ? POLL_MS_WITH_OUTPUT_EVENTS : POLL_MS_WITHOUT_OUTPUT_EVENTS);
     };
     schedulePoll();
-    onCleanup(() => { ro.disconnect(); clearTimeout(poll); term.dispose(); inputTerm.dispose(); });
+    // Follow the theme from now on (the first call is the variant already applied: no change).
+    const unfollow = onThemeApplied((r) => { if (!disposed) applyLook(terminalLook(r.variant)); });
+    onCleanup(() => { unfollow(); ro.disconnect(); clearTimeout(poll); term.dispose(); inputTerm.dispose(); });
     refresh();
   });
 
@@ -702,7 +837,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
 
   return (
     <div class="term" onContextMenu={openMenu}>
-      <div class="th"><span>◆ {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:#FF2B4A" : held() !== null ? "color:#FCEE0A" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
+      <div class="th"><span>◆ {header().title}</span><span class="micro">{header().where}</span><span class="micro right" style={error() ? "color:var(--text-danger)" : held() !== null ? "color:var(--text-highlight)" : ""}>{error() ?? (held() !== null ? "NEW OUTPUT ↓ (scroll down)" : header().ctx)}</span><Show when={p.chat}>{(back) => <Button title={wording.comms.back} onClick={() => back()()}>{lexicon.sections.comms}</Button>}</Show></div>
       <div class="pane-body">
         <div class="xterm-host" ref={host} />
         <div class="xterm-input" ref={inputHost} />

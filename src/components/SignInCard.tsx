@@ -1,7 +1,7 @@
 import { Show, createSignal } from "solid-js";
 import { api, type AccountList } from "../api";
 import { wording } from "../lexicon/copy";
-import { Button } from "../ui";
+import { ActionCard, Button, CardActions } from "../ui";
 
 /** A sign-in started per server and not finished yet: survives the card being shown again (another tab, a refresh). */
 const pending = new Map<string, { id: string; url: string }>();
@@ -25,12 +25,15 @@ export default function SignInCard(p: {
   intro?: string;
   onDone: (list: AccountList) => void;
   onCancel?: () => void;
+  /** The card starts or finishes a sign-in (true) and is done with it (false): a dialog around it holds off closing meanwhile. */
+  onBusy?: (busy: boolean) => void;
 }) {
   const key = () => p.server ?? "";
   const [login, setLoginRaw] = createSignal<{ id: string; url: string } | null>(pending.get(key()) ?? null);
   const setLogin = (l: { id: string; url: string } | null) => { if (l) pending.set(key(), l); else pending.delete(key()); setLoginRaw(l); };
   const [code, setCode] = createSignal("");
-  const [busy, setBusy] = createSignal(false);
+  const [busy, setBusyRaw] = createSignal(false);
+  const setBusy = (b: boolean) => { setBusyRaw(b); p.onBusy?.(b); };
   const [error, setError] = createSignal<string | null>(null);
   const run = async (work: () => Promise<void>) => {
     if (busy()) return;
@@ -53,16 +56,14 @@ export default function SignInCard(p: {
   });
   const copy = () => { const l = login(); if (l) api.clipboardWriteText(l.url).catch(() => {}); };
   return (
-    <div class="chat-menu ask signin">
-      <div class="cm-title">▲ {p.title ?? "SIGN IN TO CLAUDE"}{p.where ? ` · ${p.where.toUpperCase()}` : ""}</div>
+    <ActionCard kind="signin" heading={<>▲ {p.title ?? "SIGN IN TO CLAUDE"}{p.where ? ` · ${p.where.toUpperCase()}` : ""}</>}>
       <Show when={login()} fallback={
         <>
           <div class="ask-head">{p.intro ?? wording.signIn.noIdentity}</div>
-          <div class="cm-foot">
+          <CardActions>
             <Button variant="primary" disabled={busy()} onClick={start}>{busy() ? "STARTING…" : "SIGN IN"}</Button>
             <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
-            <span class="sp" />
-          </div>
+          </CardActions>
         </>
       }>
         {(l) => (
@@ -72,17 +73,16 @@ export default function SignInCard(p: {
             <input class="ask-own" placeholder="paste the code here (Enter)" value={code()} disabled={busy()} autofocus
               onInput={(e) => setCode(e.currentTarget.value)}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Enter") void finish(); }} />
-            <div class="cm-foot">
+            <CardActions>
               <Button variant="primary" disabled={busy() || !code().trim()} onClick={finish}>{busy() ? "SIGNING IN…" : "FINISH"}</Button>
               <Button disabled={busy()} onClick={copy}>COPY LINK</Button>
               <Button disabled={busy()} onClick={start}>NEW LINK</Button>
               <Show when={p.onCancel}><Button disabled={busy()} onClick={() => p.onCancel?.()}>CANCEL</Button></Show>
-              <span class="sp" />
-            </div>
+            </CardActions>
           </>
         )}
       </Show>
       <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
-    </div>
+    </ActionCard>
   );
 }
