@@ -4,6 +4,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 
 ## Unreleased
 - IDENTITIES: an inactive account shows its real usage again. Its figures froze at the moment it was last active once its sign-in token expired (about 8 h after switching away), and REFRESH IDENTITIES did not help. deck-server now renews that token itself. Needs the updated deck-server on the node.
+- A switch of account (by hand or AUTO-SWITCH at the limit) no longer resets a chat's permission mode and model to what it started with: the restarted agent keeps the mode chosen in the chat, BYPASS included. Needs the updated deck-server on the node.
 
 ## [0.21.1] — 2026-12-15
 - ARCHIVES: some closed runs were missing, and REFRESH did not bring them back. It depended on where a long transcript with non-English text was cut when it was read. Such runs are listed again, earlier ones included; their node needs the updated deck-server.

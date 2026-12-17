@@ -183,6 +183,24 @@ impl Host {
         self.lock().tracker.status() == Status::Idle
     }
 
+    /// The model and permission mode the conversation has now (changed in
+    /// the chat, or as it started), so a new `claude` keeps them: after a
+    /// restart (account switch, resume) or an upgrade.
+    fn current_settings(&self) -> (Option<String>, Option<String>) {
+        let s = self.lock();
+        let model = s
+            .tracker
+            .model
+            .clone()
+            .or_else(|| self.options.model.clone());
+        let mode = s
+            .tracker
+            .permission_mode
+            .clone()
+            .or_else(|| self.options.permission_mode.clone());
+        (model, mode)
+    }
+
     /// The arguments after `agent` that continue this host as it is now:
     /// the conversation (once it exists), model and permission mode.
     fn continue_args(&self) -> Vec<String> {
@@ -195,18 +213,7 @@ impl Host {
                 .clone();
             args.extend(["--resume".to_string(), session]);
         }
-        let s = self.lock();
-        let model = s
-            .tracker
-            .model
-            .clone()
-            .or_else(|| self.options.model.clone());
-        let mode = s
-            .tracker
-            .permission_mode
-            .clone()
-            .or_else(|| self.options.permission_mode.clone());
-        drop(s);
+        let (model, mode) = self.current_settings();
         if let Some(model) = model.filter(|m| !m.is_empty()) {
             args.extend(["--model".to_string(), model]);
         }
@@ -524,12 +531,12 @@ fn ice_settings_file() -> Option<String> {
 }
 
 /// The `claude` program: on Windows an npm install is `claude.cmd`.
-fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> io::Result<Child> {
-    let mut args = proto::claude_args(
-        session,
-        options.model.as_deref(),
-        options.permission_mode.as_deref(),
-    );
+fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
+    // Not the options it started with: a mode or model changed in the chat
+    // stays after a restart (an account switch restarts every agent).
+    let (model, mode) = host.current_settings();
+    let mode = mode.filter(|m| proto::set_permission_mode("check", m).is_ok());
+    let mut args = proto::claude_args(session, model.as_deref(), mode.as_deref());
     // Files attached in the chat are saved there; reading them needs no prompt.
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
@@ -583,8 +590,8 @@ fn spawn_claude(host: &Host, options: &Options, session: proto::Session<'_>) -> 
 }
 
 /// Runs `claude` once, relaying its output until it exits.
-fn run_claude(host: &Arc<Host>, options: &Options, session: proto::Session<'_>) -> io::Result<i32> {
-    let mut child = spawn_claude(host, options, session)?;
+fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> {
+    let mut child = spawn_claude(host, session)?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     *host.stdin.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
@@ -715,7 +722,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         } else {
             proto::Session::New(&session_id)
         };
-        if let Err(err) = run_claude(&host, &options, session) {
+        if let Err(err) = run_claude(&host, session) {
             host.emit(proto::host_state(
                 "exited",
                 Some(&format!("could not run claude: {err}")),
@@ -758,5 +765,54 @@ mod tests {
         assert!(parse_options(&args(&["--resume"])).is_err());
         assert!(parse_options(&args(&["--permission-mode", "no such"])).is_err());
         assert!(parse_options(&args(&["--nope"])).is_err());
+    }
+
+    fn host(options: Options) -> Host {
+        Host {
+            pane_id: "p".into(),
+            socket: "s".into(),
+            epoch: "e".into(),
+            stream: Mutex::new(Stream {
+                seq: 0,
+                backlog: Backlog::default(),
+                tracker: Tracker::default(),
+                out: None,
+            }),
+            stdin: Mutex::new(None),
+            ops: AtomicU64::new(1),
+            used: AtomicBool::new(false),
+            session_id: Mutex::new("sid".into()),
+            reports: mpsc::channel().0,
+            settings: Mutex::new(HashMap::new()),
+            child: Mutex::new(None),
+            restart_pending: AtomicBool::new(false),
+            restarting: AtomicBool::new(false),
+            upgrade_pending: AtomicBool::new(false),
+            options,
+        }
+    }
+
+    #[test]
+    fn a_restart_keeps_the_mode_and_model_set_in_the_chat() {
+        let h = host(Options {
+            permission_mode: Some("default".into()),
+            ..Options::default()
+        });
+        assert_eq!(h.current_settings(), (None, Some("default".into())));
+        // Claude started, then the chat switched to BYPASS and another model.
+        h.lock().tracker.observe(&serde_json::json!({
+            "type": "system", "subtype": "init", "model": "opus", "permissionMode": "default"
+        }));
+        h.lock().tracker.observe(&serde_json::json!({
+            "type": "deck_settings", "model": "sonnet", "permission_mode": "bypassPermissions"
+        }));
+        assert_eq!(
+            h.current_settings(),
+            (Some("sonnet".into()), Some("bypassPermissions".into()))
+        );
+        let args = h.continue_args();
+        assert!(args
+            .windows(2)
+            .any(|w| w == ["--permission-mode", "bypassPermissions"]));
     }
 }
