@@ -9,9 +9,11 @@ import { ThemeRegistry } from "./registry";
 import { applyTerminalLook, dialogueLine, PAD_SGR, recolourDialogueLine, rgbOf, sgrForeground, TERMINAL_COLOURS, terminalLook, type ThemedTerminal } from "./terminal";
 import { netrunner } from "./themes/netrunner";
 import { plain } from "./fixtures/plain";
+import { zen } from "./themes/zen";
 
 const NR = netrunner.variants.dark!;
-const VARIANTS: [string, ThemeVariant][] = [["netrunner/dark", NR], ["plain-fixture/dark", plain.variants.dark!], ["plain-fixture/light", plain.variants.light!]];
+const VARIANTS: [string, ThemeVariant][] = [["netrunner/dark", NR], ["plain-fixture/dark", plain.variants.dark!], ["plain-fixture/light", plain.variants.light!],
+  ["zen/dark", zen.variants.dark!], ["zen/light", zen.variants.light!]];
 
 /** What TerminalView wrote literally at v0.21.1 (before TH-04): Netrunner Dark must give exactly this. */
 const V0211 = {

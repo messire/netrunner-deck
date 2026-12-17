@@ -7,6 +7,7 @@ import { DEFAULT_THEME, ID_PATTERN, type ColorMode, type ThemeFamily, type Theme
 import type { ModePreference } from "../appearance";
 import { validateVariant } from "./validate";
 import { netrunner } from "./themes/netrunner";
+import { zen } from "./themes/zen";
 import { plain } from "./fixtures/plain";
 
 export { DEFAULT_THEME };
@@ -79,5 +80,5 @@ export class ThemeRegistry {
 export const FIXTURES_ENABLED = !!import.meta.env?.DEV || import.meta.env?.MODE === "test";
 
 /** Deck's registry. */
-export const registry = new ThemeRegistry(FIXTURES_ENABLED ? [netrunner, plain] : [netrunner]);
+export const registry = new ThemeRegistry(FIXTURES_ENABLED ? [netrunner, zen, plain] : [netrunner, zen]);
 if (registry.problems.size && typeof console !== "undefined") for (const [k, p] of registry.problems) console.error(`theme ${k} is incomplete:`, p);

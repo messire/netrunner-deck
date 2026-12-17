@@ -7,6 +7,7 @@ import { cssFor, createThemeEngine, effectivePolicy, resolveToken } from "./engi
 import type { Appearance } from "../appearance";
 import { netrunner } from "./themes/netrunner";
 import { plain } from "./fixtures/plain";
+import { zen } from "./themes/zen";
 import { DEFAULT_APPEARANCE, parseAppearance, serializeAppearance } from "../appearance";
 
 const clone = (v: ThemeVariant): ThemeVariant => JSON.parse(JSON.stringify(v));
@@ -50,6 +51,8 @@ describe("theme contract", () => {
     expect(validateVariant(netrunner.variants.dark)).toEqual([]);
     expect(validateVariant(plain.variants.dark)).toEqual([]);
     expect(validateVariant(plain.variants.light)).toEqual([]);
+    expect(validateVariant(zen.variants.dark)).toEqual([]);
+    expect(validateVariant(zen.variants.light)).toEqual([]);
   });
 
   it("a missing token, a stray token, a missing palette entry and a cycle are reported", () => {
@@ -244,6 +247,11 @@ describe("contrast", () => {
   it("the fixture's inks, text and contours pass in both modes", () => {
     expect(low(plain.variants.dark!)).toEqual([]);
     expect(low(plain.variants.light!)).toEqual([]);
+  });
+
+  it("Zen's inks, text and contours pass in both modes", () => {
+    expect(low(zen.variants.dark!)).toEqual([]);
+    expect(low(zen.variants.light!)).toEqual([]);
   });
 
   /** Netrunner Dark as shipped (not changed in this step; docs/theming.md › Contrast). */
