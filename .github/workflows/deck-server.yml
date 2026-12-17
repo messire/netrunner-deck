@@ -4,6 +4,8 @@ name: deck-server
 # a Windows build to the rolling `deck-server-latest` release. release.yml takes them from
 # there into each release, where running deck-servers find them (server/src/deck_server/self_update.rs).
 # Only deck-servers from before the release channels still poll deck-server-latest itself.
+# preview.yml also calls it for every push to stage: then it only builds (the
+# binaries stay artifacts of that run), deck-server-latest is main's alone.
 
 on:
   push:
@@ -12,12 +14,13 @@ on:
       - "server/**"
       - ".github/workflows/deck-server.yml"
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: write
 
 concurrency:
-  group: deck-server-release
+  group: deck-server-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -116,6 +119,7 @@ jobs:
 
   publish:
     needs: [build, windows]
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

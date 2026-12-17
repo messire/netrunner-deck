@@ -1,0 +1,46 @@
+name: preview
+
+# Every push to stage becomes a PREVIEW build: deck-server and Deck are built
+# from that commit and published as the pre-release vX.Y.Z-preview.N, where
+# X.Y.Z is the next minor after package.json's version (or its own core when
+# it already is a pre-release) and N this workflow's run number. Deck and
+# deck-servers on the PREVIEW channel then offer it in UPDATES. STABLE is not
+# touched: it only takes plain releases (tags vX.Y.Z from main).
+on:
+  push:
+    branches: [stage]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: preview
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.v.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          base=$(node -p 'require("./package.json").version')
+          core=${base%%-*}
+          if [ "$core" = "$base" ]; then
+            IFS=. read -r x y z <<< "$core"
+            core="$x.$((y + 1)).0"
+          fi
+          echo "tag=v$core-preview.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "preview v$core-preview.$GITHUB_RUN_NUMBER"
+
+  server:
+    uses: ./.github/workflows/deck-server.yml
+
+  deck:
+    needs: [version, server]
+    uses: ./.github/workflows/release.yml
+    with:
+      tag: ${{ needs.version.outputs.tag }}
+    secrets: inherit

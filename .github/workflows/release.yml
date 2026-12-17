@@ -11,6 +11,10 @@ name: release
 # its manifests. Only this workflow may write to the repository
 # (releases); build.yml stays read-only.
 #
+# preview.yml calls it for every push to stage with `tag` (vX.Y.Z-preview.N):
+# then the version comes from that tag, deck-server is the one built from the
+# same commit in that run, and the release (with its tag) is made here.
+#
 # Secrets (repository → Settings → Secrets and variables → Actions):
 #   TAURI_SIGNING_PRIVATE_KEY           contents of the updater private key
 #   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
@@ -18,6 +22,12 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_call:
+    inputs:
+      tag:
+        description: "the pre-release to make, e.g. v0.22.0-preview.3"
+        type: string
+        required: true
 
 permissions:
   contents: write
@@ -30,6 +40,8 @@ jobs:
   release:
     name: tag → GitHub Release (windows)
     runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -44,10 +56,16 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
+      - name: version of the stage preview
+        if: inputs.tag != ''
+        shell: bash
+        run: |
+          npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/sync-version.mjs
       - name: tag matches package.json
         shell: bash
         run: |
-          tag="${GITHUB_REF_NAME#v}"
+          tag="${TAG#v}"
           pkg="$(node -p "require('./package.json').version")"
           if [ "$tag" != "$pkg" ]; then
             echo "tag v$tag does not match package.json $pkg" >&2
@@ -72,6 +90,7 @@ jobs:
       # deck-server-latest, checked against their manifest; the Windows one is
       # also in the installer (its "server" and "client and server" kinds).
       - name: deck-server of this release
+        if: inputs.tag == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -83,6 +102,35 @@ jobs:
           node -p 'Object.values(require("./deck-server-bin/deck-server.json").assets).map((a) => `${a.sha256}  ${a.name}`).join("\n")' > deck-server-bin/SHA256SUMS
           (cd deck-server-bin && sha256sum -c SHA256SUMS)
           echo "DECK_SERVER_EXE=$(cygpath -w "$PWD/deck-server-bin/deck-server-windows-x86_64.exe")" >> "$GITHUB_ENV"
+      # A stage preview ships the deck-server built from the same commit in
+      # this run (preview.yml), not main's deck-server-latest.
+      - uses: actions/download-artifact@v4
+        if: inputs.tag != ''
+        with:
+          pattern: deck-server-*
+          merge-multiple: true
+          path: deck-server-bin
+      - name: deck-server of this preview
+        if: inputs.tag != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd deck-server-bin
+          node -e '
+            const fs = require("node:fs");
+            const sha = (n) => fs.readFileSync(`${n}.sha256`, "utf8").trim();
+            const assets = {
+              x86_64: { name: "deck-server-linux-x86_64" },
+              aarch64: { name: "deck-server-linux-aarch64" },
+              "windows-x86_64": { name: "deck-server-windows-x86_64.exe" },
+            };
+            for (const a of Object.values(assets)) a.sha256 = sha(a.name);
+            fs.writeFileSync("deck-server.json", JSON.stringify({ commit: process.env.GITHUB_SHA, assets }));
+          '
+          cat deck-server.json
+          node -p 'Object.values(require("./deck-server.json").assets).map((a) => `${a.sha256}  ${a.name}`).join("\n")' > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "DECK_SERVER_EXE=$(cygpath -w "$PWD/deck-server-windows-x86_64.exe")" >> "$GITHUB_ENV"
       - run: npm run tauri build
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -91,15 +139,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ver="${GITHUB_REF_NAME#v}"
+          ver="${TAG#v}"
           mkdir -p dist-release
-          cp src-tauri/target/release/netrunner-deck.exe "dist-release/netrunner-deck-${GITHUB_REF_NAME}-windows-x64.exe"
+          cp src-tauri/target/release/netrunner-deck.exe "dist-release/netrunner-deck-${TAG}-windows-x64.exe"
           setup=$(ls src-tauri/target/release/bundle/nsis/*-setup.exe)
           test -f "$setup.sig" || { echo "no signature next to $setup" >&2; exit 1; }
           name="netrunner-deck_${ver}_x64-setup.exe"
           cp "$setup" "dist-release/$name"
           cp "$setup.sig" "dist-release/$name.sig"
-          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${name}"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/${name}"
           node -e '
             const [version, url, sig] = process.argv.slice(1);
             const notes = `https://github.com/${process.env.GITHUB_REPOSITORY}/releases/tag/v${version}`;
@@ -126,7 +174,9 @@ jobs:
           files: dist-release/*
           generate_release_notes: true
           draft: false
-          prerelease: ${{ contains(github.ref_name, '-') }}
+          tag_name: ${{ env.TAG }}
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(env.TAG, '-') }}
       - name: point the Preview channel at this release
         shell: bash
         env:
@@ -141,7 +191,7 @@ jobs:
           gh release download preview --dir preview-now -p latest.json || echo "nothing there yet"
           if [ -f preview-now/latest.json ]; then
             now=$(node -p 'require("./preview-now/latest.json").version')
-            if node scripts/older-version.mjs "$GITHUB_REF_NAME" "$now"; then
+            if node scripts/older-version.mjs "$TAG" "$now"; then
               echo "Preview stays at $now"
               exit 0
             fi
