@@ -34,6 +34,9 @@
 //!   `deck.agent.set {pane_id, model?, permission_mode?}`,
 //!   `deck.agent.resume {pane_id, session_id}` (open that conversation in
 //!   the pane instead: archive restore),
+//!   `deck.agent.rewind {pane_id, at, text, images?}` (edit a sent message:
+//!   `claude` starts again on the conversation cut back to message `at`,
+//!   then gets `text`; idle only, interrupt first),
 //!   `deck.agent.restart {pane_id}` (start `claude` again once idle) → `{queued}`
 //!   (`queued: true` = the host is not connected yet; sent when it is).
 //!   `respond` to a request that is no longer open is `already_answered`.
@@ -252,12 +255,13 @@ pub(crate) fn handle(
                 running,
             ));
         }
-        ("send" | "respond" | "interrupt" | "set" | "resume" | "restart", Some(pane)) => {
-            operation(&method, &pane, &params)
-        }
+        (
+            "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart",
+            Some(pane),
+        ) => operation(&method, &pane, &params),
         (
             "host" | "inbox" | "subscribe" | "send" | "respond" | "interrupt" | "set" | "resume"
-            | "restart" | "result",
+            | "rewind" | "restart" | "result",
             None,
         ) => missing("pane_id"),
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
@@ -412,7 +416,7 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
         ))?;
     // A message from the user (Deck; `work send` says `from: agent`) lifts
     // the ICE lock of that session and replaces any automatic retry.
-    if method == "send" {
+    if method == "send" || method == "rewind" {
         agent.api_retries = 0;
         agent.retry_token += 1;
         if params.get("from").and_then(Value::as_str) != Some("agent") {

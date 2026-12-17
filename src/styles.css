@@ -405,6 +405,21 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* the user's bar is on the right and runs into the bottom-right cut */
 .msg.user .bub:before{background:linear-gradient(315deg,var(--pb) var(--edge),transparent var(--edge)),linear-gradient(270deg,var(--pb) var(--bar),transparent var(--bar)),var(--pl)}
 .msg.user .bub:after{clip-path:polygon(calc(var(--cut) + .4px) 1px,calc(100% - var(--bar)) 1px,calc(100% - var(--bar)) calc(100% - var(--cut) - 1px),calc(100% - var(--cut) - var(--bar)) calc(100% - 1px),1px calc(100% - 1px),1px calc(var(--cut) + .4px))}
+/* Sent, not in the conversation yet: dimmed until the agent takes it; not delivered = danger rim. */
+.msg.user.pending .bub{opacity:.55}
+.msg.user.pending.taken .bub{opacity:.8}
+.msg.user.pending.sending .who .when,.msg.user.pending.queued .who .when{animation:pend-blink 1.4s ease-in-out infinite}
+.msg.user.pending.failed .bub{opacity:1;--pb:var(--danger)}
+.msg.user.pending .pend-fail{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono);margin:4px 0 6px;overflow-wrap:anywhere}
+@keyframes pend-blink{50%{opacity:.35}}
+/* A sent message being edited, and its EDIT link (on hover). */
+.msg.user.editing .bub{opacity:.45}
+.msg .who .msg-edit{visibility:hidden;margin-left:10px;color:var(--text-link);font:400 var(--size-meta-compact) var(--font-mono);letter-spacing:0;cursor:pointer}
+.msg.user:hover .who .msg-edit{visibility:visible}
+.msg .who .msg-edit:hover{text-decoration:underline}
+.chat-editing{display:flex;gap:8px;padding:4px 14px;font:var(--size-meta-compact) var(--font-mono);color:var(--entity-user);border-top:var(--border-hairline) solid var(--line-default)}
+.chat-editing .sp{flex:1}.chat-editing .lnk{color:var(--text-link);cursor:pointer}.chat-editing .lnk:hover{text-decoration:underline}
+.chat-editing+.chat-input{border-top:0}
 .msg .who{font-size:var(--size-text);color:var(--pb);margin-bottom:2px}
 .msg .who .when{color:var(--dim);font:400 var(--size-meta-compact) var(--font-mono);margin-left:10px;letter-spacing:0}
 .msg .who .tag{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);margin-left:6px;letter-spacing:0;font-weight:400}

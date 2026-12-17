@@ -35,8 +35,13 @@ session (a Claude Code chat) with TASK as its first message and prints its id \
 (--key: a live session of that key gets it instead); `work task [ID]` prints the \
 task a session was started with, word for word; `work list` shows your sessions and \
 their state; `work wait ID...` blocks until they stop working; `work result ID` prints \
-the last reply; `work send ID TEXT` sends another message; `work stop ID` interrupts. \
-`work meter` shows the accounts, their 5-hour and weekly use, and your context. Risky \
+the last reply; `work send ID TEXT` sends another message; `work stop ID` interrupts; \
+`work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
+`work meter` shows the accounts, their 5-hour and weekly use, and your context. \
+Without being asked, when a task splits into independent parts that each take real work, \
+start them as parallel sessions, wait for all, and combine their results; keep small or \
+dependent steps to yourself or your built-in subagents. Once you have a session's result \
+and it needs nothing more, close it; leave open a session that waits for the user. Risky \
 commands are checked (ICE): some wait for the user's OK, some are refused; after a \
 refusal only reading tools work until the user writes."
     )
@@ -380,7 +385,7 @@ mod tests {
     fn runtime_prompt_is_short_and_descriptive() {
         let p = runtime_prompt("box");
         let words = p.split_whitespace().count();
-        assert!((60..=160).contains(&words), "{words} words");
+        assert!((60..=260).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
         assert!(
             !p.contains('"'),
@@ -395,6 +400,7 @@ mod tests {
             "work stop",
             "work meter",
             "work task",
+            "work close",
             "--key",
         ] {
             assert!(p.contains(cmd), "{cmd}");

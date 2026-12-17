@@ -136,7 +136,7 @@ describe("ChatBuilder (incremental)", () => {
     b.push(parseLine(line({ type: "user", uuid: "r2", timestamp: 6, message: { content: [{ type: "tool_result", tool_use_id: "t2", content: "late", is_error: true }] } })));
     const s3 = b.state();
     expect(s3.items[3].kind === "tools" && s3.items[3].calls[0]).toMatchObject({ result: "late", isError: true });
-    expect(buildChat([])).toEqual({ items: [], title: null, pendingTools: 0, taskNotes: [] });
+    expect(buildChat([])).toEqual({ items: [], title: null, pendingTools: 0, taskNotes: [], forks: 0 });
   });
 });
 
@@ -176,5 +176,66 @@ describe("turn meter (ADR 0007)", () => {
     expect(meterText(1_200_000, 1_000_000, null)).toBe("ctx 1.2M/1M");
     expect(meterText(undefined, 200_000, null)).toBe("");
     expect(fmtTokens(999)).toBe("1k");
+  });
+});
+
+describe("queued messages and edited messages (branches)", () => {
+  const L = (o: Record<string, unknown>) => JSON.stringify({ timestamp: "2026-12-17T21:17:28.000Z", ...o });
+  const user = (uuid: string, parentUuid: string | null, text: string) => L({ type: "user", uuid, parentUuid, message: { role: "user", content: text } });
+  const reply = (uuid: string, parentUuid: string, id: string, text: string) => L({ type: "assistant", uuid, parentUuid, message: { id, role: "assistant", content: [{ type: "text", text }] } });
+  const tool = (uuid: string, parentUuid: string, id: string) => L({ type: "assistant", uuid, parentUuid, message: { id: `m${id}`, role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command: "ping" } }] } });
+  const result = (uuid: string, parentUuid: string, id: string) => L({ type: "user", uuid, parentUuid, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] } });
+  const chat = (lines: string[]) => buildChat(lines.flatMap(parseLine));
+
+  it("shows a message sent during the turn (queued command)", () => {
+    const line = L({ type: "attachment", uuid: "q1", parentUuid: "snap", attachment: { type: "queued_command", prompt: "also say BANANA", source_uuid: "e1" } });
+    const blocks = parseLine(line);
+    expect(blocks).toMatchObject([{ kind: "user", text: "also say BANANA" }]);
+    expect(parseLine(L({ type: "attachment", uuid: "x", attachment: { type: "file" } }))).toEqual([]);
+    expect(parseLine(L({ type: "queue-operation", operation: "enqueue", content: "also say BANANA" }))).toEqual([]);
+  });
+
+  it("drops the old branch when the conversation went back to an earlier message", () => {
+    const old = [
+      user("u1", null, "ping it"),
+      tool("a1", "u1", "t1"),
+      result("r1", "a1", "t1"),
+      L({ type: "attachment", uuid: "q1", parentUuid: "r1", attachment: { type: "queued_command", prompt: "also BANANA" } }),
+      reply("a2", "q1", "m2", "Done. BANANA."),
+    ];
+    expect(chat(old).items.map((i) => i.kind)).toEqual(["user", "tools", "user", "assistant"]);
+    const after = chat([...old, user("u2", "a1", "say CHERRY"), reply("a3", "u2", "m3", "CHERRY")]);
+    expect(after.items.map((i) => (i.kind === "user" || i.kind === "assistant" ? i.text : i.kind))).toEqual(["ping it", "tools", "say CHERRY", "CHERRY"]);
+    expect(after.forks).toBe(1);
+  });
+
+  it("drops the old branch fed a line at a time too", () => {
+    const b = new ChatBuilder();
+    for (const l of [user("u1", null, "one"), reply("a1", "u1", "m1", "first"), user("u2", "a1", "two"), reply("a2", "u2", "m2", "second")]) b.push(parseLine(l));
+    expect(b.state().items).toHaveLength(4);
+    b.push(parseLine(user("u3", "a1", "two, better")));
+    const s = b.state();
+    expect(s.items.map((i) => (i.kind === "user" || i.kind === "assistant" ? i.text : ""))).toEqual(["one", "first", "two, better"]);
+  });
+
+  it("keeps an ordinary conversation whole", () => {
+    const lines = [
+      user("u1", null, "one"),
+      reply("a1", "u1", "m1", "first"),
+      L({ type: "system", uuid: "s1", parentUuid: "a1", subtype: "turn_duration" }),
+      user("u2", "s1", "two"),
+      tool("a2", "u2", "t2"),
+      L({ type: "user", uuid: "r2", parentUuid: "a2", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "t2", content: "ok" }, { type: "text", text: "and a note" }] } }),
+      reply("a3", "r2", "m3", "done"),
+    ];
+    const s = chat(lines);
+    expect(s.forks).toBe(0);
+    expect(s.items.map((i) => i.kind)).toEqual(["user", "assistant", "user", "tools", "user", "assistant"]);
+  });
+
+  it("knows where an edit of each message goes back to", () => {
+    const s = chat([user("u1", null, "one"), reply("a1", "u1", "m1", "first"), L({ type: "system", uuid: "s1", parentUuid: "a1" }), user("u2", "s1", "two")]);
+    const users = s.items.filter((i) => i.kind === "user");
+    expect(users.map((u) => (u.kind === "user" ? u.at : undefined))).toEqual([null, "a1"]);
   });
 });

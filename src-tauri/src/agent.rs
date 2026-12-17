@@ -149,6 +149,7 @@ pub fn call(
         "interrupt",
         "set",
         "resume",
+        "rewind",
         "restart",
         "attach",
         "list",
