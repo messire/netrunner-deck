@@ -335,3 +335,28 @@ fn an_older_host_of_a_pane_is_superseded() {
     assert!(!older_epoch("4100-1796839000000", ""));
     assert!(!older_epoch("odd", "4100-1796839000000"));
 }
+
+#[test]
+fn rewind_parses_and_round_trips() {
+    let op = Op::from_request("rewind", &json!({ "at": "u-1", "text": "again" })).unwrap();
+    assert_eq!(
+        op,
+        Op::Rewind {
+            at: Some("u-1".into()),
+            text: "again".into(),
+            images: vec![]
+        }
+    );
+    assert_eq!(Op::from_line(&op.to_line()).unwrap(), op);
+    assert!(op.stdin_lines(1).unwrap().is_empty());
+    let first = Op::from_request("rewind", &json!({ "text": "x" })).unwrap();
+    assert!(matches!(first, Op::Rewind { at: None, .. }));
+    assert!(Op::from_request("rewind", &json!({ "at": "bad id!", "text": "x" })).is_err());
+    let args = proto::claude_args(proto::Session::ResumeAt("s1", "u-1"), None, None);
+    let at = args
+        .iter()
+        .position(|a| a == "--resume-session-at")
+        .unwrap();
+    assert_eq!(args[at + 1], "u-1");
+    assert_eq!(args[at - 1], "s1");
+}

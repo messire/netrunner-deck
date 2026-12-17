@@ -19,6 +19,10 @@
 //!   2 timeout, 3 one waits for the user.
 //! * `work result ID`: its last reply.
 //! * `work send ID TEXT`, `work stop ID`.
+//! * `work close ID...`: stops each session and closes its tab, so finished
+//!   workers do not hang around as idle tabs. Only the caller's own
+//!   sessions (the ones it started); `--done` closes every one of them
+//!   that is idle or exited, and leaves the working and the blocked ones.
 //! * `work meter`: this server's accounts and their use, AUTO-SWITCH, and
 //!   the caller's context.
 //!
@@ -366,6 +370,68 @@ fn list(a: &Args) -> Result<Value, String> {
     Ok(json!({ "sessions": sessions }))
 }
 
+/// `work close ID...` / `work close --done`.
+fn close(a: &Args) -> Result<Value, String> {
+    let me = caller();
+    let list = agents()?;
+    let mine = |g: &Value| match &me {
+        Some(me) => g.get("started_by").and_then(Value::as_str) == Some(me.as_str()),
+        // Run outside a session (the user's own shell): any session.
+        None => true,
+    };
+    let ids: Vec<String> = if a.done {
+        list.iter()
+            .filter(|g| mine(g) && matches!(state_of(g), "idle" | "exited"))
+            .filter_map(|g| g.get("pane_id").and_then(Value::as_str).map(str::to_string))
+            .collect()
+    } else {
+        a.words.clone()
+    };
+    let panes = panes();
+    let mut closed = Vec::new();
+    let mut refused = serde_json::Map::new();
+    for id in ids {
+        if me.as_deref() == Some(id.as_str()) {
+            refused.insert(id, json!("that is your own session"));
+            continue;
+        }
+        match find(&list, &id) {
+            Some(g) if !mine(g) => {
+                refused.insert(id, json!("not started by you"));
+                continue;
+            }
+            Some(g) if state_of(g) == "working" => {
+                let _ = call("deck.agent.interrupt", json!({ "pane_id": id }));
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            Some(_) => {}
+            None => {
+                refused.insert(id, json!("no such session"));
+                continue;
+            }
+        }
+        let tab = panes
+            .iter()
+            .find(|p| p.get("pane_id").and_then(Value::as_str) == Some(id.as_str()))
+            .and_then(|p| p.get("tab_id").and_then(Value::as_str));
+        let done = match tab {
+            Some(tab) => call("tab.close", json!({ "tab_id": tab }))
+                .or_else(|_| call("pane.close", json!({ "pane_id": id }))),
+            None => call("pane.close", json!({ "pane_id": id })),
+        };
+        match done {
+            Ok(_) => {
+                let _ = std::fs::remove_file(records_dir().join(task_file_name(&id)));
+                closed.push(id);
+            }
+            Err(e) => {
+                refused.insert(id, json!(e));
+            }
+        }
+    }
+    Ok(json!({ "closed": closed, "refused": refused }))
+}
+
 fn wait(a: &Args) -> Result<(Value, i32), String> {
     let until = a.timeout.map(|s| Instant::now() + Duration::from_secs(s));
     loop {
@@ -502,6 +568,25 @@ pub(crate) fn run(args: &[String]) -> i32 {
             "stop" => {
                 let v = call("deck.agent.interrupt", json!({ "pane_id": id() }))?;
                 (v, "interrupted".into(), 0)
+            }
+            "close" => {
+                let v = close(&a)?;
+                let mut lines: Vec<String> = v["closed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|id| format!("{id}  closed"))
+                    .collect();
+                let refused = v["refused"].as_object().cloned().unwrap_or_default();
+                for (id, why) in &refused {
+                    lines.push(format!("{id}  not closed: {}", why.as_str().unwrap_or("")));
+                }
+                if lines.is_empty() {
+                    lines.push("nothing to close".into());
+                }
+                let code = if refused.is_empty() { 0 } else { 1 };
+                (v, lines.join("\n"), code)
             }
             "meter" => {
                 let v = meter()?;

@@ -89,6 +89,8 @@ export interface AgentLive {
   tasks: Record<string, LiveTask>;
   /** What the stream says about limits (ADR 0007 meter): the model's context window and the plan's 5-hour use, when known. */
   meter: { contextWindow: number | null; fiveHourPct: number | null };
+  /** The last user message `claude` echoed back (it took it), counted so the same text twice is two echoes. */
+  echo: { n: number; text: string };
 }
 
 export const MAX_NOTES = 30;
@@ -97,7 +99,7 @@ export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null },
+    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, text: "" },
   };
 }
 
@@ -188,6 +190,13 @@ function isUserTurn(msg: Record<string, unknown>): boolean {
   return Array.isArray(content) && !content.some((b) => rec(b)?.type === "tool_result" || isLocalCommandOutput(str(rec(b)?.text)));
 }
 
+/** The text of a user message event (its text parts). */
+function userMessageText(msg: Record<string, unknown>): string {
+  const content = rec(msg.message)?.content;
+  if (typeof content === "string") return content;
+  return Array.isArray(content) ? content.map((b) => str(rec(b)?.text)).filter(Boolean).join("\n") : "";
+}
+
 /** What a slash command such as `/model` printed, echoed back as a user message: no turn follows it. */
 const isLocalCommandOutput = (text: string): boolean => text.trimStart().startsWith("<local-command-");
 
@@ -267,7 +276,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       next = clearErrors(next);
       return next.busy ? next : { ...next, busy: true };
     case "user":
-      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "" } : next;
+      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, text: userMessageText(msg) } } : next;
     case "rate_limit_event": {
       const info = rec(msg.rate_limit_info);
       const u = num(info?.utilization);

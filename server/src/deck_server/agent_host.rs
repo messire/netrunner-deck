@@ -135,6 +135,11 @@ struct Host {
     upgrade_pending: AtomicBool,
     /// What this host was started with (kept across an upgrade).
     options: Options,
+    /// An edited message (`Op::Rewind`): the next `claude` opens the
+    /// conversation cut back to this message uuid ...
+    resume_at: Mutex<Option<String>>,
+    /// ... and gets these stdin lines once it has started.
+    after_start: Mutex<Vec<String>>,
 }
 
 impl Host {
@@ -285,6 +290,45 @@ impl Host {
                     "log",
                     Some(&format!("resuming session {session_id}")),
                 ));
+                self.stop_claude();
+                return;
+            }
+            Op::Rewind { at, text, images } => {
+                if !self.idle() {
+                    self.emit(proto::host_state(
+                        "log",
+                        Some("a message can be edited only while the agent is idle"),
+                    ));
+                    return;
+                }
+                let line = match proto::user_message(text, images) {
+                    Ok(line) => line,
+                    Err(err) => {
+                        self.emit(proto::host_state("log", Some(&err)));
+                        return;
+                    }
+                };
+                *self
+                    .after_start
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner) = vec![line];
+                match at {
+                    Some(at) => {
+                        *self
+                            .resume_at
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) = Some(at.clone());
+                        self.used.store(true, Ordering::Relaxed);
+                    }
+                    // The first message was edited: nothing before it to keep.
+                    None => {
+                        *self
+                            .session_id
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) = new_session_id();
+                        self.used.store(false, Ordering::Relaxed);
+                    }
+                }
                 self.stop_claude();
                 return;
             }
@@ -589,9 +633,19 @@ fn run_claude(host: &Arc<Host>, options: &Options, session: proto::Session<'_>) 
     let stderr = child.stderr.take().expect("piped stderr");
     *host.stdin.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
-    let (proto::Session::New(id) | proto::Session::Resume(id)) = session;
+    let (proto::Session::New(id) | proto::Session::Resume(id) | proto::Session::ResumeAt(id, _)) =
+        session;
     host.emit(proto::running(id));
     let _ = host.write_stdin(&[proto::initialize()]);
+    let pending = std::mem::take(
+        &mut *host
+            .after_start
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner),
+    );
+    if !pending.is_empty() {
+        let _ = host.write_stdin(&pending);
+    }
 
     let errors = {
         let host = Arc::clone(host);
@@ -688,6 +742,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
         restarting: AtomicBool::new(false),
         upgrade_pending: AtomicBool::new(false),
         options: options.clone(),
+        resume_at: Mutex::new(None),
+        after_start: Mutex::new(Vec::new()),
     });
     println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
     println!("session {session_id}");
@@ -710,12 +766,35 @@ pub(crate) fn run(args: &[String]) -> i32 {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
-        let session = if host.used.load(Ordering::Relaxed) {
-            proto::Session::Resume(&session_id)
-        } else {
-            proto::Session::New(&session_id)
+        let resume_at = host
+            .resume_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let session = match &resume_at {
+            Some(at) => proto::Session::ResumeAt(&session_id, at),
+            None if host.used.load(Ordering::Relaxed) => proto::Session::Resume(&session_id),
+            None => proto::Session::New(&session_id),
         };
-        if let Err(err) = run_claude(&host, &options, session) {
+        // The model and mode picked in the chat since, not only the ones
+        // this host started with.
+        let now = {
+            let s = host.lock();
+            let mut o = options.clone();
+            if let Some(model) = s.tracker.model.clone().filter(|m| !m.is_empty()) {
+                o.model = Some(model);
+            }
+            if let Some(mode) = s
+                .tracker
+                .permission_mode
+                .clone()
+                .filter(|m| proto::set_permission_mode("check", m).is_ok())
+            {
+                o.permission_mode = Some(mode);
+            }
+            o
+        };
+        if let Err(err) = run_claude(&host, &now, session) {
             host.emit(proto::host_state(
                 "exited",
                 Some(&format!("could not run claude: {err}")),

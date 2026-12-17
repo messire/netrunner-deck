@@ -1170,5 +1170,15 @@
  "wording.appearance.resetHint#2": "back to x; nothing outside OPTICS changes",
  "wording.appearance.resetHint#3": "back to true; nothing outside OPTICS changes",
  "wording.appearance.resetHint#4": "back to false; nothing outside OPTICS changes",
- "wording.appearance.resetHint#5": "back to 0; nothing outside OPTICS changes"
+ "wording.appearance.resetHint#5": "back to 0; nothing outside OPTICS changes",
+ "wording.comms.pending.sending": "TRANSMITTING…",
+ "wording.comms.pending.queued": "QUEUED · waits for the turn",
+ "wording.comms.pending.taken": "RECEIVED",
+ "wording.comms.pending.failed": "NOT DELIVERED",
+ "wording.comms.pendingRetry": "RESEND",
+ "wording.comms.pendingEdit": "EDIT",
+ "wording.comms.editing": "EDITING A SENT MESSAGE · Enter sends it in its place, what followed it is dropped",
+ "wording.comms.editCancel": "cancel (Esc)",
+ "wording.comms.editHint": "change this message and send it again in its place; the replies after it are dropped",
+ "wording.comms.editStuck": "the run did not stop; try again"
 }

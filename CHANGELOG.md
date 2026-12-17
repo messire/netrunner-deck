@@ -3,6 +3,9 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- A sent message shows in the chat at once, dimmed: TRANSMITTING, then QUEUED while the run is busy, RECEIVED once the run took it (also between two steps of a turn), and then as a normal message. One sent while the run worked is now shown where the run took it; before, it was not shown at all. A message that did not get through says NOT DELIVERED, with RESEND and EDIT.
+- Edit a sent message: ✎ EDIT on any of your messages (hover), or ABORT / Esc during a turn puts the message it answers back into the input. Enter sends the changed text in its place: the conversation goes back to before it and what followed is dropped, so nothing is repeated. Files the run changed meanwhile stay changed. Needs the updated deck-server.
+- `deck-server work close ID...` / `work close --done`: a run closes the tabs of the runs it started (only its own; the ones waiting for you stay). Runs now split work into parallel runs on their own when it has independent parts, and close those runs once they have their results.
 
 ## [0.21.1] — 2026-12-15
 - ARCHIVES: some closed runs were missing, and REFRESH did not bring them back. It depended on where a long transcript with non-English text was cut when it was read. Such runs are listed again, earlier ones included; their node needs the updated deck-server.

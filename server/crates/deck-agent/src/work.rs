@@ -14,6 +14,7 @@ pub const USAGE: &str = "usage: deck-server work <command> [--json]
   result ID                                         its last reply
   send ID TEXT                                      another message to it
   stop ID                                           interrupt its turn
+  close ID... | --done                              stop and close sessions you started (--done: every idle one)
   meter                                             accounts, their use, your context";
 
 #[derive(Debug, Default, PartialEq)]
@@ -21,6 +22,7 @@ pub struct Args {
     pub command: String,
     pub json: bool,
     pub all: bool,
+    pub done: bool,
     pub cwd: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,
@@ -46,6 +48,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--json" => out.json = true,
             "--all" => out.all = true,
+            "--done" => out.done = true,
             "--cwd" => out.cwd = Some(value()?),
             "--title" => out.title = Some(value()?),
             "--model" => out.model = Some(value()?),
@@ -72,6 +75,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         "wait" => n >= 1,
         "result" | "stop" => n == 1,
         "send" => n >= 2,
+        "close" => (n >= 1) != out.done,
         "" => return Err(USAGE.into()),
         other => return Err(format!("unknown command {other}\n{USAGE}")),
     };
@@ -347,9 +351,21 @@ mod tests {
             &["send", "p1"],
             &["wait", "--timeout", "x", "p"],
             &["list", "--bad"],
+            &["close"],
+            &["close", "--done", "p1"],
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parses_close() {
+        let a = parse(&args(&["close", "p1", "p2"])).unwrap();
+        assert_eq!(
+            (a.command.as_str(), a.words.len(), a.done),
+            ("close", 2, false)
+        );
+        assert!(parse(&args(&["close", "--done"])).unwrap().done);
     }
 
     #[test]

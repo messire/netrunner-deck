@@ -14,7 +14,7 @@
 
 import { splitAttachments } from "./attach";
 export type Block =
-  | { kind: "user"; uuid: string; ts: number; text: string; images: string[] }
+  | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string }
   | { kind: "compact"; uuid: string; ts: number; text: string }
   | { kind: "assistant"; uuid: string; ts: number; msgId: string; text: string; summary?: boolean }
   | { kind: "tool_use"; uuid: string; ts: number; msgId: string; id: string; name: string; input: unknown }
@@ -128,6 +128,16 @@ export function parseLine(line: string): Block[] {
     const text = str(o.content);
     return text ? [{ kind: "system", uuid, ts, subtype: str(o.subtype) || "system", text }] : [];
   }
+  const parent = str(o.parentUuid) || undefined;
+  // A message the user sent while the agent worked: Claude Code takes it in
+  // between two steps of the turn and records it as a queued command.
+  if (type === "attachment") {
+    const at = rec(o.attachment);
+    if (at?.type !== "queued_command") return [];
+    const prompt = at.prompt;
+    const text = userText(typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.map((x) => str(rec(x)?.text)).join("\n") : "");
+    return text ? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
+  }
   const message = rec(o.message);
   if (!message) return [];
   const content = message.content;
@@ -135,7 +145,7 @@ export function parseLine(line: string): Block[] {
     if (typeof content === "string") {
       const text = userText(content);
       if (text && isCompact(text)) return [{ kind: "compact", uuid, ts, text }];
-      return text ? [{ kind: "user", uuid, ts, text, images: [] }] : [];
+      return text ? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
     }
     if (!Array.isArray(content)) return [];
     const out: Block[] = [];
@@ -150,7 +160,7 @@ export function parseLine(line: string): Block[] {
     }
     const text = userText(texts.join("\n"));
     if (text && isCompact(text) && !images.length) out.push({ kind: "compact", uuid, ts, text });
-    else if (text || images.length) out.push({ kind: "user", uuid, ts, text, images });
+    else if (text || images.length) out.push({ kind: "user", uuid, ts, text, images, parent });
     return out;
   }
   if (type === "assistant") {
@@ -175,13 +185,13 @@ export function parseLine(line: string): Block[] {
 
 export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number }
 export type ChatItem =
-  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[] }
+  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null }
   | { kind: "compact"; key: string; ts: number; text: string }
   | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number }
   | { kind: "tools"; key: string; ts: number; calls: ToolCall[]; ctx?: number }
   | { kind: "system"; key: string; ts: number; subtype: string; text: string };
 
-export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[] }
+export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[]; forks?: number }
 
 /** One-line description of a tool call for the collapsed card. */
 export function toolSummary(name: string, input: unknown): string {
@@ -221,10 +231,49 @@ export class ChatBuilder {
   private pending = new Set<string>();
   private notes = new Map<string, TaskNote>();
   private notesList: TaskNote[] = [];
+  /** Items there were once the blocks of this uuid were in: where a later branch can start. */
+  private upTo = new Map<string, number>();
+  private lastUuid = "";
+  /** The last reply (or tool call) of the agent: where an edit of the next user message goes back to. */
+  private lastAgent = "";
+  private agentAt = new Map<string, string>();
+  private forks = 0;
   title: string | null = null;
+
+  /**
+   * A user message whose parent is a message already shown, but not the
+   * last one: the conversation was taken back there (a message was edited,
+   * `--resume-session-at`) and goes on from it. What followed the parent is
+   * the old branch, no longer part of the conversation: it is dropped.
+   */
+  private fork(parent: string): void {
+    const n = this.upTo.get(parent);
+    if (n === undefined || n >= this.items.length) return;
+    this.items.length = n;
+    for (const i of [...this.dirty]) if (i >= n) this.dirty.delete(i);
+    for (const [id, i] of [...this.owner]) if (i >= n) { this.owner.delete(id); this.pending.delete(id); }
+    for (const [u, i] of [...this.upTo]) if (i > n) { this.upTo.delete(u); this.agentAt.delete(u); }
+    this.lastAgent = this.agentAt.get(parent) ?? "";
+    this.forks++;
+  }
 
   push(blocks: Block[]): void {
     for (const b of blocks) {
+      // (A line with a tool result and text gives two blocks of one uuid: not a branch.)
+      if (b.kind === "user" && b.parent && b.parent !== this.lastUuid && b.uuid !== this.lastUuid) this.fork(b.parent);
+      this.add(b);
+      const uuid = "uuid" in b ? b.uuid : "";
+      if (uuid) {
+        this.upTo.set(uuid, this.items.length);
+        this.lastUuid = uuid;
+        if (b.kind === "assistant" || b.kind === "tool_use") this.lastAgent = uuid;
+        this.agentAt.set(uuid, this.lastAgent);
+      }
+    }
+  }
+
+  private add(b: Block): void {
+    {
       const lastIdx = this.items.length - 1;
       const last = this.items[lastIdx];
       switch (b.kind) {
@@ -237,7 +286,13 @@ export class ChatBuilder {
           if (!this.notes.has(k)) { this.notes.set(k, b.note); this.notesList = [...this.notes.values()]; }
           break;
         }
-        case "user": { const { text, files } = splitAttachments(b.text); this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files }); break; }
+        case "user": {
+          const { text, files } = splitAttachments(b.text);
+          // Edited, the conversation goes back to the agent's last message before it (none: it was the first message).
+          const at = this.lastAgent || (b.parent ?? null);
+          this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at });
+          break;
+        }
         case "compact": this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
         case "system": this.items.push({ kind: "system", key: b.uuid || `s${b.ts}`, ts: b.ts, subtype: b.subtype, text: b.text }); break;
         case "assistant":
@@ -282,7 +337,7 @@ export class ChatBuilder {
       }
     }
     this.dirty.clear();
-    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList };
+    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList, forks: this.forks };
   }
 }
 
