@@ -238,10 +238,17 @@ fn switching_saves_the_old_tokens_and_writes_the_new_login() {
 }
 
 #[test]
-fn an_inactive_expired_token_is_not_refreshed() {
+fn an_inactive_expired_token_is_refreshed_for_its_usage() {
     let p = paths();
     let fake = Fake::default();
     fake.answer(USAGE_URL, 200, usage_body(5.0));
+    fake.answer(USAGE_URL, 200, usage_body(5.0));
+    fake.answer(USAGE_URL, 200, usage_body(20.0));
+    fake.answer(
+        TOKEN_URL,
+        200,
+        json!({ "access_token": "a1-new", "refresh_token": "r-a1-new", "expires_in": 28800 }),
+    );
     let accounts = Accounts::new(p.clone(), &fake);
     live_login(&p, "u1", "one@example.com", "a1");
     accounts.list().unwrap();
@@ -250,15 +257,46 @@ fn an_inactive_expired_token_is_not_refreshed() {
     // Account 1 is inactive now; make its stored token expired.
     let mut slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
     slot1["claudeAiOauth"]["expiresAt"] = json!(1);
+    slot1["claudeAiOauth"]["subscriptionType"] = json!("max");
     write_json(&accounts.slot_path(1), &slot1, true).unwrap();
     for c in accounts.usage.lock().unwrap().values_mut() {
         c.at = None;
     }
     let list = accounts.list().unwrap();
-    assert_eq!(list["accounts"][0]["usageStatus"], "stale");
-    assert_eq!(list["accounts"][0]["usage"]["fiveHour"]["pct"], 5.0);
+    assert_eq!(list["accounts"][0]["usageStatus"], "ok");
+    assert_eq!(list["accounts"][0]["usage"]["fiveHour"]["pct"], 20.0);
     let slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
-    assert_eq!(slot1["claudeAiOauth"]["refreshToken"], "r-a1");
+    assert_eq!(slot1["claudeAiOauth"]["accessToken"], "a1-new");
+    assert_eq!(slot1["claudeAiOauth"]["refreshToken"], "r-a1-new");
+    assert_eq!(slot1["claudeAiOauth"]["subscriptionType"], "max", "kept");
+    let refresh = fake
+        .seen()
+        .into_iter()
+        .find(|r| r.url == TOKEN_URL)
+        .unwrap();
+    let body: Value = serde_json::from_str(refresh.body.as_deref().unwrap()).unwrap();
+    assert_eq!(body["grant_type"], "refresh_token");
+    assert_eq!(body["refresh_token"], "r-a1");
+    assert!(fake.seen().iter().any(|r| r.url == USAGE_URL
+        && r.headers
+            .contains(&("Authorization".into(), "Bearer a1-new".into()))));
+    // The live login (account 2) is untouched.
+    let creds = read_json(&p.credentials()).unwrap().unwrap();
+    assert_eq!(creds["claudeAiOauth"]["accessToken"], "a2");
+}
+
+#[test]
+fn an_active_expired_token_is_left_to_claude_code() {
+    let p = paths();
+    let fake = Fake::default();
+    fake.answer(USAGE_URL, 200, usage_body(5.0));
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    let mut creds = read_json(&p.credentials()).unwrap().unwrap();
+    creds["claudeAiOauth"]["expiresAt"] = json!(1);
+    write_json(&p.credentials(), &creds, true).unwrap();
+    let list = accounts.list().unwrap();
+    assert_eq!(list["accounts"][0]["usageStatus"], "expired");
     assert!(fake.seen().iter().all(|r| r.url != TOKEN_URL));
 }
 

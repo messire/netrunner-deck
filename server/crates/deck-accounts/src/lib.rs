@@ -531,10 +531,9 @@ enum NoUsage {
     /// Too many requests, or the endpoint failed on its side: back off
     /// (`Retry-After` seconds when given) and show the last known figures.
     Busy(Option<u64>),
-    /// Not asked: the stored token of an inactive account has expired.
-    /// Only Claude Code refreshes tokens (when the account is active):
-    /// a refresh here would rotate the refresh token and break every
-    /// other copy of the login (Claude Code's, another account tool's).
+    /// Not asked: the stored token of an inactive account has expired and
+    /// could not be refreshed now (no answer, or the account became the
+    /// active one meanwhile): the last known figures are shown.
     Stale,
     Failed(String),
 }
@@ -823,14 +822,14 @@ impl<H: Http> Accounts<H> {
         is_active: bool,
         now: u64,
     ) -> std::result::Result<Option<Value>, NoUsage> {
-        if expired(slot.oauth(), now) {
-            return Err(if is_active {
-                NoUsage::Failed("expired".into())
-            } else {
-                NoUsage::Stale
-            });
+        let mut oauth = slot.oauth().clone();
+        if expired(&oauth, now) {
+            if is_active {
+                return Err(NoUsage::Failed("expired".into()));
+            }
+            oauth = self.refresh_inactive(slot.number, now)?;
         }
-        let token = str_of(slot.oauth(), "accessToken")
+        let token = str_of(&oauth, "accessToken")
             .ok_or_else(|| NoUsage::Failed("relogin".into()))?
             .to_string();
         let answer = self
@@ -854,6 +853,72 @@ impl<H: Http> Accounts<H> {
             401 => Err(NoUsage::Failed("relogin".into())),
             status => Err(NoUsage::Failed(format!("http-{status}"))),
         }
+    }
+
+    /// The stored login of inactive account `number` with fresh tokens.
+    /// The active login is Claude Code's to refresh; an inactive one exists
+    /// only in this store (a switch replaced Claude Code's copy), so its
+    /// refresh token can be rotated here: the slot keeps the new tokens and
+    /// a switch back hands them to Claude Code. Without this the usage of
+    /// an inactive account froze at its last active figures once its
+    /// access token expired (about 8 h after the switch away).
+    fn refresh_inactive(&self, number: u32, now: u64) -> std::result::Result<Value, NoUsage> {
+        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let (active, slots) = self.load().map_err(|_| NoUsage::Stale)?;
+        if active == Some(number) {
+            return Err(NoUsage::Stale);
+        }
+        let mut slot = slots
+            .into_iter()
+            .find(|s| s.number == number)
+            .ok_or(NoUsage::Stale)?;
+        if !expired(slot.oauth(), now) {
+            // Refreshed by another request meanwhile.
+            return Ok(slot.oauth().clone());
+        }
+        let refresh = str_of(slot.oauth(), "refreshToken")
+            .ok_or_else(|| NoUsage::Failed("relogin".into()))?
+            .to_string();
+        let scope = slot
+            .oauth()
+            .get("scopes")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| SCOPES.join(" "));
+        let body = json!({
+            "grant_type": "refresh_token",
+            "refresh_token": refresh,
+            "client_id": CLIENT_ID,
+            "scope": scope,
+        });
+        let answer = self
+            .http
+            .request(HttpRequest::post_json(TOKEN_URL, &body))
+            .map_err(|_| NoUsage::Stale)?;
+        match answer.status {
+            200 => {}
+            // The refresh token was revoked or already used: sign in again.
+            400 | 401 => return Err(NoUsage::Failed("relogin".into())),
+            429 | 500..=599 => return Err(NoUsage::Busy(answer.retry_after)),
+            _ => return Err(NoUsage::Stale),
+        }
+        let token: Value = serde_json::from_str(&answer.body).map_err(|_| NoUsage::Stale)?;
+        let fresh = oauth_from_token(&token, None, now).map_err(|_| NoUsage::Stale)?;
+        let mut oauth = slot.oauth().clone();
+        for (key, value) in fresh.as_object().into_iter().flatten() {
+            if !value.is_null() {
+                oauth[key] = value.clone();
+            }
+        }
+        slot.data["claudeAiOauth"] = oauth.clone();
+        self.save_slot(&slot).map_err(|_| NoUsage::Stale)?;
+        Ok(oauth)
     }
 
     /// Makes account `number` the machine's login.
