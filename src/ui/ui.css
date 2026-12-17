@@ -102,7 +102,7 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 .ui-q-lb{grid-area:1/1;width:34px;font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
 .ui-q-bar{--q:var(--status-quota-q0);--gb:calc(7px * var(--ui-quota-glow));--gs:calc(1px * var(--ui-quota-glow));--hb:calc(10px * var(--ui-quota-glow));--hs:calc(2px * var(--ui-quota-glow));grid-area:1/2;position:relative;isolation:isolate;display:flex;gap:var(--ui-quota-gap);min-width:0;height:var(--ui-quota-h)}
 /* A segment is lit or dark, whole: it switches at once at its turn (step-start), never fades or fills in part. */
-.ui-q-bar i{flex:1;min-width:0;background:var(--quota-segment-off);transition:background-color 1ms step-start;mask:var(--mask-segment) 0 0/100% 100% no-repeat}
+.ui-q-bar i{flex:1;min-width:0;background:var(--quota-segment-off);mask:var(--mask-segment) 0 0/100% 100% no-repeat;transition:background-color 1ms step-start}
 /* The lean: every layer of the bar is skewed the same, so glow, scan and glitch keep to the
    segments' edges; width and gap stay as laid out. */
 .ui-q-bar>*{transform:skewX(calc(-1 * atan2(var(--ui-quota-slant),var(--ui-quota-h))))}
