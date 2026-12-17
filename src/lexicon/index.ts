@@ -10,13 +10,14 @@ import { createMemo, createRoot } from "solid-js";
 import { appearance, type LexiconId } from "../appearance";
 import { netrunner } from "./sets/netrunner";
 import { standard } from "./sets/standard";
+import { zen } from "./sets/zen";
 import { buildTerms, countIn, daemonStateIn, nounIn, runStateIn, type EntityKey, type Terms, type Vocabulary } from "./terms";
 
 export type { EntityKey, VerbKey, Terms, Vocabulary } from "./terms";
 export { plural } from "./terms";
 
 /** Every lexicon set Deck has. Adding one: docs/lexicon.md. */
-export const LEXICON_SETS: { readonly [K in LexiconId]: Vocabulary } = { netrunner, standard };
+export const LEXICON_SETS: { readonly [K in LexiconId]: Vocabulary } = { netrunner, standard, zen };
 export const LEXICON_IDS = Object.keys(LEXICON_SETS) as LexiconId[];
 
 /** Built once per set, on first use. */

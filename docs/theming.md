@@ -92,12 +92,13 @@ screens (src/components, App.tsx): layout and logic only
 
 ## Adding a theme family
 
-1. Create `src/theme/themes/<id>.ts` exporting a `ThemeFamily`: a stable `id`
+1. Create `src/theme/themes/<id>.ts` (or `<id>/index.ts` with its own files) exporting a `ThemeFamily`: a stable `id`
    (lower case, digits, dashes; it is stored, never rename it), a `name`, and
    one or both variants.
 2. Each variant: a `palette` of raw values, every token of the contract
    (TypeScript refuses a missing one), and a `motion` policy.
-3. Add the family to the list in `src/theme/registry.ts`.
+3. Add the family to the list in `src/theme/registry.ts` and to `bootScript([...])` in
+   `vite.config.ts` (first paint in the stored choice).
 4. Run `npm run typecheck && npm test`. `validateVariant` rejects missing or
    unknown tokens, `var()` with a fallback, references to missing palette
    entries or tokens, cycles, values of the wrong kind and values that could
@@ -116,7 +117,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 343 tokens in 20
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 439 tokens in 23
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
@@ -139,6 +140,9 @@ groups. The kind is `color` unless shown.
 | terminal | 27 | `term-background`, `term-foreground`, `term-cursor`, `term-cursor-accent`, `term-selection`, `term-black`, `term-red`, `term-green`, `term-yellow`, `term-blue`, `term-magenta`, `term-cyan`, `term-white`, `term-bright-black`, `term-bright-red`, `term-bright-green`, `term-bright-yellow`, `term-bright-blue`, `term-bright-magenta`, `term-bright-cyan`, `term-bright-white`, `term-dialogue-user`, `term-dialogue-agent`, `term-composition-bg`, `term-composition-fg`, `term-font` (font), `term-min-contrast` (number) |
 | effects | 18 | `fx-channel-a`, `fx-channel-b`, `fx-slice-title`, `fx-slice-a`, `fx-slice-b`, `fx-slice-c`, `fx-flash`, `fx-void`, `fx-scan-light`, `fx-scan-accent`, `fx-scan-accent-soft`, `fx-reveal-sweep` (paint), `fx-title-fringe` (shadow), `fx-title-fringe-hot` (shadow), `fx-slice-fringe` (shadow), `fx-scanlines` (image), `fx-scanlines-hot` (image), `fx-badge-glow` |
 | shape | 19 | `cut-control`, `cut-control-small`, `cut-mark`, `cut-chip`, `cut-state`, `cut-state-mark`, `cut-step`, `cut-row`, `cut-plate`, `cut-card`, `cut-menu-wide`, `cut-panel`, `cut-window`, `slant-tab`, `slant-plate`, `slant-name`, `slant-branch`, `slant-segment`, `slant-row-tab` (all length) |
+| type | 50 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
+| control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
+| brush | 34 | `mask-plate`, `mask-plate-selected`, `mask-message`, `mask-step`, `mask-control`, `mask-mark`, `mask-mark-frame`, `mask-segment`, `rule-side`, `rule-bar`, `stroke-heading`, `stroke-active`, `brand-mark`, `backdrop-aside-mist` (image); `rule-side-width`, `rule-bar-width`, `stroke-heading-height`, `stroke-active-height`, `brand-mark-size`, `brand-mark-gap`, `backdrop-aside-mist-height` (length); `plate-line`, `plate-fill`, `logo-ink`, `tab-current-ink`, `view-current-ink`, `chat-question-line`; `logo-fill`, `tab-current-fill`, `view-current-fill` (paint); `backdrop-side-place`, `backdrop-main-place`, `backdrop-aside-place`, `motion-blink` (any) |
 | decoration | 8 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image), `frame-corner` (length), `frame-bracket` (length), `frame-dash` (length) |
 | quota | 6 | `quota-segment`, `quota-gap`, `quota-segment-min`, `quota-height`, `quota-height-compact` (length), `quota-glow` (number) |
 
@@ -277,14 +281,26 @@ small scale named by purpose, not one per number:
 Three one-off nudges are derived from the scale so a theme without tracking
 has none: `calc(var(--tracking-label) * .2 / .4 / .6)`.
 
-Stay literal, on purpose: font sizes and line heights (they set the density
-#18 keeps); layout sizes; `letter-spacing:0` and `font-weight:400` (resets that
-undo an inherited value); the 1px contours, the 1px offsets that run a clip
-outside the box, and the 1.5px inner markers of the chamfered constructions
-(the cuts themselves are shape tokens: [Shapes](#shapes-cuts-and-slants));
-outline widths of focus rings; `border-radius:50%` (a circle is a shape, not a
-style); icon shapes drawn with `clip-path` (chevrons, arrows, the warning
-triangle, the error cross). Radii elsewhere are 0.
+Type sizes, line heights and the metrics of the shared controls are tokens too
+(TH-08 #25, groups `type` and `control`). A size is named by the role of the
+text (`size-name` a session or repository name, `size-meta` metadata,
+`size-caption` small captions, `size-code` code), not by its number: roles
+that share a size today are two names, so a family can move one without the
+other. `DECK_TYPE` (`src/theme/shared.ts`) holds Deck's scale as v0.21.1 drew
+it; a family spreads it and overrides roles. `hardcoded.test.ts` refuses a
+literal `font-size`, `line-height` or size in a `font` shorthand outside its
+listed exceptions, and px heights, paddings and gaps on `.ui-btn` / `.ui-mark`.
+
+Stay literal, on purpose: line heights that fit text into a fixed box (`20px`,
+`1`, `normal`, the 22px caret, the 18px tag) and the few exceptions listed in
+`hardcoded.test.ts` (`TYPE_ALLOWED`); layout sizes; `letter-spacing:0` and
+`font-weight:400` (resets that undo an inherited value); the 1px contours, the
+1px offsets that run a clip outside the box, and the 1.5px inner markers of
+the chamfered constructions (the cuts themselves are shape tokens:
+[Shapes](#shapes-cuts-and-slants)); outline widths of focus rings;
+`border-radius:50%` (a circle is a shape, not a style); icon shapes drawn with
+`clip-path` (chevrons, arrows, the warning triangle, the error cross). Radii
+elsewhere are 0.
 
 ### Shapes: cuts and slants
 
@@ -336,6 +352,40 @@ them carries text or state:
 | `frame-bracket` | 64px | 0 | the repository header's corner brackets |
 | `frame-dash` | 2px | 0 | the repository header's dashes |
 
+Where each backdrop sits is a brush token (`backdrop-side-place`,
+`backdrop-main-place`, `backdrop-aside-place`: position/size, repeat and
+attachment; Netrunner's are the v0.21.1 values). A backdrop may be several
+layers: the place applies to the last one, earlier layers carry their own
+(Zen's aside is the landscape at the bottom over a tiled paper).
+
+### Brush and ink
+
+The `brush` group lets a family paint lines and fills instead of drawing them
+(ZEN-02 #28). Every slot is generic; `NO_BRUSH` (`src/theme/shared.ts`) gives
+values under which the CSS draws exactly what it drew before, so Netrunner and
+the fixture spread it.
+
+| Slot | Laid on | Without brushwork |
+| --- | --- | --- |
+| `mask-plate`, `mask-plate-selected` | the fill layers of tree rows, session rows, repository headers, quickhack cards, account cards, the folded account card (`mask` on their `:before` / `:after`) | `none` |
+| `mask-message`, `mask-step` | chat bubbles; tool and fold steps, compact notes | `none` |
+| `mask-control` | `.ui-shape::before`, the face of every shared button | `none` |
+| `mask-mark`, `mask-mark-frame` | state marks (dots, diamonds, matrix cells) and their frames | `none` |
+| `mask-segment` | each QuotaBar segment: a print per segment, still fully on or off | `none` |
+| `rule-side` / `-width`, `rule-bar` / `-width` | `border-image` of the side panels' edges, the title bar, tab strip, view headers, key bar and composer | `none` / `0px`: the hairline border draws |
+| `stroke-heading` / `-height` | under section plates | `none` |
+| `stroke-active` / `-height` | under the active tab and the active view tab | `none` |
+| `plate-line`, `plate-fill` | the plate's frame colour and its inner fill | the roles they always were |
+| `logo-fill` / `logo-ink`, `tab-current-*`, `view-current-*` | the logo block, the active tab, the active view tab | brand / highlight fills as before |
+| `brand-mark` / `-size` / `-gap` | `.logo:before` (Zen: the hanko seal) | `none` / `0px` |
+| `chat-question-line` | the border of a question menu | `chat-question` |
+| `backdrop-aside-mist` / `-height` | `.hacks:before`, mist over the bottom of the right panel; `drift` clears it | `none` / `0px` |
+| `motion-blink` | the blocked-state blink (`ss-blink`): Netrunner's hard steps, Zen's soft pulse | `1.2s steps(2,start) infinite` |
+
+A mask never covers text, a focus ring or a hit area: it is set only on layers
+that carry none. Masks and strokes are fixed pictures made once
+(`scripts/zen-art`), never geometry computed per render.
+
 Pictures are files of the family: the theme file names them with
 `new URL("../../assets/<file>", import.meta.url)`, so Vite serves them in
 development (`/src/assets/…`, the same URL as before) and fingerprints them in
@@ -356,6 +406,9 @@ A family's `motion` policy says which optional effects it has (`EFFECTS` in
 | `pulse` | yes | blinking states: blocked session (`ss-blink`, tree and matrix), a live agent dot (`agblink`), "Initializing…" (`agBlinkTxt`), add-host busy (`hpulse`), the warning triangle and a rebooting rig (`warn-tri`) | the section badge flash (`Sidebar.tsx`, WAAPI) |
 | `scan` | yes | hover light passes: + NEW RUN / NEW WORKTREE / OPEN REPOSITORY (`tr-scan`, `tr-pulse`), section plates and QuotaBar (`q-scan`) | — |
 | `reveal` | yes | entrances of new chat messages (`msgOpen`, `agFadeIn`) and agent rows (`agLine`, `agEdge`, `agSweep`, `agOpen`), the dialog boot beam (`.rv-beam`) | the agents' staged entrance (`entrance.ts`), Reveal's `window` boot |
+| `cycle` | yes | the working glyph's frames (`think`), now apart from `glitch` so a calm family keeps its turning glyph | — |
+| `ink` | yes | ink seeping into hovered rows, controls and menu items (transitions), a selected row's mask drawn in one stroke (`ink-draw`), the active tab's stroke appearing (`ink-underline`), menus, palettes and dialogs filling in (`ink-in`), a new message's fill | — |
+| `drift` | yes | mist over the landscape clearing once (`mist-clear`) | — |
 | `glow` | no | neon light: QuotaBar glow layer, the active worktree diamond, a live agent dot, hovered creation buttons and section plates, the NEW badge, a link, the zoomed image, the working glyph | — |
 
 The engine writes `data-fx-<effect>="on|off"` on `<html>` and answers
@@ -392,6 +445,35 @@ run time, a glitch cut mid-burst, the entrance cut mid-way);
 `scripts/visual/behaviour.mjs` checks the running app (no decorative timer for
 2 s under the fixture, no CSS animation declared, tree, figures, scroll and
 focus kept, the same chains back on Netrunner).
+
+### Zen (ZEN-02 #28, ZEN-03 #29)
+
+`src/theme/themes/zen/` — the first family with both modes and brushwork.
+Zen Dark (charcoal ink, warm dark paper, ivory text) and Zen Light (rice
+paper, dark ink) have palettes of their own with the same names, read by one
+token map; neither is the other inverted. Vermilion is the seal's and the
+theme's accent (`accent-brand`, `accent-primary`, the active tab's stroke);
+states have their own colours (carmine `danger`, moss `success`, ochre
+`warning`, indigo `info`), so a decoration never reads as a state. Both pass
+the contrast check with no exception (`theme.test.ts`).
+
+- Shape: every cut and slant `0px`; edges come from the masks. Frames and
+  corner ornaments `0px`, glows transparent, `fx-*` neutral.
+- Type: Shippori Mincho (latin subsets, `@fontsource/shippori-mincho`) for
+  display text, Golos for reading, JetBrains Mono for code; heading and name
+  roles a size up.
+- Pictures (`src/assets/zen/`, provenance in `scripts/zen-art/README.md`):
+  tileable washi per mode on the sidebar, main area and right panel; the
+  landscape (mountains in mist, a pine on a rock, an open ensō and a seal) at
+  the bottom of the right panel with its mist layer; the ensō sprite as the
+  working glyph; the seal as the brand mark.
+- Motion: `pulse`, `cycle`, `ink`, `drift` on; `glitch`, `breathe`, `glow`,
+  `scan`, `reveal` off. Reduced motion stops the moving ones as for every family.
+- Terminal: its own opaque ANSI set per mode; Zen Light asks xterm for a 4.5
+  contrast floor so raw CLI colours stay readable on paper.
+- QuotaBar stays discrete: `mask-segment` shapes each segment as a flat brush
+  print, a segment is on or off, and the count, thresholds and compact form
+  are the shared component's.
 
 ### Letter case
 

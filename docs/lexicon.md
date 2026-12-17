@@ -4,19 +4,20 @@ Every word Deck shows for its own concepts comes from `src/lexicon/`. Change a t
 changes everywhere. This is copy only: ids, storage keys, API methods and wire values keep their
 names (`session_id`, `servers_list`, `deck.harness.*`).
 
-Deck has two registered lexicon sets: **Netrunner** (the owner-approved Lexicon v1, #15, the
-default) and **Standard** (the same contract in ordinary technical words, #21). Which one is shown
+Deck has three registered lexicon sets: **Netrunner** (the owner-approved Lexicon v1, #15, the
+default), **Standard** (the same contract in ordinary technical words, #21) and **Zen** (the
+owner-approved Zen terms over Standard, #27). Which one is shown
 is the appearance choice `lexicon` (`src/appearance.ts`, ADR 0010); theme and colour mode never
 change it, and it never changes them.
 
 | File | What it holds |
 | --- | --- |
-| `src/lexicon/sets/netrunner.ts`, `sets/standard.ts` | the base words of each set: entities, section names, verbs, states, participles, exceptions |
+| `src/lexicon/sets/netrunner.ts`, `sets/standard.ts`, `sets/zen.ts` | the base words of each set: entities, section names, verbs, states, participles, exceptions |
 | `src/lexicon/terms.ts` | the contract (`Vocabulary`) and `buildTerms`: actions, messages, empty states and link states derived from a set's base words; the protected names; `LEGACY_SEARCH`, the pre-v1 search words |
 | `src/lexicon/index.ts` | the provider: `lexicon`, `count`, `noun`, `plural`, `runState`, `daemonState`, `lexiconFor(id)`, `live` |
 | `src/lexicon/copy.ts` | `wording`: complete sentences, hints and labels of each surface, built from a set's terms (`buildWording`) |
 | `src/lexicon/native.ts` | `nativeError`: Deck's own native-side errors in the active set's words |
-| `src/lexicon/audit.ts`, `lexicon.test.ts` | the checks: nothing else spells these words, no label is kept from import time, both sets complete |
+| `src/lexicon/audit.ts`, `lexicon.test.ts` | the checks: nothing else spells these words, no label is kept from import time, every set complete |
 | `src/lexicon/__fixtures__/netrunner-v1.json` | every Netrunner word and sentence as v1 approved them; the set must keep building exactly these, and a Netrunner word missing from it fails the test (a new one is added on purpose) |
 
 ## Provider
@@ -110,18 +111,18 @@ Lexicon never chooses fonts, colours or effects; the theme never chooses words.
 
 ## Entities
 
-| Concept | Netrunner | Standard | Not to be confused with |
-| --- | --- | --- | --- |
-| Claude session | RUN | SESSION | a tab stays TAB, a pane stays PANE |
-| Claude account | IDENTITY | ACCOUNT | a GitHub sign-in |
-| deck-server / Herdr server | NODE | SERVER | the machine it runs on stays "machine" |
-| agent, sub-agent | DAEMON | AGENT | |
-| harness (Claude Code configuration) | LOADOUT | HARNESS (pl. HARNESSES) | |
-| network connection to a node | LINK | CONNECTION | sign-ins to outside services: CONNECTIONS / SIGN-INS |
-| usage limit | QUOTA | USAGE LIMIT | |
-| quickhack | QUICKHACK | QUICK ACTION | |
-| notification | ALERT | NOTIFICATION | |
-| also | ARCHIVE, MESSAGE, REQUEST, ATTACHMENT | the same | |
+| Concept | Netrunner | Standard | Zen | Not to be confused with |
+| --- | --- | --- | --- | --- |
+| Claude session | RUN | SESSION | PATH | a tab stays TAB, a pane stays PANE |
+| Claude account | IDENTITY | ACCOUNT | AVATAR | a GitHub sign-in |
+| deck-server / Herdr server | NODE | SERVER | TEMPLE | the machine it runs on stays "machine" |
+| agent, sub-agent | DAEMON | AGENT | SPIRIT | |
+| harness (Claude Code configuration) | LOADOUT | HARNESS (pl. HARNESSES) | DISCIPLINE | |
+| network connection to a node | LINK | CONNECTION | CONNECTION | sign-ins to outside services: CONNECTIONS / SIGN-INS |
+| usage limit | QUOTA | USAGE LIMIT | USAGE LIMIT | |
+| quickhack | QUICKHACK | QUICK ACTION | TECHNIQUE | |
+| notification | ALERT | NOTIFICATION | NOTIFICATION | |
+| also | ARCHIVE, MESSAGE, REQUEST, ATTACHMENT | the same | the same | |
 
 ## Standard set
 
@@ -275,7 +276,43 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 | ARCHIVES | RESTORED | an entry that was reopened; v1 has only LINK RESTORED |
 | RIG CONTROL | READING NODE…, NO REMOTE REBOOT | v1 has no such states |
 | UPDATES | STABLE, PREVIEW, ROLL BACK, CHECK NOW, UP TO DATE | the section was asked for; v1 has no words for channels |
-| DECK CONFIG › OPTICS (#22, approved 2026-12-16) | OPTICS; rows CHROME, VISION MODE, SLANG; RESET OPTICS | v1 has no word for the appearance settings. OPTICS: the Kiroshi optics through which a netrunner sees the deck; CHROME: the deck's visible chrome; SLANG: street slang, the words the deck uses. Alternatives considered: INTERFACE (plain), SKIN, HUD. The choices are not lexicon words: DARK / LIGHT / SYSTEM are the same in both sets, a theme is its product name (NETRUNNER, PLAIN · TEST FIXTURE) and a lexicon set is named by itself (NETRUNNER, STANDARD) |
+| DECK CONFIG › OPTICS (#22, approved 2026-12-16) | OPTICS; rows CHROME, VISION MODE, SLANG; RESET OPTICS | v1 has no word for the appearance settings. OPTICS: the Kiroshi optics through which a netrunner sees the deck; CHROME: the deck's visible chrome; SLANG: street slang, the words the deck uses. Alternatives considered: INTERFACE (plain), SKIN, HUD. The choices are not lexicon words: DARK / LIGHT / SYSTEM are the same in every set, a theme is its product name (NETRUNNER, PLAIN · TEST FIXTURE) and a lexicon set is named by itself (NETRUNNER, STANDARD) |
+
+## Zen set (ZEN-04 #27)
+
+`src/lexicon/sets/zen.ts`: the owner's approved Zen dictionary, and Standard's word for every other
+slot (the set spreads `standard` and overrides only these). No other atmospheric term is made up:
+where Zen has no approved word, the plain Standard word shows. Derived labels come from the shared
+builders (ADD AVATAR, SWITCH AVATAR, REMOVE AVATAR, ACTIVE, RESTART TEMPLE, PIN TECHNIQUE, 3 PATHS).
+
+| Standard | Zen | Where |
+| --- | --- | --- |
+| NETRUNNER DECK | ZEN DECK | the window's own label (`sections.app`); installer, executable, package names, deck-server and every id stay |
+| SESSION(S) | PATH(S) | entity `run` |
+| SESSION MAP | GARDEN | `sections.activityMatrix` |
+| ACCOUNT(S) | AVATAR(S) | entity `identity`: ADD / SWITCH / REMOVE AVATAR, ACTIVE |
+| SERVER(S) | TEMPLE(S) | entity `node`; SERVER RESTARTS becomes TEMPLE RESTARTS by the same derivation |
+| AGENT(S) | SPIRIT(S) | entity `daemon` |
+| HARNESS | DISCIPLINE | entity `loadout`: DISCIPLINE SYNC, DISCIPLINE CATALOGUE |
+| ARCHIVE (section) | SCROLLS | `sections.archives` only; the verb and state stay ARCHIVE / ARCHIVED |
+| QUICK ACTION(S) | TECHNIQUE(S) | entity `quickhack` |
+| PULL LOG | MESSENGER | `sections.uplink` |
+| PREFERENCES | HARMONY | `sections.deckConfig` |
+| COMMAND PALETTE | RITUALS | `sections.commandInterface` |
+| SECRETS | SEALS | `sections.keyVault` |
+| CHAT | DIALOGUE | `sections.comms` |
+| STANDARD (lexicon choice) | ZEN | `appearance.name` |
+
+Not changed by Zen: chat content, user and session names, CLI output, git words, ids and raw
+diagnostics, and `[server]`, Herdr's server and deck-server, which are names of programs and
+config keys. Deck's own native errors (`native.ts`) speak the active set's words, as in Standard. A stored choice of another set
+reads as before; an unknown one falls back to Netrunner.
+
+Zen's `copy` exceptions are Standard's eight, said in Zen's words (`rig.note`, `vault.none`,
+`comms.deckOnly`, `comms.tooOld`, `comms.abort`, `menu.refreshIdentitiesHint`,
+`config.linkColumn`, `title.rebootPending`). `lexicon.test.ts` checks the dictionary, that every
+other word is Standard's, that no Standard noun is left where Zen has its own term, and the shared
+completeness, grammar, case and search checks.
 
 ## Migration checklist (v0.17.0)
 

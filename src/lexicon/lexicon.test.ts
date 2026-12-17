@@ -207,8 +207,8 @@ describe("app-owned copy", () => {
 
 describe("two sets, one contract", () => {
   it("every registered set is complete: same keys, same builders, no empty label", () => {
-    expect([...LEXICON_IDS].sort()).toEqual(["netrunner", "standard"]);
-    expect(Object.keys(LEXICON_SETS).sort()).toEqual(["netrunner", "standard"]);
+    expect([...LEXICON_IDS].sort()).toEqual(["netrunner", "standard", "zen"]);
+    expect(Object.keys(LEXICON_SETS).sort()).toEqual(["netrunner", "standard", "zen"]);
     for (const id of LEXICON_IDS) {
       expect(shape(lexiconFor(id)), id).toEqual(shape(lexiconFor("netrunner")));
       expect(shape(wordingFor(id)), id).toEqual(shape(wordingFor("netrunner")));
@@ -293,6 +293,30 @@ describe("two sets, one contract", () => {
     }
     expect(LEXICON_SETS.netrunner.copy ?? {}).toEqual({});
     expect(() => withExceptions(buildWording(lexiconFor("standard")), { "title.links": "x" })).toThrow(/no sentence at title.links/);
+  });
+
+  it("Zen speaks the approved Zen terms and Standard's words for the rest", () => {
+    const t = lexiconFor("zen"), s = lexiconFor("standard");
+    expect(Object.values(t.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
+      "PATH/PATHS", "AVATAR/AVATARS", "TEMPLE/TEMPLES", "SPIRIT/SPIRITS", "DISCIPLINE/DISCIPLINES", "CONNECTION/CONNECTIONS", "TECHNIQUE/TECHNIQUES",
+      "ARCHIVE/ARCHIVES", "NOTIFICATION/NOTIFICATIONS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "USAGE LIMIT/USAGE LIMITS", "ATTACHMENT/ATTACHMENTS",
+    ]);
+    expect(t.sections).toEqual({
+      ...s.sections,
+      app: "ZEN DECK", runs: "PATHS", activityMatrix: "GARDEN", identities: "AVATARS", nodes: "TEMPLES",
+      loadout: "DISCIPLINE", loadoutSync: "DISCIPLINE SYNC", loadoutCatalogue: "DISCIPLINE CATALOGUE", archives: "SCROLLS", quickhacks: "TECHNIQUES",
+      uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE",
+      rigControl: "TEMPLE RESTARTS",
+    });
+    expect(t.appearance).toEqual({ ...s.appearance, name: "ZEN" });
+    expect({ verbs: t.verbs, states: t.states, flavor: t.flavor, protectedTerms: t.protectedTerms })
+      .toEqual({ verbs: s.verbs, states: s.states, flavor: s.flavor, protectedTerms: s.protectedTerms });
+    expect([t.actions.identity.add, t.actions.identity.switch, t.actions.identity.remove, t.actions.node.reboot, t.actions.quickhack.slot, t.actions.daemon.terminate])
+      .toEqual(["ADD AVATAR", "SWITCH AVATAR", "REMOVE AVATAR", "RESTART TEMPLE", "PIN TECHNIQUE", "STOP SPIRIT"]);
+    // No Standard noun where Zen has its own term. deck-server and Herdr's server are programs' names,
+    // `[server]` a key of the node's config file: they stay.
+    const STANDARD_NOUN = /\b(sessions?|accounts?|(?<!deck-)servers?|agents?|harness(es)?|quick actions?|preferences|secrets|chat|command palette|pull log|netrunner deck)\b/i;
+    expect(shown("zen").filter(([, v]) => STANDARD_NOUN.test(v.replace("[server]", "").replace("Herdr server", ""))).map(([k, v]) => `${k}: ${v}`)).toEqual([]);
   });
 
   it("network links and sign-ins to outside services never share a word", () => {

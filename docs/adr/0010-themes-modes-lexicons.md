@@ -80,3 +80,13 @@ and looks never change words.
 - Netrunner Dark is the reference: every migration is compared with captures
   of v0.21.1 (`scripts/visual/`), and any unexplained difference blocks it.
 - Netrunner Light, Classic, Zen, Arctic, Orbital are not part of this work.
+
+## Addendum (2026-12-17, ZEN-02 #28)
+
+Zen is the first family with both modes. To draw it without screen changes the contract grew three
+generic groups: `type` and `control` (sizes, leadings and control metrics as roles, TH-08 #25) and
+`brush` (masks on decorative layers, `border-image` rules, strokes, brand mark, backdrop placement,
+blink timing). Families without brushwork spread `NO_BRUSH` and look exactly as before. Three
+effects joined the policy: `cycle` (the working glyph, apart from `glitch`), `ink` and `drift`.
+A third lexicon set, Zen, reuses Standard for every slot without an approved Zen term.
+

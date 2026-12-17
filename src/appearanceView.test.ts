@@ -40,7 +40,7 @@ describe("appearance view: from the registries", () => {
     expect(v.modes.items[1].reason).toBe("NETRUNNER has no LIGHT variant");
     expect(v.modes.items[2].reason).toBe("SYSTEM follows the OS and needs DARK and LIGHT; NETRUNNER has only one");
     expect(v.modes.note).toBe("NETRUNNER has no LIGHT variant");
-    expect(v.lexicons.items.map((i) => `${i.id}:${i.label}`)).toEqual(["netrunner:NETRUNNER", "standard:STANDARD"]);
+    expect(v.lexicons.items.map((i) => `${i.id}:${i.label}`)).toEqual(["netrunner:NETRUNNER", "standard:STANDARD", "zen:ZEN"]);
     expect(v.lexicons.value).toBe("netrunner");
     expect(v.isDefault).toBe(true);
     expect(v.defaults).toBe("NETRUNNER · DARK · NETRUNNER");
@@ -98,17 +98,17 @@ describe("appearance view: from the registries", () => {
   it("words follow the active set; lexicon choices keep each set's own name", () => {
     const v = view({ theme: "netrunner", mode: "light", lexicon: "standard" }, { words: "standard" });
     expect(v.modes.items.map((i) => i.label)).toEqual(["DARK", "LIGHT", "SYSTEM"]);
-    expect(v.lexicons.items.map((i) => i.label)).toEqual(["NETRUNNER", "STANDARD"]);
+    expect(v.lexicons.items.map((i) => i.label)).toEqual(["NETRUNNER", "STANDARD", "ZEN"]);
     expect(v.modes.note).toBe("LIGHT is not available for NETRUNNER — showing DARK; your choice is kept");
     expect(v.isDefault).toBe(false);
   });
 
   it("a new family or lexicon needs no change here: whatever is registered is offered, in order", () => {
-    const extra: ThemeFamily = { id: "zen", name: "Zen", variants: { dark: netrunner.variants.dark, light: plain.variants.light } };
+    const extra: ThemeFamily = { id: "arctic", name: "Arctic", variants: { dark: netrunner.variants.dark, light: plain.variants.light } };
     const s = sources(NR, { families: [netrunner, extra] });
     const v = appearanceView({ ...s, lexicons: [...s.lexicons, { id: "corpo" as LexiconId, name: "CORPO" }] });
-    expect(v.themes.items.map((i) => i.label)).toEqual(["NETRUNNER", "ZEN"]);
-    expect(v.lexicons.items.map((i) => i.label)).toEqual(["NETRUNNER", "STANDARD", "CORPO"]);
+    expect(v.themes.items.map((i) => i.label)).toEqual(["NETRUNNER", "ARCTIC"]);
+    expect(v.lexicons.items.map((i) => i.label)).toEqual(["NETRUNNER", "STANDARD", "ZEN", "CORPO"]);
   });
 
   it("independence: the view of one choice does not depend on another's value", () => {

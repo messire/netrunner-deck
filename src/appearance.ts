@@ -14,7 +14,7 @@ import { createSignal } from "solid-js";
 import { DEFAULT_THEME, ID_PATTERN } from "./theme/contract";
 
 export type ModePreference = "dark" | "light" | "system";
-export type LexiconId = "netrunner" | "standard";
+export type LexiconId = "netrunner" | "standard" | "zen";
 
 export interface Appearance {
   theme: string;
@@ -30,7 +30,7 @@ export const DEFAULT_APPEARANCE: Readonly<Appearance> = Object.freeze({ theme: D
 
 /** Every colour-mode preference, in the order a screen offers them. */
 export const MODES: readonly ModePreference[] = ["dark", "light", "system"];
-const LEXICONS: readonly LexiconId[] = ["netrunner", "standard"];
+const LEXICONS: readonly LexiconId[] = ["netrunner", "standard", "zen"];
 const ID = ID_PATTERN;
 
 /**
