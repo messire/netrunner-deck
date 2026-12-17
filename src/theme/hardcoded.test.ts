@@ -286,9 +286,12 @@ describe("the UI reads its look from the theme", () => {
 
   const cache = new Map<string, ReturnType<typeof values>>();
   const cssValues = (f: string) => { if (!cache.has(f)) cache.set(f, values(css[f])); return cache.get(f)!; };
+  const lineCache = new Map<string, string[]>();
+  const cssLines = (f: string) => { if (!lineCache.has(f)) lineCache.set(f, css[f].split("\n")); return lineCache.get(f)!; };
   it("every type exception still matches something", () => {
     for (const [file, line, decl, why] of TYPE_ALLOWED) {
-      const hits = Object.entries(css).filter(([f]) => file.test(f)).flatMap(([f, c]) => cssValues(f).filter((v) => line.test(c.split("\n")[v.line - 1] ?? "") && decl.test(`${v.prop}:${v.value}`.trim())).map(() => f));
+      // Each file split once: splitting it again per value took seconds on CI.
+      const hits = Object.keys(css).filter((f) => file.test(f)).flatMap((f) => cssValues(f).filter((v) => line.test(cssLines(f)[v.line - 1] ?? "") && decl.test(`${v.prop}:${v.value}`.trim())).map(() => f));
       expect(hits.length, why).toBeGreaterThan(0);
     }
   });
