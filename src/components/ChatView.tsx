@@ -714,7 +714,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           )}</Show>
           <For each={pend()}>{(m) => (
             <div class={`msg user pending ${m.state}`}><div class="bub">
-              <div class="who">YOU <span class="when">{clock(m.at)} · {wording.comms.pending[m.state]}</span></div>
+              <div class="who">YOU <span class="when">{clock(m.at)} · {wording.comms.pending[m.state === "queued" && status() === "idle" ? "sending" : m.state]}</span></div>
               <Show when={m.text}><div class="utext"><UserText text={m.text} /></div></Show>
               <Show when={m.images.length}><div class="chat-thumbs"><For each={m.images}>{(src) => <img class="thumb" src={src} />}</For></div></Show>
               <Show when={m.files.length}><div class="chat-files sent"><For each={m.files}>{(name) => <div class="fchip ok"><span class="fn">{name}</span></div>}</For></div></Show>
