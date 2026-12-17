@@ -17,11 +17,12 @@
  * No colour or font is Netrunner's (theme.test.ts checks that too).
  */
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
+import { DECK_TYPE, NO_BRUSH } from "../shared";
 
 const SANS = 'system-ui,Roboto,Arial,sans-serif';
 const SERIF = 'Georgia,"Times New Roman",serif';
 const MONO = 'ui-monospace,"Courier New",monospace';
-const NO_FX = { glitch: false, breathe: false, glow: false, scan: false, pulse: false, reveal: false };
+const NO_FX = { glitch: false, breathe: false, glow: false, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false };
 
 /** The fixture's own roles; each mode gives every one a value. */
 type Role =
@@ -396,6 +397,17 @@ const tokens: Tokens = {
   "quota-height": "8px",
   "quota-height-compact": "6px",
   "quota-glow": "0",
+  // Deck's type scale, but roles that share a size in Netrunner split apart (TH-08 #25): a
+  // session name grows and a section heading shrinks from the same 14px, metadata grows, and
+  // the regular controls are taller. No screen changes for it.
+  ...DECK_TYPE,
+  "size-name": "15px",
+  "size-heading": "13px",
+  "size-meta": "12px",
+  "control-height": "31px",
+  "control-pad": "14px",
+  ...NO_BRUSH,
+  "motion-blink": "1.6s ease-in-out infinite",
 };
 
 const dark: ThemeVariant = {

@@ -16,7 +16,7 @@ followThemeNative(onThemeApplied, setWindowBackground, windowColour(registry.get
 
 // Last line of defence: an uncaught render error shows its text instead of a blank window.
 const fault = (err: unknown) => (
-  <div style="height:100%;display:grid;place-items:center;padding:24px;text-align:center;background:var(--surface-app);color:var(--text-danger);font:11px var(--font-fault);letter-spacing:var(--tracking-label);user-select:text">
+  <div style="height:100%;display:grid;place-items:center;padding:24px;text-align:center;background:var(--surface-app);color:var(--text-danger);font:var(--size-meta-compact) var(--font-fault);letter-spacing:var(--tracking-label);user-select:text">
     {wording.fault(err instanceof Error ? err.message : String(err))}
   </div>
 );

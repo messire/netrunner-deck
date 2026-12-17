@@ -160,6 +160,56 @@ export const TOKEN_GROUPS = {
     "backdrop-pattern": "image", "backdrop-side": "image", "backdrop-main": "image", "backdrop-aside": "image",
     "glyph-working": "image", "frame-corner": "length", "frame-bracket": "length", "frame-dash": "length"
   },
+  /**
+   * Type sizes and line heights by role (TH-08 #25). A role is what the text is (a session
+   * name, metadata, a control label), not its number: roles that share a size today are still
+   * two names, so a family can set them apart. Sizes are lengths (`px`, or `em` for text inside
+   * running text), leadings unitless numbers. Line heights that fit text into a fixed box
+   * (`20px`, `1`, `normal`) stay in CSS (docs/theming.md › Type and geometry).
+   */
+  type: {
+    "size-text": "length", "size-text-small": "length", "size-text-dense": "length", "size-message": "length",
+    "size-message-reading": "length", "size-document": "length", "size-heading": "length", "size-heading-large": "length",
+    "size-title": "length", "size-name": "length", "size-name-large": "length", "size-name-medium": "length", "size-name-small": "length",
+    "size-label": "length", "size-label-small": "length", "size-label-tiny": "length", "size-control": "length",
+    "size-control-compact": "length", "size-badge": "length", "size-badge-compact": "length", "size-field": "length",
+    "size-field-large": "length", "size-field-prompt": "length", "size-meta": "length", "size-meta-compact": "length",
+    "size-caption": "length", "size-caption-tiny": "length", "size-micro": "length", "size-code": "length", "size-code-small": "length",
+    "size-code-large": "length", "size-code-display": "length", "size-figure": "length", "size-figure-large": "length",
+    "size-glyph": "length", "size-glyph-chrome": "length", "size-glyph-small": "length", "size-glyph-remove": "length",
+    "size-glyph-remove-small": "length", "size-md-heading": "length", "size-md-code": "length",
+    "leading-body": "number", "leading-field": "number", "leading-message": "number", "leading-message-dense": "number",
+    "leading-code": "number", "leading-code-dense": "number", "leading-diff": "number", "leading-dense": "number", "leading-loose": "number"
+  },
+  /**
+   * Metrics of the shared controls (TH-08 #25): Button / IconButton and Tag / Badge, regular
+   * and compact. A square IconButton is as wide as it is high.
+   */
+  control: {
+    "control-height": "length", "control-height-compact": "length", "control-pad": "length", "control-pad-compact": "length",
+    "control-gap": "length", "control-gap-compact": "length", "mark-height": "length", "mark-height-compact": "length",
+    "mark-pad": "length", "mark-pad-compact": "length", "mark-gap": "length", "mark-gap-compact": "length"
+  },
+  /**
+   * Brush and ink (ZEN-02 #28), for families whose lines and fills are painted rather than
+   * drawn: alpha masks laid over the existing decorative layers (a plate, a message, a control,
+   * a state mark, a QuotaBar segment), strokes that replace straight rules (`border-image`),
+   * underlines under headings and the active tab, the brand mark and where each backdrop sits.
+   * `none` / `0px` leaves the shape as its clip-path and border draw it, so a family without
+   * brushwork looks exactly as before. A mask never covers text, a focus ring or a hit area:
+   * it is set on layers that carry none (pseudo-elements and empty marks).
+   */
+  brush: {
+    "mask-plate": "image", "mask-plate-selected": "image", "mask-message": "image", "mask-step": "image", "mask-control": "image",
+    "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
+    "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
+    "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length",
+    "plate-line": "color", "plate-fill": "color", "logo-fill": "paint", "logo-ink": "color", "tab-current-fill": "paint",
+    "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "chat-question-line": "color",
+    "brand-mark": "image", "brand-mark-size": "length", "brand-mark-gap": "length",
+    "backdrop-side-place": "any", "backdrop-main-place": "any", "backdrop-aside-place": "any",
+    "backdrop-aside-mist": "image", "backdrop-aside-mist-height": "length", "motion-blink": "any"
+  },
   /** QuotaBar geometry and the strength of its glow (docs/ui.md › QuotaBar). */
   quota: {
     "quota-segment": "length", "quota-gap": "length", "quota-segment-min": "length", "quota-height": "length",
@@ -185,11 +235,11 @@ export type Tokens = Record<TokenName, string>;
  * effect: its CSS animation is off and its timers/frames never start.
  * Reduced motion turns them all off on top of this.
  */
-export const EFFECTS = ["glitch", "breathe", "glow", "scan", "pulse", "reveal"] as const;
+export const EFFECTS = ["glitch", "breathe", "glow", "scan", "pulse", "reveal", "cycle", "ink", "drift"] as const;
 export type Effect = (typeof EFFECTS)[number];
 export type MotionPolicy = Record<Effect, boolean>;
 /** Effects that move: reduced motion turns these off. Glow is light that does not move, so it stays. */
-export const MOVING: ReadonlySet<Effect> = new Set<Effect>(["glitch", "breathe", "scan", "pulse", "reveal"]);
+export const MOVING: ReadonlySet<Effect> = new Set<Effect>(["glitch", "breathe", "scan", "pulse", "reveal", "cycle", "ink", "drift"]);
 
 export type ColorMode = "dark" | "light";
 

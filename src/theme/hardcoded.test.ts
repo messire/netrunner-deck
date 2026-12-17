@@ -49,10 +49,39 @@ const FONT_WORDS = new Set(["serif", "sans-serif", "monospace", "cursive", "fant
  * must match at least once (the test says when one no longer does).
  */
 const ALLOWED: [file: RegExp, line: RegExp, why: string][] = [
-  [/^styles\.css$/, /font:0\/0 a\}/,
+  [/^styles\.css$/, /font:0\/0 a[;}]/,
     "the zero-size font hack on an empty decoration layer (account card / map frame): it never draws text"],
 ];
 const allowed = (file: string, line: string) => ALLOWED.some(([f, l]) => f.test(file) && l.test(line));
+
+/**
+ * Type sizes, line heights and control metrics are theme roles (TH-08 #25: `size-*`, `leading-*`,
+ * `control-*`, `mark-*`). These stay literal on purpose: [file, rule (matched on the line), the
+ * declaration, why]. Each must match at least once.
+ */
+const TYPE_ALLOWED: [file: RegExp, line: RegExp, decl: RegExp, why: string][] = [
+  [/^styles\.css$/, /\.bio \.num\{|\.chat-chip\{|\.ss\.as>\*\{/, /^line-height:20px$/,
+    "a one-line box 20px high (account number, model chip, archive row cells): the line height is the box, not the text's leading"],
+  [/^styles\.css$/, /\.ss\.as \.ac-name\.none\{/, /^font:var\(--size-code\)\/20px var\(--font-mono\)$/,
+    "the same 20px archive row cell as the name beside it"],
+  [/^styles\.css$/, /\.car\{/, /^line-height:22px$/, "the expand chevron centred in its 22px button"],
+  [/^styles\.css$/, /\.tr-tg,/, /^line-height:18px$/, "the fold toggles centred in their 18px buttons"],
+  [/^styles\.css$/, /\.warn-tri\{/, /\/11px var\(--font-mono\)$/, "the \"!\" set on the warning triangle's 11px base line"],
+  [/^styles\.css$/, /\.hrp-tx \.nm\{|\.hrp-path\{/, /^line-height:1\.15$/, "name over path packed into the 50px repository header"],
+  [/^styles\.css$/, /\.offline\{/, /^line-height:1\.2$/, "the offline banner's two-line wrap inside its frame"],
+];
+const typeAllowed = (file: string, line: string, decl: string) => TYPE_ALLOWED.some(([f, l, d]) => f.test(file) && l.test(line) && d.test(decl));
+/** A literal type size or leading in a declaration: what a theme role should give. */
+export function typeLiteral(prop: string, value: string): boolean {
+  const v = value.replace(/var\([^)]*\)/g, "V").trim();
+  if (/^font-size$/i.test(prop)) return /\d/.test(v);
+  if (/^line-height$/i.test(prop)) return !/^(?:1|normal|0|inherit|V)$/.test(v);
+  if (/^font$/i.test(prop)) {
+    if (/^(?:inherit|0\/0 a)$/.test(v)) return false;
+    return v.split(/\s+/).some((w) => /^[\d.]+(?:px|em|rem|pt|%)(?:\/|$)/.test(w) || (w.includes("/") && !/\/(?:1|normal|V)$/.test(w)));
+  }
+  return false;
+}
 
 const strip = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, (c) => c.replace(/[^\n]/g, " "));
 
@@ -78,7 +107,7 @@ function fontFamilies(prop: string, value: string): string[] {
   const v = value.replace(/var\([^)]*\)/g, " ").replace(/!important/g, " ");
   const quoted = [...v.matchAll(/"([^"]*)"|'([^']*)'/g)].map((m) => m[1] ?? m[2]);
   const words = v.replace(/"[^"]*"|'[^']*'/g, " ").split(/[\s,]+/).filter(Boolean)
-    .filter((w) => !FONT_WORDS.has(w.toLowerCase()) && !/^[\d.]+(?:px|em|rem|%|pt)?(?:\/[\d.]+(?:px|em|rem|%)?)?$/.test(w) && !/^\d{3}$/.test(w));
+    .filter((w) => !FONT_WORDS.has(w.toLowerCase()) && !/^[\d.]+(?:px|em|rem|%|pt)?(?:\/[\d.]+(?:px|em|rem|%)?)?$/.test(w) && !/^\/(?:[\d.]+(?:px|em|rem|%)?)?$/.test(w) && !/^\d{3}$/.test(w));
   return [...quoted, ...words];
 }
 
@@ -103,6 +132,7 @@ export function checkCss(file: string, css: string, known: Set<string>): Finding
     if (FALLBACK.test(value)) add("var() fallback");
     if (OLD_REF.test(prop) || OLD_REF.test(value)) add("old short name");
     for (const m of value.matchAll(VAR_REF)) if (!known.has(m[1])) add(`unknown --${m[1]}`);
+    if (typeLiteral(prop, value) && !typeAllowed(file, lines[line - 1] ?? "", text.trim())) add("type literal");
   }
   return found;
 }
@@ -180,6 +210,7 @@ export function checkTs(file: string, src: string, known: Set<string>): Finding[
     for (const [, prop, value] of decls) {
       if (!hexIn(value, false) && !COLOUR_FN.test(value) && (COLOUR_PROP.test(prop) || /color-mix\(/.test(value)) && named(value)) add("named colour");
       if (fontFamilies(prop, value).length) add("font literal");
+      if (typeLiteral(prop, value)) add("type literal");
     }
     if (/color-mix\(/.test(text) && !decls.length && named(text.slice(text.indexOf("color-mix(")))) add("named colour");
     // where the string stands: a JSX colour attribute, a style object's colour key, a custom property's value
@@ -245,6 +276,23 @@ describe("the UI reads its look from the theme", () => {
     expect([...known].filter((n) => OLD.includes(n))).toEqual([]);
   });
 
+  it("control metrics of Button and Tag / Badge come from the theme (no px height, padding, gap or width in their rules)", () => {
+    const rules = [...strip(css["ui/ui.css"]).matchAll(/(\.ui-(?:btn|mark)[^{]*)\{([^}]*)\}/g)];
+    expect(rules.length).toBeGreaterThan(4);
+    const bad = rules.flatMap(([, sel, body]) => [...body.matchAll(/(?:^|;)\s*(height|min-height|width|padding|gap)\s*:\s*([^;]*)/g)]
+      .filter(([, , v]) => /\d+(?:\.\d+)?px/.test(v)).map(([, p, v]) => `${sel.trim()} ${p}:${v}`));
+    expect(bad).toEqual([]);
+  });
+
+  const cache = new Map<string, ReturnType<typeof values>>();
+  const cssValues = (f: string) => { if (!cache.has(f)) cache.set(f, values(css[f])); return cache.get(f)!; };
+  it("every type exception still matches something", () => {
+    for (const [file, line, decl, why] of TYPE_ALLOWED) {
+      const hits = Object.entries(css).filter(([f]) => file.test(f)).flatMap(([f, c]) => cssValues(f).filter((v) => line.test(c.split("\n")[v.line - 1] ?? "") && decl.test(`${v.prop}:${v.value}`.trim())).map(() => f));
+      expect(hits.length, why).toBeGreaterThan(0);
+    }
+  });
+
   it("every exception still matches something (no stale allowlist entry)", () => {
     const all = { ...css, ...ts };
     for (const [file, line, why] of ALLOWED) {
@@ -268,14 +316,32 @@ describe("the checks themselves", () => {
     expect(kinds(checkCss("t.css", ".a{color:var(--text-defualt)}", k))).toEqual(["unknown --text-defualt"]);
     expect(kinds(checkCss("t.css", ".a{color:var(--cy)}", new Set([...k, "cy"])))).toEqual(["old short name"]);
     expect(kinds(checkCss("t.css", ":root{--yel:var(--text-default)}", k))).toEqual(["old short name"]);
-    expect(kinds(checkCss("t.css", ".a{font:600 11px Consolas,monospace}", k))).toEqual(["font literal"]);
+    expect(kinds(checkCss("t.css", ".a{font:600 11px Consolas,monospace}", k))).toEqual(["font literal", "type literal"]);
     expect(kinds(checkCss("t.css", '.a{font-family:"Oxanium",sans-serif}', k))).toEqual(["font literal"]);
   });
 
+  it("catch a planted type size, leading and size inside a font shorthand (CSS and TS)", () => {
+    expect(kinds(checkCss("t.css", ".a{font-size:13px}", k))).toEqual(["type literal"]);
+    expect(kinds(checkCss("t.css", ".a{font-size:1.1em}", k))).toEqual(["type literal"]);
+    expect(kinds(checkCss("t.css", ".a{line-height:1.45}", k))).toEqual(["type literal"]);
+    expect(kinds(checkCss("t.css", ".a{font:12px var(--font-mono)}", k))).toEqual(["type literal"]);
+    expect(kinds(checkCss("t.css", ".a{font:var(--weight-x) 12px/1.4 var(--font-mono)}", new Set([...k, "weight-x"])))).toEqual(["type literal"]);
+    expect(kinds(checkCss("t.css", ".a{font:var(--size-x)/1.4 var(--font-mono)}", new Set([...k, "size-x"])))).toEqual(["type literal"]);
+    expect(kinds(checkTs("t.tsx", '<div style="font:11px var(--font-mono)" />', k))).toEqual(["type literal"]);
+    expect(kinds(checkTs("t.tsx", '<div style="font-size:11px" />', k))).toEqual(["type literal"]);
+  });
+
+  it("let type roles, resets and inheritance through", () => {
+    const kk = new Set([...k, "size-x", "leading-x", "weight-x"]);
+    expect(checkCss("t.css", ".a{font-size:var(--size-x);line-height:var(--leading-x);font:var(--weight-x) var(--size-x)/var(--leading-x) var(--font-mono)}", kk)).toEqual([]);
+    expect(checkCss("t.css", ".a{font:inherit;line-height:1;line-height:normal;font:var(--size-x)/1 var(--font-mono)}", kk)).toEqual([]);
+    expect(checkTs("t.tsx", '<div style="font:var(--size-x) var(--font-mono)" />', kk)).toEqual([]);
+  });
+
   it("let tokens, local variables, keywords and pictures through in CSS", () => {
-    expect(checkCss("t.css", ".a{color:var(--text-default);--local-x:2px;background:transparent url(\"a#fff.png\");white-space:nowrap;cursor:pointer;font:12px var(--text-default)}", k)).toEqual([]);
+    expect(checkCss("t.css", ".a{color:var(--text-default);--local-x:2px;background:transparent url(\"a#fff.png\");white-space:nowrap;cursor:pointer;font:var(--text-default) var(--text-default)}", k)).toEqual([]);
     expect(checkCss("t.css", "/* #ff0000 red */ .a{border-color:currentColor}@keyframes x{50%{opacity:.5}}", k)).toEqual([]);
-    expect(checkCss("t.css", ".a{font:var(--weight-x) 13px/1.4 var(--font-mono);font-family:inherit;grid-template-areas:\"red\"}", new Set([...k, "weight-x"]))).toEqual([]);
+    expect(checkCss("t.css", ".a{font:var(--weight-x) var(--size-x)/var(--leading-x) var(--font-mono);font-family:inherit;grid-template-areas:\"red\"}", new Set([...k, "weight-x", "size-x", "leading-x"]))).toEqual([]);
   });
 
   it("catch every planted colour in TS/TSX, wherever it stands", () => {
@@ -305,7 +371,7 @@ describe("the checks themselves", () => {
 
   it("catch a planted font, fallback, unknown and old variable in TS", () => {
     const one = (src: string) => kinds(checkTs("t.tsx", src, k));
-    expect(one('<div style="font:11px Consolas,monospace" />')).toEqual(["font literal"]);
+    expect(one('<div style="font:11px Consolas,monospace" />')).toEqual(["font literal", "type literal"]);
     expect(one('const o = { fontFamily: "Arial, sans-serif" };')).toEqual(["font literal"]);
     expect(one('const c = "var(--text-default, red)";')).toEqual(["var() fallback"]);
     expect(one('const c = "var(--nope)";')).toEqual(["unknown --nope"]);
@@ -320,7 +386,7 @@ describe("the checks themselves", () => {
       'el.style.setProperty("--gc", "var(--text-default)");',
       "const re = /#[0-9a-f]{6}|'/; const e = `issue #1234 ${x}`;",
       '// a comment with "#ff0000" and red',
-      '<div style="font:11px var(--font-mono);letter-spacing:1px" />',
+      '<div style="font:var(--font-mono) var(--font-mono);letter-spacing:1px" />',
     ].join("\n");
     expect(checkTs("t.tsx", src, k)).toEqual([]);
   });

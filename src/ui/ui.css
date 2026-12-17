@@ -15,16 +15,17 @@
 .ui-shape{position:relative;isolation:isolate;display:inline-flex;align-items:center;justify-content:center;flex:none;box-sizing:border-box;max-width:100%;margin:0;border:0;border-radius:0;background:none;color:var(--ui-text);white-space:nowrap;text-transform:none;font-style:normal;user-select:none}
 .ui-shape::before{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;border:1px solid var(--ui-line);--ui-diag:calc(var(--ui-cut)*.7071 + 1px);
   background:linear-gradient(135deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,linear-gradient(315deg,var(--ui-line) var(--ui-diag),transparent calc(var(--ui-diag) + .3px)) border-box,var(--ui-fill);
-  clip-path:polygon(calc(var(--ui-cut) + 1px) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px),-1px calc(var(--ui-cut) + 1px))}
+  clip-path:polygon(calc(var(--ui-cut) + 1px) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--ui-cut) - 1px),calc(100% - var(--ui-cut) - 1px) calc(100% + 1px),-1px calc(100% + 1px),-1px calc(var(--ui-cut) + 1px));
+  mask:var(--mask-control) 0 0/100% 100% no-repeat}
 /* On the box itself, which is not clipped: the ring is whole. */
 .ui-shape:focus-visible{outline:1px solid var(--ui-focus);outline-offset:2px}
 
 /* ---- Button / IconButton ---- */
-.ui-btn{--ui-cut:var(--cut-control);height:29px;padding:0 13px;gap:8px;font:var(--weight-control) 13px/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer;
+.ui-btn{--ui-cut:var(--cut-control);height:var(--control-height);padding:0 var(--control-pad);gap:var(--control-gap);font:var(--weight-control) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer;
   --ui-fill:var(--ui-surface);--ui-line:var(--ui-rest)}
-.ui-btn.ui-sm{--ui-cut:var(--cut-control-small);height:21px;padding:0 8px;gap:6px;font-size:11px;letter-spacing:var(--tracking-meta)}
-.ui-btn.ui-sq{width:29px;padding:0;letter-spacing:0}
-.ui-btn.ui-sq.ui-sm{width:21px}
+.ui-btn.ui-sm{--ui-cut:var(--cut-control-small);height:var(--control-height-compact);padding:0 var(--control-pad-compact);gap:var(--control-gap-compact);font-size:var(--size-control-compact);letter-spacing:var(--tracking-meta)}
+.ui-btn.ui-sq{width:var(--control-height);padding:0;letter-spacing:0}
+.ui-btn.ui-sq.ui-sm{width:var(--control-height-compact)}
 /* --ui-hue: the variant's colour; --ui-rest: its contour at rest. */
 .ui-btn.v-secondary{--ui-hue:var(--accent-primary);--ui-rest:var(--line-quiet);--ui-text:var(--text-accent)}
 .ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 70%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix))}
@@ -52,11 +53,11 @@
 .ui-choice>.ui-btn[aria-disabled=true][aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface))}
 
 /* ---- Tag / Badge ---- */
-.ui-mark{--ui-cut:var(--cut-control-small);height:21px;padding:0 8px;gap:8px;font:400 12px/1 var(--font-mono);letter-spacing:0;vertical-align:middle;
+.ui-mark{--ui-cut:var(--cut-control-small);height:var(--mark-height);padding:0 var(--mark-pad);gap:var(--mark-gap);font:400 var(--size-badge)/1 var(--font-mono);letter-spacing:0;vertical-align:middle;
   --ui-text:var(--text-accent);--ui-line:var(--ui-mark-line);--ui-fill:var(--ui-mark-surface)}
-.ui-mark.ui-sm{--ui-cut:var(--cut-mark);height:16px;padding:0 5px;gap:5px;font-size:10px}
-.ui-mark>.ui-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:1.4}
-.ui-mark>.ui-n{line-height:1.4;flex:none;color:var(--ui-mark-count)}
+.ui-mark.ui-sm{--ui-cut:var(--cut-mark);height:var(--mark-height-compact);padding:0 var(--mark-pad-compact);gap:var(--mark-gap-compact);font-size:var(--size-badge-compact)}
+.ui-mark>.ui-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:var(--leading-field)}
+.ui-mark>.ui-n{line-height:var(--leading-field);flex:none;color:var(--ui-mark-count)}
 .ui-mark.tone-info{--ui-line:var(--info)}
 .ui-mark.tone-success{--ui-text:var(--text-success);--ui-line:var(--success)}
 .ui-mark.tone-warning{--ui-text:var(--text-warning);--ui-line:var(--warning)}
@@ -77,7 +78,7 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 /* ---- Field (a text input) ----
    The look of every plain text field: fill, contour, ink, type, focus and invalid.
    A screen gives it its size only (width, padding, font-size, margins). */
-.ui-field{background:var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);color:var(--ui-field-ink);font:12.5px var(--font-mono);outline:none}
+.ui-field{background:var(--ui-field-surface);border:var(--border-hairline) solid var(--ui-field-line);color:var(--ui-field-ink);font:var(--size-field) var(--font-mono);outline:none}
 .ui-field:focus{border-color:var(--ui-field-focus)}
 /* aria-invalid marks the field; .invalid also inks a value that cannot be saved */
 .ui-field[aria-invalid=true]{border-color:var(--ui-field-invalid)}
@@ -98,10 +99,10 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 }
 .ui-quota{min-width:0}
 .ui-q-row{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;min-height:21px}
-.ui-q-lb{grid-area:1/1;width:34px;font:11.5px var(--font-mono);color:var(--text-muted)}
+.ui-q-lb{grid-area:1/1;width:34px;font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
 .ui-q-bar{--q:var(--status-quota-q0);--gb:calc(7px * var(--ui-quota-glow));--gs:calc(1px * var(--ui-quota-glow));--hb:calc(10px * var(--ui-quota-glow));--hs:calc(2px * var(--ui-quota-glow));grid-area:1/2;position:relative;isolation:isolate;display:flex;gap:var(--ui-quota-gap);min-width:0;height:var(--ui-quota-h)}
 /* A segment is lit or dark, whole: it switches at once at its turn (step-start), never fades or fills in part. */
-.ui-q-bar i{flex:1;min-width:0;background:var(--quota-segment-off);transition:background-color 1ms step-start}
+.ui-q-bar i{flex:1;min-width:0;background:var(--quota-segment-off);transition:background-color 1ms step-start;mask:var(--mask-segment) 0 0/100% 100% no-repeat}
 /* The lean: every layer of the bar is skewed the same, so glow, scan and glitch keep to the
    segments' edges; width and gap stay as laid out. */
 .ui-q-bar>*{transform:skewX(calc(-1 * atan2(var(--ui-quota-slant),var(--ui-quota-h))))}
@@ -111,9 +112,9 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 /* the bar's width is changing: segments come and go as they are, nothing sweeps */
 .ui-q-bar.is-resizing i,.ui-q-bar.is-resizing .ui-q-glow,.ui-q-bar.is-resizing .ui-q-scan{transition:none}
 .ui-quota .q0{--q:var(--status-quota-q0)}.ui-quota .q1{--q:var(--status-quota-q1)}.ui-quota .q2{--q:var(--status-quota-q2)}.ui-quota .q3{--q:var(--status-quota-q3)}
-.ui-q-pc{grid-area:1/3;width:52px;text-align:right;font-weight:var(--weight-heavy);font-size:14px;color:var(--q);transition:color .25s}
-.ui-quota.is-muted .ui-q-pc{font-size:13px}
-.ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:12.5px var(--font-mono);color:var(--text-accent);white-space:nowrap}
+.ui-q-pc{grid-area:1/3;width:52px;text-align:right;font-weight:var(--weight-heavy);font-size:var(--size-figure-large);color:var(--q);transition:color .25s}
+.ui-quota.is-muted .ui-q-pc{font-size:var(--size-name-small)}
+.ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:var(--size-code) var(--font-mono);color:var(--text-accent);white-space:nowrap}
 /* Neon round the lit segments only; it breathes in cyan and green. While the fill moves it
    grows and shrinks a whole segment per step (--dn steps), with the segments. */
 .ui-q-glow{position:absolute;left:0;top:0;bottom:0;width:var(--lw);z-index:-1;pointer-events:none;box-shadow:0 0 var(--gb) var(--gs) var(--q);opacity:.35;transition:width 150ms steps(var(--dn),jump-start),opacity .25s,box-shadow .25s}
@@ -156,8 +157,8 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 /* Compact: label top left, figure top right, square segments below, effects scaled down. */
 .ui-quota.is-compact{min-width:max-content}
 .is-compact .ui-q-row{grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto;row-gap:3px;align-items:end;min-height:0}
-.is-compact .ui-q-lb{width:auto;font:10.5px/1 var(--font-mono);letter-spacing:var(--tracking-meta)}
-.is-compact .ui-q-pc{grid-area:1/2;justify-self:end;width:auto;padding-left:8px;font-size:12.5px;line-height:1}
+.is-compact .ui-q-lb{width:auto;font:var(--size-caption)/1 var(--font-mono);letter-spacing:var(--tracking-meta)}
+.is-compact .ui-q-pc{grid-area:1/2;justify-self:end;width:auto;padding-left:8px;font-size:var(--size-label);line-height:1}
 .is-compact .ui-q-bar{--gb:calc(4px * var(--ui-quota-glow));--gs:0px;--hb:calc(6px * var(--ui-quota-glow));--hs:calc(1px * var(--ui-quota-glow));grid-area:2/1/3/3;height:var(--ui-quota-h-compact)}
 .is-compact .ui-q-bar>*{transform:none}
 .is-compact .ui-q-scan{--sw:12px;top:0;bottom:0}

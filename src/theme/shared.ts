@@ -1,0 +1,45 @@
+/**
+ * Values several families start from (TH-08 #25, ZEN-02 #28). A family spreads them into its
+ * tokens and overrides what it draws differently; nothing here is read by a screen.
+ *
+ * - `DECK_TYPE`: Deck's type scale and control metrics as v0.21.1 drew them (Netrunner Dark).
+ *   A family with other type changes roles, not numbers in CSS (docs/theming.md › Type and geometry).
+ * - `NO_BRUSH`: no brushwork. Masks and strokes are `none`, the role fills read the roles they
+ *   always were, and the backdrops sit where Netrunner's pictures sit.
+ */
+import type { TokenName } from "./contract";
+
+type Part = Partial<Record<TokenName, string>>;
+
+export const DECK_TYPE = {
+  "size-text": "14px", "size-text-small": "13px", "size-text-dense": "13.5px", "size-message": "16px", "size-message-reading": "14.5px",
+  "size-document": "15px", "size-heading": "14px", "size-heading-large": "15px", "size-title": "16px", "size-name": "14px",
+  "size-name-large": "16px", "size-name-medium": "15px", "size-name-small": "13px", "size-label": "12.5px", "size-label-small": "12px",
+  "size-label-tiny": "11px", "size-control": "13px", "size-control-compact": "11px", "size-badge": "12px", "size-badge-compact": "10px",
+  "size-field": "12.5px", "size-field-large": "15px", "size-field-prompt": "17px", "size-meta": "11.5px", "size-meta-compact": "11px",
+  "size-caption": "10.5px", "size-caption-tiny": "10px", "size-micro": "9px", "size-code": "12.5px", "size-code-small": "12px",
+  "size-code-large": "14px", "size-code-display": "26px", "size-figure": "13px", "size-figure-large": "14px", "size-glyph": "16px",
+  "size-glyph-chrome": "15px", "size-glyph-small": "12.5px", "size-glyph-remove": "14px", "size-glyph-remove-small": "13px",
+  "size-md-heading": "1.05em", "size-md-code": ".88em",
+  "leading-body": "1.5", "leading-field": "1.4", "leading-message": "1.55", "leading-message-dense": "1.45", "leading-code": "1.5",
+  "leading-code-dense": "1.45", "leading-diff": "1.55", "leading-dense": "1.35", "leading-loose": "1.6",
+  "control-height": "29px", "control-height-compact": "21px", "control-pad": "13px", "control-pad-compact": "8px",
+  "control-gap": "8px", "control-gap-compact": "6px", "mark-height": "21px", "mark-height-compact": "16px",
+  "mark-pad": "8px", "mark-pad-compact": "5px", "mark-gap": "8px", "mark-gap-compact": "5px",
+} as const satisfies Part;
+
+export const NO_BRUSH = {
+  "mask-plate": "none", "mask-plate-selected": "none", "mask-message": "none", "mask-step": "none", "mask-control": "none",
+  "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
+  "rule-side": "none", "rule-side-width": "0px", "rule-bar": "none", "rule-bar-width": "0px",
+  "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px",
+  "plate-line": "var(--line-accent)", "plate-fill": "var(--surface-panel)",
+  "logo-fill": "var(--accent-brand)", "logo-ink": "var(--text-on-brand)",
+  "tab-current-fill": "var(--accent-highlight)", "tab-current-ink": "var(--text-on-highlight)",
+  "view-current-fill": "var(--accent-brand)", "view-current-ink": "var(--text-on-brand)",
+  "chat-question-line": "var(--chat-question)",
+  "brand-mark": "none", "brand-mark-size": "0px", "brand-mark-gap": "0px",
+  "backdrop-side-place": "left top/33.334vw auto no-repeat fixed", "backdrop-main-place": "center top/cover no-repeat fixed",
+  "backdrop-aside-place": "right top/33.334vw auto no-repeat fixed",
+  "backdrop-aside-mist": "none", "backdrop-aside-mist-height": "0px", "motion-blink": "1.2s steps(2,start) infinite",
+} as const satisfies Part;

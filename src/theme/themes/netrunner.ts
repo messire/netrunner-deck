@@ -10,6 +10,7 @@
  * which moves anti-aliased edges by one level.
  */
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
+import { DECK_TYPE, NO_BRUSH } from "../shared";
 
 const hex = {
   "red-500": "#FF2B4A", "red-300": "#FF6B7A", "red-250": "#FF7387", "red-600": "#E0183A", "crimson-600": "#C0132A",
@@ -401,12 +402,15 @@ const tokens: Tokens = {
   "quota-height": "10px",
   "quota-height-compact": "6px",
   "quota-glow": "1",
+  // type scale and control metrics (v0.21.1), no brushwork
+  ...DECK_TYPE,
+  ...NO_BRUSH,
 };
 
 const dark: ThemeVariant = {
   palette: { ...hex, ...Object.fromEntries([...withAlpha].map((h) => [`${h}-rgb`, channels(hex[h])])) },
   tokens,
-  motion: { glitch: true, breathe: true, glow: true, scan: true, pulse: true, reveal: true },
+  motion: { glitch: true, breathe: true, glow: true, scan: true, pulse: true, reveal: true, cycle: true, ink: false, drift: false },
 };
 
 export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", variants: { dark } };

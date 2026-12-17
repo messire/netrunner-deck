@@ -319,7 +319,7 @@ describe("engine helpers", () => {
 
   it("reduced motion turns every moving effect off (glow stands still and stays); a theme without an effect never runs it", () => {
     const all = Object.fromEntries(EFFECTS.map((e) => [e, true])) as Record<(typeof EFFECTS)[number], boolean>;
-    expect(effectivePolicy(all, true)).toEqual({ glitch: false, breathe: false, glow: true, scan: false, pulse: false, reveal: false });
+    expect(effectivePolicy(all, true)).toEqual({ glitch: false, breathe: false, glow: true, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false });
     expect(effectivePolicy({ ...all, glow: false }, true).glow).toBe(false);
     expect(effectivePolicy({ ...all, glitch: false }, false).glitch).toBe(false);
     expect(effectivePolicy(all, false).glitch).toBe(true);
