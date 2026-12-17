@@ -410,7 +410,7 @@ const tokens: Tokens = {
 const dark: ThemeVariant = {
   palette: { ...hex, ...Object.fromEntries([...withAlpha].map((h) => [`${h}-rgb`, channels(hex[h])])) },
   tokens,
-  motion: { glitch: true, breathe: true, glow: true, scan: true, pulse: true, reveal: true, cycle: true, ink: false, drift: false },
+  motion: { glitch: true, breathe: true, glow: true, scan: true, pulse: true, reveal: true, cycle: true, ink: false, drift: false, scroll: false },
 };
 
 export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", variants: { dark } };

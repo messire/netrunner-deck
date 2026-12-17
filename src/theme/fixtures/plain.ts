@@ -22,7 +22,7 @@ import { DECK_TYPE, NO_BRUSH } from "../shared";
 const SANS = 'system-ui,Roboto,Arial,sans-serif';
 const SERIF = 'Georgia,"Times New Roman",serif';
 const MONO = 'ui-monospace,"Courier New",monospace';
-const NO_FX = { glitch: false, breathe: false, glow: false, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false };
+const NO_FX = { glitch: false, breathe: false, glow: false, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false, scroll: false };
 
 /** The fixture's own roles; each mode gives every one a value. */
 type Role =

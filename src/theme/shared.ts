@@ -29,8 +29,9 @@ export const DECK_TYPE = {
 } as const satisfies Part;
 
 export const NO_BRUSH = {
-  "mask-plate": "none", "mask-plate-selected": "none", "mask-message": "none", "mask-step": "none", "mask-control": "none",
-  "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
+  "mask-plate": "none", "mask-plate-selected": "none", "mask-message": "none", "mask-message-rim": "none", "mask-step": "none",
+  "mask-step-rim": "none", "mask-control": "none", "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
+  "mask-segment-2": "none", "mask-segment-3": "none",
   "rule-side": "none", "rule-side-width": "0px", "rule-bar": "none", "rule-bar-width": "0px",
   "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px",
   "plate-line": "var(--line-accent)", "plate-fill": "var(--surface-panel)",
@@ -42,4 +43,23 @@ export const NO_BRUSH = {
   "backdrop-side-place": "left top/33.334vw auto no-repeat fixed", "backdrop-main-place": "center top/cover no-repeat fixed",
   "backdrop-aside-place": "right top/33.334vw auto no-repeat fixed",
   "backdrop-aside-mist": "none", "backdrop-aside-mist-height": "0px", "motion-blink": "1.2s steps(2,start) infinite",
+  // marks (ZEN-FIX): the glyph, clip-path arrows, 1px rules, dashed and solid frames, square marks, overlapping tabs
+  "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none",
+  "seal-size": "0px", "seal-lift": "0px", "seal-ink": "transparent",
+  "arrow-clip": "polygon(2px 0,12px 6px,2px 12px)", "arrow-clip-filter": "polygon(6px 1px,11px 6px,6px 11px,1px 6px)",
+  "mask-arrow": "none", "mask-arrow-filter": "none",
+  "mask-connector": "none", "connector-height": "1px", "rule-connector": "none", "rule-connector-width": "0px",
+  "create-edge": "dashed", "mask-outline": "none", "outline-weight": "0", "plate-weight": "1",
+  "create-session-ink": "var(--text-label)", "create-session-fill": "var(--surface-plate-quiet)",
+  "create-session-fill-hover": "var(--interactive-hover-bg-soft)", "create-worktree-ink": "var(--entity-worktree)", "create-repo-ink": "var(--entity-repo)",
+  "create-account-ink": "var(--text-accent)",
+  "status-active-line": "var(--accent-primary)", "status-active-fill": "var(--card-active-fill)", "text-on-status-active": "var(--text-accent)",
+  "text-accent-on-tint": "var(--text-accent)", "text-danger-on-tint": "var(--text-danger-control)", "text-success-on-tint": "var(--text-success)",
+  "text-warning-on-tint": "var(--text-warning)",
+  "mask-state-working": "none", "mask-state-blocked": "none", "mask-state-recent": "none", "mask-state-idle": "none", "mask-state-shell": "none",
+  "state-mark-border": "1.5px", "state-ink": "0", "cell-frame-weight": "1", "cell-frame-weight-hover": "1",
+  "status-run-idle-label": "var(--status-run-idle-faint)",
+  "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
+  "dialog-frame": "var(--line-brand)", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
+  "dialog-seal-size": "0px", "scroll-edge": "none",
 } as const satisfies Part;

@@ -244,7 +244,7 @@ export default function Sidebar(p: Props) {
           <div class="wt-body">
             <For each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t)}><TabRow t={t} m={m()} /></Reveal>}</For>
             <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
-            <button class="tr-btn ses ss-new" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl">{wording.sidebar.newRun}</span></button>
+            <button class="tr-btn ses ss-new" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.newRun}</span></button>
           </div>
         </Reveal>
       </div>
@@ -265,7 +265,7 @@ export default function Sidebar(p: Props) {
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
             <For each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s)}><SpaceRow s={s} repo={q.r} /></Reveal>}</For>
-            <button class="tr-btn wt" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}><span class="tab">+ New worktree</span><span class="ln" /></button>
+            <button class="tr-btn wt" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}><span class="tab"><i class="cp" aria-hidden="true" />+ New worktree</span><span class="ln" /></button>
           </div>
         </Reveal>
       </div>
@@ -313,7 +313,7 @@ export default function Sidebar(p: Props) {
         <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
           <div class="tree"><Roots roots={roots()} />
-            <button class="tr-btn repo" title="open a repository (new space)" onClick={() => p.onNewRepo()}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
+            <button class="tr-btn repo" title="open a repository (new space)" onClick={() => p.onNewRepo()}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />+ Open repository</span><span class="ln" /></button>
           </div>}>
           <div class="tree">
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
@@ -329,7 +329,7 @@ export default function Sidebar(p: Props) {
                   </>} count={panes()}>
                   <Roots roots={secRoots()} />
                   <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
-                  <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab">+ Open repository</span><span class="ln" /></button>
+                  <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />+ Open repository</span><span class="ln" /></button>
                 </ServerSection>
               );
             }}</For>
@@ -395,7 +395,7 @@ export default function Sidebar(p: Props) {
         )}
       </Show>
       <Show when={p.onAddAccount && p.accounts?.managed !== false && p.accounts?.accounts.length}>
-        <button class="tr-btn repo cy" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab">{wording.sidebar.addIdentity}</span><span class="ln" /></button>
+        <button class="tr-btn repo cy" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />{wording.sidebar.addIdentity}</span><span class="ln" /></button>
       </Show>
       </Reveal>
 
@@ -440,6 +440,11 @@ function cellClass(c: { pane?: Pane; status: AgentStatus; last: number }, now: n
   if (c.status === "working") return "w";
   if (c.status === "blocked") return "b";
   return c.last && now - c.last < ACTIVE_MS ? "a" : "i";
+}
+
+/** A session state's mark (w working, b waiting for input, a stopped recently, i idle, "" shell): one renderer for the map and its legend. */
+function StateMark(p: { cls: string }) {
+  return <i class={`smk ${p.cls || "sh"}`} aria-hidden="true" />;
 }
 
 /** A count as two digits, as the session map's header shows it. */
@@ -491,11 +496,11 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
         <For each={cells()}>
           {(c) => (
             <b class={`${c.cls} ${c.pane?.pane_id === p.selectedPane ? "cur" : ""}`}
-               title={`${c.title}${c.last ? ` · ${new Date(c.last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => c.pane && p.onSelectPane(c.pane.pane_id)} />
+               title={`${c.title}${c.last ? ` · ${new Date(c.last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => c.pane && p.onSelectPane(c.pane.pane_id)}><StateMark cls={c.cls} /></b>
           )}
         </For>
       </div>
-      <div class="lg"><span class="r">{lexicon.states.executing}</span><span class="y">{lexicon.states.inputRequired}</span><span class="t">{lexicon.states.active}</span><span class="m">{lexicon.states.standby}</span><span class="sh">SHELL</span></div>
+      <div class="lg"><span class="r"><StateMark cls="w" />{lexicon.states.executing}</span><span class="y"><StateMark cls="b" />{lexicon.states.inputRequired}</span><span class="t"><StateMark cls="a" />{lexicon.states.active}</span><span class="m"><StateMark cls="i" />{lexicon.states.standby}</span><span class="sh"><StateMark cls="" />SHELL</span></div>
       </div>
       </Reveal>
     </>

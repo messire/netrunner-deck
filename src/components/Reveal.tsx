@@ -1,4 +1,4 @@
-import { Show, children, createComputed, createEffect, createMemo, createRoot, on, type Accessor, type JSX } from "solid-js";
+import { Show, children, createComputed, createEffect, createMemo, createRoot, on, onCleanup, type Accessor, type JSX } from "solid-js";
 import { effectOn, reducedMotion } from "../theme/engine";
 
 /**
@@ -14,9 +14,18 @@ import { effectOn, reducedMotion } from "../theme/engine";
  * DOM stays on screen until the closing animation ends.
  *
  * Motion policy: reduced motion (read live from the engine) animates nothing.
- * The `window` boot (beam, flicker, scan) is the theme's `reveal` effect: without
- * it a window opens and closes like `veil`, and if it goes off while a window is
- * booting, that boot ends at once (its beam removed, its animations finished).
+ * A `window` (every modal surface: Dialog, the palette, Deck Config) opens with the
+ * theme's strategy: the `reveal` boot (beam, flicker, scan), else the `scroll` unroll
+ * (a strip of paper in the middle whose edges part to the window's own size), else
+ * like `veil`. If the effect goes off while a window opens or closes, that motion ends
+ * at once (its overlay removed, its animations finished).
+ *
+ * Closing is logical first: the content is disposed at once (its handlers and callbacks
+ * gone, so nothing runs twice), its inert copy plays out on top and a shield under it
+ * takes the pointer meanwhile, so a click during the close never lands on what lies
+ * beneath. The copy goes when its animation finishes, is cancelled, or at the latest a
+ * little after its duration (no reliance on the finish event alone), when the same
+ * window opens again, and when the Reveal itself goes.
  */
 type Motion = "fold" | "menu" | "up" | "veil" | "window" | "side";
 
@@ -56,6 +65,51 @@ function beam(veil: HTMLElement, win: HTMLElement, closing: boolean) {
   scan.animate([{ top: "0", opacity: 0.8 }, { top: "100%", opacity: 0.8 }], { delay: BOOT.text, duration: BOOT.scan + 60 }).onfinish = () => box.remove();
 }
 
+/** The scroll unroll (ZEN-FIX-06 #36): opening and closing, ms. */
+const SCROLL = { open: 400, close: 230 };
+
+/** The two edges of the scroll: thin shadows that part from the middle to the window's edges (and back on closing). */
+function scrollEdges(veil: HTMLElement, win: HTMLElement, closing: boolean) {
+  veil.querySelector(":scope > .rv-scroll")?.remove();
+  const box = document.createElement("div");
+  box.className = "rv-scroll";
+  const r = win.getBoundingClientRect();
+  Object.assign(box.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
+  veil.append(box);
+  const half = r.height / 2;
+  const ms = closing ? SCROLL.close : SCROLL.open;
+  const easing = closing ? "cubic-bezier(.5,0,.75,0)" : "cubic-bezier(.2,.7,.2,1)";
+  const anims = [-1, 1].map((dir) => {
+    const edge = box.appendChild(document.createElement("i"));
+    const open = `translateY(${(dir * half).toFixed(1)}px)`, shut = "translateY(0px)";
+    return edge.animate([{ transform: closing ? open : shut, opacity: 1 }, { transform: closing ? shut : open, opacity: 1, offset: 0.85 }, { transform: closing ? shut : open, opacity: 0 }], { duration: ms, easing, fill: "forwards" });
+  });
+  Promise.all(anims.map((a) => a.finished)).then(() => box.remove(), () => box.remove());
+}
+
+function playScroll(veil: HTMLElement, closing: boolean): Animation {
+  for (const v of booting) if (!v.isConnected) booting.delete(v);
+  booting.add(veil);
+  const win = veil.firstElementChild as HTMLElement | null;
+  const strip = "inset(calc(50% - 2px) 0 calc(50% - 2px) 0)", whole = "inset(0 0 0 0)";
+  if (win) scrollEdges(veil, win, closing);
+  if (closing) {
+    // The writing fades first, the paper rolls up to the middle, the shade lifts.
+    if (win) {
+      for (const c of win.children) c.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SCROLL.close * 0.45, easing: "ease-in", fill: "forwards" });
+      win.animate([{ clipPath: whole }, { clipPath: strip }], { duration: SCROLL.close, easing: "cubic-bezier(.5,0,.75,0)", fill: "forwards" });
+    }
+    return veil.animate([{ opacity: 1 }, { opacity: 1, offset: 0.4 }, { opacity: 0 }], { duration: SCROLL.close, easing: "ease-in", fill: "forwards" });
+  }
+  // Its final size is laid out already: only the visible part grows (clip-path), nothing is
+  // resized or stretched, and the clip is gone when the paper is open (fill: none).
+  if (win) {
+    win.animate([{ clipPath: strip }, { clipPath: whole }], { duration: SCROLL.open, easing: "cubic-bezier(.2,.7,.2,1)" });
+    for (const c of win.children) c.animate([{ opacity: 0, filter: "blur(1.5px)" }, { opacity: 1, filter: "blur(0px)" }], { duration: SCROLL.open, easing: "ease-out" });
+  }
+  return veil.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SCROLL.open, easing: "ease-out" });
+}
+
 /** Veils that have played a window boot (or shutdown); forgotten once out of the page. */
 const booting = new Set<HTMLElement>();
 /** Ends every window boot now: the beam goes, the animations jump to their end (a closing one then removes its window). */
@@ -64,11 +118,16 @@ function settleWindows() {
     booting.delete(veil);
     if (!veil.isConnected) continue;
     veil.querySelector(":scope > .rv-beam")?.remove();
+    veil.querySelector(":scope > .rv-scroll")?.remove();
     for (const a of veil.getAnimations({ subtree: true })) a.finish();
   }
 }
 if (typeof window !== "undefined") {
-  const dispose = createRoot((d) => { createEffect(on(() => effectOn("reveal"), (v) => { if (!v) settleWindows(); }, { defer: true })); return d; });
+  const dispose = createRoot((d) => {
+    createEffect(on(() => effectOn("reveal"), (v) => { if (!v) settleWindows(); }, { defer: true }));
+    createEffect(on(() => effectOn("scroll"), (v) => { if (!v) settleWindows(); }, { defer: true }));
+    return d;
+  });
   if (import.meta.hot) import.meta.hot.dispose(dispose);
 }
 
@@ -104,6 +163,7 @@ function playWindow(veil: HTMLElement, closing: boolean): Animation {
 function play(el: HTMLElement, as: Motion, closing: boolean): Animation {
   if (as === "window") {
     if (effectOn("reveal")) return playWindow(el, closing);
+    if (effectOn("scroll")) return playScroll(el, closing);
     as = "veil";
   }
   const ms = as === "fold" || as === "side" ? [450, 300] : [250, 180];
@@ -128,6 +188,23 @@ function play(el: HTMLElement, as: Motion, closing: boolean): Animation {
   }, { height, minHeight: "0px", ...clip });
 }
 
+/** How long an animation runs in all (its delay and iterations included). */
+function durationOf(a: Animation): number {
+  const end = a.effect?.getComputedTiming().endTime;
+  return typeof end === "number" && Number.isFinite(end) ? end : 1000;
+}
+
+/** A layer just above a closing window's copy that swallows pointer and context-menu events. */
+function shieldAfter(el: HTMLElement): HTMLElement {
+  const shield = document.createElement("div");
+  shield.className = "rv-shield";
+  shield.style.zIndex = getComputedStyle(el).zIndex;
+  const stop = (e: Event) => { e.preventDefault(); e.stopPropagation(); };
+  for (const t of ["pointerdown", "mousedown", "mouseup", "click", "dblclick", "contextmenu"]) shield.addEventListener(t, stop);
+  el.after(shield);
+  return shield;
+}
+
 export default function Reveal<T>(p: {
   when: T | undefined | null | false;
   as?: Motion;
@@ -140,8 +217,11 @@ export default function Reveal<T>(p: {
   const as = () => p.as ?? "fold";
   const quiet = () => p.still?.() || reducedMotion();
   let live: HTMLElement[] = [];
-  let leaving: HTMLElement[] = [];
+  /** Closed content still playing out, each with the way to take it (and its shield) away now. */
+  let leaving: { el: HTMLElement; done: () => void }[] = [];
   let was = open();
+  const clearLeaving = () => { for (const l of [...leaving]) l.done(); leaving = []; };
+  onCleanup(clearLeaving);
 
   // Runs before Solid takes the closed content out of the page: remember where it was, put it back to fade out.
   createComputed(on(open, (o) => {
@@ -158,8 +238,20 @@ export default function Reveal<T>(p: {
         // A side panel's room is already given away: it leaves from above.
         if (as() === "side") Object.assign(el.style, { position: "fixed", left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
         for (const [n, top] of scrolled) n.scrollTop = top;
-        leaving.push(el);
-        play(el, as(), true).onfinish = () => { el.remove(); leaving = leaving.filter((x) => x !== el); };
+        // A modal surface: a shield right above its copy takes the pointer until it is gone.
+        const shield = as() === "window" ? shieldAfter(el) : null;
+        const anim = play(el, as(), true);
+        let timer = 0;
+        const done = () => {
+          clearTimeout(timer);
+          el.remove();
+          shield?.remove();
+          leaving = leaving.filter((x) => x.el !== el);
+        };
+        leaving.push({ el, done });
+        anim.onfinish = done;
+        anim.oncancel = done;
+        timer = window.setTimeout(done, durationOf(anim) + 150);
       }
     });
   }, { defer: true }));
@@ -169,8 +261,7 @@ export default function Reveal<T>(p: {
     const opened = open() && !was;
     was = open();
     if (!opened) return;
-    leaving.forEach((el) => el.remove());
-    leaving = [];
+    clearLeaving();
     // After the content's own onMount (menus measure themselves there).
     if (!quiet()) queueMicrotask(() => live.forEach((el) => el.isConnected && play(el, as(), false)));
   });

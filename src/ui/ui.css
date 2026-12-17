@@ -26,18 +26,20 @@
 .ui-btn.ui-sm{--ui-cut:var(--cut-control-small);height:var(--control-height-compact);padding:0 var(--control-pad-compact);gap:var(--control-gap-compact);font-size:var(--size-control-compact);letter-spacing:var(--tracking-meta)}
 .ui-btn.ui-sq{width:var(--control-height);padding:0;letter-spacing:0}
 .ui-btn.ui-sq.ui-sm{width:var(--control-height-compact)}
-/* --ui-hue: the variant's colour; --ui-rest: its contour at rest. */
-.ui-btn.v-secondary{--ui-hue:var(--accent-primary);--ui-rest:var(--line-quiet);--ui-text:var(--text-accent)}
+/* --ui-hue: the variant's colour; --ui-rest: its contour at rest; --ui-text-tint: its label while
+   the fill is tinted with that hue (hover, pressed, checked), so it keeps its contrast there. */
+.ui-btn,.ui-mark{--ui-text-tint:var(--ui-text)}
+.ui-btn.v-secondary{--ui-hue:var(--accent-primary);--ui-rest:var(--line-quiet);--ui-text:var(--text-accent);--ui-text-tint:var(--text-accent-on-tint)}
 .ui-btn.v-quiet{--ui-hue:var(--text-muted);--ui-rest:color-mix(in srgb,var(--text-muted) 70%,var(--ui-surface));--ui-text:color-mix(in srgb,var(--text-muted) 80%,var(--interactive-hover-mix))}
-.ui-btn.v-danger{--ui-hue:var(--danger);--ui-rest:var(--danger);--ui-text:var(--ui-danger-text)}
-.ui-btn.v-success{--ui-hue:var(--success);--ui-rest:var(--success);--ui-text:var(--text-success)}
-.ui-btn.v-primary{--ui-hue:var(--accent-primary);--ui-rest:var(--accent-primary);--ui-text:var(--ui-ink);--ui-fill:var(--accent-primary)}
-.ui-btn[aria-pressed=true],.ui-btn[aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface))}
-.ui-btn:hover:not(:disabled){--ui-line:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix));--ui-fill:color-mix(in srgb,var(--ui-hue) 14%,var(--ui-surface))}
-.ui-btn:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface))}
+.ui-btn.v-danger{--ui-hue:var(--danger);--ui-rest:var(--danger);--ui-text:var(--ui-danger-text);--ui-text-tint:var(--text-danger-on-tint)}
+.ui-btn.v-success{--ui-hue:var(--success);--ui-rest:var(--success);--ui-text:var(--text-success);--ui-text-tint:var(--text-success-on-tint)}
+.ui-btn.v-primary{--ui-hue:var(--accent-primary);--ui-rest:var(--accent-primary);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-fill:var(--accent-primary)}
+.ui-btn[aria-pressed=true],.ui-btn[aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface));color:var(--ui-text-tint)}
+.ui-btn:hover:not(:disabled){--ui-line:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix));--ui-fill:color-mix(in srgb,var(--ui-hue) 14%,var(--ui-surface));color:var(--ui-text-tint)}
+.ui-btn:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 32%,var(--ui-surface));color:var(--ui-text-tint)}
 .ui-btn.v-primary:hover:not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-hover-mix))}
 .ui-btn.v-primary:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--accent-primary) 80%,var(--interactive-press-mix))}
-.ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink)}
+.ui-btn.is-armed,.ui-btn.is-armed:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink)}
 .ui-btn.is-armed:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-press-mix))}
 .ui-btn:disabled{opacity:var(--opacity-disabled);cursor:default}
 .ui-ico{flex:none;line-height:1;letter-spacing:0}
@@ -49,28 +51,28 @@
    picked keeps its focus and title (aria-disabled) and does not answer the
    pointer; a checked one that cannot be shown stays marked, dimmed. */
 .ui-choice{display:inline-flex;flex-wrap:wrap;gap:6px}
-.ui-choice>.ui-btn[aria-disabled=true]{opacity:var(--opacity-disabled);cursor:default;--ui-line:var(--ui-rest);--ui-fill:var(--ui-surface)}
-.ui-choice>.ui-btn[aria-disabled=true][aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface))}
+.ui-choice>.ui-btn[aria-disabled=true]{opacity:var(--opacity-disabled);cursor:default;--ui-line:var(--ui-rest);--ui-fill:var(--ui-surface);color:var(--ui-text)}
+.ui-choice>.ui-btn[aria-disabled=true][aria-checked=true]{--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 22%,var(--ui-surface));color:var(--ui-text-tint)}
 
 /* ---- Tag / Badge ---- */
-.ui-mark{--ui-cut:var(--cut-control-small);height:var(--mark-height);padding:0 var(--mark-pad);gap:var(--mark-gap);font:400 var(--size-badge)/1 var(--font-mono);letter-spacing:0;vertical-align:middle;
+.ui-mark{--ui-text-tint:var(--text-accent-on-tint);--ui-cut:var(--cut-control-small);height:var(--mark-height);padding:0 var(--mark-pad);gap:var(--mark-gap);font:400 var(--size-badge)/1 var(--font-mono);letter-spacing:0;vertical-align:middle;
   --ui-text:var(--text-accent);--ui-line:var(--ui-mark-line);--ui-fill:var(--ui-mark-surface)}
 .ui-mark.ui-sm{--ui-cut:var(--cut-mark);height:var(--mark-height-compact);padding:0 var(--mark-pad-compact);gap:var(--mark-gap-compact);font-size:var(--size-badge-compact)}
 .ui-mark>.ui-tx{min-width:0;overflow:hidden;text-overflow:ellipsis;line-height:var(--leading-field)}
 .ui-mark>.ui-n{line-height:var(--leading-field);flex:none;color:var(--ui-mark-count)}
 .ui-mark.tone-info{--ui-line:var(--info)}
-.ui-mark.tone-success{--ui-text:var(--text-success);--ui-line:var(--success)}
-.ui-mark.tone-warning{--ui-text:var(--text-warning);--ui-line:var(--warning)}
-.ui-mark.tone-danger{--ui-text:var(--ui-danger-text);--ui-line:var(--danger)}
+.ui-mark.tone-success{--ui-text:var(--text-success);--ui-text-tint:var(--text-success-on-tint);--ui-line:var(--success)}
+.ui-mark.tone-warning{--ui-text:var(--text-warning);--ui-text-tint:var(--text-warning-on-tint);--ui-line:var(--warning)}
+.ui-mark.tone-danger{--ui-text:var(--ui-danger-text);--ui-text-tint:var(--text-danger-on-tint);--ui-line:var(--danger)}
 /* A domain state keeps the colour its own table gives it (--ui-state). */
-.ui-mark.is-state{--ui-text:var(--ui-state);--ui-line:var(--ui-state)}
-.ui-mark.is-state.is-solid{--ui-text:var(--ui-ink);--ui-line:color-mix(in srgb,var(--ui-state) 70%,var(--interactive-hover-mix));--ui-fill:var(--ui-state)}
+.ui-mark.is-state{--ui-text:var(--ui-state);--ui-text-tint:var(--ui-state);--ui-line:var(--ui-state)}
+.ui-mark.is-state.is-solid{--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-line:color-mix(in srgb,var(--ui-state) 70%,var(--interactive-hover-mix));--ui-fill:var(--ui-state)}
 /* Only an interactive tag answers the pointer. */
 button.ui-tag{cursor:pointer}
-button.ui-tag:hover:not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface))}
-button.ui-tag:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface))}
+button.ui-tag:hover:not(:disabled){--ui-line:var(--ui-text);--ui-fill:color-mix(in srgb,var(--ui-text) 20%,var(--ui-mark-surface));color:var(--ui-text-tint)}
+button.ui-tag:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--ui-text) 36%,var(--ui-mark-surface));color:var(--ui-text-tint)}
 button.ui-tag:disabled{opacity:var(--opacity-disabled)}
-button.ui-tag[aria-pressed=true]{--ui-hue:var(--interactive-checked);--ui-text:var(--ui-ink);--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue)}
+button.ui-tag[aria-pressed=true]{--ui-hue:var(--interactive-checked);--ui-text:var(--ui-ink);--ui-text-tint:var(--ui-ink);--ui-line:var(--ui-hue);--ui-fill:var(--ui-hue)}
 button.ui-tag.is-state[aria-pressed=true]{--ui-hue:var(--ui-state)}
 button.ui-tag[aria-pressed=true]>.ui-n{color:var(--ui-ink)}
 button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--ui-fill:color-mix(in srgb,var(--ui-hue) 80%,var(--interactive-hover-mix))}
@@ -103,6 +105,8 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 .ui-q-bar{--q:var(--status-quota-q0);--gb:calc(7px * var(--ui-quota-glow));--gs:calc(1px * var(--ui-quota-glow));--hb:calc(10px * var(--ui-quota-glow));--hs:calc(2px * var(--ui-quota-glow));grid-area:1/2;position:relative;isolation:isolate;display:flex;gap:var(--ui-quota-gap);min-width:0;height:var(--ui-quota-h)}
 /* A segment is lit or dark, whole: it switches at once at its turn (step-start), never fades or fills in part. */
 .ui-q-bar i{flex:1;min-width:0;background:var(--quota-segment-off);mask:var(--mask-segment) 0 0/100% 100% no-repeat;transition:background-color 1ms step-start}
+/* Each print its own edge: three shapes in turn (fixed by position, so nothing is redrawn). */
+.ui-q-bar i:nth-of-type(3n+2){mask-image:var(--mask-segment-2)}.ui-q-bar i:nth-of-type(3n){mask-image:var(--mask-segment-3)}
 /* The lean: every layer of the bar is skewed the same, so glow, scan and glitch keep to the
    segments' edges; width and gap stay as laid out. */
 .ui-q-bar>*{transform:skewX(calc(-1 * atan2(var(--ui-quota-slant),var(--ui-quota-h))))}
@@ -143,6 +147,16 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
   opacity:calc(clamp(0, var(--k) - var(--a) + 1, 1) * clamp(0, var(--z) - var(--k), 1))}
 .ui-q-red{--gc:var(--fx-channel-a);mix-blend-mode:screen}
 .ui-q-cyan{--gc:var(--fx-channel-b);mix-blend-mode:screen}
+/* Ink (a family whose effect it is, never with reduced motion): the lit prints of a bar seep in and out
+   by tier, each print whole — the same lit count in every frame, no band or sweep across them.
+   Under 40 % they stand; to 70 % ink comes up softly; to 90 % a light pulse; from 90 % a clear one. */
+:root[data-fx-ink="on"] .ui-q-bar.q1 i.on{animation:q-ink1 4.2s ease-in-out var(--bdl) infinite}
+:root[data-fx-ink="on"] .ui-q-bar.q2 i.on{animation:q-ink2 2.4s ease-in-out var(--bdl) infinite}
+:root[data-fx-ink="on"] .ui-q-bar.q3 i.on{animation:q-ink3 1.5s ease-in-out var(--bdl) infinite}
+:root[data-fx-ink="on"] .ui-q-row:hover .ui-q-bar i.on{animation-play-state:paused}
+@keyframes q-ink1{0%,100%{opacity:1}50%{opacity:.8}}
+@keyframes q-ink2{0%,100%{opacity:1}50%{opacity:.7}}
+@keyframes q-ink3{0%,100%{opacity:1}50%{opacity:.5}}
 @media (prefers-reduced-motion: reduce){
   .ui-q-glow,.ui-q-bar i.on,.ui-q-scan{animation:none!important}
 }

@@ -21,16 +21,12 @@ def tail_split(seed, w, h, **kw):
 MASKS = {
     # a tree row, a card, a session: an even wash, a soft bleed round it, a dry right end
     "mask-plate": (stroke2(11, 400, 40, rough=0.05, taper_in=0.15, taper_out=0.45, holes=7, edge_holes=3, halo=0.35), 400, 40),
-    # the selection: one loaded stroke with a slight arc, dry only where the brush lifts
-    "mask-plate-selected": (stroke2(23, 400, 40, bend=0.08, rough=0.06, taper_in=0.2, taper_out=0.6, out_len=0.3, holes=6, edge_holes=2, hole_from=0.55), 400, 40),
-    # a chat message: a broad wash, straight where it starts, dry and split where the brush leaves
-    "mask-message": (tail_split(37, 600, 120, rough=0.03, wobble=0.02, taper_in=0.04, taper_out=0.25, in_len=0.02, out_len=0.12, holes=12, hole_from=0.6, edge_holes=5, halo=0.3, halo_rough=0.05), 600, 120),
-    # a step row (tool, fold): lighter, thinner at its ends
-    "mask-step": (stroke2(41, 500, 40, rough=0.05, wobble=0.03, taper_in=0.1, taper_out=0.4, in_len=0.03, out_len=0.2, holes=8, hole_from=0.5, edge_holes=3, halo=0.3), 500, 40),
-    # a button: a short print of a loaded brush, soft at both ends
-    "mask-control": (stroke2(53, 120, 30, rough=0.07, taper_in=0.3, taper_out=0.45, in_len=0.12, out_len=0.25, holes=3, edge_holes=2, hole_from=0.5, halo=0.3), 120, 30),
-    # a QuotaBar segment: one dab of a flat brush, ink to its top and bottom
-    "mask-segment": (swap_xy(stroke2(67, 14, 10, rough=0.1, taper_in=0.2, taper_out=0.3, in_len=0.2, out_len=0.3, holes=1, edge_holes=1, hole_from=0.5)), 10, 14),
+    # the selection: one loaded stroke with a slight arc, dry only where the brush lifts (past the
+    # text, so light ink on it never lands on bare paper: ZEN-FIX-02 #32)
+    "mask-plate-selected": (stroke2(23, 400, 40, bend=0.08, rough=0.06, taper_in=0.2, taper_out=0.6, out_len=0.3, holes=4, edge_holes=2, hole_from=0.84), 400, 40),
+    # a button: a short print of a loaded brush, soft at both ends; dry only at its tail and edges,
+    # away from the label (ZEN-FIX-02 #32)
+    "mask-control": (stroke2(53, 120, 30, rough=0.07, taper_in=0.3, taper_out=0.45, in_len=0.12, out_len=0.25, holes=2, edge_holes=2, hole_from=0.86, halo=0.3), 120, 30),
     # a state mark: an ink dot
     "mask-mark": (blob(79, r=7.6, cx=10, cy=10, rough=0.14, lobes=2), 20, 20),
 }

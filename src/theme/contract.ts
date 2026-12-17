@@ -200,8 +200,9 @@ export const TOKEN_GROUPS = {
    * it is set on layers that carry none (pseudo-elements and empty marks).
    */
   brush: {
-    "mask-plate": "image", "mask-plate-selected": "image", "mask-message": "image", "mask-step": "image", "mask-control": "image",
-    "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
+    "mask-plate": "image", "mask-plate-selected": "image", "mask-message": "any", "mask-message-rim": "any", "mask-step": "any",
+    "mask-step-rim": "any", "mask-control": "image", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
+    "mask-segment-2": "image", "mask-segment-3": "image",
     "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
     "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length",
     "plate-line": "color", "plate-fill": "color", "logo-fill": "paint", "logo-ink": "color", "tab-current-fill": "paint",
@@ -209,6 +210,44 @@ export const TOKEN_GROUPS = {
     "brand-mark": "image", "brand-mark-size": "length", "brand-mark-gap": "length",
     "backdrop-side-place": "any", "backdrop-main-place": "any", "backdrop-aside-place": "any",
     "backdrop-aside-mist": "image", "backdrop-aside-mist-height": "length", "motion-blink": "any"
+  },
+  /**
+   * Marks and outlines (ZEN-FIX #31-#36). Each slot keeps a family without brushwork exactly as
+   * it was (a glyph in the text, a clip-path arrow, a 1px rule, a dashed or solid frame, a square
+   * state mark, overlapping tabs, a framed dialog) and lets another family paint the same element:
+   *
+   * - views: `view-glyph` is the text sign before a view's name (CSS `content`, a quoted string);
+   *   `seal-<view>` a picture drawn in `seal-ink` in its place, `seal-size` wide, raised by `seal-lift`;
+   * - fold arrows: `arrow-clip*` the shape a plain family cuts, `mask-arrow*` the stroke another paints;
+   * - tree: `mask-connector` / `connector-height` the worktree rule and button lines, `rule-connector`
+   *   the worktree's vertical guide (`border-image`); `create-edge` the border style of the dashed
+   *   create frames, `plate-weight` / `outline-weight` how much of the drawn frames and of the open
+   *   brush outline (`mask-outline`) the create buttons show (1 and 0 keep the frames);
+   * - inks: `create-*-ink` the label of each create button, `text-on-status-active` on the account's
+   *   ACTIVE mark (`status-active-line` round `status-active-fill`);
+   * - session map: `mask-state-*` a shape per state, `state-mark-border` the square's contour,
+   *   `state-ink` how much of the state colour fills the shape, `cell-frame-weight*` the cell's frame
+   *   at rest and on hover, `status-run-idle-label` the idle label's ink;
+   * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
+   *   the stroke between two tabs;
+   * - dialogs: `dialog-frame`, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`,
+   *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
+   */
+  mark: {
+    "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image",
+    "seal-size": "length", "seal-lift": "length", "seal-ink": "color",
+    "arrow-clip": "any", "arrow-clip-filter": "any", "mask-arrow": "image", "mask-arrow-filter": "image",
+    "mask-connector": "image", "connector-height": "length", "rule-connector": "image", "rule-connector-width": "length",
+    "create-edge": "keyword", "mask-outline": "image", "outline-weight": "number", "plate-weight": "number",
+    "create-session-ink": "color", "create-session-fill": "color", "create-session-fill-hover": "color", "create-worktree-ink": "color", "create-repo-ink": "color", "create-account-ink": "color",
+    "status-active-line": "color", "status-active-fill": "color", "text-on-status-active": "color",
+    "text-accent-on-tint": "color", "text-danger-on-tint": "color", "text-success-on-tint": "color", "text-warning-on-tint": "color",
+    "mask-state-working": "image", "mask-state-blocked": "image", "mask-state-recent": "image", "mask-state-idle": "image",
+    "mask-state-shell": "image", "state-mark-border": "length", "state-ink": "number", "cell-frame-weight": "number",
+    "cell-frame-weight-hover": "number", "status-run-idle-label": "color",
+    "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
+    "dialog-frame": "color", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
+    "scroll-edge": "shadow"
   },
   /** QuotaBar geometry and the strength of its glow (docs/ui.md › QuotaBar). */
   quota: {
@@ -235,11 +274,11 @@ export type Tokens = Record<TokenName, string>;
  * effect: its CSS animation is off and its timers/frames never start.
  * Reduced motion turns them all off on top of this.
  */
-export const EFFECTS = ["glitch", "breathe", "glow", "scan", "pulse", "reveal", "cycle", "ink", "drift"] as const;
+export const EFFECTS = ["glitch", "breathe", "glow", "scan", "pulse", "reveal", "cycle", "ink", "drift", "scroll"] as const;
 export type Effect = (typeof EFFECTS)[number];
 export type MotionPolicy = Record<Effect, boolean>;
 /** Effects that move: reduced motion turns these off. Glow is light that does not move, so it stays. */
-export const MOVING: ReadonlySet<Effect> = new Set<Effect>(["glitch", "breathe", "scan", "pulse", "reveal", "cycle", "ink", "drift"]);
+export const MOVING: ReadonlySet<Effect> = new Set<Effect>(["glitch", "breathe", "scan", "pulse", "reveal", "cycle", "ink", "drift", "scroll"]);
 
 export type ColorMode = "dark" | "light";
 

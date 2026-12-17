@@ -15,6 +15,7 @@
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_TYPE } from "../../shared";
 import { ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
+import { ruleConnector, ruleTab } from "./lines";
 
 /** Every colour a variant uses, by name; both palettes have the same names. */
 interface Inks {
@@ -24,7 +25,7 @@ interface Inks {
   vermilion: string; "vermilion-deep": string; "vermilion-ink": string; "vermilion-soft": string;
   carmine: string; "carmine-ink": string; moss: string; "moss-ink": string; sage: string; ochre: string; "ochre-ink": string;
   indigo: string; "indigo-ink": string; plum: string; umber: string; shade: string;
-  focus: string; selection: string;
+  focus: string; selection: string; "on-tint-accent": string; "on-tint-danger": string; "on-tint-success": string; "on-tint-warning": string;
   "t-bg": string; "t-fg": string; "t-cursor": string; "t-cursor-ink": string; "t-sel": string;
   "t-black": string; "t-red": string; "t-green": string; "t-yellow": string; "t-blue": string; "t-magenta": string; "t-cyan": string; "t-white": string;
   "t-br-black": string; "t-br-red": string; "t-br-green": string; "t-br-yellow": string; "t-br-blue": string; "t-br-magenta": string;
@@ -39,7 +40,7 @@ const DARK: Inks = {
   vermilion: "#a8462f", "vermilion-deep": "#963d2a", "vermilion-ink": "#e08466", "vermilion-soft": "#c9654a",
   carmine: "#d9574d", "carmine-ink": "#ec8478", moss: "#9fb582", "moss-ink": "#b4c99a", sage: "#8ea38a", ochre: "#d8a657", "ochre-ink": "#e6bd78",
   indigo: "#8fa9b8", "indigo-ink": "#a9c0cc", plum: "#b490a0", umber: "#a98c6c", shade: "#0b0a09",
-  focus: "#e6c98f", selection: "#5a4636",
+  focus: "#e6c98f", selection: "#5a4636", "on-tint-accent": "#f5c6b4", "on-tint-danger": "#f8c1b8", "on-tint-success": "#d6e6c4", "on-tint-warning": "#f7e6c8",
   "t-bg": "#1a1816", "t-fg": "#e6dccb", "t-cursor": "#e08466", "t-cursor-ink": "#1a1816", "t-sel": "#4a3a2e",
   "t-black": "#2c2924", "t-red": "#d9574d", "t-green": "#9fb582", "t-yellow": "#d8a657", "t-blue": "#8fa9b8", "t-magenta": "#b490a0", "t-cyan": "#8ab3a6", "t-white": "#d6ccba",
   "t-br-black": "#7d7466", "t-br-red": "#ec8478", "t-br-green": "#b4c99a", "t-br-yellow": "#e6bd78", "t-br-blue": "#a9c0cc", "t-br-magenta": "#c9a6b5",
@@ -48,12 +49,12 @@ const DARK: Inks = {
 
 const LIGHT: Inks = {
   "paper-0": "#f3ebdb", "paper-1": "#efe6d4", "paper-2": "#e7dcc8", "paper-3": "#ddd1bb", "paper-4": "#d3c6ae", "paper-field": "#f8f3e8",
-  ink: "#2a2520", "ink-strong": "#1a1612", "ink-soft": "#685d50", "ink-dim": "#574d42", "ink-faint": "#968b7c", "ink-wash": "#3a3128", "on-fill": "#fbf6ec",
+  ink: "#2a2520", "ink-strong": "#1a1612", "ink-soft": "#685d50", "ink-dim": "#574d42", "ink-faint": "#857a6b", "ink-wash": "#3a3128", "on-fill": "#fbf6ec",
   rule: "#cfc1a8", "rule-soft": "#ddd0b8", "rule-field": "#8f8372", "rule-quiet": "#7f7363", "rule-stroke": "#7a6f62",
-  vermilion: "#a8412b", "vermilion-deep": "#9a3a28", "vermilion-ink": "#a33c26", "vermilion-soft": "#c0654d",
+  vermilion: "#a8412b", "vermilion-deep": "#9a3a28", "vermilion-ink": "#983522", "vermilion-soft": "#c0654d",
   carmine: "#a82c2c", "carmine-ink": "#9e2828", moss: "#4c6a3a", "moss-ink": "#435f33", sage: "#6b7f62", ochre: "#b8792a", "ochre-ink": "#8a4f10",
   indigo: "#3d5d74", "indigo-ink": "#355369", plum: "#7a4f62", umber: "#7b6146", shade: "#3c2d1e",
-  focus: "#a86a1c", selection: "#e3c7a6",
+  focus: "#a86a1c", selection: "#e3c7a6", "on-tint-accent": "#621c0e", "on-tint-danger": "#6c1616", "on-tint-success": "#2a3d1f", "on-tint-warning": "#5e360a",
   "t-bg": "#f6f0e3", "t-fg": "#2a2520", "t-cursor": "#a33c26", "t-cursor-ink": "#f6f0e3", "t-sel": "#e3cfb2",
   "t-black": "#2a2520", "t-red": "#a82c2c", "t-green": "#4c6a3a", "t-yellow": "#8a5a12", "t-blue": "#3d5d74", "t-magenta": "#7a4f62", "t-cyan": "#3f6c66", "t-white": "#968b7c",
   "t-br-black": "#685d50", "t-br-red": "#c0493b", "t-br-green": "#5f8048", "t-br-yellow": "#a86e1e", "t-br-blue": "#4f7591", "t-br-magenta": "#94627a",
@@ -63,11 +64,23 @@ const LIGHT: Inks = {
 const asset = (name: string) => `url("${new URL(`../../../assets/zen/${name}`, import.meta.url).href}")`;
 
 /** A stroke from strokes.ts as a `data:` SVG in one colour (the alpha of each piece is its opacity). */
-const strokeOf = (s: StrokeShape, colour: string) => {
-  const paths = s.paths.map(([d, o]) => `<path d='${d}' fill='${colour}' fill-opacity='${o}' fill-rule='evenodd'/>`).join("");
+const strokeOf = (s: StrokeShape, colour: string, alpha = 1) => {
+  const paths = s.paths.map(([d, o]) => `<path d='${d}' fill='${colour}' fill-opacity='${+(o * alpha).toFixed(2)}' fill-rule='evenodd'/>`).join("");
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 ${s.w} ${s.h}' preserveAspectRatio='none'>${paths}</svg>`;
   return `url("data:image/svg+xml,${svg.replace(/#/g, "%23").replace(/</g, "%3C").replace(/>/g, "%3E")}")`;
 };
+
+/** A fill's mask: an even centre, a dry, ragged band `px` wide along each edge (whole `mask` value). */
+const edges = (px: number) => [
+  `${asset("mask-edge-top.svg")} left top/100% ${px}px no-repeat`, `${asset("mask-edge-bottom.svg")} left bottom/100% ${px}px no-repeat`,
+  `${asset("mask-edge-left.svg")} left top/${px}px 100% no-repeat`, `${asset("mask-edge-right.svg")} right top/${px}px 100% no-repeat`,
+  `linear-gradient(#fff,#fff) center/calc(100% - ${2 * px - 4}px) calc(100% - ${2 * px - 4}px) no-repeat`,
+].join(",");
+/** A rim's mask: a broken brush line `h` px high along the top and bottom, `v` px wide down the sides (whole `mask` value). */
+const rims = (h: number, v: number) => [
+  `${asset("mask-rim-h.svg")} left top/100% ${h}px no-repeat`, `${asset("mask-rim-h.svg")} left bottom/100% ${h}px no-repeat`,
+  `${asset("mask-rim-v.svg")} left top/${v}px 100% no-repeat`, `${asset("mask-rim-v.svg")} right top/${v}px 100% no-repeat`,
+].join(",");
 
 function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
   const withAlpha = new Set<Ink>();
@@ -140,8 +153,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "text-link": p("indigo-ink"),
     "text-link-hover": p("vermilion-ink"),
     "text-code-output": p("ink-dim"),
-    "text-inactive-card": p("ink-faint"),
-    "text-placeholder": p("ink-faint"),
+    "text-inactive-card": p("ink-soft"),
+    "text-placeholder": p("ink-soft"),
     // line: hairlines that remain are quiet; the painted rules come from the brush slots
     "line-default": p("rule"),
     "line-subtle": p("rule-soft"),
@@ -195,10 +208,10 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-run-blocked": p("ochre"),
     "status-run-blocked-emphasis": p("vermilion-soft"),
     "status-run-idle": p("ink-faint"),
-    "status-run-idle-faint": p("rule"),
+    "status-run-idle-faint": dark ? p("ink-faint") : p("ink-soft"),
     "status-run-idle-soft": p("ink-soft"),
-    "status-run-recent": p("umber"),
-    "status-run-shell": p("ink-faint"),
+    "status-run-recent": p("ochre"),
+    "status-run-shell": p("indigo"),
     "status-daemon-running": p("indigo"),
     "status-daemon-done": p("moss"),
     "status-daemon-failed": p("carmine"),
@@ -213,8 +226,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-quota-q0": p("sage"),
     "status-quota-q1": p("moss"),
     "status-quota-q2": p("ochre"),
-    "status-quota-q3": p("carmine"),
-    "quota-segment-off": a("ink", dark ? ".12" : ".11"),
+    "status-quota-q3": p("vermilion-ink"),
+    "quota-segment-off": a("ink", dark ? ".19" : ".17"),
     "status-sync-conflict": p("carmine"),
     "status-sync-here": p("indigo"),
     "status-sync-there": p("ochre"),
@@ -331,7 +344,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "section-fill-hover": a("ink", ".05"),
     "drop-target-fill": a("ochre", ".14"),
     "progress-track": a("ink", ".1"),
-    "tag-fill": a("paper-3", ".85"),
+    "tag-fill": dark ? a("paper-3", ".85") : a("ink", ".05"),
     "tag-line": "transparent",
     "tag-count": p("ink-dim"),
     // chat: soft ink fills, no hard rims
@@ -456,12 +469,17 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // brush
     "mask-plate": asset("mask-plate.svg"),
     "mask-plate-selected": asset("mask-plate-selected.svg"),
-    "mask-message": asset("mask-message.svg"),
-    "mask-step": asset("mask-step.svg"),
+    // under text an even wash, dry brush only round its edges; the rim a separate broken line
+    "mask-message": edges(12),
+    "mask-message-rim": rims(3, 5),
+    "mask-step": edges(8),
+    "mask-step-rim": rims(2, 3),
     "mask-control": asset("mask-control.svg"),
     "mask-mark": asset("mask-mark.svg"),
     "mask-mark-frame": asset("mask-mark.svg"),
     "mask-segment": asset("mask-segment.svg"),
+    "mask-segment-2": asset("mask-segment-2.svg"),
+    "mask-segment-3": asset("mask-segment-3.svg"),
     "rule-side": strokeOf(ruleSide, hex["rule-stroke"]),
     "rule-side-width": "5px",
     "rule-bar": strokeOf(ruleBar, hex["rule-stroke"]),
@@ -488,13 +506,69 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "backdrop-aside-mist": asset(`mist-${mode}.webp`),
     "backdrop-aside-mist-height": "48%",
     "motion-blink": "2.6s ease-in-out infinite",
+    // marks (ZEN-FIX): seals for the views, brush arrows and connectors, open outlines, state shapes, paper dialogs
+    "view-glyph": '""',
+    "seal-deck": asset("seal-deck.svg"),
+    "seal-loadout": asset("seal-loadout.svg"),
+    "seal-uplink": asset("seal-uplink.svg"),
+    "seal-archive": asset("seal-archive.svg"),
+    "seal-size": "15px",
+    "seal-lift": "-2px",
+    "seal-ink": dark ? p("vermilion-soft") : p("vermilion"),
+    "arrow-clip": "none",
+    "arrow-clip-filter": "none",
+    "mask-arrow": asset("mask-arrow.svg"),
+    "mask-arrow-filter": asset("mask-arrow-filter.svg"),
+    "mask-connector": asset("mask-connector.svg"),
+    "connector-height": "3px",
+    "rule-connector": strokeOf(ruleConnector, hex["rule-stroke"], 0.7),
+    "rule-connector-width": "4px",
+    "create-edge": "none",
+    "mask-outline": asset("mask-outline.svg"),
+    "outline-weight": "1",
+    "plate-weight": "0",
+    "create-session-ink": p("ochre-ink"),
+    "create-session-fill": "transparent",
+    "create-session-fill-hover": "transparent",
+    "create-worktree-ink": dark ? p("sage") : p("moss-ink"),
+    "create-repo-ink": p("ink-strong"),
+    "create-account-ink": p("indigo-ink"),
+    "status-active-line": "transparent",
+    "status-active-fill": p("vermilion-deep"),
+    "text-on-status-active": p("on-fill"),
+    "text-accent-on-tint": p("on-tint-accent"),
+    "text-danger-on-tint": p("on-tint-danger"),
+    "text-success-on-tint": p("on-tint-success"),
+    "text-warning-on-tint": p("on-tint-warning"),
+    "mask-state-working": asset("mask-state-working.svg"),
+    "mask-state-blocked": asset("mask-state-blocked.svg"),
+    "mask-state-recent": asset("mask-state-recent.svg"),
+    "mask-state-idle": asset("mask-state-idle.svg"),
+    "mask-state-shell": asset("mask-state-shell.svg"),
+    "state-mark-border": "0px",
+    "state-ink": "1",
+    "cell-frame-weight": "0",
+    "cell-frame-weight-hover": ".6",
+    "status-run-idle-label": p("ink-soft"),
+    "tab-overlap": "0px",
+    "tab-fill": a("ink", dark ? ".035" : ".03"),
+    "tab-fill-hover": a("ink", dark ? ".075" : ".065"),
+    "rule-tab": strokeOf(ruleTab, hex["rule-stroke"], 0.8),
+    "rule-tab-width": "3px",
+    "dialog-frame": "transparent",
+    "dialog-paper": `${asset(`washi-${mode}.jpg`)} left top/512px auto repeat,${p("paper-1")}`,
+    // ragged left and right sides of the paper, solid between them
+    "mask-dialog": `${asset("mask-paper-left.svg")} left top/10px 100% no-repeat,${asset("mask-paper-right.svg")} right top/10px 100% no-repeat,linear-gradient(#fff,#fff) center/calc(100% - 16px) 100% no-repeat`,
+    "dialog-seal": asset(`seal-${mode}.webp`),
+    "dialog-seal-size": "18px",
+    "scroll-edge": `0 0 7px 1px ${a("shade", dark ? ".7" : ".35")}`,
   };
 
   return {
     palette: { ...hex, ...Object.fromEntries([...withAlpha].map((h) => [`${h}-rgb`, channels(hex[h])])) },
     tokens,
     // Calm: ink seeps, mist clears, the ensō draws itself, a critical state pulses softly. No glitch, glow, scan or reveal sweep.
-    motion: { glitch: false, breathe: false, glow: false, scan: false, pulse: true, reveal: false, cycle: true, ink: true, drift: true },
+    motion: { glitch: false, breathe: false, glow: false, scan: false, pulse: true, reveal: false, cycle: true, ink: true, drift: true, scroll: true },
   };
 }
 

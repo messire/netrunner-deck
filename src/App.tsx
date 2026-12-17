@@ -1200,14 +1200,14 @@ export default function App() {
                   title={view() === "deck" ? wording.title.scope : undefined}
                   onClick={() => (view() === "deck" ? setSrvMenu(!srvMenu()) : setView("deck"))}
                   onKeyDown={(e) => { if (view() === "deck" && (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ")) { e.preventDefault(); setSrvMenu(true); } }}>
-            ▞ {lexicon.sections.app}
+            <span class="vname"><i class="vseal" data-view="deck" aria-hidden="true" /> {lexicon.sections.app}</span>
             <Show when={!connected().length && servers()}><span class="scope bad">{lexicon.empty.activeLinks}</span></Show>
             <Show when={connected().length > 1 || shown() !== "all"}><span class={`scope ${scopeBad() ? "bad" : ""}`}>{scopeLabel()}</span></Show>
             <Show when={view() === "deck"}><span class="car">▾</span></Show>
           </button>
-          <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}>▞ {lexicon.sections.loadout}</button>
-          <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}>▞ {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</button>
-          <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}>▞ {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</button>
+          <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}><span class="vname"><i class="vseal" data-view="loadout" aria-hidden="true" /> {lexicon.sections.loadout}</span></button>
+          <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}><span class="vname"><i class="vseal" data-view="uplink" aria-hidden="true" /> {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</span></button>
+          <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}><span class="vname"><i class="vseal" data-view="archive" aria-hidden="true" /> {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</span></button>
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${isDown(s.id) ? down()[s.id] ?? s.status.error ?? "offline" : s.status.state}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>

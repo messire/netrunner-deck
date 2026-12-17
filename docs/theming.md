@@ -142,7 +142,8 @@ groups. The kind is `color` unless shown.
 | shape | 19 | `cut-control`, `cut-control-small`, `cut-mark`, `cut-chip`, `cut-state`, `cut-state-mark`, `cut-step`, `cut-row`, `cut-plate`, `cut-card`, `cut-menu-wide`, `cut-panel`, `cut-window`, `slant-tab`, `slant-plate`, `slant-name`, `slant-branch`, `slant-segment`, `slant-row-tab` (all length) |
 | type | 50 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
-| brush | 34 | `mask-plate`, `mask-plate-selected`, `mask-message`, `mask-step`, `mask-control`, `mask-mark`, `mask-mark-frame`, `mask-segment`, `rule-side`, `rule-bar`, `stroke-heading`, `stroke-active`, `brand-mark`, `backdrop-aside-mist` (image); `rule-side-width`, `rule-bar-width`, `stroke-heading-height`, `stroke-active-height`, `brand-mark-size`, `brand-mark-gap`, `backdrop-aside-mist-height` (length); `plate-line`, `plate-fill`, `logo-ink`, `tab-current-ink`, `view-current-ink`, `chat-question-line`; `logo-fill`, `tab-current-fill`, `view-current-fill` (paint); `backdrop-side-place`, `backdrop-main-place`, `backdrop-aside-place`, `motion-blink` (any) |
+| brush | 38 | `mask-plate`, `mask-plate-selected`, `mask-control`, `mask-mark`, `mask-mark-frame`, `mask-segment`, `mask-segment-2`, `mask-segment-3`, `rule-side`, `rule-bar`, `stroke-heading`, `stroke-active`, `brand-mark`, `backdrop-aside-mist` (image); `rule-side-width`, `rule-bar-width`, `stroke-heading-height`, `stroke-active-height`, `brand-mark-size`, `brand-mark-gap`, `backdrop-aside-mist-height` (length); `plate-line`, `plate-fill`, `logo-ink`, `tab-current-ink`, `view-current-ink`, `chat-question-line`; `logo-fill`, `tab-current-fill`, `view-current-fill` (paint); `mask-message`, `mask-message-rim`, `mask-step`, `mask-step-rim` (any: whole `mask` values), `backdrop-side-place`, `backdrop-main-place`, `backdrop-aside-place`, `motion-blink` (any) |
+| mark | 54 | ZEN-FIX (#31–#36), see [Marks and outlines](#marks-and-outlines): `view-glyph`, `seal-*`, `arrow-clip*`, `mask-arrow*`, `mask-connector`, `connector-height`, `rule-connector*`, `create-edge`, `mask-outline`, `outline-weight`, `plate-weight`, `create-*-ink`, `create-session-fill*`, `status-active-*`, `text-on-status-active`, `text-*-on-tint`, `mask-state-*`, `state-mark-border`, `state-ink`, `cell-frame-weight*`, `status-run-idle-label`, `tab-overlap`, `tab-fill*`, `rule-tab*`, `dialog-*`, `mask-dialog`, `scroll-edge` |
 | decoration | 8 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image), `frame-corner` (length), `frame-bracket` (length), `frame-dash` (length) |
 | quota | 6 | `quota-segment`, `quota-gap`, `quota-segment-min`, `quota-height`, `quota-height-compact` (length), `quota-glow` (number) |
 
@@ -368,10 +369,11 @@ the fixture spread it.
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
 | `mask-plate`, `mask-plate-selected` | the fill layers of tree rows, session rows, repository headers, quickhack cards, account cards, the folded account card (`mask` on their `:before` / `:after`) | `none` |
-| `mask-message`, `mask-step` | chat bubbles; tool and fold steps, compact notes | `none` |
+| `mask-message`, `mask-step` | the fill (`:after`) of chat bubbles; of tool and fold steps, compact notes. Whole `mask` values: Zen lays an even centre and a dry band along each edge, so the wash under the text is even | `none` |
+| `mask-message-rim`, `mask-step-rim` | the rim and side bar (`:before`) of the same: Zen keeps it to a broken line along the edges | `none` |
 | `mask-control` | `.ui-shape::before`, the face of every shared button | `none` |
 | `mask-mark`, `mask-mark-frame` | state marks (dots, diamonds, matrix cells) and their frames | `none` |
-| `mask-segment` | each QuotaBar segment: a print per segment, still fully on or off | `none` |
+| `mask-segment`, `-2`, `-3` | each QuotaBar segment, the three shapes in turn by position: a print per segment, still fully on or off | `none` |
 | `rule-side` / `-width`, `rule-bar` / `-width` | `border-image` of the side panels' edges, the title bar, tab strip, view headers, key bar and composer | `none` / `0px`: the hairline border draws |
 | `stroke-heading` / `-height` | under section plates | `none` |
 | `stroke-active` / `-height` | under the active tab and the active view tab | `none` |
@@ -394,6 +396,35 @@ a build. The first-paint copy of the default tokens in `index.html` leaves
 before the first render. Washes over the pictures are colours
 (`overlay-wash-*`); position, size and `fixed` attachment stay in CSS.
 
+### Marks and outlines
+
+The `mark` group (ZEN-FIX #31–#36) lets a family draw the remaining signs and
+frames its own way. `NO_BRUSH` gives the values under which the CSS draws what
+it drew before; no screen knows which family is on.
+
+| Slot | Laid on | Without brushwork |
+| --- | --- | --- |
+| `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
+| `arrow-clip`, `arrow-clip-filter`; `mask-arrow`, `mask-arrow-filter` | the fold arrows (`.arr`: closed, open = turned 90°, the "active only" filter) | the clip-path triangle and diamond, `none` |
+| `mask-connector`, `connector-height`; `rule-connector`, `rule-connector-width` | the worktree rule and the create buttons' lines; the worktree's vertical guide (`border-image`) | `none`, `1px`; `none`, `0px` |
+| `create-edge`, `mask-outline`, `outline-weight`, `plate-weight` | the create buttons (+ NEW RUN, + NEW WORKTREE, + OPEN REPOSITORY, + ADD ACCOUNT): their dashed border style, the frame layer (`.cp`: a solid plate, or an open brush outline) and how much of the outline and of the drawn hover frame shows | `dashed`, `none`, `0`, `1` |
+| `create-*-ink`, `create-session-fill*` | the label of each create button; + NEW RUN's fill | the roles they always were |
+| `status-active-line`, `status-active-fill`, `text-on-status-active` | an account card's ACTIVE mark: its rim, fill and label | `accent-primary`, `card-active-fill`, `text-accent` |
+| `text-accent-on-tint`, `text-danger-on-tint`, `text-success-on-tint`, `text-warning-on-tint` | the label of a shared button or tag while its fill is tinted with its own hue (hover, pressed, checked, active) | the rest label |
+| `mask-state-working`, `-blocked`, `-recent`, `-idle`, `-shell`; `state-mark-border`, `state-ink` | the session map's state mark (`.smk`, one renderer for the cells and the legend): a shape per state, the square's contour, how much of the state colour fills the shape | `none`, `1.5px`, `0` |
+| `cell-frame-weight`, `cell-frame-weight-hover`, `status-run-idle-label` | a map cell's frame at rest and on hover; the idle label's ink. The current session also gets `stroke-active` under its cell | `1`, `1`, `status-run-idle-faint` |
+| `tab-overlap`, `tab-fill`, `tab-fill-hover`, `rule-tab`, `rule-tab-width` | the tab strip: how far tabs lie over each other, their ground, the stroke between two tabs | `-8px`, `transparent`, `none`, `0px` |
+| `dialog-frame`, `dialog-paper`, `mask-dialog`, `dialog-seal`, `dialog-seal-size` | a Dialog's box: frame colour, paper, the paper's mask (whole value), a small seal in its top right corner under the text | `line-brand`, `surface-panel`, `none`, `none`, `0px` |
+| `scroll-edge` | the shadow along the moving edges of the `scroll` effect | `none` |
+
+Zen: the four views carry seals (田 deck, 工 loadout, 上 pull log, 回 archive,
+carved out of vermilion stamps); arrows are two brush strokes; connectors and
+the worktree guide are dry strokes; the create buttons an open outline over a
+dry print; the map's states a moss print (working), a double vermilion ring
+(input required), an ochre half circle (active), an open grey ensō (idle) and
+an indigo smear (shell); tabs sit apart with a short stroke between them;
+dialogs are paper with ragged sides and a seal.
+
 ## Effects and motion
 
 A family's `motion` policy says which optional effects it has (`EFFECTS` in
@@ -409,6 +440,7 @@ A family's `motion` policy says which optional effects it has (`EFFECTS` in
 | `cycle` | yes | the working glyph's frames (`think`), now apart from `glitch` so a calm family keeps its turning glyph | — |
 | `ink` | yes | ink seeping into hovered rows, controls and menu items (transitions), a selected row's mask drawn in one stroke (`ink-draw`), the active tab's stroke appearing (`ink-underline`), menus, palettes and dialogs filling in (`ink-in`), a new message's fill | — |
 | `drift` | yes | mist over the landscape clearing once (`mist-clear`) | — |
+| `scroll` | yes | the scroll's edge shadows (`.rv-scroll`) | Reveal's `window`: a modal surface unrolls like a hand scroll (400 ms: shade, a strip of paper parting to the box's final size by `clip-path`, the writing coming up) and rolls up on closing (230 ms). The box is laid out at its size from the start; the clip is gone once it is open |
 | `glow` | no | neon light: QuotaBar glow layer, the active worktree diamond, a live agent dot, hovered creation buttons and section plates, the NEW badge, a link, the zoomed image, the working glyph | — |
 
 The engine writes `data-fx-<effect>="on|off"` on `<html>` and answers
@@ -429,8 +461,11 @@ reduced motion keeps it. Off means stopped, not hidden:
   quota bar's glitch layers). When it turns true again `start` runs once with a
   new scope, so nothing is doubled. A running WAAPI effect is cancelled (badge
   flash) or finished (a window's boot: beam removed, animations at their end).
-  Reveal's `window` motion opens like `veil` without `reveal`; with reduced
-  motion nothing animates.
+  Reveal's `window` motion is the `reveal` boot, else the `scroll` unroll, else
+  opens like `veil`; with reduced motion nothing animates. Closing is logical
+  first (the content and its callbacks go at once); the inert copy plays out
+  under a shield that takes the pointer, and goes on finish, on cancel, or at
+  the latest a little after its duration.
 - Functional timers are not effects and never go through `whileOn`: polling,
   data refresh, the chat's clock, focus, the armed confirm, QuotaBar's fill
   settle and resize quiet. xterm's own cursor blink belongs to the terminal
@@ -467,13 +502,16 @@ the contrast check with no exception (`theme.test.ts`).
   landscape (mountains in mist, a pine on a rock, an open ensō and a seal) at
   the bottom of the right panel with its mist layer; the ensō sprite as the
   working glyph; the seal as the brand mark.
-- Motion: `pulse`, `cycle`, `ink`, `drift` on; `glitch`, `breathe`, `glow`,
-  `scan`, `reveal` off. Reduced motion stops the moving ones as for every family.
+- Motion: `pulse`, `cycle`, `ink`, `drift`, `scroll` on; `glitch`, `breathe`, `glow`,
+  `scan`, `reveal` off. `ink` also lets a working session's map mark breathe and
+  QuotaBar's lit prints seep by tier (q1 softly, q2 a light pulse, q3 a clear one;
+  whole prints, the same count in every frame); a waiting one pulses (`pulse`). Reduced motion stops the moving ones as for every family.
 - Terminal: its own opaque ANSI set per mode; Zen Light asks xterm for a 4.5
   contrast floor so raw CLI colours stay readable on paper.
-- QuotaBar stays discrete: `mask-segment` shapes each segment as a flat brush
-  print, a segment is on or off, and the count, thresholds and compact form
-  are the shared component's.
+- QuotaBar stays discrete: `mask-segment` (three shapes in turn) shapes each
+  segment as a flat brush print, a segment is on or off, and the count,
+  thresholds and compact form are the shared component's. Unlit prints are pale
+  but visible; the tiers are sage, moss, ochre and vermilion.
 
 ### Letter case
 

@@ -3,6 +3,12 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Zen: the four views carry their own vermilion seals instead of ▞; fold arrows, the worktree lines and the + NEW RUN / NEW WORKTREE / OPEN REPOSITORY / ADD ACCOUNT buttons are brush strokes and open outlines.
+- Zen: labels on coloured marks and buttons are readable in both modes (ACTIVE on an account card, NEW WORKTREE, buttons and tags on hover and when pressed, inactive accounts, placeholders).
+- Zen: SESSION MAP states have their own shapes (working, input required, active, idle, shell), the same in the map and its legend; the current session is marked with a stroke under its cell.
+- Zen: tabs no longer overlap and are parted by a short stroke; message and step backgrounds are an even soft wash under the text, dry brush only at the edges.
+- Zen: the 5H / 7D bars are separate flat-brush prints; the colour goes sage → moss → ochre → vermilion with a calmer or stronger pulse by level.
+- Zen: dialogs open like an unrolled scroll and roll up when closed; a click while a dialog closes no longer reaches what is underneath (every theme).
 - IDENTITIES: an inactive account shows its real usage again. Its figures froze at the moment it was last active once its sign-in token expired (about 8 h after switching away), and REFRESH IDENTITIES did not help. deck-server now renews that token itself. Needs the updated deck-server on the node.
 - A switch of account (by hand or AUTO-SWITCH at the limit) no longer resets a chat's permission mode and model to what it started with: the restarted agent keeps the mode chosen in the chat, BYPASS included. Needs the updated deck-server on the node.
 

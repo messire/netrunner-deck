@@ -128,8 +128,8 @@ describe("theme contract", () => {
     v.tokens["line-frame"] = "rgba(254,44,75,.46)";
     v.tokens["shadow-menu"] = "0 8px 24px rgba(0,0,0,.6)";
     v.tokens["font-mono"] = '"JetBrains Mono Variable",monospace';
-    // term-font reads font-mono, so the copied font shows up there too.
-    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font"]);
+    // term-font reads font-mono, so the copied font shows up there too; the ACTIVE mark's line reads accent-primary.
+    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line"]);
   });
 
   /**
@@ -254,6 +254,34 @@ describe("contrast", () => {
     expect(low(zen.variants.light!)).toEqual([]);
   });
 
+  /** ZEN-FIX-02 #32: labels on Zen's coloured marks and tinted controls, as ui.css and styles.css lay them. */
+  it("Zen's labels on tinted controls, the ACTIVE mark and the create buttons pass in both modes", () => {
+    const zenLow = (v: ThemeVariant) => {
+      const ground = parseColour(resolveToken(v, "surface-app"))!;
+      const solid = (n: TokenName) => over(coloursIn(resolveToken(v, n))[0], ground);
+      const out: string[] = [];
+      const check = (name: string, ink: ReturnType<typeof solid>, fill: ReturnType<typeof solid>) => {
+        const r = contrast(ink, fill);
+        if (r < 4.5) out.push(`${name} ${r.toFixed(2)}`);
+      };
+      check("status-active-fill → text-on-status-active", solid("text-on-status-active"), solid("status-active-fill"));
+      // Button: fill = hue mixed 14 % (hover), 22 % (pressed), 32 % (active) into surface-control.
+      for (const [hue, ink] of [["accent-primary", "text-accent-on-tint"], ["danger", "text-danger-on-tint"], ["success", "text-success-on-tint"]] as [TokenName, TokenName][])
+        for (const p of [0.14, 0.22, 0.32]) check(`${hue} ${p * 100}% → ${ink}`, solid(ink), mix(solid(hue), solid("surface-control"), p));
+      // Tag: fill = its text colour mixed 20 % (hover) / 36 % (active) into tag-fill; at rest the text on tag-fill.
+      for (const [text, ink] of [["text-accent", "text-accent-on-tint"], ["text-warning", "text-warning-on-tint"], ["text-success", "text-success-on-tint"]] as [TokenName, TokenName][]) {
+        check(`tag-fill → ${text}`, solid(text), solid("tag-fill"));
+        for (const p of [0.2, 0.36]) check(`${text} ${p * 100}% on tag-fill → ${ink}`, solid(ink), mix(solid(text), solid("tag-fill"), p));
+      }
+      for (const g of ["surface-app", "surface-panel"] as TokenName[])
+        for (const t of ["create-session-ink", "create-worktree-ink", "create-repo-ink", "create-account-ink", "status-run-idle-label", "text-inactive-card", "text-placeholder"] as TokenName[])
+          check(`${g} → ${t}`, solid(t), solid(g));
+      return out;
+    };
+    expect(zenLow(zen.variants.dark!)).toEqual([]);
+    expect(zenLow(zen.variants.light!)).toEqual([]);
+  });
+
   /** Netrunner Dark as shipped (not changed in this step; docs/theming.md › Contrast). */
   const NETRUNNER_LOW: string[] = [
     "tree-fill-selected → text-on-selected 2.01",
@@ -327,7 +355,7 @@ describe("engine helpers", () => {
 
   it("reduced motion turns every moving effect off (glow stands still and stays); a theme without an effect never runs it", () => {
     const all = Object.fromEntries(EFFECTS.map((e) => [e, true])) as Record<(typeof EFFECTS)[number], boolean>;
-    expect(effectivePolicy(all, true)).toEqual({ glitch: false, breathe: false, glow: true, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false });
+    expect(effectivePolicy(all, true)).toEqual({ glitch: false, breathe: false, glow: true, scan: false, pulse: false, reveal: false, cycle: false, ink: false, drift: false, scroll: false });
     expect(effectivePolicy({ ...all, glow: false }, true).glow).toBe(false);
     expect(effectivePolicy({ ...all, glitch: false }, false).glitch).toBe(false);
     expect(effectivePolicy(all, false).glitch).toBe(true);

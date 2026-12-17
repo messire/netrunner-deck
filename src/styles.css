@@ -78,16 +78,11 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* Fixed-size cells with a fixed gap, packed from the left; a wider panel only leaves more room on the right. */
 .cells{display:grid;grid-template-columns:repeat(auto-fill,32px);grid-auto-rows:18px;justify-content:start;gap:4px;margin-top:8px}
 .cells b{width:32px;height:18px;display:block;cursor:pointer;box-sizing:border-box}
-.cells b.w{}
-.cells b.a{}
-.cells b.i{}
-.cells b.b{animation:pulse 1.2s infinite alternate}
-.map .lg .y{color:var(--status-run-blocked-emphasis)}.map .lg .m{color:var(--status-run-idle-faint)}
-.cells b.cur{outline:1px solid var(--selected-marker);outline-offset:1px}
+.map .lg .y{color:var(--status-run-blocked-emphasis)}.map .lg .m{color:var(--status-run-idle-label)}
 .map .lg,.tree-lg{display:flex;gap:10px;margin-top:6px;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
 .map .lg>span,.tree-lg>span{display:inline-flex;align-items:center;gap:4px}
-.map .lg>span:before,.tree-lg>span:before{content:"";width:8px;height:8px;box-sizing:border-box;background:currentColor;border:var(--border-hairline) solid currentColor}
-.map .lg>span.sh:before,.tree-lg>span.sh:before{background:none}
+.tree-lg>span:before{content:"";width:8px;height:8px;box-sizing:border-box;background:currentColor;border:var(--border-hairline) solid currentColor}
+.tree-lg>span.sh:before{background:none}
 .tree-lg{margin:4px 0 0 16px}.tree-lg .y{color:var(--entity-repo)}.tree-lg .g{color:var(--entity-worktree)}.tree-lg .d{color:var(--entity-pane)}
 @keyframes pulse{from{opacity:.75}to{opacity:1}}
 /* main */
@@ -95,7 +90,10 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .tabs{display:flex;align-items:stretch;border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch;background:var(--surface-tabstrip);padding-left:8px;overflow:hidden}
 .tab{padding:0 16px;display:flex;align-items:center;gap:8px;color:var(--text-label);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);clip-path:polygon(0 0,calc(100% - var(--slant-tab)) 0,100% 100%,0 100%);margin-right:-4px;white-space:nowrap;cursor:pointer}
 /* the tab strip only (the sidebar's `row tab` keeps its plate): slanted on both sides, first one straight at the left */
-.tabs .tab{padding:0 12px 0 16px;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:-8px}
+.tabs .tab{position:relative;padding:0 12px 0 16px;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:var(--tab-overlap);background:var(--tab-fill)}
+.tabs .tab:not(.on):hover{background:var(--tab-fill-hover)}
+/* between two tabs: the theme's short stroke (none where slanted tabs overlap) */
+.tabs .tab+.tab:before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:var(--rule-tab-width);background:var(--rule-tab) center/100% 100% no-repeat;pointer-events:none}
 .tabs .tab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
 .tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/100% var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
 .pulse-strip{display:flex;align-items:center;gap:12px;padding:0 16px;font:var(--size-figure) var(--font-mono);white-space:nowrap;border-right:var(--border-hairline) solid var(--line-default);height:100%}
@@ -217,9 +215,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .wt-dia{width:10px;height:10px;transform:rotate(45deg);background:var(--accent-brand);flex:none;mask:var(--mask-mark) 0 0/100% 100% no-repeat}
 .wt-dia.on{box-shadow:0 0 7px var(--accent-brand)}
 .wt-tab .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--entity-worktree);font:var(--weight-heavy) var(--size-heading) var(--font-display);letter-spacing:var(--tracking-label);text-transform:var(--case-display)}
-.wt-line{flex:1;min-width:8px;height:1px;background:var(--line-connector)}
+.wt-line{flex:1;min-width:8px;height:var(--connector-height);background:var(--line-connector);mask:var(--mask-connector) 0 0/100% 100% no-repeat}
 .wt-cnt{font:var(--weight-strong) var(--size-code-small) var(--font-mono);color:var(--text-figure);letter-spacing:var(--tracking-label)}
-.wt-body{margin-left:0;padding:4px 0 2px 10px;border-left:var(--border-hairline) solid var(--line-connector)}
+.wt-body{margin-left:0;padding:4px 0 2px 10px;border-left:var(--border-hairline) solid var(--line-connector);border-image:var(--rule-connector) 0 0 0 100%/0 0 0 var(--rule-connector-width)/0 0 0 calc(var(--rule-connector-width) / 2) stretch}
 .wt-none{margin:4px 0}
 .ss-line{display:flex;align-items:center;gap:4px;margin:0 0 5px}
 .ss-kids{margin-left:14px}
@@ -246,14 +244,14 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ss-st.sh{--c:var(--status-run-shell)}
 @keyframes ss-blink{50%{opacity:.35}}
 .tr-btn{display:block;width:calc(100% - 25px);margin:2px 0 8px;padding:6px 0;background:var(--surface-plate-quiet);border:var(--border-hairline) dashed;font:var(--weight-strong) var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-display);text-transform:var(--case-display);cursor:pointer;text-align:center}
-.tr-btn.ses{color:var(--text-label);border-color:var(--create-session-line)}
+.tr-btn.ses{color:var(--create-session-ink);border-color:var(--create-session-line)}
 .tr-btn.ses:hover{color:var(--text-accent);border-color:var(--accent-primary);background:var(--interactive-hover-bg-soft)}
 /* + NEW SESSION: one frame the size of a session row with its box, the
    top left and bottom right corners cut; dashed lines along the cuts too. */
-.tr-btn.ss-new{--bc:var(--create-session-line);--bf:var(--surface-plate-quiet);display:flex;width:100%;height:30px;padding:0;border:0;background:none}
-.tr-btn.ss-new:hover{--bc:var(--accent-primary);--bf:var(--interactive-hover-bg-soft);background:none}
-.ss-new .nl{flex:1;position:relative;height:30px;box-sizing:border-box;border:1px dashed var(--bc);background:var(--bf);display:flex;align-items:center;justify-content:center;clip-path:polygon(var(--cut-row) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--cut-row))}
-.ss-new .nl:before,.ss-new .nl:after{content:"";position:absolute;height:0;border-top:var(--border-hairline) dashed var(--bc);transform-origin:0 0}
+.tr-btn.ss-new{--bc:var(--create-session-line);--bf:var(--create-session-fill);display:flex;width:100%;height:30px;padding:0;border:0;background:none}
+.tr-btn.ss-new:hover{--bc:var(--accent-primary);--bf:var(--create-session-fill-hover);background:none}
+.ss-new .nl{flex:1;position:relative;z-index:0;height:30px;box-sizing:border-box;border:1px var(--create-edge) var(--bc);background:var(--bf);display:flex;align-items:center;justify-content:center;clip-path:polygon(var(--cut-row) -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px),-1px var(--cut-row))}
+.ss-new .nl:before,.ss-new .nl:after{content:"";position:absolute;height:0;border-top:var(--border-hairline) var(--create-edge) var(--bc);transform-origin:0 0}
 .ss-new .nl:before{left:-1px;top:-1px;width:calc(var(--cut-row) * 12 / 9);transform:translate(.4px,calc(var(--cut-row) * 8.6 / 9)) rotate(-45deg)}
 .ss-new .nl:after{left:calc(100% - calc(var(--cut-state) * 6 / 7));top:100%;width:calc(var(--cut-state) * 9 / 7);transform:translate(-1.6px,-1.6px) rotate(-45deg)}
 /* + NEW WORKTREE: a tab like a worktree header's (right edge slanted), in
@@ -262,19 +260,22 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .tr-btn.wt,.tr-btn.repo{display:flex;align-items:center;width:100%;padding:0;border:0;background:none;text-align:left}
 .tr-btn.wt{--b:var(--create-worktree-line);--f:var(--create-worktree-fill);margin:8px 0 6px;color:var(--entity-worktree)}
 .tr-btn.wt:hover{--b:var(--entity-worktree);--f:var(--create-worktree-fill-hover)}
-.tr-btn.wt .tab,.tr-btn.repo .tab{position:relative;isolation:isolate;display:flex;align-items:center;height:26px;flex:none;background:var(--b)}
-.tr-btn.wt .tab:before,.tr-btn.repo .tab:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--f);clip-path:inherit}
-.tr-btn.wt .tab{color:var(--entity-worktree);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);padding:0 34px 0 12px;clip-path:polygon(0 0,calc(100% - var(--slant-plate)) 0,100% 100%,0 100%)}
-.tr-btn .ln{flex:1;min-width:8px;height:1px}
+.tr-btn.wt .tab,.tr-btn.repo .tab{position:relative;isolation:isolate;display:flex;align-items:center;height:26px;flex:none}
+.tr-btn.wt .tab:before,.tr-btn.repo .tab:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--f);clip-path:inherit;mask:var(--mask-control) 0 0/100% 100% no-repeat}
+/* The frame of a create button: a solid plate under the fill, or the theme's open brush outline. */
+.tr-btn .cp{position:absolute;inset:0;z-index:-2;pointer-events:none;background:var(--b);clip-path:inherit;mask:var(--mask-outline) 0 0/100% 100% no-repeat}
+.ss-new .cp{--b:var(--bc);z-index:-1;inset:-1px;opacity:var(--outline-weight)}
+.tr-btn.wt .tab{color:var(--create-worktree-ink);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);padding:0 34px 0 12px;clip-path:polygon(0 0,calc(100% - var(--slant-plate)) 0,100% 100%,0 100%)}
+.tr-btn .ln{flex:1;min-width:8px;height:var(--connector-height);mask:var(--mask-connector) 0 0/100% 100% no-repeat}
 .tr-btn.wt .ln{margin-left:12px;background:var(--create-worktree-line)}
 /* + OPEN REPOSITORY: a slanted yellow plate with a solid stripe before it,
    between two crimson lines. */
-.tr-btn.repo{--b0:var(--create-repo-line);--f0:var(--create-repo-fill);--b:var(--b0);--f:var(--f0);--hb:var(--entity-repo);--hf:var(--create-repo-fill-hover);--ht:var(--glow-attention);--hi:var(--create-repo-glow-soft);--ha:var(--create-repo-line);margin:16px 0 6px;color:var(--entity-repo);gap:0}
+.tr-btn.repo{--b0:var(--create-repo-line);--f0:var(--create-repo-fill);--b:var(--b0);--f:var(--f0);--hb:var(--entity-repo);--hf:var(--create-repo-fill-hover);--ht:var(--glow-attention);--hi:var(--create-repo-glow-soft);--ha:var(--create-repo-line);margin:16px 0 6px;color:var(--create-repo-ink);gap:0}
 .tr-btn.repo:hover{--b:var(--hb);--f:var(--hf)}
 /* The same button in cyan: + ADD ACCOUNT under the account cards. */
-.tr-btn.repo.cy{--b0:var(--create-account-line);--f0:var(--create-account-fill);--hb:var(--text-accent);--hf:var(--create-account-fill-hover);--ht:var(--create-account-glow);--hi:var(--create-account-glow-soft);--ha:var(--create-account-line);margin:10px 0 6px;color:var(--text-accent)}
+.tr-btn.repo.cy{--b0:var(--create-account-line);--f0:var(--create-account-fill);--hb:var(--text-accent);--hf:var(--create-account-fill-hover);--ht:var(--create-account-glow);--hi:var(--create-account-glow-soft);--ha:var(--create-account-line);margin:10px 0 6px;color:var(--create-account-ink)}
 .tr-btn.repo .ln{background:var(--line-connector)}
-.tr-btn.repo .acc{width:16px;height:26px;flex:none;margin:0 4px 0 6px;background:var(--b);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(16px - var(--slant-tab)) 100%,0 100%)}
+.tr-btn.repo .acc{width:16px;height:26px;flex:none;margin:0 4px 0 6px;background:var(--b);clip-path:polygon(var(--slant-tab) 0,100% 0,calc(16px - var(--slant-tab)) 100%,0 100%);mask:var(--mask-segment) 0 0/100% 100% no-repeat}
 .tr-btn.repo .tab{color:inherit;font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-display);padding:0 22px;justify-content:center;margin-right:6px;clip-path:polygon(var(--slant-plate) 0,100% 0,calc(100% - var(--slant-plate)) 100%,0 100%)}
 /* Hover on the three tree buttons: one short pass on entering, a smooth
    return on leaving; nothing moves or scales, only light runs over them.
@@ -284,7 +285,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ss-new .nl{transition:color .2s,border-color .2s,background-color .2s,box-shadow .25s}
 .tr-btn.ss-new:hover .nl{box-shadow:inset 0 0 14px var(--create-session-glow)}
 .tr-btn.ss-new:before{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border:1px solid var(--accent-primary);background:linear-gradient(135deg,var(--accent-primary) calc(var(--cut-row) * 6.7 / 9),transparent calc(var(--cut-row) * 6.7 / 9)),linear-gradient(315deg,var(--accent-primary) calc(var(--cut-state) * 5.3 / 7),transparent calc(var(--cut-state) * 5.3 / 7));background-origin:border-box;opacity:0;transition:opacity .22s}
-.tr-btn.ss-new:hover:before{opacity:1}
+.tr-btn.ss-new:hover:before{opacity:var(--plate-weight)}
 .ss-new .nl:before,.ss-new .nl:after{transition:opacity .22s}
 .tr-btn.ss-new:hover .nl:before,.tr-btn.ss-new:hover .nl:after{opacity:0}
 .tr-btn.ss-new:after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;background:linear-gradient(100deg,transparent 15%,var(--fx-scan-accent-soft) 50%,transparent 85%) no-repeat -70% 0/34% 100%}
@@ -292,7 +293,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 @keyframes tr-scan{from{background-position:-70% 0}to{background-position:170% 0}}
 /* NEW WORKTREE: the green plate brightens and a pulse runs from its slanted
    edge along the line. */
-.tr-btn.wt .tab,.tr-btn.wt .tab:before,.tr-btn.repo .tab,.tr-btn.repo .tab:before,.tr-btn.repo .acc,.tr-btn .ln{transition:background-color .22s,color .22s,text-shadow .22s,box-shadow .22s}
+.tr-btn.wt .tab,.tr-btn.wt .tab:before,.tr-btn.repo .tab,.tr-btn.repo .tab:before,.tr-btn.repo .acc,.tr-btn .ln,.tr-btn .cp{transition:background-color .22s,color .22s,text-shadow .22s,box-shadow .22s}
 .tr-btn.wt:hover .tab{text-shadow:0 0 6px var(--create-worktree-line)}
 .tr-btn.wt:hover .tab:before{box-shadow:inset 0 0 12px var(--create-worktree-glow)}
 .tr-btn.wt:hover .ln{background:var(--create-worktree-line-hover)}
@@ -349,6 +350,10 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .vtab:first-child{padding-left:10px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
 .vtab.on{background:var(--stroke-active) left bottom/100% var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink);pointer-events:none}
 .vtab:not(.on):hover{color:var(--text-default)}
+/* A view's sign before its name: the theme's glyph as text, or a seal per view (chosen by the view's id) in its place. */
+.vseal{display:inline-block;min-width:var(--seal-size);min-height:var(--seal-size);vertical-align:var(--seal-lift);background:var(--seal-ink);mask:var(--seal-mark) center/contain no-repeat}
+.vseal:before{content:var(--view-glyph)}
+.vseal[data-view=deck]{--seal-mark:var(--seal-deck)}.vseal[data-view=loadout]{--seal-mark:var(--seal-loadout)}.vseal[data-view=uplink]{--seal-mark:var(--seal-uplink)}.vseal[data-view=archive]{--seal-mark:var(--seal-archive)}
 /* archive view: repo › worktree › session rows */
 .archive{grid-column:1/-1;overflow:auto;padding:12px 18px;scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;font-size:var(--size-text)}
 .arc-head{display:flex;align-items:center;gap:16px;margin-bottom:10px}
@@ -368,9 +373,11 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* in-app prompt (archive groups) */
 .veil{position:fixed;inset:0;z-index:50;background:var(--overlay-scrim);display:grid;place-items:center;backdrop-filter:blur(2px)}
 /* Dialog: chamfered box whose 1px red edge follows the chamfer (border colour outside, fill 1px inside — the shadow would be clipped anyway). */
-.dlgbox{position:relative;isolation:isolate;min-width:380px;background:var(--line-brand);padding:17px 19px 15px;clip-path:polygon(0 0,calc(100% - var(--cut-panel)) 0,100% var(--cut-panel),100% 100%,var(--cut-panel) 100%,0 calc(100% - var(--cut-panel)))}
-.dlgbox:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--surface-panel);clip-path:polygon(0 0,calc(100% - calc(var(--cut-panel) * 13.6 / 14)) 0,100% calc(var(--cut-panel) * 13.6 / 14),100% 100%,calc(var(--cut-panel) * 13.6 / 14) 100%,0 calc(100% - calc(var(--cut-panel) * 13.6 / 14)))}
+.dlgbox{position:relative;isolation:isolate;min-width:380px;background:var(--dialog-frame);padding:17px 19px 15px;clip-path:polygon(0 0,calc(100% - var(--cut-panel)) 0,100% var(--cut-panel),100% 100%,var(--cut-panel) 100%,0 calc(100% - var(--cut-panel)))}
+.dlgbox:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--dialog-paper);mask:var(--mask-dialog);clip-path:polygon(0 0,calc(100% - calc(var(--cut-panel) * 13.6 / 14)) 0,100% calc(var(--cut-panel) * 13.6 / 14),100% 100%,calc(var(--cut-panel) * 13.6 / 14) 100%,0 calc(100% - calc(var(--cut-panel) * 13.6 / 14)))}
 .veil>.dlgbox{filter:drop-shadow(var(--shadow-dialog))}
+/* the theme's small seal in the paper's top right corner, under the text */
+.dlgbox:after{content:"";position:absolute;top:10px;right:12px;z-index:-1;width:var(--dialog-seal-size);height:var(--dialog-seal-size);background:var(--dialog-seal) center/contain no-repeat;pointer-events:none}
 .dlgt{color:var(--text-heading);font-weight:var(--weight-black);letter-spacing:var(--tracking-display);margin-bottom:12px}
 .dlga{display:flex;align-items:center;justify-content:flex-end;gap:6px;margin-top:14px}
 .arc-q.wide{width:100%;font-size:var(--size-field-prompt);padding:8px 10px}
@@ -396,8 +403,11 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
    border and a thick bar on one side. ::before is the border and the bar, ::after the
    fill, both clipped to the shape (a CSS border would be cut off by the clip). */
 .msg .bub,.fold,.tool{position:relative;isolation:isolate;--cut:var(--cut-plate);--bar:5px;--edge:calc(var(--cut-plate) * 11.3 / 10)}
-.msg .bub:before,.msg .bub:after,.fold:before,.fold:after,.tool:before,.tool:after{content:"";position:absolute;inset:0;pointer-events:none;mask:var(--mask-step) 0 0/100% 100% no-repeat}
-.msg .bub:before,.msg .bub:after{mask-image:var(--mask-message)}
+.msg .bub:before,.msg .bub:after,.fold:before,.fold:after,.tool:before,.tool:after{content:"";position:absolute;inset:0;pointer-events:none}
+/* The rim (:before: contour and side bar) and the fill (:after) are masked apart: the rim keeps to
+   the edge, the fill under the text stays even (mask-*-rim, mask-*: whole mask values). */
+.fold:before,.tool:before{mask:var(--mask-step-rim)}.fold:after,.tool:after{mask:var(--mask-step)}
+.msg .bub:before{mask:var(--mask-message-rim)}.msg .bub:after{mask:var(--mask-message)}
 .msg .bub:before,.fold:before,.tool:before{z-index:-2;background:linear-gradient(135deg,var(--pb) var(--edge),transparent var(--edge)),linear-gradient(90deg,var(--pb) var(--bar),transparent var(--bar)),var(--pl);clip-path:polygon(var(--cut) 0,100% 0,100% calc(100% - var(--cut)),calc(100% - var(--cut)) 100%,0 100%,0 var(--cut))}
 .msg .bub:after,.fold:after,.tool:after{z-index:-1;background:var(--pf);clip-path:polygon(calc(var(--cut) + var(--bar)) 1px,calc(100% - 1px) 1px,calc(100% - 1px) calc(100% - var(--cut) - .4px),calc(100% - var(--cut) - .4px) calc(100% - 1px),var(--bar) calc(100% - 1px),var(--bar) calc(var(--cut) + 1px))}
 .msg.agent .bub{width:80%;--pb:var(--entity-agent);--pl:var(--chat-agent-rim);--pf:var(--chat-agent-fill)}
@@ -1078,6 +1088,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* the dot → line → rectangle a window opens from (Reveal, as="window") */
 .rv-beam{position:fixed;pointer-events:none;color:var(--accent-primary);filter:drop-shadow(0 0 6px currentColor)}.rv-beam i{position:absolute;inset:0;background:currentColor}.rv-beam b{position:absolute;left:0;right:0;height:2px;background:currentColor;opacity:0}
 .dlgbox~.rv-beam{color:var(--accent-brand)}
+/* the scroll's two moving edges (scroll effect) and the shield of a closing window */
+.rv-scroll{position:fixed;pointer-events:none}.rv-scroll i{position:absolute;left:0;right:0;top:50%;height:0;box-shadow:var(--scroll-edge)}
+.rv-shield{position:fixed;inset:0}
 
 /* ── Account cards and the session map: frames with the top left and bottom
    right corners cut, like the tree's repository headers. ── */
@@ -1091,25 +1104,31 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .bio .num{font:var(--weight-strong) var(--size-badge) var(--font-mono);padding:0 7px;line-height:20px;border:var(--border-hairline) solid var(--text-accent);color:var(--text-accent)}
 .bio .acc{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-title);letter-spacing:var(--tracking-display)}
 .bio.off .acc{color:var(--text-inactive-card)}.bio.off .num{color:var(--text-muted);border-color:var(--card-number-line-inactive)}
-.bio .act{position:relative;isolation:isolate;margin-left:auto;margin-right:-2px;padding:4px 14px 4px 20px;font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-accent);background:var(--accent-primary);clip-path:polygon(var(--cut-plate) 0,100% 0,100% 100%,0 100%)}
-.bio .act:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--card-active-fill);clip-path:polygon(calc(var(--cut-plate) * 9.6 / 10) 0,100% 0,100% 100%,0 100%)}
+.bio .act{position:relative;isolation:isolate;margin-left:auto;margin-right:-2px;padding:4px 14px 4px 20px;font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-on-status-active);background:var(--status-active-line);clip-path:polygon(var(--cut-plate) 0,100% 0,100% 100%,0 100%)}
+.bio .act:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--status-active-fill);clip-path:polygon(calc(var(--cut-plate) * 9.6 / 10) 0,100% 0,100% 100%,0 100%)}
 .bio .hd .tag{margin-left:auto}
 /* Session map: header counts, then one indicator per tab. */
 .map .hd{display:flex;justify-content:space-between;padding:0 4px 8px;border-bottom:var(--border-hairline) solid var(--line-frame-muted);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label)}
 .map .hd .y{color:var(--entity-repo)}.map .hd .g{color:var(--entity-worktree)}.map .hd .t{color:var(--entity-session)}
 .cells{grid-template-columns:repeat(auto-fill,26px);grid-auto-rows:26px;gap:6px;margin-top:10px}
-.cells b,.cells b.w,.cells b.a,.cells b.i,.cells b.b{--c:var(--status-run-shell);--f:transparent;--pc:var(--line-frame);position:relative;width:26px;height:26px;border:0;background:none;box-shadow:none;animation:none;outline:0}
-.cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,transparent calc(var(--cut-state) * 3.5 / 7),var(--pc) calc(var(--cut-state) * 3.5 / 7) calc(var(--cut-state) * 4.6 / 7),var(--surface-plate) calc(var(--cut-state) * 4.6 / 7)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat}
-.cells b:after{content:"";position:absolute;inset:0;margin:auto;width:55%;height:55%;box-sizing:border-box;border:1.5px solid var(--c);background:linear-gradient(315deg,transparent calc(var(--cut-state-mark) * 2.8 / 5),var(--c) calc(var(--cut-state-mark) * 2.8 / 5) calc(var(--cut-state-mark) * 4.3 / 5),var(--f) calc(var(--cut-state-mark) * 4.3 / 5)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state-mark)),calc(100% - var(--cut-state-mark)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark) 0 0/100% 100% no-repeat}
-.cells b.w{--c:var(--status-run-working);--f:var(--status-run-working)}
-.cells b.b{--c:var(--status-run-blocked-emphasis);--f:var(--status-run-blocked-emphasis)}
-.cells b.b:after{animation:ss-blink var(--motion-blink)}
-.cells b.a{--c:var(--status-run-recent);--f:var(--status-run-recent)}
-.cells b.i{--c:var(--status-run-idle-faint);--f:var(--status-run-idle-faint)}
+.cells b{--pc:var(--line-frame);position:relative;width:26px;height:26px;border:0;background:none;box-shadow:none;animation:none;outline:0}
+.cells b:before{content:"";position:absolute;inset:0;box-sizing:border-box;border:1px solid var(--pc);background:linear-gradient(315deg,transparent calc(var(--cut-state) * 3.5 / 7),var(--pc) calc(var(--cut-state) * 3.5 / 7) calc(var(--cut-state) * 4.6 / 7),var(--surface-plate) calc(var(--cut-state) * 4.6 / 7)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state)),calc(100% - var(--cut-state)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--mask-mark-frame) 0 0/100% 100% no-repeat;opacity:var(--cell-frame-weight)}
+/* A state mark (map cells and legend, one renderer): a square with a cut corner in the state's
+   colour, or the theme's shape per state (mask-state-*) filled with it (state-ink). */
+.smk{--c:var(--status-run-shell);--f:transparent;--smk:var(--mask-state-shell);position:relative;display:inline-block;flex:none;width:9px;height:9px;box-sizing:border-box;border:var(--state-mark-border) solid var(--c);background:linear-gradient(315deg,transparent calc(var(--cut-state-mark) * 2.8 / 5),var(--c) calc(var(--cut-state-mark) * 2.8 / 5) calc(var(--cut-state-mark) * 4.3 / 5),var(--f) calc(var(--cut-state-mark) * 4.3 / 5)) border-box;clip-path:polygon(-1px -1px,calc(100% + 1px) -1px,calc(100% + 1px) calc(100% - var(--cut-state-mark)),calc(100% - var(--cut-state-mark)) calc(100% + 1px),-1px calc(100% + 1px));mask:var(--smk) center/contain no-repeat}
+.smk:before{content:"";position:absolute;inset:0;background:var(--c);opacity:var(--state-ink)}
+.smk.w{--c:var(--status-run-working);--f:var(--status-run-working);--smk:var(--mask-state-working)}
+.smk.b{--c:var(--status-run-blocked-emphasis);--f:var(--status-run-blocked-emphasis);--smk:var(--mask-state-blocked)}
+.smk.a{--c:var(--status-run-recent);--f:var(--status-run-recent);--smk:var(--mask-state-recent)}
+.smk.i{--c:var(--status-run-idle-faint);--f:var(--status-run-idle-faint);--smk:var(--mask-state-idle)}
+.cells .smk{position:absolute;inset:0;margin:auto;width:55%;height:55%}
+.cells .smk.b{animation:ss-blink var(--motion-blink)}
 .cells b:hover{--pc:var(--line-frame-hover)}
-.cells b.cur{--pc:var(--selected-marker)}
+.cells b:hover:before{opacity:var(--cell-frame-weight-hover)}
+/* The current session: its frame in the selection colour, and the active stroke under the cell
+   (a family without one keeps the frame only), apart from any state's shape. */
+.cells b.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
 .map .lg{gap:14px;margin-top:10px}
-.map .lg>span:before{width:9px;height:9px;clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut-mark)),calc(100% - var(--cut-mark)) 100%,0 100%);mask:var(--mask-mark) 0 0/100% 100% no-repeat}
 
 /* Account card, compact: header, then one row per window — label, bar, figure
    and (active account) the time to reset; no separate reset block. */
@@ -1145,11 +1164,11 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .plate.sec{display:flex;align-items:center;gap:10px;flex:1 1 100%;min-width:0;box-sizing:border-box;height:31px;padding:0 12px 0 15px;line-height:1}
 .plate.sec:before{transition:box-shadow .3s,background-color .3s}
 .plate.sec .sh-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;transition:text-shadow .3s}
-.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:polygon(2px 0,12px 6px,2px 12px);transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
+.arr{display:block;flex:none;width:12px;height:12px;background:currentColor;clip-path:var(--arrow-clip);mask:var(--mask-arrow) 0 0/100% 100% no-repeat;transform:rotate(0deg);transition:transform .15s cubic-bezier(.4,0,.2,1)}
 .arr.on{transform:rotate(90deg);transition-timing-function:cubic-bezier(.2,.7,.2,1)}
 .plate.sec .arr{margin-left:auto}
 /* SESSIONS-style mode "active only" on a repository / worktree toggle. */
-.arr.dia{clip-path:polygon(6px 1px,11px 6px,6px 11px,1px 6px)}
+.arr.dia{clip-path:var(--arrow-clip-filter);mask-image:var(--mask-arrow-filter)}
 .rp-hd .tg .arr,.wt-hd .tg .arr{margin:auto}
 /* Mode badge: smaller than the title, no frame, a thin divider before the arrow. */
 .plate.sec .md{margin-left:auto;font-size:var(--size-caption);font-weight:var(--weight-strong);line-height:1;letter-spacing:var(--tracking-label);padding:2px 3px;white-space:nowrap}
@@ -1288,7 +1307,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 :root[data-fx-breathe="off"] .ui-q-bar .ui-q-glow,:root[data-fx-breathe="off"] .ui-q-bar i.on,
 :root[data-fx-breathe="off"] .upd-new,:root[data-fx-breathe="off"] .slash-hint .sa.want{animation:none}
 /* pulse: blinking states and busy marks become steady */
-:root[data-fx-pulse="off"] .ss-st.b:after,:root[data-fx-pulse="off"] .cells b.b:after,
+:root[data-fx-pulse="off"] .ss-st.b:after,:root[data-fx-pulse="off"] .cells .smk.b,
 :root[data-fx-pulse="off"] .addhost .hbusy,:root[data-fx-pulse="off"] .ag-dot,
 :root[data-fx-pulse="off"] .warn-tri,:root[data-fx-pulse="off"] .rig-st.rebooting{animation:none}
 :root[data-fx-pulse="off"] .ag-init{animation:none;opacity:1}
@@ -1323,4 +1342,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 @keyframes ink-in{from{opacity:0}}
 /* drift: the mist over a panel's picture clears once when the picture appears, then stands */
 :root[data-fx-drift="on"] .hacks:before{animation:mist-clear 7s ease-out both}
+/* ink (ZEN-FIX-03 #33): a working session's mark breathes softly; off, it stands */
+:root[data-fx-ink="on"] .cells .smk.w{animation:smk-breathe 3.4s ease-in-out infinite}
+@keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
