@@ -77,10 +77,13 @@ deck-server keeps the Claude Code accounts of its machine
 * usage: Anthropic's usage endpoint per account (5-hour, 7-day,
   per-model windows), cached three minutes (the active one 30 s, ADR 0007);
   on 429 the server backs off (Retry-After, else doubling) and shows the
-  last known figures as `stale`. Tokens are never refreshed by the server:
-  only Claude Code refreshes the active login, since a refresh rotates the
-  refresh token and would break every other copy of the login; an inactive
-  account whose token expired shows its last figures as `stale`;
+  last known figures as `stale`. Only Claude Code refreshes the active
+  login. An inactive account's login exists only in its slot (the switch
+  away replaced Claude Code's copy and restarted the agents), so when its
+  access token has expired the server refreshes it there (the refresh
+  token rotates; a switch back hands the new tokens to Claude Code).
+  Without that its usage froze at the figures of its last active moment.
+  A refused refresh shows the account as `relogin`;
 * methods: `list` (shape of `cswap list --json`, plus `managed`,
   `signedIn`), `switch {number}`, `remove {number}` (not the active one),
   `login.start`, `login.finish {login_id, code, activate?}`.
