@@ -37,8 +37,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: tag → GitHub Release (windows)
+  # Checks and the build run side by side; nothing is published unless both
+  # pass (publish needs them).
+  checks:
+    name: checks (windows)
     runs-on: windows-latest
     env:
       TAG: ${{ inputs.tag || github.ref_name }}
@@ -77,6 +79,42 @@ jobs:
       - run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  release:
+    name: build (windows)
+    runs-on: windows-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.99.1
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: npm ci
+      - name: version of the stage preview
+        if: inputs.tag != ''
+        shell: bash
+        run: |
+          npm version "${TAG#v}" --no-git-tag-version --allow-same-version
+          node scripts/sync-version.mjs
+      - name: tag matches package.json
+        shell: bash
+        run: |
+          tag="${TAG#v}"
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "$tag" != "$pkg" ]; then
+            echo "tag v$tag does not match package.json $pkg" >&2
+            exit 1
+          fi
+          node scripts/sync-version.mjs --check
       - name: signing key is configured
         shell: bash
         env:
@@ -169,6 +207,23 @@ jobs:
           ' "$ver" "${url%/*}"
           cat dist-release/deck-server.json
           ls -la dist-release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-release
+          path: dist-release/
+
+  publish:
+    name: tag → GitHub Release
+    needs: [checks, release]
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist-release
+          path: dist-release
       - uses: softprops/action-gh-release@v2
         with:
           files: dist-release/*
