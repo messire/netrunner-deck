@@ -128,8 +128,8 @@ describe("theme contract", () => {
     v.tokens["line-frame"] = "rgba(254,44,75,.46)";
     v.tokens["shadow-menu"] = "0 8px 24px rgba(0,0,0,.6)";
     v.tokens["font-mono"] = '"JetBrains Mono Variable",monospace';
-    // term-font reads font-mono, so the copied font shows up there too; the ACTIVE mark's line reads accent-primary.
-    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line"]);
+    // term-font reads font-mono, so the copied font shows up there too; the ACTIVE mark's line and the key button read accent-primary.
+    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line", "key-line", "key-cap-fill"]);
   });
 
   /**

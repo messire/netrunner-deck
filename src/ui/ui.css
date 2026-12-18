@@ -46,6 +46,20 @@
 /* The label and its confirmation share one cell: arming never changes the width. */
 .ui-arm{display:inline-grid;justify-items:center}.ui-arm>*{grid-area:1/1}.ui-arm>.is-off{visibility:hidden}
 
+/* ---- KeyButton (a key cap and its action, [ENTER] SEND: one click area, one focus ring) ----
+   The contour is the control's shape; the cap is the theme's key (key-cap-*): a solid
+   accent key with cut corners in Netrunner, an oblong vermilion hanko in Zen. */
+.ui-key{--ui-cut:var(--key-cut);--ui-line:var(--key-line);--ui-fill:var(--key-fill);--ui-text:var(--key-label);
+  height:var(--key-height);padding:0 16px 0 4px;gap:12px;font:var(--weight-control) var(--size-control-compact)/1 var(--font-display);letter-spacing:var(--tracking-control);cursor:pointer}
+.ui-key-cap{--kc:var(--key-cap-cut);display:inline-flex;align-items:center;height:calc(100% - 8px);padding:0 7px;background:var(--key-cap-fill);color:var(--key-cap-ink);
+  font:var(--weight-strong) var(--size-caption)/1 var(--font-mono);letter-spacing:var(--tracking-meta);transform:rotate(var(--key-cap-tilt));transition:transform 80ms ease-out;
+  clip-path:polygon(var(--kc) 0,100% 0,100% calc(100% - var(--kc)),calc(100% - var(--kc)) 100%,0 100%,0 var(--kc));mask:var(--key-cap-mask) 0 0/100% 100% no-repeat}
+.ui-key-label{line-height:1}
+.ui-key:hover:not(:disabled){--ui-fill:color-mix(in srgb,var(--key-line) 16%,var(--key-fill))}
+.ui-key:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--key-line) 32%,var(--key-fill))}
+.ui-key:active:not(:disabled)>.ui-key-cap{transform:translateY(1px) rotate(var(--key-cap-tilt))}
+.ui-key:disabled{opacity:var(--opacity-disabled);cursor:default}
+
 /* ---- ChoiceGroup (one of a few, a row of buttons: role=radiogroup) ----
    The checked choice is drawn like a pressed button. A choice that cannot be
    picked keeps its focus and title (aria-disabled) and does not answer the

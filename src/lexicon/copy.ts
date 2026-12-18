@@ -341,6 +341,9 @@ export function buildWording(t: Terms) {
       modelHint: `model of this ${run}`,
       pending: { sending: "TRANSMITTING…", queued: "QUEUED · waits for the turn", taken: "RECEIVED", failed: "NOT DELIVERED" } as Record<"sending" | "queued" | "taken" | "failed", string>,
       pendingRetry: "RESEND",
+      /** The send button beside the input (#38): its key cap and its action. */
+      sendKey: "ENTER",
+      send: "SEND",
       pendingEdit: "EDIT",
       editing: "EDITING A SENT MESSAGE · Enter sends it in its place, what followed it is dropped",
       editCancel: "cancel (Esc)",

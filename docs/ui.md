@@ -96,6 +96,18 @@ roles too.
   `quiet`; ✕ that removes is `danger`.
 - Both are native buttons: events, `title`, `type`, `aria-*` pass through.
 
+## KeyButton
+
+A button that names its keyboard twin: a key cap and the action beside it,
+`[ENTER] SEND` beside the chat input (#38).
+
+- `keyName` (the cap), `label` (the action, also the accessible name), `shortcut`
+  (`aria-keyshortcuts`). Cap and label are one click area and one focus ring.
+- The click and the key must run the same handler with the same `disabled` rule.
+- The look is the `key` token group (docs/theming.md › Key button): Netrunner draws
+  a thin accent contour with the control's cuts and a solid accent cap, Zen a brushed
+  rim and the cap as an oblong vermilion hanko.
+
 ## ChoiceGroup
 
 One value out of a few, all shown at once: a setting that takes effect at once (DECK CONFIG ›

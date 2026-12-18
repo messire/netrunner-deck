@@ -1185,6 +1185,8 @@
  "wording.comms.pending.taken": "RECEIVED",
  "wording.comms.pending.failed": "NOT DELIVERED",
  "wording.comms.pendingRetry": "RESEND",
+ "wording.comms.sendKey": "ENTER",
+ "wording.comms.send": "SEND",
  "wording.comms.pendingEdit": "EDIT",
  "wording.comms.editing": "EDITING A SENT MESSAGE · Enter sends it in its place, what followed it is dropped",
  "wording.comms.editCancel": "cancel (Esc)",

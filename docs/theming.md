@@ -425,6 +425,17 @@ dry print; the map's states a moss print (working), a double vermilion ring
 an indigo smear (shell); tabs sit apart with a short stroke between them;
 dialogs are paper with ragged sides and a seal.
 
+### Key button
+
+The `key` group (#38) draws `KeyButton` (src/ui): `key-height`, `key-cut` (the
+control's cut corners), `key-line`, `key-fill` and `key-label` for the frame and the
+action; `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
+`key-cap-tilt` for the key cap. `NO_BRUSH`: 28px, 6px cuts, an `accent-primary`
+contour on `surface-field`, a solid `accent-primary` cap with `text-on-solid`, 3px
+cuts, no mask, no tilt. Zen: a `rule-quiet` rim under the control's brush mask on
+`paper-2`, ink label, the cap a vermilion hanko (`mask-key-cap.svg`, marks.py)
+tilted by −2°.
+
 ## Effects and motion
 
 A family's `motion` policy says which optional effects it has (`EFFECTS` in

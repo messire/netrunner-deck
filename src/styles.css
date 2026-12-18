@@ -597,6 +597,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .veil.zoom img{max-width:94%;max-height:94%;border:var(--border-hairline) solid var(--line-accent);box-shadow:0 0 30px var(--glow-media)}
 .chat-chip{flex:none;margin-top:4px;padding:0 8px;border:var(--border-hairline) solid var(--line-highlight);color:var(--text-highlight);font-size:var(--size-label);letter-spacing:var(--tracking-label);line-height:20px}
 .chat-field{flex:1;position:relative;min-width:0}
+.chat-send{margin-top:1px}
 /* The ghost text is decoration: clicks fall through to the textarea (caret placement); only the TAB badge takes it. */
 .chat-field .ghost{position:absolute;z-index:2;left:0;top:4px;right:0;color:var(--text-placeholder);font-size:var(--size-message-reading);line-height:var(--leading-field);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;font-family:var(--font-text)}
 .chat-field .ghost kbd{pointer-events:auto;cursor:pointer;font:var(--size-meta-compact) var(--font-mono);border:var(--border-hairline) solid var(--line-default);padding:0 4px;color:var(--text-label);margin-left:6px;vertical-align:1px}

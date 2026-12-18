@@ -62,4 +62,8 @@ export const NO_BRUSH = {
   "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
   "dialog-frame": "var(--line-brand)", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
   "dialog-seal-size": "0px", "scroll-edge": "none",
+  // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap
+  "key-height": "28px", "key-cut": "6px", "key-line": "var(--accent-primary)", "key-fill": "var(--surface-field)",
+  "key-label": "var(--text-accent)", "key-cap-fill": "var(--accent-primary)", "key-cap-ink": "var(--text-on-solid)",
+  "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg",
 } as const satisfies Part;

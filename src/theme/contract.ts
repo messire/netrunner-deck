@@ -249,6 +249,11 @@ export const TOKEN_GROUPS = {
     "dialog-frame": "color", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
     "scroll-edge": "shadow"
   },
+  /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */
+  key: {
+    "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-label": "color",
+    "key-cap-fill": "color", "key-cap-ink": "color", "key-cap-cut": "length", "key-cap-mask": "image", "key-cap-tilt": "any"
+  },
   /** QuotaBar geometry and the strength of its glow (docs/ui.md › QuotaBar). */
   quota: {
     "quota-segment": "length", "quota-gap": "length", "quota-segment-min": "length", "quota-height": "length",

@@ -562,6 +562,17 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "dialog-seal": asset(`seal-${mode}.webp`),
     "dialog-seal-size": "18px",
     "scroll-edge": `0 0 7px 1px ${a("shade", dark ? ".7" : ".35")}`,
+    // KeyButton (#38): ink label on the control's paper, a brushed rim, ENTER as a small vermilion hanko
+    "key-height": "28px",
+    "key-cut": "0px",
+    "key-line": p("rule-quiet"),
+    "key-fill": p("paper-2"),
+    "key-label": p("ink"),
+    "key-cap-fill": p("vermilion"),
+    "key-cap-ink": p("on-fill"),
+    "key-cap-cut": "0px",
+    "key-cap-mask": asset("mask-key-cap.svg"),
+    "key-cap-tilt": "-2deg",
   };
 
   return {

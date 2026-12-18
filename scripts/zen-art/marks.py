@@ -108,6 +108,26 @@ def stamp_square(seed, s=24, inset=1.2, rough=0.5):
             pts.append((x + d * nx / ln, y + d * ny / ln))
     return ring(pts)
 
+def stamp_rect(seed, w, h, inset=0.8, rough=0.4):
+    """An oblong seal (a name seal): straight-ish sides, corners pulled in, a ragged ink edge."""
+    rng = random.Random(seed)
+    nz = noise1d(rng, 7, 3.0)
+    pts, n = [], 22
+    a, b, c, d = inset, w - inset, inset, h - inset
+    sides = [(a, c, b, c), (b, c, b, d), (b, d, a, d), (a, d, a, c)]
+    k = 0
+    for (x0, y0, x1, y1) in sides:
+        for i in range(n):
+            t = i / n
+            x, y = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+            pull = (1 - math.sin(math.pi * t)) ** 8
+            x += (w / 2 - x) * pull * 0.04; y += (h / 2 - y) * pull * 0.12
+            o = rough * nz(k / (4 * n)); k += 1
+            nx, ny = (y1 - y0), -(x1 - x0)
+            ln = math.hypot(nx, ny) or 1
+            pts.append((x + o * nx / ln, y + o * ny / ln))
+    return ring(pts)
+
 def stamp_round(seed, s=24, inset=1.2, rough=0.06):
     return disc(seed, s / 2, s / 2, s / 2 - inset, n=56, rough=rough)
 
@@ -236,3 +256,6 @@ for name, (paths, w, h) in STROKES.items():
 with open(os.path.join(ROOT, "src/theme/themes/zen/lines.ts"), "w") as f:
     f.write("\n".join(lines) + "\n")
 print("marks written")
+
+# ---- the key cap of KeyButton (#38): ENTER pressed as an oblong hanko ------------------
+mask_file("mask-key-cap", [(stamp_rect(911, 52, 20), 1.0)], 52, 20)

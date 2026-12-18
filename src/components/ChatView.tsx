@@ -19,7 +19,7 @@ import { setState as setPendingState, settle, taken, type Pending } from "../pen
 import { subAgents } from "../subagents";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, CardActions, Option, cursorAfter, type ButtonVariant } from "../ui";
+import { ActionCard, Button, CardActions, KeyButton, Option, cursorAfter, type ButtonVariant } from "../ui";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
 const MODE_VARIANT: Record<string, ButtonVariant> = {
@@ -350,9 +350,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
     queueMicrotask(() => { grow(); input.focus(); });
   };
+  /** What Enter and the SEND button both check: something to send. */
+  const canSend = () => !!draft().trim() || pasted().length > 0 || files().length > 0;
+  // A send to the CLI's own input awaits it before the draft is cleared: a second press meanwhile is dropped.
+  let typing = false;
   const send = async () => {
     const text = draft().trim();
-    if (!text && !pasted().length && !files().length) return;
+    if (!canSend() || typing) return;
     if (headless()) {
       const images = pasted().map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ media_type: m[1], data: m[2] }));
       const list = files();
@@ -387,6 +391,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       await deliver(pane, msg.id, body);
       return;
     }
+    typing = true;
     try {
       if (text) await api.sendText(p.paneId, text);
       await api.sendKeys(p.paneId, ["enter"]);
@@ -396,6 +401,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setTimeout(readHint, 600); setTimeout(readHint, 2000);
       input.style.height = "";
     } catch (e) { setError(String(e)); }
+    finally { typing = false; }
   };
   // The agent's input holds the images as `[Image #N]` placeholders; one
   // backspace there removes the last one (the CLI's cursor sits at its end),
@@ -809,9 +815,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             <textarea ref={input} rows={1} value={draft()} placeholder={ghost() ? "" : "message"}
               onInput={(e) => { setDraft(e.currentTarget.value); histAt = -1; grow(); }} onScroll={syncHl} onKeyDown={onKey} onPaste={onPaste} spellcheck={false} />
           </div>
+          <KeyButton class="chat-send" keyName={wording.comms.sendKey} label={wording.comms.send} shortcut="Enter" disabled={!canSend()}
+            onClick={() => { void send(); input.focus(); }} />
         </div>
         <div class="chat-hints">
-          <span><b>Enter</b> send · <b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {wording.comms.abortKey} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
+          <span><b>Shift+Enter</b> newline · <b>↑↓</b> history · <Show when={!headless()}><b>Tab</b> take suggestion · </Show><b>Esc</b> {wording.comms.abortKey} · <b>Ctrl+V</b> image<Show when={headless()}> · <b>+</b> or drop · files</Show></span>
           <span class="sp" />
           <Show when={mode().rest}>{(st) => <span class="cli-status" title="the CLI's status line">{st()}</span>}</Show>
         </div>
