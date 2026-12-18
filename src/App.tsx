@@ -342,6 +342,8 @@ export default function App() {
     api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(wording.errors.removeIdentity(e)));
   /** "+ ADD ACCOUNT": the sign-in card for the accounts' server. */
   const [addAccountFor, setAddAccountFor] = createSignal<string | null | undefined>(undefined);
+  /** The account the sign-in dialog signs in again (null: a new one). */
+  const [reloginEmail, setReloginEmail] = createSignal<string | null>(null);
 
   // ---- M3: tree actions, context menus, palette, hotkeys -------------------
   // Action failures (Herdr refused, link down) show in the title bar for a while.
@@ -1252,6 +1254,7 @@ export default function App() {
         onRefreshAccounts={() => refetchAccounts()}
         accountsServer={accountsServerName()}
         onAddAccount={() => setAddAccountFor(accountsServer())}
+        onReloginAccount={(email) => { setReloginEmail(email); setAddAccountFor(accountsServer()); }}
         onWorkspaceMenu={workspaceMenu}
         onTabMenu={tabMenu}
         onPaneMenu={paneMenu}
@@ -1352,8 +1355,8 @@ export default function App() {
       <Reveal as="window" when={overlay() === "palette"}><Palette title={lexicon.sections.commandInterface} items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={overlay() === "accounts"}><Palette title={lexicon.sections.identities} items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={addAccountFor() !== undefined}>
-        <AddIdentityDialog server={addAccountFor() ?? null} where={accountsServerName()}
-          onAdded={(list) => { setAccounts(list); refetchAccounts(); }} onClose={() => setAddAccountFor(undefined)} />
+        <AddIdentityDialog server={addAccountFor() ?? null} where={accountsServerName()} again={reloginEmail()}
+          onAdded={(list) => { setAccounts(list); refetchAccounts(); }} onClose={() => { setAddAccountFor(undefined); setReloginEmail(null); }} />
       </Reveal>
     </div>
   );
@@ -1365,13 +1368,15 @@ export default function App() {
  * dialog closed still updates the list, but no longer closes anything (a dialog opened
  * again meanwhile is another one).
  */
-function AddIdentityDialog(p: { server: string | null; where: string | undefined; onAdded: (list: AccountList) => void; onClose: () => void }) {
+function AddIdentityDialog(p: { server: string | null; where: string | undefined; again?: string | null; onAdded: (list: AccountList) => void; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false);
   let open = true;
   onCleanup(() => { open = false; });
   return (
     <Dialog onClose={() => p.onClose()} busy={busy()} class="signin-box">
-      <SignInCard server={p.server} where={p.where} title={lexicon.actions.identity.add} intro={wording.signIn.another} onBusy={setBusy}
+      <SignInCard server={p.server} where={p.where} onBusy={setBusy}
+        title={p.again ? wording.signIn.againTitle : lexicon.actions.identity.add}
+        intro={p.again ? wording.signIn.again(p.again) : wording.signIn.another}
         onDone={(list) => { p.onAdded(list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
     </Dialog>
   );

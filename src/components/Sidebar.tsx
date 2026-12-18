@@ -34,6 +34,8 @@ interface Props {
   accountsServer?: string;
   /** "+": sign in to another account on that machine. */
   onAddAccount?: () => void;
+  /** An account whose stored sign-in no longer works: sign in to it again. */
+  onReloginAccount?: (email: string) => void;
   /** Account number of the switch in flight, null/undefined when idle. */
   switching?: number | null;
   switchError?: SwitchError | null;
@@ -386,6 +388,11 @@ export default function Sidebar(p: Props) {
                     </Show></span>
                     <Show when={a.active} fallback={<span class="tag">{busy() ? wording.sidebar.switching : ""}</span>}><span class="act">◆ {lexicon.states.active}</span></Show></div>
                   <Show when={failed()}>{(m) => <div class="micro" style="color:var(--text-danger)" title={m()}>{wording.sidebar.switchFailed(m())}</div>}</Show>
+                  <Show when={p.onReloginAccount && a.usageStatus === "relogin"}>
+                    <div class="micro click" style="color:var(--text-danger)" title={wording.sidebar.reloginHint}
+                         onClick={(e) => { e.stopPropagation(); p.onReloginAccount?.(a.email); }}
+                         onDblClick={(e) => e.stopPropagation()}>{wording.sidebar.relogin}</div>
+                  </Show>
                   <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                   <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
                 </div>

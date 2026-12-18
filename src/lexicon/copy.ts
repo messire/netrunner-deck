@@ -117,6 +117,8 @@ export function buildWording(t: Terms) {
       switchFailed: (e: string) => `${messages.identity.switchFailed}: ${e}`,
       addIdentity: `+ ${actions.identity.add}`,
       addIdentityHint: `add ${identity}: sign in to Claude on this machine`,
+      relogin: "SIGN-IN LOST · SIGN IN AGAIN",
+      reloginHint: `the stored sign-in of this ${identity} no longer works: sign in again, the name stays`,
       quotaReset: `${quota} resets in`,
       map: {
         executing: states.executing.toLowerCase(), input: states.inputRequired.toLowerCase(), active: states.active.toLowerCase(), standby: states.standby.toLowerCase(),
@@ -396,6 +398,8 @@ export function buildWording(t: Terms) {
     signIn: {
       noIdentity: `This machine has no Claude ${identity} for the ${run}. Sign in once; the ${identity} stays on this machine.`,
       another: `Sign in to add another Claude ${identity} on this machine. It is kept next to the others; switch to it in ${sections.identities}.`,
+      againTitle: "SIGN IN AGAIN",
+      again: (email: string) => `Sign in again as ${email}. Its stored sign-in no longer works; the new one replaces it, and the name and place in ${sections.identities} stay.`,
     },
 
     vault: {
