@@ -2,8 +2,9 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
-## Unreleased
+## [0.23.0] — 2026-12-18
 - New theme Classic (DECK CONFIG › OPTICS / PREFERENCES › APPEARANCE): a calm IDE look in Light (white work area, light grey panels, blue accent) and Dark (dark work area, graphite panels, muted blue). Light and Dark switch on their own, System follows the OS, the choice is kept after a restart. Thin borders, small radii, outline icons for the views, chevrons for folding, no textures, glow or animation. Session states have their own shape (● working, ▲ input required, ◆ active, ○ idle, □ shell) in the tree, the map and its legend. With Classic, Deck speaks Standard words unless you picked a terminology yourself; a picked one is never reset by a theme or mode switch. Existing settings do not change.
+- Chat: scrolling up no longer leaves blank gaps where Claude's replies were; the earlier messages show at once. A long new reply is no longer cut off after it slides in.
 
 ## [0.22.0] — 2026-12-18
 - DECK CONFIG › OPTICS: theme, colour mode and lexicon are three separate settings. New theme Zen (Dark and Light) with its own Zen lexicon; Netrunner Dark with the Netrunner lexicon looks as before. A Standard lexicon uses plain words.
