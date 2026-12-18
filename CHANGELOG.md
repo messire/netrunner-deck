@@ -9,7 +9,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - Limits on automatic work, per node (`deck-server work limits`): 10 messages in a row from a run to one worker without you, workers at most 3 deep, 8 workers working at once. At a limit the run stops and tells you; your next message lets it go on.
 - A message one run writes into another run's worker is marked with its sender.
 - What a worker run asks you (a permission, a question) is also shown in the chat of the run at the top of its chain, marked INPUT REQUIRED · its name; answer it there, the answer goes to the worker. A worker that finishes no longer raises an alert or makes Deck jump to it: its starter is told. The lines deck-server writes into a chat itself (worker signals, a message from another run) show as notes, not as your messages.
-- Windows: a deck-server started without `HOME` (by Windows itself) now finds the chat history. Before, such a server sent none: your message stayed RECEIVED under the reply and the reply kept flickering. Needs the updated deck-server.
+- Windows: a deck-server started without `HOME` (by Windows itself) now finds the chat history. Before, such a server sent none: your message stayed RECEIVED under the reply and the reply kept flickering. Deck also reads the history itself when a server on this PC sends none, so chats on a not yet updated local deck-server are right too.
 - Zen: new backgrounds "The ronin's way" in Light and Dark: bamboo on the left, the ronin before the mountains in the middle (sun by day, moon by night), a pagoda among pines on the right (its windows lit at night). They sit in the window like Netrunner's pictures; the old landscape and its mist are gone.
 
 ## [0.23.0] — 2026-12-18

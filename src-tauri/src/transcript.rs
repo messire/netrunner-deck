@@ -163,7 +163,13 @@ fn served(
                 Err(err.to_string())
             }
         });
-        if !unknown {
+        // A local server that says "nothing there" for a transcript this
+        // machine has (a deck-server on Windows started without HOME, before
+        // it looked in USERPROFILE): read the file here instead.
+        let blind = !rt.is_remote()
+            && matches!(&result, Ok(chunk) if chunk.len == 0)
+            && find_transcript(session_id).is_some();
+        if !unknown && !blind {
             return result;
         }
         mark_unsupported(app, server);
@@ -195,6 +201,15 @@ fn stat_on(
                     let ms = st.get("mtime_ms").and_then(|x| x.as_u64()).unwrap_or(0);
                     out.insert(id.clone(), (len, ms));
                 }
+            }
+            // The same blind local server (see `served`): the files are here.
+            let blind = !rt.is_remote()
+                && session_ids.iter().any(|id| {
+                    out.get(id).map_or(true, |(len, _)| *len == 0) && find_transcript(id).is_some()
+                });
+            if blind {
+                mark_unsupported(app, server);
+                return Ok(None);
             }
             Ok(Some(out))
         }
