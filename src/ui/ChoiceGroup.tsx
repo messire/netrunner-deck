@@ -34,13 +34,15 @@ export function ChoiceGroup<T extends string>(p: {
   value: T | null;
   onChange: (id: T) => void;
   size?: ControlSize;
+  /** The checked value is only shown, not chosen (e.g. a family's own lexicon): picking it still calls onChange. */
+  inherited?: boolean;
 }) {
   const els = new Map<T, HTMLButtonElement>();
   const ids = () => p.items.map((i) => i.id);
   const item = (id: T) => p.items.find((i) => i.id === id);
   const usable = (id: T) => !item(id)?.disabled;
   const stop = () => (p.value !== null && ids().includes(p.value) ? p.value : ids().find(usable) ?? ids()[0]);
-  const pick = (id: T) => { if (usable(id) && id !== p.value) p.onChange(id); };
+  const pick = (id: T) => { if (usable(id) && (id !== p.value || p.inherited)) p.onChange(id); };
 
   const onKey = (e: KeyboardEvent, id: T) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;

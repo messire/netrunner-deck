@@ -8,6 +8,7 @@ import type { ModePreference } from "../appearance";
 import { validateVariant } from "./validate";
 import { netrunner } from "./themes/netrunner";
 import { zen } from "./themes/zen";
+import { classic } from "./themes/classic";
 import { plain } from "./fixtures/plain";
 
 export { DEFAULT_THEME };
@@ -41,6 +42,12 @@ export class ThemeRegistry {
   }
 
   get(id: string): ThemeFamily | undefined { return this.families.get(id); }
+
+  /** The family shown for a stored id: it, or the default when it is unknown or has no complete mode. */
+  shownFamily(id: string): ThemeFamily | undefined {
+    const f = this.families.get(id);
+    return f && this.modes(id).length ? f : this.families.get(DEFAULT_THEME);
+  }
 
   /** Modes of a family that are complete. */
   modes(id: string): ColorMode[] {
@@ -80,5 +87,5 @@ export class ThemeRegistry {
 export const FIXTURES_ENABLED = !!import.meta.env?.DEV || import.meta.env?.MODE === "test";
 
 /** Deck's registry. */
-export const registry = new ThemeRegistry(FIXTURES_ENABLED ? [netrunner, zen, plain] : [netrunner, zen]);
+export const registry = new ThemeRegistry(FIXTURES_ENABLED ? [netrunner, zen, classic, plain] : [netrunner, zen, classic]);
 if (registry.problems.size && typeof console !== "undefined") for (const [k, p] of registry.problems) console.error(`theme ${k} is incomplete:`, p);

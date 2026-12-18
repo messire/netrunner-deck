@@ -39,7 +39,7 @@ export default function AppearancePage() {
         </div>
         <span class="lbl">{lexicon.appearance.lexicon}</span>
         <div class="looks-row">
-          <ChoiceGroup label={lexicon.appearance.lexicon} items={view().lexicons.items} value={view().lexicons.value} onChange={setLexiconPreference} />
+          <ChoiceGroup label={lexicon.appearance.lexicon} items={view().lexicons.items} value={view().lexicons.value} inherited={view().lexicons.inherited} onChange={setLexiconPreference} />
           <span class="micro" aria-live="polite">{view().lexicons.note ?? ""}</span>
         </div>
       </div>

@@ -7,6 +7,7 @@ import { cssFor, firstPaintVariant } from "./src/theme/css";
 import { bootScript } from "./src/theme/boot";
 import { netrunner } from "./src/theme/themes/netrunner";
 import { zen } from "./src/theme/themes/zen";
+import { classic } from "./src/theme/themes/classic";
 import { plain } from "./src/theme/fixtures/plain";
 
 // The build line at the bottom of the window: version, commit, build time.
@@ -25,7 +26,7 @@ const dirty = !process.env.DECK_BUILD_COMMIT && git("status --porcelain --untrac
 // before the first render (firstPaintVariant, src/theme/css.ts; theme-boot.js does the same).
 const firstPaint = firstPaintVariant(netrunner.variants.dark!);
 const firstPaintTheme = (dev: boolean) => {
-  const boot = bootScript(dev ? [netrunner, zen, plain] : [netrunner, zen]);
+  const boot = bootScript(dev ? [netrunner, zen, classic, plain] : [netrunner, zen, classic]);
   return {
     name: "deck-first-paint-theme",
     transformIndexHtml: () => [

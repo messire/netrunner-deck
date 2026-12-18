@@ -119,3 +119,14 @@ describe("appearance view: from the registries", () => {
     expect(c.lexicons).toEqual(b.lexicons);
   });
 });
+
+describe("appearance view: a family's own lexicon (#40)", () => {
+  it("nothing chosen: the family's set is checked as inherited, so picking it stores it", () => {
+    const own: ThemeFamily = { ...plain, id: "own-words", name: "Own", fixture: false, lexicon: "standard" };
+    const v = view({ theme: "own-words", mode: "dark", lexicon: null }, { families: [netrunner, own] });
+    expect(v.lexicons.value).toBe("standard");
+    expect(v.lexicons.inherited).toBe(true);
+    expect(view({ theme: "own-words", mode: "dark", lexicon: "standard" }, { families: [netrunner, own] }).lexicons.inherited).toBe(false);
+    expect(view({ ...NR, lexicon: null }).lexicons.value).toBe("netrunner");
+  });
+});
