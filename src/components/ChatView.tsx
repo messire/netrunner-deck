@@ -15,6 +15,7 @@ import { serverOf } from "../servers";
 import AskCard from "./AskCard";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } from "../agent";
 import AgentsPanel from "./AgentsPanel";
+import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -53,6 +54,8 @@ const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { asy
  * and pasted-image thumbnails live here and come back when its tab is selected.
  */
 const drafts = new Map<string, { text: string; pasted: string[] }>();
+/** Sent messages the transcript does not show yet, per pane (kept while another tab is shown). */
+const pendings = new Map<string, Pending[]>();
 /**
  * Files attached for the next message, per pane (src/attach.ts). Module-level
  * so an upload keeps reporting into its own pane while another tab is shown.
@@ -142,6 +145,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     setChat(cur.builder.state());
   };
   const [error, setError] = createSignal<string | null>(null);
+  // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
+  const [pend, setPendRaw] = createSignal<Pending[]>(pendings.get(p.paneId) ?? []);
+  const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => {
+    const next = f(pendings.get(pane) ?? []);
+    if (next.length) pendings.set(pane, next); else pendings.delete(pane);
+    if (pane === p.paneId) setPendRaw(next);
+  };
+  createEffect(on(() => p.paneId, (pane) => setPendRaw(pendings.get(pane) ?? []), { defer: true }));
+  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items))));
+  createEffect(on(() => live()?.echo.n, () => { const e = live()?.echo; if (e?.text) setPend((l) => taken(l, e.text)); }, { defer: true }));
   const [truncated, setTruncated] = createSignal(false);
   // The transcript has been read once for the session shown (until then the
   // live reply is not shown on its own, without the history above it).
@@ -154,7 +167,21 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   let disposed = false;
 
   // `※ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
-  const footers = createMemo(() => turnFooters(chat().items));
+  // Editing a sent message (headless): the message, and where the
+  // conversation goes back to (`at`, null = it was the first message).
+  const [editing, setEditing] = createSignal<{ key: string; at: string | null; before: string } | null>(null);
+  // Sent an edit: the edited message and what followed it are hidden until
+  // the transcript has the new branch (the builder drops the old one then).
+  const [cut, setCut] = createSignal<string | null>(null);
+  const shown = createMemo(() => {
+    const items = chat().items;
+    const k = cut();
+    const at = k ? items.findIndex((it) => it.key === k) : -1;
+    return at < 0 ? items : items.slice(0, at);
+  });
+  createEffect(on(() => chat().items, (items) => { const k = cut(); if (k && !items.some((it) => it.key === k)) setCut(null); }));
+  createEffect(on(() => p.paneId, () => { setEditing(null); setCut(null); }, { defer: true }));
+  const footers = createMemo(() => turnFooters(shown()));
   // The meter after a turn (ADR 0007): context used / window on every turn;
   // the plan's 5-hour use on the last one (live, or the server's figure).
   const lastFooter = createMemo(() => Math.max(-1, ...footers().keys()));
@@ -286,6 +313,43 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   createEffect(on(() => chat().items.length, () => { if (atBottom()) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight })); }));
 
+  const deliver = async (pane: string, id: string, body: { text: string; images: unknown[] }) => {
+    try {
+      await api.agentCall(pane, "send", body);
+      setPend((l) => l.map((m) => (m.id === id && m.state === "sending" ? { ...m, state: "queued" } : m)), pane);
+    } catch (e) {
+      setPend((l) => setPendingState(l, id, "failed", String(e)), pane);
+    }
+  };
+  // Bodies of sent messages, to send one again after a failure.
+  const bodies = new Map<string, { text: string; images: unknown[] }>();
+  const retry = (m: Pending) => {
+    const body = bodies.get(m.id);
+    if (!body) return;
+    setPend((l) => setPendingState(l, m.id, "sending"));
+    void deliver(p.paneId, m.id, body);
+  };
+  /** A sent message into the input, to be changed and sent again in its place. */
+  const startEdit = (it: ChatItem) => {
+    if (it.kind !== "user" || it.at === undefined) return;
+    setEditing({ key: it.key, at: it.at, before: editing() ? editing()!.before : draft() });
+    setDraft(it.text);
+    queueMicrotask(() => { grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
+  };
+  const cancelEdit = () => {
+    const e = editing();
+    if (!e) return;
+    setEditing(null);
+    setDraft(e.before);
+    queueMicrotask(grow);
+  };
+  /** A failed message back into the input. */
+  const unsend = (m: Pending) => {
+    setPend((l) => l.filter((x) => x.id !== m.id));
+    bodies.delete(m.id);
+    setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
+    queueMicrotask(() => { grow(); input.focus(); });
+  };
   const send = async () => {
     const text = draft().trim();
     if (!text && !pasted().length && !files().length) return;
@@ -295,13 +359,32 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       if (list.some((a) => a.error)) { setError(wording.comms.uploadFailed); return; }
       if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
       const pane = p.paneId;
-      try {
-        await api.agentCall(pane, "send", { text: withAttachments(text, list.map((a) => a.path!)), images });
-        lastSent = text;
-        setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
-        setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
-        input.style.height = "";
-      } catch (e) { setError(String(e)); }
+      const edit = editing();
+      // Shown at once, dimmed; the input is free for the next message.
+      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, images: pasted(), files: list.map((a) => a.name), at: Date.now(), state: "sending" };
+      const body = { text: withAttachments(text, list.map((a) => a.path!)), images };
+      setPend((l) => [...l, msg], pane);
+      bodies.set(msg.id, body);
+      lastSent = text;
+      setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
+      setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
+      input.style.height = "";
+      if (atBottom()) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+      if (edit) {
+        setEditing(null);
+        setCut(edit.key);
+        try {
+          if (status() !== "idle") await api.agentCall(pane, "interrupt");
+          if (!(await waitIdle(10_000))) throw new Error(wording.comms.editStuck);
+          await api.agentCall(pane, "rewind", { ...body, at: edit.at ?? "" });
+          setPend((l) => l.map((m) => (m.id === msg.id && m.state === "sending" ? { ...m, state: "queued" } : m)), pane);
+        } catch (e) {
+          setCut(null);
+          setPend((l) => setPendingState(l, msg.id, "failed", String(e)), pane);
+        }
+        return;
+      }
+      await deliver(pane, msg.id, body);
       return;
     }
     try {
@@ -377,7 +460,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (e.key === "Tab" && !e.shiftKey && takeGhost()) { e.preventDefault(); return; }
     if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void send(); }
     else if (e.key === "Backspace" && !draft() && pasted().length) { e.preventDefault(); dropLastImage(); }
-    else if (e.key === "Escape") { void (headless() ? api.agentCall(p.paneId, "interrupt") : api.sendKeys(p.paneId, ["escape"])).catch(() => {}); }
+    else if (e.key === "Escape") {
+      if (editing()) { e.preventDefault(); cancelEdit(); return; }
+      if (headless()) void interrupt(); else void api.sendKeys(p.paneId, ["escape"]).catch(() => {});
+    }
   };
   // An image on the clipboard cannot travel as text: forward the CLI's own
   // image-paste key (Alt+V on Windows, Ctrl+V elsewhere) to the pane and
@@ -510,7 +596,20 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const agentMode = () => live()?.permissionMode ?? "default";
   const [modelMenu, setModelMenu] = createSignal(false);
   const [modeMenu, setModeMenu] = createSignal(false);
-  const interrupt = () => api.agentCall(p.paneId, "interrupt").catch((e) => setError(String(e)));
+  const interrupt = async () => {
+    const wasWorking = status() !== "idle";
+    try { await api.agentCall(p.paneId, "interrupt"); } catch (e) { setError(String(e)); return; }
+    // Like Claude Code: the message the stopped turn answered goes back to
+    // the input, to be added to and sent again in its place.
+    if (!wasWorking || editing() || draft().trim()) return;
+    const last = [...chat().items].reverse().find((it) => it.kind === "user");
+    if (last && last.kind === "user" && last.at !== undefined) startEdit(last);
+  };
+  const waitIdle = async (ms: number) => {
+    const until = Date.now() + ms;
+    while (status() !== "idle" && Date.now() < until) await new Promise((r) => setTimeout(r, 150));
+    return status() === "idle";
+  };
   const answer = async (requestId: string, response: Record<string, unknown>, then?: "acceptEdits") => {
     try {
       await api.agentCall(p.paneId, "respond", { request_id: requestId, response });
@@ -593,13 +692,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <span class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</span>
             </Show>
           </div></Show>
-          <Show when={!chat().items.length && !error() && !streaming() && !live()?.asks.length}><div class="chat-note chat-start">
+          <Show when={!shown().length && !pend().length && !error() && !streaming() && !live()?.asks.length}><div class="chat-note chat-start">
             <div>{wording.comms.none}</div>
             <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || wording.common.thisNode}</b> in <b>{pane()?.cwd || "its home folder"}</b>{wording.comms.noneHint}</div></Show>
           </div></Show>
-          <For each={chat().items}>{(it, i) => (
+          <For each={shown()}>{(it, i) => (
             <>
-              <Item it={it} enter={enters(it)} />
+              <Item it={it} enter={enters(it)} editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} />
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
                   <div class="turn-foot">※ {fmtDuration(f().ms)} · {wording.comms.turnComplete} {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
@@ -613,6 +712,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <div class="mdtext" innerHTML={md(text())} />
             </div></div>
           )}</Show>
+          <For each={pend()}>{(m) => (
+            <div class={`msg user pending ${m.state}`}><div class="bub">
+              <div class="who">YOU <span class="when">{clock(m.at)} · {wording.comms.pending[m.state === "queued" && status() === "idle" ? "sending" : m.state]}</span></div>
+              <Show when={m.text}><div class="utext"><UserText text={m.text} /></div></Show>
+              <Show when={m.images.length}><div class="chat-thumbs"><For each={m.images}>{(src) => <img class="thumb" src={src} />}</For></div></Show>
+              <Show when={m.files.length}><div class="chat-files sent"><For each={m.files}>{(name) => <div class="fchip ok"><span class="fn">{name}</span></div>}</For></div></Show>
+              <Show when={m.state === "failed"}>
+                <div class="pend-fail">{m.error}</div>
+                <CardActions align="end"><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button></CardActions>
+              </Show>
+            </div></div>
+          )}</For>
           <Show when={since() !== null}>
             <div class="chat-working"><Think size={28} /> {hint().activity || wording.comms.executing} <span class="mono">({elapsed()}{chat().pendingTools ? ` · ${wording.comms.toolsMicro(chat().pendingTools)}` : ""})</span></div>
           </Show>
@@ -663,6 +774,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             )}</For>
           </div>
         </Reveal>
+        <Show when={editing()}>
+          <div class="chat-editing"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span></div>
+        </Show>
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
@@ -722,13 +836,13 @@ function UserText(p: { text: string }) {
   return <For each={spans()}>{(s) => (s.kind === "text" ? s.text : s.kind === "code" ? <code>{codeBody(s)}</code> : <pre class="ublock"><code>{codeBody(s)}</code></pre>)}</For>;
 }
 
-function Item(p: { it: ChatItem; enter?: boolean }) {
+function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void }) {
   const it = p.it;
   switch (it.kind) {
     case "user":
       return (
-        <div class="msg user"><div class="bub">
-          <div class="who">YOU <span class="when">{clock(it.ts)}</span></div>
+        <div class={`msg user${p.editing ? " editing" : ""}`}><div class="bub">
+          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show></div>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
           <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>

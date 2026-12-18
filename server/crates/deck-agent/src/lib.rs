@@ -76,6 +76,12 @@ pub mod proto {
         match session {
             Session::New(id) => args.extend(["--session-id".into(), id.into()]),
             Session::Resume(id) => args.extend(["--resume".into(), id.into()]),
+            Session::ResumeAt(id, at) => args.extend([
+                "--resume".into(),
+                id.into(),
+                "--resume-session-at".into(),
+                at.into(),
+            ]),
         }
         if let Some(model) = model.filter(|m| !m.is_empty()) {
             args.extend(["--model".into(), model.into()]);
@@ -93,6 +99,9 @@ pub mod proto {
         New(&'a str),
         /// An existing one (`--resume`).
         Resume(&'a str),
+        /// An existing one, cut back to the message with this uuid
+        /// (`--resume-session-at`): what followed it is left out.
+        ResumeAt(&'a str, &'a str),
     }
 
     pub fn initialize() -> String {
@@ -248,6 +257,16 @@ pub enum Op {
     Resume {
         session_id: String,
     },
+    /// Edit a sent message: `claude` starts again on the same conversation
+    /// cut back to the message `at` (the one before the edited message; none
+    /// = the first message was edited: a new conversation), then gets
+    /// `text` (and `images`) as the next message. Only while idle:
+    /// interrupt first.
+    Rewind {
+        at: Option<String>,
+        text: String,
+        images: Vec<proto::Image>,
+    },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
     /// for this after an account switch or a sign-in).
@@ -357,6 +376,16 @@ impl Op {
                 }
                 Ok(Op::Resume { session_id })
             }
+            "rewind" => {
+                let at = text("at").filter(|a| !a.is_empty());
+                if let Some(at) = at.as_deref().filter(|a| !valid_session_id(a)) {
+                    return Err(format!("not a message id: {at}"));
+                }
+                let Op::Send { text, images } = Op::from_request("send", params)? else {
+                    unreachable!("send parses as Send")
+                };
+                Ok(Op::Rewind { at, text, images })
+            }
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
             other => Err(format!("unknown agent operation {other}")),
@@ -383,6 +412,9 @@ impl Op {
                 v
             }
             Op::Resume { session_id } => json!({ "op": "resume", "session_id": session_id }),
+            Op::Rewind { at, text, images } => {
+                json!({ "op": "rewind", "at": at, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
+            }
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
         }
@@ -448,7 +480,7 @@ impl Op {
                 lines
             }
             // The host handles these itself; nothing goes to `claude`.
-            Op::Resume { .. } | Op::Restart | Op::Upgrade => Vec::new(),
+            Op::Resume { .. } | Op::Rewind { .. } | Op::Restart | Op::Upgrade => Vec::new(),
         })
     }
 }
