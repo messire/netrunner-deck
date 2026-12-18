@@ -83,7 +83,12 @@ deck-server keeps the Claude Code accounts of its machine
   access token has expired the server refreshes it there (the refresh
   token rotates; a switch back hands the new tokens to Claude Code).
   Without that its usage froze at the figures of its last active moment.
-  A refused refresh shows the account as `relogin`;
+  A refused refresh shows the account as `relogin`. Tokens are checked
+  against their owner (profile endpoint, once per token): a `claude` still
+  running under the account switched away from may refresh it and write it
+  into Claude Code's files; those tokens go to their own slot and the
+  active login is written back. A slot whose tokens belong to another
+  account shows `relogin` and is not switched to;
 * methods: `list` (shape of `cswap list --json`, plus `managed`,
   `signedIn`), `switch {number}`, `remove {number}` (not the active one),
   `login.start`, `login.finish {login_id, code, activate?}`.

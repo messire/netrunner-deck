@@ -195,13 +195,23 @@ fn a_live_login_is_adopted_with_usage() {
     );
     assert_eq!(a["usageStatus"], "ok");
     assert_eq!(a["usage"]["fiveHour"]["pct"], 40.0);
-    let seen = fake.seen();
+    let usage_asks = || {
+        fake.seen()
+            .into_iter()
+            .filter(|r| r.url == USAGE_URL)
+            .count()
+    };
+    let seen: Vec<_> = fake
+        .seen()
+        .into_iter()
+        .filter(|r| r.url == USAGE_URL)
+        .collect();
     assert!(seen[0]
         .headers
         .contains(&("Authorization".into(), "Bearer a1".into())));
     // Cached: no second request.
     accounts.list().unwrap();
-    assert_eq!(fake.seen().len(), 1);
+    assert_eq!(usage_asks(), 1);
 }
 
 #[test]
@@ -528,4 +538,75 @@ fn known_folders_are_claudes_projects_that_exist() {
     assert_eq!(list[0]["git"], true);
     assert_eq!(list[1]["git"], false);
     assert!(known_folders(&paths()).is_empty());
+}
+
+fn profile_of(uuid: &str) -> Value {
+    json!({ "account": { "uuid": uuid, "email": "x@example.com" } })
+}
+
+#[test]
+fn another_accounts_tokens_written_live_go_to_their_own_slot() {
+    let p = paths();
+    let fake = Fake::default();
+    fake.answer(USAGE_URL, 200, usage_body(1.0));
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    accounts.list().unwrap();
+    live_login(&p, "u2", "two@example.com", "a2");
+    accounts.list().unwrap();
+    assert!(accounts.switch(1).unwrap().live_changed);
+    // A `claude` still running as account 2 refreshes its login and writes
+    // it into Claude Code's credentials, under account 1's identity.
+    fake.answer(PROFILE_URL, 200, profile_of("u2"));
+    let mut creds = read_json(&p.credentials()).unwrap().unwrap();
+    creds["claudeAiOauth"]["accessToken"] = json!("a2-stray");
+    creds["claudeAiOauth"]["refreshToken"] = json!("r-a2-stray");
+    write_json(&p.credentials(), &creds, true).unwrap();
+
+    let list = accounts.list().unwrap();
+    assert_eq!(list["activeAccountNumber"], 1);
+    let slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
+    let slot2 = read_json(&accounts.slot_path(2)).unwrap().unwrap();
+    assert_eq!(
+        slot1["claudeAiOauth"]["accessToken"], "a1",
+        "account 1 keeps its own"
+    );
+    assert_eq!(
+        slot2["claudeAiOauth"]["accessToken"], "a2-stray",
+        "the fresh tokens are account 2's"
+    );
+    let creds = read_json(&p.credentials()).unwrap().unwrap();
+    assert_eq!(
+        creds["claudeAiOauth"]["accessToken"], "a1",
+        "the chosen login is back"
+    );
+}
+
+#[test]
+fn a_slot_holding_another_accounts_login_is_not_switched_to() {
+    let p = paths();
+    let fake = Fake::default();
+    fake.answer(USAGE_URL, 200, usage_body(1.0));
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    accounts.list().unwrap();
+    live_login(&p, "u2", "two@example.com", "a2");
+    accounts.list().unwrap();
+    // Slot 1 got account 2's tokens (as an older server could do).
+    let mut slot1 = read_json(&accounts.slot_path(1)).unwrap().unwrap();
+    slot1["claudeAiOauth"]["accessToken"] = json!("a2-copy");
+    write_json(&accounts.slot_path(1), &slot1, true).unwrap();
+    fake.answer(PROFILE_URL, 200, profile_of("u2"));
+    for c in accounts.usage.lock().unwrap().values_mut() {
+        c.at = None;
+    }
+    let list = accounts.list().unwrap();
+    assert_eq!(list["accounts"][0]["usageStatus"], "relogin");
+    let err = accounts.switch(1).unwrap_err();
+    assert!(err.contains("one@example.com"), "{err}");
+    let creds = read_json(&p.credentials()).unwrap().unwrap();
+    assert_eq!(
+        creds["claudeAiOauth"]["accessToken"], "a2",
+        "login unchanged"
+    );
 }

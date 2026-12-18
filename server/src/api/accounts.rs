@@ -116,6 +116,14 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         "switch" => number().and_then(|n| {
             accounts()
                 .switch(n)
+                .inspect(|changed| {
+                    // The user's choice holds: AUTO-SWITCH waits its pause
+                    // before it may switch again (a limit reported by a
+                    // session still on the old login must not undo it).
+                    if changed.live_changed {
+                        last().at = Some(Instant::now());
+                    }
+                })
                 .map(restart_agents_if_changed)
                 .map(with_switched)
                 .map_err(failed)

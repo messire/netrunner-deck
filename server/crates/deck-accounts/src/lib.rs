@@ -451,6 +451,10 @@ pub fn account_from_profile(profile: &Value) -> Result<Value> {
     }))
 }
 
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
 fn expired(oauth: &Value, now: u64) -> bool {
     oauth
         .get("expiresAt")
@@ -552,6 +556,9 @@ pub struct Accounts<H: Http> {
     lock: Mutex<()>,
     usage: Mutex<HashMap<u32, UsageCache>>,
     logins: Mutex<HashMap<String, Pending>>,
+    /// Whose login each access token is (by its SHA-256), as the profile
+    /// endpoint said: asked once per token.
+    owners: Mutex<HashMap<String, String>>,
 }
 
 /// What a call changed: the active login is different now, so running
@@ -569,6 +576,7 @@ impl<H: Http> Accounts<H> {
             http,
             lock: Mutex::new(()),
             usage: Mutex::new(HashMap::new()),
+            owners: Mutex::new(HashMap::new()),
             logins: Mutex::new(HashMap::new()),
         }
     }
@@ -672,6 +680,47 @@ impl<H: Http> Accounts<H> {
         write_json(&self.paths.global_config, &config, false)
     }
 
+    /// The account (uuid) an access token signs in, from the profile
+    /// endpoint; `None` when it cannot tell (offline, refused, expired).
+    /// A `claude` that still runs under the account the machine switched
+    /// away from refreshes that login and writes it into Claude Code's
+    /// files: this is how such tokens are told from the active account's.
+    fn token_owner(&self, access: &str) -> Option<String> {
+        let key = hex(&Sha256::digest(access.as_bytes()));
+        if let Some(uuid) = self
+            .owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&key)
+        {
+            // "" = the endpoint refused this token: not asked again.
+            return Some(uuid.clone()).filter(|u| !u.is_empty());
+        }
+        let answer = self
+            .http
+            .request(
+                HttpRequest::get(PROFILE_URL)
+                    .bearer(access)
+                    .header("anthropic-beta", OAUTH_BETA),
+            )
+            .ok()?;
+        let uuid = match answer.status {
+            200 => serde_json::from_str::<Value>(&answer.body)
+                .ok()?
+                .pointer("/account/uuid")
+                .and_then(Value::as_str)
+                .filter(|u| !u.is_empty())?
+                .to_string(),
+            400..=499 if answer.status != 429 => String::new(),
+            _ => return None,
+        };
+        self.owners
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(key, uuid.clone());
+        Some(uuid).filter(|u| !u.is_empty())
+    }
+
     /// Brings the store in line with the live login: an account signed in
     /// by other means is adopted, the live (refreshed) tokens of the active
     /// account are kept in its slot, and the active slot is the live one.
@@ -703,6 +752,24 @@ impl<H: Http> Accounts<H> {
             }
             None => return Ok((active, slots, true)),
         };
+        // New live tokens for a known account: are they really its own?
+        // A `claude` still running under another stored account may have
+        // refreshed that one and written it here. Those tokens go to their
+        // own slot and the active account's login is written back, so one
+        // account's tokens never end up in another's slot.
+        if live_slot.is_some() && slots[index].data["claudeAiOauth"] != oauth {
+            let owner = str_of(&oauth, "accessToken").and_then(|t| self.token_owner(t));
+            if let Some(owner) = owner.filter(|o| Some(o.as_str()) != slots[index].uuid()) {
+                if let Some(real) = slots.iter_mut().find(|s| s.uuid() == Some(owner.as_str())) {
+                    real.data["claudeAiOauth"] = oauth;
+                    self.save_slot(real)?;
+                }
+                if let Some(slot) = active.and_then(|a| slots.iter().find(|s| s.number == a)) {
+                    self.write_live(slot)?;
+                }
+                return Ok((active, slots, true));
+            }
+        }
         let slot = &mut slots[index];
         let mut changed = slot.data["claudeAiOauth"] != oauth;
         if changed {
@@ -832,6 +899,15 @@ impl<H: Http> Accounts<H> {
         let token = str_of(&oauth, "accessToken")
             .ok_or_else(|| NoUsage::Failed("relogin".into()))?
             .to_string();
+        // A slot holding another account's login would show that account's
+        // figures under this name, and a switch to it would sign the
+        // machine in as the other one: it needs a new sign-in.
+        if self
+            .token_owner(&token)
+            .is_some_and(|owner| Some(owner.as_str()) != slot.uuid())
+        {
+            return Err(NoUsage::Failed("relogin".into()));
+        }
         let answer = self
             .http
             .request(
@@ -910,6 +986,9 @@ impl<H: Http> Accounts<H> {
         }
         let token: Value = serde_json::from_str(&answer.body).map_err(|_| NoUsage::Stale)?;
         let fresh = oauth_from_token(&token, None, now).map_err(|_| NoUsage::Stale)?;
+        if str_of(&fresh, "accountUuid").is_some_and(|u| Some(u) != slot.uuid()) {
+            return Err(NoUsage::Failed("relogin".into()));
+        }
         let mut oauth = slot.oauth().clone();
         for (key, value) in fresh.as_object().into_iter().flatten() {
             if !value.is_null() {
@@ -933,6 +1012,13 @@ impl<H: Http> Accounts<H> {
             if active == Some(number) {
                 false
             } else {
+                let owner = str_of(target.oauth(), "accessToken").and_then(|t| self.token_owner(t));
+                if owner.is_some_and(|o| Some(o.as_str()) != target.uuid()) {
+                    return Err(format!(
+                        "the stored sign-in of {} belongs to another identity: sign in to it again (ADD IDENTITY)",
+                        target.email()
+                    ));
+                }
                 self.write_live(target)?;
                 self.save_index(Some(number), &slots)?;
                 true

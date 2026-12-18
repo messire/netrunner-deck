@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- IDENTITIES: switching to an identity sticks. A chat still running under the previous identity could renew that sign-in and write it over the chosen one; deck-server then stored it under the wrong name, both cards showed the same figures, and the machine fell back to the other identity. Such a sign-in now goes back to its own identity and the chosen one stays. An identity whose stored sign-in got mixed up this way asks for a new sign-in instead of switching. After a switch by hand, AUTO-SWITCH waits 2 minutes before it may switch again.
 - Zen: the four views carry their own vermilion seals instead of ▞; fold arrows, the worktree lines and the + NEW RUN / NEW WORKTREE / OPEN REPOSITORY / ADD ACCOUNT buttons are brush strokes and open outlines.
 - Zen: labels on coloured marks and buttons are readable in both modes (ACTIVE on an account card, NEW WORKTREE, buttons and tags on hover and when pressed, inactive accounts, placeholders).
 - Zen: SESSION MAP states have their own shapes (working, input required, active, idle, shell), the same in the map and its legend; the current session is marked with a stroke under its cell.
