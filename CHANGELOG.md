@@ -2,6 +2,9 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
+## Unreleased
+- Zen: new backgrounds "The ronin's way" in Light and Dark: bamboo on the left, the ronin before the mountains in the middle (sun by day, moon by night), a pagoda among pines on the right (its windows lit at night). They sit in the window like Netrunner's pictures; the old landscape and its mist are gone.
+
 ## [0.23.0] — 2026-12-18
 - New theme Classic (DECK CONFIG › OPTICS / PREFERENCES › APPEARANCE): a calm IDE look in Light (white work area, light grey panels, blue accent) and Dark (dark work area, graphite panels, muted blue). Light and Dark switch on their own, System follows the OS, the choice is kept after a restart. Thin borders, small radii, outline icons for the views, chevrons for folding, no textures, glow or animation. Session states have their own shape (● working, ▲ input required, ◆ active, ○ idle, □ shell) in the tree, the map and its legend. With Classic, Deck speaks Standard words unless you picked a terminology yourself; a picked one is never reset by a theme or mode switch. Existing settings do not change.
 - Chat: scrolling up no longer leaves blank gaps where Claude's replies were; the earlier messages show at once. A long new reply is no longer cut off after it slides in.
