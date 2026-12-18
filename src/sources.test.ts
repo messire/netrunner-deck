@@ -26,6 +26,7 @@ describe("sources", () => {
   it("tells an older deck-server from other failures", () => {
     expect(sourceError("the server refused deck.archive.scan: not a deck machine method")).toMatch(/older than this Deck/);
     expect(sourceError("ssh: timeout")).toBe("ssh: timeout");
+    expect(sourceError("timed out waiting for the server to answer deck.archive.scan")).toMatch(/did not answer in time/);
   });
 
   it("gives untagged log entries to one server on this computer, a deck-server first", () => {

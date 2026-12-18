@@ -85,7 +85,7 @@ describe("server lists", () => {
   it("explains the common connect errors", () => {
     expect(hintOf("herdr server is not reachable at x: Access is denied. (os error 5)")).toMatch(/administrator/);
     expect(hintOf("herdr server is not reachable at x: The system cannot find the file specified. (os error 2)")).toMatch(/Nothing answers/);
-    expect(hintOf("timed out waiting for herdr to answer ping")).toMatch(/in time/);
+    expect(hintOf("timed out waiting for the server to answer ping")).toMatch(/in time/);
     expect(hintOf("something else")).toBeNull();
     expect(hintOf(null)).toBeNull();
   });

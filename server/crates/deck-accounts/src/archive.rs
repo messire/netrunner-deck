@@ -475,12 +475,18 @@ fn transcript_head_uncached(path: &Path) -> PromptInfo {
     let Ok(file) = std::fs::File::open(path) else {
         return info;
     };
-    // Not `read_to_string`: the cut can fall inside a letter, and that would
-    // lose the whole head, not only its last line.
+    // Line by line, so a found first prompt stops the read early (a scan
+    // asks this of thousands of transcripts). Bytes, not `read_line`: the cut
+    // at `HEAD_BYTES` can fall inside a letter.
+    let mut reader = BufReader::new(file.take(HEAD_BYTES));
     let mut bytes = Vec::new();
-    let _ = file.take(HEAD_BYTES).read_to_end(&mut bytes);
-    for line in String::from_utf8_lossy(&bytes).lines() {
-        let Ok(v) = serde_json::from_str::<Value>(line) else {
+    loop {
+        bytes.clear();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let Ok(v) = serde_json::from_slice::<Value>(bytes.trim_ascii()) else {
             continue;
         };
         if info.cwd.is_empty() {

@@ -33,6 +33,7 @@ export function sourceError(error: unknown): string {
   const e = String(error);
   if (/not a deck machine method|unknown method deck\.(harness|uplink|archive)|unknown machine method/i.test(e))
     return wording.errors.olderNode;
+  if (/timed out waiting for/i.test(e)) return wording.nodeErrors.timeout;
   return e;
 }
 

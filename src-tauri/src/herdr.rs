@@ -32,6 +32,21 @@ use crate::endpoint::{Endpoint, Stream};
 /// timeout on Windows, so the deadline is enforced by the caller instead.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// ARCHIVES' scan reads the head and tail of every transcript on the
+/// machine; the first one after Deck starts (cold caches, thousands of
+/// transcripts on a busy node) can take well over [`CALL_TIMEOUT`].
+pub const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long one request may take: [`SCAN_TIMEOUT`] for the archive scan,
+/// [`CALL_TIMEOUT`] for everything else.
+pub fn deadline_for(method: &str) -> Duration {
+    if method == "deck.archive.scan" {
+        SCAN_TIMEOUT
+    } else {
+        CALL_TIMEOUT
+    }
+}
+
 /// How many request/reply connections may be open at the same time.
 /// Herdr's listener is an `interprocess` local socket; on Windows a client
 /// that connects while no pipe instance is free gets `ERROR_PIPE_BUSY`.
@@ -55,7 +70,7 @@ pub enum HerdrError {
     Api { method: String, message: String },
     #[error("unexpected reply from the server: {0}")]
     Shape(String),
-    #[error("timed out waiting for herdr to answer {method}")]
+    #[error("timed out waiting for the server to answer {method}")]
     Timeout { method: String },
 }
 
@@ -104,13 +119,8 @@ pub fn config_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// Read timeout of request/reply connections (the call deadline covers it too).
+/// Least read timeout of request/reply connections (the call deadline covers it too).
 const CALL_READ_TIMEOUT: Duration = Duration::from_secs(20);
-
-/// Connection for one request/reply exchange (see [`call`]).
-fn connect(endpoint: &Endpoint) -> Result<Stream> {
-    connect_with(endpoint, Some(CALL_READ_TIMEOUT))
-}
 
 /// Connect to the server. `None` leaves reads unbounded, which the
 /// long-lived event stream needs: an idle subscription must not be torn
@@ -274,7 +284,7 @@ where
 /// Blocking: safe to call from a Tauri thread-pool command but never from the
 /// main thread. Bounded by [`CALL_TIMEOUT`] and [`MAX_CONCURRENT_CALLS`].
 pub fn call(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value> {
-    call_within(endpoint, method, params, CALL_TIMEOUT)
+    call_within(endpoint, method, params, deadline_for(method))
 }
 
 /// [`call`] with its own deadline (discovery pings use a short one).
@@ -286,14 +296,21 @@ pub fn call_within(
 ) -> Result<Value> {
     let owned_method = method.to_owned();
     let owned = endpoint.clone();
+    // The socket's own read timeout must not cut a long call short.
+    let read_timeout = timeout.max(CALL_READ_TIMEOUT);
     run_with_deadline(call_slots(endpoint), method, timeout, move || {
-        call_blocking(&owned, &owned_method, params)
+        call_blocking(&owned, &owned_method, params, read_timeout)
     })
 }
 
 /// The raw exchange: connect, write one request line, read one reply line.
-fn call_blocking(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value> {
-    let mut stream = connect(endpoint)?;
+fn call_blocking(
+    endpoint: &Endpoint,
+    method: &str,
+    params: Value,
+    read_timeout: Duration,
+) -> Result<Value> {
+    let mut stream = connect_with(endpoint, Some(read_timeout))?;
     let request = json!({ "id": next_id(), "method": method, "params": params });
     stream.write_all(serde_json::to_string(&request)?.as_bytes())?;
     stream.write_all(b"\n")?;
@@ -608,7 +625,7 @@ mod tests {
         assert!(started.elapsed() < HANG, "caller waited for the hung work");
         assert_eq!(
             result.unwrap_err().to_string(),
-            "timed out waiting for herdr to answer pane.read"
+            "timed out waiting for the server to answer pane.read"
         );
     }
 
