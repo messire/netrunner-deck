@@ -467,12 +467,12 @@ export default function App() {
     const now = deleteProgress();
     if (!q.length || !now) return null;
     const all = q.reduce((n, j) => n + j.plan.length, 0);
-    return { done: now.done, total: now.total, queued: q.length - 1, left: Math.max(0, all - now.done) };
+    return { left: Math.max(0, all - now.done) };
   });
   const archiveDeleting = createMemo(() => {
     const now = deleteProgress();
     const out: Record<string, string> = {};
-    for (const j of deleteQueue()) out[j.key] = now?.job === j.key ? wording.archives.deleting(now.done, now.total) : wording.archives.queued;
+    for (const j of deleteQueue()) out[j.key] = now?.job === j.key ? wording.archives.deleting(Math.max(0, now.total - now.done)) : wording.archives.queued;
     return out;
   });
   const archiveSummarize = (server: string, id: string) => archiveRun(`${server}|${id}`, api.archiveSummarize(id, server));

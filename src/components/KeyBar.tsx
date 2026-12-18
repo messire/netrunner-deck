@@ -8,7 +8,7 @@ import { wording } from "../lexicon/copy";
 
 /** Key hints: only keys Deck really handles (src/actions.ts), plus the mouse actions; the build on the right. */
 /** Background jobs shown above the keys while they run: archive deletes. */
-export interface JobLine { done: number; total: number; queued: number; left: number }
+export interface JobLine { left: number }
 
 export default function KeyBar(p: { tree?: Tree; selectedPane: string | null; account?: Account; waiting: number; server?: { name: string; kind: string; version: string | null }; jobs?: JobLine | null }) {
   const where = () => {
@@ -19,9 +19,7 @@ export default function KeyBar(p: { tree?: Tree; selectedPane: string | null; ac
     <div class="bottom">
     <Show when={p.jobs}>{(j) => (
       <div class="jobline">
-        <span class="on">▞ {wording.archives.jobDeleting(j().done, j().total)}</span>
-        <Show when={j().queued}><span>{wording.archives.jobQueued(j().queued)}</span></Show>
-        <span>{wording.archives.jobLeft(j().left)}</span>
+        <span class="on">▞ {wording.archives.jobDeleting(j().left)}</span>
       </div>
     )}</Show>
     <footer class="keys">

@@ -1387,5 +1387,5 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* Bottom: an optional line of background jobs (archive deletes) above the key bar. */
 .bottom{grid-column:1/-1;display:flex;flex-direction:column;min-width:0}
 .bottom>.keys{height:34px}
-.jobline{display:flex;align-items:center;gap:18px;padding:4px 14px;border-top:var(--border-hairline) solid var(--line-default);background:var(--surface-chrome);font:var(--size-code) var(--font-mono);color:var(--text-muted);white-space:nowrap;overflow:hidden}
+.jobline{display:flex;align-items:center;justify-content:flex-end;gap:18px;padding:4px 14px;border-top:var(--border-hairline) solid var(--line-default);background:var(--surface-chrome);font:var(--size-code) var(--font-mono);color:var(--text-muted);white-space:nowrap;overflow:hidden}
 .jobline .on{color:var(--text-accent)}
