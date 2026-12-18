@@ -66,6 +66,10 @@ After a crash or restart: recorded events are sent as above; acked ones are
 not sent again (they are in the conversation). An idle owner with acked,
 unprocessed events gets one short reminder line per server run.
 
+When the owner's own chat is closed for good, its events, owner links and
+counters are dropped at once: there is no one left to tell. The workers'
+results stay for the 7 days.
+
 Cleanup (at start and daily): an event is dropped when it is processed AND
 24 h passed since its ACK; a worker's results 7 days after it was closed,
 unless one of its events is not processed yet. Turn numbers are counted in that file, not in the running server, so they stay the same over a restart.
