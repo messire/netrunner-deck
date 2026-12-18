@@ -832,6 +832,38 @@ fn git_worktree_facts(cwd: &str) -> Option<(String, bool)> {
 /// and the `<id>/` side directory); with `remove_worktree`, also `git
 /// worktree remove --force` the entry's linked checkout first.
 pub fn delete(entry: &Entry, remove_worktree: bool) -> Result<Value, String> {
+    delete_with(entry, remove_worktree, &transcripts())
+}
+
+/// [`delete`] for many entries at once: `~/.claude/projects` is listed once
+/// for the whole batch instead of once per entry. Every entry is tried; the
+/// reply has one result per entry, in order (`{error}` where one failed).
+pub fn delete_many(items: &[(Entry, bool)]) -> Value {
+    let files = transcripts();
+    let mut deleted = 0u64;
+    let results: Vec<Value> = items
+        .iter()
+        .map(
+            |(entry, remove)| match delete_with(entry, *remove, &files) {
+                Ok(v) => {
+                    deleted += v
+                        .get("deleted_transcripts")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(0);
+                    v
+                }
+                Err(e) => json!({ "id": entry.id, "error": e }),
+            },
+        )
+        .collect();
+    json!({ "results": results, "deleted_transcripts": deleted })
+}
+
+fn delete_with(
+    entry: &Entry,
+    remove_worktree: bool,
+    files: &HashMap<String, Transcript>,
+) -> Result<Value, String> {
     let mut removed_path: Option<String> = None;
     if remove_worktree {
         let (root, path) = removable_worktree(entry)?;
@@ -841,7 +873,6 @@ pub fn delete(entry: &Entry, remove_worktree: bool) -> Result<Value, String> {
         let _ = git(&root, &["worktree", "prune"]);
         removed_path = Some(path);
     }
-    let files = transcripts();
     let mut deleted_files = 0;
     for sid in entry
         .sessions
@@ -982,6 +1013,8 @@ pub fn excerpt(id: &str) -> Result<String, String> {
 
 /// `deck.archive.scan {ScanInput}` → `{entries}`; `deck.archive.delete
 /// {entry, remove_worktree}` → `{removed_worktree, deleted_transcripts}`;
+/// `deck.archive.delete_many {items: [{entry, remove_worktree}]}` →
+/// `{results: [..], deleted_transcripts}` (one listing of the transcripts);
 /// `deck.archive.excerpt {id}` → `{text}`; `deck.archive.dir {path}` →
 /// `{exists}` (a restore checks the folder is still there).
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
@@ -1006,6 +1039,26 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             delete(&entry, remove)
+        }
+        "delete_many" => {
+            let items = params
+                .get("items")
+                .and_then(Value::as_array)
+                .ok_or("items is required")?
+                .iter()
+                .map(|it| {
+                    let entry: Entry = serde_json::from_value(
+                        it.get("entry").cloned().ok_or("entry is required")?,
+                    )
+                    .map_err(|e| format!("entry: {e}"))?;
+                    let remove = it
+                        .get("remove_worktree")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    Ok((entry, remove))
+                })
+                .collect::<Result<Vec<_>, String>>()?;
+            Ok(delete_many(&items))
         }
         "excerpt" => Ok(json!({ "text": excerpt(text("id")?)? })),
         "dir" => Ok(json!({ "exists": expand_home(text("path")?).is_dir() })),
@@ -1039,6 +1092,19 @@ mod tests {
             restored_workspace_id: None,
             server: None,
         }
+    }
+
+    #[test]
+    fn delete_many_answers_each_entry_and_keeps_going_after_a_failure() {
+        let main = entry(false, None, "/nowhere/repo");
+        let reply = delete_many(&[(main.clone(), true), (main, false)]);
+        let results = reply["results"].as_array().unwrap();
+        assert_eq!(results.len(), 2);
+        assert!(results[0]["error"]
+            .as_str()
+            .unwrap()
+            .contains("never removed"));
+        assert_eq!(results[1]["deleted_transcripts"], 0);
     }
 
     #[test]

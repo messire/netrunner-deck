@@ -949,6 +949,16 @@ async fn archive_delete(
 }
 
 #[tauri::command]
+async fn archive_delete_many(
+    app: AppHandle,
+    server: Option<String>,
+    steps: Vec<archive::DeleteStep>,
+    job: String,
+) -> Result<Value, String> {
+    blocking(move || archive::delete_many(&app, server.as_deref(), &steps, &job)).await
+}
+
+#[tauri::command]
 async fn archive_groups_get(app: AppHandle) -> Result<Vec<archive::RepoGroup>, String> {
     Ok(archive::groups(&app))
 }
@@ -1218,6 +1228,7 @@ pub fn run() {
             archive_close,
             archive_restore,
             archive_delete,
+            archive_delete_many,
             archive_summarize,
             archive_groups_get,
             archive_groups_set,

@@ -498,6 +498,13 @@ const fake = (() => {
           last_active_ms: now - 86400_000, prompt: "restyle the harness tab", prompts: 4, summary_state: "none", status: "closed", server: args.server }];
       }
       // "Personal" holds only repos of another machine: no server section here draws it.
+      case "archive_delete_many": {
+        const total = (args.steps as unknown[]).length;
+        for (let i = 1; i <= 4; i++) setTimeout(() => emit("deck://archive-delete", { job: args.job, done: Math.round((total * i) / 4), total }), i * 400);
+        await new Promise((r) => setTimeout(r, 1700));
+        emit("deck://archive", "changed");
+        return { deleted: total, failed: [] };
+      }
       case "archive_groups_get": return standGroups;
       case "archive_groups_set": standGroups = args.groups as typeof standGroups; return standGroups;
       // A fresh pull with PR links and a long title, and an older "already up to date" one.

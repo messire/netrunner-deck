@@ -304,6 +304,11 @@ export const api = {
     return server ? tagDeep(server, r) : r;
   },
   archiveDelete: (id: string, server: string, removeWorktree = false) => invoke<{ removed_worktree: string | null }>("archive_delete", { id, server: srv(server), removeWorktree }),
+  /** Many entries of `server`'s archive in one go (one scan); `job` tags the progress events. */
+  archiveDeleteMany: (server: string, steps: { id: string; removeWorktree: boolean }[], job: string) =>
+    invoke<{ deleted: number; failed: string[] }>("archive_delete_many", { server: srv(server), steps, job }),
+  onArchiveDeleteProgress: (cb: (p: { job: string; done: number; total: number }) => void): Promise<UnlistenFn> =>
+    listen<{ job: string; done: number; total: number }>("deck://archive-delete", (e) => cb(e.payload)),
   archiveSummarize: (id: string, server: string) => invoke<void>("archive_summarize", { id, server: srv(server) }),
   archiveGroupsGet: () => invoke<RepoGroup[]>("archive_groups_get"),
   archiveGroupsSet: (groups: RepoGroup[]) => invoke<RepoGroup[]>("archive_groups_set", { groups }),

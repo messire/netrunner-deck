@@ -31,7 +31,10 @@ export default function ArchiveView(p: {
   busy: string | null;
   error: string | null;
   onRestore: (server: string, id: string) => void;
-  onDeleteMany: (server: string, plan: { id: string; removeWorktree: boolean }[]) => void;
+  /** `key`: the button's own key; it shows the job's state while queued or running. */
+  onDeleteMany: (key: string, server: string, plan: { id: string; removeWorktree: boolean }[]) => void;
+  /** Delete jobs by button key: QUEUED, or the running one's progress. */
+  deleting: Record<string, string>;
   onSummarize: (server: string, id: string) => void;
   onRefresh: () => void;
   groups: RepoGroup[];
@@ -76,8 +79,9 @@ export default function ArchiveView(p: {
   // A repository's own checkout, shown under its name (none when only linked worktrees were seen).
   const repoPath = (r: RepoNode) => r.worktrees.find((w) => w.root)?.path ?? "";
 
-  const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: () => void }) => (
-    <Button variant="danger" size={q.size} confirm={lexicon.verbs.confirm} armed={armed() === q.k} disabled={busy()} title={q.title} onClick={(e) => { e.stopPropagation(); arm(q.k, q.onFire); }}>{q.label}</Button>
+  // A delete button whose job is queued or running shows that instead of its label.
+  const Danger = (q: { k: string; label: string; size?: "compact"; title?: string; onFire: (k: string) => void }) => (
+    <Button variant="danger" size={q.size} confirm={lexicon.verbs.confirm} armed={armed() === q.k} disabled={busy() || q.k in p.deleting} title={q.title} onClick={(e) => { e.stopPropagation(); arm(q.k, () => q.onFire(q.k)); }}>{p.deleting[q.k] ?? q.label}</Button>
   );
 
   const SessionRow = (q: { e: ArchiveEntry; src: string }) => {
@@ -96,7 +100,7 @@ export default function ArchiveView(p: {
         {(() => { const st = () => (q.e.status === "restored" ? wording.archives.restored(q.e.restored_workspace_id) : wording.archives.archived); return <span class={`ac-stat ${q.e.status}`} title={st()}>{st()}</span>; })()}
         <span class="ac-acts">
           <Button variant="success" size="compact" disabled={busy()} onClick={() => p.onRestore(q.src, q.e.id)} title={resumable(q.e) ? `workspace + claude --resume ×${resumable(q.e)}` : "reopen the folder only"}>{own() ? "…" : lexicon.actions.run.restore}</Button>
-          <Danger size="compact" k={`s:${q.src}:${q.e.id}`} label={lexicon.actions.run.delete} title={wording.archives.deleteRunHint} onFire={() => p.onDeleteMany(q.src, [{ id: q.e.id, removeWorktree: false }])} />
+          <Danger size="compact" k={`s:${q.src}:${q.e.id}`} label={lexicon.actions.run.delete} title={wording.archives.deleteRunHint} onFire={(k) => p.onDeleteMany(k, q.src, [{ id: q.e.id, removeWorktree: false }])} />
           <Show when={q.e.summary_state !== "pending"}>
             <Button size="compact" disabled={busy()} onClick={() => p.onSummarize(q.src, q.e.id)} title="shadow claude -p writes a 1–2 sentence description">{q.e.summary_state === "ready" ? "REWRITE" : "WRITE"}</Button>
           </Show>
@@ -124,7 +128,7 @@ export default function ArchiveView(p: {
         <span class="ac-acts">
           <Danger size="compact" k={`w:${q.src}:${q.w.id}`} label={q.w.linked ? "DELETE WORKTREE" : lexicon.actions.runs.delete}
                   title={q.w.linked ? wording.archives.deleteWorktreeHint(q.w.sessions.length, q.w.path) : wording.archives.deleteRunsHint(q.w.sessions.length)}
-                  onFire={() => p.onDeleteMany(q.src, deletePlan(q.w))} />
+                  onFire={(k) => p.onDeleteMany(k, q.src, deletePlan(q.w))} />
           <button class="tg" title={isOpen(k(), "worktree") ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggle(k(), "worktree"); }}><i class={isOpen(k(), "worktree") ? "arr on" : "arr"} /></button>
         </span>
       </div>
@@ -204,7 +208,7 @@ export default function ArchiveView(p: {
                               <option value="">MAIN</option>
                               <For each={p.groups}>{(g) => <option value={g.id}>{g.name.toUpperCase()}</option>}</For>
                             </select>
-                            <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={wording.archives.deleteRepoHint(r.name)} onFire={() => p.onDeleteMany(src.id, deletePlan(r))} />
+                            <Danger k={`r:${src.id}:${r.id}`} label="DELETE REPO" title={wording.archives.deleteRepoHint(r.name)} onFire={(k) => p.onDeleteMany(k, src.id, deletePlan(r))} />
                             <button class="tg" title={isOpen(keyOf(src.id, r.id), "repo") ? "collapse" : "expand"} onClick={() => toggle(keyOf(src.id, r.id), "repo")}><i class={isOpen(keyOf(src.id, r.id), "repo") ? "arr on" : "arr"} /></button>
                           </span>
                         </div>

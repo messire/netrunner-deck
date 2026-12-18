@@ -637,6 +637,116 @@ pub fn delete(
     Ok(result)
 }
 
+/// One entry of a batch delete.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteStep {
+    pub id: String,
+    #[serde(default)]
+    pub remove_worktree: bool,
+}
+
+/// Entries sent to the server per call: small enough to report progress and
+/// keep each request short, large enough that the listing is rare.
+const DELETE_CHUNK: usize = 250;
+
+/// Progress of a batch delete, for the row that started it.
+pub const DELETE_PROGRESS: &str = "deck://archive-delete";
+
+/// Delete many archive entries of one server: the archive is scanned once
+/// (not once per entry), the server lists its transcripts once per chunk
+/// (`deck.archive.delete_many`; a server without it gets one
+/// `deck.archive.delete` per entry), Deck's store is saved once per chunk and
+/// the table is told to refresh once at the end. Every entry is tried; ids no
+/// longer in the archive count as done. `{deleted, failed: [error]}`.
+pub fn delete_many(
+    app: &AppHandle,
+    server: Option<&str>,
+    steps: &[DeleteStep],
+    job: &str,
+) -> Result<Value, String> {
+    let server = server_id(app, server)?;
+    let (entries, rt) = scan(app, &server)?;
+    let mut by_id: std::collections::HashMap<String, Entry> =
+        entries.into_iter().map(|e| (e.id.clone(), e)).collect();
+    let items: Vec<(Entry, bool)> = steps
+        .iter()
+        .filter_map(|st| by_id.remove(&st.id).map(|e| (e, st.remove_worktree)))
+        .collect();
+    let total = steps.len();
+    let mut done = total - items.len();
+    let mut deleted = 0usize;
+    let mut failed: Vec<String> = Vec::new();
+    let mut batch_supported = true;
+    let progress = |done: usize| {
+        let _ = app.emit(
+            DELETE_PROGRESS,
+            json!({ "job": job, "done": done, "total": total }),
+        );
+    };
+    progress(done);
+    for chunk in items.chunks(DELETE_CHUNK) {
+        let mut ok: Vec<&Entry> = Vec::new();
+        let batch = batch_supported
+            .then(|| {
+                rt.machine_call(
+                    "deck.archive.delete_many",
+                    json!({ "items": chunk.iter().map(|(e, r)| json!({ "entry": e, "remove_worktree": r })).collect::<Vec<_>>() }),
+                )
+            });
+        match batch {
+            Some(Ok(reply)) => {
+                let results = reply
+                    .get("results")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                for (i, (entry, _)) in chunk.iter().enumerate() {
+                    match results
+                        .get(i)
+                        .and_then(|r| r.get("error"))
+                        .and_then(Value::as_str)
+                    {
+                        Some(err) => failed.push(format!("{}: {err}", entry.id)),
+                        None => ok.push(entry),
+                    }
+                }
+            }
+            Some(Err(e)) if !e.to_string().contains("unknown method") => {
+                failed.push(e.to_string());
+            }
+            _ => {
+                // An older server: one call per entry, still without rescans.
+                batch_supported = false;
+                for (entry, remove) in chunk {
+                    match rt.machine_call(
+                        "deck.archive.delete",
+                        json!({ "entry": entry, "remove_worktree": remove }),
+                    ) {
+                        Ok(_) => ok.push(entry),
+                        Err(e) => failed.push(format!("{}: {e}", entry.id)),
+                    }
+                }
+            }
+        }
+        deleted += ok.len();
+        app.state::<Store>().update(|s| {
+            for entry in &ok {
+                for sid in entry.sessions.iter().filter_map(|x| x.session_id.clone()) {
+                    s.names.remove(&sid);
+                    s.deleted.insert(sid);
+                }
+                s.records.remove(&entry.id);
+                s.closed.retain(|c| c.key != entry.id);
+            }
+        })?;
+        done += chunk.len();
+        progress(done);
+    }
+    let _ = app.emit(EVENT, "changed");
+    Ok(json!({ "deleted": deleted, "failed": failed }))
+}
+
 /// A child process that never opens a console window (Deck is a GUI app;
 /// without this flag Windows pops a terminal for every `git`/`claude -p`).
 pub(crate) fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> Command {

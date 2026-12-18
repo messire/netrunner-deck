@@ -428,12 +428,45 @@ export default function App() {
   // An entry comes back on the server whose archive it is in.
   const archiveRestore = (server: string, id: string) =>
     archiveRun(`${server}|${id}`, api.archiveRestore(id, server).then((r) => { setView("deck"); refetchTree(); return r; }));
-  // Several sessions (a worktree or a whole repo) go one after another; the
-  // table refreshes once at the end. The first failure stops the rest.
-  const archiveDeleteMany = (server: string, plan: { id: string; removeWorktree: boolean }[]) => {
-    if (!plan.length) return;
-    archiveRun(`${server}|${plan[0].id}`, (async () => { for (const step of plan) await api.archiveDelete(step.id, server, step.removeWorktree); })());
+  // Deletes wait in line and run one at a time, so the rest of ARCHIVES stays
+  // usable meanwhile. A job is keyed by the button that queued it, which
+  // shows QUEUED and then its progress; each job is one batch call (one scan
+  // of the archive), and the table refreshes when it ends.
+  type DeleteJob = { key: string; server: string; plan: { id: string; removeWorktree: boolean }[] };
+  const [deleteQueue, setDeleteQueue] = createSignal<DeleteJob[]>([]);
+  const [deleteProgress, setDeleteProgress] = createSignal<{ job: string; done: number; total: number } | null>(null);
+  let deleteRunning = false;
+  const runDeletes = async () => {
+    if (deleteRunning) return;
+    deleteRunning = true;
+    try {
+      for (let job = deleteQueue()[0]; job; job = deleteQueue()[0]) {
+        setDeleteProgress({ job: job.key, done: 0, total: job.plan.length });
+        try {
+          const r = await api.archiveDeleteMany(job.server, job.plan, job.key);
+          if (r.failed.length) setArchiveError(r.failed.length > 1 ? `${r.failed[0]} (+${r.failed.length - 1})` : r.failed[0]);
+        } catch (e) { setArchiveError(String(e)); }
+        const done = job;
+        setDeleteQueue((q) => q.filter((j) => j !== done));
+      }
+    } finally {
+      deleteRunning = false;
+      setDeleteProgress(null);
+      refetchArchive();
+    }
   };
+  const archiveDeleteMany = (key: string, server: string, plan: { id: string; removeWorktree: boolean }[]) => {
+    if (!plan.length || deleteQueue().some((j) => j.key === key)) return;
+    setArchiveError(null);
+    setDeleteQueue((q) => [...q, { key, server, plan }]);
+    void runDeletes();
+  };
+  const archiveDeleting = createMemo(() => {
+    const now = deleteProgress();
+    const out: Record<string, string> = {};
+    for (const j of deleteQueue()) out[j.key] = now?.job === j.key ? wording.archives.deleting(now.done, now.total) : wording.archives.queued;
+    return out;
+  });
   const archiveSummarize = (server: string, id: string) => archiveRun(`${server}|${id}`, api.archiveSummarize(id, server));
   const [groups, { refetch: refetchGroups, mutate: setGroups }] = createResource<RepoGroup[]>(async () => {
     try { return await api.archiveGroupsGet(); } catch { return []; }
@@ -1015,6 +1048,9 @@ export default function App() {
     onCleanup(() => { unS?.(); refetchServersSoon.cancel(); });
     let un3: (() => void) | undefined;
     api.onArchive(() => refetchArchive()).then((u) => (un3 = u));
+    let un4: (() => void) | undefined;
+    api.onArchiveDeleteProgress((p) => { if (deleteProgress()?.job === p.job) setDeleteProgress(p); }).then((u) => (un4 = u));
+    onCleanup(() => un4?.());
     const timer = setInterval(() => { refetchTree(); refetchAccounts(); }, 15000);
     void watchSwitches();
     const autoTimer = setInterval(() => { void watchSwitches(); }, 30_000);
@@ -1236,7 +1272,7 @@ export default function App() {
         <UplinkView sources={uplinkSources()} fresh={freshPulls()} error={uplinkError()} onRemove={(id) => api.uplinkRemove(id).then((r) => setUplink(r.updates)).catch((e) => setUplinkError(String(e)))} onRefresh={() => { void scanPulls().then(() => refetchUplink()); }} />
       </Show>
       <Show when={view() === "archive"}>
-        <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
+        <ArchiveView sources={archiveSources()} busy={archiveBusy()} deleting={archiveDeleting()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
       </Show>
       <Show when={view() === "deck"}>
       <Sidebar

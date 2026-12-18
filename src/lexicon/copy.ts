@@ -233,6 +233,8 @@ export function buildWording(t: Terms) {
       deleteRunHint: "forget it and delete the transcript(s) under ~/.claude/projects",
       deleteWorktreeHint: (n: number, at: string) => `all ${count(n, "run")} + git worktree remove --force ${at}`,
       deleteRunsHint: (n: number) => `all ${count(n, "run")}; the checkout stays`,
+      queued: "QUEUED",
+      deleting: (done: number, total: number) => `${done}/${total}`,
       deleteRepoHint: (name: string) => `every worktree and ${run} under ${name}; the repository's own checkout stays`,
       columnRuns: entities.run.many,
       none: `▞ ${empty.archivedRuns}`,
