@@ -1,0 +1,702 @@
+//! Orchestrators (ADR 0011): the rules of [`crate::orchestra`] kept on disk.
+//! One [`Store`] per server; `server/src/api/orchestra.rs` holds it and
+//! `server/src/api/agent.rs` feeds it.
+//!
+//! In the store's folder (next to the server's socket):
+//!
+//! * `journal.json`: MAIN flags, who started whom, the worker events with
+//!   their delivery state (recorded → acked → processed) and the
+//!   automatic-cycle counters. Written whole on every change, to a
+//!   temporary file that is synced and renamed over the old one: after a
+//!   crash the file is the old state or the new one, never a part.
+//! * `results/<pane>.json`: the reply of every turn a worker finished
+//!   (`work result ID --turn N`), written the same way.
+//!
+//! The limits are a file of their own in the server's config folder
+//! ([`Limits`]), read each time they are asked for.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::orchestra::{
+    self as rules, CycleStop, Event, Kind, Limits, Results, Stage, State, TurnResult,
+};
+
+/// A slot `work start` was given and has not filled yet.
+const RESERVATION: Duration = Duration::from_secs(90);
+
+/// A refusal: the API error code and what to tell the caller.
+pub type Refusal = (&'static str, String);
+
+pub struct Store {
+    dir: PathBuf,
+    limits_file: PathBuf,
+    /// Where `work start` keeps its task records (a worker's key or task
+    /// names it in a signal).
+    records_dir: PathBuf,
+    state: State,
+    /// Slots given to starts whose session has not connected yet, by owner.
+    reservations: Vec<(String, Instant)>,
+    /// Workers their own owner is closing: no `closed` signal for those.
+    closing: HashSet<String>,
+    last_cleanup_ms: u64,
+    /// The last write that failed, for the server's log.
+    pub error: Option<String>,
+}
+
+/// What `deck.agent.list` adds for a pane.
+pub struct Info {
+    pub main: bool,
+    pub depth: u32,
+    pub paused_workers: Vec<String>,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
+/// Writes `text` so that a crash leaves the old file or the new one, never
+/// a part: a synced temporary file renamed over it.
+fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let mut file = std::fs::File::create(&tmp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    std::fs::rename(&tmp, path)
+}
+
+impl Store {
+    /// Opens the store in `dir` (reads the journal a server left there).
+    pub fn open(dir: PathBuf, limits_file: PathBuf, records_dir: PathBuf) -> Store {
+        let state = std::fs::read_to_string(dir.join("journal.json"))
+            .map(|t| State::from_json(&t))
+            .unwrap_or_default();
+        Store {
+            dir,
+            limits_file,
+            records_dir,
+            state,
+            reservations: Vec::new(),
+            closing: HashSet::new(),
+            last_cleanup_ms: 0,
+            error: None,
+        }
+    }
+
+    pub fn journal_path(&self) -> PathBuf {
+        self.dir.join("journal.json")
+    }
+
+    fn results_path(&self, worker: &str) -> PathBuf {
+        self.dir
+            .join("results")
+            .join(crate::work::task_file_name(worker))
+    }
+
+    fn save(&mut self) {
+        if let Err(err) = write_durably(&self.journal_path(), &self.state.to_json().to_string()) {
+            self.error = Some(format!("orchestration journal not written: {err}"));
+        }
+    }
+
+    fn read_results(&self, worker: &str) -> Results {
+        std::fs::read_to_string(self.results_path(worker))
+            .map(|t| Results::from_json(&t))
+            .unwrap_or_default()
+    }
+
+    fn write_results(&mut self, worker: &str, results: &Results) {
+        if let Err(err) = write_durably(&self.results_path(worker), &results.to_json().to_string())
+        {
+            self.error = Some(format!("results of {worker} not written: {err}"));
+        }
+    }
+
+    pub fn limits(&self) -> Limits {
+        Limits::from_file(std::fs::read_to_string(&self.limits_file).ok().as_deref())
+    }
+
+    pub fn set_limits(&self, set: &Value) -> Result<Limits, String> {
+        let path = &self.limits_file;
+        let text = std::fs::read_to_string(path).ok();
+        let out = Limits::updated_file(text.as_deref(), set);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        std::fs::write(path, out).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(self.limits())
+    }
+
+    pub fn limits_json(&self) -> Value {
+        let mut v = self.limits().to_json();
+        v["file"] = json!(self.limits_file.to_string_lossy());
+        v
+    }
+
+    pub fn is_main(&self, pane: &str) -> bool {
+        self.state.mains.contains(pane)
+    }
+
+    /// Flags the chat MAIN or not; `true` when that changed it.
+    pub fn set_main(&mut self, pane: &str, on: bool) -> bool {
+        let changed = if on {
+            self.state.mains.insert(pane.to_string())
+        } else {
+            self.state.mains.remove(pane)
+        };
+        if changed {
+            self.save();
+        }
+        changed
+    }
+
+    /// A host connected. `started_by` is set when `work start` just opened
+    /// the pane (a new worker); a host that comes back after a restart says
+    /// nothing, and the journal knows. Returns the owner.
+    pub fn adopt_owner(&mut self, worker: &str, started_by: Option<&str>) -> Option<String> {
+        if let Some(owner) = started_by {
+            // One reserved slot of that owner is now a session.
+            if let Some(at) = self.reservations.iter().position(|(o, _)| o == owner) {
+                self.reservations.remove(at);
+            }
+            if self.state.owners.get(worker).map(String::as_str) != Some(owner) {
+                self.state
+                    .owners
+                    .insert(worker.to_string(), owner.to_string());
+                self.save();
+                // The pane id of an earlier, closed worker: its results are
+                // not this one's.
+                if self.read_results(worker).closed_ms.is_some() {
+                    let _ = std::fs::remove_file(self.results_path(worker));
+                }
+            }
+        }
+        self.state.owners.get(worker).cloned()
+    }
+
+    /// What a worker's label says beyond its id: the key `work start` got,
+    /// else the start of its task.
+    fn label_of(&self, worker: &str) -> Option<String> {
+        let path = self.records_dir.join(crate::work::task_file_name(worker));
+        let record: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        match record.get("key").and_then(Value::as_str) {
+            Some(key) if !key.is_empty() => Some(key.to_string()),
+            _ => record
+                .get("task")
+                .and_then(Value::as_str)
+                .map(crate::work::title_of),
+        }
+    }
+
+    /// One transition of a worker, for its owner. `false` when the journal
+    /// has it already (a host replays its stream when it reconnects).
+    pub fn worker_event(
+        &mut self,
+        worker: &str,
+        owner: &str,
+        id: String,
+        turn: u64,
+        kind: Kind,
+    ) -> bool {
+        let added = self.state.record(Event {
+            id,
+            worker: worker.to_string(),
+            owner: owner.to_string(),
+            turn,
+            kind,
+            created_ms: now_ms(),
+            stage: Stage::Recorded,
+            sent_ms: None,
+            acked_ms: None,
+            processed_ms: None,
+        });
+        if added {
+            self.save();
+        }
+        added
+    }
+
+    /// The reply of a worker's finished turn, kept for `work result --turn`.
+    pub fn keep_result(&mut self, worker: &str, turn: u64, text: Option<&str>, failed: bool) {
+        let mut results = self.read_results(worker);
+        results.turns.insert(
+            turn,
+            TurnResult {
+                text: text.map(str::to_string),
+                failed,
+                ended_ms: now_ms(),
+            },
+        );
+        self.write_results(worker, &results);
+    }
+
+    pub fn result_of(&self, worker: &str, turn: u64) -> Option<TurnResult> {
+        self.read_results(worker).turns.get(&turn).cloned()
+    }
+
+    /// The owner's `claude` echoed a signal: its events are acknowledged.
+    pub fn owner_echo(&mut self, owner: &str, ids: &[String]) {
+        if self.state.ack(owner, ids, now_ms()) {
+            self.save();
+        }
+    }
+
+    /// The owner finished a turn: what it had acknowledged is processed.
+    pub fn owner_turn_ended(&mut self, owner: &str) {
+        if self.state.processed(owner, now_ms()) {
+            self.save();
+        }
+    }
+
+    /// The owner looked at these workers itself (`work wait`, `work
+    /// result`), or is about to close them (`closing`): no signal for what
+    /// it saw.
+    pub fn seen(&mut self, owner: &str, workers: &[String], closing: bool) {
+        let mut changed = false;
+        for worker in workers {
+            if self.state.owners.get(worker).map(String::as_str) != Some(owner) {
+                continue;
+            }
+            changed |= self.state.seen_by_owner(owner, worker, now_ms());
+            if closing {
+                self.closing.insert(worker.clone());
+            }
+        }
+        if changed {
+            self.save();
+        }
+    }
+
+    /// The owners that have a signal waiting.
+    pub fn owners_due(&self) -> Vec<String> {
+        self.state.owners_due(now_ms())
+    }
+
+    /// The signal line for `owner` (its waiting events, marked sent).
+    pub fn take_signal(&mut self, owner: &str) -> Option<String> {
+        let events = self.state.take_due(owner, now_ms());
+        if events.is_empty() {
+            return None;
+        }
+        self.save();
+        Some(rules::signal_text(&events, |w| self.label_of(w)))
+    }
+
+    /// The owner sends its worker one more message on its own.
+    pub fn cycle(&mut self, owner: &str, worker: &str) -> Result<u32, CycleStop> {
+        let limit = self.limits().cycles;
+        let result = self.state.cycle(owner, worker, limit);
+        self.save();
+        result
+    }
+
+    /// The user wrote in that chat: its automatic rounds start again.
+    pub fn user_wrote(&mut self, pane: &str) {
+        if self.state.user_wrote(pane) {
+            self.save();
+        }
+    }
+
+    fn busy(&mut self, working: usize) -> usize {
+        let now = Instant::now();
+        self.reservations
+            .retain(|(_, at)| now.duration_since(*at) < RESERVATION);
+        working + self.reservations.len()
+    }
+
+    /// `work start` asks before it opens anything: may `parent` have one
+    /// more worker? `working` is how many workers work on this server now.
+    /// A yes holds a slot until the new session connects (or 90 s), so two
+    /// starts at once cannot both take the last one.
+    pub fn admit(&mut self, parent: Option<&str>, working: usize) -> Result<Value, Refusal> {
+        let limits = self.limits();
+        let depth = parent.map_or(0, |p| self.state.depth(p)) + 1;
+        if parent.is_some() && depth > limits.depth {
+            return Err((
+                "depth_limit",
+                format!(
+                    "not started: this session is {} deep and workers may be at most {} deep \
+(limit `depth` of this server). Nothing was opened. Do the work yourself or ask the user.",
+                    depth - 1,
+                    limits.depth
+                ),
+            ));
+        }
+        let busy = self.busy(working);
+        if busy >= limits.workers as usize {
+            return Err((
+                "worker_limit",
+                format!(
+                    "not started: {busy} workers work on this server and the limit is {} \
+(limit `workers`). Nothing was opened. Wait for one to finish (`deck-server work wait`), then \
+start again.",
+                    limits.workers
+                ),
+            ));
+        }
+        if let Some(parent) = parent {
+            self.reservations.push((parent.to_string(), Instant::now()));
+        }
+        Ok(json!({ "depth": depth, "working": busy, "limits": limits.to_json() }))
+    }
+
+    /// A start that was admitted opened nothing after all: its slot is free.
+    pub fn release(&mut self, parent: Option<&str>) {
+        if let Some(at) = parent.and_then(|p| self.reservations.iter().position(|(o, _)| o == p)) {
+            self.reservations.remove(at);
+        }
+    }
+
+    /// An agent sends an idle worker more work: that takes a slot too.
+    pub fn slot_free(&mut self, working: usize) -> Result<(), Refusal> {
+        let limits = self.limits();
+        let busy = self.busy(working);
+        if busy >= limits.workers as usize {
+            return Err((
+                "worker_limit",
+                format!(
+                    "not sent: {busy} workers work on this server and the limit is {} \
+(limit `workers`). Wait for one to finish (`deck-server work wait`), then send again.",
+                    limits.workers
+                ),
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn info(&self, pane: &str) -> Info {
+        Info {
+            main: self.state.mains.contains(pane),
+            depth: self.state.depth(pane),
+            paused_workers: self.state.paused_workers(pane),
+        }
+    }
+
+    /// A pane was closed for good. A worker's owner gets `closed` (unless
+    /// it closed the worker itself); what the pane owned is forgotten.
+    pub fn pane_closed(&mut self, pane: &str, epoch: &str) {
+        let owner = self.state.owners.get(pane).cloned();
+        let by_owner = self.closing.remove(pane);
+        let mut changed = false;
+        if let Some(owner) = owner {
+            if by_owner {
+                changed |= self.state.seen_by_owner(&owner, pane, now_ms());
+            } else {
+                changed |= self.state.record(Event {
+                    id: rules::closed_event_id(pane, epoch),
+                    worker: pane.to_string(),
+                    owner,
+                    turn: 0,
+                    kind: Kind::Closed,
+                    created_ms: now_ms(),
+                    stage: Stage::Recorded,
+                    sent_ms: None,
+                    acked_ms: None,
+                    processed_ms: None,
+                });
+            }
+            let mut results = self.read_results(pane);
+            if results.closed_ms.is_none() && !results.turns.is_empty() {
+                results.closed_ms = Some(now_ms());
+                self.write_results(pane, &results);
+            }
+        }
+        changed |= self.state.forget_pane(pane);
+        if changed {
+            self.save();
+        }
+    }
+
+    /// Deletes what is past its keep time: processed events a day after
+    /// their ACK, and a closed worker's results after a week (never while
+    /// an event of that worker is still on its way). At the server's start
+    /// (`force`), then once a day.
+    pub fn cleanup(&mut self, force: bool) {
+        let now = now_ms();
+        if !force && now.saturating_sub(self.last_cleanup_ms) < rules::DAY_MS {
+            return;
+        }
+        self.last_cleanup_ms = now;
+        if self.state.cleanup(now) {
+            self.save();
+        }
+        for entry in std::fs::read_dir(self.dir.join("results"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let path = entry.path();
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let results = Results::from_json(&text);
+            // The file is named by the pane id made safe; events name the id.
+            let name = path.file_name().and_then(|n| n.to_str());
+            let held = self.state.events.iter().any(|e| {
+                e.stage != Stage::Processed
+                    && name == Some(crate::work::task_file_name(&e.worker).as_str())
+            });
+            if results.expired(now, held) {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+
+    /// `deck.agent.journal`: the events of an owner's workers (or all).
+    pub fn journal(&self, owner: Option<&str>) -> Value {
+        let all = self.state.to_json();
+        let events: Vec<Value> = all["events"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|e| owner.is_none() || e["owner_id"].as_str() == owner)
+            .cloned()
+            .collect();
+        json!({ "events": events, "file": self.journal_path().to_string_lossy() })
+    }
+
+    /// Where an event is on its way (for a look from outside, and tests).
+    pub fn stage_of(&self, event_id: &str) -> Option<Stage> {
+        self.state
+            .events
+            .iter()
+            .find(|e| e.id == event_id)
+            .map(|e| e.stage)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "deck-orchestra-{name}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn open(dir: &Path) -> Store {
+        Store::open(
+            dir.join("orchestra"),
+            dir.join("config").join("orchestra.json"),
+            dir.join("work"),
+        )
+    }
+
+    #[test]
+    fn journal_survives_a_restart_and_results_are_kept_per_turn() {
+        let dir = temp("restart");
+        let mut s = open(&dir);
+        s.set_main("w1:p1", true);
+        assert_eq!(
+            s.adopt_owner("w1:p2", Some("w1:p1")).as_deref(),
+            Some("w1:p1")
+        );
+        assert!(s.worker_event("w1:p2", "w1:p1", "w1:p2/e/5".into(), 1, Kind::Completed));
+        assert!(!s.worker_event("w1:p2", "w1:p1", "w1:p2/e/5".into(), 1, Kind::Completed));
+        s.keep_result("w1:p2", 1, Some("first"), false);
+        s.keep_result("w1:p2", 2, Some("second"), true);
+        assert!(s.error.is_none());
+
+        // The server restarts: everything is read back from disk.
+        let mut s = open(&dir);
+        assert!(s.is_main("w1:p1"));
+        // The host comes back without saying who started it.
+        assert_eq!(s.adopt_owner("w1:p2", None).as_deref(), Some("w1:p1"));
+        assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Recorded));
+        assert_eq!(
+            s.result_of("w1:p2", 1).unwrap().text.as_deref(),
+            Some("first")
+        );
+        assert!(s.result_of("w1:p2", 2).unwrap().failed);
+        assert!(s.result_of("w1:p2", 3).is_none());
+
+        // Delivered, acknowledged, processed: each step is on disk.
+        let line = s.take_signal("w1:p1").unwrap();
+        assert!(line.contains("w1:p2 turn 1 completed (event w1:p2/e/5)"));
+        assert!(s.take_signal("w1:p1").is_none());
+        // A crash after the send, before the ACK: recorded again, so the
+        // restarted server sends it again.
+        let mut s = open(&dir);
+        assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Recorded));
+        s.owner_echo("w1:p1", &rules::signal_ids(&line));
+        let mut s = open(&dir);
+        assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Acked));
+        assert!(s.take_signal("w1:p1").is_none());
+        s.owner_turn_ended("w1:p1");
+        let s = open(&dir);
+        assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Processed));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_signal_names_the_worker_by_its_key_or_task() {
+        let dir = temp("label");
+        let mut s = open(&dir);
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        std::fs::write(
+            dir.join("work").join(crate::work::task_file_name("w1:p2")),
+            json!({"task": "Fix the login page\nmore", "key": "login"}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("work").join(crate::work::task_file_name("w1:p3")),
+            json!({"task": "Write the tests", "key": null}).to_string(),
+        )
+        .unwrap();
+        s.worker_event("w1:p2", "m", "w1:p2/e/1".into(), 2, Kind::Blocked);
+        s.worker_event("w1:p3", "m", "w1:p3/e/1".into(), 1, Kind::Failed);
+        let line = s.take_signal("m").unwrap();
+        assert!(line.contains("w1:p2 [login] turn 2 waits for the user"));
+        assert!(line.contains("w1:p3 [Write the tests] turn 1 failed"));
+        assert_eq!(line.lines().count(), 1);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_closed_worker_tells_its_owner_unless_the_owner_closed_it() {
+        let dir = temp("closed");
+        let mut s = open(&dir);
+        s.adopt_owner("a", Some("m"));
+        s.adopt_owner("b", Some("m"));
+        s.keep_result("a", 1, Some("x"), false);
+        s.seen("m", &["b".to_string()], true);
+        s.pane_closed("a", "e1");
+        s.pane_closed("b", "e1");
+        let line = s.take_signal("m").unwrap();
+        assert!(line.contains("a was closed") && !line.contains("b was"));
+        // Its results stay for the owner to read.
+        assert_eq!(s.result_of("a", 1).unwrap().text.as_deref(), Some("x"));
+        // A new worker in the same pane does not inherit them.
+        s.adopt_owner("a", Some("m"));
+        assert!(s.result_of("a", 1).is_none());
+        // The owner goes: nothing is left to tell it.
+        s.pane_closed("m", "e1");
+        assert!(s.take_signal("m").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn admission_holds_depth_and_the_number_of_workers() {
+        let dir = temp("admit");
+        let mut s = open(&dir);
+        s.set_limits(&json!({"depth": 2, "workers": 3})).unwrap();
+        assert_eq!(
+            s.limits(),
+            Limits {
+                cycles: 10,
+                depth: 2,
+                workers: 3
+            }
+        );
+        s.adopt_owner("a", Some("root"));
+        s.adopt_owner("b", Some("a"));
+        assert_eq!((s.info("root").depth, s.info("b").depth), (0, 2));
+        // A worker at the depth limit may not start one; nothing is held.
+        let (code, text) = s.admit(Some("b"), 0).unwrap_err();
+        assert_eq!(code, "depth_limit");
+        assert!(text.contains("at most 2 deep") && text.contains("Nothing was opened"));
+        // A MAIN is not a new root: its depth counts all the same.
+        s.set_main("b", true);
+        assert_eq!(s.admit(Some("b"), 0).unwrap_err().0, "depth_limit");
+        // Slots: two work, one start is under way: the third is the last.
+        assert!(s.admit(Some("root"), 2).is_ok());
+        let (code, text) = s.admit(Some("root"), 2).unwrap_err();
+        assert_eq!(code, "worker_limit");
+        assert!(text.contains("limit is 3"));
+        assert_eq!(s.slot_free(2).unwrap_err().0, "worker_limit");
+        // Its session connected and is idle: the slot is free again.
+        s.adopt_owner("new", Some("root"));
+        assert!(s.slot_free(2).is_ok());
+        // An admitted start that opened nothing gives its slot back.
+        assert!(s.admit(Some("root"), 2).is_ok());
+        s.release(Some("root"));
+        assert!(s.admit(Some("root"), 2).is_ok());
+        // The user's own shell (no parent) is held by the worker limit only.
+        assert_eq!(s.admit(None, 3).unwrap_err().0, "worker_limit");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_cycle_limit_is_the_servers_and_survives_a_restart() {
+        let dir = temp("cycles");
+        let mut s = open(&dir);
+        s.set_limits(&json!({"cycles": 2})).unwrap();
+        assert_eq!(s.cycle("m", "a"), Ok(1));
+        assert_eq!(s.cycle("m", "a"), Ok(2));
+        assert_eq!(
+            s.cycle("m", "a"),
+            Err(CycleStop {
+                first: true,
+                limit: 2
+            })
+        );
+        let mut s = open(&dir);
+        assert_eq!(
+            s.cycle("m", "a"),
+            Err(CycleStop {
+                first: false,
+                limit: 2
+            })
+        );
+        assert_eq!(s.info("m").paused_workers, ["a"]);
+        assert_eq!(s.cycle("m", "b"), Ok(1));
+        s.user_wrote("m");
+        let mut s = open(&dir);
+        assert_eq!(s.cycle("m", "a"), Ok(1));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn cleanup_keeps_what_is_not_through() {
+        let dir = temp("cleanup");
+        let mut s = open(&dir);
+        s.adopt_owner("w", Some("m"));
+        s.worker_event("w", "m", "w/e/1".into(), 1, Kind::Completed);
+        s.keep_result("w", 1, Some("r"), false);
+        // Closed long ago, but its event never reached the owner.
+        let mut r = s.read_results("w");
+        r.closed_ms = Some(1);
+        s.write_results("w", &r);
+        s.cleanup(true);
+        assert!(s.result_of("w", 1).is_some());
+        assert_eq!(s.stage_of("w/e/1"), Some(Stage::Recorded));
+        // Read by the owner: now the old results can go.
+        s.seen("m", &["w".to_string()], false);
+        s.cleanup(true);
+        assert!(s.result_of("w", 1).is_none());
+        // The event itself stays for a day after its ACK.
+        assert_eq!(s.stage_of("w/e/1"), Some(Stage::Processed));
+        // Not forced: once a day only.
+        s.cleanup(false);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_stranger_cannot_mark_a_worker_seen() {
+        let dir = temp("seen");
+        let mut s = open(&dir);
+        s.adopt_owner("w", Some("m"));
+        s.worker_event("w", "m", "w/e/1".into(), 1, Kind::Completed);
+        s.seen("other", &["w".to_string()], true);
+        assert_eq!(s.stage_of("w/e/1"), Some(Stage::Recorded));
+        s.pane_closed("w", "e");
+        assert!(s.take_signal("m").unwrap().contains("w was closed"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

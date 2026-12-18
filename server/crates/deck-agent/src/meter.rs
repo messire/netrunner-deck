@@ -30,18 +30,22 @@ pub fn runtime_prompt(server: &str) -> String {
     format!(
         "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
 {server}. The user sees and can answer or stop every session. `deck-server work` in \
-your shell reaches this server: `work start [--key K] [--cwd DIR] [--title T] [--model M] TASK` opens a new \
+your shell reaches this server: `work start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M] TASK` opens a new \
 session (a Claude Code chat) with TASK as its first message and prints its id \
-(--key: a live session of that key gets it instead); `work task [ID]` prints the \
+(--key: your live session of that key gets it instead; --worktree: it works in its \
+own git branch and worktree, which you review and merge yourself, then `work clean`); \
+`work task [ID]` prints the \
 task a session was started with, word for word; `work list` shows your sessions and \
-their state; `work wait ID...` blocks until they stop working; `work result ID` prints \
-the last reply; `work send ID TEXT` sends another message; `work stop ID` interrupts; \
+their state; `work wait ID...` blocks until they stop working; `work result ID [--turn N]` prints \
+the last reply (or turn N's); `work send ID TEXT` sends another message; `work stop ID` interrupts; \
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
 `work meter` shows the accounts, their 5-hour and weekly use, and your context. \
 Without being asked, when a task splits into independent parts that each take real work, \
 start them as parallel sessions, wait for all, and combine their results; keep small or \
 dependent steps to yourself or your built-in subagents. Once you have a session's result \
-and it needs nothing more, close it; leave open a session that waits for the user. Risky \
+and it needs nothing more, close it; leave open a session that waits for the user. The \
+server limits how many workers run, how deep they nest and how many rounds you make with \
+one without the user (`work limits`); when it refuses, tell the user. Risky \
 commands are checked (ICE): some wait for the user's OK, some are refused; after a \
 refusal only reading tools work until the user writes."
     )
@@ -385,7 +389,7 @@ mod tests {
     fn runtime_prompt_is_short_and_descriptive() {
         let p = runtime_prompt("box");
         let words = p.split_whitespace().count();
-        assert!((60..=260).contains(&words), "{words} words");
+        assert!((60..=300).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
         assert!(
             !p.contains('"'),

@@ -4,6 +4,7 @@ pub mod client;
 mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod machine;
+pub(crate) mod orchestra;
 pub mod schema;
 mod server;
 mod status;

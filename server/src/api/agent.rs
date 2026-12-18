@@ -49,8 +49,37 @@
 //!   last_activity_ms, meter}]}`; `started_by` is the pane whose agent
 //!   opened this one (`deck-server work start`), `meter` its context, last
 //!   turn and plan use (`deck_agent::Meter`).
-//! * `deck.agent.result {pane_id}` → `{pane_id, session_id, status, text}`:
-//!   the last finished turn's reply (`deck-server work result`).
+//! * `deck.agent.result {pane_id, turn?, caller?}` → `{pane_id, session_id,
+//!   status, text, turn}`: the last finished turn's reply, or turn `turn`'s
+//!   (kept for workers; `deck-server work result ID --turn N`).
+//!
+//! Orchestrators (ADR 0011, `api/orchestra.rs`):
+//!
+//! * `deck.agent.main {pane_id, on}` → `{pane_id, main}`: flags the chat
+//!   MAIN (or not); its `claude` starts again once idle, with or without
+//!   the MAIN paragraph. `list` says `main`, `depth` and `paused_workers`.
+//! * `deck.agent.admit {parent?}` → `{depth, working, limits}` or an error
+//!   (`depth_limit`, `worker_limit`): asked by `work start` before it opens
+//!   anything; a yes holds a slot until the new session connects.
+//! * `deck.agent.adopt {pane_id, owner}`: that session is `owner`'s worker
+//!   (a worktree's pane, which `work start` did not open itself).
+//! * `deck.agent.seen {owner, workers, closing?}`: the owner read these
+//!   workers itself (`work wait`, `work close`): no signal for that.
+//! * `deck.agent.limits {cycles?, depth?, workers?}` → the limits (set
+//!   when a value is given).
+//! * `deck.agent.journal {owner?}` → `{events, file}`.
+//!
+//! A worker (a session `work start` opened) is watched for its owner: each
+//! time it stops (a turn ended, it waits for the user, it was closed) one
+//! event goes into the journal, and the owner gets one line about it as a
+//! message once it is idle. That line is the server's own: it does not
+//! pass `deck.agent.send`, so it does not count as the user writing
+//! (retries, ICE lock and cycle counters stay as they are).
+//!
+//! `deck.agent.send` with `from: "agent"` and `sender` (the calling pane):
+//! a message to another chat's worker is labelled with its sender; an
+//! owner's message to its own worker counts as an automatic round and is
+//! refused (`cycle_limit`) after too many without the user.
 //!
 //! A turn the plan's limit cut is remembered; after an automatic account
 //! switch (`api/accounts.rs`) it gets one "continue" once its `claude`
@@ -109,6 +138,13 @@ struct Agent {
     /// Which scheduled retry is still wanted (a newer one or a user's
     /// message makes the older one moot).
     retry_token: u64,
+    /// A "continue" after an API failure is on its way.
+    retry_scheduled: bool,
+    /// The host runs this server's build (it knows every operation).
+    host_current: bool,
+    /// When the host's event connection last came up (unix ms): it replays
+    /// its buffer first, so nothing is concluded from the state right then.
+    linked_ms: u64,
 }
 
 impl Agent {
@@ -133,7 +169,22 @@ impl Agent {
             .retain(|tx| tx.send(line.to_string()).is_ok());
     }
 
+    /// A signal about its workers can go to it now: it is there, idle,
+    /// asks nothing, and no automatic continue is under way.
+    fn takes_signal(&self, now_ms: u64) -> bool {
+        !self.epoch.is_empty()
+            && self.host_connected
+            && self.inbox.is_some()
+            && now_ms.saturating_sub(self.linked_ms) >= SETTLE_MS
+            && self.tracker.status() == deck_agent::Status::Idle
+            && self.tracker.open_requests().is_empty()
+            && !self.continue_pending
+            && !self.retry_scheduled
+            && !self.tracker.meter.limit_hit
+    }
+
     fn summary(&self, pane_id: &str) -> Value {
+        let info = crate::api::orchestra::store().info(pane_id);
         json!({
             "pane_id": pane_id,
             "epoch": self.epoch,
@@ -144,6 +195,9 @@ impl Agent {
             "permission_mode": self.tracker.permission_mode,
             "open_requests": self.tracker.open_requests(),
             "started_by": self.started_by,
+            "main": info.main,
+            "depth": info.depth,
+            "paused_workers": info.paused_workers,
             "last_activity_ms": self.last_activity_ms,
             "meter": self.tracker.meter.to_json(self.tracker.model.as_deref()),
         })
@@ -216,7 +270,15 @@ pub(crate) fn handle(
 
     let result = match (method.as_str(), pane_id) {
         ("list", _) => Ok(list()),
-        ("result", Some(pane)) => last_result(&pane),
+        ("result", Some(pane)) => last_result(&pane, &params),
+        ("main", Some(pane)) => set_main(&pane, &params),
+        ("admit", _) => admit(&params),
+        ("adopt", Some(pane)) => adopt(&pane, &params),
+        ("seen", _) => seen(&params),
+        ("limits", _) => limits(&params),
+        ("journal", _) => {
+            Ok(crate::api::orchestra::store().journal(params.get("owner").and_then(Value::as_str)))
+        }
         ("attach", _) => attach(&params),
         ("host" | "inbox", Some(pane))
             if epoch.as_deref().is_some_and(|e| superseded(&pane, e)) =>
@@ -261,7 +323,7 @@ pub(crate) fn handle(
         ) => operation(&method, &pane, &params),
         (
             "host" | "inbox" | "subscribe" | "send" | "respond" | "interrupt" | "set" | "resume"
-            | "rewind" | "restart" | "result",
+            | "rewind" | "restart" | "result" | "main" | "adopt",
             None,
         ) => missing("pane_id"),
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
@@ -301,14 +363,17 @@ fn list() -> Value {
 /// Panes were closed (their processes are ended by now): drops the agents
 /// of those no longer open, with their ICE locks.
 pub(crate) fn forget_closed(is_open: impl Fn(&str) -> bool) {
-    registry().retain(|pane, agent| {
+    let mut reg = registry();
+    reg.retain(|pane, agent| {
         // No epoch: only subscribed to, its host has yet to connect.
         let keep = agent.epoch.is_empty() || is_open(pane);
         if !keep {
             crate::api::guard::unlock(pane);
+            crate::api::orchestra::store().pane_closed(pane, &agent.epoch);
         }
         keep
     });
+    pump_signals(&mut reg);
 }
 
 fn now_ms() -> u64 {
@@ -318,18 +383,215 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-fn last_result(pane_id: &str) -> Reply {
+fn last_result(pane_id: &str, params: &Value) -> Reply {
+    let turn = params.get("turn").and_then(Value::as_u64);
+    let caller = params.get("caller").and_then(Value::as_str);
     let reg = registry();
-    let agent = reg.get(pane_id).filter(|a| !a.epoch.is_empty()).ok_or((
+    let agent = reg.get(pane_id).filter(|a| !a.epoch.is_empty());
+    // A kept turn can be read after the worker's tab was closed.
+    if let Some(turn) = turn {
+        let kept = crate::api::orchestra::store()
+            .result_of(pane_id, turn)
+            .ok_or((
+                "turn_not_found",
+                format!(
+                    "no result kept for turn {turn} of {pane_id} (turns are kept for sessions \
+`deck-server work start` opened, from their first)"
+                ),
+            ))?;
+        return Ok(json!({
+            "pane_id": pane_id,
+            "session_id": agent.and_then(|a| a.tracker.session_id.clone()),
+            "status": agent.map(|a| a.tracker.status().as_str()),
+            "text": kept.text,
+            "turn": turn,
+            "failed": kept.failed,
+        }));
+    }
+    let agent = agent.ok_or((
         "agent_not_found",
         format!("no headless agent in pane {pane_id}"),
     ))?;
+    // The owner read it: no signal for what it has just seen.
+    if let Some(owner) = caller.filter(|c| agent.started_by.as_deref() == Some(*c)) {
+        if agent.tracker.status() == deck_agent::Status::Idle {
+            crate::api::orchestra::store().seen(owner, &[pane_id.to_string()], false);
+        }
+    }
     Ok(json!({
         "pane_id": pane_id,
         "session_id": agent.tracker.session_id,
         "status": agent.tracker.status().as_str(),
         "text": agent.tracker.meter.last_result,
+        "turn": agent.tracker.meter.turns,
     }))
+}
+
+/// `deck.agent.main`: flags the chat MAIN or not. Its `claude` reads the
+/// flag when it starts, so it is started again (once idle).
+fn set_main(pane_id: &str, params: &Value) -> Reply {
+    let on = params.get("on").and_then(Value::as_bool).ok_or((
+        "invalid_params",
+        "on (true or false) is required".to_string(),
+    ))?;
+    let mut reg = registry();
+    let agent = reg
+        .get_mut(pane_id)
+        .filter(|a| !a.epoch.is_empty())
+        .ok_or((
+            "agent_not_found",
+            format!("no headless agent in pane {pane_id}"),
+        ))?;
+    if crate::api::orchestra::store().set_main(pane_id, on) {
+        deliver(agent, Op::Restart.to_line());
+    }
+    Ok(json!({ "pane_id": pane_id, "main": on }))
+}
+
+/// Workers that work now: what the `workers` limit counts.
+fn working_workers(reg: &HashMap<String, Agent>) -> usize {
+    reg.values()
+        .filter(|a| {
+            !a.epoch.is_empty()
+                && a.started_by.is_some()
+                && a.tracker.status() != deck_agent::Status::Idle
+        })
+        .count()
+}
+
+fn admit(params: &Value) -> Reply {
+    let parent = params
+        .get("parent")
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty());
+    let reg = registry();
+    if params.get("release").and_then(Value::as_bool) == Some(true) {
+        crate::api::orchestra::store().release(parent);
+        return Ok(json!({}));
+    }
+    crate::api::orchestra::store().admit(parent, working_workers(&reg))
+}
+
+/// `deck.agent.adopt {pane_id, owner}`: that pane's session is `owner`'s
+/// worker (said by `work start` for a pane it did not open itself with the
+/// owner in its environment: a worktree's).
+fn adopt(pane_id: &str, params: &Value) -> Reply {
+    let owner = params
+        .get("owner")
+        .and_then(Value::as_str)
+        .filter(|o| !o.is_empty() && *o != pane_id)
+        .ok_or(("invalid_params", "owner is required".to_string()))?;
+    let mut reg = registry();
+    let owner = crate::api::orchestra::store().adopt_owner(pane_id, Some(owner));
+    if let Some(agent) = reg.get_mut(pane_id) {
+        agent.started_by = owner.clone();
+    }
+    Ok(json!({ "pane_id": pane_id, "started_by": owner }))
+}
+
+fn seen(params: &Value) -> Reply {
+    let owner = params
+        .get("owner")
+        .and_then(Value::as_str)
+        .ok_or(("invalid_params", "owner is required".to_string()))?;
+    let workers: Vec<String> = params
+        .get("workers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_string)
+        .collect();
+    let closing = params.get("closing").and_then(Value::as_bool) == Some(true);
+    let _reg = registry();
+    crate::api::orchestra::store().seen(owner, &workers, closing);
+    Ok(json!({}))
+}
+
+fn limits(params: &Value) -> Reply {
+    let sets = ["cycles", "depth", "workers"]
+        .iter()
+        .any(|k| params.get(k).is_some());
+    if sets {
+        crate::api::orchestra::store()
+            .set_limits(params)
+            .map_err(|e| ("limits_failed", e))?;
+    }
+    Ok(crate::api::orchestra::store().limits_json())
+}
+
+/// After a host's event connection comes up it replays what it had: wait
+/// this long before a signal is (re)sent to it, so an ACK in the replay is
+/// seen first.
+const SETTLE_MS: u64 = 5_000;
+/// How often waiting signals are looked at when nothing else happens
+/// (resend after a lost one, an owner that became free without an event).
+const SIGNAL_TICK: Duration = Duration::from_secs(10);
+
+/// Hands every waiting signal to its owner, if that owner can take one now.
+/// One line per owner, whatever number of events waits for it.
+fn pump_signals(reg: &mut HashMap<String, Agent>) {
+    let now = now_ms();
+    // (Each call takes the store's lock for itself: never held over the loop.)
+    let due = crate::api::orchestra::store().owners_due();
+    for owner in due {
+        let Some(agent) = reg.get_mut(&owner) else {
+            continue;
+        };
+        if !agent.takes_signal(now) {
+            continue;
+        }
+        let Some(text) = crate::api::orchestra::store().take_signal(&owner) else {
+            continue;
+        };
+        if let Ok(op) = Op::from_request("send", &json!({ "text": text })) {
+            deliver(agent, op.to_line());
+        }
+    }
+}
+
+/// Starts the background look at waiting signals and the daily cleanup,
+/// once per server.
+fn start_signal_ticker() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        std::thread::spawn(|| {
+            crate::api::orchestra::store().cleanup(true);
+            loop {
+                std::thread::sleep(SIGNAL_TICK);
+                pump_signals(&mut registry());
+                crate::api::orchestra::store().cleanup(false);
+            }
+        });
+    });
+}
+
+/// What a worker's event means for its owner: recorded in the journal,
+/// with the turn's reply kept for `work result --turn`.
+fn note_worker(
+    pane_id: &str,
+    agent: &Agent,
+    seq: u64,
+    msg: &Value,
+    changed: Option<deck_agent::Status>,
+) {
+    let Some(owner) = agent.started_by.as_deref() else {
+        return;
+    };
+    let meter = &agent.tracker.meter;
+    if msg.get("type").and_then(Value::as_str) == Some("result") {
+        crate::api::orchestra::store().keep_result(
+            pane_id,
+            meter.turns,
+            msg.get("result").and_then(Value::as_str),
+            msg.get("is_error").and_then(Value::as_bool) == Some(true),
+        );
+    }
+    let will_retry = meter.api_failed && agent.api_retries < MAX_API_RETRIES;
+    if let Some((kind, turn)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
+        let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
+        crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
+    }
 }
 
 /// After an account switch: every agent whose last turn the limit cut gets
@@ -365,6 +627,7 @@ fn schedule_api_retry(pane_id: &str, agent: &mut Agent) {
     }
     agent.api_retries += 1;
     agent.retry_token += 1;
+    agent.retry_scheduled = true;
     let (n, token, pane) = (agent.api_retries, agent.retry_token, pane_id.to_string());
     std::thread::spawn(move || {
         std::thread::sleep(API_RETRY_STEP * n);
@@ -372,8 +635,12 @@ fn schedule_api_retry(pane_id: &str, agent: &mut Agent) {
         let Some(agent) = reg.get_mut(&pane) else {
             return;
         };
+        if agent.retry_token != token {
+            return;
+        }
+        agent.retry_scheduled = false;
         let idle = agent.tracker.status() == deck_agent::Status::Idle;
-        if agent.retry_token == token && idle && agent.tracker.meter.api_failed {
+        if idle && agent.tracker.meter.api_failed {
             if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
                 deliver(agent, op.to_line());
             }
@@ -391,6 +658,18 @@ fn deliver(agent: &mut Agent, line: String) {
     }
     if agent.queued.len() < MAX_QUEUED {
         agent.queued.push_back(line);
+    }
+}
+
+/// Shows the user a line in that chat (a host note); the model does not
+/// get it. A host of an older build would not know the operation.
+fn tell_user(reg: &mut HashMap<String, Agent>, pane_id: &str, text: &str) {
+    if let Some(agent) = reg.get_mut(pane_id).filter(|a| a.host_current) {
+        let line = Op::Note {
+            text: text.to_string(),
+        }
+        .to_line();
+        deliver(agent, line);
     }
 }
 
@@ -416,13 +695,59 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
         ))?;
     // A message from the user (Deck; `work send` says `from: agent`) lifts
     // the ICE lock of that session and replaces any automatic retry.
+    let mut op = op;
     if method == "send" || method == "rewind" {
+        let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
+        let sender = params
+            .get("sender")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty() && *s != pane_id);
+        if from_agent {
+            let owner = agent.started_by.clone();
+            let first = params.get("initial").and_then(Value::as_bool) == Some(true);
+            // One more worker would start working: is there a slot?
+            if owner.is_some() && !first && agent.tracker.status() == deck_agent::Status::Idle {
+                let working = working_workers(&reg);
+                crate::api::orchestra::store().slot_free(working)?;
+            }
+            match (sender, owner.as_deref()) {
+                // The owner writes to its own worker: an automatic round,
+                // unless this is the task the worker was opened with.
+                (Some(sender), Some(owner)) if sender == owner => {
+                    if !first {
+                        let round = crate::api::orchestra::store().cycle(owner, pane_id);
+                        if let Err(stop) = round {
+                            let text = deck_agent::orchestra::cycle_pause_text(pane_id, stop.limit);
+                            if stop.first {
+                                tell_user(&mut reg, owner, &text);
+                            }
+                            return Err(("cycle_limit", format!("not sent. {text} Tell the user and stop writing to that session.")));
+                        }
+                    }
+                }
+                // Another chat writes to it: say who.
+                (Some(sender), _) => {
+                    if let Op::Send { text, .. } = &mut op {
+                        *text = deck_agent::orchestra::labelled(
+                            sender,
+                            crate::api::orchestra::store().is_main(sender),
+                            text,
+                        );
+                    }
+                }
+                (None, _) => {}
+            }
+        } else {
+            // The user wrote: the lock lifts and automatic rounds start again.
+            crate::api::guard::unlock(pane_id);
+            crate::api::orchestra::store().user_wrote(pane_id);
+        }
+        let agent = reg.get_mut(pane_id).expect("looked up above");
         agent.api_retries = 0;
         agent.retry_token += 1;
-        if params.get("from").and_then(Value::as_str) != Some("agent") {
-            crate::api::guard::unlock(pane_id);
-        }
+        agent.retry_scheduled = false;
     }
+    let agent = reg.get_mut(pane_id).expect("looked up above");
     if let Op::Respond { request_id, .. } = &op {
         if !agent.backlog.is_open(request_id) || !agent.answered.insert(request_id.clone()) {
             return Err((
@@ -470,10 +795,15 @@ fn host(
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
         agent.host_connected = true;
-        if started_by.is_some() {
-            agent.started_by = started_by;
+        agent.linked_ms = now_ms();
+        // Who started it: said by a new worker's host, else known from the
+        // journal (a restarted server, a host that came back).
+        let owner = crate::api::orchestra::store().adopt_owner(pane_id, started_by.as_deref());
+        if owner.is_some() {
+            agent.started_by = owner;
         }
     }
+    start_signal_ticker();
     let result = (|| {
         set_local_stream_polling(stream, false)?;
         write_line(stream, &reply_line(id, Ok(json!({}))))?;
@@ -536,8 +866,22 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         agent.answered.remove(id);
     }
     agent.backlog.push(seq, &msg);
-    agent.tracker.observe(&msg);
+    let changed = agent.tracker.observe(&msg);
     agent.last_activity_ms = now_ms();
+    let is_result = msg.get("type").and_then(Value::as_str) == Some("result");
+    // As an owner: its `claude` took a signal in (the echo names the
+    // events), or finished the turn that had them.
+    if let Some(text) = deck_agent::orchestra::user_text(&msg) {
+        let ids = deck_agent::orchestra::signal_ids(&text);
+        if !ids.is_empty() {
+            crate::api::orchestra::store().owner_echo(pane_id, &ids);
+        }
+    }
+    if is_result {
+        crate::api::orchestra::store().owner_turn_ended(pane_id);
+    }
+    // As a worker: what its owner is to hear of.
+    note_worker(pane_id, agent, seq, &msg, changed);
     let line = event_line(pane_id, epoch, seq, &msg.to_string());
     agent.broadcast(&line);
     // A `claude` started on the new login after a switch: go on with the
@@ -557,6 +901,9 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         } else {
             agent.api_retries = 0;
         }
+    }
+    if is_result || changed.is_some() {
+        pump_signals(&mut reg);
     }
     drop(reg);
     if limit {
@@ -584,6 +931,7 @@ fn inbox(
         let mut reg = registry();
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
+        agent.host_current = !outdated;
         for line in agent.queued.drain(..) {
             let _ = tx.send(line);
         }
