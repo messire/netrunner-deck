@@ -648,7 +648,7 @@ pub struct DeleteStep {
 
 /// Entries sent to the server per call: small enough to report progress and
 /// keep each request short, large enough that the listing is rare.
-const DELETE_CHUNK: usize = 250;
+const DELETE_CHUNK: usize = 100;
 
 /// Progress of a batch delete, for the row that started it.
 pub const DELETE_PROGRESS: &str = "deck://archive-delete";
@@ -718,7 +718,7 @@ pub fn delete_many(
             _ => {
                 // An older server: one call per entry, still without rescans.
                 batch_supported = false;
-                for (entry, remove) in chunk {
+                for (i, (entry, remove)) in chunk.iter().enumerate() {
                     match rt.machine_call(
                         "deck.archive.delete",
                         json!({ "entry": entry, "remove_worktree": remove }),
@@ -726,6 +726,8 @@ pub fn delete_many(
                         Ok(_) => ok.push(entry),
                         Err(e) => failed.push(format!("{}: {e}", entry.id)),
                     }
+                    // One call per entry is slow: show each one.
+                    progress(done + i + 1);
                 }
             }
         }
