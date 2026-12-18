@@ -40,7 +40,8 @@ export interface ChoiceView<T extends string> {
 export interface AppearanceView {
   themes: ChoiceView<string>;
   modes: ChoiceView<ModePreference>;
-  lexicons: ChoiceView<LexiconId>;
+  /** `inherited`: nothing is chosen; `value` is the shown family's own set, and picking it stores it. */
+  lexicons: ChoiceView<LexiconId> & { inherited: boolean };
   /** Already the defaults (reset would change nothing). */
   isDefault: boolean;
   /** The defaults in words: `NETRUNNER · DARK · NETRUNNER`. */
@@ -92,7 +93,8 @@ export function appearanceView(s: AppearanceSources): AppearanceView {
         : (["dark", "light"] as const).filter((m) => !have.includes(m)).map((m) => text.modeMissing(shownName, modeLabel(m)))[0] ?? null,
   };
 
-  const lexicons: ChoiceView<LexiconId> = {
+  const lexicons: ChoiceView<LexiconId> & { inherited: boolean } = {
+    inherited: pref.lexicon === null,
     items: s.lexicons.map((l) => ({ id: l.id, label: l.name })),
     // Nothing chosen: the set shown (the family's own) is the one checked; picking it stores it.
     value: lexiconOf(pref, shown.lexicon),
