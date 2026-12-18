@@ -9,7 +9,7 @@ pub mod schema;
 mod server;
 mod status;
 mod subscriptions;
-mod transcript;
+pub(crate) mod transcript;
 mod wait;
 
 pub use event_hub::EventHub;

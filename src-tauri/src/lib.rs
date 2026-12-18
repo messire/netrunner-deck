@@ -49,6 +49,27 @@ async fn herdr_ping(
     blocking(move || rt.ping()).await
 }
 
+/// Who is a MAIN chat and who started whom, from a deck-server's
+/// `deck.agent.list` (orchestrators, ADR 0011). Empty for a server that
+/// does not say (`main` missing: an older deck-server; no such method:
+/// Herdr), so its tree looks as before.
+fn roles_of(list: Option<&Value>) -> Vec<Value> {
+    list.and_then(|l| l.get("agents"))
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|a| {
+            let main = a.get("main")?.as_bool()?;
+            let pane = a.get("pane_id")?.as_str()?;
+            Some(json!({
+                "pane_id": pane,
+                "main": main,
+                "started_by": a.get("started_by").and_then(Value::as_str),
+            }))
+        })
+        .collect()
+}
+
 /// Everything the sidebar needs in one round trip set: workspaces, tabs,
 /// panes and agents straight from the server.
 #[tauri::command]
@@ -77,7 +98,9 @@ async fn herdr_tree(
         if let Some(panes) = panes.get("panes").and_then(Value::as_array) {
             app.state::<archive::Store>().learn_names(&tabs, panes);
         }
+        let roles = roles_of(rt.agent_call("list", json!({})).ok().as_ref());
         Ok(json!({
+            "roles": roles,
             "workspaces": workspaces.get("workspaces").cloned().unwrap_or(Value::Array(vec![])),
             "tabs": tabs,
             "panes": panes.get("panes").cloned().unwrap_or(Value::Array(vec![])),
@@ -1418,6 +1441,25 @@ mod tests {
         assert!(!is_subscription_rejection(&herdr::HerdrError::Shape(
             "x".into()
         )));
+    }
+
+    #[test]
+    fn roles_come_only_from_a_server_that_knows_orchestrators() {
+        let new = json!({ "agents": [
+            { "pane_id": "w1:p1", "main": true, "started_by": null },
+            { "pane_id": "w1:p2", "main": false, "started_by": "w1:p1" },
+        ]});
+        assert_eq!(
+            roles_of(Some(&new)),
+            vec![
+                json!({ "pane_id": "w1:p1", "main": true, "started_by": null }),
+                json!({ "pane_id": "w1:p2", "main": false, "started_by": "w1:p1" }),
+            ]
+        );
+        // An older deck-server lists agents without `main`; Herdr has no such method.
+        let old = json!({ "agents": [{ "pane_id": "w1:p1", "started_by": "w1:p9" }] });
+        assert!(roles_of(Some(&old)).is_empty());
+        assert!(roles_of(None).is_empty());
     }
 
     #[test]

@@ -43,6 +43,8 @@ pub struct Store {
     /// Workers their own owner is closing: no `closed` signal for those.
     closing: HashSet<String>,
     last_cleanup_ms: u64,
+    /// Acknowledged events whose owner was nudged to go on (this run).
+    resumed: HashSet<String>,
     /// The last write that failed, for the server's log.
     pub error: Option<String>,
 }
@@ -90,6 +92,7 @@ impl Store {
             reservations: Vec::new(),
             closing: HashSet::new(),
             last_cleanup_ms: 0,
+            resumed: HashSet::new(),
             error: None,
         }
     }
@@ -291,6 +294,37 @@ impl Store {
         }
         self.save();
         Some(rules::signal_text(&events, |w| self.label_of(w)))
+    }
+
+    /// Events of `owner` about to be sent a second time, as they stand in a
+    /// conversation ([`rules::event_mark`]) with their ids.
+    pub fn due_again(&self, owner: &str) -> Vec<(String, String)> {
+        self.state
+            .due_again(owner, now_ms())
+            .into_iter()
+            .map(|id| (rules::event_mark(&id), id))
+            .collect()
+    }
+
+    /// Owners that took events in and did not finish a turn since, each
+    /// once per run of the server: for the nudge that goes on with them.
+    pub fn owners_to_resume(&mut self) -> Vec<String> {
+        let mut out = Vec::new();
+        for (owner, ids) in self.state.owners_unprocessed() {
+            if ids.iter().any(|id| !self.resumed.contains(id)) {
+                out.push(owner);
+            }
+        }
+        out
+    }
+
+    /// The nudge went to `owner`: not again for these events.
+    pub fn resumed(&mut self, owner: &str) {
+        for (o, ids) in self.state.owners_unprocessed() {
+            if o == owner {
+                self.resumed.extend(ids);
+            }
+        }
     }
 
     /// The owner sends its worker one more message on its own.
@@ -534,10 +568,19 @@ mod tests {
         // restarted server sends it again.
         let mut s = open(&dir);
         assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Recorded));
+        assert!(
+            s.due_again("w1:p1").is_empty(),
+            "not before a minute went by"
+        );
         s.owner_echo("w1:p1", &rules::signal_ids(&line));
         let mut s = open(&dir);
         assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Acked));
         assert!(s.take_signal("w1:p1").is_none());
+        // A crash after the ACK, before the owner's turn ended: the owner
+        // is nudged once to go on, and nothing is sent again.
+        assert_eq!(s.owners_to_resume(), ["w1:p1"]);
+        s.resumed("w1:p1");
+        assert!(s.owners_to_resume().is_empty());
         s.owner_turn_ended("w1:p1");
         let s = open(&dir);
         assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Processed));

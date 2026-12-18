@@ -89,7 +89,7 @@ export const serverOf = (key: string) => splitId(key).server;
 export const localId = (key: string) => splitId(key).id;
 
 /** Fields whose string value is a server-scoped id. */
-const ID_KEYS = new Set(["workspace_id", "tab_id", "pane_id", "terminal_id", "active_tab_id", "open_workspace_id", "source_workspace_id", "target_pane_id"]);
+const ID_KEYS = new Set(["workspace_id", "tab_id", "pane_id", "terminal_id", "active_tab_id", "open_workspace_id", "source_workspace_id", "target_pane_id", "started_by"]);
 
 /** Pure. A deep copy of `value` with every id field tagged with `server`. */
 export function tagDeep<T>(server: string, value: T): T {
@@ -115,6 +115,7 @@ export function mergeTrees(parts: { server: string; tree: Tree }[]): Tree {
     out.tabs.push(...t.tabs);
     out.panes.push(...t.panes);
     out.agents.push(...t.agents);
+    if (t.roles?.length) (out.roles ??= []).push(...t.roles);
   }
   return out;
 }
@@ -123,7 +124,10 @@ export function mergeTrees(parts: { server: string; tree: Tree }[]): Tree {
 export function filterTree(tree: Tree | undefined, server: string | null): Tree | undefined {
   if (!tree || server === null) return tree;
   const mine = <X extends { workspace_id: string }>(xs: X[]) => xs.filter((x) => serverOf(x.workspace_id) === server);
-  return { workspaces: mine(tree.workspaces), tabs: mine(tree.tabs), panes: mine(tree.panes), agents: mine(tree.agents) };
+  const out: Tree = { workspaces: mine(tree.workspaces), tabs: mine(tree.tabs), panes: mine(tree.panes), agents: mine(tree.agents) };
+  const roles = tree.roles?.filter((r) => serverOf(r.pane_id) === server);
+  if (roles?.length) out.roles = roles;
+  return out;
 }
 
 /**
@@ -133,9 +137,11 @@ export function filterTree(tree: Tree | undefined, server: string | null): Tree 
 export function keepDown(next: Tree, prev: Tree | undefined, down: string[]): Tree {
   if (!prev || !down.length) return next;
   const out: Tree = { workspaces: [...next.workspaces], tabs: [...next.tabs], panes: [...next.panes], agents: [...next.agents] };
+  if (next.roles?.length) out.roles = [...next.roles];
   for (const id of down) {
     const t = filterTree(prev, id)!;
     out.workspaces.push(...t.workspaces); out.tabs.push(...t.tabs); out.panes.push(...t.panes); out.agents.push(...t.agents);
+    if (t.roles?.length) (out.roles ??= []).push(...t.roles);
   }
   return out;
 }

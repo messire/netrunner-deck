@@ -99,6 +99,11 @@ export function buildWording(t: Terms) {
         all: "everything · click: collapse",
       },
       none: empty.activeRuns,
+      /** Orchestrators: MAIN is the server's name for the flag, the same in every set. */
+      mains: "MAIN",
+      mainsHint: `MAIN ${runs}: each hands work to the ${runs} it started`,
+      mainHint: `MAIN ${run}`,
+      workersHint: (n: number) => `${n} started by this ${run} · click the arrow to fold / unfold`,
       newRun: `+ ${actions.run.new}`,
       newRunHint: `new ${run} in this worktree (tab.create)`,
       waiting: (n: number) => `${states.inputRequired} · ${n}`,
@@ -137,6 +142,9 @@ export function buildWording(t: Terms) {
       removeIdentityHint: (active: boolean) => (active ? `switch to another ${identity} first` : "forget it on this machine"),
       quota: (active: boolean, five: number | null, week: number | null) => `${active ? `${states.active} · ` : ""}5h ${five ?? "--"}% · 7d ${week ?? "--"}%`,
       noTarget: `no ${link} to another ${node}`,
+      makeMain: "MAKE MAIN",
+      unsetMain: "UNSET MAIN",
+      mainHint: `hands work to the ${runs} it starts`,
     },
 
     commands: {

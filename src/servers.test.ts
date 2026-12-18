@@ -72,6 +72,22 @@ describe("merged trees", () => {
   });
 });
 
+describe("orchestrator roles in merged trees", () => {
+  const withRoles = (t: Tree): Tree => ({ ...t, roles: [{ pane_id: "w1:p1", main: true, started_by: "w1:p9" }] });
+  const merged = mergeTrees([{ server: "herdr", tree: one("a") }, { server: "deck-server/try", tree: withRoles(one("b")) }]);
+
+  it("tags the roles of a server like its panes, owner included", () => {
+    expect(merged.roles).toEqual([{ pane_id: "deck-server/try|w1:p1", main: true, started_by: "deck-server/try|w1:p9" }]);
+  });
+
+  it("a server without roles gets none; filter and keepDown carry them", () => {
+    expect(filterTree(merged, "herdr")!.roles).toBeUndefined();
+    expect(filterTree(merged, "deck-server/try")!.roles).toHaveLength(1);
+    const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
+    expect(keepDown(now, merged, ["deck-server/try"]).roles).toEqual(merged.roles);
+  });
+});
+
 describe("server lists", () => {
   const s = (id: string, connected: boolean, found = true): ServerView =>
     ({ id, name: id, kind: "herdr", address: id, connected, manual: false, found, new: !connected, status: { state: "online" } });

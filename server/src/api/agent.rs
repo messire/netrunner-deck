@@ -541,9 +541,41 @@ fn pump_signals(reg: &mut HashMap<String, Agent>) {
         if !agent.takes_signal(now) {
             continue;
         }
+        // Sent before and never echoed: if its conversation has the line
+        // all the same (the echo was lost with a restart), that is the ACK.
+        let again = crate::api::orchestra::store().due_again(&owner);
+        if let (false, Some(session)) = (again.is_empty(), agent.tracker.session_id.as_deref()) {
+            let marks: Vec<String> = again.iter().map(|(mark, _)| mark.clone()).collect();
+            let held = crate::api::transcript::holds(session, &marks);
+            let ids: Vec<String> = again
+                .into_iter()
+                .filter(|(mark, _)| held.contains(mark))
+                .map(|(_, id)| id)
+                .collect();
+            if !ids.is_empty() {
+                crate::api::orchestra::store().owner_echo(&owner, &ids);
+            }
+        }
         let Some(text) = crate::api::orchestra::store().take_signal(&owner) else {
             continue;
         };
+        if let Ok(op) = Op::from_request("send", &json!({ "text": text })) {
+            deliver(agent, op.to_line());
+        }
+    }
+    // An owner that took events in and is idle without having finished a
+    // turn since (it or the server was restarted in between): one line
+    // makes it go on with them.
+    let unfinished = crate::api::orchestra::store().owners_to_resume();
+    for owner in unfinished {
+        let Some(agent) = reg.get_mut(&owner) else {
+            continue;
+        };
+        if !agent.takes_signal(now) {
+            continue;
+        }
+        crate::api::orchestra::store().resumed(&owner);
+        let text = deck_agent::orchestra::resume_text();
         if let Ok(op) = Op::from_request("send", &json!({ "text": text })) {
             deliver(agent, op.to_line());
         }

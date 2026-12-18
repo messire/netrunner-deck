@@ -840,11 +840,23 @@ export default function App() {
   });
   // The pane a tab-level action applies to: its focused pane, else the first.
   const tabPane = (t: Tab) => { const ps = tree()?.panes.filter((p) => p.tab_id === t.tab_id) ?? []; return ps.find((p) => p.focused) ?? ps[0]; };
+  // MAKE MAIN / UNSET MAIN: only for a chat whose server says it knows orchestrators
+  // (it lists the chat's role); the server keeps the flag, the next tree shows it.
+  const mainItems = (paneId: string | undefined) => {
+    const role = paneId ? fullTree()?.roles?.find((r) => r.pane_id === paneId) : undefined;
+    if (!paneId || !role) return [];
+    return [{
+      get label() { return role.main ? wording.menu.unsetMain : wording.menu.makeMain; },
+      get hint() { return wording.menu.mainHint; },
+      run: () => { api.agentCall(paneId, "main", { on: !role.main }).then(() => refetchTree()).catch((er) => showError(String(er))); },
+    }];
+  };
   const tabMenu = (e: MouseEvent, t: Tab) => setMenu({
     x: e.clientX, y: e.clientY, title: t.label.toUpperCase(),
     items: [
       { label: "FOCUS IN HERDR", hint: "tab.focus", run: () => api.focus("tab", t.tab_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "tab.rename", run: () => rename("tab", t.tab_id, t.label) },
+      ...mainItems(tabPane(t)?.pane_id),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(t.workspace_id) },
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", tabPane(t)?.pane_id, { direction: "right" }) },
       { label: "SPLIT DOWN", hint: "pane.split", run: () => runAction("pane.split", tabPane(t)?.pane_id, { direction: "down" }) },
@@ -857,6 +869,7 @@ export default function App() {
       { label: "OPEN", run: () => selectPane(pane.pane_id) },
       { label: "FOCUS IN HERDR", hint: "pane.focus", run: () => api.focus("pane", pane.pane_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "pane.rename", run: () => rename("pane", pane.pane_id, pane.label ?? "") },
+      ...mainItems(pane.pane_id),
       ...(claudeSession(pane.pane_id) ? transferItems(serverOf(pane.pane_id), (mode, to) => openTransfer(mode, "session", pane.workspace_id, to, pane.pane_id)) : []),
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", pane.pane_id, { direction: "right" }) },
       { label: "SPLIT DOWN", hint: "pane.split", run: () => runAction("pane.split", pane.pane_id, { direction: "down" }) },

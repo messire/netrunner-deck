@@ -137,7 +137,9 @@ impl Event {
     fn to_json(&self) -> Value {
         json!({
             "event_id": self.id, "worker_id": self.worker, "owner_id": self.owner,
-            "turn_id": self.turn, "type": self.kind.as_str(), "created_at": self.created_ms,
+            // A close is not part of a turn.
+            "turn_id": (self.kind != Kind::Closed).then_some(self.turn),
+            "type": self.kind.as_str(), "created_at": self.created_ms,
             "status": self.stage.as_str(), "sent_at": self.sent_ms, "acked_at": self.acked_ms,
             "processed_at": self.processed_ms,
         })
@@ -417,6 +419,28 @@ impl State {
         out
     }
 
+    /// The events of `owner` that were sent before and are due again: to
+    /// be looked for in its conversation before they are sent once more.
+    pub fn due_again(&self, owner: &str, now_ms: u64) -> Vec<String> {
+        self.events
+            .iter()
+            .filter(|e| e.owner == owner && e.sent_ms.is_some() && e.is_due(now_ms))
+            .map(|e| e.id.clone())
+            .collect()
+    }
+
+    /// The owners that took events in and did not finish a turn since.
+    pub fn owners_unprocessed(&self) -> Vec<(String, Vec<String>)> {
+        let mut out: Vec<(String, Vec<String>)> = Vec::new();
+        for e in self.events.iter().filter(|e| e.stage == Stage::Acked) {
+            match out.iter_mut().find(|(o, _)| *o == e.owner) {
+                Some((_, ids)) => ids.push(e.id.clone()),
+                None => out.push((e.owner.clone(), vec![e.id.clone()])),
+            }
+        }
+        out
+    }
+
     /// The owner's `claude` echoed a signal with these ids. `true` when
     /// anything changed.
     pub fn ack(&mut self, owner: &str, ids: &[String], now_ms: u64) -> bool {
@@ -590,6 +614,20 @@ fn one_line(text: &str) -> String {
         })
         .collect();
     flat.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// What an owner gets when the server finds it idle with events it took in
+/// and never finished a turn on (the server or the session was restarted
+/// in between). It names no event, so nothing is acknowledged twice.
+pub fn resume_text() -> String {
+    format!(
+        "{SIGNAL_TAG} The session was restarted while you handled the worker events above. Go on with them."
+    )
+}
+
+/// How an event is written in a signal line, and so in the conversation.
+pub fn event_mark(id: &str) -> String {
+    format!("(event {id})")
 }
 
 /// The event ids a signal line names; empty for any other text.
@@ -846,12 +884,24 @@ mod tests {
         assert!(s.take_due("m", 20).is_empty());
         assert_eq!(s.owners_due(20), vec!["other".to_string()]);
         assert_eq!(s.take_due("m", 10 + RESEND_MS).len(), 2);
+        assert_eq!(s.due_again("m", 10 + 2 * RESEND_MS), ["a/e/1", "b/e/2"]);
+        assert!(s.due_again("other", 10 + 2 * RESEND_MS).is_empty());
+        assert!(s.owners_unprocessed().is_empty());
         // The echo names the ids: acked, never sent again.
         let text = signal_text(&batch, |_| None);
         assert!(s.ack("m", &signal_ids(&text), 100));
         assert!(!s.ack("m", &signal_ids(&text), 101));
         assert!(s.take_due("m", 10 + 5 * RESEND_MS).is_empty());
         assert!(s.has_open_event("a"));
+        assert_eq!(
+            s.owners_unprocessed(),
+            [(
+                "m".to_string(),
+                vec!["a/e/1".to_string(), "b/e/2".to_string()]
+            )]
+        );
+        assert!(signal_ids(&resume_text()).is_empty());
+        assert!(text.contains(&event_mark("a/e/1")));
         // The owner's turn ended.
         assert!(s.processed("m", 200));
         assert!(!s.has_open_event("a"));
@@ -994,6 +1044,15 @@ mod tests {
         let v = s.to_json();
         assert_eq!(v["events"][0]["status"], "acked");
         assert_eq!(v["events"][0]["type"], "blocked");
+        assert_eq!(v["events"][0]["turn_id"], 1);
+        // A close has no turn.
+        let mut c = State::default();
+        c.record(ev("x/e/closed", "x", "m", Kind::Closed, 0));
+        assert!(c.to_json()["events"][0]["turn_id"].is_null());
+        assert_eq!(
+            State::from_json(&c.to_json().to_string()).events[0].kind,
+            Kind::Closed
+        );
     }
 
     #[test]

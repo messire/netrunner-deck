@@ -153,6 +153,8 @@ pub fn call(
         "restart",
         "attach",
         "list",
+        // Orchestrators (docs/adr/0011-orchestrators.md): flag a chat MAIN or not.
+        "main",
     ];
     if !METHODS.contains(&method) {
         return Err(format!("unknown agent method {method}"));
