@@ -205,7 +205,7 @@ fn stat_on(
             // The same blind local server (see `served`): the files are here.
             let blind = !rt.is_remote()
                 && session_ids.iter().any(|id| {
-                    out.get(id).map_or(true, |(len, _)| *len == 0) && find_transcript(id).is_some()
+                    out.get(id).is_none_or(|(len, _)| *len == 0) && find_transcript(id).is_some()
                 });
             if blind {
                 mark_unsupported(app, server);
