@@ -1144,7 +1144,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* The current session: its frame in the selection colour, and the active stroke under the cell
    (a family without one keeps the frame only), apart from any state's shape. */
 .cells b.cur{--pc:var(--selected-marker);background:var(--stroke-active) center bottom/72% var(--stroke-active-height) no-repeat}
-.map .lg{gap:14px;margin-top:10px}
+.map .lg{flex-wrap:wrap;gap:6px 12px;margin-top:10px}.map .lg>span{white-space:nowrap}
 
 /* Account card, compact: header, then one row per window — label, bar, figure
    and (active account) the time to reset; no separate reset block. */
@@ -1194,6 +1194,27 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .plate.sec:hover:before{box-shadow:inset 0 0 12px var(--glow-accent-soft);background-color:var(--section-fill-hover)}
 .plate.sec:hover .sh-t{text-shadow:0 0 6px var(--glow-accent)}
 .plate.sec:hover .sh-scan{animation:q-scan .3s ease-out 1}
+/* Sidebar panels (#37): RUNS, IDENTITIES and ACTIVITY MATRIX each hold their header, body and
+   actions on one backing (panel-fill, panel-mask) with the theme's frame drawn over it
+   (panel-frame: Netrunner's corner strokes, broken sides and cut corner; Zen's closing brush line).
+   Folded, only the header and its compact indication stay: no backing, no frame. Decor takes no clicks. */
+.spanel{position:relative;isolation:isolate;padding:0 var(--panel-pad-x) var(--panel-pad-bottom)}
+.spanel+.spanel{margin-top:var(--panel-gap)}
+.spanel.open:before,.spanel.open:after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none}
+.spanel.open:before{background:var(--panel-fill);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--panel-cut)),calc(100% - var(--panel-cut)) 100%,0 100%);mask:var(--panel-mask)}
+.spanel.open:after{background:var(--panel-frame)}
+.spanel>.plate-row{margin:0 calc(-1 * var(--panel-pad-x))}
+.spanel>.plate-row>.plate.sec{gap:8px;margin:0 0 8px;padding:0 12px 0 var(--panel-head-pad);background:var(--stroke-heading) left bottom/100% var(--stroke-heading-height) no-repeat,var(--panel-head-line)}
+.spanel>.plate-row>.plate.sec:before{background:var(--panel-head-fill)}
+.spanel>.plate-row>.plate.sec:hover:before{background-color:var(--section-fill-hover)}
+.spanel>.plate-row>.plate.sec .sh-t{flex:0 1 auto;align-self:stretch;display:flex;align-items:center;padding:0 calc(var(--panel-title-slant) + var(--panel-title-pad)) 0 var(--panel-title-pad);background:var(--panel-title-fill);color:var(--panel-title-ink);clip-path:polygon(0 0,100% 0,calc(100% - var(--panel-title-slant)) 100%,0 100%)}
+.spanel>.plate-row>.plate.sec:hover .sh-t{text-shadow:none;filter:brightness(1.12)}
+.sh-rule{display:none}
+.spanel .sh-rule{display:block;flex:1 1 auto;min-width:6px;height:1px;background:var(--panel-rule)}
+.spanel .plate.sec .md{margin-left:0}
+.spanel>.plate-row>.fold-stats{margin:0 var(--panel-pad-x) 6px}
+.bio:not(.fold):not(.off){--bc:var(--card-active-frame)}
+.tr-btn.repo .ln{opacity:var(--create-side-weight)}
 @media (prefers-reduced-motion: reduce){
   .arr,.plate.sec:before,.plate.sec .sh-t{transition:none}
   .plate.sec:hover .sh-scan{animation:none}

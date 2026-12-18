@@ -425,6 +425,24 @@ dry print; the map's states a moss print (working), a double vermilion ring
 an indigo smear (shell); tabs sit apart with a short stroke between them;
 dialogs are paper with ragged sides and a seal.
 
+### Sidebar panels
+
+The `section` group (#37) makes RUNS, IDENTITIES and ACTIVITY MATRIX panels
+(`.spanel` in Sidebar.tsx): the header, the body and its actions on one backing.
+Folded, the backing and the frame go; the header and its compact indication stay.
+The decor is two pseudo-elements under the content and takes no clicks.
+
+| Slot | Laid on | Netrunner (`NO_BRUSH`) | Zen |
+| --- | --- | --- | --- |
+| `panel-gap`, `panel-pad-x`, `panel-pad-bottom` | space between panels, inside a panel | 14px, 8px, 12px | 16px, 10px, 14px |
+| `panel-fill`, `panel-mask`, `panel-cut` | the backing, its mask (whole value), its cut bottom-right corner | near-black wine (Netrunner's own `wine-950`), `none`, `cut-panel` | `paper-field` sheet with ragged sides, 0 |
+| `panel-frame`, `panel-corner`, `panel-line` | the frame over the backing (whole `background` value) and the two colours it reads | short `accent-brand` corner strokes, the cut, sides in `line-frame-muted` broken in places | one brush line closing the sheet |
+| `panel-head-line`, `panel-head-fill`, `panel-head-pad` | the header plate's outline, fill and left padding | transparent, transparent, 0 | the `plate-*` it always had |
+| `panel-title-fill`, `panel-title-ink`, `panel-title-slant`, `panel-title-pad` | the title's own plate | `accent-brand` plate with a slanted right edge, `text-on-brand` | none, `text-accent` |
+| `panel-rule` | the line from the title to the indicators and the arrow | `line-frame` | transparent |
+| `card-active-frame` | the frame of the active identity's card | `accent-primary` | `vermilion-soft` |
+| `create-side-weight` | how much of the side lines of OPEN REPOSITORY and ADD IDENTITY shows | .35 | 1 |
+
 ### Key button
 
 The `key` group (#38) draws `KeyButton` (src/ui): `key-height`, `key-cut` (the

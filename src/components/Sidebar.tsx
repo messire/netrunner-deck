@@ -280,6 +280,7 @@ export default function Sidebar(p: Props) {
 
   return (
     <aside class="side">
+      <section class={`spanel ${mode() !== "closed" ? "open" : ""}`}>
       <div class="plate-row">
         <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
@@ -341,8 +342,10 @@ export default function Sidebar(p: Props) {
       </Show>
       </Show>
       </Reveal>
+      </section>
 
-      <div class="plate-row" style="margin-top:14px">
+      <section class={`spanel ${accountsFolded() ? "" : "open"}`}>
+      <div class="plate-row">
         <SectionHead label={lexicon.sections.identities} open={!accountsFolded()} title={wording.sidebar.identitiesHint(p.accountsServer)} onClick={() => setAccountsFolded(!accountsFolded())} />
       </div>
       <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title={wording.sidebar.identitiesWhere}>ON {name().toUpperCase()}</div>}</Show>
@@ -405,6 +408,7 @@ export default function Sidebar(p: Props) {
         <button class="tr-btn repo cy" title={wording.sidebar.addIdentityHint} onClick={() => p.onAddAccount?.()}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />{wording.sidebar.addIdentity}</span><span class="ln" /></button>
       </Show>
       </Reveal>
+      </section>
 
       <SessionMap tree={p.tree} repos={roots().filter((r) => r.kind === "repo").length} selectedPane={p.selectedPane} activity={p.activity} now={p.now} onSelectPane={p.onSelectPane} folded={mapFolded()} onFold={setMapFolded} />
     </aside>
@@ -426,7 +430,7 @@ function AccountNameInput(p: { account: Account }) {
 function SectionHead(p: { label: string; open: boolean; badge?: string; badgeRef?: (el: HTMLElement) => void; title: string; style?: string; onClick: () => void }) {
   return (
     <div class="plate click sec" title={p.title} style={p.style} onClick={() => p.onClick()}>
-      <span class="sh-t">{p.label}</span>
+      <span class="sh-t">{p.label}</span><i class="sh-rule" aria-hidden="true" />
       <Show when={p.open && p.badge}>{(b) => <><span class="md" ref={(el) => p.badgeRef?.(el)}>{b()}</span><i class="sh-div" /></>}</Show>
       <i class={p.open ? "arr on" : "arr"} /><span class="sh-scan" />
     </div>
@@ -487,11 +491,11 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
     return n;
   });
   return (
-    <>
+    <section class={`spanel ${p.folded ? "" : "open"}`}>
       <div class="plate-row">
-        <SectionHead label={lexicon.sections.activityMatrix} open={!p.folded} title="click to fold / unfold" style="margin-top:14px" onClick={() => p.onFold(!p.folded)} />
+        <SectionHead label={lexicon.sections.activityMatrix} open={!p.folded} title="click to fold / unfold" onClick={() => p.onFold(!p.folded)} />
         <Reveal when={p.folded} as="menu">
-          <div class="fold-stats map-stats" style="margin-top:14px" onClick={() => p.onFold(false)}>
+          <div class="fold-stats map-stats" onClick={() => p.onFold(false)}>
             <span class="r"><b>{byState().w}</b> {wording.sidebar.map.executing}</span><span class="y"><b>{byState().b}</b> {wording.sidebar.map.input}</span><span class="t"><b>{byState().a}</b> {wording.sidebar.map.active}</span><span class="m"><b>{byState().i}</b> {wording.sidebar.map.standby}</span><span><b>{byState()[""]}</b> shell</span>
           </div>
         </Reveal>
@@ -510,6 +514,6 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
       <div class="lg"><span class="r"><StateMark cls="w" />{lexicon.states.executing}</span><span class="y"><StateMark cls="b" />{lexicon.states.inputRequired}</span><span class="t"><StateMark cls="a" />{lexicon.states.active}</span><span class="m"><StateMark cls="i" />{lexicon.states.standby}</span><span class="sh"><StateMark cls="" />SHELL</span></div>
       </div>
       </Reveal>
-    </>
+    </section>
   );
 }

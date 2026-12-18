@@ -249,6 +249,17 @@ export const TOKEN_GROUPS = {
     "dialog-frame": "color", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
     "scroll-edge": "shadow"
   },
+  /**
+   * The sidebar's panels (#37): RUNS, IDENTITIES and ACTIVITY MATRIX, each a panel with its header,
+   * body and actions on one backing (docs/theming.md › Sidebar panels).
+   */
+  section: {
+    "panel-gap": "length", "panel-pad-x": "length", "panel-pad-bottom": "length", "panel-fill": "paint", "panel-mask": "any",
+    "panel-cut": "length", "panel-frame": "any", "panel-corner": "color", "panel-line": "color",
+    "panel-head-line": "color", "panel-head-fill": "paint", "panel-head-pad": "length",
+    "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-rule": "color",
+    "card-active-frame": "color", "create-side-weight": "number"
+  },
   /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */
   key: {
     "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-label": "color",

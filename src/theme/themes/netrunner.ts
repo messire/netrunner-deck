@@ -25,7 +25,7 @@ const hex = {
   "ink-940": "#0E0509", "ink-930": "#0A0508", "ink-900": "#120A10", "ink-880": "#130C12", "ink-870": "#160910", "ink-860": "#1B1219",
   "slate-700": "#28242A", "mauve-500": "#7A5C6E", "mauve-400": "#9B7A8C", "mauve-450": "#7A5A6A", "mauve-300": "#A08C96",
   "grey-200": "#B8C9CC", "grey-300": "#ABC1C7", "white": "#FFFFFF", "black": "#000000", "fx-red": "#FF0033", "fx-cyan": "#00F0FF",
-  "fx-green": "#39FF5A", "frost-100": "#cfe9ea", "teal-830": "#143A3C", "yellow-200": "#FFF6A8", "mint-200": "#8FF5B8",
+  "fx-green": "#39FF5A", "frost-100": "#cfe9ea", "wine-950": "#1B1216", "teal-830": "#143A3C", "yellow-200": "#FFF6A8", "mint-200": "#8FF5B8",
 } as const;
 type Hue = keyof typeof hex;
 
@@ -405,6 +405,8 @@ const tokens: Tokens = {
   // type scale and control metrics (v0.21.1), no brushwork
   ...DECK_TYPE,
   ...NO_BRUSH,
+  // a sidebar panel's backing: almost black, a wine tint at half the red of the header (#37)
+  "panel-fill": a("wine-950", ".86"),
 };
 
 const dark: ThemeVariant = {
