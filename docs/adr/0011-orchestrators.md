@@ -1,0 +1,118 @@
+# ADR 0011: orchestrators (MAIN), worker events, worktree isolation, limits
+
+Status: accepted, 2026-12-18 (implemented; issues #42, #43, #46, #47)
+
+ADR 0007 stays: there is no orchestration engine, queue or workflow. The
+model decides how to split work. The server only (a) tells a session when a
+session it started needs it, (b) can flag a chat as an orchestrator,
+(c) can give a worker its own git worktree, (d) stops endless automatic
+loops. Deck only shows it.
+
+## Decision
+
+### MAIN is a flag on a chat
+
+Any number of chats on a server can be MAIN (`deck.agent.main
+{pane_id, on}`; MAKE MAIN / UNSET MAIN in the chat's menu). The flag is
+kept in the journal and survives a restart. When it changes, the server
+restarts that chat's `claude` on the same conversation, so it starts with
+one more prompt paragraph (`orchestra::main_prompt`): hand real work to
+workers, do not block in `work wait`, tell the user only main outcomes and
+what needs the user, after a compaction re-read `work list / task /
+result`. A MAIN sees and closes only its own workers. Any session may write
+to any worker (`work send`); a message from a session that is not the
+worker's owner arrives labelled `[deck:from session X]` (or `MAIN
+session`), and only the owner is woken by that worker.
+
+### Worker events: a journal per server, delivered to the owner
+
+The owner of a worker is the session that started it (`deck.agent.adopt`,
+kept in the journal: the pane's extra env is not restored after a restart).
+
+A worker's state change the owner should know of is an **event**:
+`completed`, `blocked` (waits for the user), `failed`, `closed`. Not events:
+a failed turn the server will retry itself, a turn cut by the plan limit.
+`event_id` is `<worker>/<epoch>/<seq>` (epoch: one run of the worker's
+host, seq: its stream position) and `<worker>/<epoch>/closed`, so one
+transition has one id whatever is restarted.
+
+Files, next to the server's socket:
+
+* `orchestra/journal.json`: MAIN flags, owners, events, cycle counters.
+  Written whole: temp file, fsync, rename.
+* `orchestra/results/<pane>.json`: the reply of every turn of a worker
+  (`work result ID --turn N`).
+
+An event goes `recorded → acked → processed`:
+
+* **recorded**: written before anything is sent.
+* **sent**: when the owner can take it (connected, idle, no open request,
+  no pending retry or limit, 5 s after it connected) the server sends ONE
+  line for all its recorded events: `[deck:worker-events] <worker> [key]
+  turn N completed (event <id>); ...`. No details: the owner reads them
+  with `work result`. The line goes in by the server's own path, not
+  `deck.agent.send`: it does not reset retry counters, does not unlock ICE
+  and does not count as the user writing.
+* **acked** (ACK): `claude` echoed the line (`--replay-user-messages`), so
+  it is in the owner's conversation and transcript. That transcript is the
+  durable inbox: nothing else is stored. Without an echo within 60 s the
+  server first looks for `(event <id>)` in the owner's transcript and only
+  then sends again, so a lost echo does not make a duplicate.
+* **processed**: the owner ended a turn after the ACK (its next `result`),
+  or read the worker itself (`work wait`, `work result`, `work close`).
+  This is the durable sign that the owner dealt with the event.
+
+After a crash or restart: recorded events are sent as above; acked ones are
+not sent again (they are in the conversation). An idle owner with acked,
+unprocessed events gets one short reminder line per server run.
+
+Cleanup (at start and daily): an event is dropped when it is processed AND
+24 h passed since its ACK; a worker's results 7 days after it was closed,
+unless one of its events is not processed yet.
+
+### `--key` is per caller
+
+`work start --key K` looks for K only among the caller's own sessions. Two
+MAINs may use the same key for different work.
+
+### Isolation: `work start --worktree`
+
+The worker gets its own branch `work/<owner>/<key or id>` and git worktree,
+made from the current commit by the server's `worktree.create`. Nothing is
+merged for anyone: the owner reviews and merges, then `work clean`.
+`work clean` removes only worktrees made this way and refuses while the
+session is open, files are uncommitted, or commits exist on no other
+branch or remote. The same key asked for in the other mode is an error
+that names both modes; nothing is sent or created.
+
+### Limits on automatic work
+
+`<config>/orchestra.json`, `deck-server work limits [--cycles N] [--depth N]
+[--workers N]`, `deck.agent.limits`:
+
+* `cycles` (10): messages in a row from an owner to one worker without the
+  user. At the limit the send is refused, that pair is paused, the user is
+  told once in the owner's chat. A message from the user in the owner's
+  chat resumes all its workers; in the worker's chat, that worker.
+* `depth` (3): how deep workers may start workers (a session nobody
+  started is 0).
+* `workers` (8): workers working at the same time. Checked before anything
+  is opened (`deck.agent.admit`) and when an agent writes to an idle worker.
+
+A refusal says what was refused and why; the model is told to pass it to
+the user.
+
+### Deck
+
+`deck.agent.list` adds `main`, `depth`, `paused_workers`; the tree gets
+`roles` (pane, main, started_by) from servers that know them. Deck pins the
+MAIN chats of a server in a group on top and nests workers under the live
+session that started them; a folded owner shows how many workers it has and
+whether one works or waits. A server without roles (herdr, older
+deck-server) looks as before.
+
+## Not done
+
+* MAIN on one server driving workers on another.
+* MAIN rotation at a full context.
+* Handing a worker over to another owner; shared workers.
