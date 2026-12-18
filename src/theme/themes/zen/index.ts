@@ -13,7 +13,7 @@
  * Strokes are coloured per variant from strokes.ts as `data:` SVGs.
  */
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
-import { DECK_TYPE } from "../../shared";
+import { DECK_TYPE, NO_BRUSH } from "../../shared";
 import { ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
 import { ruleConnector, ruleTab } from "./lines";
 
@@ -441,12 +441,13 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "slant-branch": "0px",
     "slant-segment": "0px",
     "slant-row-tab": "0%",
-    // decoration: washi paper on every panel, the landscape low in the right panel, the ensō as the working glyph
+    // decoration: "The ronin's way" (#44), one picture per panel and mode, the ensō as the working glyph:
+    // bamboo on the left, the ronin before the mountains in the middle (sun by day, moon by night),
+    // the pagoda among pines on the right (its windows lit at night)
     "backdrop-pattern": "none",
-    "backdrop-side": asset(`washi-${mode}.jpg`),
-    "backdrop-main": asset(`washi-${mode}.jpg`),
-    // Two layers: the landscape (placed here) over the paper (placed by backdrop-aside-place).
-    "backdrop-aside": `${asset(`landscape-${mode}.webp`)} right bottom/100% auto no-repeat,${asset(`washi-${mode}.jpg`)}`,
+    "backdrop-side": asset(`bg-left-${mode}.jpg`),
+    "backdrop-main": asset(`bg-center-${mode}.jpg`),
+    "backdrop-aside": asset(`bg-right-${mode}.jpg`),
     "glyph-working": asset(`enso-${mode}.webp`),
     "frame-corner": "0px",
     "frame-bracket": "0px",
@@ -500,11 +501,13 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "brand-mark": asset(`seal-${mode}.webp`),
     "brand-mark-size": "22px",
     "brand-mark-gap": "9px",
-    "backdrop-side-place": "left top/512px auto repeat",
-    "backdrop-main-place": "center top/512px auto repeat",
-    "backdrop-aside-place": "left top/512px auto repeat",
-    "backdrop-aside-mist": asset(`mist-${mode}.webp`),
-    "backdrop-aside-mist-height": "48%",
+    // placed exactly as Netrunner's pictures: fixed to the window, sides 33.334vw wide, the centre covering
+    "backdrop-side-place": NO_BRUSH["backdrop-side-place"],
+    "backdrop-main-place": NO_BRUSH["backdrop-main-place"],
+    "backdrop-aside-place": NO_BRUSH["backdrop-aside-place"],
+    // no mist layer over the pictures
+    "backdrop-aside-mist": NO_BRUSH["backdrop-aside-mist"],
+    "backdrop-aside-mist-height": NO_BRUSH["backdrop-aside-mist-height"],
     "motion-blink": "2.6s ease-in-out infinite",
     // marks (ZEN-FIX): seals for the views, brush arrows and connectors, open outlines, state shapes, paper dialogs
     "view-glyph": '""',
