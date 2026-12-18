@@ -531,11 +531,13 @@ the contrast check with no exception (`theme.test.ts`).
 - Type: Shippori Mincho (latin subsets, `@fontsource/shippori-mincho`) for
   display text, Golos for reading, JetBrains Mono for code; heading and name
   roles a size up.
-- Pictures (`src/assets/zen/`, provenance in `scripts/zen-art/README.md`):
-  tileable washi per mode on the sidebar, main area and right panel; the
-  landscape (mountains in mist, a pine on a rock, an open ensō and a seal) at
-  the bottom of the right panel with its mist layer; the ensō sprite as the
-  working glyph; the seal as the brand mark.
+- Pictures (`src/assets/zen/`): "The ronin's way" (#44), one JPEG per panel and
+  mode (`bg-left-*`: bamboo, `bg-center-*`: the ronin before the mountains, sun
+  by day and moon by night, `bg-right-*`: a pagoda among pines, its windows lit
+  at night), placed exactly as Netrunner's pictures (`backdrop-*-place` from
+  `NO_BRUSH`: fixed to the window, sides `33.334vw` wide, the centre `cover`);
+  no mist layer. Washi stays on dialogs only. The ensō sprite is the working
+  glyph, the seal the brand mark (provenance of these in `scripts/zen-art/README.md`).
 - Motion: `pulse`, `cycle`, `ink`, `drift`, `scroll` on; `glitch`, `breathe`, `glow`,
   `scan`, `reveal` off. `ink` also lets a working session's map mark breathe and
   QuotaBar's lit prints seep by tier (q1 softly, q2 a light pulse, q3 a clear one;
