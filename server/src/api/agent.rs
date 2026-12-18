@@ -611,16 +611,19 @@ fn note_worker(
         return;
     };
     let meter = &agent.tracker.meter;
-    if msg.get("type").and_then(Value::as_str) == Some("result") {
+    // The turn's number comes from the results kept on disk, not from this
+    // run's meter: that one starts again at every server restart.
+    let ended = (msg.get("type").and_then(Value::as_str) == Some("result")).then(|| {
         crate::api::orchestra::store().keep_result(
             pane_id,
-            meter.turns,
+            &format!("{}/{seq}", agent.epoch),
             msg.get("result").and_then(Value::as_str),
             msg.get("is_error").and_then(Value::as_bool) == Some(true),
-        );
-    }
+        )
+    });
     let will_retry = meter.api_failed && agent.api_retries < MAX_API_RETRIES;
-    if let Some((kind, turn)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
+    if let Some((kind, _)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
+        let turn = ended.unwrap_or_else(|| crate::api::orchestra::store().next_turn(pane_id));
         let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
         crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
     }

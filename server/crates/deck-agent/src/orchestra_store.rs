@@ -231,17 +231,47 @@ impl Store {
     }
 
     /// The reply of a worker's finished turn, kept for `work result --turn`.
-    pub fn keep_result(&mut self, worker: &str, turn: u64, text: Option<&str>, failed: bool) {
+    /// Keeps the reply of a worker's turn and says which turn it is. Turns
+    /// are counted here, on disk (the server's own count starts again with
+    /// every restart): the result of host event `source` (`<epoch>/<seq>`)
+    /// keeps the number it got the first time, any other is the next one.
+    pub fn keep_result(
+        &mut self,
+        worker: &str,
+        source: &str,
+        text: Option<&str>,
+        failed: bool,
+    ) -> u64 {
         let mut results = self.read_results(worker);
+        let known = results
+            .turns
+            .iter()
+            .find(|(_, t)| t.source.as_deref() == Some(source))
+            .map(|(n, _)| *n);
+        let turn = known.unwrap_or_else(|| results.turns.keys().max().map_or(1, |n| n + 1));
+        let ended_ms = known
+            .and_then(|n| results.turns.get(&n).map(|t| t.ended_ms))
+            .unwrap_or_else(now_ms);
         results.turns.insert(
             turn,
             TurnResult {
+                source: Some(source.to_string()),
                 text: text.map(str::to_string),
                 failed,
-                ended_ms: now_ms(),
+                ended_ms,
             },
         );
         self.write_results(worker, &results);
+        turn
+    }
+
+    /// The number the worker's turn now running will get.
+    pub fn next_turn(&self, worker: &str) -> u64 {
+        self.read_results(worker)
+            .turns
+            .keys()
+            .max()
+            .map_or(1, |n| n + 1)
     }
 
     pub fn result_of(&self, worker: &str, turn: u64) -> Option<TurnResult> {
@@ -543,8 +573,13 @@ mod tests {
         );
         assert!(s.worker_event("w1:p2", "w1:p1", "w1:p2/e/5".into(), 1, Kind::Completed));
         assert!(!s.worker_event("w1:p2", "w1:p1", "w1:p2/e/5".into(), 1, Kind::Completed));
-        s.keep_result("w1:p2", 1, Some("first"), false);
-        s.keep_result("w1:p2", 2, Some("second"), true);
+        assert_eq!(s.keep_result("w1:p2", "e1/5", Some("first"), false), 1);
+        assert_eq!(s.keep_result("w1:p2", "e1/9", Some("second"), true), 2);
+        // The same result seen again (replayed after a restart) keeps its turn;
+        // a new host run goes on counting.
+        assert_eq!(s.keep_result("w1:p2", "e1/5", Some("first"), false), 1);
+        assert_eq!(s.next_turn("w1:p2"), 3);
+        assert_eq!(s.next_turn("w1:p9"), 1);
         assert!(s.error.is_none());
 
         // The server restarts: everything is read back from disk.
@@ -617,7 +652,7 @@ mod tests {
         let mut s = open(&dir);
         s.adopt_owner("a", Some("m"));
         s.adopt_owner("b", Some("m"));
-        s.keep_result("a", 1, Some("x"), false);
+        s.keep_result("a", "e/1", Some("x"), false);
         s.seen("m", &["b".to_string()], true);
         s.pane_closed("a", "e1");
         s.pane_closed("b", "e1");
@@ -711,7 +746,7 @@ mod tests {
         let mut s = open(&dir);
         s.adopt_owner("w", Some("m"));
         s.worker_event("w", "m", "w/e/1".into(), 1, Kind::Completed);
-        s.keep_result("w", 1, Some("r"), false);
+        s.keep_result("w", "e/1", Some("r"), false);
         // Closed long ago, but its event never reached the owner.
         let mut r = s.read_results("w");
         r.closed_ms = Some(1);

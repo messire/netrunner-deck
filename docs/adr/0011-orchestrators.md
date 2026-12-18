@@ -68,7 +68,7 @@ unprocessed events gets one short reminder line per server run.
 
 Cleanup (at start and daily): an event is dropped when it is processed AND
 24 h passed since its ACK; a worker's results 7 days after it was closed,
-unless one of its events is not processed yet.
+unless one of its events is not processed yet. Turn numbers are counted in that file, not in the running server, so they stay the same over a restart.
 
 ### `--key` is per caller
 

@@ -700,6 +700,9 @@ pub struct Results {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnResult {
+    /// The host event that ended the turn (`<epoch>/<seq>`): the same
+    /// result seen again (a replay after a server restart) is the same turn.
+    pub source: Option<String>,
     pub text: Option<String>,
     pub failed: bool,
     pub ended_ms: u64,
@@ -722,6 +725,7 @@ impl Results {
                 out.turns.insert(
                     n,
                     TurnResult {
+                        source: t.get("source").and_then(Value::as_str).map(str::to_string),
                         text: t.get("text").and_then(Value::as_str).map(str::to_string),
                         failed: t.get("failed").and_then(Value::as_bool).unwrap_or(false),
                         ended_ms: t.get("ended_at").and_then(Value::as_u64).unwrap_or(0),
@@ -736,7 +740,7 @@ impl Results {
         let turns: Vec<Value> = self
             .turns
             .iter()
-            .map(|(n, t)| json!({ "turn_id": n, "text": t.text, "failed": t.failed, "ended_at": t.ended_ms }))
+            .map(|(n, t)| json!({ "turn_id": n, "source": t.source, "text": t.text, "failed": t.failed, "ended_at": t.ended_ms }))
             .collect();
         json!({ "turns": turns, "closed_at": self.closed_ms })
     }
@@ -1092,6 +1096,7 @@ mod tests {
         r.turns.insert(
             2,
             TurnResult {
+                source: Some("e/4".into()),
                 text: Some("done".into()),
                 failed: false,
                 ended_ms: 5,

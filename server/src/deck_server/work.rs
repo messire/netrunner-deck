@@ -464,8 +464,22 @@ fn worktree_holds_work(w: &Value) -> Option<String> {
             Err(e) => return Some(format!("its state could not be read: {e}")),
         }
     }
+    // What must not be lost: the branch, and what the worktree has checked
+    // out (a worker may have committed on a detached HEAD or another branch
+    // of its own making).
     let own = format!("refs/heads/{branch}");
-    if git(repo, &["show-ref", "--verify", "--quiet", &own]).is_err() {
+    let mut tips: Vec<String> = Vec::new();
+    if git(repo, &["show-ref", "--verify", "--quiet", &own]).is_ok() {
+        tips.push(own.clone());
+    }
+    if std::path::Path::new(path).exists() {
+        match git(path, &["rev-parse", "HEAD"]) {
+            Ok(head) if !head.is_empty() => tips.push(head),
+            Ok(_) => {}
+            Err(e) => return Some(format!("its checked-out commit could not be read: {e}")),
+        }
+    }
+    if tips.is_empty() {
         return None;
     }
     let refs = match git(
@@ -480,12 +494,14 @@ fn worktree_holds_work(w: &Value) -> Option<String> {
         Ok(refs) => refs,
         Err(e) => return Some(format!("its branches could not be read: {e}")),
     };
-    let mut args = vec!["rev-list", "--count", own.as_str(), "--not"];
+    let mut args = vec!["rev-list", "--count"];
+    args.extend(tips.iter().map(String::as_str));
+    args.push("--not");
     args.extend(refs.lines().filter(|r| *r != own));
     match git(repo, &args).map(|n| n.parse::<u64>()) {
         Ok(Ok(0)) => None,
         Ok(Ok(n)) => Some(format!(
-            "{n} commit(s) exist only on branch {branch}: merge or push it first"
+            "{n} commit(s) exist only in this worktree (branch {branch} or its checked-out commit): merge or push them first"
         )),
         _ => Some(format!(
             "the commits of branch {branch} could not be counted"
