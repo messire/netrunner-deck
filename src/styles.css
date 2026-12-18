@@ -17,7 +17,7 @@
 *::-webkit-scrollbar-button,*::-webkit-scrollbar-corner{display:none;width:0;height:0;background:transparent}
 html,body,#root{height:100%;background:var(--surface-app);color:var(--text-default);font:var(--size-text)/var(--leading-body) var(--font-text);overflow:hidden;user-select:none}
 body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pattern);background-size:26px 26px;opacity:.55;pointer-events:none}
-.frame{position:relative;height:100%;display:grid;grid-template-rows:44px 1fr 34px;grid-template-columns:320px 1fr}
+.frame{position:relative;height:100%;display:grid;grid-template-rows:44px 1fr auto;grid-template-columns:320px 1fr}
 .micro{font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}
 .sp{flex:1}
 .r{color:var(--status-run-working)}.d{color:var(--entity-session)}.m{color:var(--text-muted)}.o{color:var(--status-run-blocked)}.t{color:var(--status-run-recent)}
@@ -1383,3 +1383,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 :root[data-fx-ink="on"] .cells .smk.w{animation:smk-breathe 3.4s ease-in-out infinite}
 @keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
+
+/* Bottom: an optional line of background jobs (archive deletes) above the key bar. */
+.bottom{grid-column:1/-1;display:flex;flex-direction:column;min-width:0}
+.bottom>.keys{height:34px}
+.jobline{display:flex;align-items:center;gap:18px;padding:4px 14px;border-top:var(--border-hairline) solid var(--line-default);background:var(--surface-chrome);font:var(--size-code) var(--font-mono);color:var(--text-muted);white-space:nowrap;overflow:hidden}
+.jobline .on{color:var(--text-accent)}

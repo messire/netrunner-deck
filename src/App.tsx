@@ -461,6 +461,14 @@ export default function App() {
     setDeleteQueue((q) => [...q, { key, server, plan }]);
     void runDeletes();
   };
+  // The line above the key bar: the running delete, how many wait, how many runs are left in all.
+  const deleteJobs = createMemo(() => {
+    const q = deleteQueue();
+    const now = deleteProgress();
+    if (!q.length || !now) return null;
+    const all = q.reduce((n, j) => n + j.plan.length, 0);
+    return { done: now.done, total: now.total, queued: q.length - 1, left: Math.max(0, all - now.done) };
+  });
   const archiveDeleting = createMemo(() => {
     const now = deleteProgress();
     const out: Record<string, string> = {};
@@ -1348,7 +1356,7 @@ export default function App() {
         onOpenPane={(id) => { setSelectedPane(id); refetchTree(); }} onError={showError} onHackMenu={hackMenu} />
       </Show>
 
-      <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}
+      <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()} jobs={deleteJobs()}
         server={(() => { const id = accountsServer(); const s = connected().find((x) => x.id === id); return s ? { name: s.name, kind: s.kind, version: s.status.version ?? null } : undefined; })()} />
 
       <Reveal as="menu" when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Reveal>
