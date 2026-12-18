@@ -2,7 +2,9 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
-## Unreleased
+## [0.22.0] — 2026-12-18
+- DECK CONFIG › OPTICS: theme, colour mode and lexicon are three separate settings. New theme Zen (Dark and Light) with its own Zen lexicon; Netrunner Dark with the Netrunner lexicon looks as before. A Standard lexicon uses plain words.
+- ARCHIVES: the scan waits long enough on a busy node, and a timeout names the server, not herdr.
 - Sidebar: RUNS, IDENTITIES and ACTIVITY MATRIX are separate panels, each with its header, contents and actions on one backing. Netrunner: a red title plate with a slanted edge and a thin red line to the arrow, an open frame with red corner strokes and a cut corner, a dark wine backing; the active identity has a turquoise frame; the side lines of OPEN REPOSITORY and ADD IDENTITY are quieter. Zen: one sheet of paper per section, closed by a brush line. A folded section keeps only its header and its short summary. The ACTIVITY MATRIX legend wraps instead of being cut off.
 - Chat: an [ENTER] SEND button at the right of the input. It sends exactly like Enter (attachments too, and while the run is busy the message is queued as before), is dimmed while there is nothing to send, and puts the cursor back into the input. The "Enter send" hint under the input is gone.
 - IDENTITIES: an identity whose stored sign-in no longer works shows SIGN-IN LOST · SIGN IN AGAIN on its card. It opens the sign-in for that identity; the new sign-in replaces the old one, and its name and place stay. Before, this took + ADD IDENTITY.
