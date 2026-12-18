@@ -300,7 +300,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       f.blocks = got.concat(f.blocks);
       f.builder = new ChatBuilder();
       f.builder.push(f.blocks);
+      // History read from above is already there, it does not slide in: dozens
+      // of messages animating at once off screen were left blank (opacity 0).
+      calm = true;
       setChat(f.builder.state());
+      requestAnimationFrame(() => { calm = false; });
       setTruncated(f.truncated);
       // A step keeps the message being read in place; "from the start" goes there.
       scroller.scrollTop = all ? 0 : scroller.scrollHeight - height + top;
