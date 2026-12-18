@@ -26,6 +26,11 @@ describe("parseLine", () => {
     expect(parseLine(line({ type: "system", subtype: "away_summary", content: "Делаю X", uuid: "s1" }))).toMatchObject([{ kind: "system", subtype: "away_summary", text: "Делаю X" }]);
     expect(parseLine(line({ type: "ai-title", title: "Build monitor" }))).toMatchObject([{ kind: "title", text: "Build monitor" }]);
     expect(parseLine(line({ type: "api-request-blob", message: { content: [{ type: "text", text: "huge" }] } }))).toEqual([]);
+    // What deck-server writes into a chat itself is a note, not the user's message.
+    expect(parseLine(line({ type: "user", uuid: "d1", message: { content: "[deck:worker-events] w1:p2 [api] turn 1 completed (event w1:p2/9-1/6); w1:p3 turn 2 waits for the user (event w1:p3/9-2/4). Read a turn with: deck-server work result ID --turn N" } })))
+      .toMatchObject([{ kind: "system", subtype: "workers", text: "w1:p2 [api] turn 1 completed; w1:p3 turn 2 waits for the user" }]);
+    expect(parseLine(line({ type: "user", uuid: "d2", message: { content: [{ type: "text", text: "[deck:from MAIN session w1:p1] shared finding" }] } })))
+      .toMatchObject([{ kind: "system", subtype: "from MAIN session w1:p1", text: "shared finding" }]);
     expect(parseLine(line({ type: "user", isSidechain: true, message: { content: "sub" } }))).toEqual([]);
     expect(parseLine(line({ type: "user", isMeta: true, message: { content: "meta" } }))).toEqual([]);
     expect(parseLine(line({ type: "user", message: { content: "<local-command-stdout>x</local-command-stdout>" } }))).toEqual([]);

@@ -85,6 +85,29 @@ export const branch = (s: SessionNode): SessionNode[] => [s, ...s.workers.flatMa
 /** The most urgent status among the sessions under `s` (not its own). */
 export const workersStatus = (s: SessionNode): AgentStatus => rollup(s.workers.flatMap(branch).map((w) => w.status));
 
+/** Worker → the session it is shown under, for every nested session of the forest. */
+export function ownersOf(f: Forest): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (s: SessionNode) => { for (const w of s.workers) { out.set(w.id, s.id); walk(w); } };
+  f.mains.forEach(walk);
+  for (const sp of spaces(f.roots)) for (const tb of sp.tabs) tb.sessions.forEach(walk);
+  return out;
+}
+
+/** The session at the top of a worker's chain (itself when nobody started it). */
+export function leadOf(owners: ReadonlyMap<string, string>, pane: string): string {
+  let at = pane;
+  for (let n = 0; n < 64; n++) { const up = owners.get(at); if (!up) break; at = up; }
+  return at;
+}
+
+/** Every session under `pane` (its workers, theirs, ...), in tree order. */
+export function crewOf(f: Forest, pane: string): SessionNode[] {
+  const all = [...f.mains, ...spaces(f.roots).flatMap((sp) => sp.tabs.flatMap((tb) => tb.sessions))].flatMap(branch);
+  const top = all.find((s) => s.id === pane);
+  return top ? branch(top).slice(1) : [];
+}
+
 export const buildTree = (t: Tree | undefined): RootNode[] => buildForest(t).roots;
 
 export function buildForest(t: Tree | undefined): Forest {

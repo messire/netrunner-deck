@@ -112,7 +112,12 @@ the user.
 `roles` (pane, main, started_by) from servers that know them. Deck pins the
 MAIN chats of a server in a group on top and nests workers under the live
 session that started them; a folded owner shows how many workers it has and
-whether one works or waits. A server without roles (herdr, older
+whether one works or waits. What a worker asks the user (permission,
+question) is shown as a card in its own chat and in the chat at the top of
+its chain; the answer goes to the worker either way. A worker's finished
+turn raises no notification (its owner is told); its question notifies and
+opens the chat at the top of the chain. Lines the server writes into a chat
+(`[deck:worker-events]`, `[deck:from ...]`) are shown as notes. A server without roles (herdr, older
 deck-server) looks as before.
 
 ## Not done

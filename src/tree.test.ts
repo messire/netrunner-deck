@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Pane, Tab, Tree, Workspace } from "./api";
-import { buildForest, buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting, workersStatus } from "./tree";
+import { buildForest, buildTree, contains, crewOf, leadOf, ownersOf, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting, workersStatus } from "./tree";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
   workspace_id: id, number: 1, label, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${id}:t1`, agent_status: "idle", ...extra,
@@ -283,6 +283,18 @@ describe("orchestrators", () => {
     const f = buildForest(crew(loop));
     const seen = spaces(f.roots)[0].tabs.flatMap((tb) => tb.sessions.flatMap((s) => [s, ...s.workers.flatMap((w) => [w, ...w.workers])])).map((s) => s.id).sort();
     expect(seen).toEqual(["w1:p1", "w1:p2", "w1:p3", "w1:p4", "w1:p5"]);
+  });
+
+  it("knows who is at the top of a worker's chain and who is under a session", () => {
+    const f = buildForest(crew(roles));
+    const owners = ownersOf(f);
+    expect(leadOf(owners, "w1:p4")).toBe("w1:p1");
+    expect(leadOf(owners, "w1:p1")).toBe("w1:p1");
+    expect(leadOf(owners, "w1:p5")).toBe("w1:p5");
+    expect(crewOf(f, "w1:p1").map((s) => s.id)).toEqual(["w1:p2", "w1:p4", "w1:p3"]);
+    expect(crewOf(f, "w1:p2").map((s) => s.id)).toEqual(["w1:p4"]);
+    expect(crewOf(f, "w1:p5")).toEqual([]);
+    expect(crewOf(buildForest(crew(undefined)), "w1:p1")).toEqual([]);
   });
 
   it("rolls the workers' status up and lists a blocked worker as waiting, after its owner", () => {

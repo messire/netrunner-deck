@@ -371,6 +371,8 @@ export function buildWording(t: Terms) {
       connecting: `· ${linkStates.establishing} ·`,
       terminalInput: `▲ ${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
       asks: states.inputRequired,
+      askFrom: (name: string) => `${states.inputRequired} · ${name}`,
+      askFromHint: `asked by a ${run} this one started; your answer goes to that ${run}`,
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,
       failed: states.failed,
       back: `back to ${sections.comms}`,

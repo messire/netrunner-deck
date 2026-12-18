@@ -1391,3 +1391,4 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 :root[data-fx-ink="on"] .cells .smk.w{animation:smk-breathe 3.4s ease-in-out infinite}
 @keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
+.ask-from{display:flex;flex-direction:column;gap:4px}

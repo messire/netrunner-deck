@@ -1203,5 +1203,12 @@
  "wording.sidebar.workersHint#5": "0 started by this run · click the arrow to fold / unfold",
  "wording.menu.makeMain": "MAKE MAIN",
  "wording.menu.unsetMain": "UNSET MAIN",
- "wording.menu.mainHint": "hands work to the runs it starts"
+ "wording.menu.mainHint": "hands work to the runs it starts",
+ "wording.comms.askFrom#0": "INPUT REQUIRED · 2",
+ "wording.comms.askFrom#1": "INPUT REQUIRED · 1",
+ "wording.comms.askFrom#2": "INPUT REQUIRED · x",
+ "wording.comms.askFrom#3": "INPUT REQUIRED · true",
+ "wording.comms.askFrom#4": "INPUT REQUIRED · false",
+ "wording.comms.askFrom#5": "INPUT REQUIRED · 0",
+ "wording.comms.askFromHint": "asked by a run this one started; your answer goes to that run"
 }

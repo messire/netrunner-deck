@@ -72,9 +72,18 @@ fn looks_like_session_id(s: &str) -> bool {
         && s.matches('-').count() == 4
 }
 
+/// Claude Code's projects folder: under `CLAUDE_CONFIG_DIR` if set, else in
+/// the user's home. On Windows the home is `USERPROFILE` (a server started
+/// by Windows has no `HOME`; one started from Git Bash has both).
 fn projects_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join(".claude").join("projects"))
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let claude = match var("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => deck_accounts::home_dir()
+            .or_else(|| var("HOME").map(PathBuf::from))?
+            .join(".claude"),
+    };
+    Some(claude.join("projects"))
 }
 
 /// `<projects>/<any dir>/<id>.jsonl`: the project directory name is a
