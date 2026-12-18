@@ -8,6 +8,7 @@ import type { Appearance } from "../appearance";
 import { netrunner } from "./themes/netrunner";
 import { plain } from "./fixtures/plain";
 import { zen } from "./themes/zen";
+import { classic } from "./themes/classic";
 import { DEFAULT_APPEARANCE, parseAppearance, serializeAppearance } from "../appearance";
 
 const clone = (v: ThemeVariant): ThemeVariant => JSON.parse(JSON.stringify(v));
@@ -53,6 +54,8 @@ describe("theme contract", () => {
     expect(validateVariant(plain.variants.light)).toEqual([]);
     expect(validateVariant(zen.variants.dark)).toEqual([]);
     expect(validateVariant(zen.variants.light)).toEqual([]);
+    expect(validateVariant(classic.variants.dark)).toEqual([]);
+    expect(validateVariant(classic.variants.light)).toEqual([]);
   });
 
   it("a missing token, a stray token, a missing palette entry and a cycle are reported", () => {
@@ -280,6 +283,53 @@ describe("contrast", () => {
     };
     expect(zenLow(zen.variants.dark!)).toEqual([]);
     expect(zenLow(zen.variants.light!)).toEqual([]);
+    // Classic (#40): the same labels, plus the selected session, the active tab and the KeyButton.
+    for (const v of [classic.variants.dark!, classic.variants.light!]) {
+      expect(low(v)).toEqual([]);
+      expect(zenLow(v)).toEqual([]);
+    }
+  });
+
+  it("Classic: selected rows, tabs, keys and status inks are readable in both modes (#40)", () => {
+    for (const mode of ["dark", "light"] as const) {
+      const v = classic.variants[mode]!;
+      const ground = parseColour(resolveToken(v, "surface-app"))!;
+      const solid = (n: TokenName) => over(coloursIn(resolveToken(v, n))[0], ground);
+      const out: string[] = [];
+      const check = (ink: TokenName, fill: TokenName, min = 4.5) => {
+        const r = contrast(solid(ink), solid(fill));
+        if (r < min) out.push(`${mode} ${fill} → ${ink} ${r.toFixed(2)}`);
+      };
+      check("text-on-selected", "tree-session-fill-selected");
+      check("text-on-selected", "tree-fill-selected");
+      check("text-on-selected-muted", "tree-fill-selected");
+      check("tab-current-ink", "tab-current-fill");
+      check("text-default", "tab-fill");
+      check("text-default", "tab-fill-hover");
+      check("key-label", "key-fill");
+      check("key-cap-ink", "key-cap-fill");
+      check("panel-title-ink", "panel-head-fill");
+      check("text-default", "chat-agent-fill");
+      check("text-default", "chat-user-fill");
+      check("text-default", "panel-fill");
+      check("text-on-brand-accent", "accent-brand");
+      check("line-field", "surface-field", 3);
+      // Non-text marks against the panels they sit on (WCAG 1.4.11).
+      for (const st of ["status-run-working", "status-run-blocked-emphasis", "status-run-recent", "status-run-shell", "status-run-idle-faint", "danger", "success", "warning", "focus-ring"] as TokenName[])
+        for (const g of ["surface-app", "surface-panel"] as TokenName[]) check(st, g, 3);
+      expect(out).toEqual([]);
+    }
+  });
+
+  it("Classic has no effect, glow, backdrop, chamfer or slant (#40)", () => {
+    for (const v of [classic.variants.dark!, classic.variants.light!]) {
+      expect(Object.values(v.motion).every((on) => !on)).toBe(true);
+      for (const n of TOKEN_NAMES) {
+        if (/^(cut|slant)-/.test(n)) expect(resolveToken(v, n), n).toMatch(/^0(px|%)$/);
+        if (/^(glow-|fx-(channel|slice-[abc]|flash|scan-|badge))/.test(n)) expect(resolveToken(v, n), n).toBe("transparent");
+        if (/^(backdrop-(side|main|aside|pattern)|fx-scanlines)(-hot)?$/.test(n)) expect(resolveToken(v, n), n).toBe("none");
+      }
+    }
   });
 
   /** Netrunner Dark as shipped (not changed in this step; docs/theming.md › Contrast). */
@@ -365,7 +415,7 @@ describe("engine helpers", () => {
 describe("appearance preferences", () => {
   it("defaults to Netrunner Dark with Netrunner words", () => {
     expect(parseAppearance(null)).toEqual(DEFAULT_APPEARANCE);
-    expect(DEFAULT_APPEARANCE).toEqual({ theme: "netrunner", mode: "dark", lexicon: "netrunner" });
+    expect(DEFAULT_APPEARANCE).toEqual({ theme: "netrunner", mode: "dark", lexicon: null });
   });
 
   it("keeps good fields, replaces bad ones, survives junk", () => {

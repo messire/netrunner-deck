@@ -4,7 +4,9 @@
  *
  * - `theme`   — the visual family (src/theme/registry.ts);
  * - `mode`    — the colour mode the user asked for: dark, light or system;
- * - `lexicon` — the words Deck uses (src/lexicon).
+ * - `lexicon` — the words Deck uses (src/lexicon); `null` = no explicit choice: the shown family's
+ *   own set (`ThemeFamily.lexicon`, Netrunner's words when it names none). Only an explicit
+ *   choice is stored, so picking a theme never fixes or resets the words (#40).
  *
  * Changing one never rewrites the others: each setter touches its own field.
  * What is *shown* may differ from what is *stored* (a family without the asked
@@ -12,6 +14,7 @@
  */
 import { createSignal } from "solid-js";
 import { DEFAULT_THEME, ID_PATTERN } from "./theme/contract";
+import { registry } from "./theme/registry";
 
 export type ModePreference = "dark" | "light" | "system";
 export type LexiconId = "netrunner" | "standard" | "zen";
@@ -19,18 +22,29 @@ export type LexiconId = "netrunner" | "standard" | "zen";
 export interface Appearance {
   theme: string;
   mode: ModePreference;
-  lexicon: LexiconId;
+  /** `null`: not chosen; the family's own set is shown (`lexiconOf`). */
+  lexicon: LexiconId | null;
 }
 
 export const APPEARANCE_KEY = "deck.appearance";
 export const APPEARANCE_VERSION = 1;
+const LEXICONS: readonly LexiconId[] = ["netrunner", "standard", "zen"];
 
-/** No saved choice: today's Deck — Netrunner, dark, Netrunner words. */
-export const DEFAULT_APPEARANCE: Readonly<Appearance> = Object.freeze({ theme: DEFAULT_THEME, mode: "dark", lexicon: "netrunner" });
+/** No saved choice: today's Deck — Netrunner, dark, the family's words (Netrunner's). */
+export const DEFAULT_APPEARANCE: Readonly<Appearance> = Object.freeze({ theme: DEFAULT_THEME, mode: "dark", lexicon: null });
+/** The set shown when neither the user nor the family names one. */
+export const FALLBACK_LEXICON: LexiconId = "netrunner";
+/** Whether a string is a registered lexicon id. */
+export const isLexiconId = (x: unknown): x is LexiconId => typeof x === "string" && (LEXICONS as readonly string[]).includes(x);
+/**
+ * The set to show: the explicit choice, else the shown family's own (`familyLexicon`, e.g. Classic's
+ * Standard), else Netrunner's words. Pure.
+ */
+export const lexiconOf = (a: Pick<Appearance, "lexicon">, familyLexicon?: string): LexiconId =>
+  a.lexicon ?? (isLexiconId(familyLexicon) ? familyLexicon : FALLBACK_LEXICON);
 
 /** Every colour-mode preference, in the order a screen offers them. */
 export const MODES: readonly ModePreference[] = ["dark", "light", "system"];
-const LEXICONS: readonly LexiconId[] = ["netrunner", "standard", "zen"];
 const ID = ID_PATTERN;
 
 /**
@@ -58,12 +72,13 @@ export function parseAppearance(raw: string | null | undefined): Appearance {
   return {
     theme: typeof v.theme === "string" && ID.test(v.theme) ? v.theme : DEFAULT_APPEARANCE.theme,
     mode: pick(v.mode, MODES, DEFAULT_APPEARANCE.mode),
-    lexicon: pick(v.lexicon, LEXICONS, DEFAULT_APPEARANCE.lexicon),
+    lexicon: isLexiconId(v.lexicon) ? v.lexicon : null,
   };
 }
 
 export function serializeAppearance(a: Appearance): string {
-  return JSON.stringify({ v: APPEARANCE_VERSION, theme: a.theme, mode: a.mode, lexicon: a.lexicon });
+  // No `lexicon` key while nothing is chosen: the family's own set follows the family.
+  return JSON.stringify({ v: APPEARANCE_VERSION, theme: a.theme, mode: a.mode, ...(a.lexicon ? { lexicon: a.lexicon } : {}) });
 }
 
 function storage(): Storage | null { try { return localStorage; } catch { return null; } }
@@ -74,6 +89,12 @@ const [appearance, setAppearanceRaw] = createSignal<Appearance>(load());
 
 /** The stored preferences (reactive). */
 export { appearance };
+
+/** The lexicon set shown now (reactive): the explicit choice, else the shown family's own. */
+export const shownLexicon = (): LexiconId => {
+  const a = appearance();
+  return lexiconOf(a, registry.shownFamily(a.theme)?.lexicon);
+};
 
 function save(next: Appearance) {
   setAppearanceRaw(next);

@@ -550,6 +550,13 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "cell-frame-weight": "0",
     "cell-frame-weight-hover": ".6",
     "status-run-idle-label": p("ink-soft"),
+    // the tree's state mark keeps Zen's brush mark (#40 slots)
+    "tree-mark-working": "var(--mask-mark)",
+    "tree-mark-blocked": "var(--mask-mark)",
+    "tree-mark-idle": "var(--mask-mark)",
+    "tree-mark-shell": "var(--mask-mark)",
+    "tree-mark-border": "1.5px",
+    "tree-mark-ink": "0",
     "tab-overlap": "0px",
     "tab-fill": a("ink", dark ? ".035" : ".03"),
     "tab-fill-hover": a("ink", dark ? ".075" : ".065"),

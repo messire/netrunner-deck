@@ -59,6 +59,8 @@ export const NO_BRUSH = {
   "mask-state-working": "none", "mask-state-blocked": "none", "mask-state-recent": "none", "mask-state-idle": "none", "mask-state-shell": "none",
   "state-mark-border": "1.5px", "state-ink": "0", "cell-frame-weight": "1", "cell-frame-weight-hover": "1",
   "status-run-idle-label": "var(--status-run-idle-faint)",
+  "tree-mark-working": "var(--mask-mark)", "tree-mark-blocked": "var(--mask-mark)", "tree-mark-idle": "var(--mask-mark)",
+  "tree-mark-shell": "var(--mask-mark)", "tree-mark-border": "1.5px", "tree-mark-ink": "0",
   "tab-overlap": "-8px", "tab-fill": "transparent", "tab-fill-hover": "transparent", "rule-tab": "none", "rule-tab-width": "0px",
   "dialog-frame": "var(--line-brand)", "dialog-paper": "var(--surface-panel)", "mask-dialog": "none", "dialog-seal": "none",
   "dialog-seal-size": "0px", "scroll-edge": "none",

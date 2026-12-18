@@ -1,7 +1,7 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import {
   APPEARANCE_KEY, DEFAULT_APPEARANCE, appearance, parseAppearance, reloadAppearance, resetAppearance, serializeAppearance,
-  setLexiconPreference, setModePreference, setThemePreference, takeStorageEvent, type ModePreference,
+  lexiconOf, setLexiconPreference, setModePreference, setThemePreference, shownLexicon, takeStorageEvent, type ModePreference,
 } from "./appearance";
 import { ThemeRegistry, registry } from "./theme/registry";
 import { netrunner } from "./theme/themes/netrunner";
@@ -30,13 +30,14 @@ beforeEach(() => {
 
 describe("appearance: stored record", () => {
   it("no record: today's Deck (Netrunner, dark, Netrunner words), nothing written until a change", () => {
-    expect(appearance()).toEqual({ theme: "netrunner", mode: "dark", lexicon: "netrunner" });
+    expect(appearance()).toEqual({ theme: "netrunner", mode: "dark", lexicon: null });
+    expect(shownLexicon()).toBe("netrunner");
     expect(store.has(APPEARANCE_KEY)).toBe(false);
   });
 
   it("a change writes the versioned record and only that key", () => {
     setModePreference("light");
-    expect(stored()).toEqual({ v: 1, theme: "netrunner", mode: "light", lexicon: "netrunner" });
+    expect(stored()).toEqual({ v: 1, theme: "netrunner", mode: "light" });
     expect(store.get("deck.selectedPane")).toBe("herdr|w1:p1");
     expect(store.get("deck.notify")).toBe('{"request":true}');
   });
@@ -51,7 +52,7 @@ describe("appearance: stored record", () => {
 
   it("invalid ids are handled safely: each bad field takes its default, good ones stay", () => {
     for (const [raw, want] of [
-      ['{"v":1,"theme":"plain-fixture","mode":"sepia","lexicon":"klingon"}', { theme: "plain-fixture", mode: "dark", lexicon: "netrunner" }],
+      ['{"v":1,"theme":"plain-fixture","mode":"sepia","lexicon":"klingon"}', { theme: "plain-fixture", mode: "dark", lexicon: null }],
       ['{"v":1,"theme":42,"mode":"light","lexicon":"standard"}', { theme: "netrunner", mode: "light", lexicon: "standard" }],
       ['{"theme":"<script>","mode":null}', DEFAULT_APPEARANCE],
       ["not json", DEFAULT_APPEARANCE],
@@ -84,7 +85,8 @@ describe("appearance: stored record", () => {
     setThemePreference("plain-fixture"); setModePreference("light"); setLexiconPreference("standard");
     resetAppearance();
     expect(appearance()).toEqual(DEFAULT_APPEARANCE);
-    expect(stored()).toEqual({ v: 1, ...DEFAULT_APPEARANCE });
+    // Reset leaves no explicit lexicon: the record has no `lexicon` key (#40).
+    expect(stored()).toEqual({ v: 1, theme: DEFAULT_APPEARANCE.theme, mode: DEFAULT_APPEARANCE.mode });
     expect(store.get("deck.selectedPane")).toBe("herdr|w1:p1");
     expect(store.get("deck.notify")).toBe('{"request":true}');
   });
@@ -161,5 +163,42 @@ describe("appearance: another window's change (storage event)", () => {
   it("parse and serialize agree", () => {
     const a = { theme: "plain-fixture", mode: "system", lexicon: "standard" } as const;
     expect(parseAppearance(serializeAppearance(a))).toEqual(a);
+  });
+});
+
+describe("appearance: a family's own lexicon (#40)", () => {
+  it("no explicit choice: Classic shows Standard, Netrunner and Zen show Netrunner words", () => {
+    setThemePreference("classic");
+    expect(appearance().lexicon).toBeNull();
+    expect(shownLexicon()).toBe("standard");
+    setThemePreference("zen");
+    expect(shownLexicon()).toBe("netrunner");
+    setThemePreference("netrunner");
+    expect(shownLexicon()).toBe("netrunner");
+    expect(stored()).not.toHaveProperty("lexicon");
+  });
+
+  it("an explicit choice is kept across theme and mode switches", () => {
+    setLexiconPreference("zen");
+    setThemePreference("classic"); setModePreference("light"); setModePreference("system");
+    expect(shownLexicon()).toBe("zen");
+    setLexiconPreference("netrunner");
+    setThemePreference("zen"); setThemePreference("classic");
+    expect(shownLexicon()).toBe("netrunner");
+    expect(stored().lexicon).toBe("netrunner");
+  });
+
+  it("an existing record keeps its words: a stored lexicon is an explicit choice", () => {
+    store.set(APPEARANCE_KEY, '{"v":1,"theme":"zen","mode":"light","lexicon":"netrunner"}');
+    reloadAppearance();
+    setThemePreference("classic");
+    expect(shownLexicon()).toBe("netrunner");
+  });
+
+  it("lexiconOf: choice, then the family's set, then Netrunner's", () => {
+    expect(lexiconOf({ lexicon: "zen" }, "standard")).toBe("zen");
+    expect(lexiconOf({ lexicon: null }, "standard")).toBe("standard");
+    expect(lexiconOf({ lexicon: null }, "klingon")).toBe("netrunner");
+    expect(lexiconOf({ lexicon: null })).toBe("netrunner");
   });
 });

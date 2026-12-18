@@ -228,6 +228,9 @@ export const TOKEN_GROUPS = {
    * - session map: `mask-state-*` a shape per state, `state-mark-border` the square's contour,
    *   `state-ink` how much of the state colour fills the shape, `cell-frame-weight*` the cell's frame
    *   at rest and on hover, `status-run-idle-label` the idle label's ink;
+ * - session tree (#40): `tree-mark-*` the mask of the state mark beside a session row, per state,
+ *   `tree-mark-border` its contour, `tree-mark-ink` how much of the state colour fills it (a family
+ *   with shapes per state gives the session map's shapes here, so the tree matches the legend);
    * - tabs: `tab-overlap` (negative: slanted tabs lie over each other), `tab-fill*`, `rule-tab`
    *   the stroke between two tabs;
    * - dialogs: `dialog-frame`, `dialog-paper`, `mask-dialog` (whole mask value), `dialog-seal`,
@@ -245,6 +248,8 @@ export const TOKEN_GROUPS = {
     "mask-state-working": "image", "mask-state-blocked": "image", "mask-state-recent": "image", "mask-state-idle": "image",
     "mask-state-shell": "image", "state-mark-border": "length", "state-ink": "number", "cell-frame-weight": "number",
     "cell-frame-weight-hover": "number", "status-run-idle-label": "color",
+    "tree-mark-working": "image", "tree-mark-blocked": "image", "tree-mark-idle": "image", "tree-mark-shell": "image",
+    "tree-mark-border": "length", "tree-mark-ink": "number",
     "tab-overlap": "length", "tab-fill": "color", "tab-fill-hover": "color", "rule-tab": "image", "rule-tab-width": "length",
     "dialog-frame": "color", "dialog-paper": "paint", "mask-dialog": "any", "dialog-seal": "image", "dialog-seal-size": "length",
     "scroll-edge": "shadow"
@@ -312,6 +317,11 @@ export interface ThemeFamily {
   name: string;
   /** Registered for tests and development only; never offered to users. */
   fixture?: boolean;
+  /**
+   * The lexicon set shown with this family while the user has chosen none (an id of src/lexicon;
+   * Netrunner's words when absent). An explicit choice always wins and is never reset (#40).
+   */
+  lexicon?: string;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

@@ -8,7 +8,8 @@ Deck has three registered lexicon sets: **Netrunner** (the owner-approved Lexico
 default), **Standard** (the same contract in ordinary technical words, #21) and **Zen** (the
 owner-approved Zen terms over Standard, #27). Which one is shown
 is the appearance choice `lexicon` (`src/appearance.ts`, ADR 0010); theme and colour mode never
-change it, and it never changes them.
+change it, and it never changes them. While the user has chosen no set, the shown family's own is
+used (`ThemeFamily.lexicon`; Classic: Standard, the others: Netrunner), see `lexiconOf` (#40).
 
 | File | What it holds |
 | --- | --- |

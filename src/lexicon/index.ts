@@ -1,13 +1,13 @@
 /**
  * The lexicon provider. Deck has registered lexicon sets (`sets/`); the active
- * one is the stored appearance choice (`appearance().lexicon`). `lexicon` and
+ * one is the stored appearance choice (`appearance().lexicon`, or the family's own set). `lexicon` and
  * `wording` (copy.ts) look their value up in the active set on every read, so
  * a label read inside JSX, a memo or an effect follows a switch at once,
  * without a restart or a remount. Never copy a label into a module-level
  * constant: it would keep the words of the set active at import.
  */
 import { createMemo, createRoot } from "solid-js";
-import { appearance, type LexiconId } from "../appearance";
+import { shownLexicon, type LexiconId } from "../appearance";
 import { netrunner } from "./sets/netrunner";
 import { standard } from "./sets/standard";
 import { zen } from "./sets/zen";
@@ -33,12 +33,13 @@ export function cached<T>(build: (id: LexiconId) => T): (id: LexiconId) => T {
 export const lexiconFor = cached((id) => buildTerms(LEXICON_SETS[id] ?? LEXICON_SETS.netrunner));
 
 /**
- * The active set's id (reactive: reading it tracks the lexicon choice only).
- * A memo over `appearance().lexicon` with plain equality: a theme or mode
- * switch re-runs this memo alone, never a reader of the words.
+ * The active set's id (reactive). A memo with plain equality over the explicit
+ * choice, or, while there is none, the shown family's own set (Classic: Standard):
+ * a theme or mode switch re-runs this memo alone, and a reader of the words only
+ * when the set really changes.
  */
 const activeId = createRoot(() => createMemo((): LexiconId => {
-  const id = appearance().lexicon;
+  const id = shownLexicon();
   return Object.hasOwn(LEXICON_SETS, id) ? id : "netrunner";
 }));
 export const activeLexicon = (): LexiconId => activeId();

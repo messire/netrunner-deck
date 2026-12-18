@@ -6,7 +6,7 @@
  * set's words. Nothing here names a family, a mode or a set: a new family
  * (src/theme/registry.ts) or lexicon set (src/lexicon) appears without a change.
  */
-import { DEFAULT_APPEARANCE, MODES, type Appearance, type LexiconId, type ModePreference } from "./appearance";
+import { DEFAULT_APPEARANCE, MODES, lexiconOf, type Appearance, type LexiconId, type ModePreference } from "./appearance";
 import type { ColorMode, ThemeFamily } from "./theme/contract";
 import type { Resolved } from "./theme/registry";
 import type { ChoiceItem } from "./ui/ChoiceGroup";
@@ -94,16 +94,18 @@ export function appearanceView(s: AppearanceSources): AppearanceView {
 
   const lexicons: ChoiceView<LexiconId> = {
     items: s.lexicons.map((l) => ({ id: l.id, label: l.name })),
-    value: pref.lexicon,
+    // Nothing chosen: the set shown (the family's own) is the one checked; picking it stores it.
+    value: lexiconOf(pref, shown.lexicon),
     note: null,
   };
 
   const d = DEFAULT_APPEARANCE;
   const defFamily = s.families.find((f) => f.id === d.theme);
-  const defLex = s.lexicons.find((l) => l.id === d.lexicon);
+  const defLexId = lexiconOf(d, defFamily?.lexicon);
+  const defLex = s.lexicons.find((l) => l.id === defLexId);
   return {
     themes, modes, lexicons,
-    isDefault: pref.theme === d.theme && pref.mode === d.mode && pref.lexicon === d.lexicon,
-    defaults: [defFamily ? familyLabel(defFamily) : d.theme.toUpperCase(), modeLabel(d.mode), defLex?.name ?? d.lexicon.toUpperCase()].join(" · "),
+    isDefault: pref.theme === d.theme && pref.mode === d.mode && lexiconOf(pref, shown.lexicon) === defLexId,
+    defaults: [defFamily ? familyLabel(defFamily) : d.theme.toUpperCase(), modeLabel(d.mode), defLex?.name ?? defLexId.toUpperCase()].join(" · "),
   };
 }
