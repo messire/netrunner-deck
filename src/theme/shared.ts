@@ -33,7 +33,7 @@ export const NO_BRUSH = {
   "mask-step-rim": "none", "mask-control": "none", "mask-mark": "none", "mask-mark-frame": "none", "mask-segment": "none",
   "mask-segment-2": "none", "mask-segment-3": "none",
   "rule-side": "none", "rule-side-width": "0px", "rule-bar": "none", "rule-bar-width": "0px",
-  "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px",
+  "stroke-heading": "none", "stroke-heading-height": "0px", "stroke-active": "none", "stroke-active-height": "0px", "stroke-active-width": "100%",
   "plate-line": "var(--line-accent)", "plate-fill": "var(--surface-panel)",
   "logo-fill": "var(--accent-brand)", "logo-ink": "var(--text-on-brand)",
   "tab-current-fill": "var(--accent-highlight)", "tab-current-ink": "var(--text-on-highlight)",
@@ -70,9 +70,14 @@ export const NO_BRUSH = {
   "panel-frame": "linear-gradient(var(--panel-corner),var(--panel-corner)) left top/14px 2px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) left top/2px 14px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) right top/14px 2px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) right top/2px 14px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) left bottom/14px 2px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) left bottom/2px 14px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) right var(--panel-cut) bottom 0/14px 2px no-repeat,linear-gradient(var(--panel-corner),var(--panel-corner)) right 0 bottom var(--panel-cut)/2px 14px no-repeat,linear-gradient(to top left,transparent calc(50% - 1.2px),var(--panel-corner) calc(50% - 1.2px) calc(50% + 1.2px),transparent calc(50% + 1.2px)) right bottom/var(--panel-cut) var(--panel-cut) no-repeat,linear-gradient(transparent 24px,var(--panel-line) 24px 38%,transparent 38% 46%,var(--panel-line) 46% calc(100% - 24px),transparent calc(100% - 24px)) left top/1px 100% no-repeat,linear-gradient(transparent 24px,var(--panel-line) 24px 52%,transparent 52% 60%,var(--panel-line) 60% calc(100% - var(--panel-cut) - 24px),transparent calc(100% - var(--panel-cut) - 24px)) right top/1px 100% no-repeat,linear-gradient(90deg,transparent 24px,var(--panel-line) 24px 30%,transparent 30% 36%,var(--panel-line) 36% calc(100% - var(--panel-cut) - 24px),transparent calc(100% - var(--panel-cut) - 24px)) left bottom/100% 1px no-repeat",
   "panel-head-line": "transparent", "panel-head-fill": "transparent", "panel-head-pad": "0px",
   "panel-title-fill": "var(--accent-brand)", "panel-title-ink": "var(--text-on-brand)", "panel-title-slant": "var(--slant-plate)",
-  "panel-title-pad": "12px", "panel-rule": "var(--line-frame)", "card-active-frame": "var(--accent-primary)", "create-side-weight": ".35",
+  "panel-title-pad": "12px", "panel-rule": "var(--line-frame)",
+  // Path of the Ronin (#54): no brush under the title, no seals; the title in the display type at its size
+  "panel-title-mask": "none", "panel-title-grow": "0", "panel-title-tail": "0px", "panel-title-font": "var(--font-display)",
+  "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)", "panel-seal-runs": "none", "panel-seal-identities": "none", "panel-seal-map": "none", "panel-seal-size": "0px", "card-active-frame": "var(--accent-primary)", "create-side-weight": ".35",
   // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap
   "key-height": "28px", "key-cut": "6px", "key-line": "var(--accent-primary)", "key-fill": "var(--surface-field)",
   "key-label": "var(--text-accent)", "key-cap-fill": "var(--accent-primary)", "key-cap-ink": "var(--text-on-solid)",
-  "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg",
+  "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg", "key-mask": "var(--mask-control) 0 0/100% 100% no-repeat",
+  // the chat's field (#55) has no frame of its own; no quota ring (#56)
+  "composer-field": "none", "quota-enso": "none", "quota-enso-size": "0px", "quota-enso-track": "transparent",
 } as const satisfies Part;

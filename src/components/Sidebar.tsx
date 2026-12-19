@@ -10,7 +10,7 @@ import {
 } from "../tree";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, InlineEdit, QuotaBar, ServerSection } from "../ui";
+import { Badge, InlineEdit, QuotaBar, QuotaEnso, ServerSection } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
 import Orchestrators, { type MainRetry, type OrchestraSection } from "./Orchestrators";
 import { loadView, orchestraServers, saveView, type RunsView } from "../orchestra";
@@ -324,7 +324,7 @@ export default function Sidebar(p: Props) {
     <aside class="side" ref={(el) => (aside = el)}>
       <section class={`spanel ${mode() !== "closed" ? "open" : ""}`}>
       <div class="plate-row">
-        <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
+        <SectionHead label={lexicon.sections.runs} seal="runs" open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
         <Reveal when={mode() === "closed"} as="menu">
           <div class="fold-stats" onClick={cycleMode}>
             <span class="y"><b>{totals().repos}</b> repo</span><span class="g"><b>{totals().spaces}</b> worktree</span><span class="d"><b>{totals().sessions}</b> {wording.sidebar.runWord}</span>
@@ -414,7 +414,7 @@ export default function Sidebar(p: Props) {
 
       <section class={`spanel ${accountsFolded() ? "" : "open"}`}>
       <div class="plate-row">
-        <SectionHead label={lexicon.sections.identities} open={!accountsFolded()} title={wording.sidebar.identitiesHint(p.accountsServer)} onClick={() => setAccountsFolded(!accountsFolded())} />
+        <SectionHead label={lexicon.sections.identities} seal="identities" open={!accountsFolded()} title={wording.sidebar.identitiesHint(p.accountsServer)} onClick={() => setAccountsFolded(!accountsFolded())} />
       </div>
       <Show when={p.accountsServer}>{(name) => <div class="micro acc-where" title={wording.sidebar.identitiesWhere}>ON {name().toUpperCase()}</div>}</Show>
       <Reveal when={accountsFolded() && p.accounts}>
@@ -464,8 +464,13 @@ export default function Sidebar(p: Props) {
                          onClick={(e) => { e.stopPropagation(); p.onReloginAccount?.(a.email); }}
                          onDblClick={(e) => e.stopPropagation()}>{wording.sidebar.relogin}</div>
                   </Show>
-                  <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
-                  <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                  <div class="bio-q">
+                    <QuotaEnso pct={u.five} label="5H" />
+                    <div class="bio-qs">
+                      <QuotaBar id={`${a.email}:5H`} label="5H" pct={u.five} reset={a.active ? (u.fiveReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                      <QuotaBar id={`${a.email}:7D`} label="7D" pct={u.week} reset={a.active ? (u.weekReset ?? "--") : ""} resetTitle={wording.sidebar.quotaReset} muted={!a.active} />
+                    </div>
+                  </div>
                 </div>
               );
             }}
@@ -495,10 +500,10 @@ function AccountNameInput(p: { account: Account }) {
 
 /** A section header (SESSIONS, ACCOUNTS, SESSION MAP): title, then at the right the
  *  mode badge (open only) and the fold arrow; the same size in every state. */
-function SectionHead(p: { label: string; open: boolean; badge?: string; badgeRef?: (el: HTMLElement) => void; title: string; style?: string; onClick: () => void }) {
+function SectionHead(p: { label: string; seal: "runs" | "identities" | "map"; open: boolean; badge?: string; badgeRef?: (el: HTMLElement) => void; title: string; style?: string; onClick: () => void }) {
   return (
     <div class="plate click sec" title={p.title} style={p.style} onClick={() => p.onClick()}>
-      <span class="sh-t">{p.label}</span><i class="sh-rule" aria-hidden="true" />
+      <span class="sh-t">{p.label}</span><i class={`sh-rule seal-${p.seal}`} aria-hidden="true" />
       <Show when={p.open && p.badge}>{(b) => <><span class="md" ref={(el) => p.badgeRef?.(el)}>{b()}</span><i class="sh-div" /></>}</Show>
       <i class={p.open ? "arr on" : "arr"} /><span class="sh-scan" />
     </div>
@@ -561,7 +566,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
   return (
     <section class={`spanel ${p.folded ? "" : "open"}`}>
       <div class="plate-row">
-        <SectionHead label={lexicon.sections.activityMatrix} open={!p.folded} title="click to fold / unfold" onClick={() => p.onFold(!p.folded)} />
+        <SectionHead label={lexicon.sections.activityMatrix} seal="map" open={!p.folded} title="click to fold / unfold" onClick={() => p.onFold(!p.folded)} />
         <Reveal when={p.folded} as="menu">
           <div class="fold-stats map-stats" onClick={() => p.onFold(false)}>
             <span class="r"><b>{byState().w}</b> {wording.sidebar.map.executing}</span><span class="y"><b>{byState().b}</b> {wording.sidebar.map.input}</span><span class="t"><b>{byState().a}</b> {wording.sidebar.map.active}</span><span class="m"><b>{byState().i}</b> {wording.sidebar.map.standby}</span><span><b>{byState()[""]}</b> shell</span>

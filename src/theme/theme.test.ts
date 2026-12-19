@@ -321,6 +321,36 @@ describe("contrast", () => {
     }
   });
 
+  it("Zen, Path of the Ronin: the title on its stroke, the selected run, SEND and its key cap are readable in both modes (#54, #55)", () => {
+    for (const mode of ["dark", "light"] as const) {
+      const v = zen.variants[mode]!;
+      const ground = parseColour(resolveToken(v, "surface-app"))!;
+      const solid = (n: TokenName) => over(coloursIn(resolveToken(v, n))[0], ground);
+      const out: string[] = [];
+      const check = (ink: TokenName, fill: TokenName) => {
+        const r = contrast(solid(ink), solid(fill));
+        if (r < 4.5) out.push(`${mode}: ${fill} → ${ink} ${r.toFixed(2)}`);
+      };
+      check("panel-title-ink", "panel-title-fill");
+      check("text-on-selected", "tree-session-fill-selected");
+      check("key-label", "key-fill");
+      check("key-cap-ink", "key-cap-fill");
+      expect(out).toEqual([]);
+    }
+  });
+
+  it("Path of the Ronin is Zen's alone: the other families keep no stroke, seal, ring or field frame (#54-#56)", () => {
+    const off: [TokenName, string][] = [["panel-title-mask", "none"], ["panel-seal-runs", "none"], ["panel-seal-identities", "none"], ["panel-seal-map", "none"],
+      ["panel-seal-size", "0px"], ["quota-enso", "none"], ["quota-enso-size", "0px"], ["composer-field", "none"], ["mask-plate-selected", "none"]];
+    for (const v of [netrunner.variants.dark!, classic.variants.dark!, classic.variants.light!])
+      for (const [n, want] of off) expect(v.tokens[n], n).toBe(want);
+    for (const v of [zen.variants.dark!, zen.variants.light!]) {
+      for (const n of ["panel-title-mask", "mask-plate-selected", "key-mask"] as TokenName[]) expect(v.tokens[n]).toMatch(/mask-brush-head.*mask-brush-tail.*mask-brush-body/);
+      expect(v.tokens["quota-enso"]).toMatch(/mask-enso/);
+      expect(v.tokens["panel-title-font"]).toMatch(/Kurale/);
+    }
+  });
+
   it("Classic has no effect, glow, backdrop, chamfer or slant (#40)", () => {
     for (const v of [classic.variants.dark!, classic.variants.light!]) {
       expect(Object.values(v.motion).every((on) => !on)).toBe(true);

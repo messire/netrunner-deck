@@ -443,7 +443,10 @@ The decor is two pseudo-elements under the content and takes no clicks.
 | `panel-fill`, `panel-mask`, `panel-cut` | the backing, its mask (whole value), its cut bottom-right corner | near-black wine (Netrunner's own `wine-950`), `none`, `cut-panel` | `paper-field` sheet with ragged sides, 0 |
 | `panel-frame`, `panel-corner`, `panel-line` | the frame over the backing (whole `background` value) and the two colours it reads | short `accent-brand` corner strokes, the cut, sides in `line-frame-muted` broken in places | one brush line closing the sheet |
 | `panel-head-line`, `panel-head-fill`, `panel-head-pad` | the header plate's outline, fill and left padding | transparent, transparent, 0 | the `plate-*` it always had |
-| `panel-title-fill`, `panel-title-ink`, `panel-title-slant`, `panel-title-pad` | the title's own plate | `accent-brand` plate with a slanted right edge, `text-on-brand` | none, `text-accent` |
+| `panel-title-fill`, `panel-title-ink`, `panel-title-slant`, `panel-title-pad` | the title's own plate | `accent-brand` plate with a slanted right edge, `text-on-brand` | a stroke of ink: `ink-strong` with `paper-0` letters (milky on black by day, dark on a pale stroke by night) |
+| `panel-title-mask`, `panel-title-grow`, `panel-title-tail` | the plate's mask (whole value), its share of the header's free room against the rule (1), the part of it at the right kept clear of the label | `none`, 0, 0px | the three-part brush (below), 2 (about two thirds; it gives way to the badge and arrow), 52px of dry tail |
+| `panel-title-font`, `panel-title-size`, `panel-title-weight` | the title's type | `font-display`, `size-heading`, `weight-display` (as before) | Kurale (Latin and Cyrillic) before Shippori Mincho, 16px, 400 |
+| `panel-seal-runs`, `panel-seal-identities`, `panel-seal-map`, `panel-seal-size` | the panel's seal after the title, in `seal-ink` | `none`, 0px | 川 runs, 主 identities, 目 the matrix (ronin.py), 15px |
 | `panel-rule` | the line from the title to the indicators and the arrow | `line-frame` | transparent |
 | `card-active-frame` | the frame of the active identity's card | `accent-primary` | `vermilion-soft` |
 | `create-side-weight` | how much of the side lines of OPEN REPOSITORY and ADD IDENTITY shows | .35 | 1 |
@@ -457,7 +460,25 @@ action; `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
 contour on `surface-field`, a solid `accent-primary` cap with `text-on-solid`, 3px
 cuts, no mask, no tilt. Zen: a `rule-quiet` rim under the control's brush mask on
 `paper-2`, ink label, the cap a vermilion hanko (`mask-key-cap.svg`, marks.py)
-tilted by −2°.
+tilted by −2°. `key-mask` is the whole key's mask (whole value): `NO_BRUSH` the
+control's (`mask-control`); Zen (#55) a short vermilion brush stroke with a light SEND
+on it and ENTER as a paper hanko (`paper-field`, `ink-strong`).
+
+### Path of the Ronin (#54–#56)
+
+Zen's brush comes in three files from `scripts/zen-art/ronin.py`:
+`mask-brush-head.svg` (where the brush lands), `mask-brush-body.svg` (an even stretch
+laid at any width) and `mask-brush-tail.svg` (where it lifts, dry bristles). The
+theme lays them as one `mask` value with fixed ends (`brush(head, tail)` in
+zen/index.ts), so the stroke takes any width without stretching its ends. It is used
+by `panel-title-mask` (section titles), `mask-plate-selected` (the selected run, now a
+whole `mask` value) and `key-mask` (SEND). `stroke-active-width` is how much of the
+current tab, view or filter the active underline covers (`NO_BRUSH` 100%, Zen 58%).
+`composer-field` is the chat field's paper and frame (whole `background` value;
+`NO_BRUSH` none). `quota-enso`, `quota-enso-size` and `quota-enso-track` draw the
+quota ring of an identity (`QuotaEnso` in src/ui): an open ensō, its arc a conic fill
+from the top, clockwise, in the `status-quota-q*` colour of the same figure as the 5H
+bar; size 0 (`NO_BRUSH`) shows nothing, and a panel under 230px hides it.
 
 ## Effects and motion
 

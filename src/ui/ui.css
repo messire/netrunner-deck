@@ -59,6 +59,8 @@
 .ui-key:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--key-line) 32%,var(--key-fill))}
 .ui-key:active:not(:disabled)>.ui-key-cap{transform:translateY(1px) rotate(var(--key-cap-tilt))}
 .ui-key:disabled{opacity:var(--opacity-disabled);cursor:default}
+/* The key's own shape: the control's mask, or the theme's stroke (Zen: a short brush stroke, #55). */
+.ui-key::before{mask:var(--key-mask)}
 
 /* ---- ChoiceGroup (one of a few, a row of buttons: role=radiogroup) ----
    The checked choice is drawn like a pressed button. A choice that cannot be
@@ -130,6 +132,15 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 /* the bar's width is changing: segments come and go as they are, nothing sweeps */
 .ui-q-bar.is-resizing i,.ui-q-bar.is-resizing .ui-q-glow,.ui-q-bar.is-resizing .ui-q-scan{transition:none}
 .ui-quota .q0{--q:var(--status-quota-q0)}.ui-quota .q1{--q:var(--status-quota-q1)}.ui-quota .q2{--q:var(--status-quota-q2)}.ui-quota .q3{--q:var(--status-quota-q3)}
+/* QuotaEnso (#56): an open ring masked from the theme's ensō; the arc is a conic fill from the top,
+   clockwise, in the bar's colour, over a quiet trace. Size 0 (themes without it): nothing shows. */
+.ui-enso{--c:var(--status-quota-q0);position:relative;flex:none;display:grid;place-content:center;justify-items:center;gap:1px;width:var(--quota-enso-size);height:var(--quota-enso-size);margin-right:calc(var(--quota-enso-size) / 4);overflow:hidden}
+.ui-enso:before{content:"";position:absolute;inset:0;background:conic-gradient(var(--c) calc(var(--pct) * 1%),var(--quota-enso-track) 0);mask:var(--quota-enso) center/100% 100% no-repeat}
+.ui-enso.q1{--c:var(--status-quota-q1)}.ui-enso.q2{--c:var(--status-quota-q2)}.ui-enso.q3{--c:var(--status-quota-q3)}
+.ui-enso-n{position:relative;font:var(--weight-strong) var(--size-figure-large)/1 var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text-figure)}
+.ui-enso-n small{font-size:var(--size-micro);font-weight:400;color:var(--text-muted)}
+.ui-enso.is-none .ui-enso-n{color:var(--text-muted)}
+.ui-enso-w{position:relative;font:var(--size-micro)/1 var(--font-mono);letter-spacing:var(--tracking-meta);color:var(--text-muted)}
 .ui-q-pc{grid-area:1/3;width:52px;text-align:right;font-weight:var(--weight-heavy);font-size:var(--size-figure-large);color:var(--q);transition:color .25s}
 .ui-quota.is-muted .ui-q-pc{font-size:var(--size-name-small)}
 .ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:var(--size-code) var(--font-mono);color:var(--text-accent);white-space:nowrap}
