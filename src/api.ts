@@ -59,8 +59,20 @@ export interface Agent {
  * flagged MAIN or not, and which chat started it. Only a server that knows
  * orchestrators lists its chats here.
  */
-export interface Role { pane_id: string; main: boolean; started_by?: string | null }
-export interface Tree { workspaces: Workspace[]; tabs: Tab[]; panes: Pane[]; agents: Agent[]; roles?: Role[] }
+export interface Role {
+  pane_id: string;
+  main: boolean;
+  started_by?: string | null;
+  /** Its last finished turn ended on an error (cleared when a new turn starts). */
+  failed?: boolean;
+}
+export interface Tree {
+  workspaces: Workspace[]; tabs: Tab[]; panes: Pane[]; agents: Agent[]; roles?: Role[];
+  /** One server's tree: that server knows orchestrators (even with no chat yet). */
+  orchestra?: boolean;
+  /** A merged tree: the servers (ids) that know orchestrators. */
+  orchestras?: string[];
+}
 /** The merged tree of every connected server, and why the servers that failed did. */
 export interface MultiTree { tree: Tree; down: Record<string, string> }
 

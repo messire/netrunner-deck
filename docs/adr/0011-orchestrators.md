@@ -120,6 +120,19 @@ opens the chat at the top of the chain. Lines the server writes into a chat
 (`[deck:worker-events]`, `[deck:from ...]`) are shown as notes. A server without roles (herdr, older
 deck-server) looks as before.
 
+RUNS views (#50–#52): `deck.agent.list` also says `orchestra: true` (the
+server knows orchestrators, even with no chat) and per chat `failed` (its
+last finished turn was an `is_error` result; cleared when a new turn starts:
+a user message or the next assistant event). RUNS gets two tabs when at
+least one linked server knows orchestrators: REPOSITORIES (the plain tree,
+every chat at its own place, no MAIN group) and ORCHESTRATORS (per server:
+a row per MAIN with "working / all" of its live chats at every level and an
+INPUT + FAILED alarm; opened, an ACTIVITY MATRIX with a cell per worker, a
+legend that filters, a search and the problem rows; then STANDALONE RUNS).
+Chats whose owner is gone (or whose chain runs in a circle) get a NO OWNER
+card. The pick is kept in `deck.runs.view`; without such a server the tabs
+are hidden and the pick stays. Nothing is guessed from names or paths.
+
 ## Not done
 
 * MAIN on one server driving workers on another.

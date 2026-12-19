@@ -65,9 +65,18 @@ fn roles_of(list: Option<&Value>) -> Vec<Value> {
                 "pane_id": pane,
                 "main": main,
                 "started_by": a.get("started_by").and_then(Value::as_str),
+                "failed": a.get("failed").and_then(Value::as_bool).unwrap_or(false),
             }))
         })
         .collect()
+}
+
+/// The server says it knows orchestrators (`orchestra: true` in its
+/// `deck.agent.list`), even when it has no chat yet.
+fn knows_orchestra(list: Option<&Value>) -> bool {
+    list.and_then(|l| l.get("orchestra"))
+        .and_then(Value::as_bool)
+        == Some(true)
 }
 
 /// Everything the sidebar needs in one round trip set: workspaces, tabs,
@@ -98,9 +107,11 @@ async fn herdr_tree(
         if let Some(panes) = panes.get("panes").and_then(Value::as_array) {
             app.state::<archive::Store>().learn_names(&tabs, panes);
         }
-        let roles = roles_of(rt.agent_call("list", json!({})).ok().as_ref());
+        let list = rt.agent_call("list", json!({})).ok();
+        let roles = roles_of(list.as_ref());
         Ok(json!({
             "roles": roles,
+            "orchestra": knows_orchestra(list.as_ref()),
             "workspaces": workspaces.get("workspaces").cloned().unwrap_or(Value::Array(vec![])),
             "tabs": tabs,
             "panes": panes.get("panes").cloned().unwrap_or(Value::Array(vec![])),
@@ -1445,21 +1456,27 @@ mod tests {
 
     #[test]
     fn roles_come_only_from_a_server_that_knows_orchestrators() {
-        let new = json!({ "agents": [
+        let new = json!({ "orchestra": true, "agents": [
             { "pane_id": "w1:p1", "main": true, "started_by": null },
-            { "pane_id": "w1:p2", "main": false, "started_by": "w1:p1" },
+            { "pane_id": "w1:p2", "main": false, "started_by": "w1:p1", "failed": true },
         ]});
         assert_eq!(
             roles_of(Some(&new)),
             vec![
-                json!({ "pane_id": "w1:p1", "main": true, "started_by": null }),
-                json!({ "pane_id": "w1:p2", "main": false, "started_by": "w1:p1" }),
+                json!({ "pane_id": "w1:p1", "main": true, "started_by": null, "failed": false }),
+                json!({ "pane_id": "w1:p2", "main": false, "started_by": "w1:p1", "failed": true }),
             ]
         );
+        assert!(knows_orchestra(Some(&new)));
+        assert!(knows_orchestra(Some(
+            &json!({ "orchestra": true, "agents": [] })
+        )));
         // An older deck-server lists agents without `main`; Herdr has no such method.
         let old = json!({ "agents": [{ "pane_id": "w1:p1", "started_by": "w1:p9" }] });
         assert!(roles_of(Some(&old)).is_empty());
         assert!(roles_of(None).is_empty());
+        assert!(!knows_orchestra(Some(&old)));
+        assert!(!knows_orchestra(None));
     }
 
     #[test]

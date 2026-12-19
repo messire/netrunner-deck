@@ -183,6 +183,54 @@ const fake = (() => {
       { pane_id: "w1:p6", main: false, started_by: "w1:p4" },
     ];
   }
+  // ?orchestra=big (#50–#52): three MAIN chats with 124, 56 and 38 workers
+  // over several levels, a few waiting or failed, and three standalone chats.
+  if (q.get("orchestra") === "big") {
+    const roles: { pane_id: string; main: boolean; started_by?: string | null; failed?: boolean }[] = [{ pane_id: "w1:p2", main: false }];
+    const repos = ["INDRIVE", "BANCOPLATA", "Attribution", "Importer", "Database", "Payments", "Search", "Billing"];
+    const jobs = ["Hotfix", "Tests", "Review", "Build", "Migration", "Refactor", "Docs", "Bench"];
+    let n = 3;
+    const space = (label: string, repo: string, branch: string) => {
+      const id = `w${trial.workspaces.length + 1}`;
+      trial.workspaces.push({ workspace_id: id, number: trial.workspaces.length + 1, label, focused: false, pane_count: 0, tab_count: 0, active_tab_id: "", agent_status: "idle",
+        worktree: { repo_key: repo.toLowerCase(), repo_name: repo, branch, is_linked_worktree: branch !== "main", checkout_path: `C:\\Work\\${repo}-${branch}` } } as never);
+      return id;
+    };
+    const spaces = repos.map((r, i) => space(r, r, i % 2 ? `fix-${i}` : "main"));
+    const chat = (label: string, status: string, ws: string) => {
+      const id = `${ws}:p${n}`;
+      trial.tabs.push({ tab_id: `${ws}:t${n}`, workspace_id: ws, number: n, label, focused: false, pane_count: 1, agent_status: status });
+      trial.panes.push({ pane_id: id, terminal_id: `t${n}`, workspace_id: ws, tab_id: `${ws}:t${n}`, focused: false, cwd: `C:\\Work\\${label}`, agent: "deck-claude", agent_status: status });
+      trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: ws, tab_id: `${ws}:t${n}`, pane_id: id, focused: false });
+      n += 1;
+      return id;
+    };
+    /** A MAIN with `run` working, `idle` idle, the listed problems, spread over three levels. */
+    const main = (label: string, run: number, idle: number, problems: [number, "input" | "failed"][]) => {
+      const lead = chat(label, "idle", "w1");
+      roles.push({ pane_id: lead, main: true });
+      const leads = [lead];
+      const states: string[] = [...Array(run).fill("working"), ...Array(idle).fill("idle")];
+      // Seeded shuffle: the same picture every run.
+      for (let i = states.length - 1, x = 7; i > 0; i--) { x = (x * 48271) % 2147483647; const j = x % (i + 1); [states[i], states[j]] = [states[j], states[i]]; }
+      states.forEach((st, i) => {
+        const owner = i < 6 ? lead : leads[1 + ((i * 7) % Math.min(leads.length - 1, 12))] ?? lead;
+        const id = chat(`${jobs[i % jobs.length]} ${i + 1}`, st, spaces[i % spaces.length]);
+        roles.push({ pane_id: id, main: false, started_by: owner });
+        if (i < 18) leads.push(id);
+      });
+      for (const [k, kind] of problems) {
+        const id = chat(jobs[k], kind === "input" ? "blocked" : "idle", spaces[k]);
+        roles.push({ pane_id: id, main: false, started_by: leads[1 + (k % (leads.length - 1))], failed: kind === "failed" });
+      }
+    };
+    main("INCIDENT RESPONDER", 87, 32, [[0, "input"], [1, "failed"], [2, "input"], [3, "failed"], [4, "input"]]);
+    main("ELLY2", 32, 23, [[5, "input"]]);
+    main("NETRUNNER", 12, 26, []);
+    for (const [label, st] of [["CONFIDENCE", "idle"], ["REFACTORING", "working"], ["WHAT IS INC", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
+    (trial as { roles?: unknown[] }).roles = roles;
+  }
+  if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const treeOf = (server: unknown) => {
     const s = srv(server ?? "herdr");
     if (!s.connected) throw new Error(`server ${s.id} is not connected`);
@@ -213,6 +261,14 @@ const fake = (() => {
   };
   const agentCall = async (method: string, params: Record<string, unknown>) => {
     console.debug("[stand-in] agent", method, JSON.stringify(params).slice(0, 200));
+    if (method === "main") {
+      // The trial server keeps the MAIN flag (orchestrators, ADR 0011).
+      const roles = ((trial as { roles?: { pane_id: string; main: boolean }[] }).roles ??= []);
+      const id = String(params.pane_id);
+      const r = roles.find((x) => x.pane_id === id) ?? (roles.push({ pane_id: id, main: false }), roles[roles.length - 1]);
+      r.main = params.on === true;
+      return { pane_id: id, main: r.main };
+    }
     if (method === "respond") {
       const id = String(params.request_id);
       agentEmit({ type: "deck_resolved", request_id: id });

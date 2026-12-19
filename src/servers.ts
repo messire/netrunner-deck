@@ -116,6 +116,7 @@ export function mergeTrees(parts: { server: string; tree: Tree }[]): Tree {
     out.panes.push(...t.panes);
     out.agents.push(...t.agents);
     if (t.roles?.length) (out.roles ??= []).push(...t.roles);
+    if (tree.orchestra === true || tree.orchestras?.length) (out.orchestras ??= []).push(server);
   }
   return out;
 }
@@ -127,6 +128,7 @@ export function filterTree(tree: Tree | undefined, server: string | null): Tree 
   const out: Tree = { workspaces: mine(tree.workspaces), tabs: mine(tree.tabs), panes: mine(tree.panes), agents: mine(tree.agents) };
   const roles = tree.roles?.filter((r) => serverOf(r.pane_id) === server);
   if (roles?.length) out.roles = roles;
+  if (tree.orchestras?.includes(server)) out.orchestras = [server];
   return out;
 }
 
@@ -138,10 +140,13 @@ export function keepDown(next: Tree, prev: Tree | undefined, down: string[]): Tr
   if (!prev || !down.length) return next;
   const out: Tree = { workspaces: [...next.workspaces], tabs: [...next.tabs], panes: [...next.panes], agents: [...next.agents] };
   if (next.roles?.length) out.roles = [...next.roles];
+  if (next.orchestras?.length) out.orchestras = [...next.orchestras];
   for (const id of down) {
     const t = filterTree(prev, id)!;
     out.workspaces.push(...t.workspaces); out.tabs.push(...t.tabs); out.panes.push(...t.panes); out.agents.push(...t.agents);
     if (t.roles?.length) (out.roles ??= []).push(...t.roles);
+    // A server that is down for a moment keeps what it said it knows.
+    if (t.orchestras?.length) (out.orchestras ??= []).push(...t.orchestras.filter((x) => !out.orchestras?.includes(x)));
   }
   return out;
 }

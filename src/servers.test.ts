@@ -86,6 +86,15 @@ describe("orchestrator roles in merged trees", () => {
     const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
     expect(keepDown(now, merged, ["deck-server/try"]).roles).toEqual(merged.roles);
   });
+
+  it("knows which servers know orchestrators, even one with no chat, and keeps that while it is down", () => {
+    const m = mergeTrees([{ server: "herdr", tree: one("a") }, { server: "deck-server/try", tree: { ...one("b"), orchestra: true } }]);
+    expect(m.orchestras).toEqual(["deck-server/try"]);
+    expect(filterTree(m, "deck-server/try")!.orchestras).toEqual(["deck-server/try"]);
+    expect(filterTree(m, "herdr")!.orchestras).toBeUndefined();
+    const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
+    expect(keepDown(now, m, ["deck-server/try"]).orchestras).toEqual(["deck-server/try"]);
+  });
 });
 
 describe("server lists", () => {

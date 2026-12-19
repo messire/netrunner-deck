@@ -110,7 +110,12 @@ export function crewOf(f: Forest, pane: string): SessionNode[] {
 
 export const buildTree = (t: Tree | undefined): RootNode[] => buildForest(t).roots;
 
-export function buildForest(t: Tree | undefined): Forest {
+/**
+ * `nest: false` (RUNS › REPOSITORIES, #50): every session at its own place,
+ * MAIN ones too; the roles still say which is MAIN.
+ */
+export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}): Forest {
+  const nest = opts.nest !== false;
   if (!t) return { roots: [], mains: [] };
   const agentByPane = new Map(t.agents.map((a) => [a.pane_id, a] as const));
   const roleByPane = new Map<string, Role>((t.roles ?? []).map((r) => [r.pane_id, r] as const));
@@ -143,6 +148,7 @@ export function buildForest(t: Tree | undefined): Forest {
     return false;
   };
   for (const node of nodes.values()) {
+    if (!nest) break;
     const by = roleByPane.get(node.id)?.started_by;
     const owner = by && by !== node.id ? nodes.get(by) : undefined;
     // A MAIN is shown in the group at the top, whoever started it.
@@ -150,7 +156,7 @@ export function buildForest(t: Tree | undefined): Forest {
     node.owner = owner.id;
     owner.workers.push(node);
   }
-  const placed = (s: SessionNode) => !s.owner && !s.main;
+  const placed = (s: SessionNode) => !s.owner && (!s.main || !nest);
   const session = (pane: Pane): SessionNode => nodes.get(pane.pane_id)!;
   const tabNode = (tab: Tab): TabNode => {
     const sessions = t.panes.filter((p) => p.tab_id === tab.tab_id).map(session).filter(placed);
@@ -184,7 +190,7 @@ export function buildForest(t: Tree | undefined): Forest {
     r.agents = r.spaces.reduce((n, s) => n + s.agents, 0);
     r.status = rollup(r.spaces.map((s) => s.status));
   }
-  const mains = t.panes.map(session).filter((s) => s.main);
+  const mains = nest ? t.panes.map(session).filter((s) => s.main) : [];
   return { roots, mains };
 }
 

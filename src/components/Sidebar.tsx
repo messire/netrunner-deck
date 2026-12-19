@@ -5,13 +5,15 @@ import { serverOf } from "../servers";
 import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type GitSync, type Pane, type Tab, type Tree, type Workspace } from "../api";
 import { accountName, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
 import {
-  FOLDED_KEY, buildForest, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting, workersStatus,
+  FOLDED_KEY, buildForest, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting,
   type RepoNode, type RootNode, type SessionNode, type SpaceNode, type TabNode, type TreeMode,
 } from "../tree";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, InlineEdit, QuotaBar, ServerSection } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
+import Orchestrators, { type MainRetry, type OrchestraSection } from "./Orchestrators";
+import { loadView, orchestraServers, saveView, type RunsView } from "../orchestra";
 
 export interface SwitchError { number: number; message: string }
 
@@ -68,9 +70,17 @@ interface Props {
   /** "+" on a space (worktree) row: a new tab/session in it. */
   onNewTab: (workspaceId: string) => void;
   onSplit: (paneId: string) => void;
+  /** ORCHESTRATORS (#51): + NEW MAIN / + NEW RUN on a server (a folder is picked first). */
+  onNewMain?: (server: string) => void;
+  onNewRun?: (server: string) => void;
+  mainRetry?: MainRetry | null;
+  onRetryMain?: () => void;
 }
 
 type Node = RootNode | TabNode;
+
+/** The two views of RUNS, left to right. */
+const VIEWS: RunsView[] = ["orchestrators", "repositories"];
 
 const statusClass = (s: AgentStatus) => (s === "working" ? "w" : s === "blocked" ? "b" : s === "done" ? "d" : "");
 // Only the words the dot cannot carry: working/idle are the dot alone.
@@ -91,10 +101,9 @@ export default function Sidebar(p: Props) {
   const setAccountsFolded = (v: boolean) => { setAccountsFoldedRaw(v); remember("accounts", v); };
   const [mapFolded, setMapFoldedRaw] = createSignal(folded("map"));
   const setMapFolded = (v: boolean) => { setMapFoldedRaw(v); remember("map", v); };
-  const forest = createMemo(() => buildForest(p.tree));
+  // REPOSITORIES shows every chat at its own place; who started whom is ORCHESTRATORS' (#50).
+  const forest = createMemo(() => buildForest(p.tree, { nest: false }));
   const roots = kept(() => forest().roots, "id");
-  // Sessions flagged MAIN on their server: a group of their own above the tree.
-  const mains = kept(() => forest().mains, "id");
   const normPath = (x: string) => x.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
   const gitOf = (s: SpaceNode): GitSync | undefined => {
     const path = s.workspace.worktree?.checkout_path;
@@ -102,7 +111,37 @@ export default function Sidebar(p: Props) {
     const key = Object.keys(p.gitSync).find((k) => normPath(k) === normPath(path));
     return key ? p.gitSync[key] : undefined;
   };
-  const waits = createMemo(() => waiting(roots(), mains()));
+  const waits = createMemo(() => waiting(roots()));
+  // RUNS › ORCHESTRATORS / REPOSITORIES (#50): the pick is kept even while no
+  // server that knows orchestrators is linked (the tabs are then hidden).
+  const orchestras = createMemo(() => orchestraServers(p.tree));
+  const [runsView, setRunsView] = createSignal<RunsView>(loadView(storage()));
+  const shownView = (): RunsView => (orchestras().length ? runsView() : "repositories");
+  let aside: HTMLElement | undefined;
+  const scrollOf: Partial<Record<RunsView, number>> = {};
+  const pickView = (v: RunsView) => {
+    if (v === runsView()) return;
+    if (aside) scrollOf[shownView()] = aside.scrollTop;
+    setRunsView(v);
+    saveView(storage(), v);
+    const back = scrollOf[v];
+    // Again once a folding block (the INPUT REQUIRED strip) has grown back.
+    if (aside && back !== undefined) for (const ms of [0, 450]) setTimeout(() => { if (aside && runsView() === v) aside.scrollTop = back; }, ms);
+  };
+  const tabKey = (e: KeyboardEvent) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
+    e.preventDefault();
+    const i = VIEWS.indexOf(runsView());
+    const next = e.key === "Home" ? VIEWS[0] : e.key === "End" ? VIEWS[VIEWS.length - 1] : VIEWS[(i + (e.key === "ArrowRight" ? 1 : VIEWS.length - 1)) % VIEWS.length];
+    pickView(next);
+    queueMicrotask(() => document.getElementById(`rv-tab-${next}`)?.focus());
+  };
+  /** The servers ORCHESTRATORS shows: those that know orchestrators (the others stay in REPOSITORIES). */
+  const orchestraSections = createMemo((): OrchestraSection[] => {
+    const known = orchestras();
+    if ((p.sections?.length ?? 0) > 1) return (p.sections ?? []).filter((s) => known.includes(s.id));
+    return known.length ? [{ id: known[0], name: known[0], tree: p.tree }] : [];
+  });
   // Totals for the folded SESSIONS plate: repos · worktrees (spaces) · sessions (panes with an agent).
   const totals = createMemo(() => {
     const t = p.tree;
@@ -115,14 +154,6 @@ export default function Sidebar(p: Props) {
   // Split tabs folded (or unfolded again) by hand; everything else is open.
   const [open, setOpen] = createSignal<Record<string, boolean>>(loadOpen(storage()));
   const isOpen = (n: Node) => open()[n.id] ?? true;
-  // The sessions a session started, under its row: folded per owner.
-  const kidsOpen = (s: SessionNode) => open()[`kids:${s.id}`] ?? true;
-  const toggleKids = (s: SessionNode, e: MouseEvent) => {
-    e.stopPropagation();
-    const next = { ...open(), [`kids:${s.id}`]: !kidsOpen(s) };
-    setOpen(next);
-    saveOpen(storage(), next);
-  };
   const toggle = (n: Node, e: MouseEvent) => {
     e.stopPropagation();
     const next = { ...open(), [n.id]: !isOpen(n) };
@@ -197,47 +228,20 @@ export default function Sidebar(p: Props) {
     const ctx = () => ctxPct(q.s.agent?.tokens ?? q.s.pane.tokens);
     const shell = !q.s.agent && !q.s.pane.agent;
     const word = () => statusWord(q.s.status, shell);
-    // Folded workers still say that one of them works or waits for the user.
-    const under = () => statusClass(workersStatus(q.s));
     return (
-      <>
-        <div class="ss-line">
-          <div class={`ss ${q.s.id === p.selectedPane || (!kidsOpen(q.s) && q.s.workers.some((w) => contains(w, p.selectedPane))) ? "sel" : ""}`}
-               title={[q.s.main ? wording.sidebar.mainHint : "", q.s.pane.cwd, word(), ctx() !== null ? `context ${ctx()}%` : ""].filter(Boolean).join(" · ") || undefined}
-               onClick={() => p.onSelectPane(q.s.id)}
-               onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
-            <span class={`nm ${shell ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
-            <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
-            <Show when={q.s.workers.length} fallback={<span class="kd">{kindTag(q.s.agentKind)}</span>}>
-              <span class={`kd wk ${kidsOpen(q.s) ? "" : under()}`} title={wording.sidebar.workersHint(q.s.workers.length)}>{q.s.workers.length}</span>
-              <button class="tg" title={kidsOpen(q.s) ? "collapse" : "expand"} onClick={(e) => toggleKids(q.s, e)}>{kidsOpen(q.s) ? "▾" : "▸"}</button>
-            </Show>
-          </div>
-          <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || runState(q.s.status)} />
+      <div class="ss-line">
+        <div class={`ss ${q.s.id === p.selectedPane ? "sel" : ""}`}
+             title={[q.s.main ? wording.sidebar.mainHint : "", q.s.pane.cwd, word(), ctx() !== null ? `context ${ctx()}%` : ""].filter(Boolean).join(" · ") || undefined}
+             onClick={() => p.onSelectPane(q.s.id)}
+             onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
+          <span class={`nm ${shell ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
+          <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
+          <span class="kd">{kindTag(q.s.agentKind)}</span>
         </div>
-        <Show when={q.s.workers.length}>
-          <Reveal when={kidsOpen(q.s)}>
-            <div class="ss-kids"><For each={q.s.workers}>{(w) => <WorkerRow s={w} />}</For></div>
-          </Reveal>
-        </Show>
-      </>
+        <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || runState(q.s.status)} />
+      </div>
     );
   };
-  /** A session shown under the one that started it (or in the MAIN group): named like its tab when it is that tab's only pane. */
-  const WorkerRow = (q: { s: SessionNode }) => (
-    <Show when={q.s.solo && q.s.tab} fallback={<SessionRow s={q.s} level="pane" tab={q.s.tab as Tab} />}>
-      <SessionRow s={q.s} level="tab" tab={q.s.tab!} />
-    </Show>
-  );
-  /** The MAIN sessions of one server (or of the whole tree), above its repositories. */
-  const MainGroup = (q: { mains: SessionNode[] }) => (
-    <Show when={q.mains.length}>
-      <div class="mn">
-        <div class="mn-hd" title={wording.sidebar.mainsHint}><span>{wording.sidebar.mains}</span><span class="ln" /><span class="cnt">{String(q.mains.length).padStart(2, "0")}</span></div>
-        <For each={q.mains}>{(s) => <Reveal when={seen(s)}><WorkerRow s={s} /></Reveal>}</For>
-      </div>
-    </Show>
-  );
 
   const TabRow = (q: { t: TabNode; m: TreeMode }) => (
     <Show when={!q.t.single} fallback={<SessionRow s={q.t.single!} level="tab" tab={q.t.tab} />}>
@@ -317,7 +321,7 @@ export default function Sidebar(p: Props) {
   );
 
   return (
-    <aside class="side">
+    <aside class="side" ref={(el) => (aside = el)}>
       <section class={`spanel ${mode() !== "closed" ? "open" : ""}`}>
       <div class="plate-row">
         <SectionHead label={lexicon.sections.runs} open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
@@ -330,7 +334,20 @@ export default function Sidebar(p: Props) {
       </div>
       <Reveal when={mode() !== "closed"}>
 
-      <Reveal when={waits().length > 0}>
+      <Show when={orchestras().length > 0}>
+        <div class="rv-tabs" role="tablist" aria-label={wording.sidebar.views.label}>
+          <For each={VIEWS}>{(v) => (
+            <button id={`rv-tab-${v}`} role="tab" class={`rv-tab ${v === runsView() ? "on" : ""}`} aria-selected={v === runsView()} aria-controls={`rv-panel-${v}`}
+                    tabIndex={v === runsView() ? 0 : -1} title={`${wording.sidebar.views[v]} · ${wording.sidebar.views[`${v}Hint`]}`}
+                    onClick={() => pickView(v)} onKeyDown={tabKey}>
+              <span class="long">{wording.sidebar.views[v]}</span><span class="short" aria-hidden="true">{wording.sidebar.views[`${v}Short`]}</span>
+            </button>
+          )}</For>
+        </div>
+      </Show>
+
+      {/* ORCHESTRATORS lists what waits in each MAIN card instead. */}
+      <Reveal when={waits().length > 0 && shownView() === "repositories"}>
         <div class="pin">
           <div class="pl"><span>{wording.sidebar.waiting(waits().length)}</span><span>F2 ↵</span></div>
           <For each={waits()}>
@@ -351,17 +368,26 @@ export default function Sidebar(p: Props) {
 
       <Show when={!p.empty} fallback={p.empty?.() as never}>
       <Show when={p.tree} fallback={<div class="row micro">{wording.sidebar.connecting}</div>}>
-        <Reveal when={mode() === "active" && !roots().some(isActive) && !mains().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
+        <Show when={shownView() === "orchestrators"}>
+          <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree oc-view">
+            <Orchestrators sections={orchestraSections()} multi={(p.sections?.length ?? 0) > 1} mode={mode() === "active" ? "active" : "all"}
+              selectedPane={p.selectedPane} onSelectPane={p.onSelectPane} onPaneMenu={p.onPaneMenu}
+              onNewMain={(id) => p.onNewMain?.(id)} onNewRun={(id) => (p.onNewRun ? p.onNewRun(id) : p.onNewRepo(id))}
+              mainRetry={p.mainRetry} onRetryMain={p.onRetryMain} srvFolded={srvFolded()} onFoldServer={foldServer} />
+          </div>
+        </Show>
+        <div id="rv-panel-repositories" role={orchestras().length ? "tabpanel" : undefined} aria-labelledby={orchestras().length ? "rv-tab-repositories" : undefined}
+             class="rv-repos" hidden={shownView() !== "repositories"}>
+        <Reveal when={mode() === "active" && !roots().some(isActive)}><div class="row micro">{wording.sidebar.none}</div></Reveal>
         <Show when={(p.sections?.length ?? 0) > 1} fallback={
-          <div class="tree"><MainGroup mains={mains()} /><Roots roots={roots()} />
+          <div class="tree"><Roots roots={roots()} />
             <button class="tr-btn repo" title="open a repository (new space)" onClick={() => p.onNewRepo()}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />+ Open repository</span><span class="ln" /></button>
           </div>}>
           <div class="tree">
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
               const sec = createMemo<SidebarSection>((prev) => p.sections?.find((s) => s.id === id) ?? prev, { id, name: id });
-              const secForest = createMemo(() => buildForest(sec().tree));
+              const secForest = createMemo(() => buildForest(sec().tree, { nest: false }));
               const secRoots = kept(() => secForest().roots, "id");
-              const secMains = kept(() => secForest().mains, "id");
               const panes = () => sec().tree?.panes.length ?? 0;
               return (
                 <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
@@ -370,9 +396,8 @@ export default function Sidebar(p: Props) {
                     <Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>
                     <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}>+</button>
                   </>} count={panes()}>
-                  <MainGroup mains={secMains()} />
                   <Roots roots={secRoots()} />
-                  <Show when={!secRoots().length && !secMains().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
+                  <Show when={!secRoots().length && !sec().error}><div class="row micro">no spaces · + opens a repository</div></Show>
                   <button class="tr-btn repo" title={`open a repository on ${sec().name}`} onClick={() => p.onNewRepo(id)}><span class="ln" /><span class="acc" /><span class="tab"><i class="cp" aria-hidden="true" />+ Open repository</span><span class="ln" /></button>
                 </ServerSection>
               );
@@ -380,6 +405,7 @@ export default function Sidebar(p: Props) {
           </div>
         </Show>
         <div class="lg tree-lg"><span class="y">REPO</span><span class="g">WORKTREE</span><span class="d">{lexicon.entities.run.one}</span><span class="sh">SHELL</span></div>
+        </div>
       </Show>
       </Show>
       </Reveal>

@@ -4,6 +4,7 @@ import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
 import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
+import type { MainRetry } from "./components/Orchestrators";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
 import Prefs, { type AccountPage } from "./components/Prefs";
 import { connectedServers, filterTree, keepDown, LEGACY_SERVERS, migrateKey, offeredServers, serverOf, type ServersView } from "./servers";
@@ -594,8 +595,8 @@ export default function App() {
   // into its shell once the prompt is up (as ARCHIVE's restore does).
   // The "+" picker: on a space it creates a tab, after OPEN REPOSITORY / NEW
   // WORKTREE it runs in the fresh space's own first pane (`pane`).
-  const [newTabFor, setNewTabFor] = createSignal<{ workspaceId: string; pane?: string } | null>(null);
-  const newTab = (workspaceId: string, pane?: string) => setNewTabFor({ workspaceId, pane });
+  const [newTabFor, setNewTabFor] = createSignal<{ workspaceId: string; pane?: string; main?: boolean } | null>(null);
+  const newTab = (workspaceId: string, pane?: string, main?: boolean) => setNewTabFor({ workspaceId, pane, main });
   /** Stock Herdr: wait for the shell prompt (≤ 6 s), then type `command` + Enter into `paneId`. */
   const startIn = async (paneId: string, command: string) => {
     const t0 = Date.now();
@@ -610,7 +611,7 @@ export default function App() {
     await api.sendText(paneId, command);
     await api.sendKeys(paneId, ["enter"]);
   };
-  const openTab = async (target: { workspaceId: string; pane?: string }, kind: TabKind | null) => {
+  const openTab = async (target: { workspaceId: string; pane?: string; main?: boolean }, kind: TabKind | null) => {
     if (kind) remember("deck.newTabKind", kind.id === "custom" ? "claude" : kind.id);
     try {
       let paneId = target.pane;
@@ -621,14 +622,34 @@ export default function App() {
       }
       if (!paneId) return;
       setSelectedPane(paneId);
+      if (target.main) void assignMain(paneId);
       if (kind?.command) await startIn(paneId, kind.command);
     } catch (e) { showError(`tab.create: ${String(e)}`); }
   };
   // On deck-server every new pane is already a Claude chat: nothing to pick or type.
-  const newTabOrPick = (workspaceId: string, pane?: string) => {
-    if (onDeckServer(serverOf(pane ?? workspaceId))) void openTab({ workspaceId, pane }, null);
-    else newTab(workspaceId, pane);
+  const newTabOrPick = (workspaceId: string, pane?: string, main?: boolean) => {
+    if (onDeckServer(serverOf(pane ?? workspaceId))) void openTab({ workspaceId, pane, main }, null);
+    else newTab(workspaceId, pane, main);
   };
+  // RUNS › ORCHESTRATORS (#51): + NEW MAIN picks a folder like OPEN REPOSITORY,
+  // starts a chat there and asks its server to flag it MAIN. The server says
+  // yes or no; a no keeps the chat and offers the flag again (no second chat).
+  const [mainIntent, setMainIntent] = createSignal(false);
+  const [mainRetry, setMainRetry] = createSignal<MainRetry | null>(null);
+  const assignMain = async (paneId: string) => {
+    setMainRetry(null);
+    let last = "";
+    // A new chat's agent links to its server a moment after the pane is there.
+    for (let n = 0; n < 8; n++) {
+      try { await api.agentCall(paneId, "main", { on: true }); refetchTree(); return; } catch (e) { last = String(e); }
+      await sleep(1500);
+    }
+    const name = fullTree()?.tabs.find((t) => t.tab_id === fullTree()?.panes.find((x) => x.pane_id === paneId)?.tab_id)?.label ?? paneId;
+    setMainRetry({ pane: paneId, name, error: last });
+    showError(wording.sidebar.orchestra.mainFailed(name, last));
+  };
+  const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
+  const newRunIn = (server: string) => { setMainIntent(false); newRepo(server); };
   // "+" next to SESSIONS: open a repository as a space, then ask what to run in it.
   const [repoBox, setRepoBox] = createSignal(false);
   /** The server the "+" was pressed for (a section header), else `targetServer()`. */
@@ -663,7 +684,9 @@ export default function App() {
     if (server === null) throw new Error(wording.errors.noLinks);
     const r = await api.repoOpen(root, undefined, server);
     refetchTree();
-    newTabOrPick(r.workspace_id, r.pane_id);
+    const main = mainIntent();
+    setMainIntent(false);
+    newTabOrPick(r.workspace_id, r.pane_id, main);
   };
   /** A typed path on the box's server (deck-server only; a stock Herdr cannot say). */
   const checkFolder = (path: string) => { const t = repoTarget(); return onDeckServer(t) ? api.folderState(t, path) : Promise.resolve(null); };
@@ -1304,6 +1327,10 @@ export default function App() {
         ) : undefined}
         onNewTab={newTabOrPick}
         onSplit={(paneId) => runAction("pane.split", paneId, { direction: "right" })}
+        onNewMain={newMain}
+        onNewRun={newRunIn}
+        mainRetry={mainRetry()}
+        onRetryMain={() => { const r = mainRetry(); if (r) void assignMain(r.pane); }}
       />
 
       <main class="main">
@@ -1364,7 +1391,7 @@ export default function App() {
           onClose={closePrefs} />
       </Reveal>
       <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(); return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => setNewTabFor(null)} />; }}</Reveal>
-      <Reveal as="window" when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => setRepoBox(false)} check={checkFolder} create={createFolder}
+      <Reveal as="window" when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => { setRepoBox(false); setMainIntent(false); }} check={checkFolder} create={createFolder}
         where={repoServerName()} remote={isRemote(repoTarget())} loading={isRemote(repoTarget()) && remoteFolders() === null}
         server={repoTarget()} cloneable={onDeckServer(repoTarget())} /></Reveal>
       <Reveal as="window" when={xfer()}>{(x) => (
