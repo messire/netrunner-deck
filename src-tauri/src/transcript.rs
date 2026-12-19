@@ -154,16 +154,27 @@ fn served(
     if let Source::Server(rt) = source(app, server)? {
         let cache = cache_root(app).map(|root| crate::transcript_cache::Cache::new(&root, server));
         let mut unknown = false;
+        // A local server that says "nothing there" for a transcript this
+        // machine has (a deck-server on Windows started without HOME, before
+        // it looked in USERPROFILE): read the file here instead. Seen on the
+        // server's own answer, not on what Deck's copy makes of it.
+        let here = !rt.is_remote() && find_transcript(session_id).is_some();
+        let mut blind = false;
         let result = op(cache.as_ref(), &mut |from, tail| match rt
             .transcript_read(session_id, from, tail)
         {
-            Ok(v) => serde_json::from_value(v).map_err(|e| format!("transcript reply: {e}")),
+            Ok(v) => {
+                let chunk: Chunk =
+                    serde_json::from_value(v).map_err(|e| format!("transcript reply: {e}"))?;
+                blind |= here && chunk.len == 0;
+                Ok(chunk)
+            }
             Err(err) => {
                 unknown |= is_unknown_method(&err);
                 Err(err.to_string())
             }
         });
-        if !unknown {
+        if !unknown && !blind {
             return result;
         }
         mark_unsupported(app, server);
@@ -195,6 +206,15 @@ fn stat_on(
                     let ms = st.get("mtime_ms").and_then(|x| x.as_u64()).unwrap_or(0);
                     out.insert(id.clone(), (len, ms));
                 }
+            }
+            // The same blind local server (see `served`): the files are here.
+            let blind = !rt.is_remote()
+                && session_ids.iter().any(|id| {
+                    out.get(id).is_none_or(|(len, _)| *len == 0) && find_transcript(id).is_some()
+                });
+            if blind {
+                mark_unsupported(app, server);
+                return Ok(None);
             }
             Ok(Some(out))
         }

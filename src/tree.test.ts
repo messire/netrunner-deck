@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Pane, Tab, Tree, Workspace } from "./api";
-import { buildTree, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting } from "./tree";
+import { buildForest, buildTree, contains, crewOf, leadOf, ownersOf, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting, workersStatus } from "./tree";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
   workspace_id: id, number: 1, label, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${id}:t1`, agent_status: "idle", ...extra,
@@ -206,5 +206,102 @@ describe("server sections fold", () => {
     mem.set("deck.srv.folded", "not json");
     expect(loadFolded(st)).toEqual({});
     expect(loadFolded(undefined)).toEqual({});
+  });
+});
+
+describe("orchestrators", () => {
+  /** One space: a MAIN (p1), its two workers (p2, p3), a worker of p2 (p4) and a plain session (p5), each in its own tab. */
+  function crew(roles: Tree["roles"]): Tree {
+    const ids = [1, 2, 3, 4, 5];
+    const panes = ids.map((n) => pane(`w1:p${n}`, "w1", `w1:t${n}`, { agent: "claude" }));
+    return {
+      workspaces: [ws("w1", "Atlas", { tab_count: 5 })],
+      tabs: ids.map((n) => tab(`w1:t${n}`, "w1", ["lead", "api", "ui", "probe", "solo"][n - 1])),
+      panes,
+      agents: panes.map((p, i) => agent(p, { agent_status: i === 3 ? "blocked" : i === 2 ? "working" : "idle" })),
+      roles,
+    };
+  }
+  const roles = [
+    { pane_id: "w1:p1", main: true },
+    { pane_id: "w1:p2", main: false, started_by: "w1:p1" },
+    { pane_id: "w1:p3", main: false, started_by: "w1:p1" },
+    { pane_id: "w1:p4", main: false, started_by: "w1:p2" },
+    { pane_id: "w1:p5", main: false },
+  ];
+  const tabsOf = (f: { roots: ReturnType<typeof buildTree> }) => spaces(f.roots)[0].tabs.map((tb) => tb.tab.label);
+
+  it("leaves the tree as it was for a server that reports no roles", () => {
+    const f = buildForest(crew(undefined));
+    expect(f.mains).toEqual([]);
+    expect(tabsOf(f)).toEqual(["lead", "api", "ui", "probe", "solo"]);
+    expect(spaces(f.roots)[0].tabs.every((tb) => tb.single?.main === null && tb.single.workers.length === 0)).toBe(true);
+  });
+
+  it("takes MAIN out of the tree and nests workers under the session that started them", () => {
+    const f = buildForest(crew(roles));
+    expect(f.mains.map((m) => m.id)).toEqual(["w1:p1"]);
+    expect(f.mains[0].workers.map((w) => [w.id, w.owner])).toEqual([["w1:p2", "w1:p1"], ["w1:p3", "w1:p1"]]);
+    expect(f.mains[0].workers[0].workers.map((w) => w.id)).toEqual(["w1:p4"]);
+    expect(tabsOf(f)).toEqual(["solo"]);
+    expect(spaces(f.roots)[0].agents).toBe(1);
+  });
+
+  it("nests workers under a plain session too, which stays in the tree", () => {
+    const f = buildForest(crew(roles.map((r) => (r.pane_id === "w1:p1" ? { ...r, main: false } : r))));
+    expect(f.mains).toEqual([]);
+    expect(tabsOf(f)).toEqual(["lead", "solo"]);
+    const lead = spaces(f.roots)[0].tabs[0].single!;
+    expect(lead.workers.map((w) => w.id)).toEqual(["w1:p2", "w1:p3"]);
+    expect(contains(f.roots[0], "w1:p4")).toBe(true);
+    expect(isActive(f.roots[0])).toBe(true);
+  });
+
+  it("shows a worker on its own once its owner is closed, and drops a closed worker", () => {
+    const t = crew(roles);
+    const gone = (id: string): Tree => ({ ...t, panes: t.panes.filter((p) => p.pane_id !== id), agents: t.agents.filter((a) => a.pane_id !== id), roles: t.roles!.filter((r) => r.pane_id !== id) });
+    const noOwner = buildForest(gone("w1:p2"));
+    expect(tabsOf(noOwner)).toEqual(["probe", "solo"]);
+    expect(noOwner.mains[0].workers.map((w) => w.id)).toEqual(["w1:p3"]);
+    const noWorker = buildForest(gone("w1:p4"));
+    expect(noWorker.mains[0].workers[0].workers).toEqual([]);
+  });
+
+  it("a MAIN started by another session is in the MAIN group, not under it", () => {
+    const f = buildForest(crew(roles.map((r) => (r.pane_id === "w1:p2" ? { ...r, main: true } : r))));
+    expect(f.mains.map((m) => m.id)).toEqual(["w1:p1", "w1:p2"]);
+    expect(f.mains[0].workers.map((w) => w.id)).toEqual(["w1:p3"]);
+    expect(f.mains[1].workers.map((w) => w.id)).toEqual(["w1:p4"]);
+  });
+
+  it("keeps every session when owners point at each other", () => {
+    const loop = [
+      { pane_id: "w1:p1", main: false, started_by: "w1:p2" },
+      { pane_id: "w1:p2", main: false, started_by: "w1:p1" },
+      { pane_id: "w1:p3", main: false, started_by: "w1:p3" },
+    ];
+    const f = buildForest(crew(loop));
+    const seen = spaces(f.roots)[0].tabs.flatMap((tb) => tb.sessions.flatMap((s) => [s, ...s.workers.flatMap((w) => [w, ...w.workers])])).map((s) => s.id).sort();
+    expect(seen).toEqual(["w1:p1", "w1:p2", "w1:p3", "w1:p4", "w1:p5"]);
+  });
+
+  it("knows who is at the top of a worker's chain and who is under a session", () => {
+    const f = buildForest(crew(roles));
+    const owners = ownersOf(f);
+    expect(leadOf(owners, "w1:p4")).toBe("w1:p1");
+    expect(leadOf(owners, "w1:p1")).toBe("w1:p1");
+    expect(leadOf(owners, "w1:p5")).toBe("w1:p5");
+    expect(crewOf(f, "w1:p1").map((s) => s.id)).toEqual(["w1:p2", "w1:p4", "w1:p3"]);
+    expect(crewOf(f, "w1:p2").map((s) => s.id)).toEqual(["w1:p4"]);
+    expect(crewOf(f, "w1:p5")).toEqual([]);
+    expect(crewOf(buildForest(crew(undefined)), "w1:p1")).toEqual([]);
+  });
+
+  it("rolls the workers' status up and lists a blocked worker as waiting, after its owner", () => {
+    const f = buildForest(crew(roles));
+    expect(workersStatus(f.mains[0])).toBe("blocked");
+    expect(workersStatus(f.mains[0].workers[1])).toBe("unknown");
+    expect(waiting(f.roots, f.mains).map((w) => [w.session.id, w.path])).toEqual([["w1:p4", "lead / api / probe"]]);
+    expect(waiting(f.roots)).toEqual([]);
   });
 });

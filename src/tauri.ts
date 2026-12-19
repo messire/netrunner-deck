@@ -168,6 +168,21 @@ const fake = (() => {
     trial.tabs.push({ tab_id: "w2:t1", workspace_id: "w2", number: 1, label: "feat chat", focused: false, pane_count: 1, agent_status: "idle" });
     trial.panes.push({ pane_id: "w2:p1", terminal_id: "t3", workspace_id: "w2", tab_id: "w2:t1", focused: false, cwd: "C:\\Temp\\atlas-feat", agent: "deck-claude", agent_status: "idle" });
   }
+  // ?orchestra=1: the trial server knows orchestrators (ADR 0011): a MAIN
+  // chat, its two workers and a worker of a worker that waits for the user.
+  if (q.get("orchestra") === "1") {
+    const chat = (n: number, label: string, status: string) => {
+      trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
+      trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
+      trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
+    };
+    chat(3, "lead", "idle"); chat(4, "api", "working"); chat(5, "ui", "idle"); chat(6, "probe", "blocked");
+    (trial as { roles?: unknown[] }).roles = [
+      { pane_id: "w1:p2", main: false }, { pane_id: "w1:p3", main: true },
+      { pane_id: "w1:p4", main: false, started_by: "w1:p3" }, { pane_id: "w1:p5", main: false, started_by: "w1:p3" },
+      { pane_id: "w1:p6", main: false, started_by: "w1:p4" },
+    ];
+  }
   const treeOf = (server: unknown) => {
     const s = srv(server ?? "herdr");
     if (!s.connected) throw new Error(`server ${s.id} is not connected`);

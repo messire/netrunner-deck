@@ -4,12 +4,17 @@
 //! caller is the pane in `HERDR_PANE_ID`. A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
-//! * `work start [--key K] [--cwd DIR] [--title T] [--model M] TASK` (`-` =
-//!   TASK from stdin): a new tab in the workspace of DIR (default: the
-//!   caller's workspace and cwd), TASK as its first message; prints the new
-//!   id. With `--key`, a live session started under that key gets TASK as
-//!   its next message instead, and its id is printed (one session per
-//!   piece of work, ADR 0009).
+//! * `work start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M]
+//!   TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
+//!   (default: the caller's workspace and cwd), TASK as its first message;
+//!   prints the new id. With `--key`, a live session the caller started
+//!   under that key gets TASK as its next message instead, and its id is
+//!   printed (one session per piece of work, ADR 0009; keys are per
+//!   caller, ADR 0011). With `--worktree` the session works in a branch
+//!   and git worktree of its own, made from the current commit by the
+//!   server's `worktree.create`; a key that lives in the other mode is an
+//!   error. The server is asked first (`deck.agent.admit`): past its depth
+//!   or worker limit nothing is opened.
 //! * `work task [ID]`: the task a session was started with, word for word
 //!   (default: the caller's own), so it can be read again after the
 //!   context was compacted. Kept in `work/<pane>.json` next to the server's
@@ -17,12 +22,20 @@
 //! * `work list [--all]`: the sessions the caller started (or all).
 //! * `work wait ID... [--timeout S]`: until none is working; exit 0 idle,
 //!   2 timeout, 3 one waits for the user.
-//! * `work result ID`: its last reply.
-//! * `work send ID TEXT`, `work stop ID`.
+//! * `work result ID [--turn N]`: its last reply, or its N-th turn's.
+//! * `work send ID TEXT`, `work stop ID`. A send to a session of another
+//!   chat is labelled with the sender; the caller's own rounds with one of
+//!   its workers are counted by the server (ADR 0011).
 //! * `work close ID...`: stops each session and closes its tab, so finished
 //!   workers do not hang around as idle tabs. Only the caller's own
 //!   sessions (the ones it started); `--done` closes every one of them
 //!   that is idle or exited, and leaves the working and the blocked ones.
+//!   A worktree stays.
+//! * `work clean ID|BRANCH... | --done`: removes the worktree and branch of
+//!   closed sessions the caller started; never one with uncommitted
+//!   changes or commits no other branch has, never a worktree `work` did
+//!   not make.
+//! * `work limits [--cycles N] [--depth N] [--workers N]`.
 //! * `work meter`: this server's accounts and their use, AUTO-SWITCH, and
 //!   the caller's context.
 //!
@@ -32,8 +45,8 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 use deck_agent::work::{
-    list_text, meter_text, parse, same_dir, session_with_key, state_of, task_file_name,
-    task_record, title_of, wait_code, Args,
+    isolation_conflict, limits_text, list_text, meter_text, parse, same_dir, session_with_key,
+    state_of, task_file_name, task_record, task_text, title_of, wait_code, worktree_branch, Args,
 };
 use serde_json::{json, Value};
 
@@ -145,7 +158,7 @@ fn task(a: &Args) -> Result<Value, String> {
     })?;
     Ok(
         json!({ "id": id, "task": r["task"], "key": r["key"], "started_by": r["started_by"],
-        "started_ms": r["started_ms"] }),
+        "started_ms": r["started_ms"], "worktree": r["worktree"] }),
     )
 }
 
@@ -226,14 +239,23 @@ fn start(a: &Args) -> Result<Value, String> {
     let me = caller();
     drop_stale_records();
     // One session per piece of work: the live one of this key gets it.
+    // Only among the caller's own sessions: two orchestrators may use the
+    // same key for different work.
     if let Some(key) = &a.key {
-        let list = agents()?;
-        if let Some(found) = session_with_key(&list, key, key_of) {
+        let mine: Vec<Value> = agents()?
+            .into_iter()
+            .filter(|g| g.get("started_by").and_then(Value::as_str) == me.as_deref())
+            .collect();
+        if let Some(found) = session_with_key(&mine, key, key_of) {
             let id = found["pane_id"].as_str().unwrap_or_default().to_string();
+            let isolated = record(&id).is_some_and(|r| r["worktree"].is_object());
+            if let Some(conflict) = isolation_conflict(key, &id, isolated, a.worktree) {
+                return Err(conflict);
+            }
             let turns = turns_of(&id);
             call(
                 "deck.agent.send",
-                json!({ "pane_id": id, "text": task, "from": "agent" }),
+                json!({ "pane_id": id, "text": task, "from": "agent", "sender": me }),
             )?;
             await_pickup(&id, turns);
             return Ok(json!({ "id": id, "key": key, "existing": true }));
@@ -246,6 +268,363 @@ fn start(a: &Args) -> Result<Value, String> {
             .map_err(|e| format!("no current folder: {e}"))?,
     });
     let title = a.title.clone().unwrap_or_else(|| title_of(&task));
+    // Before anything is opened: the server's depth and worker limits.
+    call("deck.agent.admit", json!({ "parent": me }))?;
+    let opened = if a.worktree {
+        open_isolated(a, &me, &cwd, &title)
+    } else {
+        open_shared(a, &me, &cwd, &title).map(|created| (created, None))
+    };
+    let (created, worktree) = match opened {
+        Ok(opened) => opened,
+        Err(err) => {
+            let _ = call("deck.agent.admit", json!({ "parent": me, "release": true }));
+            return Err(err);
+        }
+    };
+    let id = created
+        .pointer("/root_pane/pane_id")
+        .and_then(Value::as_str)
+        .ok_or("the server did not say which pane it opened")?
+        .to_string();
+    // The pane's host connects within a moment of the pane starting.
+    let until = Instant::now() + Duration::from_secs(60);
+    loop {
+        let up = agents()?.iter().any(|g| {
+            g.get("pane_id").and_then(Value::as_str) == Some(id.as_str())
+                && g.get("connected").and_then(Value::as_bool) == Some(true)
+        });
+        if up {
+            break;
+        }
+        if Instant::now() > until {
+            let mut why = format!("session {id} opened, but its agent did not start within 60 s");
+            if let Some(w) = &worktree {
+                // Nothing ran in it: the worktree it would have used goes again.
+                let gone = remove_worktree(w);
+                why.push_str(match gone {
+                    Ok(()) => "; its worktree was removed again",
+                    Err(_) => "; its worktree is left: see `deck-server work clean`",
+                });
+            }
+            return Err(why);
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    let mut kept = task_record(&task, a.key.as_deref(), me.as_deref(), now_ms());
+    kept["pane_id"] = json!(id);
+    kept["session_id"] = json!(session_of(&id));
+    if let Some(w) = &worktree {
+        kept["worktree"] = json!({ "path": w["path"], "branch": w["branch"], "base": w["base"] });
+        let mut w = w.clone();
+        w["pane_id"] = json!(id);
+        w["session_id"] = kept["session_id"].clone();
+        keep_worktree(&w)?;
+    }
+    keep_record(&id, &kept)?;
+    if let Some(model) = &a.model {
+        call("deck.agent.set", json!({ "pane_id": id, "model": model }))?;
+        std::thread::sleep(Duration::from_millis(300));
+    }
+    let turns = turns_of(&id);
+    call(
+        "deck.agent.send",
+        json!({ "pane_id": id, "text": task, "from": "agent", "sender": me, "initial": true }),
+    )?;
+    await_pickup(&id, turns);
+    Ok(
+        json!({ "id": id, "title": title, "cwd": created.pointer("/root_pane/cwd").cloned().unwrap_or(json!(cwd)),
+        "key": a.key, "worktree": worktree.map(|w| json!({ "path": w["path"], "branch": w["branch"], "base": w["base"] })) }),
+    )
+}
+
+fn git(dir: &str, args: &[&str]) -> Result<String, String> {
+    let output = crate::noninteractive_process::command("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .env("LC_ALL", "C")
+        .output()
+        .map_err(|e| format!("git: {e}"))?;
+    if output.status.success() {
+        return Ok(String::from_utf8_lossy(&output.stdout).trim().to_string());
+    }
+    let err = String::from_utf8_lossy(&output.stderr).trim().to_string();
+    Err(if err.is_empty() {
+        format!("git {} failed ({})", args.join(" "), output.status)
+    } else {
+        err
+    })
+}
+
+/// `--worktree`: a branch and worktree of its own for the new session,
+/// made from the commit DIR is at, by the server's `worktree.create` (the
+/// same that Deck's worktrees use; it opens the worktree as a workspace of
+/// the repository). Any failure says why, and nothing runs in the shared
+/// folder instead.
+fn open_isolated(
+    a: &Args,
+    me: &Option<String>,
+    cwd: &str,
+    title: &str,
+) -> Result<(Value, Option<Value>), String> {
+    let nothing = "Nothing was started (a session asked for with --worktree never runs in the shared folder).";
+    let repo = git(cwd, &["rev-parse", "--show-toplevel"])
+        .map_err(|e| format!("--worktree needs a git repository at {cwd}: {e}. {nothing}"))?;
+    let base = git(cwd, &["rev-parse", "HEAD"]).map_err(|e| {
+        format!("--worktree needs a commit to start from in {repo}: {e}. {nothing}")
+    })?;
+    let branch = worktree_branch(me.as_deref(), a.key.as_deref(), now_ms(), |b| {
+        git(
+            &repo,
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                &format!("refs/heads/{b}"),
+            ],
+        )
+        .is_ok()
+    });
+    let created = call(
+        "worktree.create",
+        json!({ "cwd": repo, "branch": branch, "base": base, "label": title, "focus": false }),
+    )
+    .map_err(|e| format!("the worktree for branch {branch} was not created: {e}. {nothing}"))?;
+    let path = created
+        .pointer("/worktree/path")
+        .and_then(Value::as_str)
+        .ok_or("the server did not say where the worktree is")?
+        .to_string();
+    let worktree = json!({
+        "path": path, "branch": branch, "base": base, "repo": repo,
+        "workspace_id": created.pointer("/workspace/workspace_id"),
+        "owner": me, "key": a.key, "created_ms": now_ms(),
+    });
+    // The pane came from `worktree.create`, not from a start with the
+    // owner in its environment: tell the server whose worker it is.
+    if let (Some(me), Some(id)) = (
+        me,
+        created
+            .pointer("/root_pane/pane_id")
+            .and_then(Value::as_str),
+    ) {
+        if let Err(err) = call("deck.agent.adopt", json!({ "pane_id": id, "owner": me })) {
+            let _ = remove_worktree(&worktree);
+            return Err(format!("{err}. {nothing}"));
+        }
+    }
+    if let Some(tab) = created.pointer("/tab/tab_id").and_then(Value::as_str) {
+        let _ = call("tab.rename", json!({ "tab_id": tab, "label": title }));
+    }
+    Ok((created, Some(worktree)))
+}
+
+fn worktrees_dir() -> std::path::PathBuf {
+    records_dir().join("worktrees")
+}
+
+/// What `work start --worktree` made, kept until `work clean` removes it:
+/// the only worktrees `work` ever deletes.
+fn keep_worktree(w: &Value) -> Result<(), String> {
+    let dir = worktrees_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join(task_file_name(w["branch"].as_str().unwrap_or("worktree")));
+    std::fs::write(&path, w.to_string()).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn kept_worktrees() -> Vec<(std::path::PathBuf, Value)> {
+    std::fs::read_dir(worktrees_dir())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let path = e.path();
+            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+            Some((path, v))
+        })
+        .collect()
+}
+
+/// Why this worktree must stay, if it must: work in it that exists nowhere
+/// else.
+fn worktree_holds_work(w: &Value) -> Option<String> {
+    let path = w["path"].as_str().unwrap_or_default();
+    let repo = w["repo"].as_str().unwrap_or_default();
+    let branch = w["branch"].as_str().unwrap_or_default();
+    if std::path::Path::new(path).exists() {
+        match git(path, &["status", "--porcelain", "--untracked-files=all"]) {
+            Ok(out) if out.is_empty() => {}
+            Ok(out) => {
+                return Some(format!(
+                    "{} uncommitted change(s) in {path}",
+                    out.lines().count()
+                ))
+            }
+            Err(e) => return Some(format!("its state could not be read: {e}")),
+        }
+    }
+    // What must not be lost: the branch, and what the worktree has checked
+    // out (a worker may have committed on a detached HEAD or another branch
+    // of its own making).
+    let own = format!("refs/heads/{branch}");
+    let mut tips: Vec<String> = Vec::new();
+    if git(repo, &["show-ref", "--verify", "--quiet", &own]).is_ok() {
+        tips.push(own.clone());
+    }
+    if std::path::Path::new(path).exists() {
+        match git(path, &["rev-parse", "HEAD"]) {
+            Ok(head) if !head.is_empty() => tips.push(head),
+            Ok(_) => {}
+            Err(e) => return Some(format!("its checked-out commit could not be read: {e}")),
+        }
+    }
+    if tips.is_empty() {
+        return None;
+    }
+    let refs = match git(
+        repo,
+        &[
+            "for-each-ref",
+            "--format=%(refname)",
+            "refs/heads",
+            "refs/remotes",
+        ],
+    ) {
+        Ok(refs) => refs,
+        Err(e) => return Some(format!("its branches could not be read: {e}")),
+    };
+    let mut args = vec!["rev-list", "--count"];
+    args.extend(tips.iter().map(String::as_str));
+    args.push("--not");
+    args.extend(refs.lines().filter(|r| *r != own));
+    match git(repo, &args).map(|n| n.parse::<u64>()) {
+        Ok(Ok(0)) => None,
+        Ok(Ok(n)) => Some(format!(
+            "{n} commit(s) exist only in this worktree (branch {branch} or its checked-out commit): merge or push them first"
+        )),
+        _ => Some(format!(
+            "the commits of branch {branch} could not be counted"
+        )),
+    }
+}
+
+/// Removes a worktree `work` made and its branch. The caller checked that
+/// nothing in it would be lost; git itself still refuses a dirty one.
+fn remove_worktree(w: &Value) -> Result<(), String> {
+    let path = w["path"].as_str().unwrap_or_default();
+    let repo = w["repo"].as_str().unwrap_or_default();
+    let branch = w["branch"].as_str().unwrap_or_default();
+    if std::path::Path::new(path).exists() {
+        // Open as a workspace: the server closes that with it.
+        let open = call("workspace.list", json!({}))
+            .ok()
+            .and_then(|r| r.get("workspaces").and_then(Value::as_array).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|ws| {
+                ws.pointer("/worktree/is_linked_worktree")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                    && ws
+                        .pointer("/worktree/checkout_path")
+                        .and_then(Value::as_str)
+                        .is_some_and(|p| same_dir(p, path))
+            })
+            .and_then(|ws| ws["workspace_id"].as_str().map(str::to_string));
+        match open {
+            Some(ws) => {
+                call("worktree.remove", json!({ "workspace_id": ws }))?;
+            }
+            None => {
+                let command = crate::worktree::build_worktree_remove_command(
+                    std::path::Path::new(repo),
+                    std::path::Path::new(path),
+                    false,
+                    false,
+                );
+                crate::worktree::run_worktree_command(&command)?;
+            }
+        }
+    } else {
+        let _ = git(repo, &["worktree", "prune"]);
+    }
+    let _ = git(repo, &["branch", "-D", branch]);
+    Ok(())
+}
+
+/// `work clean ID|BRANCH... | --done`.
+fn clean(a: &Args) -> Result<Value, String> {
+    let me = caller();
+    let live = agents()?;
+    let mut removed = Vec::new();
+    let mut refused = serde_json::Map::new();
+    let mut matched = std::collections::HashSet::new();
+    for (file, w) in kept_worktrees() {
+        let branch = w["branch"].as_str().unwrap_or_default().to_string();
+        let pane = w["pane_id"].as_str().unwrap_or_default().to_string();
+        let named = a.words.iter().find(|x| {
+            **x == branch || **x == pane || w["path"].as_str().is_some_and(|p| same_dir(p, x))
+        });
+        if !a.done && named.is_none() {
+            continue;
+        }
+        if let Some(named) = named {
+            matched.insert(named.clone());
+        }
+        if me.is_some() && w["owner"].as_str() != me.as_deref() {
+            if !a.done {
+                refused.insert(branch, json!("not started by you"));
+            }
+            continue;
+        }
+        // Still the session it was made for, and open?
+        let open = find(&live, &pane).is_some_and(|g| {
+            let same = match (g["session_id"].as_str(), w["session_id"].as_str()) {
+                (Some(now), Some(kept)) => now == kept,
+                _ => true,
+            };
+            same && g.get("connected").and_then(Value::as_bool) == Some(true)
+        });
+        if open {
+            if !a.done {
+                refused.insert(
+                    branch,
+                    json!(format!("session {pane} is still open: close it first")),
+                );
+            }
+            continue;
+        }
+        if let Some(why) = worktree_holds_work(&w) {
+            refused.insert(branch, json!(why));
+            continue;
+        }
+        match remove_worktree(&w) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&file);
+                removed.push(branch);
+            }
+            Err(e) => {
+                refused.insert(branch, json!(e));
+            }
+        }
+    }
+    for word in &a.words {
+        if !matched.contains(word) {
+            refused.insert(
+                word.clone(),
+                json!("no worktree made by `deck-server work start --worktree` under that id, branch or path"),
+            );
+        }
+    }
+    Ok(json!({ "removed": removed, "refused": refused }))
+}
+
+/// A tab in the workspace of DIR (default: the caller's), in the shared
+/// folder.
+fn open_shared(a: &Args, me: &Option<String>, cwd: &str, title: &str) -> Result<Value, String> {
+    let cwd = cwd.to_string();
+    let title = title.to_string();
     let mut env = serde_json::Map::new();
     if let Some(me) = &me {
         env.insert(crate::agent_host::STARTED_BY_ENV.into(), json!(me));
@@ -258,7 +637,7 @@ fn start(a: &Args) -> Result<Value, String> {
             .and_then(|p| p.get("workspace_id").and_then(Value::as_str))
             .map(str::to_string)
     };
-    let workspace = match (&a.cwd, &me) {
+    let workspace = match (&a.cwd, me) {
         (None, Some(me)) => {
             pane_ws(&|p| p.get("pane_id").and_then(Value::as_str) == Some(me.as_str()))
         }
@@ -288,43 +667,7 @@ fn start(a: &Args) -> Result<Value, String> {
             r
         }
     };
-    let id = created
-        .pointer("/root_pane/pane_id")
-        .and_then(Value::as_str)
-        .ok_or("the server did not say which pane it opened")?
-        .to_string();
-    // The pane's host connects within a moment of the pane starting.
-    let until = Instant::now() + Duration::from_secs(60);
-    loop {
-        let up = agents()?.iter().any(|g| {
-            g.get("pane_id").and_then(Value::as_str) == Some(id.as_str())
-                && g.get("connected").and_then(Value::as_bool) == Some(true)
-        });
-        if up {
-            break;
-        }
-        if Instant::now() > until {
-            return Err(format!(
-                "session {id} opened, but its agent did not start within 60 s"
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(250));
-    }
-    let mut kept = task_record(&task, a.key.as_deref(), me.as_deref(), now_ms());
-    kept["pane_id"] = json!(id);
-    kept["session_id"] = json!(session_of(&id));
-    keep_record(&id, &kept)?;
-    if let Some(model) = &a.model {
-        call("deck.agent.set", json!({ "pane_id": id, "model": model }))?;
-        std::thread::sleep(Duration::from_millis(300));
-    }
-    let turns = turns_of(&id);
-    call(
-        "deck.agent.send",
-        json!({ "pane_id": id, "text": task, "from": "agent" }),
-    )?;
-    await_pickup(&id, turns);
-    Ok(json!({ "id": id, "title": title, "cwd": cwd, "key": a.key }))
+    Ok(created)
 }
 
 fn list(a: &Args) -> Result<Value, String> {
@@ -410,6 +753,13 @@ fn close(a: &Args) -> Result<Value, String> {
                 continue;
             }
         }
+        // Its owner closes it: no "was closed" signal comes back for that.
+        if let Some(me) = &me {
+            let _ = call(
+                "deck.agent.seen",
+                json!({ "owner": me, "workers": [id], "closing": true }),
+            );
+        }
         let tab = panes
             .iter()
             .find(|p| p.get("pane_id").and_then(Value::as_str) == Some(id.as_str()))
@@ -444,6 +794,18 @@ fn wait(a: &Args) -> Result<(Value, i32), String> {
         let working = states.iter().any(|(_, s)| *s == "working");
         let timed_out = until.is_some_and(|u| Instant::now() >= u);
         if !working || timed_out {
+            // What the caller sees here needs no signal from the server.
+            if let Some(me) = caller() {
+                let stopped: Vec<&String> = states
+                    .iter()
+                    .filter(|(_, s)| *s != "working")
+                    .map(|(id, _)| id)
+                    .collect();
+                let _ = call(
+                    "deck.agent.seen",
+                    json!({ "owner": me, "workers": stopped }),
+                );
+            }
             let only: Vec<&str> = states.iter().map(|(_, s)| *s).collect();
             let code = wait_code(&only, working && timed_out);
             let map: serde_json::Map<String, Value> =
@@ -524,11 +886,18 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 if v["existing"].as_bool() == Some(true) {
                     text.push_str("  (already working on this key: the task was sent to it)");
                 }
+                if let Some(w) = v.get("worktree").filter(|w| w.is_object()) {
+                    text.push_str(&format!(
+                        "  (worktree {}  branch {})",
+                        w["path"].as_str().unwrap_or(""),
+                        w["branch"].as_str().unwrap_or("")
+                    ));
+                }
                 (v, text, 0)
             }
             "task" => {
                 let v = task(&a)?;
-                let text = v["task"].as_str().unwrap_or("").to_string();
+                let text = task_text(&v);
                 (v, text, 0)
             }
             "list" => {
@@ -548,9 +917,15 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 (v, text, code)
             }
             "result" => {
-                let v = call("deck.agent.result", json!({ "pane_id": id() }))?;
+                let v = call(
+                    "deck.agent.result",
+                    json!({ "pane_id": id(), "turn": a.turn, "caller": caller() }),
+                )?;
                 let (text, code) = match v["text"].as_str() {
                     Some(t) => (t.to_string(), 0),
+                    None if a.turn.is_some() => {
+                        ("(that turn ended without a reply)".to_string(), 1)
+                    }
                     None => ("(no finished turn yet)".to_string(), 1),
                 };
                 (v, text, code)
@@ -560,7 +935,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 let turns = turns_of(&id());
                 let v = call(
                     "deck.agent.send",
-                    json!({ "pane_id": id(), "text": text, "from": "agent" }),
+                    json!({ "pane_id": id(), "text": text, "from": "agent", "sender": caller() }),
                 )?;
                 await_pickup(&id(), turns);
                 (v, "sent".into(), 0)
@@ -587,6 +962,40 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 }
                 let code = if refused.is_empty() { 0 } else { 1 };
                 (v, lines.join("\n"), code)
+            }
+            "clean" => {
+                let v = clean(&a)?;
+                let mut lines: Vec<String> = v["removed"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(|b| format!("{b}  removed"))
+                    .collect();
+                let refused = v["refused"].as_object().cloned().unwrap_or_default();
+                for (b, why) in &refused {
+                    lines.push(format!("{b}  kept: {}", why.as_str().unwrap_or("")));
+                }
+                if lines.is_empty() {
+                    lines.push("nothing to clean".into());
+                }
+                let code = if refused.is_empty() { 0 } else { 1 };
+                (v, lines.join("\n"), code)
+            }
+            "limits" => {
+                let mut set = serde_json::Map::new();
+                for (key, n) in [
+                    ("cycles", a.cycles),
+                    ("depth", a.depth),
+                    ("workers", a.workers),
+                ] {
+                    if let Some(n) = n {
+                        set.insert(key.into(), json!(n));
+                    }
+                }
+                let v = call("deck.agent.limits", Value::Object(set))?;
+                let text = limits_text(&v);
+                (v, text, 0)
             }
             "meter" => {
                 let v = meter()?;

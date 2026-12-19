@@ -72,9 +72,18 @@ fn looks_like_session_id(s: &str) -> bool {
         && s.matches('-').count() == 4
 }
 
+/// Claude Code's projects folder: under `CLAUDE_CONFIG_DIR` if set, else in
+/// the user's home. On Windows the home is `USERPROFILE` (a server started
+/// by Windows has no `HOME`; one started from Git Bash has both).
 fn projects_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME").filter(|v| !v.is_empty())?;
-    Some(PathBuf::from(home).join(".claude").join("projects"))
+    let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
+    let claude = match var("CLAUDE_CONFIG_DIR") {
+        Some(dir) => PathBuf::from(dir),
+        None => deck_accounts::home_dir()
+            .or_else(|| var("HOME").map(PathBuf::from))?
+            .join(".claude"),
+    };
+    Some(claude.join("projects"))
 }
 
 /// `<projects>/<any dir>/<id>.jsonl`: the project directory name is a
@@ -89,6 +98,36 @@ fn find(session_id: &str) -> Option<PathBuf> {
         .flatten()
         .map(|dir| dir.path().join(&name))
         .find(|candidate| candidate.is_file())
+}
+
+/// Which of `needles` the conversation of `session_id` holds on disk (in
+/// its last 4 MiB): what its `claude` has taken in for good. Asked before
+/// a worker signal is sent a second time (`api/agent.rs`), so a restart
+/// between the first send and its echo does not put it there twice.
+pub(crate) fn holds(session_id: &str, needles: &[String]) -> Vec<String> {
+    let Some(path) = find(session_id) else {
+        return Vec::new();
+    };
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    if file
+        .seek(SeekFrom::Start(len.saturating_sub(MAX_CHUNK)))
+        .is_err()
+    {
+        return Vec::new();
+    }
+    let mut bytes = Vec::new();
+    if file.take(MAX_CHUNK).read_to_end(&mut bytes).is_err() {
+        return Vec::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    needles
+        .iter()
+        .filter(|n| text.contains(n.as_str()))
+        .cloned()
+        .collect()
 }
 
 fn read(params: &Value) -> Result<Value, Failure> {

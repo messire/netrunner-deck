@@ -203,7 +203,9 @@ COMPACTION and CRASHED, and shows no sign: the tab bar keeps its separator and t
 
 Never translated: repository, worktree, branch, commit, pull, push, clone, fetch, merge, diff, shell,
 terminal, tab, pane, model, token, context, permission mode, MCP, skill, hook, rule, SSH, API, CLI,
-Git, GitHub, Claude, Codex, Gemini, Copilot, Herdr. Also program names (`deck-server`), file names,
+Git, GitHub, Claude, Codex, Gemini, Copilot, Herdr, MAIN (deck-server's flag of an orchestrator
+chat, ADR 0011: `MAIN` group in the tree, MAKE MAIN / UNSET MAIN in a chat's menu, the same in
+every set). Also program names (`deck-server`), file names,
 paths, ids, what the user or Claude wrote, output of git, ssh and the CLI, and Claude Code's own
 descriptions of its slash commands.
 

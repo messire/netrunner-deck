@@ -4,11 +4,12 @@ pub mod client;
 mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod machine;
+pub(crate) mod orchestra;
 pub mod schema;
 mod server;
 mod status;
 mod subscriptions;
-mod transcript;
+pub(crate) mod transcript;
 mod wait;
 
 pub use event_hub::EventHub;

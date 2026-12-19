@@ -19,6 +19,8 @@
 pub mod attach;
 pub mod guard;
 pub mod meter;
+pub mod orchestra;
+pub mod orchestra_store;
 pub mod work;
 
 pub use meter::Meter;
@@ -275,6 +277,11 @@ pub enum Op {
     /// server's current binary, on the same conversation (Unix: exec, so the
     /// pane keeps its process and terminal).
     Upgrade,
+    /// A line from the server for the user, shown in the chat as a host
+    /// note; `claude` does not get it.
+    Note {
+        text: String,
+    },
 }
 
 /// The build a host or server was made from: the commit CI builds, else the
@@ -388,6 +395,11 @@ impl Op {
             }
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
+            "note" => Ok(Op::Note {
+                text: text("text")
+                    .filter(|t| !t.trim().is_empty())
+                    .ok_or("text is required")?,
+            }),
             other => Err(format!("unknown agent operation {other}")),
         }
     }
@@ -417,6 +429,7 @@ impl Op {
             }
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
+            Op::Note { text } => json!({ "op": "note", "text": text }),
         }
         .to_string()
     }
@@ -480,7 +493,9 @@ impl Op {
                 lines
             }
             // The host handles these itself; nothing goes to `claude`.
-            Op::Resume { .. } | Op::Rewind { .. } | Op::Restart | Op::Upgrade => Vec::new(),
+            Op::Resume { .. } | Op::Rewind { .. } | Op::Restart | Op::Upgrade | Op::Note { .. } => {
+                Vec::new()
+            }
         })
     }
 }

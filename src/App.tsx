@@ -30,7 +30,7 @@ import TransferDialog, { type TransferState } from "./components/TransferDialog"
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
 import { ended, runTransfer, sleep, waitJob } from "./jobs";
-import { buildTree, type RepoNode } from "./tree";
+import { buildForest, buildTree, crewOf, leadOf, ownersOf, rowLabel, type RepoNode } from "./tree";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
@@ -223,6 +223,13 @@ export default function App() {
     return pane?.pane_id ?? null;
   };
   const selectPane = (id: string) => { setSelectedPane(id); api.focus("pane", id).catch(() => {}); };
+  // Orchestrators (ADR 0011): who started whom, over every connected server.
+  const forestAll = createMemo(() => buildForest(fullTree()));
+  const owners = createMemo(() => ownersOf(forestAll()));
+  /** What the sessions started by `pane` wait on: shown and answered in its chat. */
+  const crewAsks = (pane: string) => crewOf(forestAll(), pane)
+    .map((w) => ({ paneId: w.id, name: rowLabel(w), asks: agentOf(w.id)?.asks ?? [] }))
+    .filter((w) => w.asks.length > 0);
 
   // ---- ACCOUNTS: the Claude accounts of the machine that owns the selected
   // session (deck-server keeps them; a stock Herdr has none) -----------------
@@ -840,11 +847,23 @@ export default function App() {
   });
   // The pane a tab-level action applies to: its focused pane, else the first.
   const tabPane = (t: Tab) => { const ps = tree()?.panes.filter((p) => p.tab_id === t.tab_id) ?? []; return ps.find((p) => p.focused) ?? ps[0]; };
+  // MAKE MAIN / UNSET MAIN: only for a chat whose server says it knows orchestrators
+  // (it lists the chat's role); the server keeps the flag, the next tree shows it.
+  const mainItems = (paneId: string | undefined) => {
+    const role = paneId ? fullTree()?.roles?.find((r) => r.pane_id === paneId) : undefined;
+    if (!paneId || !role) return [];
+    return [{
+      get label() { return role.main ? wording.menu.unsetMain : wording.menu.makeMain; },
+      get hint() { return wording.menu.mainHint; },
+      run: () => { api.agentCall(paneId, "main", { on: !role.main }).then(() => refetchTree()).catch((er) => showError(String(er))); },
+    }];
+  };
   const tabMenu = (e: MouseEvent, t: Tab) => setMenu({
     x: e.clientX, y: e.clientY, title: t.label.toUpperCase(),
     items: [
       { label: "FOCUS IN HERDR", hint: "tab.focus", run: () => api.focus("tab", t.tab_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "tab.rename", run: () => rename("tab", t.tab_id, t.label) },
+      ...mainItems(tabPane(t)?.pane_id),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(t.workspace_id) },
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", tabPane(t)?.pane_id, { direction: "right" }) },
       { label: "SPLIT DOWN", hint: "pane.split", run: () => runAction("pane.split", tabPane(t)?.pane_id, { direction: "down" }) },
@@ -857,6 +876,7 @@ export default function App() {
       { label: "OPEN", run: () => selectPane(pane.pane_id) },
       { label: "FOCUS IN HERDR", hint: "pane.focus", run: () => api.focus("pane", pane.pane_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "pane.rename", run: () => rename("pane", pane.pane_id, pane.label ?? "") },
+      ...mainItems(pane.pane_id),
       ...(claudeSession(pane.pane_id) ? transferItems(serverOf(pane.pane_id), (mode, to) => openTransfer(mode, "session", pane.workspace_id, to, pane.pane_id)) : []),
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", pane.pane_id, { direction: "right" }) },
       { label: "SPLIT DOWN", hint: "pane.split", run: () => runAction("pane.split", pane.pane_id, { direction: "down" }) },
@@ -1051,9 +1071,14 @@ export default function App() {
     const look = { focused: typeof document !== "undefined" && document.hasFocus(), selected: currentPane(), deckView: view() === "deck" };
     const s = notifySettings();
     let sound: NotifyKind | null = null;
-    for (const { pane, kind } of transitions(lastStatus, now)) {
+    for (const { pane: changed, kind } of transitions(lastStatus, now)) {
+      // A worker's finished turn is its owner's business (the server tells
+      // it); its question is shown in the chat at the top of its chain.
+      const lead = leadOf(owners(), changed);
+      if (lead !== changed && kind === "done") continue;
+      const pane = kind === "request" ? lead : changed;
       if (!shouldNotify(s, kind, pane, look)) continue;
-      const a = t.agents.find((x) => x.pane_id === pane);
+      const a = t.agents.find((x) => x.pane_id === changed);
       const srv = connected().length > 1 ? ` @ ${connected().find((x) => x.id === serverOf(pane))?.name ?? serverOf(pane)}` : "";
       // The words are read, not followed: a lexicon switch must not re-run this effect.
       const { title, body } = untrack(() => notifyText(kind, `${a ? agentName(t, a) : pane}${srv}`));
@@ -1291,7 +1316,7 @@ export default function App() {
                 {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
-              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
+              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} crewAsks={() => crewAsks(id())} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
                 machine={connected().find((s) => s.id === serverOf(id()))?.name}
                 signIn={() => (
                   // Shown while `signInNeeded` holds; the card itself is created once,

@@ -347,6 +347,10 @@ impl Host {
                 }
                 return;
             }
+            Op::Note { text } => {
+                self.emit(proto::host_state("log", Some(text)));
+                return;
+            }
             Op::Upgrade => {
                 if self.idle() {
                     self.upgrade();
@@ -574,6 +578,19 @@ fn ice_settings_file() -> Option<String> {
     Some(path.to_string_lossy().into_owned())
 }
 
+/// Whether this pane's chat is flagged MAIN: read from the server's
+/// orchestration journal next to its socket (the server may be away while
+/// `claude` is started again).
+fn is_main(host: &Host) -> bool {
+    std::fs::read_to_string(deck_agent::orchestra::journal_file(&host.socket))
+        .map(|text| {
+            deck_agent::orchestra::State::from_json(&text)
+                .mains
+                .contains(&host.pane_id)
+        })
+        .unwrap_or(false)
+}
+
 /// The `claude` program: on Windows an npm install is `claude.cmd`.
 fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
     // Not the options it started with: a mode or model changed in the chat
@@ -585,10 +602,16 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
     }
-    args.extend([
-        "--append-system-prompt".into(),
-        deck_agent::meter::runtime_prompt(&server_name()),
-    ]);
+    let mut prompt = deck_agent::meter::runtime_prompt(&server_name());
+    // A chat flagged MAIN (ADR 0011) is told so each time `claude` starts;
+    // the server restarts it when the flag changes.
+    if is_main(host) {
+        // One line: on Windows `claude` may be a `.cmd`, which cuts an
+        // argument at a line break.
+        prompt.push(' ');
+        prompt.push_str(&deck_agent::orchestra::main_prompt());
+    }
+    args.extend(["--append-system-prompt".into(), prompt]);
     // ICE: every tool call this `claude` makes is checked by its server
     // first (`deck-server guard`, ADR 0009), in every permission mode.
     if let Some(settings) = ice_settings_file() {
@@ -629,7 +652,6 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
             Err(err) => return Err(err),
         }
     }
-    let _ = host;
     Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "claude not found")))
 }
 

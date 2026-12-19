@@ -128,6 +128,17 @@ export function parseLine(line: string): Block[] {
     const text = str(o.content);
     return text ? [{ kind: "system", uuid, ts, subtype: str(o.subtype) || "system", text }] : [];
   }
+  // Lines deck-server writes into a chat itself (ADR 0011) are not the user's
+  // words: a signal about the session's workers, a message from another session.
+  const deck = (text: string): Block[] | null => {
+    const signal = /^\[deck:worker-events\]\s*([\s\S]*)$/.exec(text);
+    if (signal) {
+      const body = signal[1].replace(/\s*\(event [^)]*\)/g, "").replace(/\.?\s*Read a turn with:[\s\S]*$/, "").trim();
+      return [{ kind: "system", uuid, ts, subtype: "workers", text: body || signal[1] }];
+    }
+    const from = /^\[deck:from ([^\]]+)\]\s*([\s\S]*)$/.exec(text);
+    return from ? [{ kind: "system", uuid, ts, subtype: `from ${from[1]}`, text: from[2] }] : null;
+  };
   const parent = str(o.parentUuid) || undefined;
   // A message the user sent while the agent worked: Claude Code takes it in
   // between two steps of the turn and records it as a queued command.
@@ -136,7 +147,7 @@ export function parseLine(line: string): Block[] {
     if (at?.type !== "queued_command") return [];
     const prompt = at.prompt;
     const text = userText(typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.map((x) => str(rec(x)?.text)).join("\n") : "");
-    return text ? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
+    return text ? deck(text) ?? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
   }
   const message = rec(o.message);
   if (!message) return [];
@@ -145,7 +156,7 @@ export function parseLine(line: string): Block[] {
     if (typeof content === "string") {
       const text = userText(content);
       if (text && isCompact(text)) return [{ kind: "compact", uuid, ts, text }];
-      return text ? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
+      return text ? deck(text) ?? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
     }
     if (!Array.isArray(content)) return [];
     const out: Block[] = [];
@@ -159,7 +170,9 @@ export function parseLine(line: string): Block[] {
       else if (p.type === "image") images.push(imageUrl(p.source));
     }
     const text = userText(texts.join("\n"));
-    if (text && isCompact(text) && !images.length) out.push({ kind: "compact", uuid, ts, text });
+    const own = text && !images.length ? deck(text) : null;
+    if (own) out.push(...own);
+    else if (text && isCompact(text) && !images.length) out.push({ kind: "compact", uuid, ts, text });
     else if (text || images.length) out.push({ kind: "user", uuid, ts, text, images, parent });
     return out;
   }

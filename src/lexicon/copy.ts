@@ -99,6 +99,11 @@ export function buildWording(t: Terms) {
         all: "everything · click: collapse",
       },
       none: empty.activeRuns,
+      /** Orchestrators: MAIN is the server's name for the flag, the same in every set. */
+      mains: "MAIN",
+      mainsHint: `MAIN ${runs}: each hands work to the ${runs} it started`,
+      mainHint: `MAIN ${run}`,
+      workersHint: (n: number) => `${n} started by this ${run} · click the arrow to fold / unfold`,
       newRun: `+ ${actions.run.new}`,
       newRunHint: `new ${run} in this worktree (tab.create)`,
       waiting: (n: number) => `${states.inputRequired} · ${n}`,
@@ -137,6 +142,9 @@ export function buildWording(t: Terms) {
       removeIdentityHint: (active: boolean) => (active ? `switch to another ${identity} first` : "forget it on this machine"),
       quota: (active: boolean, five: number | null, week: number | null) => `${active ? `${states.active} · ` : ""}5h ${five ?? "--"}% · 7d ${week ?? "--"}%`,
       noTarget: `no ${link} to another ${node}`,
+      makeMain: "MAKE MAIN",
+      unsetMain: "UNSET MAIN",
+      mainHint: `hands work to the ${runs} it starts`,
     },
 
     commands: {
@@ -363,6 +371,8 @@ export function buildWording(t: Terms) {
       connecting: `· ${linkStates.establishing} ·`,
       terminalInput: `▲ ${states.inputRequired} — a prompt or a question is on the terminal · click to open TERM`,
       asks: states.inputRequired,
+      askFrom: (name: string) => `${states.inputRequired} · ${name}`,
+      askFromHint: `asked by a ${run} this one started; your answer goes to that ${run}`,
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,
       failed: states.failed,
       back: `back to ${sections.comms}`,

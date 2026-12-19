@@ -5,16 +5,23 @@
 use serde_json::{json, Value};
 
 pub const USAGE: &str = "usage: deck-server work <command> [--json]
-  start [--key K] [--cwd DIR] [--title T] [--model M] TASK|-
+  start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M] TASK|-
                                                     open a session, TASK as its first message;
-                                                    with --key, a live session of that key gets TASK instead
-  task [ID]                                         the task a session was started with (default: your own)
+                                                    with --key, your live session of that key gets TASK instead;
+                                                    with --worktree, it works in its own branch and git worktree
+                                                    made from the current commit (nothing is merged for you)
+  task [ID]                                         the task a session was started with (default: your own),
+                                                    and its worktree, branch and base commit if it has one
   list [--all]                                      the sessions you started (--all: every one)
   wait ID... [--timeout S]                          until none is working (exit 0 idle, 2 timeout, 3 needs the user)
-  result ID                                         its last reply
+  result ID [--turn N]                              its last reply (--turn: the reply of its N-th turn)
   send ID TEXT                                      another message to it
   stop ID                                           interrupt its turn
-  close ID... | --done                              stop and close sessions you started (--done: every idle one)
+  close ID... | --done                              stop and close sessions you started (--done: every idle one);
+                                                    a worktree stays for review
+  clean ID|BRANCH... | --done                       remove the worktrees of closed sessions you started; refused
+                                                    while one has uncommitted changes or commits found nowhere else
+  limits [--cycles N] [--depth N] [--workers N]     this server's limits on automatic work (give a value to set it)
   meter                                             accounts, their use, your context";
 
 #[derive(Debug, Default, PartialEq)]
@@ -27,6 +34,11 @@ pub struct Args {
     pub title: Option<String>,
     pub model: Option<String>,
     pub key: Option<String>,
+    pub worktree: bool,
+    pub turn: Option<u64>,
+    pub cycles: Option<u64>,
+    pub depth: Option<u64>,
+    pub workers: Option<u64>,
     pub timeout: Option<u64>,
     pub words: Vec<String>,
 }
@@ -53,6 +65,18 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--title" => out.title = Some(value()?),
             "--model" => out.model = Some(value()?),
             "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
+            "--worktree" => out.worktree = true,
+            "--turn" | "--cycles" | "--depth" | "--workers" => {
+                let n: u64 = value()?
+                    .parse()
+                    .map_err(|_| format!("{arg} takes a number"))?;
+                match arg.as_str() {
+                    "--turn" => out.turn = Some(n),
+                    "--cycles" => out.cycles = Some(n),
+                    "--depth" => out.depth = Some(n),
+                    _ => out.workers = Some(n),
+                }
+            }
             "--timeout" => {
                 out.timeout = Some(
                     value()?
@@ -70,12 +94,12 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
     let n = out.words.len();
     let ok = match out.command.as_str() {
         "start" => n >= 1,
-        "list" | "meter" => n == 0,
+        "list" | "meter" | "limits" => n == 0,
         "task" => n <= 1,
         "wait" => n >= 1,
         "result" | "stop" => n == 1,
         "send" => n >= 2,
-        "close" => (n >= 1) != out.done,
+        "close" | "clean" => (n >= 1) != out.done,
         "" => return Err(USAGE.into()),
         other => return Err(format!("unknown command {other}\n{USAGE}")),
     };
@@ -122,6 +146,94 @@ pub fn session_with_key<'a>(
                 .and_then(&key_of)
                 .is_some_and(|k| k.eq_ignore_ascii_case(key))
     })
+}
+
+/// How a session is kept apart from the others that work in its
+/// repository.
+pub const SHARED: &str = "shared folder";
+pub const WORKTREE: &str = "worktree";
+
+/// A second `start` of a key must ask for the isolation the live session
+/// of that key has: anything else is a mistake, and nothing is sent.
+pub fn isolation_conflict(
+    key: &str,
+    id: &str,
+    has_worktree: bool,
+    wants_worktree: bool,
+) -> Option<String> {
+    if has_worktree == wants_worktree {
+        return None;
+    }
+    let mode = |w: bool| if w { WORKTREE } else { SHARED };
+    Some(format!(
+        "key {key} is session {id}, which runs in mode `{}`; this start asks for mode `{}`. \
+Nothing was sent or created. Start it the same way, or use another key.",
+        mode(has_worktree),
+        mode(wants_worktree)
+    ))
+}
+
+fn slug(text: &str) -> String {
+    let mut out = String::new();
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() {
+            out.push(c.to_ascii_lowercase());
+        } else if !out.ends_with('-') && !out.is_empty() {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').chars().take(40).collect()
+}
+
+/// The branch of an isolated worker: `work/<owner>/<key or seed>`, so two
+/// owners never share one. `taken` says whether a name exists already; a
+/// number is added until one is free.
+pub fn worktree_branch(
+    owner: Option<&str>,
+    key: Option<&str>,
+    seed: u64,
+    taken: impl Fn(&str) -> bool,
+) -> String {
+    let owner = owner
+        .map(slug)
+        .filter(|o| !o.is_empty())
+        .unwrap_or_else(|| "user".into());
+    let name = key
+        .map(slug)
+        .filter(|k| !k.is_empty())
+        .unwrap_or_else(|| format!("{:x}", seed % 0xff_ffff));
+    let base = format!("work/{owner}/{name}");
+    if !taken(&base) {
+        return base;
+    }
+    (2u32..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|b| !taken(b))
+        .expect("some number is free")
+}
+
+/// What `work task` prints: the task, then where an isolated session works.
+pub fn task_text(v: &Value) -> String {
+    let mut text = v["task"].as_str().unwrap_or("").to_string();
+    if let Some(w) = v.get("worktree").filter(|w| w.is_object()) {
+        text.push_str(&format!(
+            "\n\n[worktree {}  branch {}  base {}]",
+            w["path"].as_str().unwrap_or("?"),
+            w["branch"].as_str().unwrap_or("?"),
+            w["base"].as_str().unwrap_or("?"),
+        ));
+    }
+    text
+}
+
+pub fn limits_text(v: &Value) -> String {
+    format!(
+        "cycles   {}  automatic rounds in a row between a session and one worker, without the user\n\
+depth    {}  how deep workers may start workers (a session nobody started is 0)\n\
+workers  {}  workers that work at the same time on this server\n{}",
+        v["cycles"], v["depth"], v["workers"],
+        v["file"].as_str().unwrap_or("")
+    )
 }
 
 /// A session's state as `work` reports it.
@@ -356,6 +468,66 @@ mod tests {
         ] {
             assert!(parse(&args(bad)).is_err(), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn parses_isolation_turn_and_limits() {
+        let a = parse(&args(&["start", "--worktree", "--key", "ui", "do", "it"])).unwrap();
+        assert!(a.worktree && a.key.as_deref() == Some("ui"));
+        let a = parse(&args(&["result", "w1:p2", "--turn", "3"])).unwrap();
+        assert_eq!(a.turn, Some(3));
+        assert!(parse(&args(&["result", "w1:p2", "--turn", "x"])).is_err());
+        let a = parse(&args(&["limits", "--cycles", "5", "--workers", "2"])).unwrap();
+        assert_eq!((a.cycles, a.depth, a.workers), (Some(5), None, Some(2)));
+        assert!(parse(&args(&["clean", "--done"])).unwrap().done);
+        assert!(parse(&args(&["clean"])).is_err());
+    }
+
+    #[test]
+    fn a_key_in_another_isolation_mode_is_an_error_that_names_both() {
+        assert!(isolation_conflict("ui", "w1:p2", true, true).is_none());
+        assert!(isolation_conflict("ui", "w1:p2", false, false).is_none());
+        let e = isolation_conflict("ui", "w1:p2", false, true).unwrap();
+        assert!(
+            e.contains("`shared folder`")
+                && e.contains("`worktree`")
+                && e.contains("Nothing was sent")
+        );
+        let e = isolation_conflict("ui", "w1:p2", true, false).unwrap();
+        assert!(e.find("`worktree`").unwrap() < e.find("`shared folder`").unwrap());
+    }
+
+    #[test]
+    fn worktree_branches_differ_between_owners_and_never_collide() {
+        let free = |_: &str| false;
+        assert_eq!(
+            worktree_branch(Some("w1:p1"), Some("Fix UI!"), 0, free),
+            "work/w1-p1/fix-ui"
+        );
+        assert_eq!(
+            worktree_branch(Some("w2:p1"), Some("Fix UI!"), 0, free),
+            "work/w2-p1/fix-ui"
+        );
+        assert_eq!(worktree_branch(None, None, 0xabc, free), "work/user/abc");
+        let taken = |b: &str| b == "work/w1-p1/fix-ui" || b == "work/w1-p1/fix-ui-2";
+        assert_eq!(
+            worktree_branch(Some("w1:p1"), Some("fix ui"), 0, taken),
+            "work/w1-p1/fix-ui-3"
+        );
+    }
+
+    #[test]
+    fn task_text_shows_the_worktree() {
+        let plain = json!({"task": "do it"});
+        assert_eq!(task_text(&plain), "do it");
+        let iso = json!({"task": "do it", "worktree": {"path": "/wt/x", "branch": "work/a/b", "base": "abc123"}});
+        let t = task_text(&iso);
+        assert!(
+            t.starts_with("do it\n")
+                && t.contains("/wt/x")
+                && t.contains("work/a/b")
+                && t.contains("abc123")
+        );
     }
 
     #[test]

@@ -54,7 +54,13 @@ export interface Agent {
   pane_id: string;
   focused: boolean;
 }
-export interface Tree { workspaces: Workspace[]; tabs: Tab[]; panes: Pane[]; agents: Agent[] }
+/**
+ * What a deck-server says about a chat's part in orchestration (ADR 0011):
+ * flagged MAIN or not, and which chat started it. Only a server that knows
+ * orchestrators lists its chats here.
+ */
+export interface Role { pane_id: string; main: boolean; started_by?: string | null }
+export interface Tree { workspaces: Workspace[]; tabs: Tab[]; panes: Pane[]; agents: Agent[]; roles?: Role[] }
 /** The merged tree of every connected server, and why the servers that failed did. */
 export interface MultiTree { tree: Tree; down: Record<string, string> }
 
@@ -244,7 +250,7 @@ export const api = {
    * `send {text, images?}`, `respond {request_id, response}`, `interrupt`,
    * `set {model?, permission_mode?}` on the pane's server.
    */
-  agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart" | "attach", params: Record<string, unknown> = {}) => {
+  agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart" | "attach" | "main", params: Record<string, unknown> = {}) => {
     const { server, id } = splitId(paneKey);
     return invoke<unknown>("agent_call", { server: srv(server), method, params: { ...params, pane_id: id } });
   },

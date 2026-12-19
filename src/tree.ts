@@ -1,4 +1,4 @@
-import type { Agent, AgentStatus, Pane, Tab, Tree, Workspace } from "./api";
+import type { Agent, AgentStatus, Pane, Role, Tab, Tree, Workspace } from "./api";
 import { SEP, serverOf } from "./servers";
 
 /**
@@ -9,6 +9,13 @@ import { SEP, serverOf } from "./servers";
  * single pane collapses into one session row; a split tab keeps the tab row
  * and lists its sessions one level deeper. Pure functions, covered by
  * `tree.test.ts`.
+ *
+ * Orchestrators (docs/adr/0011-orchestrators.md): on a deck-server that says
+ * who is MAIN and who started whom (`Tree.roles`), a session that another
+ * one started (a worker) is shown under that session, not at its own place,
+ * and the sessions flagged MAIN leave the tree for a group of their own at
+ * the top of their server (`buildForest`). A server that says nothing keeps
+ * the plain tree.
  */
 
 export interface SessionNode {
@@ -20,6 +27,15 @@ export interface SessionNode {
   /** Agent kind (`claude`, `codex`) or null for a plain shell. */
   agentKind: string | null;
   label: string;
+  /** Its tab, and whether it is that tab's only pane (the row is then named like the tab). */
+  tab: Tab | null;
+  solo: boolean;
+  /** Flagged MAIN on its server; `null` when the server does not know orchestrators (no action for it). */
+  main: boolean | null;
+  /** The session that started this one, when that one is still there. */
+  owner: string | null;
+  /** The sessions this one started, shown under it. */
+  workers: SessionNode[];
 }
 export interface TabNode {
   kind: "tab";
@@ -60,12 +76,52 @@ export const rollup = (statuses: AgentStatus[]): AgentStatus =>
 export const sessionLabel = (pane: Pane, agent: Agent | null): string =>
   pane.label || agent?.name || agent?.display_agent || agent?.agent || pane.display_agent || pane.agent || pane.title || "shell";
 
-export function buildTree(t: Tree | undefined): RootNode[] {
-  if (!t) return [];
+/** The tree, and the MAIN sessions taken out of it (each with its workers). */
+export interface Forest { roots: RootNode[]; mains: SessionNode[] }
+
+/** A session and every session under it (its workers, theirs, ...). */
+export const branch = (s: SessionNode): SessionNode[] => [s, ...s.workers.flatMap(branch)];
+
+/** The most urgent status among the sessions under `s` (not its own). */
+export const workersStatus = (s: SessionNode): AgentStatus => rollup(s.workers.flatMap(branch).map((w) => w.status));
+
+/** Worker → the session it is shown under, for every nested session of the forest. */
+export function ownersOf(f: Forest): Map<string, string> {
+  const out = new Map<string, string>();
+  const walk = (s: SessionNode) => { for (const w of s.workers) { out.set(w.id, s.id); walk(w); } };
+  f.mains.forEach(walk);
+  for (const sp of spaces(f.roots)) for (const tb of sp.tabs) tb.sessions.forEach(walk);
+  return out;
+}
+
+/** The session at the top of a worker's chain (itself when nobody started it). */
+export function leadOf(owners: ReadonlyMap<string, string>, pane: string): string {
+  let at = pane;
+  for (let n = 0; n < 64; n++) { const up = owners.get(at); if (!up) break; at = up; }
+  return at;
+}
+
+/** Every session under `pane` (its workers, theirs, ...), in tree order. */
+export function crewOf(f: Forest, pane: string): SessionNode[] {
+  const all = [...f.mains, ...spaces(f.roots).flatMap((sp) => sp.tabs.flatMap((tb) => tb.sessions))].flatMap(branch);
+  const top = all.find((s) => s.id === pane);
+  return top ? branch(top).slice(1) : [];
+}
+
+export const buildTree = (t: Tree | undefined): RootNode[] => buildForest(t).roots;
+
+export function buildForest(t: Tree | undefined): Forest {
+  if (!t) return { roots: [], mains: [] };
   const agentByPane = new Map(t.agents.map((a) => [a.pane_id, a] as const));
-  const session = (pane: Pane): SessionNode => {
+  const roleByPane = new Map<string, Role>((t.roles ?? []).map((r) => [r.pane_id, r] as const));
+  const tabById = new Map(t.tabs.map((x) => [x.tab_id, x] as const));
+  const paneCount = new Map<string, number>();
+  for (const p of t.panes) paneCount.set(p.tab_id, (paneCount.get(p.tab_id) ?? 0) + 1);
+  const nodes = new Map<string, SessionNode>();
+  for (const pane of t.panes) {
     const agent = agentByPane.get(pane.pane_id) ?? null;
-    return {
+    const role = roleByPane.get(pane.pane_id);
+    nodes.set(pane.pane_id, {
       kind: "session",
       id: pane.pane_id,
       pane,
@@ -73,14 +129,36 @@ export function buildTree(t: Tree | undefined): RootNode[] {
       status: agent?.agent_status ?? (pane.agent ? pane.agent_status : "unknown"),
       agentKind: agent?.display_agent ?? agent?.agent ?? pane.display_agent ?? pane.agent ?? null,
       label: sessionLabel(pane, agent),
-    };
+      tab: tabById.get(pane.tab_id) ?? null,
+      solo: paneCount.get(pane.tab_id) === 1,
+      main: role ? role.main : null,
+      owner: null,
+      workers: [],
+    });
+  }
+  // Who is under whom: a worker whose owner is still there (and is not its
+  // own ancestor: a broken chain stays flat rather than vanishing).
+  const under = (id: string, ancestor: string): boolean => {
+    for (let at = roleByPane.get(id)?.started_by, n = 0; at && n < 64; at = roleByPane.get(at)?.started_by, n++) if (at === ancestor) return true;
+    return false;
   };
+  for (const node of nodes.values()) {
+    const by = roleByPane.get(node.id)?.started_by;
+    const owner = by && by !== node.id ? nodes.get(by) : undefined;
+    // A MAIN is shown in the group at the top, whoever started it.
+    if (!owner || node.main || under(owner.id, node.id)) continue;
+    node.owner = owner.id;
+    owner.workers.push(node);
+  }
+  const placed = (s: SessionNode) => !s.owner && !s.main;
+  const session = (pane: Pane): SessionNode => nodes.get(pane.pane_id)!;
   const tabNode = (tab: Tab): TabNode => {
-    const sessions = t.panes.filter((p) => p.tab_id === tab.tab_id).map(session);
-    return { kind: "tab", id: tab.tab_id, tab, status: tab.agent_status, sessions, single: sessions.length === 1 ? sessions[0] : null };
+    const sessions = t.panes.filter((p) => p.tab_id === tab.tab_id).map(session).filter(placed);
+    return { kind: "tab", id: tab.tab_id, tab, status: tab.agent_status, sessions, single: sessions.length === 1 && sessions[0].solo ? sessions[0] : null };
   };
   const spaceNode = (w: Workspace): SpaceNode => {
-    const tabs = t.tabs.filter((x) => x.workspace_id === w.workspace_id).map(tabNode);
+    // A tab whose sessions are all shown elsewhere (workers, MAIN) is not listed.
+    const tabs = t.tabs.filter((x) => x.workspace_id === w.workspace_id).map(tabNode).filter((tb) => tb.sessions.length > 0);
     const agents = tabs.reduce((n, tb) => n + tb.sessions.filter((s) => s.agent).length, 0);
     const linked = w.worktree?.is_linked_worktree === true;
     return { kind: "space", id: w.workspace_id, workspace: w, status: w.agent_status, root: !!w.worktree && !linked, linked, tabs, agents };
@@ -106,22 +184,24 @@ export function buildTree(t: Tree | undefined): RootNode[] {
     r.agents = r.spaces.reduce((n, s) => n + s.agents, 0);
     r.status = rollup(r.spaces.map((s) => s.status));
   }
-  return roots;
+  const mains = t.panes.map(session).filter((s) => s.main);
+  return { roots, mains };
 }
 
 export const spaces = (roots: RootNode[]): SpaceNode[] => roots.flatMap((r) => (r.kind === "repo" ? r.spaces : [r]));
 
 /** Does this node (at any depth) contain the pane? */
-export function contains(node: RootNode | TabNode, paneId: string | null): boolean {
+export function contains(node: RootNode | TabNode | SessionNode, paneId: string | null): boolean {
   if (!paneId) return false;
-  if (node.kind === "tab") return node.sessions.some((s) => s.id === paneId);
+  if (node.kind === "session") return branch(node).some((s) => s.id === paneId);
+  if (node.kind === "tab") return node.sessions.some((s) => contains(s, paneId));
   if (node.kind === "space") return node.tabs.some((tb) => contains(tb, paneId));
   return node.spaces.some((s) => contains(s, paneId));
 }
 
 /** Holds a session that is working or waiting for an answer. */
 export function isActive(node: RootNode | TabNode | SessionNode): boolean {
-  if (node.kind === "session") return node.status === "working" || node.status === "blocked";
+  if (node.kind === "session") return branch(node).some((s) => s.status === "working" || s.status === "blocked");
   return (node.kind === "repo" ? node.spaces : node.kind === "space" ? node.tabs : node.sessions).some(isActive);
 }
 
@@ -136,19 +216,30 @@ export function firstPane(node: RootNode | TabNode): Pane | null {
 
 export interface Waiting { session: SessionNode; path: string }
 
-/** Blocked sessions with their `repo / space / tab` path, in tree order. */
-export function waiting(roots: RootNode[]): Waiting[] {
+/** The name a session's row shows: its tab's when it is the tab's only pane. */
+export const rowLabel = (s: SessionNode): string => (s.solo && s.tab ? s.tab.label : s.label);
+
+/**
+ * Blocked sessions with their `repo / space / tab` path, in tree order: the
+ * MAIN group first (`mains`), and a worker after the session it is under,
+ * with that session's path in front.
+ */
+export function waiting(roots: RootNode[], mains: SessionNode[] = []): Waiting[] {
   const out: Waiting[] = [];
+  const add = (s: SessionNode, path: string) => {
+    if (s.status === "blocked") out.push({ session: s, path });
+    for (const w of s.workers) add(w, [path, rowLabel(w)].filter(Boolean).join(" / "));
+  };
+  for (const m of mains) add(m, rowLabel(m));
   const walk = (space: SpaceNode, repo?: RepoNode) => {
     for (const tb of space.tabs) {
       for (const s of tb.sessions) {
-        if (s.status !== "blocked") continue;
         // Repeated names collapse: a root checkout named like its repo, a tab named like its space.
         const parts = [repo?.label];
         if (space.workspace.label !== repo?.label) parts.push(space.workspace.label);
         if (!tb.single || tb.tab.label !== space.workspace.label) parts.push(tb.tab.label);
         if (!tb.single) parts.push(s.label);
-        out.push({ session: s, path: parts.filter(Boolean).join(" / ") });
+        add(s, parts.filter(Boolean).join(" / "));
       }
     }
   };

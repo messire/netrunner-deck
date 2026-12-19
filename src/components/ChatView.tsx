@@ -13,7 +13,7 @@ import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from ".
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
-import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive } from "../agent";
+import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive, type Ask } from "../agent";
 import AgentsPanel from "./AgentsPanel";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
@@ -115,7 +115,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** The 5-hour use (percent) of the active account of that machine, as the server last said. */
   fiveHourPct?: number | null;
   /** Headless: the sign-in card, when the session's machine has no usable Claude login. */
-  signIn?: () => JSX.Element | null }) {
+  signIn?: () => JSX.Element | null;
+  /** Headless: what the sessions this one started (at any depth) wait on, to be answered here. */
+  crewAsks?: () => { paneId: string; name: string; asks: Ask[] }[] }) {
   const headless = () => !!p.agent;
   const live = () => p.agent?.();
   // The chat is folded incrementally: only new transcript blocks are pushed,
@@ -628,6 +630,20 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       if (!String(e).includes("already_answered") && !String(e).includes("is not open")) setError(String(e));
     }
   };
+  // Questions of this session's workers: answered here, sent to the worker.
+  const crewAsk = createMemo(() => {
+    const from = new Map<Ask, { paneId: string; name: string }>();
+    for (const w of p.crewAsks?.() ?? []) for (const a of w.asks) from.set(a, { paneId: w.paneId, name: w.name });
+    return from;
+  });
+  const answerWorker = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits") => {
+    try {
+      await api.agentCall(paneId, "respond", { request_id: requestId, response });
+      if (then) await api.agentCall(paneId, "set", { permission_mode: then });
+    } catch (e) {
+      if (!String(e).includes("already_answered") && !String(e).includes("is not open")) setError(String(e));
+    }
+  };
   // The reply being written, until the transcript has it.
   const streaming = createMemo(() => {
     const text = (live()?.streaming ?? "").trim();
@@ -740,6 +756,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <Show when={headless()}>
             {p.signIn?.()}
             <For each={live()?.asks ?? []}>{(a) => <AskCard ask={a} md={md} answer={(r, then) => answer(a.requestId, r, then)} />}</For>
+            <For each={[...crewAsk().keys()]}>{(a) => (
+              <div class="ask-from">
+                <div class="chat-note" title={wording.comms.askFromHint}>{wording.comms.askFrom(crewAsk().get(a)?.name ?? "")}</div>
+                <AskCard ask={a} md={md} answer={(r, then) => answerWorker(crewAsk().get(a)?.paneId ?? "", a.requestId, r, then)} />
+              </div>
+            )}</For>
             <Show when={live()?.host.state === "exited"}>
               <div class="chat-note err">{wording.comms.exited(live()?.host.detail ?? "no detail")}</div>
             </Show>
