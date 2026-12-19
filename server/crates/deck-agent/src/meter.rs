@@ -72,6 +72,9 @@ pub struct Meter {
     pub turns: u64,
     /// The last turn ended on a passing API or network failure.
     pub api_failed: bool,
+    /// The last finished turn ended on an error (`is_error` result): the
+    /// worker failed until a new turn starts (orchestrators' FAILED).
+    pub turn_failed: bool,
 }
 
 fn u(v: Option<&Value>) -> Option<u64> {
@@ -170,6 +173,8 @@ impl Meter {
         }
         match kind {
             "assistant" => {
+                // A new turn is under way: the last one's error is old news.
+                self.turn_failed = false;
                 // A sub-agent's calls have their own context.
                 let main = msg.get("parent_tool_use_id").is_none_or(Value::is_null);
                 if let Some(used) = msg.pointer("/message/usage").and_then(context_of) {
@@ -192,6 +197,7 @@ impl Meter {
             "result" => {
                 self.turns += 1;
                 self.api_failed = api_failure(msg);
+                self.turn_failed = msg.get("is_error").and_then(Value::as_bool) == Some(true);
                 self.turn_ms = u(msg.get("duration_ms")).or(self.turn_ms);
                 if let Some(text) = msg.get("result").and_then(Value::as_str) {
                     self.last_result = Some(text.to_string());
@@ -210,6 +216,7 @@ impl Meter {
 
     /// A new user turn starts: the previous turn's limit no longer applies.
     pub fn turn_started(&mut self) {
+        self.turn_failed = false;
         self.limit_hit = false;
         self.limit_resets_at = None;
     }
@@ -235,6 +242,7 @@ impl Meter {
             "limit_resets_at": self.limit_resets_at,
             "turns": self.turns,
             "api_failed": self.api_failed,
+            "turn_failed": self.turn_failed,
         })
     }
 }
@@ -292,6 +300,7 @@ mod tests {
         assert_eq!(m.to_json(None)["api_failed"], true);
         m.observe(&json!({"type":"result","is_error":false,"result":"ok"}));
         assert!(!m.api_failed);
+        assert!(!m.turn_failed);
     }
 
     fn assistant(input: u64, cached: u64, parent: Option<&str>) -> Value {
@@ -422,5 +431,20 @@ mod tests {
         ] {
             assert!(PROVIDER_ENV.contains(&v));
         }
+    }
+
+    #[test]
+    fn a_failed_turn_holds_until_the_next_turn() {
+        let mut m = Meter::default();
+        m.observe(&json!({"type":"result","subtype":"error_during_execution","is_error":true,"result":"boom"}));
+        assert!(m.turn_failed);
+        assert_eq!(m.to_json(None)["turn_failed"], true);
+        m.observe(&json!({"type":"assistant","message":{"content":[]}}));
+        assert!(!m.turn_failed);
+        m.observe(&json!({"type":"result","is_error":true,"result":"boom"}));
+        m.turn_started();
+        assert!(!m.turn_failed);
+        m.observe(&json!({"type":"result","is_error":false,"result":"ok"}));
+        assert!(!m.turn_failed);
     }
 }

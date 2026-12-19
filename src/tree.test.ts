@@ -304,4 +304,14 @@ describe("orchestrators", () => {
     expect(waiting(f.roots, f.mains).map((w) => [w.session.id, w.path])).toEqual([["w1:p4", "lead / api / probe"]]);
     expect(waiting(f.roots)).toEqual([]);
   });
+
+  it("REPOSITORIES (nest: false): every session at its own place, MAIN still flagged", () => {
+    const f = buildForest(crew(roles), { nest: false });
+    expect(f.mains).toEqual([]);
+    const placed = spaces(f.roots).flatMap((sp) => sp.tabs.flatMap((tb) => tb.sessions));
+    expect(placed.map((s) => s.id).sort()).toEqual(["w1:p1", "w1:p2", "w1:p3", "w1:p4", "w1:p5"]);
+    expect(placed.every((s) => s.workers.length === 0 && s.owner === null)).toBe(true);
+    expect(placed.find((s) => s.id === "w1:p1")?.main).toBe(true);
+    expect(waiting(f.roots).map((w) => w.session.id)).toEqual(["w1:p4"]);
+  });
 });

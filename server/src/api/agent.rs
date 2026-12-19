@@ -57,7 +57,9 @@
 //!
 //! * `deck.agent.main {pane_id, on}` → `{pane_id, main}`: flags the chat
 //!   MAIN (or not); its `claude` starts again once idle, with or without
-//!   the MAIN paragraph. `list` says `main`, `depth` and `paused_workers`.
+//!   the MAIN paragraph. `list` says `main`, `depth`, `paused_workers` and
+//!   `failed` (the last finished turn ended on an error; cleared when a new
+//!   turn starts), and `orchestra: true` at its top.
 //! * `deck.agent.admit {parent?}` → `{depth, working, limits}` or an error
 //!   (`depth_limit`, `worker_limit`): asked by `work start` before it opens
 //!   anything; a yes holds a slot until the new session connects.
@@ -198,6 +200,7 @@ impl Agent {
             "main": info.main,
             "depth": info.depth,
             "paused_workers": info.paused_workers,
+            "failed": self.tracker.meter.turn_failed,
             "last_activity_ms": self.last_activity_ms,
             "meter": self.tracker.meter.to_json(self.tracker.model.as_deref()),
         })
@@ -357,7 +360,9 @@ fn list() -> Value {
         .filter(|(_, a)| !a.epoch.is_empty())
         .map(|(pane, a)| a.summary(pane))
         .collect();
-    json!({ "agents": agents })
+    // `orchestra`: this server knows orchestrators (MAIN, `started_by`,
+    // `failed`), even with no chat open yet.
+    json!({ "agents": agents, "orchestra": true })
 }
 
 /// Panes were closed (their processes are ended by now): drops the agents
