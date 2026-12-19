@@ -70,6 +70,16 @@ const strokeOf = (s: StrokeShape, colour: string, alpha = 1) => {
   return `url("data:image/svg+xml,${svg.replace(/#/g, "%23").replace(/</g, "%3C").replace(/>/g, "%3E")}")`;
 };
 
+/**
+ * The three-part brush of «Path of the Ronin» (#54, #55) as a whole `mask` value: where the brush
+ * lands (`head` px), an even stretch of any width, where it lifts (`tail` px, dry bristles). The
+ * ends keep their shape at any width; the label stays on the dense part.
+ */
+const brush = (head: number, tail: number) => [
+  `${asset("mask-brush-head.svg")} left top/${head}px 100% no-repeat`, `${asset("mask-brush-tail.svg")} right top/${tail}px 100% no-repeat`,
+  `${asset("mask-brush-body.svg")} ${head - 1}px top/calc(100% - ${head + tail - 2}px) 100% no-repeat`,
+].join(",");
+
 /** A fill's mask: an even centre, a dry, ragged band `px` wide along each edge (whole `mask` value). */
 const edges = (px: number) => [
   `${asset("mask-edge-top.svg")} left top/100% ${px}px no-repeat`, `${asset("mask-edge-bottom.svg")} left bottom/100% ${px}px no-repeat`,
@@ -366,6 +376,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "code-inline-bg": a("ink", ".07"),
     "code-inline-line": "transparent",
     "composer-code-mark": a("ink", ".08"),
+    // the chat's field (#55): paper, a thin broken brush line round it
+    "composer-field": `${strokeOf(ruleBar, hex["rule-stroke"], 0.75)} left top/100% 3px no-repeat,${strokeOf(ruleBar, hex["rule-stroke"], 0.6)} right bottom/96% 3px no-repeat,${strokeOf(ruleSide, hex["rule-stroke"], 0.7)} left top/2px 100% no-repeat,${strokeOf(ruleSide, hex["rule-stroke"], 0.55)} right top/2px 100% no-repeat,${a("paper-field", dark ? ".7" : ".75")}`,
     "composer-code-ring": a("ink", ".18"),
     "diff-add-text": p("moss-ink"),
     "diff-add-bg": a("moss", ".1"),
@@ -459,6 +471,10 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "quota-height": "10px",
     "quota-height-compact": "6px",
     "quota-glow": "0",
+    // the ensō (#56): an open ring of the brush, the active arc in the quota colours over a quiet trace
+    "quota-enso": asset("mask-enso.svg"),
+    "quota-enso-size": "46px",
+    "quota-enso-track": a("ink", dark ? ".16" : ".13"),
     // type: Deck's scale; the serif runs a touch larger for names and headings
     ...DECK_TYPE,
     "size-heading": "15px",
@@ -469,7 +485,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "leading-message": "1.6",
     // brush
     "mask-plate": asset("mask-plate.svg"),
-    "mask-plate-selected": asset("mask-plate-selected.svg"),
+    // the selected run (#55): a wide vermilion stroke, dry at its right end
+    "mask-plate-selected": brush(30, 46),
     // under text an even wash, dry brush only round its edges; the rim a separate broken line
     "mask-message": edges(12),
     "mask-message-rim": rims(3, 5),
@@ -482,13 +499,15 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "mask-segment-2": asset("mask-segment-2.svg"),
     "mask-segment-3": asset("mask-segment-3.svg"),
     "rule-side": strokeOf(ruleSide, hex["rule-stroke"]),
-    "rule-side-width": "5px",
+    "rule-side-width": "3px",
     "rule-bar": strokeOf(ruleBar, hex["rule-stroke"]),
     "rule-bar-width": "4px",
     "stroke-heading": strokeOf(strokeHeading, hex["rule-stroke"]),
     "stroke-heading-height": "5px",
     "stroke-active": strokeOf(strokeActive, hex["vermilion-soft"]),
     "stroke-active-height": "4px",
+    // a short flourish under the current tab and filter, thinning to the right (#55)
+    "stroke-active-width": "58%",
     "plate-line": "transparent",
     "plate-fill": "transparent",
     "logo-fill": "transparent",
@@ -584,22 +603,36 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "panel-line": "transparent",
     "panel-head-line": "var(--plate-line)",
     "panel-head-fill": "var(--plate-fill)",
-    "panel-head-pad": "15px",
-    "panel-title-fill": "transparent",
-    "panel-title-ink": "var(--text-accent)",
+    "panel-head-pad": "4px",
+    // Path of the Ronin (#54): the title on a horizontal stroke of ink about two thirds of the panel,
+    // milky letters on black ink by day, dark letters on a pale stroke by night; a calligraphic face
+    // with Cyrillic; the panel's seal after it
+    "panel-title-fill": p("ink-strong"),
+    "panel-title-ink": p("paper-0"),
     "panel-title-slant": "0px",
-    "panel-title-pad": "0px",
+    "panel-title-pad": "17px",
     "panel-rule": "transparent",
+    "panel-title-mask": brush(34, 70),
+    "panel-title-width": "66%",
+    "panel-title-tail": "52px",
+    "panel-title-font": '"Kurale","Shippori Mincho","Yu Mincho",Georgia,serif',
+    "panel-title-size": "16px",
+    "panel-title-weight": "400",
+    "panel-seal-runs": asset("seal-runs.svg"),
+    "panel-seal-identities": asset("seal-identities.svg"),
+    "panel-seal-map": asset("seal-map.svg"),
+    "panel-seal-size": "15px",
     "card-active-frame": a("vermilion-soft", ".7"),
     "create-side-weight": "1",
-    // KeyButton (#38): ink label on the control's paper, a brushed rim, ENTER as a small vermilion hanko
+    // KeyButton (#38, #55): a short vermilion stroke, a light SEND on it, ENTER as a paper hanko
     "key-height": "28px",
     "key-cut": "0px",
-    "key-line": p("rule-quiet"),
-    "key-fill": p("paper-2"),
-    "key-label": p("ink"),
-    "key-cap-fill": p("vermilion"),
-    "key-cap-ink": p("on-fill"),
+    "key-line": p("vermilion-deep"),
+    "key-fill": p("vermilion"),
+    "key-label": p("on-fill"),
+    "key-cap-fill": p("paper-field"),
+    "key-cap-ink": p("ink-strong"),
+    "key-mask": brush(24, 38),
     "key-cap-cut": "0px",
     "key-cap-mask": asset("mask-key-cap.svg"),
     "key-cap-tilt": "-2deg",

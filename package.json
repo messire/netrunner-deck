@@ -18,6 +18,7 @@
     "@fontsource-variable/golos-text": "^5.3.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@fontsource-variable/oxanium": "^5.3.0",
+    "@fontsource/kurale": "^5.3.1",
     "@fontsource/shippori-mincho": "^5.3.1",
     "@tauri-apps/api": "^2.4.0",
     "@xterm/addon-fit": "^0.10.0",

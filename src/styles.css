@@ -4,6 +4,8 @@
 @import "@fontsource/shippori-mincho/latin-500.css";
 @import "@fontsource/shippori-mincho/latin-600.css";
 @import "@fontsource/shippori-mincho/latin-700.css";
+@import "@fontsource/kurale/latin-400.css";
+@import "@fontsource/kurale/cyrillic-400.css";
 @import "./ui/ui.css";
 /* Type: Oxanium (display: headings, tabs, indicators), Golos Text (reading: messages, body), JetBrains Mono (technical: paths, logs, metadata). */
 /* Every colour, font and themed fill comes from the theme engine (src/theme, docs/theming.md): var(--token), never a literal. */
@@ -60,7 +62,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .row:hover{--pf:var(--tree-row-fill-hover);--pc:var(--line-frame-hover)}
 .row.sel{--pf:var(--tree-fill-selected);--pc:var(--line-selected)}
 .row.sel:before{background:var(--selected-marker)}
-.row.sel:after,.ss.sel:after,.rp-hd.sel:before{mask-image:var(--mask-plate-selected)}
+.row.sel:after,.ss.sel:after,.rp-hd.sel:before{mask:var(--mask-plate-selected)}
 .row.sel .nm,.row.sel .cnt,.row.sel .kind,.row.sel .tag,.row.sel .car{color:var(--text-on-selected)!important}
 .row .nm{flex:1;font-weight:var(--weight-heavy);letter-spacing:var(--tracking-label);overflow:hidden;text-overflow:ellipsis}
 .ws{color:var(--entity-repo)}.wt{color:var(--line-selected)}
@@ -95,7 +97,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* between two tabs: the theme's short stroke (none where slanted tabs overlap) */
 .tabs .tab+.tab:before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:var(--rule-tab-width);background:var(--rule-tab) center/100% 100% no-repeat;pointer-events:none}
 .tabs .tab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
-.tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/100% var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
+.tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
 .pulse-strip{display:flex;align-items:center;gap:12px;padding:0 16px;font:var(--size-figure) var(--font-mono);white-space:nowrap;border-right:var(--border-hairline) solid var(--line-default);height:100%}
 /* AFTER LIFE: permanent faint RGB fringe; Glitch.tsx drives bursts of torn slices, channel split and scanline noise */
 .glitch{color:var(--text-heading);font-weight:var(--weight-heavy);letter-spacing:var(--tracking-label);position:relative;display:inline-block;isolation:isolate}
@@ -150,7 +152,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
    inside — so the chamfers (top-right of the first row, bottom-left of the
    last) carry a real diagonal border. */
 .xterm .dlg{box-sizing:border-box;pointer-events:none;overflow:visible;position:absolute}
-.xterm .dlg:before{content:"";position:absolute;inset:0 1px;background:var(--bub)}
+/* The fill lies on the terminal's own ground, so a translucent fill (Zen) tints the page and never the border colour under it. */
+.xterm .dlg:before{content:"";position:absolute;inset:0 1px;background:linear-gradient(var(--bub),var(--bub)),var(--term-background)}
 .xterm .dlg-agent{--bub:var(--xterm-bubble-agent-fill);--bubb:var(--entity-agent);background:var(--bubb)}
 .xterm .dlg-user{--bub:var(--xterm-bubble-user-fill);--bubb:var(--entity-user);background:var(--bubb)}
 .xterm .dlg-top,.xterm .dlg-only{clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%)}
@@ -276,7 +279,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .oc-lgi{display:inline-flex;align-items:center;gap:5px;padding:1px 3px;border:1px solid transparent;background:none;cursor:pointer;font:var(--size-caption) var(--font-mono);color:var(--text-muted);border-radius:var(--radius-inline)}
 .oc-lgi b{color:var(--text-default);font-weight:var(--weight-strong)}
 .oc-lgi:hover{background:var(--interactive-hover-bg-soft)}
-.oc-lgi.on{border-color:var(--line-selected);color:var(--text-accent)}
+.oc-lgi.on{border-color:var(--line-selected);color:var(--text-accent);background-image:var(--stroke-active);background-position:left bottom;background-size:var(--stroke-active-width) var(--stroke-active-height);background-repeat:no-repeat}
 /* What waits for the user: a row each, the first five, then + N MORE. */
 .oc-probs{display:flex;flex-direction:column;gap:4px;margin:2px 0}
 .oc-probs.all{max-height:240px;overflow:auto}
@@ -425,7 +428,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
    straight left edge against the window corner. */
 .vtab{display:flex;align-items:center;padding:0 16px 0 18px;color:var(--text-label);background:none;border:0;cursor:pointer;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:-8px;font:inherit;font-weight:var(--weight-black);letter-spacing:var(--tracking-display)}
 .vtab:first-child{padding-left:10px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
-.vtab.on{background:var(--stroke-active) left bottom/100% var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink);pointer-events:none}
+.vtab.on{background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--view-current-fill);color:var(--view-current-ink);pointer-events:none}
 .vtab:not(.on):hover{color:var(--text-default)}
 /* A view's sign before its name: the theme's glyph as text, or a seal per view (chosen by the view's id) in its place. */
 .vseal{display:inline-block;min-width:var(--seal-size);min-height:var(--seal-size);vertical-align:var(--seal-lift);background:var(--seal-ink);mask:var(--seal-mark) center/contain no-repeat}
@@ -674,6 +677,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .veil.zoom img{max-width:94%;max-height:94%;border:var(--border-hairline) solid var(--line-accent);box-shadow:0 0 30px var(--glow-media)}
 .chat-chip{flex:none;margin-top:4px;padding:0 8px;border:var(--border-hairline) solid var(--line-highlight);color:var(--text-highlight);font-size:var(--size-label);letter-spacing:var(--tracking-label);line-height:20px}
 .chat-field{flex:1;position:relative;min-width:0}
+/* The field's paper and frame (composer-field; none where the theme draws no field): under the draft and its mirror. */
+.chat-field:before{content:"";position:absolute;inset:-3px -10px -3px -10px;z-index:0;pointer-events:none;background:var(--composer-field)}
 .chat-send{margin-top:1px}
 /* The ghost text is decoration: clicks fall through to the textarea (caret placement); only the TAB badge takes it. */
 .chat-field .ghost{position:absolute;z-index:2;left:0;top:4px;right:0;color:var(--text-placeholder);font-size:var(--size-message-reading);line-height:var(--leading-field);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none;font-family:var(--font-text)}
@@ -1201,6 +1206,10 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .bio .act{position:relative;isolation:isolate;margin-left:auto;margin-right:-2px;padding:4px 14px 4px 20px;font:var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-on-status-active);background:var(--status-active-line);clip-path:polygon(var(--cut-plate) 0,100% 0,100% 100%,0 100%)}
 .bio .act:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--status-active-fill);clip-path:polygon(calc(var(--cut-plate) * 9.6 / 10) 0,100% 0,100% 100%,0 100%)}
 .bio .hd .tag{margin-left:auto}
+/* An identity's bars with the quota ring beside them (#56); the ring goes where the panel is narrow. */
+.bio-q{display:flex;align-items:center;container-type:inline-size}
+.bio-qs{flex:1 1 auto;min-width:0}
+@container (max-width:230px){.bio-q .ui-enso{display:none}}
 /* Session map: header counts, then one indicator per tab. */
 .map .hd{display:flex;justify-content:space-between;padding:0 4px 8px;border-bottom:var(--border-hairline) solid var(--line-frame-muted);font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label)}
 .map .hd .y{color:var(--entity-repo)}.map .hd .g{color:var(--entity-worktree)}.map .hd .t{color:var(--entity-session)}
@@ -1285,10 +1294,14 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .spanel>.plate-row>.plate.sec{gap:8px;margin:0 0 8px;padding:0 12px 0 var(--panel-head-pad);background:var(--stroke-heading) left bottom/100% var(--stroke-heading-height) no-repeat,var(--panel-head-line)}
 .spanel>.plate-row>.plate.sec:before{background:var(--panel-head-fill)}
 .spanel>.plate-row>.plate.sec:hover:before{background-color:var(--section-fill-hover)}
-.spanel>.plate-row>.plate.sec .sh-t{flex:0 1 auto;align-self:stretch;display:flex;align-items:center;padding:0 calc(var(--panel-title-slant) + var(--panel-title-pad)) 0 var(--panel-title-pad);background:var(--panel-title-fill);color:var(--panel-title-ink);clip-path:polygon(0 0,100% 0,calc(100% - var(--panel-title-slant)) 100%,0 100%)}
+.spanel>.plate-row>.plate.sec .sh-t{flex:0 1 auto;align-self:stretch;display:flex;align-items:center;box-sizing:border-box;min-width:var(--panel-title-width);padding:0 calc(var(--panel-title-slant) + var(--panel-title-pad) + var(--panel-title-tail)) 0 var(--panel-title-pad);background:var(--panel-title-fill);color:var(--panel-title-ink);font-family:var(--panel-title-font);font-size:var(--panel-title-size);font-weight:var(--panel-title-weight);clip-path:polygon(0 0,100% 0,calc(100% - var(--panel-title-slant)) 100%,0 100%);mask:var(--panel-title-mask)}
+/* The panel's seal (#54): after the title, on the rule; none and no size where the theme has no seals. */
+.spanel .sh-rule.seal-runs{--sh-seal:var(--panel-seal-runs)}.spanel .sh-rule.seal-identities{--sh-seal:var(--panel-seal-identities)}.spanel .sh-rule.seal-map{--sh-seal:var(--panel-seal-map)}
+.spanel .sh-rule{position:relative}
+.spanel .sh-rule:before{content:"";position:absolute;left:2px;top:50%;width:var(--panel-seal-size);height:var(--panel-seal-size);transform:translateY(-50%) rotate(-3deg);background:var(--seal-ink);mask:var(--sh-seal) center/100% 100% no-repeat;pointer-events:none}
 .spanel>.plate-row>.plate.sec:hover .sh-t{text-shadow:none;filter:brightness(1.12)}
 .sh-rule{display:none}
-.spanel .sh-rule{display:block;flex:1 1 auto;min-width:6px;height:1px;background:var(--panel-rule)}
+.spanel .sh-rule{display:block;flex:1 1 auto;min-width:max(6px,calc(var(--panel-seal-size) + 6px));height:1px;background:var(--panel-rule)}
 .spanel .plate.sec .md{margin-left:0}
 .spanel>.plate-row>.fold-stats{margin:0 var(--panel-pad-x) 6px}
 .bio:not(.fold):not(.off){--bc:var(--card-active-frame)}
@@ -1448,12 +1461,13 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 :root[data-fx-ink="on"] .row:after,:root[data-fx-ink="on"] .ss:after,:root[data-fx-ink="on"] .hk:before,:root[data-fx-ink="on"] .rp-hd:before,
 :root[data-fx-ink="on"] .ui-shape::before{transition:background-color .32s ease-out,border-color .32s ease-out}
 :root[data-fx-ink="on"] :is(.menu-item,.slash-it,.cm-opt,.xfer-row,.srv-menu button,.sec-menu button,.ag-row){transition:background-color .26s ease-out,border-color .26s ease-out,color .26s ease-out}
-:root[data-fx-ink="on"] :is(.row.sel,.ss.sel):after,:root[data-fx-ink="on"] .rp-hd.sel:before{animation:ink-draw .5s cubic-bezier(.3,.7,.25,1) both}
+:root[data-fx-ink="on"] :is(.row.sel,.ss.sel):after,:root[data-fx-ink="on"] .rp-hd.sel:before{animation:ink-draw .5s cubic-bezier(.3,.7,.25,1)}
 :root[data-fx-ink="on"] :is(.tab.on,.vtab.on){animation:ink-underline .45s cubic-bezier(.3,.7,.25,1) both}
 :root[data-fx-ink="on"] :is(.menu,.palette,.srv-menu,.slash-pop,.model-pop,.sec-menu),:root[data-fx-ink="on"] .dlgbox:before{animation:ink-in .26s ease-out both}
 :root[data-fx-ink="on"] .msg-enter .bub:after{animation:ink-in .6s ease-out both}
-@keyframes ink-draw{from{mask-size:0% 100%}to{mask-size:100% 100%}}
-@keyframes ink-underline{from{background-size:0% var(--stroke-active-height),100% 100%}to{background-size:100% var(--stroke-active-height),100% 100%}}
+/* The stroke is drawn by uncovering it left to right: its mask (three parts in Zen) keeps its own sizes. */
+@keyframes ink-draw{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0 0 0 0)}}
+@keyframes ink-underline{from{background-size:0% var(--stroke-active-height),100% 100%}to{background-size:var(--stroke-active-width) var(--stroke-active-height),100% 100%}}
 @keyframes ink-in{from{opacity:0}}
 /* drift: the mist over a panel's picture clears once when the picture appears, then stands */
 :root[data-fx-drift="on"] .hacks:before{animation:mist-clear 7s ease-out both}

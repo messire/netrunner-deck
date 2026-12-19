@@ -2,6 +2,7 @@ export { Button, IconButton, type ButtonVariant, type ControlSize } from "./Butt
 export { KeyButton } from "./KeyButton";
 export { Badge, Tag, type BadgeTone } from "./Tag";
 export { QuotaBar, quotaTier, type QuotaBarProps } from "./QuotaBar";
+export { QuotaEnso, type QuotaEnsoProps } from "./QuotaEnso";
 export { Dialog, type DialogProps, type DialogSize, type DialogLayer, type DialogFooter } from "./Dialog";
 export { Notice, type NoticeTone } from "./Notice";
 export { Switch } from "./Switch";

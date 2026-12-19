@@ -116,7 +116,7 @@ export const TOKEN_GROUPS = {
     "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
     "chat-tool-fill": "color", "chat-compact-fill": "color", "chat-question": "color", "chat-question-bg": "color",
     "chat-question-bg-hover": "color", "chat-blocked-bg": "color", "chat-prompt": "color", "chat-thumb-line": "color", "chat-chip-line": "color",
-    "chat-badge-line": "color", "code-inline-bg": "color", "code-inline-line": "color", "composer-code-mark": "color",
+    "chat-badge-line": "color", "code-inline-bg": "color", "code-inline-line": "color", "composer-code-mark": "color", "composer-field": "any",
     "composer-code-ring": "color", "diff-add-text": "color", "diff-add-bg": "color", "diff-del-text": "color", "diff-del-bg": "color",
     "xterm-bubble-agent-fill": "color", "xterm-bubble-user-fill": "color"
   },
@@ -200,11 +200,11 @@ export const TOKEN_GROUPS = {
    * it is set on layers that carry none (pseudo-elements and empty marks).
    */
   brush: {
-    "mask-plate": "image", "mask-plate-selected": "image", "mask-message": "any", "mask-message-rim": "any", "mask-step": "any",
+    "mask-plate": "image", "mask-plate-selected": "any", "mask-message": "any", "mask-message-rim": "any", "mask-step": "any",
     "mask-step-rim": "any", "mask-control": "image", "mask-mark": "image", "mask-mark-frame": "image", "mask-segment": "image",
     "mask-segment-2": "image", "mask-segment-3": "image",
     "rule-side": "image", "rule-side-width": "length", "rule-bar": "image", "rule-bar-width": "length",
-    "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length",
+    "stroke-heading": "image", "stroke-heading-height": "length", "stroke-active": "image", "stroke-active-height": "length", "stroke-active-width": "length",
     "plate-line": "color", "plate-fill": "color", "logo-fill": "paint", "logo-ink": "color", "tab-current-fill": "paint",
     "tab-current-ink": "color", "view-current-fill": "paint", "view-current-ink": "color", "chat-question-line": "color",
     "brand-mark": "image", "brand-mark-size": "length", "brand-mark-gap": "length",
@@ -263,17 +263,21 @@ export const TOKEN_GROUPS = {
     "panel-cut": "length", "panel-frame": "any", "panel-corner": "color", "panel-line": "color",
     "panel-head-line": "color", "panel-head-fill": "paint", "panel-head-pad": "length",
     "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-rule": "color",
+    "panel-title-mask": "any", "panel-title-width": "length", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
+    "panel-seal-runs": "image", "panel-seal-identities": "image", "panel-seal-map": "image", "panel-seal-size": "length",
     "card-active-frame": "color", "create-side-weight": "number"
   },
   /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */
   key: {
     "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-label": "color",
-    "key-cap-fill": "color", "key-cap-ink": "color", "key-cap-cut": "length", "key-cap-mask": "image", "key-cap-tilt": "any"
+    "key-cap-fill": "color", "key-cap-ink": "color", "key-cap-cut": "length", "key-cap-mask": "image", "key-cap-tilt": "any",
+    "key-mask": "any"
   },
   /** QuotaBar geometry and the strength of its glow (docs/ui.md › QuotaBar). */
   quota: {
     "quota-segment": "length", "quota-gap": "length", "quota-segment-min": "length", "quota-height": "length",
-    "quota-height-compact": "length", "quota-glow": "number"
+    "quota-height-compact": "length", "quota-glow": "number",
+    "quota-enso": "image", "quota-enso-size": "length", "quota-enso-track": "color"
   },
 } as const satisfies Record<string, Record<string, TokenKind>>;
 
