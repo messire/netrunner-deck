@@ -613,7 +613,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "panel-title-pad": "17px",
     "panel-rule": "transparent",
     "panel-title-mask": brush(34, 70),
-    "panel-title-width": "66%",
+    "panel-title-grow": "2",
     "panel-title-tail": "52px",
     "panel-title-font": '"Kurale","Shippori Mincho","Yu Mincho",Georgia,serif',
     "panel-title-size": "16px",

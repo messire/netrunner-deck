@@ -263,7 +263,7 @@ export const TOKEN_GROUPS = {
     "panel-cut": "length", "panel-frame": "any", "panel-corner": "color", "panel-line": "color",
     "panel-head-line": "color", "panel-head-fill": "paint", "panel-head-pad": "length",
     "panel-title-fill": "color", "panel-title-ink": "color", "panel-title-slant": "length", "panel-title-pad": "length", "panel-rule": "color",
-    "panel-title-mask": "any", "panel-title-width": "length", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
+    "panel-title-mask": "any", "panel-title-grow": "number", "panel-title-tail": "length", "panel-title-font": "font", "panel-title-size": "length", "panel-title-weight": "number",
     "panel-seal-runs": "image", "panel-seal-identities": "image", "panel-seal-map": "image", "panel-seal-size": "length",
     "card-active-frame": "color", "create-side-weight": "number"
   },

@@ -72,7 +72,7 @@ export const NO_BRUSH = {
   "panel-title-fill": "var(--accent-brand)", "panel-title-ink": "var(--text-on-brand)", "panel-title-slant": "var(--slant-plate)",
   "panel-title-pad": "12px", "panel-rule": "var(--line-frame)",
   // Path of the Ronin (#54): no brush under the title, no seals; the title in the display type at its size
-  "panel-title-mask": "none", "panel-title-width": "0px", "panel-title-tail": "0px", "panel-title-font": "var(--font-display)",
+  "panel-title-mask": "none", "panel-title-grow": "0", "panel-title-tail": "0px", "panel-title-font": "var(--font-display)",
   "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)", "panel-seal-runs": "none", "panel-seal-identities": "none", "panel-seal-map": "none", "panel-seal-size": "0px", "card-active-frame": "var(--accent-primary)", "create-side-weight": ".35",
   // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap
   "key-height": "28px", "key-cut": "6px", "key-line": "var(--accent-primary)", "key-fill": "var(--surface-field)",
