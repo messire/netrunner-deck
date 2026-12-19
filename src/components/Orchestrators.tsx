@@ -3,7 +3,7 @@ import { kept } from "../kept";
 import Reveal from "./Reveal";
 import type { Pane, Tree } from "../api";
 import {
-  buildOrchestra, cardActive, chainOf, chatsOf, matches, needsUser, shortPath, whereOf,
+  buildOrchestra, cardActive, chainOf, chatActive, chatsOf, matches, needsUser, shortPath, whereOf,
   type Card, type CellState, type Chat,
 } from "../orchestra";
 import { lexicon } from "../lexicon";
@@ -67,7 +67,12 @@ const two = (n: number) => String(n).padStart(2, "0");
 /** RUNS › ORCHESTRATORS: per server, the MAIN cards, then the standalone chats. */
 export default function Orchestrators(p: Props) {
   return (
-    <Show when={p.multi} fallback={<For each={p.sections}>{(s) => <ServerBlock sec={s} p={p} />}</For>}>
+    <Show when={p.multi} fallback={
+      // Keyed by server id: a tree refresh brings new section objects, the block (and its searches, filters, focus) stays.
+      <For each={p.sections.map((s) => s.id)}>{(id) => {
+        const sec = createMemo<OrchestraSection>((prev) => p.sections.find((s) => s.id === id) ?? prev, { id, name: id });
+        return <ServerBlock sec={sec()} p={p} />;
+      }}</For>}>
       <For each={p.sections.map((s) => s.id)}>{(id) => {
         const sec = createMemo<OrchestraSection>((prev) => p.sections.find((s) => s.id === id) ?? prev, { id, name: id });
         return (
@@ -134,7 +139,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
       </Reveal>
       <div class="oc-sa" title={wording.sidebar.orchestra.standaloneHint}><span class="ln s" /><span>{wording.sidebar.orchestra.standalone}</span><span class="ln" /></div>
       <For each={standalone()}>{(x) => (
-        <Reveal when={p.mode === "all" || (x.card ? cardActive(x.card) : x.chat.state === "run" || x.chat.state === "input")}>
+        <Reveal when={p.mode === "all" || (x.card ? cardActive(x.card) : chatActive(x.chat))}>
           <Show when={x.card} fallback={<ChatRow c={x.chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
         </Reveal>
       )}</For>

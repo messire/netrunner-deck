@@ -91,8 +91,9 @@ describe("ORCHESTRATORS", () => {
     const o = buildOrchestra(tree([
       ["m", "idle", { main: true }], ["w", "idle", { started_by: "m", failed: true }],
       ["q", "idle", { main: true }], ["qw", "idle", { started_by: "q" }],
+      ["f", "idle", { main: true, failed: true }],
     ]));
-    expect(o.mains.map(cardActive)).toEqual([true, false]);
+    expect(o.mains.map(cardActive)).toEqual([true, false, true]);
   });
 
   it("scales to hundreds of workers without double counting", () => {

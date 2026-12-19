@@ -368,8 +368,9 @@ export default function Sidebar(p: Props) {
 
       <Show when={!p.empty} fallback={p.empty?.() as never}>
       <Show when={p.tree} fallback={<div class="row micro">{wording.sidebar.connecting}</div>}>
-        <Show when={shownView() === "orchestrators"}>
-          <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree oc-view">
+        {/* Both views stay mounted: a switch keeps searches, filters and folds. */}
+        <Show when={orchestras().length > 0}>
+          <div id="rv-panel-orchestrators" role="tabpanel" aria-labelledby="rv-tab-orchestrators" class="tree oc-view" hidden={shownView() !== "orchestrators"}>
             <Orchestrators sections={orchestraSections()} multi={(p.sections?.length ?? 0) > 1} mode={mode() === "active" ? "active" : "all"}
               selectedPane={p.selectedPane} onSelectPane={p.onSelectPane} onPaneMenu={p.onPaneMenu}
               onNewMain={(id) => p.onNewMain?.(id)} onNewRun={(id) => (p.onNewRun ? p.onNewRun(id) : p.onNewRepo(id))}

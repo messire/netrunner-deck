@@ -230,7 +230,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .rv-tab:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
 .rv-tab .short{display:none}
 @container (max-width:240px){.rv-tab .long{display:none}.rv-tab .short{display:inline}}
-.rv-repos[hidden]{display:none}
+.rv-repos[hidden],.oc-view[hidden]{display:none}
 /* ORCHESTRATORS (#51): per server a MAIN header, a row per MAIN, then the standalone chats. */
 .oc{margin:0 0 6px}
 .oc-hd{display:flex;align-items:center;gap:8px;height:30px;padding:0 6px 0 10px;margin:0 0 8px;position:relative;isolation:isolate;cursor:pointer;color:var(--text-accent);font:var(--weight-heavy) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-display);--pc:var(--line-frame)}

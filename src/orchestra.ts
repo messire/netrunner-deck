@@ -171,9 +171,11 @@ export function buildOrchestra(t: Tree | undefined, server = ""): ServerOrchestr
   return { mains, orphans, standalone, attention: ids.size };
 }
 
+/** Works, waits for the user or failed: what RUNS' ACTIVE filter keeps. */
+export const chatActive = (c: Chat): boolean => c.state === "run" || c.state === "input" || c.state === "failed";
+
 /** Busy or waiting: the chat itself or anything under it works, waits or failed. */
-export const cardActive = (k: Card): boolean =>
-  (!!k.chat && (k.chat.state === "run" || k.chat.state === "input")) || k.members.some((c) => c.state !== "idle" && c.state !== "unknown");
+export const cardActive = (k: Card): boolean => (!!k.chat && chatActive(k.chat)) || k.members.some(chatActive);
 
 /** The chain of owners above a chat, top first (names). */
 export function chainOf(chats: ReadonlyMap<string, Chat>, c: Chat): string[] {
