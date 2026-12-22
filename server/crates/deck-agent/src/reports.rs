@@ -80,6 +80,63 @@ pub struct Seen<'a> {
     pub owner: Option<&'a str>,
 }
 
+/// A turn an older server finished without noting whose words they were:
+/// what the journal and the kept results still say about its event.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OldEvent {
+    pub id: String,
+    pub worker: String,
+    pub owner: Option<String>,
+    pub turn: u64,
+    pub kind: Kind,
+    pub text: Option<String>,
+    pub at_ms: u64,
+}
+
+/// How far the time of the last words in a transcript may be from the end
+/// of the turn as the server saw it.
+const SAME_TURN_MS: i64 = 120_000;
+
+/// Which of `old` this conversation said: its transcript has exactly these
+/// words of the assistant at that time. `time_ms` reads a line's timestamp.
+pub fn said_in<'a>(
+    lines: impl Iterator<Item = &'a str>,
+    old: &[OldEvent],
+    time_ms: impl Fn(&str) -> Option<i64>,
+) -> Vec<usize> {
+    let mut found = Vec::new();
+    for line in lines.filter(|l| l.contains("\"assistant\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v["type"].as_str() != Some("assistant") || v["isSidechain"].as_bool() == Some(true) {
+            continue;
+        }
+        let Some(at) = v["timestamp"].as_str().and_then(&time_ms) else {
+            continue;
+        };
+        for block in v
+            .pointer("/message/content")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let Some(words) = block["text"].as_str().map(str::trim) else {
+                continue;
+            };
+            for (i, e) in old.iter().enumerate() {
+                let same = !words.is_empty()
+                    && e.text.as_deref().map(str::trim) == Some(words)
+                    && (e.at_ms as i64 - at).abs() <= SAME_TURN_MS;
+                if same && !found.contains(&i) {
+                    found.push(i);
+                }
+            }
+        }
+    }
+    found
+}
+
 pub struct Reports {
     dir: PathBuf,
     runs: BTreeMap<String, Run>,
@@ -228,6 +285,28 @@ impl Reports {
         self.save();
     }
 
+    /// Keeps an event from before this record began, in front of the run's
+    /// own ones; a full run takes no more.
+    pub fn note_old(&mut self, session: &str, old: &OldEvent) {
+        if self.by_event.contains_key(&old.id) {
+            return;
+        }
+        let Some(run) = self.runs.get_mut(session) else {
+            return;
+        };
+        if run.events.len() >= MAX_EVENTS {
+            return;
+        }
+        run.events.insert(0, old.id.clone());
+        let mut texts = self.texts(session);
+        texts[&old.id] = json!({
+            "turn": old.turn, "type": old.kind.as_str(), "text": old.text, "at": old.at_ms,
+        });
+        self.by_event.insert(old.id.clone(), session.to_string());
+        self.write_texts(session, &texts);
+        self.save();
+    }
+
     pub fn closed(&mut self, session: &str, now_ms: u64) {
         if let Some(run) = self.runs.get_mut(session) {
             if run.closed_ms.is_none() {
@@ -270,6 +349,18 @@ impl Reports {
 
     pub fn session_of(&self, event: &str) -> Option<&str> {
         self.by_event.get(event).map(String::as_str)
+    }
+
+    /// The conversation that ended `turn` of the host `<worker>/<epoch>`: a
+    /// stop in the middle of that turn was its own too.
+    pub fn session_of_turn(&self, host: &str, turn: u64) -> Option<String> {
+        let mut files: BTreeMap<&str, Value> = BTreeMap::new();
+        self.by_event.iter().find_map(|(event, session)| {
+            let seq = event.strip_prefix(host)?.strip_prefix('/')?;
+            let texts = files.entry(session).or_insert_with(|| self.texts(session));
+            (seq != "closed" && texts[event]["turn"].as_u64() == Some(turn))
+                .then(|| session.clone())
+        })
     }
 
     /// Titles of the owner's open runs, with their panes.
@@ -372,6 +463,65 @@ mod tests {
             pane,
             owner: Some("m"),
         }
+    }
+
+    fn old(id: &str, text: &str, at_ms: u64) -> OldEvent {
+        OldEvent {
+            id: id.into(),
+            worker: "p2".into(),
+            owner: Some("m".into()),
+            turn: 1,
+            kind: Kind::Completed,
+            text: Some(text.into()),
+            at_ms,
+        }
+    }
+
+    #[test]
+    fn an_old_event_is_found_by_its_exact_words_at_that_time() {
+        let line = |kind: &str, text: &str, at: u64| {
+            json!({ "type": kind, "timestamp": at.to_string(),
+                    "message": { "content": [{ "type": "text", "text": text }] } })
+            .to_string()
+        };
+        let said = [
+            line("user", "done", 1_000_000),
+            line("assistant", "all green\n", 1_000_000),
+            line("assistant", "done", 9_000_000),
+            "broken \"assistant\"".to_string(),
+        ];
+        let events = [
+            old("p2/e/1", "all green", 1_001_000),
+            // The words are there, but from another time.
+            old("p2/e/2", "done", 1_001_000),
+            // Only a part of what was said.
+            old("p2/e/3", "all", 1_001_000),
+            old("p2/e/4", "", 1_001_000),
+        ];
+        let found = said_in(said.iter().map(String::as_str), &events, |t| t.parse().ok());
+        assert_eq!(found, [0]);
+    }
+
+    #[test]
+    fn an_old_event_joins_its_run_with_its_own_time() {
+        let dir = temp("old");
+        let mut r = Reports::open(&dir);
+        r.note_old("A", &old("p2/e/1", "one", 5));
+        assert_eq!(r.session_of("p2/e/1"), None);
+        r.open_run(&seen("A", "p2"), Some("Import".into()), 50);
+        r.note("A", "p2/e/9", 2, Kind::Completed, Some("two"), 60);
+        r.note_old("A", &old("p2/e/1", "one", 5));
+        r.note_old("A", &old("p2/e/9", "other", 5));
+        let r = Reports::open(&dir);
+        assert_eq!(r.run("A").unwrap().events, ["p2/e/1", "p2/e/9"]);
+        assert_eq!(r.event("p2/e/1").unwrap()["at"], 5);
+        assert_eq!(r.event("p2/e/9").unwrap()["text"], "two");
+        assert_eq!(r.session_of_turn("p2/e", 2).as_deref(), Some("A"));
+        // Another turn, another run of the host, another pane.
+        assert_eq!(r.session_of_turn("p2/e", 3), None);
+        assert_eq!(r.session_of_turn("p2/f", 2), None);
+        assert_eq!(r.session_of_turn("p", 2), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

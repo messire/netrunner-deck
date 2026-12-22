@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use crate::orchestra::{
     self as rules, CycleStop, Event, Kind, Limits, Results, Stage, State, TurnResult,
 };
-use crate::reports::{Reports, Seen};
+use crate::reports::{OldEvent, Reports, Seen};
 
 /// A slot `work start` was given and has not filled yet.
 const RESERVATION: Duration = Duration::from_secs(90);
@@ -194,7 +194,7 @@ impl Store {
 
     /// What a worker's label says beyond its id: the key `work start` got,
     /// else the start of its task.
-    fn label_of(&self, worker: &str) -> Option<String> {
+    pub fn label_of(&self, worker: &str) -> Option<String> {
         let path = self.records_dir.join(crate::work::task_file_name(worker));
         let record: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
         match record.get("key").and_then(Value::as_str) {
@@ -229,6 +229,56 @@ impl Store {
         self.run_open(seen, None);
         self.reports
             .note(seen.session, event, turn, kind, text, now_ms());
+    }
+
+    /// Those of `ids` no run is known for, as far as the journal and the
+    /// kept results tell what they were (a server from before ADR 0012
+    /// noted no runs). A result outlives its event in the journal.
+    pub fn unlinked(&self, ids: &[String]) -> Vec<OldEvent> {
+        let mut results = std::collections::HashMap::new();
+        ids.iter()
+            .filter(|id| self.reports.session_of(id).is_none())
+            .filter_map(|id| {
+                // `<worker>/<epoch>/<seq>`; the last two are the result's source.
+                let (worker, seq) = id.rsplit_once('/')?;
+                let (worker, epoch) = worker.rsplit_once('/')?;
+                let source = format!("{epoch}/{seq}");
+                let kept: &Results = results
+                    .entry(worker.to_string())
+                    .or_insert_with(|| self.read_results(worker));
+                let turn = kept
+                    .turns
+                    .iter()
+                    .find(|(_, t)| t.source.as_deref() == Some(source.as_str()));
+                let event = self.state.events.iter().find(|e| e.id == *id);
+                let owner = event
+                    .map(|e| e.owner.clone())
+                    .or_else(|| self.state.owners.get(worker).cloned());
+                let (turn, kind, text, at_ms) = match (turn, event) {
+                    (Some((n, t)), e) => {
+                        let ended = if t.failed {
+                            Kind::Failed
+                        } else {
+                            Kind::Completed
+                        };
+                        (*n, e.map_or(ended, |e| e.kind), t.text.clone(), t.ended_ms)
+                    }
+                    (None, Some(e)) if e.kind != Kind::Closed => {
+                        (e.turn, e.kind, None, e.created_ms)
+                    }
+                    _ => return None,
+                };
+                Some(OldEvent {
+                    id: id.clone(),
+                    worker: worker.to_string(),
+                    owner,
+                    turn,
+                    kind,
+                    text,
+                    at_ms,
+                })
+            })
+            .collect()
     }
 
     /// The owner did not close the worker after all.
@@ -608,6 +658,42 @@ mod tests {
             dir.join("config").join("orchestra.json"),
             dir.join("work"),
         )
+    }
+
+    #[test]
+    fn an_event_without_a_run_is_told_from_the_journal_and_the_results() {
+        let dir = temp("unlinked");
+        let mut s = open(&dir);
+        s.adopt_owner("w1:p2", Some("w1:p1"));
+        s.keep_result("w1:p2", "e/5", Some("first"), false);
+        s.worker_event("w1:p2", "w1:p1", "w1:p2/e/5".into(), 1, Kind::Completed);
+        s.worker_event("w1:p2", "w1:p1", "w1:p2/e/7".into(), 2, Kind::Blocked);
+        // Its event is gone from the journal already.
+        s.keep_result("w1:p2", "e/9", Some("second"), true);
+        let ids = ["w1:p2/e/5", "w1:p2/e/7", "w1:p2/e/9", "w1:p2/e/11", "x"].map(String::from);
+        let old = s.unlinked(&ids);
+        let brief: Vec<_> = old
+            .iter()
+            .map(|e| (e.id.as_str(), e.turn, e.kind, e.text.as_deref()))
+            .collect();
+        assert_eq!(
+            brief,
+            [
+                ("w1:p2/e/5", 1, Kind::Completed, Some("first")),
+                ("w1:p2/e/7", 2, Kind::Blocked, None),
+                ("w1:p2/e/9", 2, Kind::Failed, Some("second")),
+            ]
+        );
+        assert!(old.iter().all(|e| e.owner.as_deref() == Some("w1:p1")));
+        // Known to a run: nothing to look for.
+        let seen = Seen {
+            session: "S",
+            pane: "w1:p2",
+            owner: None,
+        };
+        s.note_report(&seen, "w1:p2/e/5", 1, Kind::Completed, Some("first"));
+        assert_eq!(s.unlinked(&ids).len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -130,6 +130,26 @@ pub(crate) fn holds(session_id: &str, needles: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// Every conversation of this machine written to since `since_ms`.
+pub(crate) fn written_since(since_ms: u64) -> Vec<(String, PathBuf)> {
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since_ms);
+    let Some(projects) = projects_dir().and_then(|d| std::fs::read_dir(d).ok()) else {
+        return Vec::new();
+    };
+    projects
+        .flatten()
+        .filter_map(|dir| std::fs::read_dir(dir.path()).ok())
+        .flat_map(|files| files.flatten())
+        .filter_map(|file| {
+            let path = file.path();
+            let id = path.file_stem()?.to_str()?.to_string();
+            let fresh = file.metadata().ok()?.modified().ok()? >= since;
+            (fresh && looks_like_session_id(&id) && path.extension().is_some_and(|e| e == "jsonl"))
+                .then_some((id, path))
+        })
+        .collect()
+}
+
 /// The folder a conversation was started in (where `claude --resume` finds
 /// it again), from the head of its transcript; `None` when there is none.
 pub(crate) fn cwd_of(session_id: &str) -> Option<String> {
@@ -142,6 +162,29 @@ pub(crate) fn cwd_of(session_id: &str) -> Option<String> {
         .find_map(|line| {
             let v: Value = serde_json::from_str(&line).ok()?;
             v.get("cwd")?.as_str().map(str::to_string)
+        })
+}
+
+/// What a conversation began with, short enough for a name.
+pub(crate) fn task_of(session_id: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(find(session_id)?).ok()?;
+    BufReader::new(file.take(MAX_CHUNK))
+        .lines()
+        .take(200)
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(&line).ok()?;
+            if v["type"].as_str() != Some("user") || v["isMeta"].as_bool() == Some(true) {
+                return None;
+            }
+            let content = v.pointer("/message/content")?;
+            let words = content
+                .as_str()
+                .or_else(|| content.as_array()?.iter().find_map(|b| b["text"].as_str()))?;
+            // (Not what Claude Code or Deck puts there itself.)
+            (!words.trim().is_empty() && !words.starts_with(['<', '[']))
+                .then(|| deck_agent::work::title_of(words))
         })
 }
 

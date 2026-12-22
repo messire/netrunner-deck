@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use deck_agent::reports::{event_words, reply_text, Run, Seen};
+use deck_agent::reports::{event_words, reply_text, said_in, OldEvent, Run, Seen};
 use deck_agent::work::{same_dir, task_file_name};
 use deck_agent::Status;
 use serde_json::{json, Value};
@@ -21,6 +21,8 @@ use serde_json::{json, Value};
 use super::{now_ms, operate, registry, Agent, Reply};
 use crate::api::orchestra::store;
 
+/// How long a request for reports waits for the search for old ones.
+const OLD_ANSWER: Duration = Duration::from_secs(8);
 /// How long a restored session may take to come up, all in all ...
 const RESTORE_LIMIT: Duration = Duration::from_secs(60);
 /// ... and how much of that the request waits for (Deck gives a call 15 s).
@@ -83,6 +85,7 @@ pub(super) fn reports(params: &Value) -> Reply {
         .flatten()
         .filter_map(|e| e.as_str().map(str::to_string))
         .collect();
+    link_old(&ids);
     let kept = store().reports.events(&ids);
     let sessions: HashSet<&String> = kept.iter().map(|(_, s, _)| s).collect();
     let mut states: HashMap<String, Value> = HashMap::new();
@@ -97,6 +100,17 @@ pub(super) fn reports(params: &Value) -> Reply {
                 (pane, a.tracker.status(), a.host_connected)
             })
         };
+        // Named by its key or task text by the server itself: the user knows
+        // it by its tab.
+        if let Some((pane, _, _)) = &live {
+            let auto = store().label_of(pane);
+            if auto.as_deref() == Some(run.title.as_str()) {
+                if let Some(label) = tab_name(pane).filter(|l| *l != run.title) {
+                    store().reports.renamed(pane, &label);
+                    run.title = label;
+                }
+            }
+        }
         // Not here and not said to be closed: its host is on its way after a
         // restart, or its pane went while the server was down.
         if live.is_none() && run.closed_ms.is_none() && pane_gone(&run.pane) {
@@ -129,6 +143,145 @@ pub(super) fn reports(params: &Value) -> Reply {
         out.insert(event, report);
     }
     Ok(json!({ "reports": out }))
+}
+
+/// What the user sees a pane called: its own label, else its tab's, when it
+/// is alone there and the tab has a name (not just its number).
+fn tab_name(pane: &str) -> Option<String> {
+    let list = call("pane.list", json!({})).ok()?;
+    let panes = list["panes"].as_array()?;
+    let info = panes.iter().find(|p| p["pane_id"].as_str() == Some(pane))?;
+    if let Some(own) = text(info, "label") {
+        return Some(own.to_string());
+    }
+    if panes
+        .iter()
+        .filter(|p| p["tab_id"] == info["tab_id"])
+        .count()
+        != 1
+    {
+        return None;
+    }
+    let tabs = call("tab.list", json!({})).ok()?;
+    let tab = tabs["tabs"]
+        .as_array()?
+        .iter()
+        .find(|t| t["tab_id"] == info["tab_id"])?;
+    text(tab, "label")
+        .filter(|l| tab["number"].as_u64().map(|n| n.to_string()).as_deref() != Some(*l))
+        .map(str::to_string)
+}
+
+/// Events looked for once already, found or not.
+static LOOKED_FOR: Mutex<Option<HashSet<String>>> = Mutex::new(None);
+
+/// Reports made by a server from before ADR 0012 have no run noted. Which
+/// conversation said them is in the transcripts: the one that has exactly
+/// those words at that time. More than one, or none: the report stays plain.
+fn link_old(ids: &[String]) {
+    // A stop in the middle of a turn has no words of its own: it goes with
+    // the turn's end, now or once that is there.
+    let (old, stops): (Vec<OldEvent>, Vec<OldEvent>) = store()
+        .unlinked(ids)
+        .into_iter()
+        .partition(|e| e.text.is_some());
+    search_old(old);
+    for e in stops {
+        let host = e.id.rsplit_once('/').map_or("", |(host, _)| host);
+        let mut store = store();
+        if let Some(session) = store.reports.session_of_turn(host, e.turn) {
+            store.reports.note_old(&session, &e);
+        }
+    }
+}
+
+fn search_old(mut old: Vec<OldEvent>) {
+    let looked = |f: &mut dyn FnMut(&mut HashSet<String>)| {
+        let mut done = LOOKED_FOR.lock().unwrap_or_else(PoisonError::into_inner);
+        f(done.get_or_insert_with(HashSet::new))
+    };
+    looked(&mut |done| old.retain(|e| !done.contains(&e.id)));
+    // A worker whose host is not back yet (a restart) is looked for later.
+    let workers: HashSet<String> = old.iter().map(|e| e.worker.clone()).collect();
+    let starting: HashSet<String> = workers
+        .into_iter()
+        .filter(|w| session_in(w).is_none() && !pane_gone(w))
+        .collect();
+    old.retain(|e| !starting.contains(&e.worker));
+    // (Another request may have taken them meanwhile.)
+    looked(&mut |done| old.retain(|e| done.insert(e.id.clone())));
+    if old.is_empty() {
+        return;
+    }
+    let (tell, told) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        find_old(&old);
+        let _ = tell.send(());
+    });
+    let _ = told.recv_timeout(OLD_ANSWER);
+}
+
+/// The conversation a pane runs now.
+fn session_in(pane: &str) -> Option<String> {
+    registry()
+        .get(pane)
+        .filter(|a| !a.epoch.is_empty())
+        .and_then(|a| a.tracker.session_id.clone())
+}
+
+fn find_old(old: &[OldEvent]) {
+    let since = old.iter().map(|e| e.at_ms).min().unwrap_or(0);
+    let time_ms = |t: &str| deck_accounts::parse_rfc3339(t).map(|s| s * 1000);
+    let mut said_by: Vec<Vec<String>> = vec![Vec::new(); old.len()];
+    // (A little earlier: the last words may be older than the turn's end.)
+    for (session, path) in crate::api::transcript::written_since(since.saturating_sub(120_000)) {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        for i in said_in(String::from_utf8_lossy(&bytes).lines(), old, time_ms) {
+            said_by[i].push(session.clone());
+        }
+    }
+    for (e, sessions) in old.iter().zip(&said_by) {
+        // A resumed conversation may exist in a copy: the one in the pane.
+        let session = match sessions.as_slice() {
+            [one] => Some(one.clone()),
+            more => session_in(&e.worker).filter(|s| more.contains(s)),
+        };
+        let Some(session) = session.as_deref() else {
+            continue;
+        };
+        if store().reports.run(session).is_none() {
+            let live = live_pane(&registry(), session, &e.worker);
+            let pane = live.as_deref().unwrap_or(&e.worker);
+            let title = live
+                .as_deref()
+                .and_then(tab_name)
+                .or_else(|| label_kept(pane, session, live.is_some()))
+                .or_else(|| crate::api::transcript::task_of(session))
+                .unwrap_or_default();
+            let seen = Seen {
+                session,
+                pane,
+                owner: e.owner.as_deref(),
+            };
+            let mut store = store();
+            store.run_open(&seen, Some(&title));
+            if live.is_none() {
+                store.reports.closed(session, now_ms());
+            }
+        }
+        store().reports.note_old(session, e);
+    }
+}
+
+/// The key or task `work start` kept for this pane, when it was for this
+/// conversation.
+fn label_kept(pane: &str, session: &str, live: bool) -> Option<String> {
+    let record = read_json(&records_dir().join(task_file_name(pane)))?;
+    (live || record["session_id"].as_str() == Some(session))
+        .then(|| store().label_of(pane))
+        .flatten()
 }
 
 /// `deck.agent.reply`: the user's answer to one report, to the session it

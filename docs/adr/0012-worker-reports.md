@@ -17,8 +17,14 @@ one report per event and sends that id back, nothing else. The server keeps
 event id → Claude session id → the pane that has this session now
 (`deck_agent::reports`). A pane id is not enough: it can be gone, or run
 another conversation. Text, titles, the open tab and the order of messages
-are never used to find a target. An event the server does not know (made by an
-older server) has no actions and a plain `CLAUDE` header.
+are never used to find a target. An event the server does not know has no
+actions and a plain `CLAUDE` header.
+
+Reports made by a server from before this record are linked when a chat that
+shows them is opened: the journal and the kept results give the event's words
+and time, and the conversation whose transcript has exactly those words at that
+time said them. None, or more than one: the report stays plain. Such a run is
+called what its tab is called, else by its key or task.
 
 Kept in `orchestra/`: `runs.json` (title, owner, closed or not, where it
 stood, its events) and `reports/<session>.json` (the worker's last words per
@@ -68,7 +74,8 @@ MAIN's own: plain header, and each report above it has its own actions.
 
 ## Consequences
 
-- Needs the updated deck-server. Reports made before the update stay plain.
+- Needs the updated deck-server. Reports made before the update get their
+  run while the worker's results are kept (7 days after its close).
 - The rules are pure and tested: `src/reports.ts`, `src/transcript.ts`,
   `server/crates/deck-agent/src/reports.rs`. The browser stand-in has the
   scene `?orchestra=reports`.
