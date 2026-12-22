@@ -14,7 +14,10 @@
 
 import { splitAttachments } from "./attach";
 export type Block =
-  | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string }
+  /** `reply`: the user's answer to one of this session's reports, given in its owner's chat (ADR 0012). */
+  | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead }
+  /** What deck-server told this chat about a run it started; `mid`: while a turn was going on. */
+  | { kind: "report"; uuid: string; ts: number; note: WorkerNote; mid: boolean }
   | { kind: "compact"; uuid: string; ts: number; text: string }
   | { kind: "assistant"; uuid: string; ts: number; msgId: string; text: string; summary?: boolean }
   | { kind: "tool_use"; uuid: string; ts: number; msgId: string; id: string; name: string; input: unknown }
@@ -24,6 +27,29 @@ export type Block =
   | { kind: "task_note"; ts: number; note: TaskNote }
   /** Tokens in the context at this model call (input + cache), for the turn's meter. */
   | { kind: "usage"; ts: number; ctx: number };
+
+/** One event of a `[deck:worker-events]` line: which run it is about is the server's to say (by `event`). */
+export interface WorkerNote { event: string; worker: string; label: string; turn: number; what: "completed" | "failed" | "blocked" | "closed" }
+/** The words before the user's own in an answer to a report: `head` as sent, `quote` the message answered. */
+export interface ReplyHead { head: string; quote: string }
+
+const WORKER_TAG = "[deck:worker-events]";
+/** Every event a worker signal names, in its order. */
+export function workerNotes(text: string): WorkerNote[] {
+  if (!text.startsWith(WORKER_TAG)) return [];
+  const each = /(\S+)(?: \[([^\]]*)\])? (?:turn (\d+) (completed|failed|waits for the user)|was closed) \(event ([^)\s]+)\)/g;
+  return [...text.matchAll(each)].map(([, worker, label, turn, what, event]) => ({
+    event, worker, label: label ?? "", turn: Number(turn ?? 0),
+    what: what === "waits for the user" ? "blocked" : (what as "completed" | "failed" | undefined) ?? "closed",
+  }));
+}
+
+/** An answer to a report, taken apart; null for any other text. */
+export function replyOf(text: string): { reply: ReplyHead; text: string } | null {
+  const m = /^\[deck:reply-to [^\]]*\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(text);
+  if (!m) return null;
+  return { reply: { head: m[0], quote: m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n") }, text: text.slice(m[0].length) };
+}
 
 /**
  * How a background task ended, as Claude Code tells the model: a
@@ -130,16 +156,21 @@ export function parseLine(line: string): Block[] {
   }
   // Lines deck-server writes into a chat itself (ADR 0011) are not the user's
   // words: a signal about the session's workers, a message from another session.
-  const deck = (text: string): Block[] | null => {
+  const deck = (text: string, mid = false): Block[] | null => {
+    const notes = workerNotes(text);
+    if (notes.length) return notes.map((note) => ({ kind: "report", uuid, ts, note, mid }));
     const signal = /^\[deck:worker-events\]\s*([\s\S]*)$/.exec(text);
     if (signal) {
-      const body = signal[1].replace(/\s*\(event [^)]*\)/g, "").replace(/\.?\s*Read a turn with:[\s\S]*$/, "").trim();
-      return [{ kind: "system", uuid, ts, subtype: "workers", text: body || signal[1] }];
+      return [{ kind: "system", uuid, ts, subtype: "workers", text: signal[1] }];
     }
     const from = /^\[deck:from ([^\]]+)\]\s*([\s\S]*)$/.exec(text);
     return from ? [{ kind: "system", uuid, ts, subtype: `from ${from[1]}`, text: from[2] }] : null;
   };
   const parent = str(o.parentUuid) || undefined;
+  const user = (text: string, images: string[] = []): Block => {
+    const r = replyOf(text);
+    return { kind: "user", uuid, ts, text: r ? r.text : text, images, parent, ...(r ? { reply: r.reply } : {}) };
+  };
   // A message the user sent while the agent worked: Claude Code takes it in
   // between two steps of the turn and records it as a queued command.
   if (type === "attachment") {
@@ -147,7 +178,7 @@ export function parseLine(line: string): Block[] {
     if (at?.type !== "queued_command") return [];
     const prompt = at.prompt;
     const text = userText(typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.map((x) => str(rec(x)?.text)).join("\n") : "");
-    return text ? deck(text) ?? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
+    return text ? deck(text, true) ?? [user(text)] : [];
   }
   const message = rec(o.message);
   if (!message) return [];
@@ -156,7 +187,7 @@ export function parseLine(line: string): Block[] {
     if (typeof content === "string") {
       const text = userText(content);
       if (text && isCompact(text)) return [{ kind: "compact", uuid, ts, text }];
-      return text ? deck(text) ?? [{ kind: "user", uuid, ts, text, images: [], parent }] : [];
+      return text ? deck(text) ?? [user(text)] : [];
     }
     if (!Array.isArray(content)) return [];
     const out: Block[] = [];
@@ -173,7 +204,7 @@ export function parseLine(line: string): Block[] {
     const own = text && !images.length ? deck(text) : null;
     if (own) out.push(...own);
     else if (text && isCompact(text) && !images.length) out.push({ kind: "compact", uuid, ts, text });
-    else if (text || images.length) out.push({ kind: "user", uuid, ts, text, images, parent });
+    else if (text || images.length) out.push(user(text, images));
     return out;
   }
   if (type === "assistant") {
@@ -198,13 +229,18 @@ export function parseLine(line: string): Block[] {
 
 export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number }
 export type ChatItem =
-  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null }
+  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null; reply?: ReplyHead }
   | { kind: "compact"; key: string; ts: number; text: string }
-  | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number }
+  | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number;
+      /** The report this message was written for, when its turn was begun by reports of one run only. */
+      about?: string }
+  | { kind: "report"; key: string; ts: number; note: WorkerNote }
   | { kind: "tools"; key: string; ts: number; calls: ToolCall[]; ctx?: number }
   | { kind: "system"; key: string; ts: number; subtype: string; text: string };
 
-export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[]; forks?: number }
+export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[]; forks?: number;
+  /** What a reply written now is about (see the assistant item). */
+  about?: string }
 
 /** One-line description of a tool call for the collapsed card. */
 export function toolSummary(name: string, input: unknown): string {
@@ -251,6 +287,9 @@ export class ChatBuilder {
   private lastAgent = "";
   private agentAt = new Map<string, string>();
   private forks = 0;
+  /** The report the current turn is about, its worker and the line it came in; several runs, or the user's own turn: none. */
+  private about: { event: string; worker: string; uuid: string } | null = null;
+  private aboutMany = "";
   title: string | null = null;
 
   /**
@@ -299,20 +338,32 @@ export class ChatBuilder {
           if (!this.notes.has(k)) { this.notes.set(k, b.note); this.notesList = [...this.notes.values()]; }
           break;
         }
+        case "report": {
+          // One line may name several runs, and one that comes while a turn goes on adds to what
+          // that turn is about: only a turn about a single run belongs to it.
+          const { event, worker } = b.note;
+          const same = b.uuid === this.about?.uuid || b.uuid === this.aboutMany;
+          const joins = same || b.mid;
+          if (joins && this.about?.worker !== worker) { this.about = null; this.aboutMany = b.uuid; }
+          else this.about = { event, worker, uuid: b.uuid };
+          this.items.push({ kind: "report", key: `r:${b.uuid}:${event}`, ts: b.ts, note: b.note });
+          break;
+        }
         case "user": {
+          this.about = null;
           const { text, files } = splitAttachments(b.text);
           // Edited, the conversation goes back to the agent's last message before it (none: it was the first message).
           const at = this.lastAgent || (b.parent ?? null);
-          this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at });
+          this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at, ...(b.reply ? { reply: b.reply } : {}) });
           break;
         }
-        case "compact": this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
+        case "compact": this.about = null; this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
         case "system": this.items.push({ kind: "system", key: b.uuid || `s${b.ts}`, ts: b.ts, subtype: b.subtype, text: b.text }); break;
         case "assistant":
         {
           const summary = b.summary === true;
           if (last?.kind === "assistant" && b.msgId && last.msgId === b.msgId && last.summary === summary) { last.text += (last.text.endsWith("\n") ? "" : "\n\n") + b.text; this.dirty.add(lastIdx); }
-          else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text: b.text, msgId: b.msgId, summary });
+          else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text: b.text, msgId: b.msgId, summary, ...(this.about ? { about: this.about.event } : {}) });
           break;
         }
         case "tool_use": {
@@ -350,7 +401,7 @@ export class ChatBuilder {
       }
     }
     this.dirty.clear();
-    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList, forks: this.forks };
+    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList, forks: this.forks, ...(this.about ? { about: this.about.event } : {}) };
   }
 }
 

@@ -50,7 +50,9 @@ never a colour. `ui.css` names the few it uses everywhere:
 | `--ui-field-focus`, `--ui-field-invalid`, `--ui-field-invalid-ink` | `focus-field`, `invalid`, `text-danger` | a field's focus and invalid contour, an unsavable value's ink |
 
 Variants read their hue from a role: `primary` and `secondary` `accent-primary`
-(secondary rests on `line-quiet` with `text-accent`), `danger` `danger`,
+(secondary rests on `line-quiet` with `text-accent`), `danger` `danger`, `caution`
+`accent-highlight` (rests as quiet as `quiet`; for an action that ends something that can be
+brought back, such as CLOSE RUN on a report),
 `success` `success`; tag tones `info`, `success`, `warning`, `danger`. Hover, pressed and armed fills are
 `color-mix()` of the control's colour towards `interactive-hover-mix` (hover, the
 quiet button's text, a solid badge's edge) or `interactive-press-mix` (pressed):
@@ -117,7 +119,7 @@ button is `role=radio` with `aria-checked`.
 | Prop | Values | Use |
 | --- | --- | --- |
 | `label` | string | the group's accessible name (the row's visible label, from the lexicon) |
-| `items` | `{ id, label, disabled?, reason?, title? }[]` | in order; `id` is stable |
+| `items` | `{ id, label, glyph?, disabled?, reason?, title? }[]` | in order; `id` is stable; `glyph` is drawn instead of the label, which stays the accessible name and the title |
 | `value` | an id, or one that matches no item | the stored value: it may be disabled, or not listed |
 | `onChange(id)` | | called once per pick, never for the value it already has or a disabled item |
 | `size` | `normal` (default), `compact` | |
@@ -296,7 +298,8 @@ them is there for the look. Taking one away would change what a person meets.
 | `MenuRow` | `list`: `menu`, `filter`; `label`, `hint`, `danger`, `disabled` (menu), `state`: `cursor`, `armed`; `onPoint(row)`, `onPick(row)` | a `.menu-item` row of the context menu (`menu`: can be off, armed, have its submenu open) or of the palette (`filter`). `list` keeps each list's class attribute exactly as it was (`menu-item danger  armed ` / `menu-item danger cur`) |
 | `InlineEdit` | `value`, `blur`: `save`, `cancel`; `onSave(v)`, `onCancel()`; native attributes, `class` | a name edited in place: focus and select after the tick, Enter saves, Esc cancels and stops, blur as `blur` says, ends once. The field's class and look stay the screen's |
 | `focusSoon` | element getter, `{ select?, then? }` | focus once the current task is over (after the opening key press, or once the element is rendered); dropped with the scope that asked, or by the returned function |
-| `cursorAfter`, `digitPick` | key, cursor, count, `wrap` / `clamp` | arrow and digit moves of a pick list |
+| `cursorAfter`, `digitPick`, `gridAfter` | key, cursor, count, `wrap` / `clamp`; `gridAfter`: columns | arrow and digit moves of a pick list; moves in a palette (arrows stop at the edges, Home, End) |
+| `createTip<T>` | `handlers(value, wanted?)`, `describes(value)`, `view(side, body, beside?)`, `show`, `hide` | one tooltip (`.ui-tip`, `role=tooltip`) for a group of things: opens on pointer rest and on keyboard focus, closes on leave, blur, press, scroll and Esc; never over its anchor, always in the window (`placeTip`, tested). `beside`: a selector of the block round the anchor to stand beside. Only read, never clicked: actions go into the thing's menu |
 | `ServerSection` | `variant`: `tree`, `view`; `name`, `link`: `ok`, `wait`, `bad`; `down`, `folded`, `onFold(e)`, `title`, `marks`, `count` | one server's fold; the tree locks a down server's body, a view shows the error instead |
 | `NodeSection` | `kind`: `settings`, `service`; `name`, `error` | a node's fold in Deck Config |
 | `TaskProgress` | `percent`, `label` | a running job (`.task-progress`, one rule set for the clone and the transfers); not the quota gauge |

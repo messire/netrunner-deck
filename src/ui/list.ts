@@ -36,3 +36,11 @@ export function choiceAfter<T>(key: string, at: T, ids: readonly T[], usable: (i
   if (key === "End") return list[list.length - 1];
   return null;
 }
+
+/** The cell a key moves to in a grid `columns` wide, or `null` for any other key: arrows stop at the edges, Home and End go to the first and last. */
+export function gridAfter(key: string, at: number, count: number, columns: number): number | null {
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -columns, ArrowDown: columns }[key];
+  if (step !== undefined) return at + step >= 0 && at + step < count ? at + step : at;
+  if (key === "Home") return 0;
+  return key === "End" ? count - 1 : null;
+}

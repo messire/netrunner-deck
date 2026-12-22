@@ -42,7 +42,8 @@ import NewWorktreeBox from "./components/NewWorktreeBox";
 import HarnessView from "./components/HarnessView";
 import UplinkView from "./components/UplinkView";
 import { harnessRepos } from "./harness";
-import { hackItemIn, transferHack } from "./quickhacks";
+import { HACKS_VIEW_KEY, hackItemIn, hacksViewOf, moveHack, transferHack, withIcon, type HacksView } from "./quickhacks";
+import { IconPalette } from "./components/HackIcon";
 import { createLatestGate } from "./latest";
 import { debounceTrailing, outputPaneOf, routeEvent } from "./events";
 import { agentName, commands, hotkeyOf, nextBlockedPane, searchWords, type Command } from "./actions";
@@ -50,7 +51,7 @@ import { lexicon } from "./lexicon";
 import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
-import { Button, Dialog } from "./ui";
+import { Button, Dialog, focusSoon } from "./ui";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
 function remembered(key: string): string | null {
@@ -119,6 +120,7 @@ export default function App() {
   // model and mode once, as soon as its session takes them.
   const [chatDefaults, setChatDefaults] = createSignal<ChatDefaults>(loadChatDefaults());
   let seenPanes = new Map<string, Set<string>>();
+  const restoring = new Set<string>();
   const applyDefaults = (pane: string, tries = 20) => {
     const params = defaultsParams(chatDefaults());
     if (!params) return;
@@ -129,7 +131,8 @@ export default function App() {
     if (!fullTree()) return;
     const { fresh, seen } = newPanes(seenPanes, panes);
     seenPanes = seen;
-    fresh.forEach((pane) => applyDefaults(pane));
+    // A run coming back from its report keeps its own model and mode (the server restores them).
+    fresh.filter((pane) => !restoring.has(serverOf(pane))).forEach((pane) => applyDefaults(pane));
   });
   const [offline, setOffline] = createSignal<string | null>(null);
 
@@ -493,11 +496,32 @@ export default function App() {
     if (!saved || !home || !saved.hacks.some((h) => !h.server)) return;
     saveHacks({ ...saved, hacks: saved.hacks.map((h) => (h.server ? h : { ...h, server: home })) });
   });
-  /** COPY TO / MOVE TO for a pinned hack: it lands on the other server (its harness entry there, when it has one). */
-  const hackMenu = (e: MouseEvent, h: Hack) => {
+  const [hacksView, setHacksViewRaw] = createSignal<HacksView>(hacksViewOf(remembered(HACKS_VIEW_KEY)));
+  const setHacksView = (v: HacksView) => { setHacksViewRaw(v); remember(HACKS_VIEW_KEY, v); };
+  /** CHANGE ICON: the slot whose icon is being picked. */
+  const [iconFor, setIconFor] = createSignal<string | null>(null);
+  const iconHack = () => hacksSaved()?.hacks.find((h) => h.id === iconFor()) ?? null;
+  /** Saves the pinned list changed by `change`; the rest of what is saved stays. */
+  const changeHacks = (change: (hacks: Hack[]) => Hack[]) => {
+    const saved = hacksSaved();
+    const next = saved && change(saved.hacks);
+    if (saved && next && next !== saved.hacks) saveHacks({ ...saved, hacks: next });
+  };
+  /**
+   * What can be done with a pinned hack besides launching it. COPY TO / MOVE TO: it lands on the
+   * other server (its harness entry there, when it has one).
+   */
+  const hackMenu = (e: MouseEvent, h: Hack, shown: Hack[]) => {
     const from = h.server ?? homeOf(connected());
-    if (!from) return;
-    const items = transferItems(from, (mode, to) => {
+    const i = shown.findIndex((x) => x.id === h.id);
+    const own: MenuItem[] = [
+      { get label() { return wording.quickhacks.changeIcon; }, get hint() { return wording.quickhacks.changeIconHint; }, run: () => setIconFor(h.id) },
+      { get label() { return wording.quickhacks.moveUp; }, disabled: i <= 0, run: () => changeHacks((all) => moveHack(all, h.id, -1, shown)) },
+      { get label() { return wording.quickhacks.moveDown; }, disabled: i >= shown.length - 1, run: () => changeHacks((all) => moveHack(all, h.id, 1, shown)) },
+      { get label() { return wording.quickhacks.copyPath; }, hint: h.path.split(/[\\/]/).slice(-2).join("/"), run: () => { api.clipboardWriteText(h.path).catch((er) => showError(String(er))); } },
+    ];
+    const last: MenuItem = { get label() { return lexicon.actions.quickhack.unslot; }, danger: true, run: () => changeHacks((all) => all.filter((x) => x.id !== h.id)) };
+    const items = !from ? [] : transferItems(from, (mode, to) => {
       const saved = hacksSaved();
       if (!saved) return;
       const next = transferHack(saved.hacks, h.id, to.id, mode === "move", harnessOf(to.id));
@@ -505,7 +529,7 @@ export default function App() {
       const there = hackItemIn(h, harnessOf(to.id));
       showError(wording.transfer.hackMoved(h.name, mode === "move", to.name, there === null));
     });
-    setMenu({ x: e.clientX, y: e.clientY, title: `/${h.name}`.toUpperCase(), items });
+    setMenu({ x: e.clientX, y: e.clientY, title: `/${h.name}`, items: [...own, ...items, last] });
   };
   const hackSources = createMemo(() => viewServers().map((s) => ({
     id: s.id, name: s.name, kind: s.kind, remote: !!s.remote,
@@ -1343,7 +1367,8 @@ export default function App() {
                 {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
-              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} crewAsks={() => crewAsks(id())} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
+              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} crewAsks={() => crewAsks(id())}
+                onOpenRun={selectPane} onRunsChanged={() => { refetchTree(); refetchArchive(); }} onRestoring={(server, on) => { if (on) restoring.add(server); else restoring.delete(server); }} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
                 machine={connected().find((s) => s.id === serverOf(id()))?.name}
                 signIn={() => (
                   // Shown while `signInNeeded` holds; the card itself is created once,
@@ -1359,8 +1384,9 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()} collapsed={hacksSaved()?.collapsed ?? false}
-        onSave={(hacks) => saveHacks({ hacks, collapsed: hacksSaved()?.collapsed ?? false })}
-        onCollapse={(collapsed) => saveHacks({ hacks: hacksSaved()?.hacks ?? [], collapsed })}
+        view={hacksView()} onView={setHacksView}
+        onSave={(hacks) => saveHacks({ ...hacksSaved(), hacks, collapsed: hacksSaved()?.collapsed ?? false })}
+        onCollapse={(collapsed) => saveHacks({ ...hacksSaved(), hacks: hacksSaved()?.hacks ?? [], collapsed })}
         onOpenPane={(id) => { setSelectedPane(id); refetchTree(); }} onError={showError} onHackMenu={hackMenu} />
       </Show>
 
@@ -1404,6 +1430,11 @@ export default function App() {
       )}</Reveal>
       <Reveal as="window" when={wtBox()}>{(w) => { const t = w(); return <NewWorktreeBox repo={t.repo} onCreate={(b, base) => createWorktree(t.root, b, base, t.server)} onClose={() => setWtBox(null)} />; }}</Reveal>
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
+      <Reveal as="window" when={iconHack()}>{(h) => {
+        const id = h().id;
+        return <IconPalette hack={h()} onPick={(icon) => changeHacks((all) => withIcon(all, id, icon))}
+          onClose={() => { setIconFor(null); focusSoon(() => document.querySelector<HTMLElement>(`[data-hack="${CSS.escape(id)}"]`)); }} />;
+      }}</Reveal>
       <Reveal as="window" when={overlay() === "palette"}><Palette title={lexicon.sections.commandInterface} items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={overlay() === "accounts"}><Palette title={lexicon.sections.identities} items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={addAccountFor() !== undefined}>

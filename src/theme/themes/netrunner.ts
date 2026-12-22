@@ -9,6 +9,7 @@
  * Chrome blends gradient stops of `rgb(r g b / a)` in another colour space,
  * which moves anti-aliased edges by one level.
  */
+import { quickhackArt } from "../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../contract";
 import { DECK_TYPE, NO_BRUSH } from "../shared";
 
@@ -415,4 +416,7 @@ const dark: ThemeVariant = {
   motion: { glitch: true, breathe: true, glow: true, scan: true, pulse: true, reveal: true, cycle: true, ink: false, drift: false, scroll: false },
 };
 
-export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", variants: { dark } };
+/** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
+const quickhacks = quickhackArt("chip", (name) => new URL(`../../assets/quickhacks/netrunner/${name}.svg`, import.meta.url).href);
+
+export const netrunner: ThemeFamily = { id: "netrunner", name: "Netrunner", quickhacks, variants: { dark } };

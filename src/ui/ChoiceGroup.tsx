@@ -1,4 +1,4 @@
-import { For, onCleanup } from "solid-js";
+import { For, onCleanup, type JSX } from "solid-js";
 import type { ControlSize } from "./Button";
 import { choiceAfter } from "./list";
 
@@ -6,6 +6,8 @@ import { choiceAfter } from "./list";
 export interface ChoiceItem<T extends string = string> {
   id: T;
   label: string;
+  /** Drawn instead of the label, which stays the accessible name (and the title, when there is none). */
+  glyph?: () => JSX.Element;
   /** Not available now: it cannot be picked, keyboard and pointer pass it by. */
   disabled?: boolean;
   /** Why it is disabled (its title and accessible description). */
@@ -61,9 +63,9 @@ export function ChoiceGroup<T extends string>(p: {
         onCleanup(() => els.delete(id));
         return (
           <button ref={(el) => els.set(id, el)} type="button" role="radio" aria-checked={p.value === id} tabindex={stop() === id ? 0 : -1}
-            aria-disabled={it()?.disabled ? "true" : undefined} title={(it()?.disabled ? it()?.reason : it()?.title) || undefined}
-            class={`ui-shape ui-btn v-secondary${p.size === "compact" ? " ui-sm" : ""}`}
-            onClick={() => pick(id)} onKeyDown={(e) => onKey(e, id)}>{it()?.label}</button>
+            aria-disabled={it()?.disabled ? "true" : undefined} aria-label={it()?.glyph ? it()?.label : undefined} title={(it()?.disabled ? it()?.reason : it()?.title ?? (it()?.glyph ? it()?.label : undefined)) || undefined}
+            class={`ui-shape ui-btn v-secondary${p.size === "compact" ? " ui-sm" : ""}${it()?.glyph ? " ui-sq" : ""}`}
+            onClick={() => pick(id)} onKeyDown={(e) => onKey(e, id)}>{it()?.glyph?.() ?? it()?.label}</button>
         );
       }}</For>
     </div>

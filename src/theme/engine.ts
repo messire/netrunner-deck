@@ -105,6 +105,8 @@ if (import.meta.hot) import.meta.hot.dispose(() => engine.dispose());
 export const theme = engine.resolved;
 /** Whether an optional effect may run now (theme has it and, if it moves, motion is not reduced). Reactive. */
 export const effectOn = (e: Effect) => engine.motion()[e];
+/** The shown family's QUICKHACKS icons (reactive). */
+export const quickhacksArt = () => registry.quickhacksOf(theme().family);
 export const reducedMotion = engine.reducedMotion;
 export const systemDark = engine.systemDark;
 export const onThemeApplied = engine.onThemeApplied;

@@ -12,6 +12,7 @@
  * strokes are fixed pictures generated once (scripts/zen-art), never geometry made per render.
  * Strokes are coloured per variant from strokes.ts as `data:` SVGs.
  */
+import { quickhackArt } from "../../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_TYPE, NO_BRUSH } from "../../shared";
 import { ruleBar, ruleSide, strokeActive, strokeHeading, type StrokeShape } from "./strokes";
@@ -646,4 +647,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
   };
 }
 
-export const zen: ThemeFamily = { id: "zen", name: "Zen", variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };
+/** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
+const quickhacks = quickhackArt("none", (name) => new URL(`../../../assets/quickhacks/zen/${name}.svg`, import.meta.url).href);
+
+export const zen: ThemeFamily = { id: "zen", name: "Zen", quickhacks, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };

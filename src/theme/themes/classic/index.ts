@@ -12,6 +12,7 @@
  * warning amber), and session states also have their own shape (icons.ts › state-*), so a state
  * reads without its colour, in the Session Map and in its legend alike.
  */
+import { quickhackArt } from "../../quickhackIcons";
 import type { ThemeFamily, ThemeVariant, Tokens } from "../../contract";
 import { DECK_TYPE, NO_BRUSH } from "../../shared";
 import { icon, workingGlyph } from "./icons";
@@ -558,4 +559,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
 }
 
 /** Standard words unless the user picked a set: an IDE speaks plainly. */
-export const classic: ThemeFamily = { id: "classic", name: "Classic", lexicon: "standard", variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };
+/** #60: the icons are traced from the owner's drawings (branch assets/quickhack-icons-v1). */
+const quickhacks = quickhackArt("none", (name) => new URL(`../../../assets/quickhacks/classic/${name}.svg`, import.meta.url).href);
+
+export const classic: ThemeFamily = { id: "classic", name: "Classic", lexicon: "standard", quickhacks, variants: { dark: variant("dark", DARK), light: variant("light", LIGHT) } };

@@ -28,7 +28,12 @@ describe("parseLine", () => {
     expect(parseLine(line({ type: "api-request-blob", message: { content: [{ type: "text", text: "huge" }] } }))).toEqual([]);
     // What deck-server writes into a chat itself is a note, not the user's message.
     expect(parseLine(line({ type: "user", uuid: "d1", message: { content: "[deck:worker-events] w1:p2 [api] turn 1 completed (event w1:p2/9-1/6); w1:p3 turn 2 waits for the user (event w1:p3/9-2/4). Read a turn with: deck-server work result ID --turn N" } })))
-      .toMatchObject([{ kind: "system", subtype: "workers", text: "w1:p2 [api] turn 1 completed; w1:p3 turn 2 waits for the user" }]);
+      .toEqual([
+        { kind: "report", uuid: "d1", ts: 0, mid: false, note: { event: "w1:p2/9-1/6", worker: "w1:p2", label: "api", turn: 1, what: "completed" } },
+        { kind: "report", uuid: "d1", ts: 0, mid: false, note: { event: "w1:p3/9-2/4", worker: "w1:p3", label: "", turn: 2, what: "blocked" } },
+      ]);
+    // A signal in words this Deck does not know stays readable.
+    expect(parseLine(line({ type: "user", uuid: "d3", message: { content: "[deck:worker-events] something new" } }))).toMatchObject([{ kind: "system", subtype: "workers", text: "something new" }]);
     expect(parseLine(line({ type: "user", uuid: "d2", message: { content: [{ type: "text", text: "[deck:from MAIN session w1:p1] shared finding" }] } })))
       .toMatchObject([{ kind: "system", subtype: "from MAIN session w1:p1", text: "shared finding" }]);
     expect(parseLine(line({ type: "user", isSidechain: true, message: { content: "sub" } }))).toEqual([]);

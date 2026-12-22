@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceAfter, cursorAfter, digitPick } from "./list";
+import { choiceAfter, cursorAfter, digitPick, gridAfter } from "./list";
 
 describe("pick list keys", () => {
   it("wrap: past either end comes the other end", () => {
@@ -53,5 +53,16 @@ describe("radio group keys (ChoiceGroup)", () => {
     expect(choiceAfter("Enter", "dark", ids, all)).toBeNull();
     expect(choiceAfter(" ", "dark", ids, all)).toBeNull();
     expect(choiceAfter("ArrowRight", "dark", ids, () => false)).toBeNull();
+  });
+});
+
+describe("gridAfter: a palette five to a row", () => {
+  const go = (key: string, at: number) => gridAfter(key, at, 20, 5);
+  it("arrows move by one and by a row, and stop at the edges", () => {
+    expect([go("ArrowRight", 0), go("ArrowDown", 0), go("ArrowLeft", 6), go("ArrowUp", 6)]).toEqual([1, 5, 5, 1]);
+    expect([go("ArrowLeft", 0), go("ArrowUp", 3), go("ArrowRight", 19), go("ArrowDown", 17)]).toEqual([0, 3, 19, 17]);
+  });
+  it("Home and End; other keys are not its own", () => {
+    expect([go("Home", 7), go("End", 7), go("Enter", 7), go("a", 7)]).toEqual([0, 19, null, null]);
   });
 });

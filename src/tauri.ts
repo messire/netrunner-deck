@@ -11,6 +11,7 @@ import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { reportsScene } from "./standin-reports";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -230,6 +231,12 @@ const fake = (() => {
     for (const [label, st] of [["CONFIDENCE", "idle"], ["REFACTORING", "working"], ["WHAT IS INC", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
     (trial as { roles?: unknown[] }).roles = roles;
   }
+  // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
+  const scene = q.get("orchestra") !== "reports" ? null : reportsScene(trial, (n, label, status) => {
+    trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
+    trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
+    trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
+  }, emit);
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const treeOf = (server: unknown) => {
     const s = srv(server ?? "herdr");
@@ -299,12 +306,12 @@ const fake = (() => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     await new Promise((r) => setTimeout(r, 30));
     switch (cmd) {
-      case "agent_watch": if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
+      case "agent_watch": if (scene && args.paneId !== "w1:p2") { setTimeout(() => scene.watch(String(args.paneId)), 50); return null; } if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
       case "agent_unwatch": return null;
-      case "agent_call": return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
+      case "agent_call": if (scene && ["reports", "reply", "run_close", "run_restore"].includes(String(args.method))) return scene.call(String(args.method), args.params as Record<string, unknown>); return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
-      case "transcript_read": if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      case "transcript_read": if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);
@@ -364,6 +371,8 @@ const fake = (() => {
         } else if (action === "tab.create" && target) {
           const t = `${target}:${id("t")}`; tabs.push({ tab_id: t, workspace_id: target, number: tabs.length + 1, label: String(tabs.length + 1), focused: false, pane_count: 1, agent_status: "unknown" });
           panes.push({ pane_id: `${t}:p1`, terminal_id: id("t"), workspace_id: target, tab_id: t, focused: false, cwd: "C:\\", agent: null, title: "pwsh", agent_status: "unknown" });
+        } else if (action === "tab.rename" && target) {
+          const t = (args.server === "deck-server/try" ? trial.tabs : tabs).find((x) => x.tab_id === target); if (t) t.label = String((args.options as { label?: string } | null)?.label ?? t.label);
         } else if (action === "tab.close" && target) {
           for (let i = panes.length - 1; i >= 0; i--) if (panes[i].tab_id === target) panes.splice(i, 1);
           const i = tabs.findIndex((t) => t.tab_id === target); if (i >= 0) tabs.splice(i, 1);
@@ -545,6 +554,7 @@ const fake = (() => {
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Users/me/.claude/CLAUDE.md", size: 1200, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "settings", name: "settings.json", path: "C:/Users/me/.claude/settings.json", size: 300, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "skill", name: "deploy", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", size: 900, mtime_ms: Date.now(), local: false, description: "ship it", tags: ["ops"] },
+        ...(new URLSearchParams(location.search).has("hacks") ? ["ir-report", "review", "hotfix"].map((name) => ({ kind: name === "review" ? "command" : "skill", name, path: `C:/Users/me/.claude/${name === "review" ? "commands/review.md" : `skills/${name}/SKILL.md`}`, size: 900, mtime_ms: Date.now(), local: false, tags: [] })) : []),
         { kind: "agent", name: "reviewer", path: "C:/Users/me/.claude/agents/reviewer.md", size: 700, mtime_ms: Date.now(), local: false, tags: [] },
       ] }, { key: "atlas", name: "atlas", root: "C:/Workspace/atlas", personal: false, exists: true, items: [
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Workspace/atlas/CLAUDE.md", size: 4200, mtime_ms: Date.now() - 86400e3, local: false, tags: [] },
@@ -583,6 +593,15 @@ const fake = (() => {
       case "quickhacks_get": return { collapsed: false, hacks: [
         { id: "h1", name: "deploy", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", description: "ship it" },
         { id: "h2", name: "review", kind: "command", source: "personal", path: "/home/dev/.claude/commands/review.md", server: "dev@build-box.example.com/deck-server" },
+        // ?hacks=1 (#60-#62): long hints, no metadata, two of one name, one the node does not have, an unknown icon.
+        ...(q.has("hacks") ? [
+          { id: "h3", name: "ir-report", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/ir-report/SKILL.md", server: "deck-server/try", icon: "quickhack.broadcast", argument_hint: "<период: 7d | 30d | 2026-12-01..2026-12-07>", description: "Отчёт по инцидентам за период: сколько было, сколько длились, что повторялось." },
+          { id: "h4", name: "ir-analysis-correction", kind: "skill", source: "project", repo_key: "atlas", repo_name: "Atlas", path: "C:/Workspace/Atlas/.claude/skills/ir-analysis-correction/SKILL.md", server: "deck-server/try", icon: "quickhack.analysis", argument_hint: "<начало 2026-11-01T00:00:00+03:00> <конец 2026-11-30T23:59:59+03:00> [--channel #incident-response-corrections-and-follow-ups]", description: "Пересчитывает разбор инцидентов за выбранный промежуток с учётом поправок из канала.\n\nСверяет время начала и конца каждого инцидента с сообщениями в канале, отмечает расхождения и готовит исправленный текст. Старый разбор не меняется, пока вы не подтвердите новый: сначала показывается список отличий по каждому инциденту с ссылкой на источник." },
+          { id: "h5", name: "review", kind: "command", source: "project", repo_key: "atlas", repo_name: "Atlas", path: "C:/Workspace/Atlas/.claude/commands/review.md", server: "deck-server/try", icon: "quickhack.scan" },
+          { id: "h6", name: "review", kind: "command", source: "personal", path: "C:/Users/me/.claude/commands/review.md", server: "deck-server/try", icon: null },
+          { id: "h7", name: "chaos", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/chaos/SKILL.md", server: "deck-server/try", icon: "quickhack.gone" },
+          { id: "h8", name: "hotfix", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/hotfix/SKILL.md", server: "deck-server/try", icon: "quickhack.fire", description: "Fix it now." },
+        ] : []),
       ] };
       case "quickhacks_set": return args.saved;
       default: throw new Error(`browser stand-in: unknown command ${cmd}`);
