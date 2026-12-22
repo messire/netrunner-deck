@@ -157,7 +157,7 @@ pub(super) fn reply(params: &Value) -> Reply {
     };
     // The same answer sent again after a lost reply was delivered before.
     if let Some(id) = &reply_id {
-        if !store().reports.is_new_reply(id) {
+        if !store().reports.is_new_reply(&event, id) {
             return Ok(json!({ "pane_id": pane, "queued": false, "repeated": true }));
         }
     }
@@ -342,27 +342,37 @@ fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String, bool), Str
             })
         })
         .and_then(id);
+    let new_tab = |space: &str| {
+        call(
+            "tab.create",
+            json!({ "workspace_id": space, "cwd": cwd, "label": title, "focus": false }),
+        )
+    };
     let (opened, unnamed) = match space {
-        Some(space) => (
-            call(
-                "tab.create",
-                json!({ "workspace_id": space, "cwd": cwd, "label": title, "focus": false }),
-            )?,
-            false,
-        ),
-        None => (
-            call(
+        Some(space) => (new_tab(&space)?, false),
+        None => {
+            let opened = call(
                 "worktree.open",
-                json!({ "cwd": cwd, "path": cwd, "label": title, "focus": false }),
+                json!({ "cwd": cwd, "path": cwd, "focus": false }),
             )
             .or_else(|_| {
                 call(
                     "workspace.create",
                     json!({ "cwd": cwd, "label": title, "focus": false }),
                 )
-            })?,
-            true,
-        ),
+            })?;
+            // `worktree.open` answers with a space that was open already, and
+            // with the pane someone works in there: never that pane.
+            let at = opened.pointer("/workspace/workspace_id").cloned();
+            let was_open = opened["already_open"] == json!(true)
+                || spaces
+                    .iter()
+                    .any(|w| Some(&w["workspace_id"]) == at.as_ref());
+            match at.as_ref().and_then(Value::as_str).filter(|_| was_open) {
+                Some(space) => (new_tab(space)?, false),
+                None => (opened, true),
+            }
+        }
     };
     let pane = opened
         .pointer("/root_pane/pane_id")
