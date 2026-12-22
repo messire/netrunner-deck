@@ -5,6 +5,7 @@
  */
 import { DEFAULT_THEME, ID_PATTERN, type ColorMode, type ThemeFamily, type ThemeVariant } from "./contract";
 import type { ModePreference } from "../appearance";
+import type { QuickhackArt } from "./quickhackIcons";
 import { validateVariant } from "./validate";
 import { netrunner } from "./themes/netrunner";
 import { zen } from "./themes/zen";
@@ -47,6 +48,13 @@ export class ThemeRegistry {
   shownFamily(id: string): ThemeFamily | undefined {
     const f = this.families.get(id);
     return f && this.modes(id).length ? f : this.families.get(DEFAULT_THEME);
+  }
+
+  /** The family's QUICKHACKS icons, else the default family's. */
+  quickhacksOf(f: ThemeFamily): QuickhackArt {
+    const art = f.quickhacks ?? this.families.get(DEFAULT_THEME)?.quickhacks;
+    if (!art) throw new Error("the default theme has no slot icons");
+    return art;
   }
 
   /** Modes of a family that are complete. */

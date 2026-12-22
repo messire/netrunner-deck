@@ -71,6 +71,21 @@
 //!   when a value is given).
 //! * `deck.agent.journal {owner?}` → `{events, file}`.
 //!
+//! Worker reports (ADR 0012, `api/agent/runs.rs`): an event an owner was
+//! told of leads to the conversation it came from, whatever pane that has.
+//!
+//! * `deck.agent.reports {events}` → `{reports: {EVENT: {run, title, state,
+//!   restorable, pane_id, status, turn, type, text, replies}}}`; an event
+//!   whose conversation is not known is left out.
+//! * `deck.agent.reply {event, text, images?, quote?, reply_id?}`: the
+//!   user's answer to that report, to that conversation only.
+//! * `deck.agent.run_close {event, stop?}` → `{state}`: closes that one
+//!   session; `state: "working"` = nothing done, ask for `stop: true`.
+//! * `deck.agent.run_restore {event, owner?}` → `{pane_id, existing}`.
+//! * `deck.agent.title {pane_id, title}`: the task's name, given once by
+//!   `work start`.
+//! * `deck.agent.titles {owner}`: names of its open runs.
+//!
 //! A worker (a session `work start` opened) is watched for its owner: each
 //! time it stops (a turn ended, it waits for the user, it was closed) one
 //! event goes into the journal, and the owner gets one line about it as a
@@ -106,6 +121,10 @@ use crate::ipc::{
     is_connection_closed_error, local_stream_peer_closed, poll_local_stream_read_count,
     set_local_stream_polling, LocalStream, LocalStreamReadCount,
 };
+
+mod runs;
+
+pub(crate) use runs::renamed;
 
 const PREFIX: &str = "deck.agent.";
 const POLL: Duration = Duration::from_millis(100);
@@ -282,6 +301,12 @@ pub(crate) fn handle(
         ("journal", _) => {
             Ok(crate::api::orchestra::store().journal(params.get("owner").and_then(Value::as_str)))
         }
+        ("reports", _) => runs::reports(&params),
+        ("reply", _) => runs::reply(&params),
+        ("run_close", _) => runs::close(&params),
+        ("run_restore", _) => runs::restore(&params),
+        ("title", Some(pane)) => runs::title(&pane, &params),
+        ("titles", _) => runs::titles(&params),
         ("attach", _) => attach(&params),
         ("host" | "inbox", Some(pane))
             if epoch.as_deref().is_some_and(|e| superseded(&pane, e)) =>
@@ -326,7 +351,7 @@ pub(crate) fn handle(
         ) => operation(&method, &pane, &params),
         (
             "host" | "inbox" | "subscribe" | "send" | "respond" | "interrupt" | "set" | "resume"
-            | "rewind" | "restart" | "result" | "main" | "adopt",
+            | "rewind" | "restart" | "result" | "main" | "adopt" | "title",
             None,
         ) => missing("pane_id"),
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
@@ -374,7 +399,11 @@ pub(crate) fn forget_closed(is_open: impl Fn(&str) -> bool) {
         let keep = agent.epoch.is_empty() || is_open(pane);
         if !keep {
             crate::api::guard::unlock(pane);
-            crate::api::orchestra::store().pane_closed(pane, &agent.epoch);
+            crate::api::orchestra::store().pane_closed(
+                pane,
+                &agent.epoch,
+                agent.tracker.session_id.as_deref(),
+            );
         }
         keep
     });
@@ -630,6 +659,16 @@ fn note_worker(
     if let Some((kind, _)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
         let turn = ended.unwrap_or_else(|| crate::api::orchestra::store().next_turn(pane_id));
         let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
+        // First whose words they are, then the signal that names the event.
+        if let Some(session) = agent.tracker.session_id.as_deref() {
+            let seen = deck_agent::reports::Seen {
+                session,
+                pane: pane_id,
+                owner: Some(owner),
+            };
+            let text = msg.get("result").and_then(Value::as_str);
+            crate::api::orchestra::store().note_report(&seen, &id, turn, kind, text);
+        }
         crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
     }
 }
@@ -724,8 +763,12 @@ pub(crate) fn restart_all() {
 }
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
+    operate(&mut registry(), method, pane_id, params)
+}
+
+/// [`operation`] with the registry held by the caller.
+fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params: &Value) -> Reply {
     let op = Op::from_request(method, params).map_err(|e| ("invalid_params", e))?;
-    let mut reg = registry();
     let agent = reg
         .get_mut(pane_id)
         .filter(|a| !a.epoch.is_empty())
@@ -747,7 +790,7 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
             let first = params.get("initial").and_then(Value::as_bool) == Some(true);
             // One more worker would start working: is there a slot?
             if owner.is_some() && !first && agent.tracker.status() == deck_agent::Status::Idle {
-                let working = working_workers(&reg);
+                let working = working_workers(reg);
                 crate::api::orchestra::store().slot_free(working)?;
             }
             match (sender, owner.as_deref()) {
@@ -759,7 +802,7 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
                         if let Err(stop) = round {
                             let text = deck_agent::orchestra::cycle_pause_text(pane_id, stop.limit);
                             if stop.first {
-                                tell_user(&mut reg, owner, &text);
+                                tell_user(reg, owner, &text);
                             }
                             return Err(("cycle_limit", format!("not sent. {text} Tell the user and stop writing to that session.")));
                         }
@@ -928,6 +971,9 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     // turn the limit cut, once.
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
+    if running {
+        runs::came_up(pane_id, agent.tracker.session_id.as_deref());
+    }
     if running && agent.continue_pending {
         agent.continue_pending = false;
         if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {

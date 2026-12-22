@@ -1,4 +1,5 @@
 import type { Hack, HarnessItem, HarnessRepo, WorktreeInfo } from "./api";
+import { DEFAULT_QUICKHACK_ICON, type QuickhackIcon } from "./theme/quickhackIcons";
 
 /** Harness entries a hack can point at: skills and commands (the things `/name` runs). */
 export const hackable = (items: HarnessItem[]) => items.filter((i) => i.kind === "skill" || i.kind === "command");
@@ -14,8 +15,42 @@ export function hackFrom(repo: HarnessRepo, item: HarnessItem): Hack {
     source: repo.personal ? "personal" : "project",
     repo_key: repo.personal ? null : repo.key, repo_name: repo.personal ? null : repo.name,
     path: item.path, description: item.description ?? null, argument_hint: item.argument_hint ?? null,
+    icon: DEFAULT_QUICKHACK_ICON,
   };
 }
+
+/** How the panel shows its slots (#61), kept on this computer. */
+export type HacksView = "icons" | "compact" | "text";
+export const HACKS_VIEWS: readonly HacksView[] = ["icons", "compact", "text"];
+export const HACKS_VIEW_KEY = "deck.hacksView";
+export const hacksViewOf = (stored: string | null): HacksView => (HACKS_VIEWS.includes(stored as HacksView) ? (stored as HacksView) : "compact");
+
+/** The list with one hack's icon changed; everything else about every hack stays as it is. */
+export const withIcon = (hacks: Hack[], id: string, icon: QuickhackIcon): Hack[] => hacks.map((h) => (h.id === id ? { ...h, icon } : h));
+
+/** The list with a hack moved one place among those `shown` with it (its server's); the others keep their places. */
+export function moveHack(hacks: Hack[], id: string, step: -1 | 1, shown: readonly Hack[] = hacks): Hack[] {
+  const i = shown.findIndex((h) => h.id === id);
+  const other = shown[i + step];
+  if (i < 0 || !other) return hacks;
+  const next = [...hacks];
+  const a = next.findIndex((h) => h.id === id), b = next.findIndex((h) => h.id === other.id);
+  [next[a], next[b]] = [next[b], next[a]];
+  return next;
+}
+
+/** What the tooltip says about a slot (#62): only what is known; the arguments' hint is shown as written, never taken apart. */
+export interface HackFacts { name: string; source: string; missing: boolean; description: string; params: string }
+export function hackFacts(h: Hack, harness: HarnessRepo[] | undefined): HackFacts {
+  const item = hackItemIn(h, harness);
+  return {
+    name: `/${h.name}`, source: h.source === "personal" ? "personal" : h.repo_name ?? "", missing: item === null,
+    description: (h.description || item?.description || "").trim(), params: (h.argument_hint || item?.argument_hint || "").trim(),
+  };
+}
+
+/** Whether another of these slots has the same `/name`: then a slot's accessible name says where it is from. */
+export const sharesName = (h: Hack, shown: readonly Hack[]): boolean => shown.some((x) => x.id !== h.id && x.name === h.name);
 
 /** Case-insensitive word filter over name + description. */
 export function filterItems<T extends { name: string; description?: string | null }>(items: T[], query: string): T[] {

@@ -37,7 +37,7 @@ pub fn journal_file(socket: &std::path::Path) -> std::path::PathBuf {
 /// The paragraph a MAIN chat gets on top of the runtime one.
 pub fn main_prompt() -> String {
     "You are a MAIN session of this server: an orchestrator. Hand every piece of real work \
-to a worker (`deck-server work start`, with --key for a piece you may come back to, with \
+to a worker (`deck-server work start --title T`, one worker per separate task of the user, with --key for a piece you may come back to, with \
 --worktree when workers change the same repository in parallel) and keep only planning, \
 small checks and the combined result to yourself. You need not block in `work wait`: when \
 a worker finishes a turn, waits for the user, fails or is closed, the server sends you one \

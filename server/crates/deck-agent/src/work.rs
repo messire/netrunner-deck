@@ -5,8 +5,10 @@
 use serde_json::{json, Value};
 
 pub const USAGE: &str = "usage: deck-server work <command> [--json]
-  start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M] TASK|-
-                                                    open a session, TASK as its first message;
+  start --title T [--key K] [--worktree] [--cwd DIR] [--model M] TASK|-
+                                                    open a session, TASK as its first message, T its name for the
+                                                    user: 1-3 words, by meaning, in the language of the request
+                                                    (--same-title: no context tells it from an open one);
                                                     with --key, your live session of that key gets TASK instead;
                                                     with --worktree, it works in its own branch and git worktree
                                                     made from the current commit (nothing is merged for you)
@@ -35,6 +37,7 @@ pub struct Args {
     pub model: Option<String>,
     pub key: Option<String>,
     pub worktree: bool,
+    pub same_title: bool,
     pub turn: Option<u64>,
     pub cycles: Option<u64>,
     pub depth: Option<u64>,
@@ -66,6 +69,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--model" => out.model = Some(value()?),
             "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
             "--worktree" => out.worktree = true,
+            "--same-title" => out.same_title = true,
             "--turn" | "--cycles" | "--depth" | "--workers" => {
                 let n: u64 = value()?
                     .parse()
@@ -273,6 +277,38 @@ pub fn same_dir(a: &str, b: &str) -> bool {
     norm(a) == norm(b)
 }
 
+/// Why an agent must name its worker (again), if it must: the user tells
+/// the tasks apart by these names in the agent's chat. `open`: the names of
+/// its open workers.
+pub fn title_problem(title: Option<&str>, open: &[String], same_ok: bool) -> Option<String> {
+    let rule = "1-3 words that say what this task is about, in the language of the user's \
+request, e.g. --title \"Leave calendar\"";
+    let Some(title) = title.map(str::trim).filter(|t| !t.is_empty()) else {
+        return Some(format!(
+            "not started: name the task with --title ({rule}). Nothing was opened."
+        ));
+    };
+    let words = title
+        .split_whitespace()
+        .filter(|w| w.chars().any(char::is_alphanumeric))
+        .count();
+    if words == 0 || words > 3 || title.chars().count() > 48 {
+        return Some(format!(
+            "not started: --title \"{title}\" is not {rule}. Nothing was opened."
+        ));
+    }
+    let same = open
+        .iter()
+        .any(|o| o.trim().to_lowercase() == title.to_lowercase());
+    (same && !same_ok).then(|| {
+        format!(
+            "not started: another open session of yours is called \"{title}\". Name this one by what \
+sets it apart in the request (\"Importer TikTok\", \"Importer Meta\"); no numbers, nothing made up. \
+If the request says nothing that sets it apart, repeat with --same-title. Nothing was opened."
+        )
+    })
+}
+
 /// A short tab label from the task.
 pub fn title_of(task: &str) -> String {
     let line = task
@@ -388,6 +424,27 @@ pub fn meter_text(v: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_worker_is_named_in_one_to_three_words() {
+        let none: [String; 0] = [];
+        assert!(title_problem(None, &none, false)
+            .unwrap()
+            .contains("--title"));
+        assert!(title_problem(Some("  "), &none, false).is_some());
+        assert!(title_problem(Some("Fix the login page now"), &none, false).is_some());
+        assert_eq!(
+            title_problem(Some("Календарь отпусков"), &none, false),
+            None
+        );
+        assert_eq!(title_problem(Some("CI"), &none, false), None);
+        let open = ["Импортер".to_string()];
+        assert!(title_problem(Some("импортер"), &open, false)
+            .unwrap()
+            .contains("--same-title"));
+        assert_eq!(title_problem(Some("импортер"), &open, true), None);
+        assert_eq!(title_problem(Some("Импортер Meta"), &open, false), None);
+    }
 
     #[test]
     fn key_and_task() {

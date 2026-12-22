@@ -1,13 +1,14 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount } from "solid-js";
 import Reveal from "./Reveal";
 import { api, type Hack, type HarnessRepo, type WorktreeInfo } from "../api";
-import { filterItems, hackFrom, hackItemIn, hackPrompt, hackable, launchLabel, slashName, worktreeChoices } from "../quickhacks";
+import { HACKS_VIEWS, filterItems, hackFacts, hackFrom, hackPrompt, hackable, launchLabel, moveHack, sharesName, slashName, worktreeChoices, type HackFacts, type HacksView } from "../quickhacks";
+import { HackIcon } from "./HackIcon";
 import Think from "./Think";
 import type { Source } from "../sources";
 import ServerSections from "./ServerSections";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, Button, Dialog, IconButton, Option, cursorAfter, digitPick } from "../ui";
+import { Badge, Button, ChoiceGroup, Dialog, IconButton, Option, createTip, cursorAfter, digitPick } from "../ui";
 
 /**
  * QUICKHACKS — harness entries (skills, commands) pinned as buttons on the
@@ -27,8 +28,11 @@ interface Props {
   onSave: (hacks: Hack[]) => void;
   onCollapse: (collapsed: boolean) => void;
   onOpenPane: (paneId: string) => void;
-  /** Right-click on a hack: COPY TO / MOVE TO another server. */
-  onHackMenu?: (e: MouseEvent, hack: Hack) => void;
+  /** How the slots are shown (#61). */
+  view: HacksView;
+  onView: (view: HacksView) => void;
+  /** Right-click on a hack (or the menu key): what can be done with it; `shown`: the slots it stands among. */
+  onHackMenu?: (e: MouseEvent, hack: Hack, shown: Hack[]) => void;
   onError: (message: string) => void;
 }
 
@@ -138,35 +142,43 @@ export default function QuickHacks(p: Props) {
   });
 
   const remove = (h: Hack) => p.onSave(p.hacks.filter((x) => x.id !== h.id));
-  const move = (h: Hack, d: -1 | 1) => {
-    const i = p.hacks.indexOf(h); const j = i + d;
-    if (j < 0 || j >= p.hacks.length) return;
-    const next = [...p.hacks]; [next[i], next[j]] = [next[j], next[i]]; p.onSave(next);
+  const move = (h: Hack, d: -1 | 1, shown: Hack[]) => { const next = moveHack(p.hacks, h.id, d, shown); if (next !== p.hacks) p.onSave(next); };
+  const tip = createTip<{ hack: Hack; facts: () => HackFacts }>();
+  // A slot in the shape of the picked view. The button launches; what else can be done is beside it (never over it) and in its menu.
+  const Slot = (q: { hack: Hack; src: HackSource; shown: () => Hack[] }) => {
+    const h = q.hack;
+    const facts = () => hackFacts(h, q.src.data?.harness);
+    const about = { hack: h, facts };
+    return (
+      <div class={`hk ${h.source}`} classList={{ missing: facts().missing }} onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); tip.hide(); p.onHackMenu(e, h, q.shown()); } }}>
+        <button class="hk-btn" data-hack={h.id} aria-label={wording.quickhacks.slotName(h.name, sharesName(h, q.shown()) ? facts().source : null, facts().missing)} aria-describedby={tip.describes(about)}
+          {...tip.handlers(about)} onClick={() => { tip.hide(); runStart(h, q.src); }}>
+          <Show when={p.view !== "text"}><HackIcon icon={h.icon} size={p.view === "icons" ? "tile" : "line"} /></Show>
+          <Show when={p.view !== "icons"}><span class="hk-n">/{h.name}</span></Show>
+          <Show when={facts().missing}><b class="hk-miss" aria-hidden="true">!</b></Show>
+        </button>
+        <Show when={p.view !== "icons"}>
+          <div class="hk-ops"><IconButton size="compact" label="up" title="up" onClick={() => move(h, -1, q.shown())}>▴</IconButton><IconButton size="compact" label="down" title="down" onClick={() => move(h, 1, q.shown())}>▾</IconButton><IconButton variant="danger" size="compact" label={wording.quickhacks.unslotHint} title={wording.quickhacks.unslotHint} onClick={() => remove(h)}>✕</IconButton></div>
+        </Show>
+      </div>
+    );
   };
 
   return (
     <aside class={`hacks ${p.collapsed ? "closed" : ""}`}>
       <div class="hk-head" onDblClick={() => p.onCollapse(!p.collapsed)}>
         <IconButton size="compact" label={p.collapsed ? wording.quickhacks.show : "collapse"} title={p.collapsed ? wording.quickhacks.show : "collapse"} onClick={() => p.onCollapse(!p.collapsed)}>{p.collapsed ? "◀" : "▶"}</IconButton>
-        <Reveal as="side" when={!p.collapsed}><span class="plate">{lexicon.sections.quickhacks}</span><span class="sp" /><Button onClick={addStart} title={wording.quickhacks.addHint} icon="+">{wording.quickhacks.addButton}</Button></Reveal>
+        <Reveal as="side" when={!p.collapsed}><span class="plate">{lexicon.sections.quickhacks}</span>
+          <ChoiceGroup size="compact" label={wording.quickhacks.view} value={p.view} onChange={(v) => p.onView(v)}
+            items={HACKS_VIEWS.map((id) => ({ id, get label() { return wording.quickhacks.views[id]; }, glyph: () => <ViewGlyph view={id} /> }))} />
+          <Button size="compact" onClick={addStart} title={wording.quickhacks.addHint} icon="+">{wording.quickhacks.addButton}</Button></Reveal>
       </div>
       <Show when={p.collapsed}><div class="hk-rail" onClick={() => p.onCollapse(false)}><span>{wording.quickhacks.rail}</span><b>{total()}</b></div></Show>
       <Reveal when={!p.collapsed} as="side">
         <div class="hk-list">
           <ServerSections view="quickhacks" sources={p.sources} count={(s) => s.data?.hacks.length ?? 0}>{(src) => (
           <Show when={src.data?.hacks.length} fallback={<div class="hk-empty">{wording.quickhacks.none}<br />{wording.quickhacks.noneHint}</div>}>
-            <For each={src.data?.hacks ?? []}>{(h) => (
-              <div class={`hk ${h.source}`} classList={{ missing: hackItemIn(h, src.data?.harness) === null }}
-                title={`${h.description ?? ""}\n${h.path}${hackItemIn(h, src.data?.harness) === null ? `\n${wording.quickhacks.missingHint}` : ""}`}
-                onContextMenu={(e) => { if (p.onHackMenu) { e.preventDefault(); p.onHackMenu(e, h); } }}>
-                <button class="hk-btn" onClick={() => runStart(h, src)}>
-                  <span class="hk-n">/{h.name}</span>
-                  <span class="hk-s">{h.source === "personal" ? "personal" : h.repo_name}<Show when={h.argument_hint}>{(a) => <i> {a()}</i>}</Show><Show when={hackItemIn(h, src.data?.harness) === null}><b class="hk-miss"> · {wording.quickhacks.missing}</b></Show></span>
-                  <Show when={h.description}>{(d) => <span class="hk-d">{d()}</span>}</Show>
-                </button>
-                <div class="hk-ops"><IconButton size="compact" label="up" title="up" onClick={() => move(h, -1)}>▴</IconButton><IconButton size="compact" label="down" title="down" onClick={() => move(h, 1)}>▾</IconButton><IconButton variant="danger" size="compact" label={wording.quickhacks.unslotHint} title={wording.quickhacks.unslotHint} onClick={() => remove(h)}>✕</IconButton></div>
-              </div>
-            )}</For>
+            <div class={`hk-set as-${p.view}`}><For each={src.data?.hacks ?? []}>{(h) => <Slot hack={h} src={src} shown={() => src.data?.hacks ?? []} />}</For></div>
           </Show>
           )}</ServerSections>
         </div>
@@ -175,9 +187,31 @@ export default function QuickHacks(p: Props) {
         </Reveal>
       </Reveal>
 
+      {tip.view("left", ({ hack, facts }) => <HackTip hack={hack} facts={facts()} />, ".hk-set")}
       <Reveal as="window" when={step()}>{(s) => <StepBox step={s()} onClose={close} />}</Reveal>
       <Reveal as="window" when={args()}>{(a) => <ArgsBox hack={a().hack} where={`${a().wt.branch ?? a().wt.label} · ${a().agent.toUpperCase()}`} onRun={launch} onClose={close} />}</Reveal>
     </aside>
+  );
+}
+
+/** The three views as small drawings: tiles, icon and line, lines. */
+function ViewGlyph(p: { view: HacksView }) {
+  return (
+    <svg class="hk-vg" viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true">
+      <path d={{ icons: "M1 1h4v4H1zM7 1h4v4H7zM1 7h4v4H1zM7 7h4v4H7z", compact: "M1 1h4v4H1zM7 2h4v2H7zM1 7h4v4H1zM7 8h4v2H7z", text: "M1 1h10v2H1zM1 5h10v2H1zM1 9h7v2H1z" }[p.view]} />
+    </svg>
+  );
+}
+
+/** What a slot is (#62): name and source, a warning when this node does not have it, its description, its arguments as their author wrote them. Only what is known. */
+function HackTip(p: { hack: Hack; facts: HackFacts }) {
+  return (
+    <div class="hk-tip">
+      <div class="ht-head"><HackIcon icon={p.hack.icon} size="line" /><b>{p.facts.name}</b><Show when={p.facts.source}><span>{p.facts.source}</span></Show></div>
+      <Show when={p.facts.missing}><p class="ht-miss">! {wording.quickhacks.missing}</p></Show>
+      <Show when={p.facts.description}><p>{p.facts.description}</p></Show>
+      <Show when={p.facts.params}><div class="ht-params"><span>{wording.quickhacks.params}</span><code>{p.facts.params}</code></div></Show>
+    </div>
   );
 }
 

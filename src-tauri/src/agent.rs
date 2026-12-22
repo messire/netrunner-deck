@@ -155,6 +155,12 @@ pub fn call(
         "list",
         // Orchestrators (docs/adr/0011-orchestrators.md): flag a chat MAIN or not.
         "main",
+        // Worker reports (docs/adr/0012-worker-reports.md): what is known of
+        // them, the user's answer to one, its run closed and brought back.
+        "reports",
+        "reply",
+        "run_close",
+        "run_restore",
     ];
     if !METHODS.contains(&method) {
         return Err(format!("unknown agent method {method}"));

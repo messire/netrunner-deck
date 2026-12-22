@@ -4,10 +4,11 @@
 //! caller is the pane in `HERDR_PANE_ID`. A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
-//! * `work start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M]
+//! * `work start --title T [--key K] [--worktree] [--cwd DIR] [--model M]
 //!   TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
 //!   (default: the caller's workspace and cwd), TASK as its first message;
-//!   prints the new id. With `--key`, a live session the caller started
+//!   prints the new id. T names the task for the user (1-3 words; an agent
+//!   must give it, ADR 0012). With `--key`, a live session the caller started
 //!   under that key gets TASK as its next message instead, and its id is
 //!   printed (one session per piece of work, ADR 0009; keys are per
 //!   caller, ADR 0011). With `--worktree` the session works in a branch
@@ -46,7 +47,8 @@ use std::time::{Duration, Instant};
 
 use deck_agent::work::{
     isolation_conflict, limits_text, list_text, meter_text, parse, same_dir, session_with_key,
-    state_of, task_file_name, task_record, task_text, title_of, wait_code, worktree_branch, Args,
+    state_of, task_file_name, task_record, task_text, title_of, title_problem, wait_code,
+    worktree_branch, Args,
 };
 use serde_json::{json, Value};
 
@@ -267,6 +269,19 @@ fn start(a: &Args) -> Result<Value, String> {
             .map(|d| d.to_string_lossy().into_owned())
             .map_err(|e| format!("no current folder: {e}"))?,
     });
+    // The user tells the tasks apart by name: the agent that splits the
+    // work names each part, once. (The user's own shell may leave it out.)
+    if let Some(me) = &me {
+        let open: Vec<String> = call("deck.agent.titles", json!({ "owner": me }))?["titles"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["title"].as_str().map(str::to_string))
+            .collect();
+        if let Some(why) = title_problem(a.title.as_deref(), &open, a.same_title) {
+            return Err(why);
+        }
+    }
     let title = a.title.clone().unwrap_or_else(|| title_of(&task));
     // Before anything is opened: the server's depth and worker limits.
     call("deck.agent.admit", json!({ "parent": me }))?;
@@ -322,6 +337,7 @@ fn start(a: &Args) -> Result<Value, String> {
         keep_worktree(&w)?;
     }
     keep_record(&id, &kept)?;
+    call("deck.agent.title", json!({ "pane_id": id, "title": title }))?;
     if let Some(model) = &a.model {
         call("deck.agent.set", json!({ "pane_id": id, "model": model }))?;
         std::thread::sleep(Duration::from_millis(300));

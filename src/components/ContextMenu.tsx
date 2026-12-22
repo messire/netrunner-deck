@@ -1,5 +1,5 @@
 import { For, createSignal, onCleanup, onMount } from "solid-js";
-import { MenuRow, createArmed, listenOutsidePress, listenWindowKeys } from "../ui";
+import { MenuRow, createArmed, cursorAfter, listenOutsidePress, listenWindowKeys } from "../ui";
 import Reveal from "./Reveal";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -29,6 +29,10 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
   const armed = arming.armed;
   const [sub, setSub] = createSignal<{ at: number; items: MenuItem[]; x: number; y: number } | null>(null);
 
+  // The keyboard's row, in the menu and in the open submenu (-1: the pointer leads).
+  const [at, setAt] = createSignal(-1);
+  const [subAt, setSubAt] = createSignal(-1);
+
   const click = (item: MenuItem, i: number) => {
     if (item.disabled || item.items) return;
     if (item.danger && armed() !== i) {
@@ -42,6 +46,7 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
     if (!item.items || item.disabled) { setSub(null); return; }
     if (sub()?.at === i) return;
     const r = row.getBoundingClientRect();
+    setSubAt(-1);
     setSub({ at: i, items: item.items, x: r.right + 2, y: r.top - 5 });
   };
 
@@ -54,17 +59,35 @@ export default function ContextMenu(p: { menu: MenuState; onClose: () => void })
   onMount(() => {
     // Keep the menu inside the window.
     place(el, p.menu.x, p.menu.y);
-    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); if (sub()) setSub(null); else p.onClose(); } };
+    const row = (i: number) => el.querySelectorAll<HTMLElement>(":scope > .menu-item")[i];
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") { e.stopPropagation(); if (sub()) setSub(null); else p.onClose(); return; }
+      const s = sub(), inSub = !!s && subAt() >= 0;
+      const list = inSub ? s.items : p.menu.items;
+      const cur = inSub ? subAt() : at();
+      const to = cursorAfter(e.key, cur < 0 && e.key === "ArrowUp" ? 0 : cur, list.length, "wrap");
+      if (to !== null) { if (inSub) setSubAt(to); else { setSub(null); setAt(to); } }
+      else if (e.key === "ArrowLeft" && s) { setSub(null); setAt(s.at); }
+      else if (e.key === "ArrowRight" || e.key === "Enter") {
+        const item = list[cur];
+        if (!item) return;
+        if (inSub) { if (e.key === "Enter" && !item.disabled) { p.onClose(); item.run?.(); } }
+        else if (item.items) { openSub(item, cur, row(cur)); setSubAt(0); }
+        else if (e.key === "Enter") click(item, cur);
+      } else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
     onCleanup(listenWindowKeys(window, onKey));
     onCleanup(listenOutsidePress(window, (t) => el.contains(t) || !!subEl?.contains(t), () => p.onClose()));
   });
 
   const Row = (q: { item: MenuItem; i: number; inSub: boolean }) => (
     <MenuRow list="menu" danger={q.item.danger} disabled={q.item.disabled}
-      state={!q.inSub && armed() === q.i ? "armed" : !q.inSub && sub()?.at === q.i ? "cursor" : undefined}
+      state={!q.inSub && armed() === q.i ? "armed" : (q.inSub ? subAt() : sub()?.at ?? at()) === q.i ? "cursor" : undefined}
       label={!q.inSub && armed() === q.i ? `${lexicon.verbs.confirm}?` : q.item.label}
       hint={q.item.hint || q.item.items ? <>{q.item.hint ?? ""}{q.item.items ? " ▸" : ""}</> : undefined}
-      onPoint={(row) => { if (!q.inSub) openSub(q.item, q.i, row); }}
+      onPoint={(row) => { if (q.inSub) setSubAt(-1); else setAt(-1); if (!q.inSub) openSub(q.item, q.i, row); }}
       onPick={(row) => { if (q.inSub) { if (!q.item.disabled) { p.onClose(); q.item.run?.(); } } else if (q.item.items) openSub(q.item, q.i, row); else click(q.item, q.i); }} />
   );
 

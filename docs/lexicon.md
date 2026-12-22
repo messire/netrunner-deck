@@ -282,6 +282,8 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 | ARCHIVES | RESTORED | an entry that was reopened; v1 has only LINK RESTORED |
 | RIG CONTROL | READING NODE…, NO REMOTE REBOOT | v1 has no such states |
 | UPDATES | STABLE, PREVIEW, ROLL BACK, CHECK NOW, UP TO DATE | the section was asked for; v1 has no words for channels |
+| Reports in a MAIN chat (#58, #59) | REPLY, REPLY TO, CLOSED | named in the issues; v1 has no word for answering. OPEN RUN, CLOSE RUN, RESTORE RUN are v1 verbs and its word for a run |
+| QUICKHACKS slots (#60–#62) | CHANGE ICON, RESET, COPY PATH, MOVE UP, MOVE DOWN, PARAMETERS; the names of the views and icons | named in the issues; plain words, the same in every set |
 | DECK CONFIG › OPTICS (#22, approved 2026-12-16) | OPTICS; rows CHROME, VISION MODE, SLANG; RESET OPTICS | v1 has no word for the appearance settings. OPTICS: the Kiroshi optics through which a netrunner sees the deck; CHROME: the deck's visible chrome; SLANG: street slang, the words the deck uses. Alternatives considered: INTERFACE (plain), SKIN, HUD. The choices are not lexicon words: DARK / LIGHT / SYSTEM are the same in every set, a theme is its product name (NETRUNNER, PLAIN · TEST FIXTURE) and a lexicon set is named by itself (NETRUNNER, STANDARD) |
 
 ## Zen set (ZEN-04 #27)

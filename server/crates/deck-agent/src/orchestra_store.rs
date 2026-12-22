@@ -24,6 +24,7 @@ use serde_json::{json, Value};
 use crate::orchestra::{
     self as rules, CycleStop, Event, Kind, Limits, Results, Stage, State, TurnResult,
 };
+use crate::reports::{Reports, Seen};
 
 /// A slot `work start` was given and has not filled yet.
 const RESERVATION: Duration = Duration::from_secs(90);
@@ -45,6 +46,8 @@ pub struct Store {
     last_cleanup_ms: u64,
     /// Acknowledged events whose owner was nudged to go on (this run).
     resumed: HashSet<String>,
+    /// Which conversation stands behind each worker event (ADR 0012).
+    pub reports: Reports,
     /// The last write that failed, for the server's log.
     pub error: Option<String>,
 }
@@ -65,7 +68,7 @@ fn now_ms() -> u64 {
 
 /// Writes `text` so that a crash leaves the old file or the new one, never
 /// a part: a synced temporary file renamed over it.
-fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
+pub(crate) fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write as _;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -85,6 +88,7 @@ impl Store {
             .map(|t| State::from_json(&t))
             .unwrap_or_default();
         Store {
+            reports: Reports::open(&dir),
             dir,
             limits_file,
             records_dir,
@@ -200,6 +204,36 @@ impl Store {
                 .and_then(Value::as_str)
                 .map(crate::work::title_of),
         }
+    }
+
+    /// The conversation `seen` is a worker's run: known from now on. It is
+    /// named by its key or task unless `work start` named it.
+    pub fn run_open(&mut self, seen: &Seen, title: Option<&str>) {
+        let title = match title {
+            Some(t) => Some(t.to_string()),
+            None if self.reports.run(seen.session).is_none() => self.label_of(seen.pane),
+            None => None,
+        };
+        self.reports.open_run(seen, title, now_ms());
+    }
+
+    /// The words of a recorded event, for the report in the owner's chat.
+    pub fn note_report(
+        &mut self,
+        seen: &Seen,
+        event: &str,
+        turn: u64,
+        kind: Kind,
+        text: Option<&str>,
+    ) {
+        self.run_open(seen, None);
+        self.reports
+            .note(seen.session, event, turn, kind, text, now_ms());
+    }
+
+    /// The owner did not close the worker after all.
+    pub fn not_closing(&mut self, worker: &str) {
+        self.closing.remove(worker);
     }
 
     /// One transition of a worker, for its owner. `false` when the journal
@@ -449,8 +483,22 @@ start again.",
 
     /// A pane was closed for good. A worker's owner gets `closed` (unless
     /// it closed the worker itself); what the pane owned is forgotten.
-    pub fn pane_closed(&mut self, pane: &str, epoch: &str) {
+    pub fn pane_closed(&mut self, pane: &str, epoch: &str, session: Option<&str>) {
         let owner = self.state.owners.get(pane).cloned();
+        if let (Some(session), Some(owner)) = (session, owner.as_deref()) {
+            if !self.closing.contains(pane) {
+                let seen = Seen {
+                    session,
+                    pane,
+                    owner: Some(owner),
+                };
+                let id = rules::closed_event_id(pane, epoch);
+                self.note_report(&seen, &id, 0, Kind::Closed, None);
+            }
+        }
+        if let Some(session) = session {
+            self.reports.closed(session, now_ms());
+        }
         let by_owner = self.closing.remove(pane);
         let mut changed = false;
         if let Some(owner) = owner {
@@ -654,8 +702,8 @@ mod tests {
         s.adopt_owner("b", Some("m"));
         s.keep_result("a", "e/1", Some("x"), false);
         s.seen("m", &["b".to_string()], true);
-        s.pane_closed("a", "e1");
-        s.pane_closed("b", "e1");
+        s.pane_closed("a", "e1", None);
+        s.pane_closed("b", "e1", None);
         let line = s.take_signal("m").unwrap();
         assert!(line.contains("a was closed") && !line.contains("b was"));
         // Its results stay for the owner to read.
@@ -664,7 +712,7 @@ mod tests {
         s.adopt_owner("a", Some("m"));
         assert!(s.result_of("a", 1).is_none());
         // The owner goes: nothing is left to tell it.
-        s.pane_closed("m", "e1");
+        s.pane_closed("m", "e1", None);
         assert!(s.take_signal("m").is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -773,7 +821,7 @@ mod tests {
         s.worker_event("w", "m", "w/e/1".into(), 1, Kind::Completed);
         s.seen("other", &["w".to_string()], true);
         assert_eq!(s.stage_of("w/e/1"), Some(Stage::Recorded));
-        s.pane_closed("w", "e");
+        s.pane_closed("w", "e", None);
         assert!(s.take_signal("m").unwrap().contains("w was closed"));
         let _ = std::fs::remove_dir_all(dir);
     }

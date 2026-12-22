@@ -1,6 +1,7 @@
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { accountName, type AutoSwitch, type Switched } from "./accountPrefs";
 import { invoke, listen } from "./tauri";
+import type { Reports } from "./reports";
 import { mergeTrees, splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -203,7 +204,9 @@ export interface MachineJob {
 
 /** A harness entry pinned to the QUICKHACKS panel. */
 /** `server`: the server whose harness it was pinned from (none: one on this computer, pinned before servers). */
-export interface Hack { id: string; name: string; kind: string; source: "personal" | "project"; repo_key?: string | null; repo_name?: string | null; path: string; description?: string | null; argument_hint?: string | null; server?: string | null }
+export interface Hack { id: string; name: string; kind: string; source: "personal" | "project"; repo_key?: string | null; repo_name?: string | null; path: string; description?: string | null; argument_hint?: string | null; server?: string | null;
+  /** `quickhack.<name>` (src/theme/quickhackIcons.ts); absent or unknown shows the default one. */
+  icon?: string | null }
 export interface HacksSaved { hacks: Hack[]; collapsed: boolean }
 export interface WorktreeInfo { path: string; branch?: string | null; is_bare: boolean; is_detached: boolean; is_prunable: boolean; is_linked_worktree: boolean; open_workspace_id?: string | null; label: string }
 export interface QuickhackEvent { run: string; stage: "workspace" | "shell" | "agent" | "prompt" | "done" | "error"; detail: unknown }
@@ -265,6 +268,24 @@ export const api = {
   agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart" | "attach" | "main", params: Record<string, unknown> = {}) => {
     const { server, id } = splitId(paneKey);
     return invoke<unknown>("agent_call", { server: srv(server), method, params: { ...params, pane_id: id } });
+  },
+  /**
+   * Worker reports (ADR 0012), asked of the server of the chat they stand in, by event id.
+   * The pane ids that come back are tagged. `reply` answers one, `runClose` / `runRestore` act on its run.
+   */
+  reports: async (chatKey: string, events: string[]): Promise<Reports> => {
+    const { server } = splitId(chatKey);
+    const r = await invoke<{ reports: Reports }>("agent_call", { server: srv(server), method: "reports", params: { events } });
+    return Object.fromEntries(Object.entries(r.reports ?? {}).map(([k, v]) => [k, { ...v, pane_id: v.pane_id && server ? tagId(server, v.pane_id) : v.pane_id }]));
+  },
+  reportReply: (chatKey: string, params: { event: string; text: string; images: unknown[]; quote?: string; reply_id: string }) =>
+    invoke<{ queued?: boolean; repeated?: boolean }>("agent_call", { server: srv(splitId(chatKey).server), method: "reply", params }),
+  /** `working`: nothing was closed yet; ask the user, then call again with `stop`. */
+  runClose: (chatKey: string, event: string, stop = false) =>
+    invoke<{ state: "closed" | "working"; title?: string }>("agent_call", { server: srv(splitId(chatKey).server), method: "run_close", params: { event, stop } }),
+  runRestore: (chatKey: string, event: string) => {
+    const { server, id } = splitId(chatKey);
+    return invoke<{ pane_id: string; existing: boolean; starting?: boolean }>("agent_call", { server: srv(server), method: "run_restore", params: { event, owner: id } });
   },
   /** Stream a headless pane's events (`onAgent`) until `agentUnwatch`. */
   agentWatch: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<void>("agent_watch", { server: srv(server), paneId: id }); },

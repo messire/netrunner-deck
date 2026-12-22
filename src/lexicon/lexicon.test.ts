@@ -176,7 +176,7 @@ const ALLOWED: [file: RegExp, text: RegExp, why: string][] = [
 describe("app-owned copy", () => {
   const files = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
   // Out of the check: the lexicon itself, tests, and the synthetic data of the browser stand-in.
-  const own = Object.entries(files).filter(([f]) => f.startsWith("../") && !/\.test\.|\.d\.ts$|\/tauri\.ts$/.test(f));
+  const own = Object.entries(files).filter(([f]) => f.startsWith("../") && !/\.test\.|\.d\.ts$|\/(tauri|standin-reports)\.ts$/.test(f));
 
   it("has no old words and no canonical word spelled outside the lexicon", () => {
     expect(own.length).toBeGreaterThan(50);

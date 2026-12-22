@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Hack, HarnessRepo, WorktreeInfo } from "./api";
-import { filterItems, hackFrom, hackItemIn, hackPrompt, hackable, launchLabel, transferHack, worktreeChoices } from "./quickhacks";
+import { filterItems, hackFacts, hackFrom, hackItemIn, hackPrompt, hackable, hacksViewOf, launchLabel, moveHack, sharesName, transferHack, withIcon, worktreeChoices } from "./quickhacks";
 
 const item = (kind: string, name: string, description = "", argument_hint?: string) => ({ kind, name, path: `/${name}.md`, size: 1, mtime_ms: 0, local: false, tags: [], description, argument_hint });
 const repo: HarnessRepo = { key: "atlas", name: "Atlas", root: "C:/r", personal: false, exists: true, items: [item("skill", "weekly-report", "Report", "<period>"), item("command", "git/sync"), item("agent", "x"), item("claude_md", "CLAUDE.md")] };
@@ -54,5 +54,39 @@ describe("quickhacks COPY TO / MOVE TO", () => {
     const out = transferHack(hacks, "b", "remote", true, there);
     expect(out.map((h) => [h.id, h.server])).toEqual([["a", "local"], ["b", "remote"]]);
     expect(out[1].path).toBe("C:/x/weekly-report");
+  });
+});
+
+describe("quickhacks slots (#60-#62)", () => {
+  const hack = (id: string, o: Partial<Hack> = {}): Hack => ({ id, name: id, kind: "skill", source: "personal", path: `/${id}.md`, server: "s1", argument_hint: "<a>", ...o });
+  const all = [hack("a"), hack("x", { server: "s2" }), hack("b"), hack("c")];
+  const s1 = all.filter((h) => h.server === "s1");
+
+  it("a new slot has the default icon; a changed one changes nothing else", () => {
+    expect(hackFrom(repo, repo.items[0]).icon).toBe("quickhack.report");
+    const out = withIcon(all, "b", "quickhack.fire");
+    expect(out.map((h) => h.id)).toEqual(["a", "x", "b", "c"]);
+    expect(out[2]).toEqual({ ...all[2], icon: "quickhack.fire" });
+    expect(out[0]).toBe(all[0]);
+    expect(transferHack(out, "b", "s2", false, undefined).find((h) => h.server === "s2" && h.name === "b")?.icon).toBe("quickhack.fire");
+  });
+  it("moves past its neighbour on the same server, not past another server's slot between them", () => {
+    expect(moveHack(all, "b", -1, s1).map((h) => h.id)).toEqual(["b", "x", "a", "c"]);
+    expect(moveHack(all, "a", -1, s1)).toBe(all);
+    expect(moveHack(all, "c", 1, s1)).toBe(all);
+  });
+  it("the remembered view, Compact when there is none", () => {
+    expect(["icons", "compact", "text", null, "wall"].map(hacksViewOf)).toEqual(["icons", "compact", "text", "compact", "compact"]);
+  });
+  it("the tooltip has only what is known, the arguments as written", () => {
+    const hint = "<from 2026-11-01T00:00> <to> [--channel #a|#b]";
+    expect(hackFacts(hack("a", { argument_hint: hint, description: " One. " }), undefined)).toEqual({ name: "/a", source: "personal", missing: false, description: "One.", params: hint });
+    expect(hackFacts(hack("a", { argument_hint: undefined }), [])).toEqual({ name: "/a", source: "personal", missing: true, description: "", params: "" });
+    // What an old pin did not keep comes from the harness.
+    expect(hackFacts(hack("weekly-report", { source: "project", repo_name: "Atlas", argument_hint: null }), [repo])).toMatchObject({ source: "Atlas", missing: false, description: "Report", params: "<period>" });
+  });
+  it("says where a slot is from only when another one has its name", () => {
+    const two = [hack("a", { name: "review" }), hack("b", { name: "review", source: "project", repo_name: "Atlas" }), hack("c")];
+    expect(two.map((h) => sharesName(h, two))).toEqual([true, true, false]);
   });
 });

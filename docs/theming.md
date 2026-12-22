@@ -111,6 +111,14 @@ screens (src/components, App.tsx): layout and logic only
 5. Look at it: `npm run dev`, DECK CONFIG › OPTICS (Standard: PREFERENCES ›
    APPEARANCE). The family is offered there without any change to the screen.
 
+Optional: `quickhacks`, the family's drawing of the twenty QUICKHACKS icons
+(#60), made with `quickhackArt(frame, file)`. A slot stores only a key
+(`quickhack.<name>`, the list is in `src/theme/quickhackIcons.ts`), so a theme
+switch keeps the choice. The files (`src/assets/quickhacks/<family>/<name>.svg`)
+are one-colour masks filled with the text colour, one set for both modes;
+`frame: "chip"` puts each into a chip with contacts that `styles.css` draws. A
+family without its own set shows the default family's.
+
 A family may have only one mode. It is then not offered for the other; a user
 who asked for that mode sees the family's own mode, and their choice is kept.
 

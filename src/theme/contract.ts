@@ -15,6 +15,8 @@
  * src/theme/engine.ts, so there is one source for CSS and JS.
  */
 
+import type { QuickhackArt } from "./quickhackIcons";
+
 /**
  * What a token's value is; validation and the JS adapters go by it. `paint` is a
  * fill that may be a colour or a gradient (a flat theme gives a plain colour).
@@ -326,6 +328,8 @@ export interface ThemeFamily {
    * Netrunner's words when absent). An explicit choice always wins and is never reset (#40).
    */
   lexicon?: string;
+  /** Its drawing of the QUICKHACKS icons (#60), the same in both modes. A family without one shows the default family's. */
+  quickhacks?: QuickhackArt;
   /** A family may lack a mode; it is then not offered for that mode. */
   variants: Partial<Record<ColorMode, ThemeVariant>>;
 }

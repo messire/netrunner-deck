@@ -1,7 +1,7 @@
 import { Show, splitProps, type JSX } from "solid-js";
 
 /** What the button does, never where it stands. */
-export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger" | "success";
+export type ButtonVariant = "primary" | "secondary" | "quiet" | "danger" | "success" | "caution";
 /** `compact` is for dense rows only. */
 export type ControlSize = "normal" | "compact";
 

@@ -17,9 +17,11 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive, t
 import AgentsPanel from "./AgentsPanel";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
+import { ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
+import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, withReply, type ReplyDraft, type ReplyDrafts, type Reports } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, CardActions, KeyButton, Option, cursorAfter, type ButtonVariant } from "../ui";
+import { ActionCard, Button, CardActions, Dialog, KeyButton, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
 const MODE_VARIANT: Record<string, ButtonVariant> = {
@@ -54,6 +56,16 @@ const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { asy
  * and pasted-image thumbnails live here and come back when its tab is selected.
  */
 const drafts = new Map<string, { text: string; pasted: string[] }>();
+/**
+ * What each chat's input answers instead of its own run (src/reports.ts), the
+ * chats whose answer is on its way, and the chat whose answer just arrived.
+ * Kept here like the drafts: the answer goes on while another tab is shown.
+ */
+const [replies, setReplies] = createSignal<ReplyDrafts>({});
+const [replying, setReplying] = createSignal<ReadonlySet<string>>(new Set());
+const [delivered, setDelivered] = createSignal<{ pane: string } | null>(null);
+/** What the server last said about each chat's reports, so a tab switched back shows its titles at once. */
+const knownReports = new Map<string, Reports>();
 /** Sent messages the transcript does not show yet, per pane (kept while another tab is shown). */
 const pendings = new Map<string, Pending[]>();
 /**
@@ -117,7 +129,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** Headless: the sign-in card, when the session's machine has no usable Claude login. */
   signIn?: () => JSX.Element | null;
   /** Headless: what the sessions this one started (at any depth) wait on, to be answered here. */
-  crewAsks?: () => { paneId: string; name: string; asks: Ask[] }[] }) {
+  crewAsks?: () => { paneId: string; name: string; asks: Ask[] }[];
+  /** Go to a run's tab (OPEN RUN under its report). */
+  onOpenRun?: (paneId: string) => void;
+  /** A run was closed or brought back from its report. */
+  onRunsChanged?: () => void;
+  /** A run is being brought back on this chat's server: its new tab is not a new chat. */
+  onRestoring?: (server: string, on: boolean) => void }) {
   const headless = () => !!p.agent;
   const live = () => p.agent?.();
   // The chat is folded incrementally: only new transcript blocks are pushed,
@@ -171,7 +189,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // `※ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
   // Editing a sent message (headless): the message, and where the
   // conversation goes back to (`at`, null = it was the first message).
-  const [editing, setEditing] = createSignal<{ key: string; at: string | null; before: string } | null>(null);
+  const [editing, setEditing] = createSignal<{ key: string; at: string | null; before: string; head?: string } | null>(null);
   // Sent an edit: the edited message and what followed it are hidden until
   // the transcript has the new branch (the builder drops the old one then).
   const [cut, setCut] = createSignal<string | null>(null);
@@ -183,6 +201,114 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   });
   createEffect(on(() => chat().items, (items) => { const k = cut(); if (k && !items.some((it) => it.key === k)) setCut(null); }));
   createEffect(on(() => p.paneId, () => { setEditing(null); setCut(null); }, { defer: true }));
+
+  // Reports of the runs this chat started (ADR 0012): the server says which
+  // run is behind each one, what it is called now and whether it is still
+  // open. Asked again when a report comes, when the tree changes (a run was
+  // renamed, closed, restored, restarted) and after what is done here.
+  const isMain = () => !!p.tree?.roles?.some((r) => r.pane_id === p.paneId && r.main);
+  const events = createMemo(() => (headless() ? eventsOf(chat().items) : []), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  const feed = () => isMain() || events().length > 0;
+  const [reports, setReports] = createSignal<Reports>(knownReports.get(p.paneId) ?? {});
+  const report = (event: string | undefined) => (event ? reports()[event] : undefined);
+  const readReports = async () => {
+    const pane = p.paneId, ids = events();
+    if (!ids.length) return;
+    try {
+      const got = await api.reports(pane, ids);
+      knownReports.set(pane, got);
+      if (!disposed && pane === p.paneId) setReports(got);
+    } catch { /* an older server, or no link: the last answer stays, without one there are no actions */ }
+  };
+  const readReportsSoon = debounceTrailing(() => { void readReports(); }, 200);
+  onCleanup(() => readReportsSoon.cancel());
+  createEffect(on(() => p.paneId, (pane) => setReports(knownReports.get(pane) ?? {}), { defer: true }));
+  createEffect(on(() => [events(), p.tree], () => readReportsSoon()));
+
+  /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
+  const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, "closing" | "restoring">>>({});
+  const [runError, setRunError] = createSignal<Readonly<Record<string, string>>>({});
+  const [stopAsk, setStopAsk] = createSignal<{ event: string; title: string } | null>(null);
+  const onRun = async (event: string, doing: "closing" | "restoring", work: () => Promise<void>) => {
+    const run = report(event)?.run;
+    if (!run || runBusy()[run]) return;
+    setRunBusy((m) => ({ ...m, [run]: doing }));
+    setRunError(({ [run]: _, ...rest }) => rest);
+    try { await work(); } catch (e) { setRunError((m) => ({ ...m, [run]: reasonOf(e) })); }
+    await readReports();
+    p.onRunsChanged?.();
+    setRunBusy(({ [run]: _, ...rest }) => rest);
+  };
+  const closeRun = async (event: string, stop = false) => {
+    let working: string | null = null;
+    await onRun(event, "closing", async () => {
+      const r = await api.runClose(p.paneId, event, stop);
+      if (r.state === "working") working = r.title ?? report(event)?.title ?? "";
+    });
+    if (working !== null && !disposed) setStopAsk({ event, title: working });
+  };
+  const restoreRun = (event: string) => onRun(event, "restoring", async () => {
+    const pane = p.paneId;
+    p.onRestoring?.(serverOf(pane), true);
+    try {
+      await api.runRestore(pane, event);
+      // Its host may still be starting when the server answers.
+      for (let n = 0; n < 20 && !disposed && pane === p.paneId; n++) {
+        await readReports();
+        if (report(event)?.state === "open") break;
+        await new Promise((r) => setTimeout(r, 1500));
+      }
+    } finally { p.onRestoring?.(serverOf(pane), false); }
+  });
+
+  // Answering one report: the input stays the same, what it sends goes to the report's run.
+  const replyTo = () => replies()[p.paneId];
+  const replySending = () => replying().has(p.paneId);
+  const startReply = (event: string, quote: string, own: boolean) => {
+    if (!actionsOf(report(event)).reply || replySending()) return;
+    cancelEdit();
+    setReplies((all) => withReply(all, p.paneId, { event, quote, own }));
+    input.focus();
+  };
+  const dropReply = () => { if (!replySending()) setReplies((all) => withReply(all, p.paneId, null)); input.focus(); };
+  const sendReply = async (to: ReplyDraft, body: { text: string; images: unknown[] }, sent: Attachment[]) => {
+    const pane = p.paneId;
+    const known = report(to.event);
+    const tried = attemptOf(to, JSON.stringify(body), () => `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
+    const draft: ReplyDraft = { ...to, tried, error: undefined };
+    setReplies((all) => withReply(all, pane, draft));
+    if (known?.state === "closed") { setReplies((all) => afterReply(all, pane, draft, wording.comms.replyClosed(known.title))); return; }
+    setReplying((s) => new Set(s).add(pane));
+    try {
+      await api.reportReply(pane, { event: to.event, ...body, ...(to.own ? { quote: to.quote } : {}), reply_id: tried.id });
+      setReplies((all) => afterReply(all, pane, draft));
+      setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !sent.includes(a)) }));
+      drafts.delete(pane);
+      setDelivered({ pane });
+    } catch (e) {
+      setReplies((all) => afterReply(all, pane, draft, reasonOf(e)));
+    } finally {
+      setReplying((s) => { const n = new Set(s); n.delete(pane); return n; });
+      void readReports();
+    }
+  };
+  createEffect(on(delivered, (d) => {
+    if (d?.pane !== p.paneId) return;
+    setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
+    input.style.height = "";
+  }, { defer: true }));
+  const titleTip = createTip<string>();
+  /** The row of actions for a message about the report `event`; `words`: the owner's own message, quoted instead of the report. */
+  const acts = (event: string, words?: string) => (
+    <Show when={report(event)}>{(r) => (
+      <RunActs report={r()} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
+        onReply: () => startReply(event, words ?? (r().text?.trim() || wording.comms.report[r().type]), words !== undefined),
+        onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
+        onClose: () => void closeRun(event),
+        onRestore: () => void restoreRun(event),
+      }} />
+    )}</Show>
+  );
   const footers = createMemo(() => turnFooters(shown()));
   // The meter after a turn (ADR 0007): context used / window on every turn;
   // the plan's 5-hour use on the last one (live, or the server's figure).
@@ -253,7 +379,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const enters = (it: ChatItem): boolean => {
     const fresh = !known.has(it.key);
     known.add(it.key);
-    if (calm || !fresh || (it.kind !== "assistant" && it.kind !== "tools")) return false;
+    if (calm || !fresh || (it.kind !== "assistant" && it.kind !== "tools" && it.kind !== "report")) return false;
     if (it.kind === "assistant" && streamedHead && it.text.trim().startsWith(streamedHead)) return false;
     return true;
   };
@@ -338,7 +464,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** A sent message into the input, to be changed and sent again in its place. */
   const startEdit = (it: ChatItem) => {
     if (it.kind !== "user" || it.at === undefined) return;
-    setEditing({ key: it.key, at: it.at, before: editing() ? editing()!.before : draft() });
+    if (replySending()) return;
+    setReplies((all) => withReply(all, p.paneId, null));
+    setEditing({ key: it.key, at: it.at, before: editing() ? editing()!.before : draft(), head: it.reply?.head });
     setDraft(it.text);
     queueMicrotask(() => { grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
   };
@@ -362,17 +490,19 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   let typing = false;
   const send = async () => {
     const text = draft().trim();
-    if (!canSend() || typing) return;
+    if (!canSend() || typing || replySending()) return;
     if (headless()) {
       const images = pasted().map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ media_type: m[1], data: m[2] }));
       const list = files();
       if (list.some((a) => a.error)) { setError(wording.comms.uploadFailed); return; }
       if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
       const pane = p.paneId;
+      const to = replyTo();
+      if (to) { await sendReply(to, { text: withAttachments(text, list.map((a) => a.path!)), images }, list); return; }
       const edit = editing();
       // Shown at once, dimmed; the input is free for the next message.
       const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, images: pasted(), files: list.map((a) => a.name), at: Date.now(), state: "sending" };
-      const body = { text: withAttachments(text, list.map((a) => a.path!)), images };
+      const body = { text: (edit?.head ?? "") + withAttachments(text, list.map((a) => a.path!)), images };
       setPend((l) => [...l, msg], pane);
       bodies.set(msg.id, body);
       lastSent = text;
@@ -474,6 +604,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     else if (e.key === "Backspace" && !draft() && pasted().length) { e.preventDefault(); dropLastImage(); }
     else if (e.key === "Escape") {
       if (editing()) { e.preventDefault(); cancelEdit(); return; }
+      if (replyTo()) { e.preventDefault(); dropReply(); return; }
       if (headless()) void interrupt(); else void api.sendKeys(p.paneId, ["escape"]).catch(() => {});
     }
   };
@@ -613,7 +744,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     try { await api.agentCall(p.paneId, "interrupt"); } catch (e) { setError(String(e)); return; }
     // Like Claude Code: the message the stopped turn answered goes back to
     // the input, to be added to and sent again in its place.
-    if (!wasWorking || editing() || draft().trim()) return;
+    if (!wasWorking || editing() || replyTo() || draft().trim()) return;
     const last = [...chat().items].reverse().find((it) => it.kind === "user");
     if (last && last.kind === "user" && last.at !== undefined) startEdit(last);
   };
@@ -710,7 +841,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       </Reveal>
       <div class="chat-row">
       <div class="pane-body">
-        <div class="chat-log" ref={scroller} onScroll={onScroll}>
+        <div class={`chat-log${feed() ? " feed" : ""}`} ref={scroller} onScroll={onScroll}>
           <Show when={truncated()}><div class="chat-note chat-older">
             <Show when={!older()} fallback={<span>· loading {older() === "all" ? "the whole history" : "earlier messages"}… ·</span>}>
               <span class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}>↑ earlier messages</span>
@@ -724,7 +855,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div></Show>
           <For each={shown()}>{(it, i) => (
             <>
-              <Item it={it} enter={enters(it)} editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} />
+              <Show when={it.kind === "report" ? it : null} keyed fallback={<Item it={it} enter={enters(it)} feed={feed()} tip={titleTip}
+                title={it.kind === "assistant" ? report(it.about)?.title : undefined}
+                acts={it.kind === "assistant" && it.about && !it.summary ? acts(it.about, it.text) : undefined}
+                editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} />}>{(rep) => (
+                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} clock={clock} md={md} tip={titleTip} enter={enters(rep)} acts={acts(rep.note.event)} />
+              )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
                   <div class="turn-foot">※ {fmtDuration(f().ms)} · {wording.comms.turnComplete} {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
@@ -734,7 +870,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           )}</For>
           <Show when={streaming()}>{(text) => (
             <div class={`msg agent live${calm ? "" : " msg-enter"}`}><div class="bub">
-              <div class="who">CLAUDE <span class="when">{status() === "idle" ? "" : "writing…"}</span></div>
+              <Show when={feed()} fallback={<div class="who">CLAUDE <span class="when">{status() === "idle" ? "" : "writing…"}</span></div>}>
+                <Who title={report(chat().about)?.title} when={status() === "idle" ? "" : "writing…"} tip={titleTip} />
+              </Show>
               <div class="mdtext" innerHTML={md(text())} />
             </div></div>
           )}</Show>
@@ -809,6 +947,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <Show when={editing()}>
           <div class="chat-editing"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span></div>
         </Show>
+        <Show when={replyTo()}>{(d) => <ReplyBar draft={d()} report={report(d().event)} sending={replySending()} onDrop={dropReply} />}</Show>
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
@@ -838,10 +977,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             )}</Show>
             <Show when={ghost()}>{(g) => <div class="ghost">{g()} <kbd onClick={takeGhost} title="take the suggestion (or press Tab)">TAB</kbd></div>}</Show>
             <div class="chat-hl" ref={hl} aria-hidden="true"><For each={codeSpans(draft())}>{(s) => (s.kind === "text" ? s.text : <mark>{s.text}</mark>)}</For>{"\n"}</div>
-            <textarea ref={input} rows={1} value={draft()} placeholder={ghost() ? "" : "message"}
+            <textarea ref={input} rows={1} value={draft()} readOnly={replySending()} placeholder={ghost() ? "" : "message"}
               onInput={(e) => { setDraft(e.currentTarget.value); histAt = -1; grow(); }} onScroll={syncHl} onKeyDown={onKey} onPaste={onPaste} spellcheck={false} />
           </div>
-          <KeyButton class="chat-send" keyName={wording.comms.sendKey} label={wording.comms.send} shortcut="Enter" disabled={!canSend()}
+          <KeyButton class="chat-send" keyName={wording.comms.sendKey} label={wording.comms.send} shortcut="Enter" disabled={!canSend() || replySending()}
             onClick={() => { void send(); input.focus(); }} />
         </div>
         <div class="chat-hints">
@@ -855,6 +994,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div>
         </Show>
       </div>
+      <Reveal as="window" when={stopAsk()}>{(a) => {
+        const { event, title } = a();
+        let keep: HTMLButtonElement | undefined;
+        return (
+          <Dialog onClose={() => setStopAsk(null)} label={wording.comms.stopTitle} title={wording.comms.stopTitle} initialFocus={() => keep}
+            actions={<><Button ref={keep} onClick={() => setStopAsk(null)}>{lexicon.verbs.cancel}</Button>
+              <Button variant="danger" onClick={() => { setStopAsk(null); void closeRun(event, true); }}>{wording.comms.stopConfirm}</Button></>}>
+            <div class="wiz-desc">{wording.comms.stopText(title)}</div>
+          </Dialog>
+        );
+      }}</Reveal>
+      {titleTip.view("top", (t) => t)}
       <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} onClose={() => setAgentsOpen(false)} /></Reveal>
       </div>
     </div>
@@ -870,13 +1021,16 @@ function UserText(p: { text: string }) {
   return <For each={spans()}>{(s) => (s.kind === "text" ? s.text : s.kind === "code" ? <code>{codeBody(s)}</code> : <pre class="ublock"><code>{codeBody(s)}</code></pre>)}</For>;
 }
 
-function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void }) {
+function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void;
+  /** An orchestrator's chat: each of Claude's messages names the task it is about, when it is about one. */
+  feed?: boolean; title?: string; tip: TitleTip; acts?: JSX.Element }) {
   const it = p.it;
   switch (it.kind) {
     case "user":
       return (
         <div class={`msg user${p.editing ? " editing" : ""}`}><div class="bub">
           <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show></div>
+          <Show when={it.reply}>{(r) => <div class="uquote">{r().quote}</div>}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
           <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
@@ -885,12 +1039,16 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
     case "assistant":
       return (
         <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}`}><div class="bub">
-          <div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>
+          <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>}>
+            <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show></Who>
+          </Show>
           <div class="mdtext" innerHTML={md(it.text)} />
+          {p.acts}
         </div></div>
       );
     case "compact":
       return <Compact text={it.text} ts={it.ts} />;
+    case "report": return null; // drawn by ReportCard
     case "tools":
       return <ToolRun calls={it.calls} enter={p.enter} />;
     case "system":

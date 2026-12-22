@@ -102,6 +102,12 @@ Deck (Tauri: Rust + Solid)
 тестами), привязка к серверу — `server/src/api/agent.rs`. Deck только показывает: группа MAIN
 наверху сервера, воркеры вложены под владельца (`src/tree.ts`, `buildForest`).
 
+Отчёты воркеров в чате MAIN (ADR 0012): под каждым отчётом можно ответить этому воркеру, открыть,
+закрыть и вернуть его. Связь держит сервер: id события → id сессии Claude → её вкладка сейчас
+(`server/crates/deck-agent/src/reports.rs`, методы — `server/src/api/agent/runs.rs`). Deck шлёт
+только id события (`src/reports.ts`, `src/components/RunReport.tsx`), по названиям и тексту
+получатель не ищется.
+
 ## Аккаунты
 
 - Каждая машина хранит свои аккаунты Claude (`server/crates/deck-accounts`, слоты в

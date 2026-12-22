@@ -39,6 +39,10 @@ pub struct Hack {
     /// pinned before hacks had a server, from this computer's harness).
     #[serde(default)]
     pub server: Option<String>,
+    /// The key of its icon (`quickhack.<name>`; Deck shows the default for
+    /// `None` and for a key it does not know). The picture is the theme's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
     /// Fields a newer Deck wrote: kept as they are, so running an older
     /// Deck on the same data never drops them (a hack's `server` was lost
     /// that way).
@@ -398,6 +402,22 @@ mod tests {
         let back = serde_json::to_value(&saved).unwrap();
         assert_eq!(back["hacks"][0]["pinned_by"], "later");
         assert_eq!(back["view"], "v");
+    }
+
+    /// A slot's icon is a key that Deck gives a picture for: an old file has
+    /// none and gets none, a chosen one comes back as it was.
+    #[test]
+    fn a_slots_icon_is_kept_and_an_old_file_stays_as_it_was() {
+        let text = r#"{"hacks":[{"id":"old","name":"x","kind":"skill","source":"personal","path":"/p"},{"id":"new","name":"y","kind":"skill","source":"personal","path":"/q","icon":"quickhack.fire"}],"collapsed":false}"#;
+        let saved: Saved = serde_json::from_str(text).unwrap();
+        assert_eq!(saved.hacks[0].icon, None);
+        let back = serde_json::to_value(&saved).unwrap();
+        assert!(back["hacks"][0].get("icon").is_none());
+        assert_eq!(back["hacks"][1]["icon"], "quickhack.fire");
+        assert_eq!(
+            serde_json::from_value::<Saved>(back).unwrap().hacks,
+            saved.hacks
+        );
     }
 
     /// A folder that exists only on the server's machine (here: nowhere on

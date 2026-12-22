@@ -475,6 +475,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .chat .stat-blocked{color:var(--status-run-blocked)}.chat .stat-working{color:var(--status-run-working-soft)}.chat .stat-idle{color:var(--status-run-idle-soft)}
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
 .chat-log{min-height:0;overflow:auto;padding:14px 14px 10px 14px;display:flex;flex-direction:column;gap:10px;--dim:var(--text-dim)}
+/* A message never gives way: one that slid in clips (msg-enter), so a full log would squeeze it to its header. */
+.chat-log>*{flex-shrink:0}
 .chat-log>:first-child{margin-top:auto}
 .chat-log{scrollbar-width:thin;scrollbar-color:var(--scrollbar-thumb) transparent;user-select:text}
 .msg{display:flex;min-width:0}
@@ -822,25 +824,63 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .hacks.closed{align-items:stretch}
 /* mist over the panel's picture (a family without one has no layer); under the list, never in the way of the pointer */
 .hacks:before{content:"";position:absolute;left:0;right:0;bottom:0;height:var(--backdrop-aside-mist-height);z-index:-1;pointer-events:none;background:var(--backdrop-aside-mist) center bottom/100% 100% no-repeat;opacity:.6}
-.hk-head{display:flex;align-items:center;gap:10px;padding:8px 10px 0 6px;flex:none}
+.hk-head{display:flex;align-items:center;gap:4px;padding:8px 10px 0 6px;flex:none}
 .hk-rail{flex:1;display:flex;flex-direction:column;align-items:center;gap:10px;padding-top:14px;cursor:pointer;color:var(--text-muted);font:var(--weight-strong) var(--size-label-tiny) var(--font-display);letter-spacing:var(--tracking-display)}
 .hk-rail span{writing-mode:vertical-rl;transform:rotate(180deg)}
 .hk-rail b{color:var(--text-figure)}
 .hk-list{flex:1;overflow:auto;padding:6px 10px 10px;display:flex;flex-direction:column;gap:8px;min-height:0}
 .hk-empty{color:var(--text-muted);text-align:center;letter-spacing:var(--tracking-label);font-size:var(--size-label);padding:24px 8px;line-height:var(--leading-loose)}
-.hk{position:relative;isolation:isolate;--pc:var(--command-card-line);--pf:var(--surface-plate-soft)}
+/* Slots (#61). Compact and Text: one plate a row, its actions beside the button. Icons: a grid, the actions in the slot's menu. */
+.hk-set{display:flex;flex-direction:column;gap:5px}
+.hk-set.as-icons{display:grid;grid-template-columns:repeat(auto-fill,minmax(44px,1fr));gap:6px;justify-items:center;padding-top:6px}
+.hk{position:relative;isolation:isolate;display:flex;align-items:center;min-width:0;--pc:var(--command-card-line);--pf:var(--surface-plate-soft)}
 .hk.personal{--pc:var(--command-card-line-personal)}
-/* two clipped layers: the border colour, and the fill 1px inside — an exact 1px edge along the chamfer too */
-.hk:after{content:"";position:absolute;inset:0;z-index:-2;background:var(--pc);clip-path:polygon(var(--cut-card) 0,100% 0,100% 100%,0 100%,0 var(--cut-card));mask:var(--mask-plate) 0 0/100% 100% no-repeat}
-.hk:before{content:"";position:absolute;inset:1px;z-index:-1;background:var(--pf);clip-path:polygon(calc(var(--cut-card) * 10.6 / 11) 0,100% 0,100% 100%,0 100%,0 calc(var(--cut-card) * 10.6 / 11));mask:var(--mask-plate) 0 0/100% 100% no-repeat}
-.hk:hover{--pc:var(--accent-highlight);--pf:var(--command-card-fill-hover)}
-.hk-btn{display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;text-align:left;background:none;border:0;color:var(--text-default);padding:8px 12px 9px 14px;cursor:pointer;font:inherit}
-.hk-n{font:var(--weight-strong) var(--size-heading-large) var(--font-display);color:var(--text-accent);letter-spacing:var(--tracking-meta)}
-.hk:hover .hk-n{color:var(--text-highlight)}
-.hk-s{font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}.hk-s i{color:var(--entity-command);font-style:normal}
-.hk-d{font:var(--size-label) var(--font-text);color:var(--text-default);opacity:.75;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.hk-ops{position:absolute;top:4px;right:6px;display:none;gap:2px}
-.hk:hover .hk-ops{display:flex}
+/* the edge is a ring (its middle cut out, an exact 1px along the chamfer too), so a see-through fill shows the panel and not the edge's colour */
+.hk-set:not(.as-icons)>.hk:after{content:"";position:absolute;inset:0;z-index:-1;background:var(--pc);mask:var(--mask-plate) 0 0/100% 100% no-repeat;clip-path:polygon(evenodd,var(--cut-card) 0,100% 0,100% 100%,0 100%,0 var(--cut-card),var(--cut-card) 0,calc(var(--cut-card) + .414px) 1px,calc(100% - 1px) 1px,calc(100% - 1px) calc(100% - 1px),1px calc(100% - 1px),1px calc(var(--cut-card) + .414px),calc(var(--cut-card) + .414px) 1px)}
+.hk-set:not(.as-icons)>.hk:before{content:"";position:absolute;inset:0;z-index:-2;background:var(--pf);clip-path:polygon(var(--cut-card) 0,100% 0,100% 100%,0 100%,0 var(--cut-card));mask:var(--mask-plate) 0 0/100% 100% no-repeat}
+.hk:hover,.hk:focus-within{--pc:var(--accent-highlight);--pf:var(--command-card-fill-hover)}
+.hk-btn{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:32px;text-align:left;background:none;border:0;color:var(--text-accent);padding:3px 10px 3px 12px;cursor:pointer;font:inherit}
+.hk-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.hk-set.as-icons .hk-btn{flex:none;min-height:0;padding:0;position:relative}
+.hk-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:var(--weight-strong) var(--size-heading-large) var(--font-display);color:var(--text-accent);letter-spacing:var(--tracking-meta)}
+.hk:hover .hk-n,.hk:hover .hk-btn,.hk:focus-within .hk-btn{color:var(--text-highlight)}
+.hk-ops{display:none;flex:none;gap:2px;padding-right:6px}
+.hk:hover .hk-ops,.hk:focus-within .hk-ops{display:flex}
+/* A slot's icon: the theme's picture as a mask over the text colour; `framed` draws a cut chip with contacts round it. */
+.hk-ico{--s:22px;--pin:0px;position:relative;isolation:isolate;flex:none;display:grid;place-items:center;width:var(--s);height:var(--s)}
+.hk-ico.tile{--s:44px}
+.hk-ico>i{width:100%;height:100%;background:currentColor;mask:var(--pic) center/contain no-repeat}
+.hk-ico.tile>i{width:72%;height:72%}
+.hk-ico.tile:not(.framed){border:var(--border-hairline) solid transparent;border-radius:var(--radius-block)}
+.hk:hover .hk-ico.tile:not(.framed),.hk-pick:hover .hk-ico:not(.framed){background:var(--interactive-hover-bg)}
+.hk-ico.framed{--s:26px;--pin:3px;--pitch:5px;--cc:4px}
+.hk-ico.framed.tile{--s:44px;--pin:4px;--pitch:7px;--cc:7px}
+.hk-ico.framed>i{width:62%;height:62%}
+.hk-ico.framed:before{content:"";position:absolute;inset:0;z-index:-2;
+  background:repeating-linear-gradient(90deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/calc(var(--pitch) * 3 + 2px) 100% no-repeat,repeating-linear-gradient(0deg,var(--pc) 0 2px,transparent 2px var(--pitch)) center/100% calc(var(--pitch) * 3 + 2px) no-repeat}
+.hk-ico.framed:after{content:"";position:absolute;inset:var(--pin);z-index:-1;border:1px solid var(--pc);background:linear-gradient(135deg,var(--pc) calc(var(--cc) * .7071 + 1px),transparent calc(var(--cc) * .7071 + 1.3px)) border-box,var(--surface-control);
+  clip-path:polygon(var(--cc) 0,100% 0,100% 100%,0 100%,0 var(--cc))}
+.hk-vg{display:block}
+.hk-head>.plate{flex:0 1 auto;min-width:0;padding-inline:8px;letter-spacing:var(--tracking-meta);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hk-head>.ui-btn{flex:none}
+.hacks .ui-choice{flex:none;margin-left:auto;flex-wrap:nowrap;gap:4px}
+/* CHANGE ICON (#60) */
+.hk-icons-box{width:auto}
+.hk-icons{display:grid;grid-template-columns:repeat(5,56px);gap:8px;justify-content:center;padding:14px 4px}
+.hk-pick{--pc:var(--line-quiet);display:grid;place-items:center;width:56px;height:56px;padding:0;border:var(--border-hairline) solid transparent;border-radius:var(--radius-block);background:none;color:var(--text-accent);cursor:pointer}
+.hk-pick:hover{--pc:var(--accent-highlight);color:var(--text-highlight)}
+.hk-pick[aria-checked=true]{--pc:var(--accent-primary);border-color:var(--accent-primary);background:color-mix(in srgb,var(--accent-primary) 16%,transparent)}
+.hk-pick:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
+/* A slot's tooltip (#62) */
+.hk-tip{--pc:var(--line-accent);display:flex;flex-direction:column;gap:8px}
+.hk-tip p{margin:0;white-space:pre-line}
+.ht-head{display:flex;align-items:center;gap:10px;color:var(--text-accent)}
+.ht-head b{min-width:0;font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-meta)}
+.ht-head span:last-child:not(.hk-ico){margin-left:auto;flex:none;max-width:45%;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono)}
+.hk-tip .ht-miss{color:var(--text-warning);font-weight:var(--weight-strong)}
+.ht-params{display:flex;flex-direction:column;gap:4px;padding-top:8px;border-top:var(--border-hairline) solid var(--line-default)}
+.ht-params span{color:var(--text-label);font-size:var(--size-label-small);letter-spacing:var(--tracking-label)}
+.ht-params code{font:var(--size-code) var(--font-mono);color:var(--entity-command);white-space:pre-wrap}
 .hk-runs{flex:none;border-top:var(--border-hairline) dashed var(--line-default);padding:6px 10px;font:var(--size-code-small) var(--font-mono);color:var(--status-run-working-soft)}
 .hk-run{display:flex;align-items:center;gap:8px}
 .dlgbox.wiz{min-width:560px;max-width:70vw;display:flex;flex-direction:column;gap:8px}
@@ -967,7 +1007,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .src-on{white-space:nowrap}.src-on b{color:var(--text-accent);font-weight:var(--weight-strong)}
 .hk-list .view-sec .row.srv{margin:4px 0 4px 14px;min-height:30px;padding:4px 8px 4px 12px;gap:8px}
 .hk-list .view-sec .srv-body{display:flex;flex-direction:column;gap:8px}
-.hk.missing{opacity:.6}.hk .hk-miss{color:var(--text-warning);font-weight:var(--weight-strong)}
+.hk.missing .hk-ico,.hk.missing .hk-n{opacity:.5}
+.hk .hk-miss{margin-left:auto;flex:none;color:var(--text-warning);font:var(--weight-heavy) var(--size-name) var(--font-display)}
+.hk-set.as-icons .hk-miss{position:absolute;right:-3px;top:-5px;width:14px;text-align:center;font-size:var(--size-label);background:var(--surface-panel);border:var(--border-hairline) solid currentColor}
 .first-run{display:flex;flex-direction:column;gap:6px;padding:4px 0 10px}
 .first-run .row{cursor:pointer}
 .first-run > .ui-btn{align-self:flex-start;margin-left:16px}
@@ -1477,3 +1519,33 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 @keyframes smk-breathe{50%{opacity:.66}}
 @keyframes mist-clear{from{opacity:1;transform:translateX(-4%)}}
 .ask-from{display:flex;flex-direction:column;gap:4px}
+/* ---- worker reports in an orchestrator's chat (ADR 0012) ---- */
+.who.feed{display:flex;align-items:baseline;gap:8px;min-width:0}
+.who.feed .who-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who.feed .when{margin-left:auto;flex:none}
+.who.feed .tag{margin-left:0;flex:none}
+.who.feed .tag.failed{color:var(--text-danger)}.who.feed .tag.blocked{color:var(--text-warning)}
+.report-body{max-height:15em;overflow:hidden}
+.report-body.whole{max-height:none}
+.report-body.cut{mask:linear-gradient(currentColor calc(100% - 3em),transparent)}
+.report-plain{color:var(--text-muted)}
+.report-more{display:block;margin:2px 0 0;padding:0;border:0;background:none;color:var(--text-link);font:var(--size-meta-compact) var(--font-mono);cursor:pointer}
+.report-more:hover{text-decoration:underline}.report-more:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
+.report-reply{margin-top:8px;padding-left:10px;border-left:var(--border-marker) solid var(--entity-user)}
+.report-reply .who{color:var(--entity-user)}
+.report-reply .utext{white-space:pre-wrap;overflow-wrap:anywhere}
+/* The row keeps its place while it is not shown: hover and focus move nothing. */
+.run-acts{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px;padding-top:5px;border-top:var(--border-hairline) solid transparent;min-height:27px}
+.run-acts>*{opacity:0}
+.msg:hover .run-acts,.msg:focus-within .run-acts,.run-acts.stays{border-top-color:var(--line-default)}
+.msg:hover .run-acts>*,.msg:focus-within .run-acts>*,.run-acts.stays>*{opacity:1}
+.msg:hover .run-acts>:disabled,.msg:focus-within .run-acts>:disabled,.run-acts.stays>:disabled{opacity:var(--opacity-disabled)}
+@media (hover:none){.run-acts{border-top-color:var(--line-default)}.run-acts>*{opacity:1}}
+.run-acts .sp{flex:1}
+.run-closed,.run-wait{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap}
+.run-err{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono);min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.chat-reply{flex-wrap:wrap;align-items:center;color:var(--entity-agent)}
+.chat-reply .rt{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.chat-reply .rq{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
+.chat-reply .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
+.uquote{margin-bottom:6px;padding-left:10px;border-left:var(--border-marker) solid var(--entity-agent);color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
