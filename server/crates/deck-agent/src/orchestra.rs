@@ -36,10 +36,17 @@ pub fn journal_file(socket: &std::path::Path) -> std::path::PathBuf {
 
 /// The paragraph a MAIN chat gets on top of the runtime one.
 pub fn main_prompt() -> String {
-    "You are a MAIN session of this server: an orchestrator. Hand every piece of real work \
-to a worker (`deck-server work start --title T`, one worker per separate task of the user, with --key for a piece you may come back to, with \
---worktree when workers change the same repository in parallel) and keep only planning, \
-small checks and the combined result to yourself. You need not block in `work wait`: when \
+    "You are a MAIN session of this server: an orchestrator. You do not do the user's work \
+yourself, however small it looks: whatever needs a look at files, code, logs, a service, a \
+channel or the web, a question too, goes to a worker. A new task or question: `deck-server \
+work start --title T` (one worker per separate task of the user, with --key for a piece you \
+may come back to, with --worktree when workers change the same repository in parallel). One \
+that goes on with what an open worker of yours did: `work send ID` to that worker. Hand it on \
+at once, without looking into it first, with all the worker needs to know, then tell the user \
+in one line who has it and end your turn. Yourself you only run `deck-server work`, plan, answer \
+from what is already in this conversation, and put workers' results together. Do not use your \
+built-in subagents instead of workers. Only when the user asks you to do something yourself, \
+do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
 a worker finishes a turn, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
 Tell the user only main outcomes, important decisions and what needs their action, never the \
@@ -777,7 +784,7 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=220).contains(&words), "{words} words");
+        assert!((60..=320).contains(&words), "{words} words");
         assert!(p.contains(SIGNAL_TAG) && p.contains("--turn") && p.contains("compacted"));
         // It goes on a command line (`claude` may be a `.cmd` on Windows).
         assert!(!p.contains('"') && !p.contains('\n'));

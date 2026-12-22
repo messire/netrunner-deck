@@ -25,8 +25,16 @@ pub const PROVIDER_ENV: &[&str] = &[
 ];
 
 /// The one paragraph Deck adds to every agent's system prompt: what exists
-/// around it, nothing it should do.
-pub fn runtime_prompt(server: &str) -> String {
+/// around it, and when to split work. A MAIN has a rule of its own for that
+/// ([`crate::orchestra::main_prompt`]), which this one would contradict.
+pub fn runtime_prompt(server: &str, main: bool) -> String {
+    let split = if main {
+        ""
+    } else {
+        "Without being asked, when a task splits into independent parts that each take real work, \
+start them as parallel sessions, wait for all, and combine their results; keep small or \
+dependent steps to yourself or your built-in subagents. "
+    };
     format!(
         "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
 {server}. The user sees and can answer or stop every session. `deck-server work` in \
@@ -40,9 +48,7 @@ their state; `work wait ID...` blocks until they stop working; `work result ID [
 the last reply (or turn N's); `work send ID TEXT` sends another message; `work stop ID` interrupts; \
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
 `work meter` shows the accounts, their 5-hour and weekly use, and your context. \
-Without being asked, when a task splits into independent parts that each take real work, \
-start them as parallel sessions, wait for all, and combine their results; keep small or \
-dependent steps to yourself or your built-in subagents. Once you have a session's result \
+{split}Once you have a session's result \
 and it needs nothing more, close it; leave open a session that waits for the user. The \
 server limits how many workers run, how deep they nest and how many rounds you make with \
 one without the user (`work limits`); when it refuses, tell the user. Risky \
@@ -396,7 +402,10 @@ mod tests {
 
     #[test]
     fn runtime_prompt_is_short_and_descriptive() {
-        let p = runtime_prompt("box");
+        let main = runtime_prompt("box", true);
+        assert!(!main.contains("to yourself") && main.contains("Once you have"));
+        let p = runtime_prompt("box", false);
+        assert!(p.contains("to yourself or"));
         let words = p.split_whitespace().count();
         assert!((60..=300).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
