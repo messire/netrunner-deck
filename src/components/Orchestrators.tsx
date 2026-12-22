@@ -95,6 +95,10 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
   const orphans = kept(() => (model().orphans ? [model().orphans!] : []), "id");
   const standalone = kept(() => model().standalone.map((x) => ({ id: x.chat.id, ...x })), "id");
   const open = () => !flag(`fold:${q.sec.id}`);
+  const soloOpen = () => !flag(`solo:${q.sec.id}`);
+  const toggleSolo = () => setFlag(`solo:${q.sec.id}`, soloOpen());
+  /** Standalone chats (and workers under them) that need the user: told on the header while the list is folded. */
+  const soloAlarm = createMemo(() => standalone().reduce((n, x) => n + (needsUser(x.chat) ? 1 : 0) + (x.card?.problems.length ?? 0), 0));
   const shown = (k: Card) => p.mode === "all" || cardActive(k);
   const allProblems = createMemo(() => {
     const seen = new Set<string>();
@@ -137,12 +141,22 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           <button class="tr-btn ses ss-new oc-new" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.orchestra.newMain}</span></button>
         </div>
       </Reveal>
-      <div class="oc-sa" title={wording.sidebar.orchestra.standaloneHint}><span class="ln s" /><span>{wording.sidebar.orchestra.standalone}</span><span class="ln" /></div>
-      <For each={standalone()}>{(x) => (
-        <Reveal when={p.mode === "all" || (x.card ? cardActive(x.card) : chatActive(x.chat))}>
-          <Show when={x.card} fallback={<ChatRow c={x.chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
-        </Reveal>
-      )}</For>
+      <div class="oc-sa" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
+        <span class="ln s" /><span>{wording.sidebar.orchestra.standalone}</span><span class="oc-n">{two(standalone().length)}</span><span class="ln" />
+        <Show when={!soloOpen() && soloAlarm() > 0}>
+          <span class="oc-alarm" title={`${lexicon.states.inputRequired} / ${lexicon.states.failed}: ${soloAlarm()}`}><i class="oc-warn" aria-hidden="true" /><b>{soloAlarm()}</b></span>
+        </Show>
+        <button class="tg" aria-expanded={soloOpen()} aria-label={wording.sidebar.orchestra.standalone} title={soloOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleSolo(); }}><i class={soloOpen() ? "arr on" : "arr"} /></button>
+      </div>
+      <Reveal when={soloOpen()}>
+        <div>
+          <For each={standalone()}>{(x) => (
+            <Reveal when={p.mode === "all" || (x.card ? cardActive(x.card) : chatActive(x.chat))}>
+              <Show when={x.card} fallback={<ChatRow c={x.chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
+            </Reveal>
+          )}</For>
+        </div>
+      </Reveal>
       <button class="tr-btn ses ss-new" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.newRun}</span></button>
     </div>
   );

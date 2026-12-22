@@ -128,7 +128,8 @@ least one linked server knows orchestrators: REPOSITORIES (the plain tree,
 every chat at its own place, no MAIN group) and ORCHESTRATORS (per server:
 a row per MAIN with "working / all" of its live chats at every level and an
 INPUT + FAILED alarm; opened, an ACTIVITY MATRIX with a cell per worker, a
-legend that filters, a search and the problem rows; then STANDALONE RUNS).
+legend that filters, a search and the problem rows; then STANDALONE RUNS,
+which fold like MAIN).
 Chats whose owner is gone (or whose chain runs in a circle) get a NO OWNER
 card. The pick is kept in `deck.runs.view`; without such a server the tabs
 are hidden and the pick stays. Nothing is guessed from names or paths.
