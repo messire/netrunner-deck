@@ -21,6 +21,7 @@ pub mod guard;
 pub mod meter;
 pub mod orchestra;
 pub mod orchestra_store;
+pub mod reports;
 pub mod work;
 
 pub use meter::Meter;

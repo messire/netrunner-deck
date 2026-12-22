@@ -1500,7 +1500,10 @@ impl App {
             return pane_not_found(id, &params.pane_id);
         };
         match params.label.map(|label| label.trim().to_string()) {
-            Some(label) if !label.is_empty() => terminal.set_manual_label(label),
+            Some(label) if !label.is_empty() => {
+                crate::api::agent::renamed(&params.pane_id, &label);
+                terminal.set_manual_label(label)
+            }
             _ => terminal.clear_manual_label(),
         }
         self.state.mark_session_dirty();

@@ -130,6 +130,21 @@ pub(crate) fn holds(session_id: &str, needles: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// The folder a conversation was started in (where `claude --resume` finds
+/// it again), from the head of its transcript; `None` when there is none.
+pub(crate) fn cwd_of(session_id: &str) -> Option<String> {
+    use std::io::{BufRead, BufReader};
+    let file = std::fs::File::open(find(session_id)?).ok()?;
+    BufReader::new(file.take(MAX_CHUNK))
+        .lines()
+        .take(200)
+        .map_while(Result::ok)
+        .find_map(|line| {
+            let v: Value = serde_json::from_str(&line).ok()?;
+            v.get("cwd")?.as_str().map(str::to_string)
+        })
+}
+
 fn read(params: &Value) -> Result<Value, Failure> {
     let session_id = params
         .get("session_id")

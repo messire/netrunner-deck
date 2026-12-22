@@ -1,0 +1,473 @@
+//! Worker reports (ADR 0012): which conversation stands behind each worker
+//! event an owner was told of, so the user can answer, open, close and
+//! bring back exactly that one from the owner's chat.
+//!
+//! A run is one worker conversation, named by its Claude session id: pane
+//! ids come and go (a closed worker, a restored one, another session in
+//! the same pane), the session id stays. Kept next to the journal, longer
+//! than it (the owner's transcript shows its reports for good):
+//!
+//! * `runs.json`: every run with its title, owner, whether it was closed,
+//!   where it stood then, and the ids of its events.
+//! * `reports/<session>.json`: the text of each event and what the user
+//!   answered to it.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::path::{Path, PathBuf};
+
+use serde_json::{json, Value};
+
+use crate::orchestra::Kind;
+use crate::orchestra_store::write_durably;
+
+/// How a user's answer to a report starts in the worker's conversation.
+pub const REPLY_TAG: &str = "[deck:reply-to";
+/// Closed runs kept; past it the longest untouched go.
+const MAX_CLOSED: usize = 500;
+/// Events kept per run.
+const MAX_EVENTS: usize = 400;
+/// Characters of the chosen message put in front of an answer.
+const MAX_QUOTE: usize = 1200;
+/// Answers remembered so that the same one sent again is not delivered twice.
+const MAX_REPLIES: usize = 256;
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Run {
+    /// The task's name: given once at the start, then only by the user.
+    pub title: String,
+    /// The pane it runs in, or ran in last.
+    pub pane: String,
+    /// The pane that started it.
+    pub owner: Option<String>,
+    pub closed_ms: Option<u64>,
+    pub touched_ms: u64,
+    /// What a restore puts back (folder, space, model, mode, task record).
+    pub place: Value,
+    pub events: Vec<String>,
+}
+
+impl Run {
+    fn to_json(&self) -> Value {
+        json!({
+            "title": self.title, "pane_id": self.pane, "owner_id": self.owner,
+            "closed_at": self.closed_ms,
+            "touched_at": self.touched_ms, "place": self.place, "events": self.events,
+        })
+    }
+
+    fn from_json(v: &Value) -> Run {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        Run {
+            title: s("title").unwrap_or_default(),
+            pane: s("pane_id").unwrap_or_default(),
+            owner: s("owner_id"),
+            closed_ms: v.get("closed_at").and_then(Value::as_u64),
+            touched_ms: v.get("touched_at").and_then(Value::as_u64).unwrap_or(0),
+            place: v.get("place").cloned().unwrap_or(Value::Null),
+            events: v
+                .get("events")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e.as_str().map(str::to_string))
+                .collect(),
+        }
+    }
+}
+
+/// A run as it is first heard of.
+pub struct Seen<'a> {
+    pub session: &'a str,
+    pub pane: &'a str,
+    pub owner: Option<&'a str>,
+}
+
+pub struct Reports {
+    dir: PathBuf,
+    runs: BTreeMap<String, Run>,
+    by_event: BTreeMap<String, String>,
+    replies: VecDeque<String>,
+    pub error: Option<String>,
+}
+
+impl Reports {
+    pub fn open(dir: &Path) -> Reports {
+        let v: Value = std::fs::read_to_string(dir.join("runs.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or(Value::Null);
+        let mut runs = BTreeMap::new();
+        let mut by_event = BTreeMap::new();
+        for (session, run) in v.as_object().into_iter().flatten() {
+            let run = Run::from_json(run);
+            for e in &run.events {
+                by_event.insert(e.clone(), session.clone());
+            }
+            runs.insert(session.clone(), run);
+        }
+        Reports {
+            dir: dir.to_path_buf(),
+            runs,
+            by_event,
+            replies: VecDeque::new(),
+            error: None,
+        }
+    }
+
+    fn texts_path(&self, session: &str) -> PathBuf {
+        self.dir
+            .join("reports")
+            .join(crate::work::task_file_name(session))
+    }
+
+    fn texts(&self, session: &str) -> Value {
+        std::fs::read_to_string(self.texts_path(session))
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .filter(Value::is_object)
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn write_texts(&mut self, session: &str, v: &Value) {
+        if let Err(err) = write_durably(&self.texts_path(session), &v.to_string()) {
+            self.error = Some(format!("reports of {session} not written: {err}"));
+        }
+    }
+
+    fn save(&mut self) {
+        let mut closed: Vec<(u64, String)> = self
+            .runs
+            .iter()
+            .filter(|(_, r)| r.closed_ms.is_some())
+            .map(|(s, r)| (r.touched_ms, s.clone()))
+            .collect();
+        if closed.len() > MAX_CLOSED {
+            closed.sort();
+            for (_, session) in closed.drain(..closed.len() - MAX_CLOSED) {
+                if let Some(run) = self.runs.remove(&session) {
+                    for e in &run.events {
+                        self.by_event.remove(e);
+                    }
+                }
+                let _ = std::fs::remove_file(self.texts_path(&session));
+            }
+        }
+        let all: serde_json::Map<String, Value> = self
+            .runs
+            .iter()
+            .map(|(s, r)| (s.clone(), r.to_json()))
+            .collect();
+        if let Err(err) =
+            write_durably(&self.dir.join("runs.json"), &Value::Object(all).to_string())
+        {
+            self.error = Some(format!("runs not written: {err}"));
+        }
+    }
+
+    /// The run of a conversation that works in a pane now; a new one gets
+    /// `title`, a known one keeps its own.
+    pub fn open_run(&mut self, seen: &Seen, title: Option<String>, now_ms: u64) {
+        let run = self.runs.entry(seen.session.to_string()).or_default();
+        let before = run.clone();
+        run.pane = seen.pane.to_string();
+        run.closed_ms = None;
+        if seen.owner.is_some() {
+            run.owner = seen.owner.map(str::to_string);
+        }
+        if run.title.is_empty() {
+            run.title = title.unwrap_or_default();
+        }
+        if *run != before {
+            run.touched_ms = now_ms;
+            self.save();
+        }
+    }
+
+    /// A known conversation came up in a pane (a restart, a restore from
+    /// the archive). Its title when it is a pane it was not in before.
+    pub fn came_up(&mut self, session: &str, pane: &str, now_ms: u64) -> Option<String> {
+        let run = self.runs.get_mut(session)?;
+        let moved = run.pane != pane || run.closed_ms.is_some();
+        if moved {
+            run.pane = pane.to_string();
+            run.closed_ms = None;
+            run.touched_ms = now_ms;
+            let title = run.title.clone();
+            self.save();
+            return Some(title).filter(|t| !t.is_empty());
+        }
+        None
+    }
+
+    /// Keeps one event of a run (the run is there, see [`Self::open_run`]).
+    pub fn note(
+        &mut self,
+        session: &str,
+        event: &str,
+        turn: u64,
+        kind: Kind,
+        text: Option<&str>,
+        now_ms: u64,
+    ) {
+        if self.by_event.contains_key(event) {
+            return;
+        }
+        let Some(run) = self.runs.get_mut(session) else {
+            return;
+        };
+        run.events.push(event.to_string());
+        run.touched_ms = now_ms;
+        let mut texts = self.texts(session);
+        texts[event] = json!({ "turn": turn, "type": kind.as_str(), "text": text, "at": now_ms });
+        let run = self.runs.get_mut(session).expect("looked up above");
+        while run.events.len() > MAX_EVENTS {
+            let old = run.events.remove(0);
+            self.by_event.remove(&old);
+            if let Some(o) = texts.as_object_mut() {
+                o.remove(&old);
+            }
+        }
+        self.by_event.insert(event.to_string(), session.to_string());
+        self.write_texts(session, &texts);
+        self.save();
+    }
+
+    pub fn closed(&mut self, session: &str, now_ms: u64) {
+        if let Some(run) = self.runs.get_mut(session) {
+            if run.closed_ms.is_none() {
+                run.closed_ms = Some(now_ms);
+                run.touched_ms = now_ms;
+                self.save();
+            }
+        }
+    }
+
+    pub fn set_place(&mut self, session: &str, place: Value) {
+        if let Some(run) = self.runs.get_mut(session) {
+            run.place = place;
+            self.save();
+        }
+    }
+
+    /// The user renamed the tab or pane of an open run.
+    pub fn renamed(&mut self, pane: &str, title: &str) {
+        let title = title.trim();
+        if title.is_empty() {
+            return;
+        }
+        let Some(run) = self
+            .runs
+            .values_mut()
+            .find(|r| r.pane == pane && r.closed_ms.is_none())
+        else {
+            return;
+        };
+        if run.title != title {
+            run.title = title.to_string();
+            self.save();
+        }
+    }
+
+    pub fn run(&self, session: &str) -> Option<&Run> {
+        self.runs.get(session)
+    }
+
+    pub fn session_of(&self, event: &str) -> Option<&str> {
+        self.by_event.get(event).map(String::as_str)
+    }
+
+    /// Titles of the owner's open runs, with their panes.
+    pub fn open_titles(&self, owner: &str) -> Vec<(String, String)> {
+        self.runs
+            .values()
+            .filter(|r| r.closed_ms.is_none() && r.owner.as_deref() == Some(owner))
+            .map(|r| (r.pane.clone(), r.title.clone()))
+            .collect()
+    }
+
+    /// One event as kept: `{turn, type, text, at, replies?}`.
+    pub fn event(&self, event: &str) -> Option<Value> {
+        let texts = self.texts(self.session_of(event)?);
+        texts.get(event).cloned()
+    }
+
+    /// Several events at once, reading each run's file once.
+    pub fn events(&self, ids: &[String]) -> Vec<(String, String, Value)> {
+        let mut files: BTreeMap<&str, Value> = BTreeMap::new();
+        ids.iter()
+            .filter_map(|id| {
+                let session = self.session_of(id)?;
+                let texts = files.entry(session).or_insert_with(|| self.texts(session));
+                Some((id.clone(), session.to_string(), texts.get(id)?.clone()))
+            })
+            .collect()
+    }
+
+    /// `false` when that answer was delivered already.
+    pub fn is_new_reply(&self, reply_id: &str) -> bool {
+        !self.replies.iter().any(|r| r == reply_id)
+    }
+
+    /// The user's answer went to the run: kept under the event it answers.
+    pub fn replied(&mut self, event: &str, reply_id: &str, text: &str, quote: &str, now_ms: u64) {
+        self.replies.push_back(reply_id.to_string());
+        if self.replies.len() > MAX_REPLIES {
+            self.replies.pop_front();
+        }
+        let Some(session) = self.session_of(event).map(str::to_string) else {
+            return;
+        };
+        let mut texts = self.texts(&session);
+        if let Some(e) = texts.get_mut(event).and_then(Value::as_object_mut) {
+            let list = e.entry("replies").or_insert_with(|| json!([]));
+            if let Some(list) = list.as_array_mut() {
+                let short: String = quote.chars().take(200).collect();
+                list.push(json!({ "text": text, "quote": short, "at": now_ms }));
+            }
+            self.write_texts(&session, &texts);
+        }
+    }
+}
+
+/// What the worker's `claude` gets for an answer to one of its reports: the
+/// message it answers, quoted, then the user's words.
+pub fn reply_text(event: &str, turn: u64, quote: &str, text: &str) -> String {
+    let short: String = quote.trim().chars().take(MAX_QUOTE).collect();
+    let cut = if quote.trim().chars().count() > MAX_QUOTE {
+        "…"
+    } else {
+        ""
+    };
+    let quoted: Vec<String> = format!("{short}{cut}")
+        .lines()
+        .map(|l| format!("> {l}"))
+        .collect();
+    format!(
+        "{REPLY_TAG} turn {turn} (event {event})] The user answers this message:\n{}\n\n{text}",
+        quoted.join("\n")
+    )
+}
+
+/// What a report without words of its own is quoted as.
+pub fn event_words(kind: &str, turn: u64) -> String {
+    match kind {
+        "blocked" => format!("turn {turn} waits for the user"),
+        "failed" => format!("turn {turn} failed"),
+        "closed" => "the session was closed".to_string(),
+        _ => format!("turn {turn} completed"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("deck-reports-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn seen<'a>(session: &'a str, pane: &'a str) -> Seen<'a> {
+        Seen {
+            session,
+            pane,
+            owner: Some("m"),
+        }
+    }
+
+    #[test]
+    fn each_event_leads_to_its_own_conversation_over_restarts() {
+        let dir = temp("link");
+        let mut r = Reports::open(&dir);
+        r.open_run(&seen("A", "p2"), Some("Import".into()), 1);
+        r.open_run(&seen("B", "p3"), Some("Import".into()), 1);
+        r.note("A", "p2/e/1", 1, Kind::Completed, Some("a one"), 2);
+        r.note("B", "p3/e/1", 1, Kind::Completed, Some("b one"), 3);
+        r.note("A", "p2/e/9", 2, Kind::Completed, Some("a two"), 4);
+        // Seen again in a replay: nothing changes.
+        r.note("A", "p2/e/1", 7, Kind::Failed, None, 9);
+        let mut r = Reports::open(&dir);
+        assert_eq!(r.session_of("p2/e/1"), Some("A"));
+        assert_eq!(r.session_of("p3/e/1"), Some("B"));
+        assert_eq!(r.event("p2/e/1").unwrap()["text"], "a one");
+        assert_eq!(r.event("p2/e/9").unwrap()["turn"], 2);
+        // A is closed; another conversation takes its pane.
+        r.closed("A", 5);
+        r.open_run(&seen("C", "p2"), Some("Other".into()), 6);
+        assert_eq!(r.session_of("p2/e/1"), Some("A"));
+        assert!(r.run("A").unwrap().closed_ms.is_some());
+        // Restored elsewhere: same run, same events, same title.
+        assert_eq!(r.came_up("A", "p8", 7).as_deref(), Some("Import"));
+        assert_eq!(r.came_up("A", "p8", 8), None);
+        let r = Reports::open(&dir);
+        let a = r.run("A").unwrap();
+        assert_eq!((a.pane.as_str(), a.closed_ms), ("p8", None));
+        assert_eq!(a.events.len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_title_is_given_once_and_changed_only_by_a_rename() {
+        let dir = temp("title");
+        let mut r = Reports::open(&dir);
+        r.open_run(&seen("A", "p2"), Some("Calendar".into()), 1);
+        r.open_run(&seen("B", "p3"), Some("Calendar".into()), 1);
+        r.open_run(&seen("A", "p2"), Some("Generated again".into()), 2);
+        assert_eq!(r.run("A").unwrap().title, "Calendar");
+        r.renamed("p2", " Leave calendar ");
+        r.renamed("p2", "  ");
+        r.closed("A", 3);
+        // The pane of a closed run says nothing about it any more.
+        r.renamed("p2", "Stranger");
+        r.came_up("A", "p9", 4);
+        let r = Reports::open(&dir);
+        assert_eq!(r.run("A").unwrap().title, "Leave calendar");
+        assert_eq!(r.run("B").unwrap().title, "Calendar");
+        assert_eq!(r.open_titles("m").len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_answer_is_delivered_once_and_kept_with_its_message() {
+        let dir = temp("reply");
+        let mut r = Reports::open(&dir);
+        r.open_run(&seen("A", "p2"), None, 1);
+        r.note("A", "p2/e/1", 1, Kind::Completed, Some("Open a PR?"), 2);
+        assert!(r.is_new_reply("r1"));
+        r.replied("p2/e/1", "r1", "Yes", "Open a PR?", 3);
+        assert!(!r.is_new_reply("r1"));
+        let e = r.event("p2/e/1").unwrap();
+        assert_eq!(e["replies"][0]["text"], "Yes");
+        let text = reply_text("p2/e/1", 1, "Open a PR?\nOr wait?", "Yes");
+        assert!(text.starts_with("[deck:reply-to turn 1 (event p2/e/1)]"));
+        assert!(text.contains("\n> Open a PR?\n> Or wait?\n\nYes"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn old_closed_runs_go_open_ones_stay() {
+        let dir = temp("prune");
+        let mut r = Reports::open(&dir);
+        r.open_run(&seen("open", "p0"), None, 0);
+        for n in 0..MAX_CLOSED {
+            r.runs.insert(
+                format!("s{n}"),
+                Run {
+                    closed_ms: Some(1),
+                    touched_ms: 10 + n as u64,
+                    events: vec![format!("e{n}")],
+                    ..Run::default()
+                },
+            );
+            r.by_event.insert(format!("e{n}"), format!("s{n}"));
+        }
+        r.open_run(&seen("last", "p1"), None, 5000);
+        r.closed("last", 5001);
+        assert!(r.run("open").is_some() && r.run("last").is_some());
+        assert!(r.run("s0").is_none() && r.session_of("e0").is_none());
+        assert!(r.run("s1").is_some());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

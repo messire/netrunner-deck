@@ -156,8 +156,15 @@ impl App {
             return tab_not_found(id, &params.tab_id);
         };
         tab.set_custom_name(params.label.clone());
+        let panes = tab.layout.pane_ids();
         crate::logging::tab_renamed(&workspace_id, &tab_id);
         self.schedule_session_save();
+        // A worker's tab: its task has a new name.
+        if let [pane] = panes[..] {
+            if let Some(pane) = self.public_pane_id(ws_idx, pane) {
+                crate::api::agent::renamed(&pane, &params.label);
+            }
+        }
         self.emit_event(EventEnvelope {
             event: EventKind::TabRenamed,
             data: EventData::TabRenamed {

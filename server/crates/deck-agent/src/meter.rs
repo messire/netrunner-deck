@@ -30,12 +30,12 @@ pub fn runtime_prompt(server: &str) -> String {
     format!(
         "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
 {server}. The user sees and can answer or stop every session. `deck-server work` in \
-your shell reaches this server: `work start [--key K] [--worktree] [--cwd DIR] [--title T] [--model M] TASK` opens a new \
+your shell reaches this server: `work start --title T [--key K] [--worktree] [--cwd DIR] [--model M] TASK` opens a new \
 session (a Claude Code chat) with TASK as its first message and prints its id \
-(--key: your live session of that key gets it instead; --worktree: it works in its \
+(T: the task's name for the user, 1-3 words in their language; --key: your live session of that key gets it instead; --worktree: it works in its \
 own git branch and worktree, which you review and merge yourself, then `work clean`); \
-`work task [ID]` prints the \
-task a session was started with, word for word; `work list` shows your sessions and \
+`work task [ID]` prints its \
+task, word for word; `work list` shows your sessions and \
 their state; `work wait ID...` blocks until they stop working; `work result ID [--turn N]` prints \
 the last reply (or turn N's); `work send ID TEXT` sends another message; `work stop ID` interrupts; \
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \

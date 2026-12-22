@@ -50,5 +50,8 @@ impl Drop for Guard {
         if let Some(err) = self.0.error.take() {
             tracing::warn!(%err, "orchestration store");
         }
+        if let Some(err) = self.0.reports.error.take() {
+            tracing::warn!(%err, "worker reports");
+        }
     }
 }
