@@ -12,7 +12,7 @@
 //! * `reports/<session>.json`: the text of each event and what the user
 //!   answered to it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
@@ -28,8 +28,6 @@ const MAX_CLOSED: usize = 500;
 const MAX_EVENTS: usize = 400;
 /// Characters of the chosen message put in front of an answer.
 const MAX_QUOTE: usize = 1200;
-/// Answers remembered so that the same one sent again is not delivered twice.
-const MAX_REPLIES: usize = 256;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Run {
@@ -86,7 +84,6 @@ pub struct Reports {
     dir: PathBuf,
     runs: BTreeMap<String, Run>,
     by_event: BTreeMap<String, String>,
-    replies: VecDeque<String>,
     pub error: Option<String>,
 }
 
@@ -109,7 +106,6 @@ impl Reports {
             dir: dir.to_path_buf(),
             runs,
             by_event,
-            replies: VecDeque::new(),
             error: None,
         }
     }
@@ -303,17 +299,18 @@ impl Reports {
             .collect()
     }
 
-    /// `false` when that answer was delivered already.
-    pub fn is_new_reply(&self, reply_id: &str) -> bool {
-        !self.replies.iter().any(|r| r == reply_id)
+    /// `false` when that answer to this event was delivered already. Read
+    /// from disk: the same answer may be sent again after a restart.
+    pub fn is_new_reply(&self, event: &str, reply_id: &str) -> bool {
+        self.event(event).is_none_or(|e| {
+            !e["replies"]
+                .as_array()
+                .is_some_and(|l| l.iter().any(|r| r["id"].as_str() == Some(reply_id)))
+        })
     }
 
     /// The user's answer went to the run: kept under the event it answers.
     pub fn replied(&mut self, event: &str, reply_id: &str, text: &str, quote: &str, now_ms: u64) {
-        self.replies.push_back(reply_id.to_string());
-        if self.replies.len() > MAX_REPLIES {
-            self.replies.pop_front();
-        }
         let Some(session) = self.session_of(event).map(str::to_string) else {
             return;
         };
@@ -322,7 +319,7 @@ impl Reports {
             let list = e.entry("replies").or_insert_with(|| json!([]));
             if let Some(list) = list.as_array_mut() {
                 let short: String = quote.chars().take(200).collect();
-                list.push(json!({ "text": text, "quote": short, "at": now_ms }));
+                list.push(json!({ "id": reply_id, "text": text, "quote": short, "at": now_ms }));
             }
             self.write_texts(&session, &texts);
         }
@@ -435,9 +432,12 @@ mod tests {
         let mut r = Reports::open(&dir);
         r.open_run(&seen("A", "p2"), None, 1);
         r.note("A", "p2/e/1", 1, Kind::Completed, Some("Open a PR?"), 2);
-        assert!(r.is_new_reply("r1"));
+        assert!(r.is_new_reply("p2/e/1", "r1"));
         r.replied("p2/e/1", "r1", "Yes", "Open a PR?", 3);
-        assert!(!r.is_new_reply("r1"));
+        assert!(!r.is_new_reply("p2/e/1", "r1"));
+        assert!(r.is_new_reply("p2/e/1", "r2"));
+        // The same answer sent again after a restart is known too.
+        assert!(!Reports::open(&dir).is_new_reply("p2/e/1", "r1"));
         let e = r.event("p2/e/1").unwrap();
         assert_eq!(e["replies"][0]["text"], "Yes");
         let text = reply_text("p2/e/1", 1, "Open a PR?\nOr wait?", "Yes");
