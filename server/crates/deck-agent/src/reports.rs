@@ -351,6 +351,18 @@ impl Reports {
         self.by_event.get(event).map(String::as_str)
     }
 
+    /// The conversation that ended `turn` of the host `<worker>/<epoch>`: a
+    /// stop in the middle of that turn was its own too.
+    pub fn session_of_turn(&self, host: &str, turn: u64) -> Option<String> {
+        let mut files: BTreeMap<&str, Value> = BTreeMap::new();
+        self.by_event.iter().find_map(|(event, session)| {
+            let seq = event.strip_prefix(host)?.strip_prefix('/')?;
+            let texts = files.entry(session).or_insert_with(|| self.texts(session));
+            (seq != "closed" && texts[event]["turn"].as_u64() == Some(turn))
+                .then(|| session.clone())
+        })
+    }
+
     /// Titles of the owner's open runs, with their panes.
     pub fn open_titles(&self, owner: &str) -> Vec<(String, String)> {
         self.runs
@@ -504,6 +516,11 @@ mod tests {
         assert_eq!(r.run("A").unwrap().events, ["p2/e/1", "p2/e/9"]);
         assert_eq!(r.event("p2/e/1").unwrap()["at"], 5);
         assert_eq!(r.event("p2/e/9").unwrap()["text"], "two");
+        assert_eq!(r.session_of_turn("p2/e", 2).as_deref(), Some("A"));
+        // Another turn, another run of the host, another pane.
+        assert_eq!(r.session_of_turn("p2/e", 3), None);
+        assert_eq!(r.session_of_turn("p2/f", 2), None);
+        assert_eq!(r.session_of_turn("p", 2), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

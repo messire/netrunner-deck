@@ -179,10 +179,23 @@ static LOOKED_FOR: Mutex<Option<HashSet<String>>> = Mutex::new(None);
 /// conversation said them is in the transcripts: the one that has exactly
 /// those words at that time. More than one, or none: the report stays plain.
 fn link_old(ids: &[String]) {
-    let mut old = store().unlinked(ids);
-    if old.is_empty() {
-        return;
+    // A stop in the middle of a turn has no words of its own: it goes with
+    // the turn's end, now or once that is there.
+    let (old, stops): (Vec<OldEvent>, Vec<OldEvent>) = store()
+        .unlinked(ids)
+        .into_iter()
+        .partition(|e| e.text.is_some());
+    search_old(old);
+    for e in stops {
+        let host = e.id.rsplit_once('/').map_or("", |(host, _)| host);
+        let mut store = store();
+        if let Some(session) = store.reports.session_of_turn(host, e.turn) {
+            store.reports.note_old(&session, &e);
+        }
     }
+}
+
+fn search_old(mut old: Vec<OldEvent>) {
     let looked = |f: &mut dyn FnMut(&mut HashSet<String>)| {
         let mut done = LOOKED_FOR.lock().unwrap_or_else(PoisonError::into_inner);
         f(done.get_or_insert_with(HashSet::new))
@@ -229,24 +242,13 @@ fn find_old(old: &[OldEvent]) {
             said_by[i].push(session.clone());
         }
     }
-    // `<worker>/<epoch>`: one run of a host (a pane id is used again).
-    fn host_of(event: &str) -> &str {
-        event.rsplit_once('/').map_or(event, |(host, _)| host)
-    }
-    let mut by_turn: HashMap<(&str, u64), String> = HashMap::new();
     for (e, sessions) in old.iter().zip(&said_by) {
         // A resumed conversation may exist in a copy: the one in the pane.
         let session = match sessions.as_slice() {
             [one] => Some(one.clone()),
             more => session_in(&e.worker).filter(|s| more.contains(s)),
         };
-        if let Some(session) = session {
-            by_turn.insert((host_of(&e.id), e.turn), session);
-        }
-    }
-    for e in old {
-        // A stop in the middle of a turn has no words of its own.
-        let Some(session) = by_turn.get(&(host_of(&e.id), e.turn)) else {
+        let Some(session) = session.as_deref() else {
             continue;
         };
         if store().reports.run(session).is_none() {
