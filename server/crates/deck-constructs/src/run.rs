@@ -170,7 +170,9 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
     command.args(&job.argv[1..]).current_dir(job.package);
     environment(&mut command, job);
     let (mut tree, pipes) = sandbox::spawn(&mut command, &job.walls, &exe, job.package, job.data)?;
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    // A few lines at most: a program that prints faster than they are worked
+    // through waits at its pipe, and does not fill this node's memory.
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
     let mut stdin = pipes.input;
     let input = job.input.clone();
     // Its own thread: a program that never reads must not hold the node.

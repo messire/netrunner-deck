@@ -614,6 +614,28 @@ fn a_listener_holds_ends_with_a_pause_and_goes_on_from_its_cursor() {
 }
 
 #[test]
+fn a_new_version_that_passed_its_trial_takes_the_listener_s_place() {
+    let n = node();
+    listens(&n);
+    let id = n.started(chat());
+    n.after(0, &id);
+    n.until(&id, |v| v["listening"] == true);
+    let r = n.get(&id)["revision"].clone();
+    n.call(
+        "update",
+        json!({ "id": id, "revision": r, "files": { "check.py": "better" } }),
+    );
+    listens(&n);
+    n.call("trial", json!({ "id": id, "apply": true }));
+    n.settle(&id);
+    let v = n.until(&id, |v| v["listening"].is_null());
+    assert_eq!((&v["version"], &v["state"]), (&json!(2), &json!("active")));
+    listens(&n);
+    n.after(60, &id);
+    n.until(&id, |v| v["listening"] == true);
+}
+
+#[test]
 fn a_listener_that_crashes_or_never_gets_ready_is_failed_after_its_attempts() {
     let n = node();
     listens(&n);

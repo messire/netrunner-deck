@@ -143,8 +143,6 @@ mod imp {
         }
     }
 
-    pub struct Tree(i32);
-
     fn allow(ruleset: &OwnedFd, path: &Path, access: u64) -> Result<(), String> {
         use std::os::unix::ffi::OsStrExt;
         let Ok(name) = std::ffi::CString::new(path.as_os_str().as_bytes()) else {
