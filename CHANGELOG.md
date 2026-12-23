@@ -2,6 +2,14 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
+## Unreleased
+- CONSTRUCTS (bots; BOTS in Standard, SHIKIGAMI in Zen): small automatic workers that a deck-server runs by itself, without an open chat or Deck (#67–#73, #76). A construct looks at a source on a schedule or all the time, lets Claude think only when there is something new, and writes only where you allowed it. Say what you want in a MAIN chat or with + NEW: a worker builds it, tries it without writing anything, and starts it. The panel on the right shows the constructs of every linked node by state, with PAUSE, RESUME, RETRY, the period, the history, versions, a move to another node and delete. One that wants more rights than you gave waits for ALLOW on its card. Needs the updated deck-server. How they are made and what holds their programs: `docs/constructs.md`.
+- Constructs do not repeat themselves: an event is handled once, also after a restart, a lost answer or a move. When it is unknown whether something was written, the construct looks; if it cannot tell, it asks you and never writes again blindly.
+- The programs of a construct are locked in by the kernel on Linux (5.13 or newer): own files only, no home folder, no other processes, limits on time, memory and Claude calls. **Windows and macOS cannot do this yet, so a node there refuses constructs with programs** and runs only those that consist of Claude alone.
+- `deck-server construct` lets a run make and manage constructs, on another node too while Deck is open.
+- One right side for QUICKHACKS and CONSTRUCTS (#74): a narrow strip of tabs with counts and alarms opens and closes the panels, and a pin keeps one open. DAEMONS is a panel of its run.
+- New words for constructs, background tasks and Zen's talismans in every lexicon (#75).
+
 ## [0.24.0] — 2026-12-23
 - MAIN runs (orchestrators): MAKE MAIN in a run's menu makes it an orchestrator of its node, UNSET MAIN takes that back; a node can have several. A MAIN hands the work to worker runs. A worker's report shows in its chat as it is; the MAIN adds a message only when there is more to say than the report does. RUNS › ORCHESTRATORS shows them with their workers (below). Needs the updated deck-server; older servers look as before.
 - A MAIN hands every task and question that needs a look at something to a worker, small ones too; it only answers itself what the conversation already says, or when you ask it to do something itself. A MAIN that runs already takes this up when its node is updated.

@@ -544,7 +544,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
           const pos = r === first ? (r === last ? "only" : "top") : r === last ? "bottom" : "mid";
           deco.onRender((el) => {
             el.classList.add("dlg", `dlg-${kind}`, `dlg-${pos}`);
-            if (pos === "top" || pos === "only") el.dataset.who = kind === "user" ? "YOU" : (pane()?.display_agent ?? pane()?.agent ?? lexicon.entities.daemon.one).toUpperCase();
+            if (pos === "top" || pos === "only") el.dataset.who = kind === "user" ? "YOU" : (pane()?.display_agent ?? pane()?.agent ?? lexicon.entities.agent.one).toUpperCase();
           });
           decorations.push(deco);
         }

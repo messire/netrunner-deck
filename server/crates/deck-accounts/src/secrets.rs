@@ -87,6 +87,34 @@ pub fn write_in(home: &Path, text: &str) -> crate::Result<Value> {
     Ok(json!({ "path": shown }))
 }
 
+/// The value of `name` in the text of that file, as Claude Code reads it:
+/// `NAME=value`, an `export` before it or quotes around it are not part of it.
+pub fn value_in(text: &str, name: &str) -> Option<String> {
+    text.lines().rev().find_map(|line| {
+        let line = line.trim();
+        let (key, value) = line
+            .strip_prefix("export ")
+            .unwrap_or(line)
+            .split_once('=')?;
+        if key.trim() != name {
+            return None;
+        }
+        let value = value.trim();
+        let bare = ['"', '\'']
+            .iter()
+            .find_map(|q| value.strip_prefix(*q)?.strip_suffix(*q))
+            .unwrap_or(value);
+        Some(bare.to_string()).filter(|v| !v.is_empty())
+    })
+}
+
+/// The secret `name` of this machine.
+pub fn value(name: &str) -> crate::Result<String> {
+    let file = read_in(&home()?)?;
+    value_in(file["text"].as_str().unwrap_or(""), name)
+        .ok_or_else(|| format!("{name} is not in this machine's KEY VAULT"))
+}
+
 /// One `deck.secrets.<method>` request on this machine.
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
     match method {
@@ -105,6 +133,16 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_secret_by_its_name() {
+        let text = "# A=no\nA=1\nexport B = \"two words\"\nC='x=y'\nEMPTY=\nA=last\n";
+        let v = |n| value_in(text, n);
+        assert_eq!(v("A").as_deref(), Some("last"));
+        assert_eq!(v("B").as_deref(), Some("two words"));
+        assert_eq!(v("C").as_deref(), Some("x=y"));
+        assert_eq!((v("EMPTY"), v("D")), (None, None));
+    }
     use std::sync::atomic::{AtomicU64, Ordering};
 
     fn home() -> PathBuf {

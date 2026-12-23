@@ -50,7 +50,7 @@ const shape = (v: unknown): unknown =>
 describe("canonical names", () => {
   it("entities in both numbers", () => {
     expect(Object.values(lexicon.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "RUN/RUNS", "IDENTITY/IDENTITIES", "NODE/NODES", "DAEMON/DAEMONS", "LOADOUT/LOADOUTS", "LINK/LINKS", "QUICKHACK/QUICKHACKS",
+      "RUN/RUNS", "IDENTITY/IDENTITIES", "NODE/NODES", "DAEMON/DAEMONS", "DAEMON/DAEMONS", "CONSTRUCT/CONSTRUCTS", "LOADOUT/LOADOUTS", "LINK/LINKS", "QUICKHACK/QUICKHACKS",
       "ARCHIVE/ARCHIVES", "ALERT/ALERTS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "QUOTA/QUOTAS", "ATTACHMENT/ATTACHMENTS",
     ]);
   });
@@ -58,7 +58,7 @@ describe("canonical names", () => {
   it("sections, exactly as approved", () => {
     expect(lexicon.sections).toEqual({
       app: "NETRUNNER DECK", runs: "RUNS", activityMatrix: "ACTIVITY MATRIX", identities: "IDENTITIES", nodes: "NODES",
-      loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS",
+      loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
       ice: "ICE", cyberware: "CYBERWARE", appearance: "OPTICS",
@@ -89,7 +89,7 @@ describe("derived labels", () => {
     expect(lexicon.messages.quota.depleted).toBe("QUOTA DEPLETED");
     expect(Object.values(lexicon.empty)).toEqual([
       "NO RUNS", "NO ACTIVE RUNS", "NO ARCHIVED RUNS", "NO IDENTITIES", "NO ACTIVE IDENTITY", "NO NODES DETECTED", "NO ACTIVE LINKS",
-      "NO DAEMONS", "NO QUICKHACKS SLOTTED", "NO MESSAGES", "NO PENDING REQUESTS", "NO ALERTS", "NO DATA",
+      "NO DAEMONS", "NO QUICKHACKS SLOTTED", "NO CONSTRUCTS", "NO MESSAGES", "NO PENDING REQUESTS", "NO ALERTS", "NO DATA",
     ]);
   });
 
@@ -176,7 +176,7 @@ const ALLOWED: [file: RegExp, text: RegExp, why: string][] = [
 describe("app-owned copy", () => {
   const files = import.meta.glob("../**/*.{ts,tsx}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
   // Out of the check: the lexicon itself, tests, and the synthetic data of the browser stand-in.
-  const own = Object.entries(files).filter(([f]) => f.startsWith("../") && !/\.test\.|\.d\.ts$|\/(tauri|standin-reports)\.ts$/.test(f));
+  const own = Object.entries(files).filter(([f]) => f.startsWith("../") && !/\.test\.|\.d\.ts$|\/(tauri|standin-\w+)\.ts$/.test(f));
 
   it("has no old words and no canonical word spelled outside the lexicon", () => {
     expect(own.length).toBeGreaterThan(50);
@@ -245,13 +245,13 @@ describe("two sets, one contract", () => {
   it("Standard speaks ordinary technical words", () => {
     const t = lexiconFor("standard");
     expect(Object.values(t.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "SESSION/SESSIONS", "ACCOUNT/ACCOUNTS", "SERVER/SERVERS", "AGENT/AGENTS", "HARNESS/HARNESSES", "CONNECTION/CONNECTIONS", "QUICK ACTION/QUICK ACTIONS",
+      "SESSION/SESSIONS", "ACCOUNT/ACCOUNTS", "SERVER/SERVERS", "AGENT/AGENTS", "BACKGROUND TASK/BACKGROUND TASKS", "BOT/BOTS", "HARNESS/HARNESSES", "CONNECTION/CONNECTIONS", "QUICK ACTION/QUICK ACTIONS",
       "ARCHIVE/ARCHIVES", "NOTIFICATION/NOTIFICATIONS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "USAGE LIMIT/USAGE LIMITS", "ATTACHMENT/ATTACHMENTS",
     ]);
     expect(t.sections).toEqual({
       app: "NETRUNNER DECK", runs: "SESSIONS", activityMatrix: "SESSION MAP", identities: "ACCOUNTS", nodes: "SERVERS",
-      loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS",
-      uplink: "PULL LOG", daemons: "AGENTS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
+      loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS",
+      uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
       ice: "GUARDS", cyberware: "PLUGINS", appearance: "APPEARANCE",
     });
@@ -261,9 +261,9 @@ describe("two sets, one contract", () => {
     expect([t.actions.run.resume, t.actions.identity.switch, t.actions.link.establish, t.actions.nodes.rescan, t.actions.node.reboot, t.actions.quickhack.unslot])
       .toEqual(["RESUME SESSION", "SWITCH ACCOUNT", "OPEN CONNECTION", "RESCAN SERVERS", "RESTART SERVER", "UNPIN QUICK ACTION"]);
     expect([t.actions.node.terminate, t.actions.daemon.terminate, t.actions.run.abort, t.actions.archives.open, t.actions.quickhack.execute])
-      .toEqual(["STOP SERVER", "STOP AGENT", "INTERRUPT SESSION", "SHOW ARCHIVES", "RUN QUICK ACTION"]);
+      .toEqual(["STOP SERVER", "STOP BACKGROUND TASK", "INTERRUPT SESSION", "SHOW ARCHIVES", "RUN QUICK ACTION"]);
     expect([t.messages.run.complete, t.messages.quota.depleted, t.messages.node.flatlined, t.messages.daemon.terminated, t.empty.nodes, t.empty.activeLinks])
-      .toEqual(["SESSION COMPLETE", "USAGE LIMIT EXHAUSTED", "SERVER CRASHED", "AGENT STOPPED", "NO SERVERS FOUND", "NO ACTIVE CONNECTIONS"]);
+      .toEqual(["SESSION COMPLETE", "USAGE LIMIT EXHAUSTED", "SERVER CRASHED", "BACKGROUND TASK STOPPED", "NO SERVERS FOUND", "NO ACTIVE CONNECTIONS"]);
     const w = wordingFor("standard");
     expect([w.common.scanning, w.config.nodesSummary(2, 1, 0, true), w.daemons.noneFailed, w.config.alertsAbout])
       .toEqual(["▞ SCANNING…", "2 connections · 1 online · scanning…", "none failed or stopped", "sessions on every connected server · only for a session you are not looking at"]);
@@ -298,13 +298,13 @@ describe("two sets, one contract", () => {
   it("Zen speaks the approved Zen terms and Standard's words for the rest", () => {
     const t = lexiconFor("zen"), s = lexiconFor("standard");
     expect(Object.values(t.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "PATH/PATHS", "AVATAR/AVATARS", "TEMPLE/TEMPLES", "SPIRIT/SPIRITS", "DISCIPLINE/DISCIPLINES", "CONNECTION/CONNECTIONS", "TECHNIQUE/TECHNIQUES",
+      "PATH/PATHS", "AVATAR/AVATARS", "TEMPLE/TEMPLES", "SPIRIT/SPIRITS", "SPIRIT/SPIRITS", "SHIKIGAMI/SHIKIGAMI", "DISCIPLINE/DISCIPLINES", "CONNECTION/CONNECTIONS", "TALISMAN/TALISMANS",
       "ARCHIVE/ARCHIVES", "NOTIFICATION/NOTIFICATIONS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "USAGE LIMIT/USAGE LIMITS", "ATTACHMENT/ATTACHMENTS",
     ]);
     expect(t.sections).toEqual({
       ...s.sections,
       app: "ZEN DECK", runs: "PATHS", activityMatrix: "GARDEN", identities: "AVATARS", nodes: "TEMPLES",
-      loadout: "DISCIPLINE", loadoutSync: "DISCIPLINE SYNC", loadoutCatalogue: "DISCIPLINE CATALOGUE", archives: "SCROLLS", quickhacks: "TECHNIQUES",
+      loadout: "DISCIPLINE", loadoutSync: "DISCIPLINE SYNC", loadoutCatalogue: "DISCIPLINE CATALOGUE", archives: "SCROLLS", quickhacks: "TALISMANS", constructs: "SHIKIGAMI",
       uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE",
       rigControl: "TEMPLE RESTARTS",
     });
@@ -312,7 +312,7 @@ describe("two sets, one contract", () => {
     expect({ verbs: t.verbs, states: t.states, flavor: t.flavor, protectedTerms: t.protectedTerms })
       .toEqual({ verbs: s.verbs, states: s.states, flavor: s.flavor, protectedTerms: s.protectedTerms });
     expect([t.actions.identity.add, t.actions.identity.switch, t.actions.identity.remove, t.actions.node.reboot, t.actions.quickhack.slot, t.actions.daemon.terminate])
-      .toEqual(["ADD AVATAR", "SWITCH AVATAR", "REMOVE AVATAR", "RESTART TEMPLE", "PIN TECHNIQUE", "STOP SPIRIT"]);
+      .toEqual(["ADD AVATAR", "SWITCH AVATAR", "REMOVE AVATAR", "RESTART TEMPLE", "PIN TALISMAN", "STOP SPIRIT"]);
     // No Standard noun where Zen has its own term. deck-server and Herdr's server are programs' names,
     // `[server]` a key of the node's config file: they stay.
     const STANDARD_NOUN = /\b(sessions?|accounts?|(?<!deck-)servers?|agents?|harness(es)?|quick actions?|preferences|secrets|chat|command palette|pull log|netrunner deck)\b/i;

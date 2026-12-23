@@ -1,0 +1,76 @@
+/**
+ * The browser stand-in's bots (`?constructs=1`, src/tauri.ts): two nodes that answer
+ * `deck.construct.*` with the reference bots of #76. `?constructs=many`: a hundred of them,
+ * with long names. `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes),
+ * `__deckBotsDown` (ids of nodes that do not answer), `__deckBotsOld`.
+ */
+type Bot = Record<string, any>;
+const ago = (s: number) => Date.now() - s * 1000;
+
+const bot = (id: string, name: string, trigger: object, o: Bot = {}): Bot => ({
+  id, name, about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger, desired: "active", state: "active", reason: null, waiting: null, running: null, listening: null,
+  next_ms: Date.now() + 48_000, last_ok_ms: ago(12), failures: 0, last_run: { at_ms: ago(12), ms: 640, ok: true, reason: null, kind: "check", events: 0 }, pending: 0, attention: 0, asks: [],
+  ai_today: 3, ai_day: "", ai_total: 41, ai_per_day: 50, trial: "ok", tested: true, leaving: null, arriving: false, events: [], ...o,
+});
+
+export function constructsScene(kind: string) {
+  const min = (n: number) => ({ kind: "interval", every_s: n * 60 });
+  const nodes: Record<string, Bot[]> = kind === "0" ? { local: [], vps: [] } : {
+    local: [
+      bot("bot-2", "Chat Monitor", { kind: "live" }, { listening: true, next_ms: null, last_run: null, about: "Answers questions about releases in the test chat" }),
+      bot("bot-3", "Release Tracker", { kind: "interval", every_s: 3600 }, { desired: "paused", state: "paused", next_ms: null, last_run: { at_ms: ago(7300), ms: 900, ok: true, reason: null, kind: "check", events: 1 } }),
+    ],
+    vps: [
+      bot("bot-1", "Wallet PR Reviewer", min(1), { about: "Reviews every new revision of the pull requests in acme/wallet", version: 2, last_version: 3 }),
+      bot("bot-4", "Log Watcher", min(5), { state: "failed", reason: "Connection timeout", failures: 5, next_ms: null, last_run: { at_ms: ago(200), ms: 30000, ok: false, reason: "Connection timeout", kind: "check", events: 0 } }),
+    ],
+  };
+  if (kind === "asks") {
+    nodes.local.push(bot("bot-5", "Issue Sorter", { kind: "cron", cron: "0 9 * * 1-5", tz: "Europe/Belgrade" }, { state: "stopped", desired: "stopped", tested: false, last_run: null, asks: [{ version: 1, wants: ["network", "github.label in acme/app", "secret github"] }] }));
+    Object.assign(nodes.vps[0], { attention: 1, pending: 1, events: [{ key: "acme/wallet#12@9f3c2e1:review", target: "acme/wallet", at_ms: ago(400), stage: "unknown", attempts: 5, error: "the write took longer than 120 s", due_ms: null, yours: true }] });
+  }
+  if (kind === "many") for (let i = 0; i < 100; i++) nodes[i % 2 ? "vps" : "local"].push(bot(`bot-m${i}`, i % 9 ? `Watcher ${i}` : `A watcher with a name that is far too long for any card, number ${i}`, min(5), i % 5 ? {} : { desired: "stopped", state: "stopped" }));
+  const w = window as any;
+  w.__deckBots = nodes; w.__deckBotsDown ??= []; w.__deckBotsOld ??= [];
+  let seq = 1;
+  return async (server: string, method: string, p: Record<string, any>): Promise<unknown> => {
+    const own = server === "deck-server/try" ? "local" : server === "vps" ? "vps" : null;
+    if (!own || w.__deckBotsOld.includes(own)) throw new Error(`invalid request: unknown variant \`${method}\``);
+    if (w.__deckBotsDown.includes(own)) throw new Error("the link is closed");
+    const list = nodes[own];
+    const m = method.slice("deck.construct.".length);
+    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own) };
+    if (m === "relay.take") { const at = w.__deckRelays.findIndex((r: any) => r.id === p.relay_id); return { taken: at >= 0 && !!w.__deckRelays.splice(at, 1) }; }
+    if (m === "relay.answer") { w.__deckRelayed = p; return { known: true }; }
+    if (m === "node") return { contract: 1, programs_allowed: own === "vps", reason: null };
+    if (m === "nodes") return {};
+    if (m === "receive") { const x = bot(p.id, p.spec.name, p.spec.trigger, { arriving: true, state: "stopped", desired: "stopped" }); list.push(x); return x; }
+    const x = list.find((b) => b.id === p.id);
+    if (!x) throw new Error(`there is no bot ${p.id} on this node`);
+    // Long enough to see that a button waits for its answer.
+    await new Promise((r) => setTimeout(r, 250));
+    const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/wallet" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
+    switch (m) {
+      case "history": return { runs: x.last_run ? [
+        { n: 9, ...x.last_run, ai: 0, times: x.last_run.ok ? 14 : 1, version: x.version, log: x.last_run.ok ? "" : "socket: timed out after 30 s\nretrying is up to the node" },
+        { n: 8, at_ms: ago(900), ms: 21400, kind: "work", ok: true, events: 1, ai: 1, times: 1, version: x.version, notes: ["acme/wallet#12@77ab01c:review: written to acme/wallet"] },
+      ] : [] };
+      case "files": return { version: 1, files: {}, spec };
+      case "pause": x.desired = x.state = "paused"; x.listening = x.next_ms = null; break;
+      case "stop": x.desired = x.state = "stopped"; x.listening = x.next_ms = null; break;
+      case "start": case "retry": x.desired = x.state = "active"; x.reason = null; x.next_ms = Date.now() + 1000; if (x.trigger.kind === "live") x.listening = true; break;
+      case "approve": x.asks = []; x.tested = true; break;
+      case "resolve": case "drop": x.events = []; x.attention = x.pending = 0; break;
+      case "use": x.version = p.version; break;
+      case "update": if (p.revision !== x.revision) throw new Error("the bot changed meanwhile: read it again"); Object.assign(x, p.set); x.revision++; break;
+      case "delete": if (p.confirm) list.splice(list.indexOf(x), 1); return { deleted: !!p.confirm, would_delete: { runs: 214, events: x.pending, data_bytes: 18_400, unknown: x.attention } };
+      case "leave": x.leaving = p.to; return { stopped: true };
+      case "handover": return { state: { desired: x.desired, state: x.state } };
+      case "accept": Object.assign(x, p.state); break;
+      case "gone": case "refuse": list.splice(list.indexOf(x), 1); return { deleted: true };
+      case "settle": x.arriving = false; break;
+      case "stay": x.leaving = null; break;
+    }
+    return { ...structuredClone(x), spec, trial: { state: "ok" }, versions: [1, 2, 3].filter((v) => v <= x.last_version).map((v) => ({ version: v, tested: v < 3, asks: null, runs: v === x.version })) };
+  };
+}

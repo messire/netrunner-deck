@@ -1,0 +1,304 @@
+//! `deck-server construct ...`: an agent's means to make and run bots
+//! (ADR 0013), on the server of its own pane or, through Deck, on another
+//! node. Prints JSON: agents read it. The user's own yes (`approve`) is not
+//! here: it is given on the bot's card in Deck.
+
+use std::io::Read;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
+  help                          what a bot is made of: bot.json, the programs' input and output, examples
+  nodes                         every node Deck knows, what it can run, why not
+  list | show ID | history ID | files ID [--version N]
+  check DIR                     is the bot in DIR (bot.json + its files) valid, and can the node run it?
+  create DIR [--request KEY]    keep it there, stopped (the same KEY again: the same bot)
+  update ID DIR                 a new version from DIR, not running yet
+  set ID FIELD=JSON...          change fields of its bot.json only, e.g. 'trigger={\"kind\":\"interval\",\"every_s\":300}'
+  trial ID [--version N] [--event FILE] [--apply]
+                                try the newest version without writing anything; waits for the end
+                                (--event: on this event; --apply: it runs from then on if it passed)
+  start | pause | stop | retry ID
+  use ID --version N            go (back) to a version that passed its trial
+  resolve ID KEY written|not-written
+                                an event whose write is unknown: only after someone looked at the target
+  drop ID KEY                   give up an event
+  event ID FILE                 hand it an event
+  move ID --to NAME             to another node; it goes on there where it stopped
+  delete ID [--confirm]         without --confirm: only what would be lost";
+
+#[derive(Default)]
+struct Args {
+    words: Vec<String>,
+    node: Option<String>,
+    to: Option<String>,
+    request: Option<String>,
+    event: Option<String>,
+    version: Option<u64>,
+    apply: bool,
+    confirm: bool,
+}
+
+fn parse(args: &[String]) -> Result<Args, String> {
+    let mut out = Args::default();
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = || {
+            it.next()
+                .cloned()
+                .ok_or_else(|| format!("{arg} needs a value"))
+        };
+        match arg.as_str() {
+            "--node" => out.node = Some(value()?),
+            "--to" => out.to = Some(value()?),
+            "--request" => out.request = Some(value()?),
+            "--event" => out.event = Some(value()?),
+            "--version" => {
+                out.version = Some(value()?.parse().map_err(|_| "--version needs a number")?)
+            }
+            "--apply" => out.apply = true,
+            "--confirm" => out.confirm = true,
+            "--json" => {}
+            a if a.starts_with("--") => return Err(format!("{a} is not known\n{USAGE}")),
+            _ => out.words.push(arg.clone()),
+        }
+    }
+    Ok(out)
+}
+
+fn send(method: &str, params: Value) -> Result<Value, String> {
+    let line = json!({ "id": "deck-construct", "method": format!("deck.construct.{method}"), "params": params }).to_string();
+    let reply = crate::send_line(&line).ok_or_else(|| {
+        format!(
+            "this server is not reachable at {}",
+            crate::api::socket_path().display()
+        )
+    })?;
+    let reply: Value = serde_json::from_str(&reply).map_err(|e| format!("bad reply: {e}"))?;
+    if let Some(err) = reply.get("error") {
+        let code = err["code"].as_str().unwrap_or("");
+        let message = err["message"].as_str().unwrap_or("refused");
+        if code == "invalid_request" {
+            return Err("this server does not know bots yet: it needs an update".into());
+        }
+        return Err(format!("{code}: {message}"));
+    }
+    Ok(reply["result"].clone())
+}
+
+/// On this server, or on `node` through Deck.
+fn call(node: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+    match node {
+        None => send(method, params),
+        Some(n) => {
+            let wait_s = if method == "move" { 300 } else { 60 };
+            send(
+                "relay.ask",
+                json!({ "node": n, "method": method, "params": params, "wait_s": wait_s }),
+            )
+        }
+    }
+}
+
+fn read_text(path: &str) -> Result<String, String> {
+    if path == "-" {
+        let mut text = String::new();
+        std::io::stdin()
+            .read_to_string(&mut text)
+            .map_err(|e| e.to_string())?;
+        return Ok(text);
+    }
+    std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))
+}
+
+fn read_json(path: &str) -> Result<Value, String> {
+    serde_json::from_str(&read_text(path)?).map_err(|e| format!("{path}: {e}"))
+}
+
+/// The bot in a folder: `bot.json`, and every other file as its package.
+fn package(dir: &str) -> Result<(Value, Value), String> {
+    fn walk(
+        root: &Path,
+        dir: &Path,
+        out: &mut serde_json::Map<String, Value>,
+    ) -> Result<(), String> {
+        for e in std::fs::read_dir(dir)
+            .map_err(|e| format!("{}: {e}", dir.display()))?
+            .flatten()
+        {
+            let (p, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
+            if name.starts_with('.') || name == "__pycache__" {
+                continue;
+            }
+            if p.is_dir() {
+                walk(root, &p, out)?;
+                continue;
+            }
+            let rel = p
+                .strip_prefix(root)
+                .unwrap_or(&p)
+                .to_string_lossy()
+                .replace('\\', "/");
+            if rel == "bot.json" {
+                continue;
+            }
+            let text = std::fs::read_to_string(&p)
+                .map_err(|e| format!("{rel}: {e} (a package holds text files only)"))?;
+            out.insert(rel, json!(text));
+        }
+        Ok(())
+    }
+    let root = Path::new(dir);
+    let spec = read_json(&root.join("bot.json").to_string_lossy())?;
+    let mut files = serde_json::Map::new();
+    walk(root, root, &mut files)?;
+    Ok((spec, Value::Object(files)))
+}
+
+fn answer(a: &Args) -> Result<Value, String> {
+    let node = a.node.as_deref();
+    let word = |i: usize, what: &str| {
+        a.words
+            .get(i)
+            .cloned()
+            .ok_or_else(|| format!("{what} is missing\n{USAGE}"))
+    };
+    let id = || word(1, "ID");
+    let revision = || -> Result<Value, String> {
+        Ok(call(node, "get", json!({ "id": id()? }))?["revision"].clone())
+    };
+    let command = word(0, "a command")?;
+    match command.as_str() {
+        "nodes" => match send("nodes", json!({})) {
+            // No Deck: still this node.
+            Err(e) if e.starts_with("no_deck") => Ok(
+                json!({ "nodes": [{ "here": true, "online": true, "node": send("node", json!({}))? }], "note": e }),
+            ),
+            r => r,
+        },
+        "list" => call(node, "list", json!({})),
+        "show" => call(node, "get", json!({ "id": id()? })),
+        "history" => call(node, "history", json!({ "id": id()? })),
+        "files" => call(node, "files", json!({ "id": id()?, "version": a.version })),
+        "check" => {
+            let (spec, _) = package(&word(1, "DIR")?)?;
+            call(node, "check", json!({ "spec": spec }))
+        }
+        "create" => {
+            let (spec, files) = package(&word(1, "DIR")?)?;
+            let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR).ok();
+            // Without a key of its own: this chat and this name are the request.
+            let request = a.request.clone().unwrap_or_else(|| {
+                format!(
+                    "{}:{}",
+                    pane.as_deref().unwrap_or("shell"),
+                    spec["name"].as_str().unwrap_or("")
+                )
+            });
+            call(
+                node,
+                "create",
+                json!({ "request_id": request, "made_by": pane, "spec": spec, "files": files }),
+            )
+        }
+        "update" => {
+            let (spec, files) = package(&word(2, "DIR")?)?;
+            call(
+                node,
+                "update",
+                json!({ "id": id()?, "revision": revision()?, "spec": spec, "files": files }),
+            )
+        }
+        "set" => {
+            let mut set = serde_json::Map::new();
+            for pair in a.words.iter().skip(2) {
+                let (k, v) = pair
+                    .split_once('=')
+                    .ok_or_else(|| format!("{pair}: FIELD=JSON is needed"))?;
+                // A plain word needs no quotes of its own.
+                set.insert(
+                    k.into(),
+                    serde_json::from_str(v).unwrap_or_else(|_| json!(v)),
+                );
+            }
+            if set.is_empty() {
+                return Err(format!("nothing to set\n{USAGE}"));
+            }
+            call(
+                node,
+                "update",
+                json!({ "id": id()?, "revision": revision()?, "set": set }),
+            )
+        }
+        "trial" => {
+            let event = a.event.as_deref().map(read_json).transpose()?;
+            let params =
+                json!({ "id": id()?, "version": a.version, "event": event, "apply": a.apply });
+            let mut v = call(node, "trial", params)?;
+            let until = Instant::now() + Duration::from_secs(900);
+            while v["trial"]["state"] == "running" && Instant::now() < until {
+                std::thread::sleep(Duration::from_secs(1));
+                v = call(node, "get", json!({ "id": id()? }))?;
+            }
+            Ok(
+                json!({ "id": v["id"], "trial": v["trial"], "running_version": v["version"], "state": v["state"] }),
+            )
+        }
+        "start" | "pause" | "stop" | "retry" => call(node, &command, json!({ "id": id()? })),
+        "use" => call(
+            node,
+            "use",
+            json!({ "id": id()?, "revision": revision()?, "version": a.version }),
+        ),
+        "resolve" => {
+            let written = match word(3, "written or not-written")?.as_str() {
+                "written" => true,
+                "not-written" => false,
+                other => return Err(format!("{other}: say written or not-written")),
+            };
+            call(
+                node,
+                "resolve",
+                json!({ "id": id()?, "key": word(2, "KEY")?, "written": written }),
+            )
+        }
+        "drop" => call(node, "drop", json!({ "id": id()?, "key": word(2, "KEY")? })),
+        "event" => call(
+            node,
+            "event",
+            json!({ "id": id()?, "event": read_json(&word(2, "FILE")?)? }),
+        ),
+        "move" => {
+            let to = a.to.clone().ok_or("--to NAME is missing")?;
+            // Deck carries it, also from here.
+            call(
+                Some(node.unwrap_or("")),
+                "move",
+                json!({ "id": id()?, "to": to }),
+            )
+        }
+        "delete" => call(node, "delete", json!({ "id": id()?, "confirm": a.confirm })),
+        other => Err(format!("{other} is not known\n{USAGE}")),
+    }
+}
+
+/// `deck-server construct ...`; returns the exit code.
+pub(crate) fn run(args: &[String]) -> i32 {
+    if args.is_empty() || args[0] == "help" || args[0] == "--help" {
+        println!("{USAGE}\n\n{}", include_str!("../../../docs/constructs.md"));
+        return 0;
+    }
+    match parse(args).and_then(|a| answer(&a)) {
+        Ok(v) => {
+            println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
+            // A trial that failed is an answer, but not a success.
+            i32::from(v["trial"]["state"] == "failed" && args[0] == "trial")
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            1
+        }
+    }
+}

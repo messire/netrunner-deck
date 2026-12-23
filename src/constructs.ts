@@ -1,0 +1,210 @@
+import { wording } from "./lexicon/copy";
+
+/**
+ * CONSTRUCTS (#76, ADR 0013): the bots of every linked node, as their nodes tell it
+ * (`deck.construct.*`). Deck keeps nothing of its own and decides nothing: it shows, asks,
+ * and is the way between nodes that do not know each other (`relayed`, `moveConstruct`).
+ */
+
+export type Trigger = { kind: "interval"; every_s: number } | { kind: "cron"; cron: string; tz?: string } | { kind: "live" } | { kind: "event" };
+/** One bot in a node's list (server: `engine::summary`). */
+export interface Construct {
+  id: string; name: string; about: string; owner: string; version: number; last_version: number; revision: number;
+  trigger: Trigger;
+  desired: "active" | "paused" | "stopped";
+  state: "active" | "paused" | "stopped" | "failed";
+  reason: string | null; waiting: string | null;
+  /** Since when a run goes on; whether a live one is connected. */
+  running: number | null; listening: boolean | null;
+  next_ms: number | null; last_ok_ms: number | null; failures: number;
+  last_run: { at_ms: number; ms: number; ok: boolean; reason: string | null; kind: string; events: number } | null;
+  pending: number; attention: number;
+  asks: { version: number; wants: string[] }[];
+  ai_today: number; ai_total: number; ai_per_day: number;
+  trial: string; tested: boolean; leaving: string | null; arriving: boolean;
+}
+export interface ConstructEvent { key: string; target: string | null; at_ms: number; stage: "new" | "ready" | "acting" | "unknown" | "failed"; attempts: number; error: string | null; due_ms: number | null; yours: boolean }
+export interface ConstructDetails extends Construct {
+  spec: { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: Record<string, unknown> };
+  versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
+  events: ConstructEvent[];
+}
+export interface ConstructRun { n: number; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number }
+
+/** What Deck knows of one node. `at`: when it last answered; `error`: why it does not now. */
+export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; /** Its clock minus this computer's. */ skew: number }
+/** A bot on its card: ids repeat on two nodes while one is moved. */
+export interface Placed { key: string; bot: Construct; node: ConstructNode }
+
+export type Group = "active" | "paused" | "failed" | "unknown" | "stopped";
+export const GROUPS: readonly Group[] = ["active", "paused", "failed", "unknown", "stopped"];
+
+/** Pure. A node that does not answer says nothing about now: neither ACTIVE nor FAILED. */
+export const groupOf = (x: Placed): Group => (x.node.error !== null ? "unknown" : x.bot.state);
+
+/** Pure. Every bot once, in its group; by name, then node. */
+export function grouped(nodes: ConstructNode[]): { id: Group; items: Placed[] }[] {
+  const all = nodes.flatMap((node) => node.bots.map((bot) => ({ key: `${node.id}|${bot.id}`, bot, node })));
+  all.sort((a, b) => a.bot.name.localeCompare(b.bot.name) || a.node.name.localeCompare(b.node.name) || a.bot.id.localeCompare(b.bot.id));
+  return GROUPS.map((id) => ({ id, items: all.filter((x) => groupOf(x) === id) })).filter((g) => g.items.length);
+}
+
+/** Pure. Does it wait for the user: a yes to rights, an event only a person can settle. */
+export const needsUser = (b: Construct) => b.attention > 0 || b.asks.length > 0;
+
+/** Pure. The strip's note (#74): how many are active; failed before waiting for the user. */
+export function noteOf(nodes: ConstructNode[]): { count: number; alarm: { kind: "failed" | "input"; text: string } | null } {
+  const all = grouped(nodes);
+  const n = (id: Group) => all.find((g) => g.id === id)?.items.length ?? 0;
+  const failed = n("failed");
+  const asking = all.filter((g) => g.id !== "unknown").flatMap((g) => g.items).filter((x) => needsUser(x.bot)).length;
+  const alarm = failed || asking ? { kind: failed ? "failed" as const : "input" as const, text: [failed && wording.constructs.nFailed(failed), asking && wording.constructs.nAsking(asking)].filter(Boolean).join(" · ") } : null;
+  return { count: n("active"), alarm };
+}
+
+/** Pure. `12s`, `5 min`, `3 h`, `2 d`. */
+export function span(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s}s`;
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  return `${Math.floor(s / 86400)} d`;
+}
+
+/** Pure. A period in its largest whole unit: 90 → `90 s`, 300 → `5 min`. */
+const every = (s: number) => (s % 86400 === 0 ? `${s / 86400} d` : s % 3600 === 0 ? `${s / 3600} h` : s % 60 === 0 ? `${s / 60} min` : `${s} s`);
+
+/** Pure. When it runs, in words. */
+export function periodOf(t: Trigger): string {
+  if (t.kind === "interval") return wording.constructs.every(every(t.every_s));
+  if (t.kind === "cron") return `${t.cron}${t.tz ? ` · ${t.tz}` : ""}`;
+  return t.kind === "live" ? wording.constructs.live : wording.constructs.onEvent;
+}
+
+/** Pure. What the user typed as a period: `30s`, `5 min`, `2h`, `1d`, or a cron line (with its zone after it). */
+export function parsePeriod(text: string): Trigger | null {
+  const t = text.trim();
+  const m = /^(?:every\s+)?(\d+)\s*(s|sec|m|min|h|d)$/i.exec(t);
+  if (m) {
+    const unit = { s: 1, m: 60, h: 3600, d: 86400 }[m[2][0].toLowerCase()]!;
+    const every_s = Number(m[1]) * unit;
+    return every_s >= 10 ? { kind: "interval", every_s } : null;
+  }
+  const f = t.split(/\s+/);
+  const zone = f.length === 6 && /^[A-Za-z_]+(\/[\w+-]+)*$/.test(f[5]) ? f[5] : undefined;
+  if ((f.length === 5 || zone) && f.slice(0, 5).every((x) => /^[\d*,/A-Za-z-]+$/.test(x))) return { kind: "cron", cron: f.slice(0, 5).join(" "), ...(zone ? { tz: zone } : {}) };
+  return null;
+}
+
+/** Pure. A card's second line: what happened last and when, or why nothing does. `now`: this computer's clock. */
+export function lastOf(x: Placed, now: number): string {
+  const w = wording.constructs;
+  const { bot: b, node } = x;
+  const ago = (ms: number) => span(now + node.skew - ms);
+  if (node.error !== null) return node.at === null ? w.neverSeen : w.lastContact(span(now - node.at));
+  if (b.leaving) return w.leaving(b.leaving);
+  if (b.arriving) return w.arriving;
+  if (b.state === "failed") return b.reason ?? w.failed;
+  if (b.trial === "running") return w.onTrial;
+  if (b.asks.length) return w.asksFor(b.asks[0].wants.join(", "));
+  if (b.attention) return w.unsettled(b.attention);
+  if (b.state === "active" && b.waiting) return b.waiting;
+  if (b.running !== null) return w.runningNow;
+  if (b.state === "active" && b.trigger.kind === "live") return b.listening ? w.listening : w.connecting;
+  if (!b.last_run) return b.last_ok_ms !== null ? w.lastRun(ago(b.last_ok_ms)) : b.tested ? w.notYet : w.untested;
+  return b.last_run.ok ? w.lastRun(ago(b.last_run.at_ms)) : w.lastFailed(ago(b.last_run.at_ms), b.last_run.reason ?? "");
+}
+
+export type Act = "pause" | "start" | "retry" | "details";
+/** Pure. The one button of a card. An unknown write is never simply tried again: its card leads to the question. */
+export function mainAct(x: Placed): Act | null {
+  if (x.node.error !== null || x.bot.leaving || x.bot.arriving) return null;
+  if (x.bot.asks.length || x.bot.attention) return "details";
+  if (x.bot.state === "failed") return "retry";
+  if (x.bot.state === "active") return "pause";
+  return x.bot.tested ? "start" : "details";
+}
+
+// ---- Deck between the nodes ----
+
+/** One `deck.construct.<method>` on a node; throws the server's sentence. */
+export type Call = (node: string, method: string, params: Record<string, unknown>) => Promise<any>;
+export interface RelayJob { id: number; node: string; method: string; params: Record<string, unknown> }
+
+/** Pure. The node an agent named: by its name or id, whatever the case; "" is the agent's own. */
+export function nodeNamed(nodes: { id: string; name: string }[], name: string, own: string): string {
+  if (!name) return own;
+  const same = (s: string) => s.trim().toLowerCase() === name.trim().toLowerCase();
+  const hit = nodes.filter((n) => same(n.name) || same(n.id));
+  if (hit.length === 1) return hit[0].id;
+  throw new Error(`${hit.length ? "more than one node is" : "no node is"} called ${name}; Deck knows: ${nodes.map((n) => (hit.length ? `${n.name} (${n.id})` : n.name)).join(", ")}`);
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const message = (e: unknown) => String(e instanceof Error ? e.message : e).replace(/^Error: /, "");
+
+/** Waits until `ok`; `false` after `ms`. */
+async function until(ok: () => Promise<boolean>, ms: number, pause: number): Promise<boolean> {
+  for (let left = ms; ; left -= pause) {
+    if (await ok()) return true;
+    if (left <= 0) return false;
+    await sleep(pause);
+  }
+}
+
+/**
+ * Carries a bot from one node to another (server: `move_to.rs`). At every step at most one
+ * copy may run. Broken off anywhere, the same call goes on: each step can be asked twice.
+ * Until the old copy is gone a failure undoes the move; after that only the last step is left.
+ */
+export async function moveConstruct(call: Call, id: string, from: string, to: string, toName: string, pause = 700): Promise<void> {
+  const here = await call(from, "get", { id }).catch((e) => { if (/there is no bot|not_found/.test(message(e))) return null; throw e; });
+  if (!here) {
+    // It left already; the new node only has to be told.
+    const there = await call(to, "get", { id });
+    if (!there.arriving) throw new Error(`the bot is on ${toName} already`);
+    await call(to, "settle", { id });
+    return;
+  }
+  const undo = async (why: unknown): Promise<never> => {
+    // The new copy goes first: `stay` must not leave two that may run.
+    await call(to, "refuse", { id });
+    await call(from, "stay", { id });
+    throw why;
+  };
+  try {
+    const pack = await call(from, "files", { id });
+    let there = await call(to, "receive", { id, spec: pack.spec, files: pack.files, created_ms: here.created_ms });
+    if (!there.tested) {
+      await call(to, "trial", { id });
+      await until(async () => (there = await call(to, "get", { id })).trial?.state !== "running", 900_000, pause);
+      if (there.trial?.state !== "ok") throw new Error(`it did not pass its trial on ${toName}: ${there.trial?.reason ?? "no answer"}`);
+    }
+    if (!(await until(async () => (await call(from, "leave", { id, to: toName })).stopped === true, 180_000, pause))) throw new Error("the old one did not stop in time");
+    const state = await call(from, "handover", { id });
+    await call(to, "accept", { ...state, id });
+  } catch (e) { await undo(e); }
+  // From here on it is not undone: whether the old copy is gone may be unknown.
+  await call(from, "gone", { id });
+  await call(to, "settle", { id });
+}
+
+/**
+ * Does what an agent of node `source` asked of another one. `move`: asks the user first (an
+ * agent's word does not carry a bot with its rights to another machine).
+ */
+export async function relayed(p: { call: Call; source: string; deck: string; job: RelayJob; nodes: { id: string; name: string }[]; move: (id: string, from: string, to: string) => Promise<unknown> }): Promise<void> {
+  const { job, source } = p;
+  if (!(await p.call(source, "relay.take", { relay_id: job.id, deck: p.deck })).taken) return;
+  const answer: Record<string, unknown> = { relay_id: job.id };
+  try {
+    const node = nodeNamed(p.nodes, job.node, source);
+    if (job.method === "move") answer.result = await p.move(String(job.params.id), node, nodeNamed(p.nodes, String(job.params.to ?? ""), source));
+    else answer.result = await p.call(node, job.method, { ...job.params, ...(job.method === "create" ? { foreign: node !== source, made_by: null } : {}) });
+  } catch (e) { answer.error = { code: "failed", message: message(e) }; }
+  await p.call(source, "relay.answer", answer);
+}
+
+/** Pure. What the button and a free request in a MAIN chat both start (#71). */
+export const newConstructText = (wish: string) =>
+  `${wish.trim()}\n\n(A bot of a deck-server node is wanted: a construct. Hand it to a worker; it begins with \`deck-server construct help\`.)`;

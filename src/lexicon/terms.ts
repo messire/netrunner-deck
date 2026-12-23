@@ -8,10 +8,10 @@
  */
 
 export type EntityKey =
-  | "run" | "identity" | "node" | "daemon" | "loadout" | "link" | "quickhack" | "archive" | "alert" | "message" | "request" | "quota" | "attachment";
+  | "run" | "identity" | "node" | "agent" | "daemon" | "construct" | "loadout" | "link" | "quickhack" | "archive" | "alert" | "message" | "request" | "quota" | "attachment";
 
 export type SectionKey =
-  | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks"
+  | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks" | "constructs"
   | "uplink" | "daemons" | "deckConfig" | "commandInterface" | "keyVault" | "comms" | "connections" | "alerts" | "rigControl" | "updates"
   | "ice" | "cyberware" | "appearance";
 
@@ -130,6 +130,7 @@ export function buildTerms(v: Vocabulary) {
     link: derive(entities.link.one, ["establish", "close", "restore"]),
     loadout: derive(entities.loadout.one, ["sync", "scan", "copy", "update", "open"]),
     daemon: derive(entities.daemon.one, ["init", "terminate"]),
+    construct: derive(entities.construct.one, ["new", "resume", "rename", "move", "delete"]),
     quickhack: derive(entities.quickhack.one, ["slot", "unslot", "execute"]),
     archives: derive(entities.archive.many, ["open"]),
     uplink: derive(sections.uplink, ["open"]),
@@ -188,6 +189,7 @@ export function buildTerms(v: Vocabulary) {
     activeLinks: `NO ${states.active} ${entities.link.many}`,
     daemons: `NO ${daemon.many}`,
     quickhacks: `NO ${quickhack.many} ${x.slotted}`,
+    constructs: `NO ${entities.construct.many}`,
     messages: `NO ${entities.message.many}`,
     requests: `NO ${x.pending} ${entities.request.many}`,
     alerts: `NO ${entities.alert.many}`,

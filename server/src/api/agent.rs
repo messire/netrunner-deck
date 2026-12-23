@@ -491,6 +491,16 @@ fn working_workers(reg: &HashMap<String, Agent>) -> usize {
                 && a.tracker.status() != deck_agent::Status::Idle
         })
         .count()
+        // A bot's call of Claude takes a worker's slot while it runs.
+        + crate::api::construct::asking()
+}
+
+/// Can one more worker, or a bot's call of Claude, start working?
+pub(crate) fn worker_slot() -> Result<(), String> {
+    let working = working_workers(&registry());
+    crate::api::orchestra::store()
+        .slot_free(working)
+        .map_err(|(_, why)| why)
 }
 
 fn admit(params: &Value) -> Reply {

@@ -12,7 +12,9 @@ export const standard: Vocabulary = {
     run: ["SESSION", "SESSIONS"],
     identity: ["ACCOUNT", "ACCOUNTS"],
     node: ["SERVER", "SERVERS"],
-    daemon: ["AGENT", "AGENTS"],
+    agent: ["AGENT", "AGENTS"],
+    daemon: ["BACKGROUND TASK", "BACKGROUND TASKS"],
+    construct: ["BOT", "BOTS"],
     loadout: ["HARNESS", "HARNESSES"],
     /** The network connection to a server; sign-ins to outside services are the SIGN-INS section. */
     link: ["CONNECTION", "CONNECTIONS"],
@@ -37,6 +39,7 @@ export const standard: Vocabulary = {
     loadoutCatalogue: `${e.loadout.one} CATALOGUE`,
     archives: e.archive.one,
     quickhacks: e.quickhack.many,
+    constructs: e.construct.many,
     uplink: "PULL LOG",
     daemons: e.daemon.many,
     deckConfig: "PREFERENCES",

@@ -1,0 +1,283 @@
+//! Taking a bot from one node to another (#73). Deck carries it, step by
+//! step; at every step at most one node may run it, and a step repeated
+//! after a lost answer changes nothing more:
+//!
+//! 1. `receive` on the new node: a copy that is `arriving` and cannot start;
+//!    its trial runs there.
+//! 2. `leave` on the old one: it stops, and starts no more.
+//! 3. `handover` on the old one, once it does nothing: cursor, events, keys
+//!    of what is through, history, data folder.
+//! 4. `accept` on the new one.
+//! 5. `gone` on the old one: the copy there is deleted.
+//! 6. `settle` on the new one: it runs again as it did before.
+//!
+//! Giving up before 5: `refuse` on the new node deletes the copy, then
+//! `stay` on the old one. Secrets never travel, only their names.
+
+use std::path::Path;
+
+use serde_json::{json, Value};
+
+use crate::engine::{files_of, internal, missing, text, Engine, Refusal};
+use crate::spec::Spec;
+use crate::store::{write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
+
+/// What the data folder may weigh to travel.
+const DATA_MAX: u64 = 4 * 1024 * 1024;
+
+type Answer = Result<Value, Refusal>;
+
+fn walk(dir: &Path, on: &mut dyn FnMut(&Path, u64)) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // A link a bot made is not followed out of its folder.
+        let Ok(kind) = e.file_type() else { continue };
+        if kind.is_dir() {
+            walk(&e.path(), on);
+        } else if kind.is_file() {
+            on(&e.path(), e.metadata().map_or(0, |m| m.len()));
+        }
+    }
+}
+
+pub(crate) fn size_of(dir: &Path) -> u64 {
+    let mut sum = 0;
+    walk(dir, &mut |_, n| sum += n);
+    sum
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| (c as char).to_digit(16).map(|d| d as u8);
+    text.as_bytes()
+        .chunks(2)
+        .map(|p| Some(digit(p[0])? << 4 | digit(*p.get(1)?)?))
+        .collect()
+}
+
+pub(crate) fn call(engine: &Engine, method: &str, params: &Value) -> Option<Answer> {
+    let known = matches!(
+        method,
+        "receive" | "leave" | "handover" | "accept" | "gone" | "settle" | "refuse" | "stay"
+    );
+    known.then(|| {
+        let id = text(params, "id")?;
+        match method {
+            "receive" => receive(engine, id, params),
+            "leave" => leave(engine, id, text(params, "to")?),
+            "handover" => handover(engine, id),
+            "accept" => accept(engine, id, params),
+            "settle" => settle(engine, id),
+            "stay" => {
+                meta(engine, id, |b| {
+                    b.meta.leaving = None;
+                    Ok(())
+                })?;
+                engine.get(id)
+            }
+            // `gone` and `refuse`: only the copy that may not run goes.
+            _ => {
+                let ours = engine.read(id, |b| {
+                    if method == "gone" {
+                        b.meta.leaving.is_some()
+                    } else {
+                        b.meta.arriving
+                    }
+                });
+                match ours {
+                    // It went before the answer got lost.
+                    Err(_) => Ok(json!({ "deleted": true })),
+                    Ok(false) => Err(("not_moving", "this copy is not being moved".into())),
+                    Ok(true) => engine.remove(id).map(|()| json!({ "deleted": true })),
+                }
+            }
+        }
+    })
+}
+
+/// Changes a bot's own record and writes it down.
+fn meta(
+    engine: &Engine,
+    id: &str,
+    f: impl FnOnce(&mut Bot) -> Result<(), Refusal>,
+) -> Result<(), Refusal> {
+    engine
+        .with(id, |l| {
+            f(&mut l.bot)?;
+            l.bot.meta.revision += 1;
+            l.bot.save_meta().map_err(internal)
+        })
+        .map_err(|_| missing(id))?
+}
+
+fn receive(engine: &Engine, id: &str, params: &Value) -> Answer {
+    // An id becomes a folder's name.
+    if !id.starts_with("bot-")
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        || id.len() > 64
+    {
+        return Err(("invalid_params", "id is not a bot's".into()));
+    }
+    match engine.read(id, |b| b.meta.arriving) {
+        Ok(true) => return engine.get(id),
+        Ok(false) => return Err(("exists", "this node has that bot already".into())),
+        Err(_) => {}
+    }
+    let spec = Spec::parse(params.get("spec").cloned().unwrap_or_default())
+        .map_err(|e| ("invalid_params", e))?;
+    let files = files_of(params.get("files"))?;
+    let meta = Meta {
+        id: id.into(),
+        owner: engine.owner.clone(),
+        created_ms: params
+            .get("created_ms")
+            .and_then(Value::as_u64)
+            .unwrap_or_else(|| engine.host.now_ms()),
+        version: 1,
+        last_version: 1,
+        revision: 1,
+        request_id: format!("move:{id}"),
+        made_by: None,
+        arriving: true,
+        leaving: None,
+    };
+    let bot = Bot::create(&engine.root, meta, spec, &files).map_err(|e| ("invalid_params", e))?;
+    engine.adopt(bot);
+    engine.get(id)
+}
+
+fn leave(engine: &Engine, id: &str, to: &str) -> Answer {
+    if engine.read(id, |b| b.meta.arriving)? {
+        return Err(("moving", "the bot is being moved here".into()));
+    }
+    let heavy = engine.read(id, |b| size_of(&b.data()))?;
+    if heavy > DATA_MAX {
+        return Err((
+            "too_large",
+            format!(
+                "its data folder holds {} MB; at most 4 MB can be moved",
+                heavy / 1024 / 1024
+            ),
+        ));
+    }
+    let mut busy = false;
+    meta(engine, id, |b| {
+        b.meta.leaving = Some(to.into());
+        Ok(())
+    })?;
+    engine
+        .with(id, |l| {
+            l.halt();
+            busy = !l.idle();
+        })
+        .map_err(|_| missing(id))?;
+    Ok(json!({ "stopped": !busy }))
+}
+
+fn handover(engine: &Engine, id: &str) -> Answer {
+    engine
+        .with(id, |l| {
+            let b = &l.bot;
+            if b.meta.leaving.is_none() {
+                return Err(("not_moving", "the bot does not leave this node".into()));
+            }
+            if !l.idle() {
+                return Err(("busy", "the bot still finishes its work".into()));
+            }
+            let root = b.data();
+            let mut data = serde_json::Map::new();
+            let mut lost = None;
+            walk(&root, &mut |p, _| {
+                let name = p.strip_prefix(&root).ok().and_then(Path::to_str).map(|n| n.replace('\\', "/"));
+                match (name, std::fs::read(p)) {
+                    (Some(n), Ok(bytes)) => drop(data.insert(n, json!(hex(&bytes)))),
+                    (_, r) => lost = Some(format!("{}: {}", p.display(), r.err().map_or("not a name".into(), |e| e.to_string()))),
+                }
+            });
+            match lost {
+                Some(e) => Err(internal(e)),
+                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version })),
+            }
+        })
+        .map_err(|_| missing(id))?
+}
+
+fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
+    let bad = |e: String| ("invalid_params", e);
+    let state: State = serde_json::from_value(params.get("state").cloned().unwrap_or_default())
+        .map_err(|e| bad(e.to_string()))?;
+    let history: Vec<RunRecord> =
+        serde_json::from_value(params.get("history").cloned().unwrap_or(json!([])))
+            .map_err(|e| bad(e.to_string()))?;
+    let mut data = crate::store::Files::new();
+    for (name, v) in params
+        .get("data")
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+    {
+        data.insert(name.clone(), v.as_str().unwrap_or_default().to_string());
+    }
+    // The names are checked like a package's: none leads out of the folder.
+    for name in data.keys() {
+        crate::store::check_files(&[(name.clone(), String::new())].into()).map_err(bad)?;
+    }
+    meta(engine, id, |b| {
+        if !b.meta.arriving {
+            return Err(("not_moving", "the bot does not arrive here".into()));
+        }
+        let dir = b.data();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| internal(e.to_string()))?;
+        for (name, text) in &data {
+            let bytes = unhex(text).ok_or_else(|| bad(format!("data of {name} is broken")))?;
+            let path = dir.join(name);
+            std::fs::create_dir_all(path.parent().unwrap_or(&dir))
+                .and_then(|()| std::fs::write(&path, bytes))
+                .map_err(|e| internal(e.to_string()))?;
+        }
+        // What was tried and which versions there are is this node's own.
+        let (trial, tested) = (b.state.trial.clone(), b.state.tested.clone());
+        b.state = State {
+            trial,
+            tested,
+            asks: Default::default(),
+            ..state
+        };
+        for e in &mut b.state.events {
+            if e.stage == Stage::Acting {
+                e.stage = Stage::Unknown;
+            }
+        }
+        b.history = history.into();
+        let lines: String = b
+            .history
+            .iter()
+            .map(|r| serde_json::to_string(r).unwrap_or_default() + "\n")
+            .collect();
+        write_whole(&b.dir.join("history.jsonl"), &lines).map_err(internal)
+    })?;
+    engine.get(id)
+}
+
+fn settle(engine: &Engine, id: &str) -> Answer {
+    let now = engine.host.now_ms();
+    if engine.read(id, |b| b.meta.arriving)? {
+        meta(engine, id, |b| {
+            if b.state.desired == Desired::Active && !b.state.tested.contains(&b.meta.version) {
+                return Err((
+                    "not_tested",
+                    "it has not passed a trial on this node".into(),
+                ));
+            }
+            b.meta.arriving = false;
+            if b.state.desired == Desired::Active && b.spec.trigger != crate::spec::Trigger::Event {
+                b.state.next_ms = Some(now);
+            }
+            Ok(())
+        })?;
+    }
+    engine.get(id)
+}

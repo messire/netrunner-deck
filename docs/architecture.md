@@ -134,6 +134,8 @@ Deck (Tauri: Rust + Solid)
 - LOADOUT (`harness.rs`): `~/.claude` машины (skills, agents, commands), перенос между машинами;
 - UPLINK (`uplink.rs`): git pull на машине, журнал — в `uplink.json` Deck;
 - QUICKHACKS (`quickhacks.rs`): закреплённые skills/commands, запуск в новой сессии;
+- CONSTRUCTS (`server/crates/deck-constructs`, `src/constructStore.ts`): автономные боты узла. Их запускает deck-server;
+  Deck показывает карточки и передаёт запросы между узлами ([ADR 0013](adr/0013-constructs.md), [constructs.md](constructs.md));
 - KEY VAULT: `~/.claude/.env` машины; CONNECTIONS: вход в GitHub по машинам.
 
 Долгое — job: `*.start` → `{job}`, `*.status` (`src/jobs.ts`).

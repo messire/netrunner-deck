@@ -117,18 +117,20 @@ Lexicon never chooses fonts, colours or effects; the theme never chooses words.
 | Claude session | RUN | SESSION | PATH | a tab stays TAB, a pane stays PANE |
 | Claude account | IDENTITY | ACCOUNT | AVATAR | a GitHub sign-in |
 | deck-server / Herdr server | NODE | SERVER | TEMPLE | the machine it runs on stays "machine" |
-| agent, sub-agent | DAEMON | AGENT | SPIRIT | |
+| agent (Claude in a pane, an agent definition of the harness) | DAEMON | AGENT | SPIRIT | `agent`; orchestrators and workers are named by MAIN, never by this word |
+| what a run started in its background | DAEMON | BACKGROUND TASK | SPIRIT | `daemon` (#75): the panel beside a chat |
+| a bot a node runs by itself | CONSTRUCT | BOT | SHIKIGAMI (the same in both numbers) | `construct` (#75); a daemon ends with its run, a construct lives on its node |
 | harness (Claude Code configuration) | LOADOUT | HARNESS (pl. HARNESSES) | DISCIPLINE | |
 | network connection to a node | LINK | CONNECTION | CONNECTION | sign-ins to outside services: CONNECTIONS / SIGN-INS |
 | usage limit | QUOTA | USAGE LIMIT | USAGE LIMIT | |
-| quickhack | QUICKHACK | QUICK ACTION | TECHNIQUE | |
+| quickhack | QUICKHACK | QUICK ACTION | TALISMAN | |
 | notification | ALERT | NOTIFICATION | NOTIFICATION | |
 | also | ARCHIVE, MESSAGE, REQUEST, ATTACHMENT | the same | the same | |
 
 ## Standard set
 
 Sections: SESSIONS · SESSION MAP · ACCOUNTS · SERVERS · HARNESS · HARNESS SYNC · HARNESS CATALOGUE ·
-ARCHIVE · QUICK ACTIONS · PULL LOG · AGENTS · PREFERENCES · COMMAND PALETTE · SECRETS · CHAT ·
+ARCHIVE · QUICK ACTIONS · BOTS · PULL LOG · BACKGROUND TASKS · PREFERENCES · COMMAND PALETTE · SECRETS · CHAT ·
 SIGN-INS · NOTIFICATIONS · SERVER RESTARTS · UPDATES · GUARDS · PLUGINS · APPEARANCE. The product name stays
 NETRUNNER DECK.
 
@@ -142,7 +144,7 @@ NETRUNNER DECK.
 
 Examples: RESUME SESSION, SWITCH ACCOUNT, OPEN CONNECTION, SHOW ARCHIVES, RESCAN SERVERS,
 RESTART SERVER, STOP SERVER, UNPIN QUICK ACTION, SESSION COMPLETE, USAGE LIMIT EXHAUSTED,
-SERVER CRASHED, AGENT STOPPED, NO SERVERS FOUND, NO ACTIVE CONNECTIONS, CONNECTION LOST.
+SERVER CRASHED, BACKGROUND TASK STOPPED, NO SERVERS FOUND, NO ACTIVE CONNECTIONS, CONNECTION LOST.
 
 Standard's RUN (execute) is only on the quick-action buttons and in the palette's key help, never a
 command's label, so it cannot be mistaken in search for Netrunner's RUN (a session); the test checks it.
@@ -237,7 +239,7 @@ Every Standard word that #15 does not give as the "existing" name, approved by t
 | OPEN (a view) | SHOW | SHOW ARCHIVES, SHOW HARNESS, SHOW PULL LOG; OPEN is the connection's |
 | DETECTED | FOUND | a server found by a scan (NO SERVERS FOUND) |
 | REBOOT, REBOOTING | RESTART, RESTARTING | a server restart |
-| TERMINATE, TERMINATED | STOP, STOPPED | STOP SERVER, STOP AGENT; the reported daemon state is `stopped` |
+| TERMINATE, TERMINATED | STOP, STOPPED | STOP SERVER, STOP BACKGROUND TASK; the reported daemon state is `stopped` |
 | QUOTA DEPLETED | USAGE LIMIT EXHAUSTED | EXHAUSTED also reads alone; REACHED did not |
 | QUICKHACK(S) | QUICK ACTION(S) | "Quickhack" was the feature's own name; SHORTCUT would collide with keyboard shortcuts |
 | SLOT / UNSLOT, SLOTTED | PIN / UNPIN, PINNED | putting a skill on the QUICK ACTIONS rail |
@@ -284,6 +286,7 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 | UPDATES | STABLE, PREVIEW, ROLL BACK, CHECK NOW, UP TO DATE | the section was asked for; v1 has no words for channels |
 | Reports in a MAIN chat (#58, #59) | REPLY, REPLY TO, CLOSED | named in the issues; v1 has no word for answering. OPEN RUN, CLOSE RUN, RESTORE RUN are v1 verbs and its word for a run |
 | QUICKHACKS slots (#60–#62) | CHANGE ICON, RESET, COPY PATH, MOVE UP, MOVE DOWN, PARAMETERS; the names of the views and icons | named in the issues; plain words, the same in every set |
+| Constructs panel (#76) | ACTIVE, PAUSED, FAILED, STOPPED, UNKNOWN; PAUSE, RESUME, RETRY, DETAILS, ALLOW; the facts in its details (WHEN, MAY, KEYS, LIMITS …) | states and buttons named in the issue; plain words, the same in every lexicon |
 | DECK CONFIG › OPTICS (#22, approved 2026-12-16) | OPTICS; rows CHROME, VISION MODE, SLANG; RESET OPTICS | v1 has no word for the appearance settings. OPTICS: the Kiroshi optics through which a netrunner sees the deck; CHROME: the deck's visible chrome; SLANG: street slang, the words the deck uses. Alternatives considered: INTERFACE (plain), SKIN, HUD. The choices are not lexicon words: DARK / LIGHT / SYSTEM are the same in every set, a theme is its product name (NETRUNNER, PLAIN · TEST FIXTURE) and a lexicon set is named by itself (NETRUNNER, STANDARD) |
 
 ## Zen set (ZEN-04 #27)
@@ -291,7 +294,7 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 `src/lexicon/sets/zen.ts`: the owner's approved Zen dictionary, and Standard's word for every other
 slot (the set spreads `standard` and overrides only these). No other atmospheric term is made up:
 where Zen has no approved word, the plain Standard word shows. Derived labels come from the shared
-builders (ADD AVATAR, SWITCH AVATAR, REMOVE AVATAR, ACTIVE, RESTART TEMPLE, PIN TECHNIQUE, 3 PATHS).
+builders (ADD AVATAR, SWITCH AVATAR, REMOVE AVATAR, ACTIVE, RESTART TEMPLE, PIN TALISMAN, 3 PATHS).
 
 | Standard | Zen | Where |
 | --- | --- | --- |
@@ -300,10 +303,11 @@ builders (ADD AVATAR, SWITCH AVATAR, REMOVE AVATAR, ACTIVE, RESTART TEMPLE, PIN 
 | SESSION MAP | GARDEN | `sections.activityMatrix` |
 | ACCOUNT(S) | AVATAR(S) | entity `identity`: ADD / SWITCH / REMOVE AVATAR, ACTIVE |
 | SERVER(S) | TEMPLE(S) | entity `node`; SERVER RESTARTS becomes TEMPLE RESTARTS by the same derivation |
-| AGENT(S) | SPIRIT(S) | entity `daemon` |
+| AGENT(S), BACKGROUND TASK(S) | SPIRIT(S) | entities `agent`, `daemon` |
+| BOT(S) | SHIKIGAMI | entity `construct` |
 | HARNESS | DISCIPLINE | entity `loadout`: DISCIPLINE SYNC, DISCIPLINE CATALOGUE |
 | ARCHIVE (section) | SCROLLS | `sections.archives` only; the verb and state stay ARCHIVE / ARCHIVED |
-| QUICK ACTION(S) | TECHNIQUE(S) | entity `quickhack` |
+| QUICK ACTION(S) | TALISMAN(S) | entity `quickhack` |
 | PULL LOG | MESSENGER | `sections.uplink` |
 | PREFERENCES | HARMONY | `sections.deckConfig` |
 | COMMAND PALETTE | RITUALS | `sections.commandInterface` |

@@ -1,0 +1,38 @@
+# ADR 0013: constructs, bots that live on a node
+
+Status: accepted, 2026-12-23 (issues #67 to #76)
+
+"Watch the pull requests of this repository every minute and review each new
+revision" is not a chat: it has to go on when the chat is closed, Deck is
+closed and the server restarted, and it must not review twice.
+
+## Decision
+
+* **The node runs it.** `deck_constructs::Engine` in deck-server, state next to the server's socket in
+  `constructs/<id>/`, outside every RUN. A lock on the folder keeps a second server out. The owner is the
+  user the server runs as; the socket and the folder are only theirs.
+* **One engine.** A trigger (interval, cron, live, event) and work (check, agent, act, verify), each
+  optional, instead of four kinds of bot. The spec has a contract number; another one is refused.
+* **Wanted, seen and last result are separate.** `desired` is the user's, `state` adds a failure,
+  `last_run` is what happened. A client that lost the node shows UNKNOWN with the time, not the old state.
+* **Nothing twice.** The event is on disk before the cursor moves, `acting` is on disk before `act`
+  starts. A write that was cut is `unknown`: `verify` asks the source, else the user decides. No retry goes
+  round that.
+* **The kernel holds the program,** not the manifest: Landlock and seccomp on Linux. A node without that
+  refuses programs, trials too. No container and no helper program to install.
+* **Claude is one step without tools** on the machine's subscription, counted against the bot's day and
+  the workers' limit of ADR 0011. What a source says is data between marks it cannot know.
+* **More rights need the user**, on the bot's card. An agent has no command for that. So does every right of a bot
+  that an agent of another node makes.
+* **Deck is the way between nodes.** Servers do not know each other. An agent's request for another node
+  waits at its server until a Deck does it there. Deck also carries a move; at every step at most one copy may run.
+* **Making one is an agent's work** (MAIN hands it to a worker), with `deck-server construct` and
+  [constructs.md](../constructs.md), which that command prints.
+
+## What it does not do
+
+* No list of allowed hosts: the network is on or off.
+* No isolation on Windows and macOS yet; the node says so.
+* A program with a secret can use it for whatever that secret allows.
+* No code is rewritten by itself after a failure.
+* The history is bounded: 200 runs, 5000 keys of finished events.

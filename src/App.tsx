@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
@@ -37,6 +37,11 @@ import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
+import SideDock from "./components/SideDock";
+import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
+import { createConstructs } from "./constructStore";
+import { noteOf } from "./constructs";
+import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
 import HarnessView from "./components/HarnessView";
@@ -87,7 +92,7 @@ export default function App() {
   const [hacksWidthRaw, setHacksWidthRaw] = createSignal(clampSide(Number(remembered("deck.hacksWidth")) || SIDE_MIN));
   const startHacksDrag = (e: PointerEvent) => {
     e.preventDefault();
-    const move = (ev: PointerEvent) => setHacksWidthRaw(clampSide(window.innerWidth - ev.clientX));
+    const move = (ev: PointerEvent) => setHacksWidthRaw(clampSide(window.innerWidth - STRIP - ev.clientX));
     const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); remember("deck.hacksWidth", String(hacksWidthRaw())); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -487,7 +492,12 @@ export default function App() {
     setHacksSaved(next);
     api.quickhacksSet(next).then((saved) => setHacksSaved(saved)).catch((e) => showError(String(e)));
   };
-  const hacksWidth = () => (hacksSaved()?.collapsed ? 30 : hacksWidthRaw());
+  // The right side (#74): the strip, and the open panel beside the chat or, without room for both, over it.
+  createEffect(on(hacksSaved, (saved) => { if (saved) adoptDock(saved.collapsed); }));
+  const [windowWidth, setWindowWidth] = createSignal(window.innerWidth);
+  onMount(() => { const f = () => setWindowWidth(window.innerWidth); window.addEventListener("resize", f); onCleanup(() => window.removeEventListener("resize", f)); });
+  const dockOver = createMemo(() => dock().open !== null && liesOver(windowWidth(), sideWidth(), hacksWidthRaw(), daemonsWidth()));
+  const dockColumn = () => STRIP + (dock().open && !dockOver() ? hacksWidthRaw() : 0);
   // A hack pinned before hacks had a server gets this computer's deck-server
   // once, written down, instead of a guess on every start.
   createEffect(() => {
@@ -672,6 +682,24 @@ export default function App() {
     setMainRetry({ pane: paneId, name, error: last });
     showError(wording.sidebar.orchestra.mainFailed(name, last));
   };
+  // CONSTRUCTS (#76): the bots of every linked node, whatever is picked or open here.
+  const [moveAsked, setMoveAsked] = createSignal<{ name: string; from: string; to: string; answer: (yes: boolean) => void } | null>(null);
+  const bots = createConstructs({
+    servers: connected,
+    // An agent wants a bot on another node: the user says yes or no, then it goes like a move of their own.
+    askMove: async (id, from, to) => {
+      const at = (n: string) => bots.nodes().find((x) => x.id === n);
+      if (moveAsked()) throw new Error("another move waits for the user's answer");
+      const yes = await new Promise<boolean>((answer) => setMoveAsked({ name: at(from)?.bots.find((b) => b.id === id)?.name ?? id, from: at(from)?.name ?? from, to: at(to)?.name ?? to, answer }));
+      if (!yes) throw new Error("the user said no to the move");
+      await bots.move(id, from, to);
+    },
+  });
+  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => {
+    const pane = fullTree()?.panes.find((x) => x.pane_id === r.pane_id);
+    const tab = fullTree()?.tabs.find((t) => t.tab_id === pane?.tab_id);
+    return { pane: r.pane_id, name: tab?.label ?? pane?.label ?? r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" };
+  }));
   const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
   const newRunIn = (server: string) => { setMainIntent(false); newRepo(server); };
   // "+" next to SESSIONS: open a repository as a space, then ask what to run in it.
@@ -1264,8 +1292,8 @@ export default function App() {
   };
 
   return (
-    <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${hacksWidth()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
-      <Show when={view() === "deck" && !hacksSaved()?.collapsed}><div class="side-grip right" style={{ right: `${hacksWidth() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
+    <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${dockColumn()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
+      <Show when={view() === "deck" && dock().open}><div class="side-grip right" style={{ right: `${STRIP + hacksWidthRaw() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <Show when={view() === "deck"}><div class="side-grip" style={{ left: `${sideWidth() - 3}px` }} onPointerDown={startSideDrag} onDblClick={() => { setSideWidth(SIDE_MIN); remember("deck.sideWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <header class="titlebar" data-tauri-drag-region>
         <div class="vtabs">
@@ -1383,16 +1411,25 @@ export default function App() {
         </Show>
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
-      <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()} collapsed={hacksSaved()?.collapsed ?? false}
+      <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+        onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
+        onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
+      <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
         view={hacksView()} onView={setHacksView}
         onSave={(hacks) => saveHacks({ ...hacksSaved(), hacks, collapsed: hacksSaved()?.collapsed ?? false })}
-        onCollapse={(collapsed) => saveHacks({ ...hacksSaved(), hacks: hacksSaved()?.hacks ?? [], collapsed })}
         onOpenPane={(id) => { setSelectedPane(id); refetchTree(); }} onError={showError} onHackMenu={hackMenu} />
+      </Show>
+      )}</SideDock>
       </Show>
 
       <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}
         server={(() => { const id = accountsServer(); const s = connected().find((x) => x.id === id); return s ? { name: s.name, kind: s.kind, version: s.status.version ?? null } : undefined; })()} />
 
+      <Reveal as="window" when={moveAsked()}>{(m) => {
+        const end = (yes: boolean) => { const { answer } = m(); setMoveAsked(null); answer(yes); };
+        return <MoveBox asked name={m().name} from={m().from} to={m().to} onGo={() => end(true)} onClose={() => end(false)} />;
+      }}</Reveal>
       <Reveal as="menu" when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Reveal>
       <Reveal as="menu" when={srvMenu() && view() === "deck"}>
         <div class="srv-anchor" style={{ left: `${deckTab?.getBoundingClientRect().left ?? 0}px`, top: `${deckTab?.getBoundingClientRect().bottom ?? 40}px` }}>

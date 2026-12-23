@@ -26,6 +26,7 @@ export function buildWording(t: Terms) {
   const { word: run, words: runs } = entities.run;
   const { word: identity, words: identities } = entities.identity;
   const { word: node, words: nodes } = entities.node;
+  const { word: agent, words: agents } = entities.agent;
   const { word: daemon, words: daemons } = entities.daemon;
   const { word: loadout } = entities.loadout;
   const { word: link } = entities.link;
@@ -65,14 +66,14 @@ export function buildWording(t: Terms) {
         `${sections.deckConfig}${down ? ` — a ${node} is offline` : ""}${found ? ` — new ${node} ${phrases.detected.toLowerCase()}` : ""}${rebootWaits ? ` — a ${node} waits for a ${reboot}` : ""}${update ? ` — ${messages.update.available.toLowerCase()}` : ""}`,
       rebootPending: `${loadout} ${states.synced.toLowerCase()}: a ${node} waits for a ${reboot} (${sections.rigControl})`,
       allOffline: (many: boolean) => `${many ? entities.node.many : entities.node.one} ${states.offline}`,
-      pulse: `${daemons}: ${executing} / total`,
+      pulse: `${agents}: ${executing} / total`,
       afterlife: (sign: string) => (sign ? `▞ ${sign} ▚` : ""),
     },
 
     keys: {
       identity: entities.identity.one,
       input: (waiting: number) => `${states.inputRequired}${waiting ? ` · ${waiting}` : ""}`,
-      menu: `SPACE · TAB · ${entities.daemon.one}`,
+      menu: `SPACE · TAB · ${entities.agent.one}`,
     },
 
     firstRun: {
@@ -200,7 +201,7 @@ export function buildWording(t: Terms) {
       archive: (m: string) => `archive: ${m}`,
       pulled: (n: number, repo: string, branch: string) => `pulled ${plural(n, "commit")} into ${repo} · ${branch} — see ${sections.uplink}`,
       noConversation: `this ${run} has no conversation yet — nothing to transfer`,
-      noInput: `no ${daemon} requires input`,
+      noInput: `no ${agent} requires input`,
       noSavedPath: `the ${node} did not say where the file was saved`,
       noReason: "no reason given",
       olderNode: "deck-server on that machine is older than this Deck: update it to see this here",
@@ -242,11 +243,11 @@ export function buildWording(t: Terms) {
       syncHint: `compare and sync the personal ${loadout} of two machines`,
       sync: `⇄ ${sections.loadoutSync}`,
       scan: actions.loadout.scan,
-      about: `CLAUDE.md · settings · skills · ${daemons} · commands · rules · MCP, per repository`,
-      classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${daemons}/commands/rules and writes tags: into their frontmatter`,
+      about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
+      classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
       groupHint: `a group of repositories (shared with ${sections.archives})`,
       kinds: {
-        instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.daemon.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
+        instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.agent.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
       },
     },
 
@@ -436,12 +437,87 @@ export function buildWording(t: Terms) {
       allowAlwaysHint: `allow, and don't ask again for this in this ${run}`,
     },
 
+    /** The strip and the panels at the window's right (#74). */
+    dock: {
+      strip: "side panels",
+      pin: "pin the panel",
+      pinHint: "keep it open when you click elsewhere",
+      unpinHint: "let it close when you click elsewhere",
+      close: "close the panel",
+      pinDaemonsHint: (pinned: boolean) => (pinned ? `let it give way to ${sections.constructs}` : `keep it beside ${sections.constructs}`),
+    },
+
+    /** The bots' cards (#76). */
+    constructs: {
+      groups: { active: states.active, paused: "PAUSED", failed: states.failed, unknown: "UNKNOWN", stopped: "STOPPED" } as Record<"active" | "paused" | "failed" | "unknown" | "stopped", string>,
+      nFailed: (n: number) => `${n} failed`,
+      nAsking: (n: number) => `${n} ${n === 1 ? "waits" : "wait"} for you`,
+      every: (period: string) => `Every ${period}`,
+      live: "Live",
+      onEvent: "On an event",
+      neverSeen: `no contact with its ${node} yet`,
+      lastContact: (ago: string) => `Last contact ${ago} ago`,
+      leaving: (to: string) => `Moving to ${to}`,
+      arriving: "Moving here",
+      failed: "It failed",
+      onTrial: "On trial",
+      asksFor: (what: string) => `Asks you to allow: ${what}`,
+      unsettled: (n: number) => (n === 1 ? "One event needs your look" : `${n} events need your look`),
+      runningNow: "Running now",
+      listening: "Listening",
+      connecting: "Connecting",
+      notYet: "Not run yet",
+      untested: "Not tried yet",
+      lastRun: (ago: string) => `Last run ${ago} ago`,
+      lastFailed: (ago: string, why: string) => `Failed ${ago} ago${tail(why)}`,
+      acts: { pause: "PAUSE", start: verbs.resume, retry: "RETRY", details: "DETAILS" } as Record<"pause" | "start" | "retry" | "details", string>,
+      menu: { details: "DETAILS", stop: "STOP", period: "CHANGE PERIOD", moveTo: "MOVE TO", carryOn: "CONTINUE THE MOVE", delete: actions.construct.delete },
+      more: (name: string) => `what can be done with ${name}`,
+      noneHint: `+ ${actions.construct.new}: say what to watch, what to do and how often`,
+      oldNodes: (names: string) => `${names}: its deck-server is too old for ${entities.construct.words}`,
+      lostNodes: (names: string) => `no contact: ${names}`,
+      periodTitle: "CHANGE PERIOD",
+      periodHint: "5 min · 2 h · 1 d · or a cron line: 0 9 * * 1-5 Europe/Berlin",
+      periodBad: "Not a period: 5 min, 2 h, or five cron fields (10 s at least).",
+      deleteText: (runs: number, events: number, data: string) => `Its programs, its history (${count(runs, "run")}), ${events} waiting ${events === 1 ? "event" : "events"} and its data (${data}) are deleted. What it wrote elsewhere stays.`,
+      deleteUnknown: (n: number) => `${n} of these events may or may not have been written: nobody will look after that.`,
+      moveText: (name: string, from: string, to: string) => `${name} is tried on ${to} first, then stops on ${from} and goes on there where it stopped. Keys are not copied: ${to} must have its own.`,
+      moveAsked: `Your ${agent} asks for this.`,
+      moving: "MOVING…",
+      busyLine: "one moment…",
+      // Details.
+      when: "WHEN", where: "WHERE", next: "NEXT RUN", lastGood: "LAST GOOD CHECK", calls: "AI CALLS", version: "VERSION", rights: "MAY", limits: "LIMITS", secrets: "KEYS",
+      callsOf: (today: number, max: number, total: number) => `${today} of ${max} today · ${total} in all`,
+      noRights: "nothing outside its own folder",
+      network: "network", reads: (p: string) => `read ${p}`, writes: (kind: string, target: string) => `${kind} in ${target}`,
+      limitsOf: (seconds: number, processes: number, memory: number, output: number) => `${seconds} s · ${processes} processes · ${memory} MB · ${output} KB of output`,
+      asleep: "A computer that sleeps or is off checks nothing; it looks once when it is back.",
+      allowTitle: (v: number) => `Version ${v} wants more than you allowed`,
+      allow: verbs.allow,
+      settle: "NEEDS YOUR LOOK",
+      settleHint: "It is not known whether this was written. Look at the target, then say what you found. It is not written again before that.",
+      settleFailed: "This could not be written, and nothing was.",
+      written: "IT IS THERE", notWritten: "NOT THERE: WRITE IT", again: "TRY AGAIN", lookAgain: "LET IT LOOK AGAIN", dropIt: "GIVE IT UP",
+      history: "HISTORY", noHistory: "no runs yet", log: "log", times: (n: number) => `${n} times nothing new`,
+      kinds: { check: "check", live: "listener", work: "work" } as Record<string, string>,
+      events: (n: number) => (n === 1 ? "1 event" : `${n} events`),
+      useVersion: (v: number) => `USE VERSION ${v}`, runsNow: "runs", untestedVersion: "not tried",
+      // A new one.
+      newHint: `a MAIN hands the work to a ${run} that builds it`,
+      wish: "What to watch, what to do then, how often",
+      wishExample: "Watch the pull requests of acme/app every minute. Review each new commit and leave your remarks.",
+      whichMain: "WHICH MAIN BUILDS IT",
+      noMain: "There is no MAIN yet. Start one; your text is kept until then.",
+      startMain: `${verbs.new} MAIN`,
+      send: "HAND IT OVER",
+    },
+
     quickhacks: {
       add: actions.quickhack.slot,
       addButton: verbs.slot,
       addHint: `${verbs.slot.toLowerCase()} a skill or command`,
       stepNode: node,
-      stepDaemon: daemon,
+      stepDaemon: agent,
       loadoutReady: `its ${loadout}`,
       loadoutUnread: `${loadout} not read yet`,
       execute: (name: string) => `${actions.quickhack.execute} /${name}`,
@@ -452,9 +528,6 @@ export function buildWording(t: Terms) {
         prompt: messages.quickhack.executing.toLowerCase(),
       },
       failed: (name: string, e: unknown) => `${messages.quickhack.failed}: ${name}: ${String(e)}`,
-      show: `show ${sections.quickhacks}`,
-      /** One letter per line; a word gap that does not collapse (no-break spaces) between words. */
-      rail: sections.quickhacks.split(" ").map((w) => w.split("").join(" ")).join("\u00a0\u00a0\u00a0"),
       none: `▞ ${empty.quickhacks}`,
       noneHint: `+ ${verbs.slot} picks a skill or command from the ${loadout}`,
       missingHint: `— not in this ${node}'s ${loadout}`,

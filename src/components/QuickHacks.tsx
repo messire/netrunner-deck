@@ -6,7 +6,7 @@ import { HackIcon } from "./HackIcon";
 import Think from "./Think";
 import type { Source } from "../sources";
 import ServerSections from "./ServerSections";
-import { lexicon } from "../lexicon";
+import { DockHead } from "./SideDock";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, ChoiceGroup, Dialog, IconButton, Option, createTip, cursorAfter, digitPick } from "../ui";
 
@@ -24,9 +24,7 @@ interface Props {
   /** Every pinned hack (saved as one list). */
   hacks: Hack[];
   sources: HackSource[];
-  collapsed: boolean;
   onSave: (hacks: Hack[]) => void;
-  onCollapse: (collapsed: boolean) => void;
   onOpenPane: (paneId: string) => void;
   /** How the slots are shown (#61). */
   view: HacksView;
@@ -49,7 +47,6 @@ export default function QuickHacks(p: Props) {
 
   const repos = (src: HackSource) => (src.data?.harness ?? []).filter((r) => !r.personal && r.exists);
   const personal = (src: HackSource) => src.data?.harness?.find((r) => r.personal);
-  const total = () => p.sources.reduce((n, s) => n + (s.data?.hacks.length ?? 0), 0);
 
   // ADD: (server ›) source › repo › entry
   const addStart = () => {
@@ -165,16 +162,11 @@ export default function QuickHacks(p: Props) {
   };
 
   return (
-    <aside class={`hacks ${p.collapsed ? "closed" : ""}`}>
-      <div class="hk-head" onDblClick={() => p.onCollapse(!p.collapsed)}>
-        <IconButton size="compact" label={p.collapsed ? wording.quickhacks.show : "collapse"} title={p.collapsed ? wording.quickhacks.show : "collapse"} onClick={() => p.onCollapse(!p.collapsed)}>{p.collapsed ? "◀" : "▶"}</IconButton>
-        <Reveal as="side" when={!p.collapsed}><span class="plate">{lexicon.sections.quickhacks}</span>
+    <>
+      <DockHead tab="quickhacks">
           <ChoiceGroup size="compact" label={wording.quickhacks.view} value={p.view} onChange={(v) => p.onView(v)}
             items={HACKS_VIEWS.map((id) => ({ id, get label() { return wording.quickhacks.views[id]; }, glyph: () => <ViewGlyph view={id} /> }))} />
-          <Button size="compact" onClick={addStart} title={wording.quickhacks.addHint} icon="+">{wording.quickhacks.addButton}</Button></Reveal>
-      </div>
-      <Show when={p.collapsed}><div class="hk-rail" onClick={() => p.onCollapse(false)}><span>{wording.quickhacks.rail}</span><b>{total()}</b></div></Show>
-      <Reveal when={!p.collapsed} as="side">
+      </DockHead>
         <div class="hk-list">
           <ServerSections view="quickhacks" sources={p.sources} count={(s) => s.data?.hacks.length ?? 0}>{(src) => (
           <Show when={src.data?.hacks.length} fallback={<div class="hk-empty">{wording.quickhacks.none}<br />{wording.quickhacks.noneHint}</div>}>
@@ -185,12 +177,12 @@ export default function QuickHacks(p: Props) {
         <Reveal when={running().size}>
           <div class="hk-runs"><For each={[...running().values()]}>{(t) => <div class="hk-run"><Think size={18} /> {t.text()}</div>}</For></div>
         </Reveal>
-      </Reveal>
+        <div class="dock-foot"><Button size="compact" onClick={addStart} title={wording.quickhacks.addHint} icon="+">{wording.quickhacks.addButton}</Button></div>
 
       {tip.view("left", ({ hack, facts }) => <HackTip hack={hack} facts={facts()} />, ".hk-set")}
       <Reveal as="window" when={step()}>{(s) => <StepBox step={s()} onClose={close} />}</Reveal>
       <Reveal as="window" when={args()}>{(a) => <ArgsBox hack={a().hack} where={`${a().wt.branch ?? a().wt.label} · ${a().agent.toUpperCase()}`} onRun={launch} onClose={close} />}</Reveal>
-    </aside>
+    </>
   );
 }
 

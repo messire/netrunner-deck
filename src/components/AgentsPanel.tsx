@@ -8,6 +8,7 @@ import { fmtDuration } from "../transcript";
 import { lexicon, daemonState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { IconButton } from "../ui";
+import { PinGlyph } from "./SideDock";
 
 /**
  * The chat's right-hand AGENTS panel: every sub-agent (and background shell)
@@ -21,7 +22,7 @@ type Tab = "working" | "done" | "fail";
 const tabOf = (a: SubAgent): Tab => (a.state === "running" ? "working" : a.state === "done" ? "done" : "fail");
 const [tab, setTab] = createSignal<Tab>("working");
 
-export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClose: () => void }) {
+export default function AgentsPanel(p: { agents: SubAgent[]; now: number; pinned: boolean; onPin: () => void; onClose: () => void }) {
   const [open, setOpen] = createSignal<string | null>(null);
   // A row that shows up while the panel is open plays its entrance: an empty
   // line, its edge blinking, a bar running across, "Initializing...", then it
@@ -66,7 +67,8 @@ export default function AgentsPanel(p: { agents: SubAgent[]; now: number; onClos
     <aside class="agents-side">
       <div class="ag-head">
         <b>{lexicon.sections.daemons}</b><span class="micro">{p.agents.length} total</span>
-        <IconButton class="x" variant="quiet" size="compact" label="hide the panel" title="hide the panel" onClick={() => p.onClose()}>»</IconButton>
+        <IconButton class="x" variant={p.pinned ? "secondary" : "quiet"} size="compact" aria-pressed={p.pinned} label={wording.dock.pin} title={wording.dock.pinDaemonsHint(p.pinned)} onClick={() => p.onPin()}><PinGlyph /></IconButton>
+        <IconButton variant="quiet" size="compact" label="hide the panel" title="hide the panel" onClick={() => p.onClose()}>»</IconButton>
       </div>
       <div class="ag-tabs">
         <For each={TABS}>{([t, name]) => (

@@ -10,7 +10,12 @@ export const netrunner: Vocabulary = {
     run: ["RUN", "RUNS"],
     identity: ["IDENTITY", "IDENTITIES"],
     node: ["NODE", "NODES"],
+    /** An agent that works in a chat or in a harness (Claude itself, a sub-agent's definition). */
+    agent: ["DAEMON", "DAEMONS"],
+    /** What a run started in its background: the panel beside its chat. */
     daemon: ["DAEMON", "DAEMONS"],
+    /** A bot a node runs by itself (#67). */
+    construct: ["CONSTRUCT", "CONSTRUCTS"],
     loadout: ["LOADOUT", "LOADOUTS"],
     link: ["LINK", "LINKS"],
     quickhack: ["QUICKHACK", "QUICKHACKS"],
@@ -34,6 +39,7 @@ export const netrunner: Vocabulary = {
     loadoutCatalogue: `${e.loadout.one} CATALOGUE`,
     archives: e.archive.many,
     quickhacks: e.quickhack.many,
+    constructs: e.construct.many,
     uplink: "UPLINK",
     daemons: e.daemon.many,
     deckConfig: "DECK CONFIG",

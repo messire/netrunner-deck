@@ -1,0 +1,432 @@
+//! What a node keeps of its bots, outside every run: one folder a bot.
+//!
+//! * `bot.json`: who it is and which version runs;
+//! * `state.json`: what the user wants, what happened, where the source was
+//!   read up to, every event not through yet, the keys of those that are;
+//! * `history.jsonl`: its runs; bounded;
+//! * `versions/<n>/spec.json`, `versions/<n>/files/`: the package, never
+//!   changed once written;
+//! * `data/`: the only folder its programs may write.
+//!
+//! Every file is replaced whole, so a crash leaves the old or the new one.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::Write;
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::spec::Spec;
+
+pub const RUNS_KEPT: usize = 200;
+/// Keys of events that are through: enough that a source read again is known.
+pub const DONE_KEPT: usize = 5000;
+pub const EVENTS_MAX: usize = 1000;
+const PACKAGE_MAX: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Desired {
+    Active,
+    Paused,
+    #[default]
+    Stopped,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Meta {
+    pub id: String,
+    /// The user of the node the bot belongs to.
+    pub owner: String,
+    pub created_ms: u64,
+    /// The version that runs.
+    pub version: u32,
+    /// The newest one written.
+    pub last_version: u32,
+    /// Counts every change; a change names the one it was made from.
+    pub revision: u64,
+    /// The request that made it, so a repeated one finds it.
+    pub request_id: String,
+    /// The chat that asked for it, to be told there.
+    #[serde(default)]
+    pub made_by: Option<String>,
+    /// It came from another node and must not start before that one let go.
+    #[serde(default)]
+    pub arriving: bool,
+    /// It is being moved away: nothing starts it here.
+    #[serde(default)]
+    pub leaving: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    /// Kept, nothing done yet.
+    New,
+    /// Claude answered; nothing written outside yet.
+    Ready,
+    /// The write began. Found like this after a crash, it is `Unknown`.
+    Acting,
+    /// It may have been written or not. Never sent again blindly.
+    Unknown,
+    /// Given up after the last attempt.
+    Failed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Event {
+    pub key: String,
+    #[serde(default)]
+    pub target: Option<String>,
+    #[serde(default)]
+    pub author: Option<String>,
+    #[serde(default)]
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub data: Value,
+    #[serde(default)]
+    pub at_ms: u64,
+    #[serde(default = "new_stage")]
+    pub stage: Stage,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub attempts: u32,
+    #[serde(default)]
+    pub error: Option<String>,
+    /// Not before.
+    #[serde(default)]
+    pub due_ms: u64,
+}
+
+fn new_stage() -> Stage {
+    Stage::New
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RunRecord {
+    pub n: u64,
+    pub at_ms: u64,
+    pub ms: u64,
+    /// check, live, work or trial.
+    pub kind: String,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub events: u32,
+    #[serde(default)]
+    pub ai: u32,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub log: String,
+    /// What came out, one line an event.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+    /// So many checks in a row that found nothing are one entry.
+    #[serde(default = "once")]
+    pub times: u32,
+    pub version: u32,
+}
+
+fn once() -> u32 {
+    1
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Trial {
+    pub version: u32,
+    /// running, ok or failed.
+    pub state: String,
+    #[serde(default)]
+    pub reason: Option<String>,
+    #[serde(default)]
+    pub log: String,
+    /// What it found, for whoever judges it.
+    #[serde(default)]
+    pub events: Vec<Value>,
+    #[serde(default)]
+    pub result: Option<String>,
+    #[serde(default)]
+    pub at_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct State {
+    pub desired: Desired,
+    /// The source has been read once: its cursor stands for something.
+    pub begun: bool,
+    pub cursor: Value,
+    pub next_ms: Option<u64>,
+    /// Failures in a row, and why the bot no longer tries.
+    pub failures: u32,
+    pub failed: Option<String>,
+    /// Why nothing happens just now though it is active (a limit, a busy node).
+    pub waiting: Option<String>,
+    pub last_ok_ms: Option<u64>,
+    pub last_run: Option<RunRecord>,
+    pub runs: u64,
+    pub ai_day: String,
+    pub ai_used: u32,
+    pub ai_total: u64,
+    pub events: Vec<Event>,
+    pub done: VecDeque<String>,
+    /// Ids of what the bot wrote itself.
+    pub written: VecDeque<String>,
+    pub trial: Trial,
+    /// Versions that passed their trial.
+    pub tested: Vec<u32>,
+    /// A version that wants more than the running one, until the user says yes.
+    pub asks: BTreeMap<u32, Vec<String>>,
+}
+
+pub struct Bot {
+    pub dir: PathBuf,
+    pub meta: Meta,
+    pub spec: Spec,
+    pub state: State,
+    pub history: VecDeque<RunRecord>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Taken {
+    New,
+    /// Seen before, or the bot's own.
+    Known,
+    /// No room: the source must not be read on, or it would be lost.
+    Full,
+}
+
+/// Writes `text` so that a crash leaves the old file or the new one.
+pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(err)?;
+    }
+    let tmp = path.with_extension("tmp");
+    let mut f = std::fs::File::create(&tmp).map_err(err)?;
+    f.write_all(text.as_bytes()).map_err(err)?;
+    f.sync_all().map_err(err)?;
+    drop(f);
+    std::fs::rename(&tmp, path).map_err(err)
+}
+
+fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    serde_json::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn json<T: Serialize>(v: &T) -> String {
+    serde_json::to_string(v).unwrap_or_default()
+}
+
+pub type Files = BTreeMap<String, String>;
+
+/// A package's file name: inside the package, plain on every system.
+fn safe_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() < 200
+        && !name.contains(['\\', ':', '\0'])
+        && Path::new(name)
+            .components()
+            .all(|c| matches!(c, Component::Normal(_)))
+}
+
+pub fn check_files(files: &Files) -> Result<(), String> {
+    if let Some(bad) = files.keys().find(|n| !safe_name(n)) {
+        return Err(format!("{bad} is not a file name inside the package"));
+    }
+    let size: usize = files.values().map(String::len).sum();
+    if size > PACKAGE_MAX || files.len() > 200 {
+        return Err("the package is too large (at most 2 MB and 200 files)".into());
+    }
+    Ok(())
+}
+
+fn read_files(dir: &Path) -> Files {
+    fn walk(root: &Path, dir: &Path, out: &mut Files) {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                walk(root, &p, out);
+            } else if let (Ok(rel), Ok(text)) = (p.strip_prefix(root), std::fs::read_to_string(&p))
+            {
+                out.insert(rel.to_string_lossy().replace('\\', "/"), text);
+            }
+        }
+    }
+    let mut out = Files::new();
+    walk(dir, dir, &mut out);
+    out
+}
+
+impl Bot {
+    pub fn create(root: &Path, meta: Meta, spec: Spec, files: &Files) -> Result<Bot, String> {
+        let bot = Bot {
+            dir: root.join(&meta.id),
+            meta,
+            spec,
+            state: State::default(),
+            history: VecDeque::new(),
+        };
+        bot.write_version(bot.meta.version, &bot.spec, files)?;
+        std::fs::create_dir_all(bot.data()).map_err(|e| e.to_string())?;
+        bot.save_state()?;
+        // Last: a folder without it is not a bot.
+        bot.save_meta()?;
+        Ok(bot)
+    }
+
+    pub fn load(dir: &Path) -> Result<Bot, String> {
+        let meta: Meta = read(&dir.join("bot.json"))?;
+        let spec = Spec::parse(read(
+            &dir.join(format!("versions/{}/spec.json", meta.version)),
+        )?)?;
+        let state: State = read(&dir.join("state.json"))?;
+        let history = std::fs::read_to_string(dir.join("history.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| serde_json::from_str(l).ok())
+            .collect::<Vec<RunRecord>>();
+        let skip = history.len().saturating_sub(RUNS_KEPT);
+        let mut bot = Bot {
+            dir: dir.to_path_buf(),
+            meta,
+            spec,
+            state,
+            history: history.into_iter().skip(skip).collect(),
+        };
+        // The node went down in the middle.
+        for e in &mut bot.state.events {
+            if e.stage == Stage::Acting {
+                e.stage = Stage::Unknown;
+                e.error = Some("the node went down while it was being written".into());
+            }
+        }
+        if bot.state.trial.state == "running" {
+            bot.state.trial.state = "failed".into();
+            bot.state.trial.reason = Some("the node went down during the trial".into());
+        }
+        Ok(bot)
+    }
+
+    pub fn data(&self) -> PathBuf {
+        self.dir.join("data")
+    }
+    pub fn package(&self, version: u32) -> PathBuf {
+        self.dir.join(format!("versions/{version}/files"))
+    }
+    pub fn files(&self, version: u32) -> Files {
+        read_files(&self.package(version))
+    }
+    pub fn spec_of(&self, version: u32) -> Result<Spec, String> {
+        if version == self.meta.version {
+            return Ok(self.spec.clone());
+        }
+        let path = self.dir.join(format!("versions/{version}/spec.json"));
+        if !path.is_file() {
+            return Err(format!("there is no version {version}"));
+        }
+        Spec::parse(read(&path)?)
+    }
+    pub fn versions(&self) -> Vec<u32> {
+        (1..=self.meta.last_version)
+            .filter(|v| self.dir.join(format!("versions/{v}/spec.json")).is_file())
+            .collect()
+    }
+
+    pub fn write_version(&self, version: u32, spec: &Spec, files: &Files) -> Result<(), String> {
+        check_files(files)?;
+        let package = self.package(version);
+        std::fs::create_dir_all(&package).map_err(|e| e.to_string())?;
+        for (name, text) in files {
+            write_whole(&package.join(name), text)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(
+                    package.join(name),
+                    std::fs::Permissions::from_mode(0o700),
+                );
+            }
+        }
+        write_whole(
+            &self.dir.join(format!("versions/{version}/spec.json")),
+            &json(spec),
+        )
+    }
+
+    pub fn save_meta(&self) -> Result<(), String> {
+        write_whole(&self.dir.join("bot.json"), &json(&self.meta))
+    }
+    pub fn save_state(&self) -> Result<(), String> {
+        write_whole(&self.dir.join("state.json"), &json(&self.state))
+    }
+
+    /// Keeps a run. An empty check like the one before it only counts up.
+    pub fn record(&mut self, mut run: RunRecord) {
+        self.state.runs += 1;
+        run.n = self.state.runs;
+        run.version = self.meta.version;
+        run.times = 1;
+        let empty = |r: &RunRecord| {
+            r.ok && r.kind == "check"
+                && r.events == 0
+                && r.ai == 0
+                && r.log.is_empty()
+                && r.notes.is_empty()
+        };
+        self.state.last_run = Some(run.clone());
+        match self.history.back_mut() {
+            Some(last) if empty(last) && empty(&run) && last.version == run.version => {
+                run.times = last.times + 1;
+                *last = run;
+            }
+            _ => self.history.push_back(run),
+        }
+        while self.history.len() > RUNS_KEPT {
+            self.history.pop_front();
+        }
+        let text: String = self.history.iter().map(|r| json(r) + "\n").collect();
+        let _ = write_whole(&self.dir.join("history.jsonl"), &text);
+    }
+
+    /// Takes an event in, once.
+    pub fn take(&mut self, event: Event) -> Taken {
+        let s = &self.state;
+        let own = event
+            .author
+            .as_ref()
+            .is_some_and(|a| self.spec.ignore_authors.contains(a))
+            || event
+                .source_id
+                .as_ref()
+                .is_some_and(|i| s.written.contains(i));
+        if own || s.done.contains(&event.key) || s.events.iter().any(|e| e.key == event.key) {
+            return Taken::Known;
+        }
+        if s.events.len() >= EVENTS_MAX {
+            return Taken::Full;
+        }
+        self.state.events.push(event);
+        Taken::New
+    }
+
+    /// The event is through: only its key stays.
+    pub fn through(&mut self, key: &str) {
+        self.state.events.retain(|e| e.key != key);
+        self.note_done(key);
+    }
+    pub fn note_done(&mut self, key: &str) {
+        if !self.state.done.contains(&key.to_string()) {
+            self.state.done.push_back(key.to_string());
+        }
+        while self.state.done.len() > DONE_KEPT {
+            self.state.done.pop_front();
+        }
+    }
+    pub fn event(&mut self, key: &str) -> Option<&mut Event> {
+        self.state.events.iter_mut().find(|e| e.key == key)
+    }
+}
