@@ -126,6 +126,43 @@ fn nothing_else_of_the_user_exists_for_it() {
 }
 
 #[test]
+fn a_program_named_by_its_path_opens_no_folder() {
+    let Some(mut b) = walls() else { return };
+    let bin = b.dir.join("other/bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let tool = bin.join("tool");
+    std::fs::copy("/bin/cat", &tool).unwrap();
+    let argv = vec![
+        tool.display().to_string(),
+        b.dir.join("other/private").display().to_string(),
+    ];
+    let start = |b: &Box_| {
+        let mut text = String::new();
+        run(
+            &Job {
+                argv: &argv,
+                package: &b.dir.join("package"),
+                data: &b.dir.join("data"),
+                step: "check",
+                trial: false,
+                input: String::new(),
+                secrets: &[],
+                walls: b.walls.clone(),
+                timeout: Some(Duration::from_secs(5)),
+                output_max: 1024,
+                mark: "named;",
+                stop: Arc::new(AtomicBool::new(false)),
+            },
+            |l| text.push_str(l),
+        )
+        .map(|_| text)
+    };
+    assert!(start(&b).unwrap_err().contains("permissions.read"));
+    b.walls.read = vec![b.dir.join("other").display().to_string()];
+    assert_eq!(start(&b).unwrap(), "PRIVATE");
+}
+
+#[test]
 fn its_environment_is_clean() {
     let Some(mut b) = walls() else { return };
     b.secrets = vec![("TOKEN".into(), "tok-12345".into())];

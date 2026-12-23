@@ -4,7 +4,7 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
@@ -27,6 +27,8 @@ pub const RESERVED_ENV: &[&str] = &[
     "SYSTEMROOT",
     "COMSPEC",
     "PATHEXT",
+    "NODE_OPTIONS",
+    "LOCALAPPDATA",
     "BOT_DATA",
     "BOT_STEP",
     "BOT_TRIAL",
@@ -114,10 +116,32 @@ fn environment(command: &mut Command, job: &Job) {
     command
         .env("PYTHONDONTWRITEBYTECODE", "1")
         .env("PYTHONUNBUFFERED", "1");
+    if cfg!(windows) {
+        // Node looks at every folder above a script, and those are closed to it.
+        command.env(
+            "NODE_OPTIONS",
+            "--preserve-symlinks --preserve-symlinks-main",
+        );
+        // A container does not start without it; Windows puts its own folder there.
+        command.env("LOCALAPPDATA", job.data);
+    }
     for (name, value) in job.secrets {
         command.env(name, value);
     }
     command.env(MARK_ENV, job.mark);
+}
+
+/// The real path. Windows' long form of it (`\\?\`) goes: as a working folder
+/// it confuses programs, and it never compares equal to the usual one.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let short = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    Ok(
+        match short.filter(|s| cfg!(windows) && !s.starts_with("UNC")) {
+            Some(s) => PathBuf::from(s),
+            None => real,
+        },
+    )
 }
 
 /// The program as a path: one of the package, else from the node's `PATH`.
@@ -129,17 +153,38 @@ fn program(name: &str, package: &Path) -> Result<PathBuf, String> {
     if Path::new(name).is_absolute() {
         return Ok(PathBuf::from(name));
     }
-    let names: Vec<String> = if cfg!(windows) {
-        ["", ".exe"].iter().map(|e| format!("{name}{e}")).collect()
-    } else {
+    let names = if !cfg!(windows) {
         vec![name.to_string()]
+    } else if name == "python3" {
+        // Python's own installer for Windows calls it python.exe.
+        vec!["python3.exe".into(), "python.exe".into()]
+    } else {
+        vec![format!("{}.exe", name.trim_end_matches(".exe"))]
     };
-    std::env::var_os("PATH")
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let dirs: Vec<PathBuf> = std::env::split_paths(&path)
+        // What lies there are doors to the Store, not programs.
+        .filter(|d| !(cfg!(windows) && d.ends_with(r"Microsoft\WindowsApps")))
+        .collect();
+    names
         .iter()
-        .flat_map(std::env::split_paths)
-        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+        .flat_map(|n| dirs.iter().map(move |d| d.join(n)))
         .find(|p| p.is_file())
         .ok_or_else(|| format!("{name} is not on this node"))
+}
+
+/// Is `exe` one of the programs the user can call by name? Only such a one
+/// brings its own installation with it: a bot must not get to read a folder
+/// by naming a program in it.
+pub fn on_path(exe: &Path) -> Result<(), String> {
+    let all = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&all).any(|d| exe.parent() == Some(d.as_path())) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is neither on this node's PATH nor in permissions.read",
+        exe.display()
+    ))
 }
 
 /// Can `name` be started here?
@@ -152,30 +197,19 @@ pub fn has_program(name: &str, package: &Path) -> bool {
 pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> {
     let exe = program(&job.argv[0], job.package)?;
     let mut command = Command::new(&exe);
-    command
-        .args(&job.argv[1..])
-        .current_dir(job.package)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    command.args(&job.argv[1..]).current_dir(job.package);
     environment(&mut command, job);
-    let held = sandbox::raise(&mut command, &job.walls, &exe, job.package, job.data)?;
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("{}: {e}", job.argv[0]))?;
-    let tree = held.hold(&child)?;
+    let (mut tree, pipes) = sandbox::spawn(&mut command, &job.walls, &exe, job.package, job.data)?;
     // A few lines at most: a program that prints faster than they are worked
     // through waits at its pipe, and does not fill this node's memory.
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
-    let mut stdin = child.stdin.take();
+    let mut stdin = pipes.input;
     let input = job.input.clone();
     // Its own thread: a program that never reads must not hold the node.
     std::thread::spawn(move || {
-        if let Some(mut s) = stdin.take() {
-            let _ = s.write_all(input.as_bytes());
-        }
+        let _ = stdin.write_all(input.as_bytes());
     });
-    let out = child.stdout.take().ok_or("no output pipe")?;
+    let out = pipes.output;
     std::thread::spawn(move || {
         let mut reader = BufReader::new(out);
         loop {
@@ -190,7 +224,7 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
             }
         }
     });
-    let mut err = child.stderr.take().ok_or("no error pipe")?;
+    let mut err = pipes.errors;
     let (etx, erx) = mpsc::channel();
     std::thread::spawn(move || {
         // Only the end is kept, but all of it is read: a full pipe would stop the program.
@@ -230,7 +264,7 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
         if job.timeout.is_some_and(|t| started.elapsed() >= t) {
             break End::Timeout;
         }
-        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+        if let Some(code) = tree.try_wait().map_err(|e| e.to_string())? {
             // What it said last is still in the pipe.
             while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
                 read += line.len() as u64;
@@ -242,10 +276,10 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
             if read > job.output_max && job.timeout.is_some() {
                 break End::TooMuchOutput;
             }
-            break status.code().map_or(End::Killed, End::Exit);
+            break code.map_or(End::Killed, End::Exit);
         }
     };
-    finish(&mut child, tree, job.mark, matches!(end, End::Stopped));
+    finish(tree, job.mark, matches!(end, End::Stopped));
     let log = erx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
     let log = tail(
         &redact(&String::from_utf8_lossy(&log), job.secrets),
@@ -255,17 +289,14 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
 }
 
 /// Ends what is left of the tree. `gently`: it may finish first (2 s).
-fn finish(child: &mut Child, tree: sandbox::Tree, mark: &str, gently: bool) {
-    if gently && matches!(child.try_wait(), Ok(None)) {
-        tree.ask();
+fn finish(mut tree: sandbox::Tree, mark: &str, gently: bool) {
+    if gently && matches!(tree.try_wait(), Ok(None)) && tree.ask() {
         let until = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+        while Instant::now() < until && matches!(tree.try_wait(), Ok(None)) {
             std::thread::sleep(Duration::from_millis(50));
         }
     }
-    tree.kill();
-    let _ = child.kill();
-    let _ = child.wait();
+    tree.end();
     sandbox::sweep(mark);
 }
 
@@ -285,6 +316,13 @@ mod tests {
         );
         // Too short to be told from ordinary text.
         assert_eq!(redact("abc", &[("X".into(), "abc".into())]), "abc");
+    }
+
+    #[test]
+    fn a_real_path_is_one_a_program_can_work_in() {
+        let dir = canonical(&std::env::temp_dir()).unwrap();
+        assert!(dir.is_absolute() && !dir.starts_with(r"\\?\"), "{dir:?}");
+        assert!(!dir.display().to_string().contains('?'), "{dir:?}");
     }
 
     #[test]

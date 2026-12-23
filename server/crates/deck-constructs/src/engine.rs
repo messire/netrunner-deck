@@ -248,7 +248,7 @@ impl Engine {
         let lock = std::fs::File::create(root.join("lock")).map_err(err)?;
         lock.try_lock()
             .map_err(|_| "another deck-server runs the bots of this folder".to_string())?;
-        let root = root.canonicalize().map_err(err)?;
+        let root = crate::run::canonical(root).map_err(err)?;
         // What an earlier life left running (killed before it could clean up).
         sandbox::sweep(&format!("{}:", root.display()));
         let (mut bots, mut broken) = (BTreeMap::new(), Vec::new());
@@ -260,6 +260,7 @@ impl Engine {
             let name = e.file_name().to_string_lossy().into_owned();
             if !e.path().join("bot.json").is_file() {
                 // Half made or half deleted.
+                sandbox::forget(&e.path());
                 let _ = std::fs::remove_dir_all(e.path());
                 continue;
             }
@@ -1621,6 +1622,7 @@ impl Engine {
         }
         // `bot.json` first: without it the folder is no bot at the next start.
         std::fs::remove_file(live.bot.dir.join("bot.json")).map_err(|e| internal(e.to_string()))?;
+        sandbox::forget(&live.bot.dir);
         let _ = std::fs::remove_dir_all(&live.bot.dir);
         bots.remove(id);
         self.touched();
@@ -1669,6 +1671,8 @@ impl Engine {
             "perl",
         ]
         .into_iter()
+        // Git's and WSL's shells do not start behind Windows' walls.
+        .filter(|p| !(cfg!(windows) && matches!(*p, "bash" | "sh" | "git" | "perl")))
         .filter(|p| has_program(p, Path::new("")))
         .collect();
         let (isolation, reason) = match self.host.support() {
