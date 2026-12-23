@@ -33,6 +33,13 @@ export interface WorkerNote { event: string; worker: string; label: string; turn
 /** The words before the user's own in an answer to a report: `head` as sent, `quote` the message answered. */
 export interface ReplyHead { head: string; quote: string }
 
+/** All an orchestrator writes when a worker's report, which stands right above, needs no word from it: not shown. */
+const SILENT_TAG = "[deck:nothing-to-add]";
+/** An agent's words without that mark, where it stands alone or at the end. */
+export const spoken = (text: string): string => (text.trimEnd().endsWith(SILENT_TAG) ? text.trimEnd().slice(0, -SILENT_TAG.length).trimEnd() : text);
+/** A reply being written that is, so far, only the start of the mark. */
+export const maybeSilent = (text: string): boolean => { const t = text.trim(); return !!t && SILENT_TAG.startsWith(t); };
+
 const WORKER_TAG = "[deck:worker-events]";
 /** Every event a worker signal names, in its order. */
 export function workerNotes(text: string): WorkerNote[] {
@@ -362,8 +369,10 @@ export class ChatBuilder {
         case "assistant":
         {
           const summary = b.summary === true;
-          if (last?.kind === "assistant" && b.msgId && last.msgId === b.msgId && last.summary === summary) { last.text += (last.text.endsWith("\n") ? "" : "\n\n") + b.text; this.dirty.add(lastIdx); }
-          else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text: b.text, msgId: b.msgId, summary, ...(this.about ? { about: this.about.event } : {}) });
+          const text = summary ? b.text : spoken(b.text);
+          if (!text && b.text) break;
+          if (last?.kind === "assistant" && b.msgId && last.msgId === b.msgId && last.summary === summary) { last.text += (last.text.endsWith("\n") ? "" : "\n\n") + text; this.dirty.add(lastIdx); }
+          else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text, msgId: b.msgId, summary, ...(this.about ? { about: this.about.event } : {}) });
           break;
         }
         case "tool_use": {

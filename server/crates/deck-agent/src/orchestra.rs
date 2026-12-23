@@ -20,6 +20,9 @@ pub const RESULT_KEEP_MS: u64 = 7 * DAY_MS;
 pub const RESEND_MS: u64 = 60_000;
 /// How every signal line starts (Deck shows such a message as a note).
 pub const SIGNAL_TAG: &str = "[deck:worker-events]";
+/// All a MAIN writes when a worker's report needs no word from it: Deck does
+/// not show such a message (`src/transcript.ts`).
+pub const SILENT_TAG: &str = "[deck:nothing-to-add]";
 /// How a message from a chat that is not the worker's owner starts.
 pub const SENDER_TAG: &str = "[deck:from";
 
@@ -49,8 +52,12 @@ built-in subagents instead of workers. Only when the user asks you to do somethi
 do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
 a worker finishes a turn, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
-Tell the user only main outcomes, important decisions and what needs their action, never the \
-workers' small implementation details. After your context was compacted, look at `work list`, \
+The user \
+sees each worker's last reply of a turn in this chat, whole, right above your message, and can answer the worker from \
+there: never repeat, retell or sum up what one worker said. Write only what that reply does not say: what \
+several workers' results mean together, a mistake or a contradiction you see in it, a decision \
+or an action needed from the user that it does not name, the next step you took. When there is nothing of the kind, which is usual, \
+your whole message is [deck:nothing-to-add] and nothing else (Deck does not show it). After your context was compacted, look at `work list`, \
 `work task ID` and `work result ID` before going on. The server stops a pair of you and one \
 worker after too many automatic rounds without the user; then say so and wait for them."
         .to_string()
@@ -784,8 +791,13 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=320).contains(&words), "{words} words");
-        assert!(p.contains(SIGNAL_TAG) && p.contains("--turn") && p.contains("compacted"));
+        assert!((60..=420).contains(&words), "{words} words");
+        assert!(
+            p.contains(SIGNAL_TAG)
+                && p.contains(SILENT_TAG)
+                && p.contains("--turn")
+                && p.contains("compacted")
+        );
         // It goes on a command line (`claude` may be a `.cmd` on Windows).
         assert!(!p.contains('"') && !p.contains('\n'));
     }

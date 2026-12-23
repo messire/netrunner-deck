@@ -47,7 +47,8 @@ A closed run, a tab with another conversation, a host that is away: refused
 with the reason, and Deck keeps the draft and its binding. `reply_id` makes a
 retry after a lost answer safe: it is delivered once. The worker gets
 `[deck:reply-to turn N (event …)]`, the quoted message and the user's words;
-MAIN's conversation gets nothing, the answer shows under the report.
+MAIN's conversation gets nothing: Deck shows the answer in its chat as the
+user's message, at its time (`repliesUnder`).
 
 **Close.** Only that run's tab (its pane, when the tab has more). A run with
 open workers of its own is refused; the group and the worktree stay. The owner
@@ -71,6 +72,13 @@ tab's label; a rename by the user wins and shows everywhere, in old reports too.
 A message of a turn that was begun by reports of one run is about that run and
 gets its title and actions. A turn begun by several runs, or by the user, is
 MAIN's own: plain header, and each report above it has its own actions.
+
+### MAIN does not retell a report
+
+The worker's own words stand in MAIN's chat already, so a summary under them is
+the same answer twice. `orchestra::main_prompt` lets a MAIN write only what the
+report does not say; otherwise its whole message is `[deck:nothing-to-add]`,
+which Deck does not show (an older Deck shows the mark).
 
 ## Consequences
 

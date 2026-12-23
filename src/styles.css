@@ -1531,9 +1531,6 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .report-plain{color:var(--text-muted)}
 .report-more{display:block;margin:2px 0 0;padding:0;border:0;background:none;color:var(--text-link);font:var(--size-meta-compact) var(--font-mono);cursor:pointer}
 .report-more:hover{text-decoration:underline}.report-more:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
-.report-reply{margin-top:8px;padding-left:10px;border-left:var(--border-marker) solid var(--entity-user)}
-.report-reply .who{color:var(--entity-user)}
-.report-reply .utext{white-space:pre-wrap;overflow-wrap:anywhere}
 /* The row keeps its place while it is not shown: hover and focus move nothing. */
 .run-acts{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px;padding-top:5px;border-top:var(--border-hairline) solid transparent;min-height:27px}
 .run-acts>*{opacity:0}

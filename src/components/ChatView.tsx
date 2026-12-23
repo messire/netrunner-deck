@@ -6,7 +6,7 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
 import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
@@ -17,8 +17,8 @@ import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive, t
 import AgentsPanel from "./AgentsPanel";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
-import { ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
-import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, withReply, type ReplyDraft, type ReplyDrafts, type Reports } from "../reports";
+import { GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
+import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { ActionCard, Button, CardActions, Dialog, KeyButton, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
@@ -211,6 +211,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const feed = () => isMain() || events().length > 0;
   const [reports, setReports] = createSignal<Reports>(knownReports.get(p.paneId) ?? {});
   const report = (event: string | undefined) => (event ? reports()[event] : undefined);
+  /** The user's answers to reports, by the item they stand under. */
+  let drawn = { pane: p.paneId, replies: new Map<string, ShownReply>() };
+  const given = createMemo(() => {
+    if (drawn.pane !== p.paneId) drawn = { pane: p.paneId, replies: new Map() };
+    return repliesUnder(chat().items, reports(), drawn.replies);
+  });
   const readReports = async () => {
     const pane = p.paneId, ids = events();
     if (!ids.length) return;
@@ -279,8 +285,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     setReplies((all) => withReply(all, pane, draft));
     if (known?.state === "closed") { setReplies((all) => afterReply(all, pane, draft, wording.comms.replyClosed(known.title))); return; }
     setReplying((s) => new Set(s).add(pane));
+    let went = false;
     try {
       await api.reportReply(pane, { event: to.event, ...body, ...(to.own ? { quote: to.quote } : {}), reply_id: tried.id });
+      went = true;
       setReplies((all) => afterReply(all, pane, draft));
       setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !sent.includes(a)) }));
       drafts.delete(pane);
@@ -289,7 +297,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setReplies((all) => afterReply(all, pane, draft, reasonOf(e)));
     } finally {
       setReplying((s) => { const n = new Set(s); n.delete(pane); return n; });
-      void readReports();
+      await readReports();
+      // The answer stands at the end of the chat now: the user sees it there.
+      if (went && pane === p.paneId && !disposed) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight }));
     }
   };
   createEffect(on(delivered, (d) => {
@@ -777,8 +787,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   // The reply being written, until the transcript has it.
   const streaming = createMemo(() => {
-    const text = (live()?.streaming ?? "").trim();
-    if (!text || !loaded()) return "";
+    const text = spoken(live()?.streaming ?? "").trim();
+    if (!text || !loaded() || maybeSilent(text)) return "";
     // Look through the current turn and the one before it: right after a
     // send the transcript already has the new prompt while the live stream
     // still holds the previous reply, which must not show a second time.
@@ -859,13 +869,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
                 title={it.kind === "assistant" ? report(it.about)?.title : undefined}
                 acts={it.kind === "assistant" && it.about && !it.summary ? acts(it.about, it.text) : undefined}
                 editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} />}>{(rep) => (
-                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} clock={clock} md={md} tip={titleTip} enter={enters(rep)} acts={acts(rep.note.event)} />
+                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} acts={acts(rep.note.event)} />
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
                   <div class="turn-foot">※ {fmtDuration(f().ms)} · {wording.comms.turnComplete} {clock(f().end)}<Show when={meterOf(f().ctx, i())}>{(m) => <span class="turn-meter"> · {m()}</span>}</Show></div>
                 </Show>
               )}</Show>
+              <For each={given().get(it.key) ?? []}>{(r) => <GivenReplyCard reply={r} title={report(r.event)?.title} when={clock(r.at)} words={(text) => <UserText text={text} />} />}</For>
             </>
           )}</For>
           <Show when={streaming()}>{(text) => (
