@@ -13,6 +13,7 @@
  */
 
 import { splitAttachments } from "./attach";
+import { handsOn, told } from "./brief";
 export type Block =
   /** `reply`: the user's answer to one of this session's reports, given in its owner's chat (ADR 0012). */
   | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead }
@@ -55,7 +56,7 @@ export function workerNotes(text: string): WorkerNote[] {
 export function replyOf(text: string): { reply: ReplyHead; text: string } | null {
   const m = /^\[deck:reply-to [^\]]*\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(text);
   if (!m) return null;
-  return { reply: { head: m[0], quote: m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n") }, text: text.slice(m[0].length) };
+  return { reply: { head: m[0], quote: told(m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n")).text }, text: text.slice(m[0].length) };
 }
 
 /**
@@ -240,14 +241,22 @@ export type ChatItem =
   | { kind: "compact"; key: string; ts: number; text: string }
   | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number;
       /** The report this message was written for, when its turn was begun by reports of one run only. */
-      about?: string }
+      about?: string;
+      /** The part above its details mark, and whether it is marked as a note (src/brief.ts). */
+      brief?: string; note?: true;
+      /** Key of the report it follows, in a turn that reports began. */
+      after?: string;
+      /** Written after work was handed to a worker in the user's turn. */
+      handed?: true }
   | { kind: "report"; key: string; ts: number; note: WorkerNote }
-  | { kind: "tools"; key: string; ts: number; calls: ToolCall[]; ctx?: number }
+  | { kind: "tools"; key: string; ts: number; calls: ToolCall[]; ctx?: number; after?: string }
   | { kind: "system"; key: string; ts: number; subtype: string; text: string };
 
 export interface ChatState { items: ChatItem[]; title: string | null; pendingTools: number; taskNotes: TaskNote[]; forks?: number;
   /** What a reply written now is about (see the assistant item). */
-  about?: string }
+  about?: string;
+  /** The same for `after` and `handed` of the assistant item. */
+  after?: string; handed?: boolean }
 
 /** One-line description of a tool call for the collapsed card. */
 export function toolSummary(name: string, input: unknown): string {
@@ -297,6 +306,9 @@ export class ChatBuilder {
   /** The report the current turn is about, its worker and the line it came in; several runs, or the user's own turn: none. */
   private about: { event: string; worker: string; uuid: string } | null = null;
   private aboutMany = "";
+  /** The last report of the current turn, when reports began it. */
+  private after = "";
+  private handed = false;
   title: string | null = null;
 
   /**
@@ -353,34 +365,42 @@ export class ChatBuilder {
           const joins = same || b.mid;
           if (joins && this.about?.worker !== worker) { this.about = null; this.aboutMany = b.uuid; }
           else this.about = { event, worker, uuid: b.uuid };
-          this.items.push({ kind: "report", key: `r:${b.uuid}:${event}`, ts: b.ts, note: b.note });
+          // One that comes into the user's own turn leaves it the user's.
+          const key = `r:${b.uuid}:${event}`;
+          if (!b.mid || this.after) { this.after = key; this.handed = false; }
+          this.items.push({ kind: "report", key, ts: b.ts, note: b.note });
           break;
         }
         case "user": {
-          this.about = null;
+          this.about = null; this.after = ""; this.handed = false;
           const { text, files } = splitAttachments(b.text);
           // Edited, the conversation goes back to the agent's last message before it (none: it was the first message).
           const at = this.lastAgent || (b.parent ?? null);
           this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at, ...(b.reply ? { reply: b.reply } : {}) });
           break;
         }
-        case "compact": this.about = null; this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
+        case "compact": this.about = null; this.after = ""; this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;
         case "system": this.items.push({ kind: "system", key: b.uuid || `s${b.ts}`, ts: b.ts, subtype: b.subtype, text: b.text }); break;
         case "assistant":
         {
           const summary = b.summary === true;
-          const text = summary ? b.text : spoken(b.text);
+          const { text, brief, note } = summary ? { text: b.text } as ReturnType<typeof told> : told(spoken(b.text));
           if (!text && b.text) break;
-          if (last?.kind === "assistant" && b.msgId && last.msgId === b.msgId && last.summary === summary) { last.text += (last.text.endsWith("\n") ? "" : "\n\n") + text; this.dirty.add(lastIdx); }
-          else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text, msgId: b.msgId, summary, ...(this.about ? { about: this.about.event } : {}) });
+          if (last?.kind === "assistant" && b.msgId && last.msgId === b.msgId && last.summary === summary) {
+            if (brief && !last.brief) last.brief = `${last.text}\n\n${brief}`;
+            if (note) last.note = note;
+            last.text += (last.text.endsWith("\n") ? "" : "\n\n") + text; this.dirty.add(lastIdx);
+          } else this.items.push({ kind: "assistant", key: summary ? `th:${b.uuid || b.msgId}` : b.msgId || b.uuid, ts: b.ts, text, msgId: b.msgId, summary, ...(this.about ? { about: this.about.event } : {}),
+            ...(brief ? { brief } : {}), ...(note ? { note } : {}), ...(this.after ? { after: this.after } : {}), ...(this.handed ? { handed: true as const } : {}) });
           break;
         }
         case "tool_use": {
           const call: ToolCall = { id: b.id, name: b.name, summary: toolSummary(b.name, b.input), input: b.input, ts: b.ts };
           this.byTool.set(b.id, call);
+          if (!this.after && handsOn(b.name, b.input)) this.handed = true;
           this.pending.add(b.id);
           if (last?.kind === "tools") { last.calls.push(call); this.dirty.add(lastIdx); this.owner.set(b.id, lastIdx); }
-          else { this.items.push({ kind: "tools", key: `t${b.uuid || b.id}`, ts: b.ts, calls: [call] }); this.owner.set(b.id, this.items.length - 1); }
+          else { this.items.push({ kind: "tools", key: `t${b.uuid || b.id}`, ts: b.ts, calls: [call], ...(this.after ? { after: this.after } : {}) }); this.owner.set(b.id, this.items.length - 1); }
           break;
         }
         case "tool_result": {
@@ -410,7 +430,7 @@ export class ChatBuilder {
       }
     }
     this.dirty.clear();
-    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList, forks: this.forks, ...(this.about ? { about: this.about.event } : {}) };
+    return { items: [...this.items], title: this.title, pendingTools: this.pending.size, taskNotes: this.notesList, forks: this.forks, ...(this.about ? { about: this.about.event } : {}), ...(this.after ? { after: this.after } : {}), ...(this.handed ? { handed: true } : {}) };
   }
 }
 

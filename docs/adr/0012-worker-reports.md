@@ -73,11 +73,34 @@ A message of a turn that was begun by reports of one run is about that run and
 gets its title and actions. A turn begun by several runs, or by the user, is
 MAIN's own: plain header, and each report above it has its own actions.
 
+### A MAIN's chat holds the short part only
+
+People do not read long texts, and asking the model to be brief did not hold:
+its own habits and other rules on reports won. So Deck decides what is shown
+(`src/brief.ts`), and the prompts help it along:
+
+- **Short part and DETAILS.** `orchestra::worker_prompt` (a chat another
+  session started) and `main_prompt` ask for one to three sentences and put
+  the rest below a line `[deck:details]`. Without that line Deck cuts the
+  short part itself: the first words that are not a heading, whole sentences
+  up to 280 characters, one sentence when the message only tells that work was
+  handed on, and the question the message ends on. DETAILS shows all of it.
+- **Nothing twice.** What a MAIN writes in a turn that reports began goes into
+  the DETAILS of the report it follows. Only a message that starts with
+  `[deck:note]` stands on its own. A question it ends on is shown under the
+  report when the report asks none. When the run said nothing, the MAIN's
+  words are the report.
+- Its reading of the workers in such a turn (`work result`, `list`, `task`) is
+  not shown, unless it failed.
+
+Other chats show whole messages, without the marks. The text a server keeps
+and `work result` prints has them.
+
 ### MAIN does not retell a report
 
 The worker's own words stand in MAIN's chat already, so a summary under them is
 the same answer twice. `orchestra::main_prompt` lets a MAIN write only what the
-report does not say; otherwise its whole message is `[deck:nothing-to-add]`,
+report does not say, marked `[deck:note]`; otherwise its whole message is `[deck:nothing-to-add]`,
 which Deck does not show (an older Deck shows the mark).
 
 ## Consequences

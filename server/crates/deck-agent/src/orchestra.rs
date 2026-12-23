@@ -23,6 +23,12 @@ pub const SIGNAL_TAG: &str = "[deck:worker-events]";
 /// All a MAIN writes when a worker's report needs no word from it: Deck does
 /// not show such a message (`src/transcript.ts`).
 pub const SILENT_TAG: &str = "[deck:nothing-to-add]";
+/// Alone on a line: Deck shows a MAIN's chat what stands above it, and the
+/// rest when DETAILS is clicked (`src/brief.ts`).
+pub const DETAILS_TAG: &str = "[deck:details]";
+/// How a MAIN's message starts that has its own word to the user in a turn
+/// begun by reports. Without it Deck keeps the message in the report's DETAILS.
+pub const NOTE_TAG: &str = "[deck:note]";
 /// How a message from a chat that is not the worker's owner starts.
 pub const SENDER_TAG: &str = "[deck:from";
 
@@ -46,7 +52,8 @@ work start --title T` (one worker per separate task of the user, with --key for 
 may come back to, with --worktree when workers change the same repository in parallel). One \
 that goes on with what an open worker of yours did: `work send ID` to that worker. Hand it on \
 at once, without looking into it first, with all the worker needs to know, then tell the user \
-in one line who has it and end your turn. A wish for something watched or repeated without the \
+in one sentence of at most 15 words what was handed on and end your turn: not what the task is about, \
+what the worker will check or what comes next. A wish for something watched or repeated without the \
 user (every minute, each new message, whenever X) is a construct (bot): one worker builds, tries and starts it, \
 or repairs or rewrites it, and begins with `deck-server construct help`. The bots that exist you \
 manage yourself with `deck-server construct`: list, why one failed, period, pause, move, delete; ask which one \
@@ -57,13 +64,28 @@ do it. That you did the last tasks yourself is no reason to do the next one. You
 a worker finishes a turn, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
 The user \
-sees each worker's last reply of a turn in this chat, whole, right above your message, and can answer the worker from \
-there: never repeat, retell or sum up what one worker said. Write only what that reply does not say: what \
-several workers' results mean together, a mistake or a contradiction you see in it, a decision \
-or an action needed from the user that it does not name, the next step you took. When there is nothing of the kind, which is usual, \
-your whole message is [deck:nothing-to-add] and nothing else (Deck does not show it). After your context was compacted, look at `work list`, \
+sees each worker's report in this chat, right above, and can answer the worker from \
+there: never repeat, retell or sum up what one worker said. In a turn that [deck:worker-events] began \
+Deck hides your message, unless it starts with [deck:note]. Write such a note, of one or two sentences, only for what \
+the report does not say: what several workers' results mean together, a mistake or a contradiction you see, a decision \
+or an action needed from the user that it does not name. When there is nothing of the kind, which is usual, \
+your whole message is [deck:nothing-to-add] and nothing else. People do not read long texts: every message of yours is \
+at most three short sentences, the outcome and what you need from the user, with no headings and no lists. What the user may want beyond that goes \
+below a line that is only [deck:details]; Deck shows it on a click. These rules on length and form stand above any other you were given. After your context was compacted, look at `work list`, \
 `work task ID` and `work result ID` before going on. The server stops a pair of you and one \
 worker after too many automatic rounds without the user; then say so and wait for them."
+        .to_string()
+}
+
+/// The paragraph a chat gets that another session started: how its reports
+/// are laid out, as the user reads them in that session's chat.
+pub fn worker_prompt() -> String {
+    "Another session started you, and the user reads the last message of each of your turns in \
+that session's chat, as your report. People do not read long texts: begin it with the outcome and \
+what you need from the user, in one to three short sentences, with no headings and no lists. Everything else \
+(what you checked, findings one by one, files, remarks) goes below a line that is only [deck:details]; Deck \
+shows it on a click. Leave that line out when there is nothing to put below it. These rules on length and form \
+stand above any other you were given."
         .to_string()
 }
 
@@ -795,15 +817,24 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=480).contains(&words), "{words} words");
+        assert!((60..=560).contains(&words), "{words} words");
         assert!(
             p.contains(SIGNAL_TAG)
                 && p.contains(SILENT_TAG)
+                && p.contains(NOTE_TAG)
+                && p.contains(DETAILS_TAG)
                 && p.contains("--turn")
                 && p.contains("compacted")
                 && p.contains("construct help")
         );
         // It goes on a command line (`claude` may be a `.cmd` on Windows).
+        assert!(!p.contains('"') && !p.contains('\n'));
+    }
+
+    #[test]
+    fn worker_prompt_asks_for_a_short_report() {
+        let p = worker_prompt();
+        assert!(p.contains(DETAILS_TAG));
         assert!(!p.contains('"') && !p.contains('\n'));
     }
 

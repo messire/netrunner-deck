@@ -3,6 +3,7 @@ import { Button, IconButton } from "../ui";
 import type { createTip } from "../ui";
 import { actionsOf, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
 import type { WorkerNote } from "../transcript";
+import { reportWords, told, type Short } from "../brief";
 import { baseName, splitAttachments } from "../attach";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -66,36 +67,37 @@ export function RunActs(p: { report: Report; busy?: "closing" | "restoring"; err
   );
 }
 
+/** A message's short part, and DETAILS for all of it. */
+export function Brief(p: { short: Short; full: string; md: (text: string) => string }) {
+  const [open, setOpen] = createSignal(false);
+  return (<>
+    <div class="mdtext" innerHTML={p.md(open() ? p.full : p.short.text)} />
+    <Show when={p.short.more}>
+      <div class="report-more"><Button size="compact" variant="quiet" aria-expanded={open()} onClick={() => setOpen(!open())}>{open() ? wording.comms.reportLess : wording.comms.reportMore}</Button></div>
+    </Show>
+  </>);
+}
+
 /** One report in its owner's chat: what the run said in that turn, and what can be done with the run. */
 export function ReportCard(p: {
   note: WorkerNote; report: Report | undefined; when: string; md: (text: string) => string; tip: TitleTip; enter?: boolean;
+  /** What the MAIN wrote about it: behind DETAILS, so nothing is said twice. */
+  aside?: string;
   acts?: JSX.Element;
 }) {
   const what = () => p.note.what;
   // Asked once: the class is worked out anew with every read of the reports,
   // and a card that is there already must not slide in again.
   const enter = untrack(() => p.enter);
-  const said = createMemo(() => p.report?.text?.trim() ?? "");
-  const [long, setLong] = createSignal(false);
-  const [whole, setWhole] = createSignal(false);
-  let body: HTMLDivElement | undefined;
-  onMount(() => {
-    // A long report is folded: the owner's own summary comes right under it.
-    const ro = new ResizeObserver(() => { if (body && !whole()) setLong(body.scrollHeight > body.clientHeight + 4); });
-    if (body) ro.observe(body);
-    onCleanup(() => ro.disconnect());
-  });
+  const words = createMemo(() => reportWords(p.report?.text ?? "", p.aside));
   return (
     <div class={`msg agent report${p.report?.state === "closed" ? " closed" : ""}${enter ? " msg-enter" : ""}`}><div class="bub">
       <Who title={p.report?.title} when={p.when} tip={p.tip}>
         <Show when={what() === "failed" || what() === "blocked"}><span class={`tag ${what()}`}>{what() === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span></Show>
       </Who>
-      <div ref={body} class={`report-body${whole() ? " whole" : ""}${long() && !whole() ? " cut" : ""}`}>
-        <Show when={said()} fallback={<div class="mdtext report-plain">{p.report ? "" : `${p.note.label || p.note.worker}: `}{wording.comms.report[what()]}</div>}>
-          {(t) => <div class="mdtext" innerHTML={p.md(t())} />}
-        </Show>
-      </div>
-      <Show when={long()}><button type="button" class="report-more" onClick={() => setWhole(!whole())}>{whole() ? wording.comms.reportLess : wording.comms.reportMore}</button></Show>
+      <Show when={words().full} fallback={<div class="mdtext report-plain">{p.report ? "" : `${p.note.label || p.note.worker}: `}{wording.comms.report[what()]}</div>}>
+        <Brief short={words()} full={words().full} md={p.md} />
+      </Show>
       {p.acts}
     </div></div>
   );
@@ -107,7 +109,7 @@ export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined
   return (
     <div class="msg user given-reply"><div class="bub">
       <div class="who feed"><span class="who-n" title={p.title}>YOU ↩ {p.title ?? "…"}</span><span class="when">{p.when}</span></div>
-      <Show when={p.reply.quote}><div class="uquote">{quoteLine(p.reply.quote)}</div></Show>
+      <Show when={p.reply.quote}><div class="uquote">{quoteLine(told(p.reply.quote).text)}</div></Show>
       <div class="utext">{p.words(said().text || (said().files.length ? "" : "…"))}</div>
       <Show when={said().files.length}><div class="chat-files sent"><For each={said().files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
     </div></div>

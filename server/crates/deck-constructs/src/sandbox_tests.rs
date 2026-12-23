@@ -46,7 +46,9 @@ fn walls() -> Option<Box_> {
     let walls = Walls {
         network: false,
         read: vec![],
-        processes: 16,
+        // The limit counts all of the user's tasks: the tests that run at the
+        // same time would take a small one from each other.
+        processes: 512,
         memory_mb: 512,
     };
     Some(Box_ {

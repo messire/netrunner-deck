@@ -18,7 +18,8 @@ import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
-import { GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
+import { asides, leftOut, shortOf, told } from "../brief";
+import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
 import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -213,6 +214,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (drawn.pane !== p.paneId) drawn = { pane: p.paneId, replies: new Map() };
     return repliesUnder(chat().items, reports(), drawn.replies);
   });
+  // A MAIN's chat holds only the short part of what is said (src/brief.ts).
+  const said = createMemo(() => (isMain() ? asides(chat().items) : new Map<string, string>()));
   const readReports = async () => {
     const pane = p.paneId, ids = events();
     if (!ids.length) return;
@@ -308,7 +311,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const acts = (event: string, words?: string) => (
     <Show when={report(event)}>{(r) => (
       <RunActs report={r()} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
-        onReply: () => startReply(event, words ?? (r().text?.trim() || wording.comms.report[r().type]), words !== undefined),
+        onReply: () => startReply(event, words ?? (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
         onClose: () => void closeRun(event),
         onRestore: () => void restoreRun(event),
@@ -783,8 +786,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   // The reply being written, until the transcript has it.
   const streaming = createMemo(() => {
-    const text = spoken(live()?.streaming ?? "").trim();
-    if (!text || !loaded() || maybeSilent(text)) return "";
+    const raw = spoken(live()?.streaming ?? "").trim();
+    const { text, brief, note } = told(raw);
+    if (!text || !loaded() || maybeSilent(raw)) return "";
     // Look through the current turn and the one before it: right after a
     // send the transcript already has the new prompt while the live stream
     // still holds the previous reply, which must not show a second time.
@@ -795,7 +799,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       if (it.kind === "user" && ++users > 1) break;
       if (it.kind === "assistant" && it.text.trim().startsWith(text.slice(0, 200))) return "";
     }
-    return text;
+    if (!isMain()) return text;
+    // As it will stand once it is written (src/brief.ts).
+    if (chat().after && !note) return "";
+    return shortOf({ text, brief }, chat().handed).text;
   });
   createEffect(() => { const t = streaming(); if (t) streamedHead = t.slice(0, 200); });
   const notes = createMemo(() => (live()?.notes ?? []).slice(-3));
@@ -865,11 +872,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div></Show>
           <For each={shown()}>{(it, i) => (
             <>
-              <Show when={it.kind === "report" ? it : null} keyed fallback={<Item it={it} enter={enters(it)} feed={feed()} tip={titleTip}
+              <Show when={it.kind === "report" ? it : null} keyed fallback={<Show when={!isMain() || !leftOut(it)}><Item it={it} brief={isMain()} enter={enters(it)} feed={feed()} tip={titleTip}
                 title={it.kind === "assistant" ? report(it.about)?.title : undefined}
                 acts={it.kind === "assistant" && it.about && !it.summary ? acts(it.about, it.text) : undefined}
-                editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} />}>{(rep) => (
-                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} acts={acts(rep.note.event)} />
+                editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} /></Show>}>{(rep) => (
+                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} />
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>
@@ -1033,6 +1040,8 @@ function UserText(p: { text: string }) {
 }
 
 function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void;
+  /** A MAIN's chat: a long message shows its short part. */
+  brief?: boolean;
   /** An orchestrator's chat: each of Claude's messages names the task it is about, when it is about one. */
   feed?: boolean; title?: string; tip: TitleTip; acts?: JSX.Element }) {
   const it = p.it;
@@ -1053,7 +1062,9 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
           <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>}>
             <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show></Who>
           </Show>
-          <div class="mdtext" innerHTML={md(it.text)} />
+          <Show when={p.brief && !it.summary} fallback={<div class="mdtext" innerHTML={md(it.text)} />}>
+            <Brief short={shortOf(it, it.handed)} full={it.text} md={md} />
+          </Show>
           {p.acts}
         </div></div>
       );
