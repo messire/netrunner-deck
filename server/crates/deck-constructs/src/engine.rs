@@ -1078,9 +1078,10 @@ impl Engine {
                             && version != l.bot.meta.version
                             && !l.bot.state.asks.contains_key(&version)
                         {
-                            if let Err((_, why)) = switch(&mut l.bot, version, engine.host.now_ms())
-                            {
-                                l.bot.state.trial.reason = Some(why);
+                            match switch(&mut l.bot, version, engine.host.now_ms()) {
+                                // The old program listens no longer: the new one takes its place.
+                                Ok(()) => l.restart_listener(),
+                                Err((_, why)) => l.bot.state.trial.reason = Some(why),
                             }
                         }
                     }

@@ -164,7 +164,9 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
         .spawn()
         .map_err(|e| format!("{}: {e}", job.argv[0]))?;
     let tree = held.hold(&child)?;
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    // A few lines at most: a program that prints faster than they are worked
+    // through waits at its pipe, and does not fill this node's memory.
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(16);
     let mut stdin = child.stdin.take();
     let input = job.input.clone();
     // Its own thread: a program that never reads must not hold the node.
