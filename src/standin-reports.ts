@@ -31,8 +31,8 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
   roles();
   interface Kept { run: string; turn: number; type: string; text: string | null; at: number; replies: { text: string; quote: string; at: number }[] }
   const kept: Record<string, Kept> = {
-    "w1:p4/e/1": { run: "csv", turn: 1, type: "completed", at: now - 50 * 60_000, replies: [], text: "Экспорт готов: файл собирается потоком, 1,2 млн строк за 9 секунд, память не растёт.\n\n- `src/export.rs`: новый писатель\n- тесты: 14 из 14\n\nОткрыть PR?" },
-    "w1:p5/e/1": { run: "ciA", turn: 1, type: "completed", at: now - 40 * 60_000, replies: [], text: "На Windows падают 3 теста из 214, все из-за путей с обратной чертой. Правлю." },
+    "w1:p4/e/1": { run: "csv", turn: 1, type: "completed", at: now - 50 * 60_000, replies: [], text: "Экспорт готов: файл собирается потоком, 1,2 млн строк за 9 секунд.\n\n[deck:details]\n\n## Что сделано\n\n- `src/export.rs`: новый писатель\n- тесты: 14 из 14" },
+    "w1:p5/e/1": { run: "ciA", turn: 1, type: "completed", at: now - 40 * 60_000, replies: [], text: "**Вердикт: на Windows падают 3 теста из 214, все из-за путей с обратной чертой.** Правка идёт.\n\n## Подробно\n\n- `paths.test.ts`: ждёт прямую черту;\n- `cache.test.ts`: ключ кеша зависит от диска;\n- `zip.test.ts`: имя внутри архива.\n\n## Не проверено\n\n- Windows на ARM." },
     "w1:p6/e/1": { run: "ciB", turn: 1, type: "blocked", at: now - 30 * 60_000, replies: [], text: "Нужно решение: кешировать зависимости между ветками или нет?" },
     "w1:p7/e/1": { run: "db", turn: 1, type: "completed", at: now - 20 * 60_000, replies: [], text: "Миграция прошла на копии, откат проверен." },
     "w1:p4/e/2": { run: "csv", turn: 2, type: "failed", at: now - 10 * 60_000, replies: [], text: null },
@@ -40,16 +40,22 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
   let n = 0;
   const lines: string[] = [];
   const say = (min: number, text: string) => lines.push(JSON.stringify({ type: "assistant", uuid: `a${++n}`, timestamp: at(min), message: { id: `m${n}`, content: [{ type: "text", text }] } }));
+  const bash = (min: number, command: string) => {
+    lines.push(JSON.stringify({ type: "assistant", uuid: `a${++n}`, timestamp: at(min), message: { id: `m${n}`, content: [{ type: "tool_use", id: `t${n}`, name: "Bash", input: { command, description: command.slice(0, 60) } }] } }));
+    lines.push(JSON.stringify({ type: "user", uuid: `r${n}`, timestamp: at(min), message: { content: [{ type: "tool_result", tool_use_id: `t${n}`, content: "ok" }] } }));
+  };
   const user = (min: number, content: string) => lines.push(JSON.stringify({ type: "user", uuid: `u${++n}`, timestamp: at(min), message: { content } }));
   const signal = (min: number, body: string) => user(min, `[deck:worker-events] ${body}. Read a turn with: deck-server work result ID --turn N`);
   user(60, "Сделай экспорт в CSV, почини тесты в CI на Windows и Linux и проверь миграцию базы.");
-  say(59, "Запустил четыре задачи отдельно. Напишу, когда будет что решать.");
+  bash(59, "deck-server work start --title 'Экспорт CSV' 'Сделай экспорт в CSV'");
+  say(59, "Передал четыре задачи отдельным сессиям, результатов пока нет. Экспорт пишется потоком.\n\n**Что проверят сессии:**\n\n- не растёт ли память;\n- почему падают тесты на Windows;\n- можно ли откатить миграцию.\n\nПришлю итог по каждой.");
   signal(50, "w1:p4 [Экспорт CSV] turn 1 completed (event w1:p4/e/1)");
-  say(49, "Экспорт готов и проверен. Можно открывать PR, жду вашего решения.");
+  bash(49, "deck-server work result w1:p4 --turn 1");
+  say(49, "Экспорт готов и проверен.\n\n## Что проверено\n\n- память не растёт;\n- 14 тестов из 14.\n\nОткрыть PR?");
   signal(40, "w1:p5 [Тесты CI] turn 1 completed (event w1:p5/e/1)");
   say(39, "Причина падений на Windows найдена, правка идёт.");
   signal(30, "w1:p6 [Тесты CI] turn 1 waits for the user (event w1:p6/e/1); w1:p7 [Миграция] turn 1 completed (event w1:p7/e/1)");
-  say(29, "Две новости: по тестам на Linux нужен ваш ответ про кеш, миграция проверена и закрыта.");
+  say(29, "[deck:note]\nДве новости: по тестам на Linux нужен ваш ответ про кеш, миграция проверена и закрыта.");
   signal(10, "w1:p4 [Экспорт CSV] turn 2 failed (event w1:p4/e/2)");
   const w = window as unknown as Record<string, unknown>;
   const delivered = (w.__deckReplies ??= []) as { pane: string; event: string; text: string; quote: string }[];

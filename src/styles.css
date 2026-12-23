@@ -1584,12 +1584,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .who.feed .when{margin-left:auto;flex:none}
 .who.feed .tag{margin-left:0;flex:none}
 .who.feed .tag.failed{color:var(--text-danger)}.who.feed .tag.blocked{color:var(--text-warning)}
-.report-body{max-height:15em;overflow:hidden}
-.report-body.whole{max-height:none}
-.report-body.cut{mask:linear-gradient(currentColor calc(100% - 3em),transparent)}
 .report-plain{color:var(--text-muted)}
-.report-more{display:block;margin:2px 0 0;padding:0;border:0;background:none;color:var(--text-link);font:var(--size-meta-compact) var(--font-mono);cursor:pointer}
-.report-more:hover{text-decoration:underline}.report-more:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
+.report-more{margin-top:6px}
+.report .mdtext hr{border:0;border-top:var(--border-hairline) solid var(--line-default);margin:10px 0}
 /* The row keeps its place while it is not shown: hover and focus move nothing. */
 .run-acts{display:flex;align-items:center;gap:8px;min-width:0;margin-top:6px;padding-top:5px;border-top:var(--border-hairline) solid transparent;min-height:27px}
 .run-acts>*{opacity:0}

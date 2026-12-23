@@ -429,8 +429,8 @@ export function buildWording(t: Terms) {
       report: {
         completed: "finished, with nothing to say", failed: "the turn ended on an error", blocked: "waits for your answer", closed: `the ${run} was closed`,
       } as Record<"completed" | "failed" | "blocked" | "closed", string>,
-      reportMore: "show all",
-      reportLess: "show less",
+      reportMore: "▸ DETAILS",
+      reportLess: "▾ HIDE DETAILS",
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,
       failed: states.failed,
       back: `back to ${sections.comms}`,
