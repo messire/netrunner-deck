@@ -9,10 +9,12 @@
 //! namespaces. Limits on memory, processes and file size on top. The
 //! network is on or off: a list of hosts is not enforced, and not claimed.
 //!
-//! Elsewhere there is no such wall yet, and `support()` says so.
+//! Windows: an AppContainer and a job object (`sandbox_windows.rs`).
+//! macOS has no such wall yet, and `support()` says so.
 
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Command;
 
 #[derive(Debug, Clone, Default)]
 pub struct Walls {
@@ -28,36 +30,41 @@ pub fn support() -> Result<&'static str, String> {
     imp::support()
 }
 
-/// Puts the walls into `command`: they stand before its first instruction.
-pub fn raise(
+/// The ends of a program's pipes on this side.
+pub struct Pipes {
+    pub input: Box<dyn Write + Send>,
+    pub output: Box<dyn Read + Send>,
+    pub errors: Box<dyn Read + Send>,
+}
+
+/// Starts `command` (arguments, folder, environment) as `exe` behind the
+/// walls: they stand before its first instruction.
+pub fn spawn(
     command: &mut Command,
     walls: &Walls,
     exe: &Path,
     package: &Path,
     data: &Path,
-) -> Result<Held, String> {
-    imp::raise(command, walls, exe, package, data).map(Held)
-}
-
-/// What has to live until the child has started.
-pub struct Held(imp::Held);
-
-impl Held {
-    pub fn hold(self, child: &Child) -> Result<Tree, String> {
-        imp::hold(self.0, child).map(Tree)
-    }
+) -> Result<(Tree, Pipes), String> {
+    let (child, pipes) = imp::spawn(command, walls, exe, package, data)?;
+    Ok((Tree(child), pipes))
 }
 
 /// The process tree of one program.
-pub struct Tree(imp::Tree);
+pub struct Tree(imp::Child);
 
 impl Tree {
-    /// Asks it to end.
-    pub fn ask(&self) {
-        self.0.ask();
+    /// `Some` once the program ended: its code, or `None` in it when it was killed.
+    pub fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>> {
+        self.0.try_wait()
     }
-    pub fn kill(&self) {
-        self.0.kill();
+    /// Asks it to end; `false` when this system has no way to.
+    pub fn ask(&self) -> bool {
+        self.0.ask()
+    }
+    /// Ends all of it.
+    pub fn end(&mut self) {
+        self.0.end();
     }
 }
 
@@ -136,7 +143,6 @@ mod imp {
         }
     }
 
-    pub struct Held(());
     pub struct Tree(i32);
 
     fn allow(ruleset: &OwnedFd, path: &Path, access: u64) -> Result<(), String> {
@@ -324,13 +330,13 @@ mod imp {
         p
     }
 
-    pub fn raise(
+    fn raise(
         command: &mut Command,
         walls: &Walls,
         exe: &Path,
         package: &Path,
         data: &Path,
-    ) -> Result<Held, String> {
+    ) -> Result<(), String> {
         support()?;
         let version = version();
         let all = handled(version);
@@ -478,21 +484,52 @@ mod imp {
                 Ok(())
             });
         }
-        Ok(Held(()))
+        Ok(())
     }
 
-    pub fn hold(_: Held, child: &Child) -> Result<Tree, String> {
-        Ok(Tree(child.id() as i32))
+    pub fn spawn(
+        command: &mut Command,
+        walls: &Walls,
+        exe: &Path,
+        package: &Path,
+        data: &Path,
+    ) -> Result<(Child, Pipes), String> {
+        use std::process::Stdio;
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        raise(command, walls, exe, package, data)?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("{}: {e}", exe.display()))?;
+        let none = "no pipe to the program";
+        let pipes = Pipes {
+            input: Box::new(child.stdin.take().ok_or(none)?),
+            output: Box::new(child.stdout.take().ok_or(none)?),
+            errors: Box::new(child.stderr.take().ok_or(none)?),
+        };
+        Ok((Child(child), pipes))
     }
 
-    impl Tree {
-        pub fn ask(&self) {
+    pub struct Child(std::process::Child);
+
+    impl Child {
+        fn signal(&self, signal: i32) {
             // SAFETY: a signal to the group this child leads.
-            unsafe { libc::kill(-self.0, libc::SIGTERM) };
+            unsafe { libc::kill(-(self.0.id() as i32), signal) };
         }
-        pub fn kill(&self) {
-            // SAFETY: as above.
-            unsafe { libc::kill(-self.0, libc::SIGKILL) };
+        pub fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>> {
+            Ok(self.0.try_wait()?.map(|s| s.code()))
+        }
+        pub fn ask(&self) -> bool {
+            self.signal(libc::SIGTERM);
+            true
+        }
+        pub fn end(&mut self) {
+            self.signal(libc::SIGKILL);
+            let _ = self.0.kill();
+            let _ = self.0.wait();
         }
     }
 
@@ -533,27 +570,39 @@ mod imp {
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(windows)]
+#[path = "sandbox_windows.rs"]
+mod imp;
+
+#[cfg(not(any(target_os = "linux", windows)))]
 mod imp {
     use super::*;
 
-    pub enum Held {}
-    pub enum Tree {}
+    pub enum Child {}
 
     pub fn support() -> Result<&'static str, String> {
-        Err("this system does not isolate a bot's programs yet: only Linux nodes run them".into())
+        Err(
+            "this system does not isolate a bot's programs yet: Linux and Windows nodes run them"
+                .into(),
+        )
     }
-    pub fn raise(_: &mut Command, _: &Walls, _: &Path, _: &Path, _: &Path) -> Result<Held, String> {
+    pub fn spawn(
+        _: &mut Command,
+        _: &Walls,
+        _: &Path,
+        _: &Path,
+        _: &Path,
+    ) -> Result<(Child, Pipes), String> {
         Err(support().unwrap_err())
     }
-    pub fn hold(held: Held, _: &Child) -> Result<Tree, String> {
-        match held {}
-    }
-    impl Tree {
-        pub fn ask(&self) {
+    impl Child {
+        pub fn try_wait(&mut self) -> std::io::Result<Option<Option<i32>>> {
             match *self {}
         }
-        pub fn kill(&self) {
+        pub fn ask(&self) -> bool {
+            match *self {}
+        }
+        pub fn end(&mut self) {
             match *self {}
         }
     }
@@ -562,4 +611,8 @@ mod imp {
 
 #[cfg(all(test, target_os = "linux"))]
 #[path = "sandbox_tests.rs"]
+mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "sandbox_windows_tests.rs"]
 mod tests;

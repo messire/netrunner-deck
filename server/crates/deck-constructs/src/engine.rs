@@ -1668,6 +1668,8 @@ impl Engine {
             "perl",
         ]
         .into_iter()
+        // Git's and WSL's shells do not start behind Windows' walls.
+        .filter(|p| !(cfg!(windows) && matches!(*p, "bash" | "sh" | "git" | "perl")))
         .filter(|p| has_program(p, Path::new("")))
         .collect();
         let (isolation, reason) = match self.host.support() {
