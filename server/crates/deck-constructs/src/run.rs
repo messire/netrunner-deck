@@ -28,6 +28,7 @@ pub const RESERVED_ENV: &[&str] = &[
     "COMSPEC",
     "PATHEXT",
     "NODE_OPTIONS",
+    "LOCALAPPDATA",
     "BOT_DATA",
     "BOT_STEP",
     "BOT_TRIAL",
@@ -121,6 +122,8 @@ fn environment(command: &mut Command, job: &Job) {
             "NODE_OPTIONS",
             "--preserve-symlinks --preserve-symlinks-main",
         );
+        // A container does not start without it; Windows puts its own folder there.
+        command.env("LOCALAPPDATA", job.data);
     }
     for (name, value) in job.secrets {
         command.env(name, value);

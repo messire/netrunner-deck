@@ -206,7 +206,7 @@ print('leak', os.environ['TOKEN'], file=sys.stderr); print(os.environ['TOKEN'], 
     for name in lines.next().unwrap().split(' ') {
         assert!(
             crate::run::RESERVED_ENV.contains(&name)
-                || ["TOKEN", "LOCALAPPDATA"].contains(&name)
+                || name == "TOKEN"
                 || name.starts_with("PYTHON"),
             "{name}"
         );
