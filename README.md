@@ -104,7 +104,8 @@ git commit -am "release: v0.15.0" && git tag v0.15.0 && git push && git push --t
 `.github/workflows/release.yml` builds the signed NSIS installer on the tag, with the Windows
 deck-server from `deck-server-latest` inside, and publishes a GitHub Release with `latest.json`
 and `deck-server.json` for the updaters. A tag with a suffix (`v0.20.0-preview.1`) is a pre-release:
-only the Preview channel offers it. The rolling `preview` release points at the newest release of
+only the Preview channel offers it. Every push to stage makes one; previews are counted per version,
+from 1. The rolling `preview` release points at the newest release of
 either kind. The signing key lives outside the repository; the workflow reads it from the secrets
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Its public half is
 `plugins.updater.pubkey` in `tauri.conf.json`.

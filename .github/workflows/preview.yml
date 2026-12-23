@@ -3,7 +3,8 @@ name: preview
 # Every push to stage becomes a PREVIEW build: deck-server and Deck are built
 # from that commit and published as the pre-release vX.Y.Z-preview.N, where
 # X.Y.Z is the next minor after package.json's version (or its own core when
-# it already is a pre-release) and N this workflow's run number. Deck and
+# it already is a pre-release) and N counts the previews of that X.Y.Z: one more
+# than its highest preview tag, so a new version starts at 1. Deck and
 # deck-servers on the PREVIEW channel then offer it in UPDATES. STABLE is not
 # touched: it only takes plain releases (tags vX.Y.Z from main).
 on:
@@ -32,8 +33,13 @@ jobs:
             IFS=. read -r x y z <<< "$core"
             core="$x.$((y + 1)).0"
           fi
-          echo "tag=v$core-preview.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
-          echo "preview v$core-preview.$GITHUB_RUN_NUMBER"
+          # Asked of the remote, not of the checkout (it has no tags); a failed
+          # question fails the job instead of starting again at 1.
+          tags=$(git ls-remote --tags --refs origin "refs/tags/v$core-preview.*")
+          last=$(sed -n 's/.*-preview\.\([0-9][0-9]*\)$/\1/p' <<< "$tags" | sort -n | tail -n 1)
+          tag="v$core-preview.$(( ${last:-0} + 1 ))"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "preview $tag"
 
   server:
     uses: ./.github/workflows/deck-server.yml
