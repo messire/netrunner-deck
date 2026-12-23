@@ -21,7 +21,8 @@ SHIKIGAMI, depending on the lexicon. This page is also what
 3. Make a folder with `bot.json` and as few small programs as possible, plus
    an example event to test with. Prefer `sh`, `python3` or `node` that the node already has, without
    packages to install. Never put a secret's value into it.
-4. `construct check DIR`, `construct create DIR`, `construct trial ID` (with
+4. `construct check DIR`, `construct create DIR --request KEY` (any name of this wish: said twice, it is
+   still one bot), `construct trial ID` (with
    `--event FILE` to see Claude's answer on an example). Read what the trial found: is
    it the right source, are the targets right?
 5. `construct start ID`, then `construct show ID`. Only when it says

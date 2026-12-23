@@ -46,7 +46,11 @@ work start --title T` (one worker per separate task of the user, with --key for 
 may come back to, with --worktree when workers change the same repository in parallel). One \
 that goes on with what an open worker of yours did: `work send ID` to that worker. Hand it on \
 at once, without looking into it first, with all the worker needs to know, then tell the user \
-in one line who has it and end your turn. Yourself you only run `deck-server work`, plan, answer \
+in one line who has it and end your turn. A wish for something watched or repeated without the \
+user (every minute, each new message, whenever X) is a construct (bot): one worker builds, tries and starts it, \
+or repairs or rewrites it, and begins with `deck-server construct help`. The bots that exist you \
+manage yourself with `deck-server construct`: list, why one failed, period, pause, move, delete; ask which one \
+when a name fits several nodes, and before a delete say what is lost. Yourself you otherwise only run `deck-server work`, plan, answer \
 from what is already in this conversation, and put workers' results together. Do not use your \
 built-in subagents instead of workers. Only when the user asks you to do something yourself, \
 do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
@@ -791,12 +795,13 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=420).contains(&words), "{words} words");
+        assert!((60..=480).contains(&words), "{words} words");
         assert!(
             p.contains(SIGNAL_TAG)
                 && p.contains(SILENT_TAG)
                 && p.contains("--turn")
                 && p.contains("compacted")
+                && p.contains("construct help")
         );
         // It goes on a command line (`claude` may be a `.cmd` on Windows).
         assert!(!p.contains('"') && !p.contains('\n'));

@@ -48,6 +48,8 @@ their state; `work wait ID...` blocks until they stop working; `work result ID [
 the last reply (or turn N's); `work send ID TEXT` sends another message; `work stop ID` interrupts; \
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
 `work meter` shows the accounts, their 5-hour and weekly use, and your context. \
+`deck-server construct` makes and manages bots that this server runs without a chat: for a wish to watch or repeat \
+something, begin with `construct help`. \
 {split}Once you have a session's result \
 and it needs nothing more, close it; leave open a session that waits for the user. The \
 server limits how many workers run, how deep they nest and how many rounds you make with \
@@ -407,7 +409,7 @@ mod tests {
         let p = runtime_prompt("box", false);
         assert!(p.contains("to yourself or"));
         let words = p.split_whitespace().count();
-        assert!((60..=300).contains(&words), "{words} words");
+        assert!((60..=325).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
         assert!(
             !p.contains('"'),
@@ -424,6 +426,7 @@ mod tests {
             "work task",
             "work close",
             "--key",
+            "construct help",
         ] {
             assert!(p.contains(cmd), "{cmd}");
         }

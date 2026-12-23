@@ -160,7 +160,7 @@ Left as they are, on purpose:
 - tabs: section tabs, CATALOGUE / SYNC, Key Vault machines;
 - the title bar, window buttons and gear;
 - the tree's creation buttons (`NEW RUN`, `NEW WORKTREE`, `OPEN REPOSITORY`) and its `+`;
-- the QuickHacks card itself, the Daemons panel's tabs;
+- the QuickHacks card itself, the construct cards (`.ct`), the Daemons panel's tabs;
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
 
