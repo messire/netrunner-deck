@@ -602,10 +602,11 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
     }
-    let mut prompt = deck_agent::meter::runtime_prompt(&server_name());
+    let main = is_main(host);
+    let mut prompt = deck_agent::meter::runtime_prompt(&server_name(), main);
     // A chat flagged MAIN (ADR 0011) is told so each time `claude` starts;
     // the server restarts it when the flag changes.
-    if is_main(host) {
+    if main {
         // One line: on Windows `claude` may be a `.cmd`, which cuts an
         // argument at a line break.
         prompt.push(' ');

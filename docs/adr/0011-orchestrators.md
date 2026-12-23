@@ -16,8 +16,10 @@ Any number of chats on a server can be MAIN (`deck.agent.main
 {pane_id, on}`; MAKE MAIN / UNSET MAIN in the chat's menu). The flag is
 kept in the journal and survives a restart. When it changes, the server
 restarts that chat's `claude` on the same conversation, so it starts with
-one more prompt paragraph (`orchestra::main_prompt`): hand real work to
-workers, do not block in `work wait`, tell the user only main outcomes and
+one more prompt paragraph (`orchestra::main_prompt`): hand everything that
+needs tools to workers, small questions too (a rule of thumb like "keep small
+steps to yourself" made MAINs drift into doing the work; the general
+paragraph's line on splitting work is left out for a MAIN), do not block in `work wait`, tell the user only main outcomes and
 what needs the user, after a compaction re-read `work list / task /
 result`. A MAIN sees and closes only its own workers. Any session may write
 to any worker (`work send`); a message from a session that is not the
