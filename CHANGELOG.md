@@ -2,7 +2,7 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
-## Unreleased
+## [0.24.0] — 2026-12-23
 - MAIN runs (orchestrators): MAKE MAIN in a run's menu makes it an orchestrator of its node, UNSET MAIN takes that back; a node can have several. A MAIN hands the work to worker runs. A worker's report shows in its chat as it is; the MAIN adds a message only when there is more to say than the report does. RUNS › ORCHESTRATORS shows them with their workers (below). Needs the updated deck-server; older servers look as before.
 - A MAIN hands every task and question that needs a look at something to a worker, small ones too; it only answers itself what the conversation already says, or when you ask it to do something itself. A MAIN that runs already takes this up when its node is updated.
 - A run that started workers is told by its deck-server, in one line, when a worker finishes a turn, waits for you, fails or is closed; it no longer has to block in `work wait`. The signals are kept on disk: none is lost or repeated when the run is busy, or when the server restarts. `deck-server work result ID --turn N` prints the reply of any turn.
