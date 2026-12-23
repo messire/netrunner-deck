@@ -85,9 +85,7 @@ impl Host for Server {
 
     fn may_ask(&self) -> Result<(), AskError> {
         if claude().is_none() {
-            return Err(AskError::Failed(
-                "Claude Code is not on this node".into(),
-            ));
+            return Err(AskError::Failed("Claude Code is not on this node".into()));
         }
         crate::api::agent::worker_slot().map_err(|_| AskError::Later {
             reason: "every worker slot of this server is taken".into(),
@@ -127,7 +125,9 @@ impl Host for Server {
         for var in deck_agent::meter::PROVIDER_ENV {
             command.env_remove(var);
         }
-        let mut child = command.spawn().map_err(|e| failed(format!("claude: {e}")))?;
+        let mut child = command
+            .spawn()
+            .map_err(|e| failed(format!("claude: {e}")))?;
         let (mut stdin, stdout, mut stderr) = (
             child.stdin.take().expect("piped"),
             child.stdout.take().expect("piped"),
@@ -193,7 +193,11 @@ impl Host for Server {
         let text = r["result"].as_str().unwrap_or("").to_string();
         if r["is_error"].as_bool() == Some(true) {
             let why: String = text.chars().take(300).collect();
-            return Err(failed(if why.is_empty() { "it ended on an error".into() } else { why }));
+            return Err(failed(if why.is_empty() {
+                "it ended on an error".into()
+            } else {
+                why
+            }));
         }
         Ok(text)
     }
@@ -268,7 +272,10 @@ fn answer(method: &str, params: &Value) -> Answer {
             let result = match params.get("error").filter(|e| e.is_object()) {
                 Some(e) => Err((
                     e["code"].as_str().unwrap_or("failed").to_string(),
-                    e["message"].as_str().unwrap_or("it failed there").to_string(),
+                    e["message"]
+                        .as_str()
+                        .unwrap_or("it failed there")
+                        .to_string(),
                 )),
                 None => Ok(params.get("result").cloned().unwrap_or(Value::Null)),
             };
@@ -285,7 +292,11 @@ fn answer(method: &str, params: &Value) -> Answer {
     }
     let engine = ENGINE.get().ok_or_else(|| {
         let why = WHY_NOT.lock().unwrap_or_else(PoisonError::into_inner);
-        let why = if why.is_empty() { "the bots of this server are starting" } else { &why };
+        let why = if why.is_empty() {
+            "the bots of this server are starting"
+        } else {
+            &why
+        };
         ("not_ready".to_string(), why.to_string())
     })?;
     let mut result = engine.call(method, params).map_err(own)?;

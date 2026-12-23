@@ -92,7 +92,10 @@ pub fn write_in(home: &Path, text: &str) -> crate::Result<Value> {
 pub fn value_in(text: &str, name: &str) -> Option<String> {
     text.lines().rev().find_map(|line| {
         let line = line.trim();
-        let (key, value) = line.strip_prefix("export ").unwrap_or(line).split_once('=')?;
+        let (key, value) = line
+            .strip_prefix("export ")
+            .unwrap_or(line)
+            .split_once('=')?;
         if key.trim() != name {
             return None;
         }
@@ -108,7 +111,8 @@ pub fn value_in(text: &str, name: &str) -> Option<String> {
 /// The secret `name` of this machine.
 pub fn value(name: &str) -> crate::Result<String> {
     let file = read_in(&home()?)?;
-    value_in(file["text"].as_str().unwrap_or(""), name).ok_or_else(|| format!("{name} is not in this machine's KEY VAULT"))
+    value_in(file["text"].as_str().unwrap_or(""), name)
+        .ok_or_else(|| format!("{name} is not in this machine's KEY VAULT"))
 }
 
 /// One `deck.secrets.<method>` request on this machine.

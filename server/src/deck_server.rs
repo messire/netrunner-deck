@@ -47,11 +47,11 @@ mod cli;
 #[path = "deck_server/client.rs"]
 mod client;
 mod config;
+#[path = "deck_server/construct.rs"]
+mod construct;
 mod copy_mode;
 mod detect;
 mod events;
-#[path = "deck_server/construct.rs"]
-mod construct;
 #[path = "deck_server/guard_hook.rs"]
 mod guard_hook;
 use ghostty_vt as ghostty;
