@@ -50,6 +50,8 @@ mod config;
 mod copy_mode;
 mod detect;
 mod events;
+#[path = "deck_server/construct.rs"]
+mod construct;
 #[path = "deck_server/guard_hook.rs"]
 mod guard_hook;
 use ghostty_vt as ghostty;
@@ -113,7 +115,7 @@ const INHERITED_HERDR_VARS: &[&str] = &[
 ];
 
 const USAGE: &str =
-    "usage: deck-server [start|stop|status|update|bridge|agent|work] [--session NAME] [--foreground]";
+    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct] [--session NAME] [--foreground]";
 
 /// What the command line asks for, after `--session` was taken out.
 #[derive(Debug, PartialEq, Eq)]
@@ -400,6 +402,11 @@ fn main() -> io::Result<()> {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(work::run(&raw[2..]));
     }
+    // `deck-server construct ...`: the same, for this node's bots (ADR 0013).
+    if raw.get(1).map(String::as_str) == Some("construct") {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(construct::run(&raw[2..]));
+    }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {
         return bridge::run();
@@ -413,7 +420,10 @@ fn main() -> io::Result<()> {
         panes_run_agents();
         start_self_update();
         api::accounts::start_auto_switch();
-        return server::headless::run_server();
+        api::construct::start();
+        let result = server::headless::run_server();
+        api::construct::stop();
+        return result;
     }
     for var in INHERITED_HERDR_VARS {
         std::env::remove_var(var);
@@ -455,7 +465,10 @@ fn main() -> io::Result<()> {
             panes_run_agents();
             start_self_update();
             api::accounts::start_auto_switch();
-            server::headless::run_server()
+            api::construct::start();
+            let result = server::headless::run_server();
+            api::construct::stop();
+            result
         }
         Action::Update => update_now(),
         Action::Respawn => respawn(session_arg(&args)),

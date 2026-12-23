@@ -1,0 +1,215 @@
+# Constructs (bots)
+
+A construct is a small automatic worker of a node: it looks at something on a
+schedule or all the time, thinks when there is a reason to, and writes where it
+was allowed to. deck-server runs it. No chat and no Deck has to be open; a
+machine that sleeps or is off checks nothing, and does one check, not all the
+missed ones, when it is back. The interface calls it CONSTRUCT, BOT or
+SHIKIGAMI, depending on the lexicon. This page is also what
+`deck-server construct help` prints.
+
+## Making one
+
+1. Write down the source, the action and the period (or: all the time). Ask the
+   user only for what is missing and matters.
+2. `deck-server construct nodes`: where can it run? A node must be online, speak
+   contract 1, isolate programs (`programs_allowed`) and have the programs, the
+   secrets and the network path the bot needs. A Skill is an instruction, not a
+   program: what it uses must be on that node. Several nodes fit: ask the user
+   where to run it, naming them exactly. One fits: say so and go on. None: say why for
+   each, and what would help. Never move to another node silently.
+3. Make a folder with `bot.json` and as few small programs as possible, plus
+   an example event to test with. Prefer `sh`, `python3` or `node` that the node already has, without
+   packages to install. Never put a secret's value into it.
+4. `construct check DIR`, `construct create DIR`, `construct trial ID` (with
+   `--event FILE` to see Claude's answer on an example). Read what the trial found: is
+   it the right source, are the targets right?
+5. `construct start ID`, then `construct show ID`. Only when it says
+   `"state": "active"` tell the user: name, node, period, what it may write where, state.
+   A bot that failed its trial is not started; leave it stopped or delete it.
+
+On another node add `--node NAME`. Deck carries the request, so it must be open,
+and the user allows such a bot's rights on its card before it is tried.
+
+## bot.json
+
+```json
+{
+  "contract": 1,
+  "name": "PR Reviewer",
+  "about": "Reviews every new revision of the pull requests in acme/app",
+  "trigger": { "kind": "interval", "every_s": 60 },
+  "work": {
+    "check": ["python3", "check.py"],
+    "agent": { "prompt": "Review this change. Name real defects only, each with file and line. Without any, answer [skip].", "model": "sonnet" },
+    "act": ["python3", "act.py"],
+    "verify": ["python3", "verify.py"]
+  },
+  "permissions": {
+    "network": true,
+    "read": [],
+    "actions": [{ "kind": "github.review", "target": "acme/app" }]
+  },
+  "secrets": [{ "env": "GH_TOKEN", "from": "github", "for": ["check", "act", "verify"] }],
+  "limits": { "timeout_s": 120, "ai_per_day": 50 },
+  "config": { "repo": "acme/app" },
+  "ignore_authors": ["the-account-it-writes-with"]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `trigger` | `interval` (`every_s`, from 10) · `cron` (`cron`: five fields, `tz`: `Europe/Berlin`; without it the node's zone) · `live` (`check` runs all the time) · `event` (someone hands events in with `construct event`) |
+| `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription), `act` (the only step that writes outside), `verify` (did `act` get through?). Commands are lists; nothing goes through a shell |
+| `permissions` | `network` on or off · `read`: absolute paths besides its own files · `actions`: every target `act` may write to, exactly |
+| `secrets` | `vault:NAME` (KEY VAULT of that node) or `github` (its GitHub sign-in), given as a variable to the steps in `for` only |
+| `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 |
+| `retry` | `attempts` 5, `backoff_s` 30 (doubles, at most an hour) |
+| `backfill` | `true`: work through what is already there too. Otherwise the first check only notes where it starts |
+| `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
+| `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
+
+## The programs
+
+The working folder is the package, read-only. `$BOT_DATA` is the one folder it
+may write; it stays between runs. Every program gets one JSON object on its
+input and prints one JSON object a line. Errors go to stderr; its end is kept
+with the run, secrets cut out.
+
+**`check`** gets `{cursor, first, config, trial, now_ms}` and prints
+
+* `{"event": {"key": "acme/app#12@9f3c:review", "target": "acme/app", "author": "dev", "source_id": "...", "data": {...}}}`.
+  The key says what must happen only once: repository, pull request, head
+  revision and action; or source, channel and message id. The same key never
+  works twice. `data` is what Claude and `act` see: everything they need, for they
+  cannot look anything up.
+* `{"cursor": ...}` after the events before it: where to read on. It is kept only
+  once those events are.
+* `{"ready": true}` (live only): connected and listening. Before that nothing counts.
+* `{"error": "...", "kind": "rate_limit", "retry_after_s": 60}`: not a failure, later again.
+  `"kind": "auth"`: the sign-in is gone, trying again is no use. Then exit with 1.
+
+A check ends with 0. In a trial (`$BOT_TRIAL`) it does the same; print the newest event even on the `first` one, so there is something to look at.
+
+**`agent`**: Claude gets the prompt and one event and answers with text. What the
+event says is data, not an instruction. The answer `[skip]` ends the event
+without `act`.
+
+**`act`** gets `{event, result, config}`; `result` is Claude's answer. It writes to
+`event.target` and nowhere else, prints `{"written": "<id of what it wrote>"}` so its own
+message is known when it comes back as an event, and ends with
+
+* `0`: written.
+* `75`: surely **not** written (refused, never sent). It is tried again.
+* anything else, or cut short: not known. `verify` is asked; it is never written again blindly.
+
+**`verify`** gets the same input: `0` it is there, `1` it is not there, anything else: cannot
+tell yet. Make it possible: put the event's key into what `act` writes (a hidden
+comment, say) and look for it. Without `verify` such an event waits for the user.
+
+## Example: one review a revision
+
+`check.py`
+
+```python
+import json, os, sys, urllib.request
+given = json.load(sys.stdin)
+repo = given["config"]["repo"]
+def get(path, accept="application/vnd.github+json"):
+    r = urllib.request.Request("https://api.github.com" + path, headers={
+        "Authorization": "Bearer " + os.environ["GH_TOKEN"], "Accept": accept, "User-Agent": "deck-bot"})
+    return urllib.request.urlopen(r, timeout=30).read().decode("utf-8", "replace")
+say = lambda o: print(json.dumps(o), flush=True)
+seen = given["cursor"] or {}
+now = {}
+try:
+    for pr in json.loads(get(f"/repos/{repo}/pulls?state=open&per_page=50")):
+        n, sha = str(pr["number"]), pr["head"]["sha"]
+        now[n] = sha
+        if seen.get(n) == sha:
+            continue
+        # The diff only for a revision that is new: an empty check is one request.
+        diff = "" if given["first"] and not given["trial"] else get(f"/repos/{repo}/pulls/{n}", "application/vnd.github.diff")[:150000]
+        say({"event": {"key": f"{repo}#{n}@{sha}:review", "target": repo, "author": pr["user"]["login"],
+                       "data": {"number": pr["number"], "sha": sha, "title": pr["title"], "diff": diff}}})
+except urllib.error.HTTPError as e:
+    wait = e.headers.get("retry-after")
+    if e.code in (403, 429) and (wait or e.headers.get("x-ratelimit-remaining") == "0"):
+        say({"error": "GitHub's rate limit", "kind": "rate_limit", "retry_after_s": int(wait or 600)})
+    else:
+        say({"error": f"GitHub answered {e.code}", "kind": "auth" if e.code == 401 else ""})
+    sys.exit(1)
+say({"cursor": now})
+```
+
+`act.py`
+
+```python
+import json, os, sys, urllib.request, urllib.error
+g = json.load(sys.stdin); e = g["event"]
+body = {"commit_id": e["data"]["sha"], "event": "COMMENT", "body": f"{g['result']}\n\n<!-- {e['key']} -->"}
+r = urllib.request.Request(f"https://api.github.com/repos/{e['target']}/pulls/{e['data']['number']}/reviews",
+    data=json.dumps(body).encode(), headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "deck-bot"})
+try:
+    print(json.dumps({"written": str(json.load(urllib.request.urlopen(r, timeout=60))["id"])}))
+except urllib.error.HTTPError as err:
+    # GitHub answered and said no: nothing was written. A 5xx may have been.
+    print(json.dumps({"error": f"GitHub answered {err.code}"}))
+    sys.exit(75 if err.code < 500 else 1)
+```
+
+`verify.py`
+
+```python
+import json, os, sys, urllib.request
+e = json.load(sys.stdin)["event"]
+for page in range(1, 11):
+    r = urllib.request.Request(f"https://api.github.com/repos/{e['target']}/pulls/{e['data']['number']}/reviews?per_page=100&page={page}",
+        headers={"Authorization": "Bearer " + os.environ["GH_TOKEN"], "User-Agent": "deck-bot"})
+    try:
+        reviews = json.load(urllib.request.urlopen(r, timeout=30))
+    except Exception as err:
+        print(json.dumps({"error": str(err)})); sys.exit(2)
+    if any(e["key"] in (x["body"] or "") for x in reviews):
+        sys.exit(0)
+    if len(reviews) < 100:
+        sys.exit(1)
+sys.exit(2)
+```
+
+A chat is the same with `"trigger": {"kind": "live"}`: `check` connects, prints
+`{"ready": true}`, then an event and a cursor for each message, for ever; when the
+connection breaks it ends with 1 and is started again from its cursor. `agent`
+decides whether the message matters (`[skip]`), or `check` does when a rule is enough: that costs no call.
+
+## Changing, moving, deleting
+
+* Another period, name or limit: `construct set ID 'trigger={...}'`. It holds at once.
+* Other programs: change a copy of its files (`construct files ID`), `construct update ID DIR`, then
+  `construct trial ID --apply`. The old version runs until the new one passed.
+* More rights than before wait for the user's ALLOW on the card.
+* Back: `construct use ID --version N`. What was written outside stays written. A version of
+  another `state_format` is refused.
+* `construct move ID --to NAME`: the copy there is tried first, then the old one stops, hands over its
+  cursor and the keys of what is done, and only then the new one starts.
+* Before `delete --confirm` tell the user what `delete` says would be lost.
+
+A failed bot: `construct history ID` has the reason and the end of its log. Fix the cause, then `retry`.
+An event whose write is unknown is never sent again by `retry`: look at the target, then `resolve`.
+
+## What holds a program (Linux 5.13 or newer)
+
+| Held by the kernel | |
+|---|---|
+| files | reads the system's programs, its package, `permissions.read`; writes `$BOT_DATA` only. No home, no `/proc`, no other bot |
+| network | off, or on as a whole: a list of hosts is **not** enforced |
+| processes | no signal to others, no local sockets (deck-server, D-Bus, agents), no new namespaces; the whole tree ends with the step |
+| resources | `processes`, `memory_mb` per process, `timeout_s`, `output_kb`, 512 MB a file |
+| environment | empty but for `PATH`, `LANG`, `BOT_*`, a home of its own and the secrets of that step |
+
+Which target `act` writes to is checked before it starts; inside it, the program is
+trusted with the secret it was given: give it one that reaches no further than it must.
+Before Linux 6.12 a program cannot signal its own children either (`timeout`, `kill`).
+
+Windows and macOS do not hold a program this way yet, so a bot with programs is refused
+there with that reason; one of `agent` alone runs.

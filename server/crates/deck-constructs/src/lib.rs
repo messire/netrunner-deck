@@ -4,6 +4,7 @@
 
 pub mod engine;
 pub mod move_to;
+pub mod relay;
 pub mod run;
 pub mod sandbox;
 pub mod schedule;
@@ -11,4 +12,5 @@ pub mod spec;
 pub mod store;
 
 pub use engine::{AskError, Engine, Host, Refusal};
+pub use relay::Relay;
 pub use spec::CONTRACT;

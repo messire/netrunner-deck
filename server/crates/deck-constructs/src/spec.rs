@@ -314,6 +314,14 @@ impl Spec {
         self.permissions.actions.iter().any(|a| a.target == target)
     }
 
+    /// Everything it may do, in words for the user.
+    pub fn wants(&self) -> Vec<String> {
+        let mut nothing = self.clone();
+        nothing.permissions = Permissions::default();
+        nothing.secrets.clear();
+        nothing.grows(self)
+    }
+
     /// What `next` may do that this one may not, in words for the user.
     /// Empty: the change needs no consent.
     pub fn grows(&self, next: &Spec) -> Vec<String> {

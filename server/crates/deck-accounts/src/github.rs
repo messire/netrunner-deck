@@ -305,6 +305,20 @@ impl GitHub {
         })
     }
 
+    /// The token of this machine's GitHub sign-in.
+    pub fn token(&self) -> crate::Result<String> {
+        let gh = self.gh().ok_or("there is no gh on this machine")?;
+        let out = quiet(&gh)
+            .args(["auth", "token", "--hostname", HOST])
+            .output()
+            .map_err(|e| format!("gh: {e}"))?;
+        let token = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !out.status.success() || token.is_empty() {
+            return Err("this machine is not signed in to GitHub".into());
+        }
+        Ok(token)
+    }
+
     /// `deck.github.logout`: `gh` forgets this machine's GitHub login.
     pub fn logout(&self) -> crate::Result<Value> {
         if let Some(gh) = self.gh() {

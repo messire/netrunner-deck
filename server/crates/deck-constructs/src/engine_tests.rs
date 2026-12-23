@@ -774,8 +774,11 @@ fn more_rights_wait_for_the_user() {
         "update",
         json!({ "id": id, "revision": r, "set": { "permissions": perms } }),
     );
-    n.call("trial", json!({ "id": id, "apply": true }));
-    n.settle(&id);
+    assert_eq!(
+        n.refused("trial", json!({ "id": id })),
+        "needs_consent",
+        "not even a try"
+    );
     let v = n.get(&id);
     assert_eq!(
         (v["version"].as_u64(), v["asks"][0]["wants"][0].as_str()),
@@ -788,7 +791,9 @@ fn more_rights_wait_for_the_user() {
         ),
         "needs_consent"
     );
-    let v = n.call("approve", json!({ "id": id, "version": 2 }));
+    n.call("approve", json!({ "id": id, "version": 2 }));
+    n.settle(&id);
+    let v = n.get(&id);
     assert_eq!(
         (v["version"].as_u64(), v["asks"].as_array().unwrap().len()),
         (Some(2), 0)
@@ -937,4 +942,23 @@ fn a_bot_of_events_takes_one_once() {
     n.call("event", hand);
     n.after(60, &id);
     assert_eq!(n.ran("act"), 1);
+}
+
+#[test]
+fn a_bot_an_agent_of_another_node_made_waits_for_the_user() {
+    let n = node();
+    let v = n.call(
+        "create",
+        json!({ "request_id": "x", "spec": spec(), "foreign": true }),
+    );
+    let id = v["id"].as_str().unwrap().to_string();
+    assert_eq!(
+        v["asks"][0]["wants"],
+        json!(["network", "github.review in acme/app", "secret github"])
+    );
+    assert_eq!(n.refused("trial", json!({ "id": id })), "needs_consent");
+    assert_eq!(n.ran("check"), 0);
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    assert_eq!(n.call("start", json!({ "id": id }))["state"], "active");
 }

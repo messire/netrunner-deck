@@ -1034,6 +1034,10 @@ impl Engine {
                 Err(("busy", "another version is on trial".into()))
             };
         }
+        if let Some(asks) = live.bot.state.asks.get(&version) {
+            // Not even a try: the check would run with these rights.
+            return Err(consent(version, asks));
+        }
         let spec = live.bot.spec_of(version).map_err(|e| ("not_found", e))?;
         live.bot.state.trial = Trial {
             version,
@@ -1274,6 +1278,13 @@ impl Engine {
             live.bot.save_meta().map_err(internal)?;
             self.touched();
         }
+        if method == "approve" {
+            // What waited for the user's yes goes on by itself.
+            let v = params["version"].as_u64().unwrap_or(0) as u32;
+            if !self.read(id, |b| b.state.tested.contains(&v))? {
+                self.trial(id, v, None, true)?;
+            }
+        }
         self.get(id)
     }
 
@@ -1421,14 +1432,14 @@ impl Engine {
                     .get("version")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| invalid("version is required"))? as u32;
+                if let Some(asks) = live.bot.state.asks.get(&v) {
+                    return Err(consent(v, asks));
+                }
                 if !live.bot.state.tested.contains(&v) {
                     return Err((
                         "not_tested",
                         format!("version {v} has not passed a trial on this node yet"),
                     ));
-                }
-                if let Some(asks) = live.bot.state.asks.get(&v) {
-                    return Err(("needs_consent", format!("version {v} wants more than the user agreed to: {}. The user allows it on the bot's card", asks.join(", "))));
                 }
                 switch(&mut live.bot, v, now)?;
                 live.restart_listener();
@@ -1537,7 +1548,14 @@ impl Engine {
                         arriving: false,
                         leaving: None,
                     };
-                    let bot = Bot::create(&self.root, meta, spec, &files).map_err(invalid)?;
+                    // An agent of another node asked: what it may do here is the user's to say.
+                    let foreign = params.get("foreign").and_then(Value::as_bool) == Some(true);
+                    let asks = if foreign { spec.wants() } else { Vec::new() };
+                    let mut bot = Bot::create(&self.root, meta, spec, &files).map_err(invalid)?;
+                    if !asks.is_empty() {
+                        bot.state.asks.insert(1, asks);
+                        bot.save_state().map_err(internal)?;
+                    }
                     bots.insert(
                         id.clone(),
                         Live {
@@ -1728,6 +1746,13 @@ impl Live {
     }
 }
 
+fn consent(version: u32, asks: &[String]) -> Refusal {
+    (
+        "needs_consent",
+        format!("version {version} wants what the user has not agreed to yet: {}. The user allows it on the bot's card in Deck", asks.join(", ")),
+    )
+}
+
 pub(crate) fn missing(id: &str) -> Refusal {
     ("not_found", format!("there is no bot {id} on this node"))
 }
@@ -1793,7 +1818,7 @@ fn summary(live: &Live) -> Value {
         "next_ms": s.next_ms, "last_ok_ms": s.last_ok_ms, "failures": s.failures,
         "last_run": s.last_run.as_ref().map(|r| json!({ "at_ms": r.at_ms, "ms": r.ms, "ok": r.ok, "reason": r.reason, "kind": r.kind, "events": r.events })),
         "pending": s.events.len(), "attention": s.events.iter().filter(|e| needs_user(e)).count(),
-        "asks": s.asks.iter().filter(|(v, _)| **v > b.meta.version).map(|(v, a)| json!({ "version": v, "wants": a })).collect::<Vec<_>>(),
+        "asks": s.asks.iter().filter(|(v, _)| **v >= b.meta.version).map(|(v, a)| json!({ "version": v, "wants": a })).collect::<Vec<_>>(),
         "ai_today": s.ai_used, "ai_day": today, "ai_total": s.ai_total, "ai_per_day": b.spec.limits.ai_per_day,
         "trial": s.trial.state, "tested": s.tested.contains(&b.meta.version),
         "leaving": b.meta.leaving, "arriving": b.meta.arriving,

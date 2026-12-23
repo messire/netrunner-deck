@@ -281,9 +281,11 @@ mod imp {
                 (libc::O_ACCMODE | libc::O_TRUNC) as u32,
                 libc::O_TRUNC as u32,
             );
-            let mut opens = vec![(libc::SYS_openat, 32)];
-            #[cfg(target_arch = "x86_64")]
-            opens.push((libc::SYS_open, 24));
+            let opens = [
+                (libc::SYS_openat, 32),
+                #[cfg(target_arch = "x86_64")]
+                (libc::SYS_open, 24),
+            ];
             for (n, flags) in opens {
                 p.extend([
                     op(EQ, n as u32, 0, 5),

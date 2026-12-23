@@ -93,7 +93,8 @@ fn clones() -> &'static Jobs {
     JOBS.get_or_init(Jobs::default)
 }
 
-fn github() -> &'static GitHub {
+/// This machine's GitHub sign-in.
+pub fn github() -> &'static GitHub {
     static GH: OnceLock<GitHub> = OnceLock::new();
     GH.get_or_init(|| GitHub::new(data_dir().join("tools")))
 }
