@@ -222,6 +222,7 @@ Each bot has an AppContainer of its own, each run a job object:
 * network: off, or the internet and the local network. **This machine itself (`localhost`) is never reached**;
 * `processes`, `memory_mb`, `timeout_s` and `output_kb` hold; the size of a file does not;
 * `python3` finds `python.exe` too. Python from the Microsoft Store does not start, neither do `sh`, `bash` and
-  `git` of Git for Windows; `.cmd` and `.bat` are refused. Write the programs in Python or Node.
+  `git` of Git for Windows; `.cmd` and `.bat` are refused. A program
+  comes from the package, the `PATH` or `permissions.read`. Write the programs in Python or Node.
 
 macOS does not hold a program yet: a bot with programs is refused there with that reason; one of `agent` alone runs.

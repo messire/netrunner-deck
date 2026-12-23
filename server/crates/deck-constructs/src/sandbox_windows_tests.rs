@@ -196,6 +196,47 @@ fn one_bot_does_not_see_the_other() {
 }
 
 #[test]
+fn a_program_of_the_package_opens_nothing_to_other_bots() {
+    let (Some(a), Some(b)) = (walls(), walls()) else {
+        return;
+    };
+    // Any program that needs nothing next to it.
+    let system = std::env::var("SystemRoot").unwrap();
+    for folder in ["package", "other"] {
+        let to = a.dir.join(folder).join("tool.exe");
+        std::fs::copy(format!(r"{system}\System32\whoami.exe"), to).unwrap();
+    }
+    std::fs::write(a.dir.join("package/part"), "A").unwrap();
+    let argv = |name: &str| vec![a.dir.join(name).display().to_string()];
+    let (o, _) = a.program(&[&argv("package/tool.exe")[0]]);
+    assert_ne!(o.end, End::Timeout);
+    // Outside the package and the PATH: refused, and its folder stays closed.
+    let refused = run(
+        &Job {
+            argv: &argv("other/tool.exe"),
+            package: &b.dir.join("package"),
+            data: &b.dir.join("data"),
+            step: "check",
+            trial: false,
+            input: String::new(),
+            secrets: &[],
+            walls: b.walls.clone(),
+            timeout: Some(Duration::from_secs(5)),
+            output_max: 1024,
+            mark: "test;",
+            stop: Arc::new(AtomicBool::new(false)),
+        },
+        |_| {},
+    );
+    assert!(refused.unwrap_err().contains("permissions.read"));
+    let (_, t) = b.py(
+        &format!("{TRY}\ngo('part', lambda: open(sys.argv[1]).read())\ngo('other', lambda: open(sys.argv[2]).read())"),
+        &[&a.at("package/part"), &a.at("other/private")],
+    );
+    assert_eq!(t, "part no\nother no\n");
+}
+
+#[test]
 fn its_environment_is_clean() {
     let Some(mut b) = walls() else { return };
     b.secrets = vec![("TOKEN".into(), "tok-12345".into())];

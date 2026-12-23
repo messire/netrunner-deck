@@ -131,6 +131,19 @@ fn environment(command: &mut Command, job: &Job) {
     command.env(MARK_ENV, job.mark);
 }
 
+/// The real path. Windows' long form of it (`\\?\`) goes: as a working folder
+/// it confuses programs, and it never compares equal to the usual one.
+pub fn canonical(path: &Path) -> std::io::Result<PathBuf> {
+    let real = path.canonicalize()?;
+    let short = real.to_str().and_then(|s| s.strip_prefix(r"\\?\"));
+    Ok(
+        match short.filter(|s| cfg!(windows) && !s.starts_with("UNC")) {
+            Some(s) => PathBuf::from(s),
+            None => real,
+        },
+    )
+}
+
 /// The program as a path: one of the package, else from the node's `PATH`.
 fn program(name: &str, package: &Path) -> Result<PathBuf, String> {
     let own = package.join(name);
@@ -158,6 +171,20 @@ fn program(name: &str, package: &Path) -> Result<PathBuf, String> {
         .flat_map(|n| dirs.iter().map(move |d| d.join(n)))
         .find(|p| p.is_file())
         .ok_or_else(|| format!("{name} is not on this node"))
+}
+
+/// Is `exe` one of the programs the user can call by name? Only such a one
+/// brings its own installation with it: a bot must not get to read a folder
+/// by naming a program in it.
+pub fn on_path(exe: &Path) -> Result<(), String> {
+    let all = std::env::var_os("PATH").unwrap_or_default();
+    if std::env::split_paths(&all).any(|d| exe.parent() == Some(d.as_path())) {
+        return Ok(());
+    }
+    Err(format!(
+        "{} is neither on this node's PATH nor in permissions.read",
+        exe.display()
+    ))
 }
 
 /// Can `name` be started here?
@@ -289,6 +316,13 @@ mod tests {
         );
         // Too short to be told from ordinary text.
         assert_eq!(redact("abc", &[("X".into(), "abc".into())]), "abc");
+    }
+
+    #[test]
+    fn a_real_path_is_one_a_program_can_work_in() {
+        let dir = canonical(&std::env::temp_dir()).unwrap();
+        assert!(dir.is_absolute() && !dir.starts_with(r"\\?\"), "{dir:?}");
+        assert!(!dir.display().to_string().contains('?'), "{dir:?}");
     }
 
     #[test]

@@ -423,9 +423,14 @@ mod imp {
             .any(|d| real.starts_with(d))
             && !real.starts_with(package)
         {
+            let named = walls.read.iter().any(|p| real.starts_with(p));
+            if !named {
+                crate::run::on_path(exe)?;
+            }
+            // `~/.local` holds much more than programs.
             let bin = real
                 .parent()
-                .filter(|p| p.ends_with("bin"))
+                .filter(|p| !named && p.ends_with("bin") && !p.ends_with(".local/bin"))
                 .and_then(Path::parent);
             match bin {
                 Some(root) if root.components().count() > 3 => {

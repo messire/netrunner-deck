@@ -8,13 +8,13 @@
 //! No capability, no network; this machine itself (loopback) is never reached.
 
 use super::*;
+use crate::run::{canonical, on_path};
 use std::ffi::{c_void, OsStr};
 use std::fs::File;
 use std::hash::{Hash, Hasher};
 use std::io;
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::PathBuf;
 use std::ptr::{null, null_mut};
 use std::sync::{Mutex, MutexGuard};
 
@@ -230,20 +230,32 @@ fn open(path: &Path, sid: &Sid, rights: u32) -> Result<(), String> {
     })
 }
 
-/// Lets the bots read the program itself, when it is not where every
-/// container may read anyway.
-fn open_program(exe: &Path, package: &Path, sid: &Sid) -> Result<(), String> {
-    let under = |name: &str| std::env::var_os(name).is_some_and(|d| exe.starts_with(d));
-    if exe.starts_with(package)
-        || ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"]
+/// Lets the bots read the program itself (`exe`, really at `real`), when it is
+/// not where they may read anyway. Only a program from the user's `PATH`: a bot
+/// must not open a folder to all bots by naming a program in it.
+fn open_program(
+    exe: &Path,
+    real: &Path,
+    package: &Path,
+    walls: &Walls,
+    sid: &Sid,
+) -> Result<(), String> {
+    let holds = |dir: &Path| canonical(dir).is_ok_and(|d| real.starts_with(d));
+    let system = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)"];
+    if holds(package)
+        || walls.read.iter().any(|p| holds(Path::new(p)))
+        || system
             .iter()
-            .any(|n| under(n))
+            .filter_map(std::env::var_os)
+            .any(|d| holds(Path::new(&d)))
     {
         return Ok(());
     }
-    let dir = exe.parent().ok_or("the program has no folder")?;
-    let holds_home =
-        std::env::var_os("USERPROFILE").is_some_and(|h| Path::new(&h).starts_with(dir));
+    on_path(exe)?;
+    let dir = real.parent().ok_or("the program has no folder")?;
+    let holds_home = std::env::var_os("USERPROFILE")
+        .and_then(|h| canonical(Path::new(&h)).ok())
+        .is_some_and(|h| h.starts_with(dir));
     if holds_home || dir.parent().is_none() {
         return Err(format!(
             "{} lies among the user's own files: it needs a folder of its own",
@@ -391,13 +403,7 @@ pub fn spawn(
     package: &Path,
     data: &Path,
 ) -> Result<(Child, Pipes), String> {
-    let real = std::fs::canonicalize(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
-    // The long form (`\\?\`) confuses programs that look for their own files.
-    let real = real
-        .to_str()
-        .and_then(|s| s.strip_prefix(r"\\?\"))
-        .filter(|s| !s.starts_with("UNC"))
-        .map_or(exe.to_path_buf(), PathBuf::from);
+    let real = canonical(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
     if !real
         .extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
@@ -411,7 +417,7 @@ pub fn spawn(
     for path in &walls.read {
         open(Path::new(path), &container, READ)?;
     }
-    open_program(&real, package, &interpreters)?;
+    open_program(exe, &real, package, walls, &interpreters)?;
 
     let mut held = vec![interpreters];
     if walls.network {

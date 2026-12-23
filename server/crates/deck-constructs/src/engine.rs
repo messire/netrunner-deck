@@ -248,7 +248,7 @@ impl Engine {
         let lock = std::fs::File::create(root.join("lock")).map_err(err)?;
         lock.try_lock()
             .map_err(|_| "another deck-server runs the bots of this folder".to_string())?;
-        let root = root.canonicalize().map_err(err)?;
+        let root = crate::run::canonical(root).map_err(err)?;
         // What an earlier life left running (killed before it could clean up).
         sandbox::sweep(&format!("{}:", root.display()));
         let (mut bots, mut broken) = (BTreeMap::new(), Vec::new());
