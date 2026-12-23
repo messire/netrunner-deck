@@ -26,7 +26,7 @@ pub mod work;
 
 pub use meter::Meter;
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use serde_json::{json, Value};
 
@@ -602,6 +602,42 @@ fn is_local_command_output(text: &str) -> bool {
     text.trim_start().starts_with("<local-command-")
 }
 
+/// The helper (a built-in subagent or workflow of `claude`) that this event
+/// says is at work. Not a background shell or a teammate: a dev server or an
+/// idle teammate never ends, so nothing can wait for it.
+pub fn helper_started(msg: &Value) -> Option<&str> {
+    if (msg_type(msg), subtype(msg)) != ("system", "task_started") {
+        return None;
+    }
+    let text = |k: &str| msg.get(k).and_then(Value::as_str).unwrap_or("");
+    let kind = text("task_type");
+    let helper =
+        kind.contains("agent") || kind.contains("workflow") || !text("subagent_type").is_empty();
+    (helper && !kind.contains("teammate"))
+        .then(|| text("task_id"))
+        .filter(|id| !id.is_empty())
+}
+
+/// The background task that this event says has ended.
+pub fn task_ended(msg: &Value) -> Option<&str> {
+    if msg_type(msg) != "system" {
+        return None;
+    }
+    let ended = match subtype(msg) {
+        "task_notification" => true,
+        "task_updated" => msg
+            .pointer("/patch/status")
+            .and_then(Value::as_str)
+            .is_some_and(|s| !matches!(s, "running" | "pending" | "paused")),
+        _ => false,
+    };
+    ended.then(|| msg.get("task_id").and_then(Value::as_str))?
+}
+
+fn host_exited(msg: &Value) -> bool {
+    msg_type(msg) == "deck_host" && msg.get("state").and_then(Value::as_str) == Some("exited")
+}
+
 /// Follows the event stream and says what the pane's status is.
 #[derive(Debug, Default, Clone)]
 pub struct Tracker {
@@ -612,9 +648,31 @@ pub struct Tracker {
     pub meter: Meter,
     busy: bool,
     open: Vec<String>,
+    /// Built-in subagents at work.
+    helpers: BTreeSet<String>,
+    /// A helper ended after the running turn had begun: a turn about it may
+    /// still follow.
+    helper_ended: bool,
+    /// `claude` began a turn that has not ended.
+    begun: bool,
 }
 
 impl Tracker {
+    /// How many built-in subagents are at work.
+    pub fn helpers(&self) -> usize {
+        self.helpers.len()
+    }
+
+    /// Whether one more turn can follow by itself right after the last one.
+    pub fn turn_may_follow(&self) -> bool {
+        self.helper_ended
+    }
+
+    /// A turn has begun, although nothing may be written in it yet.
+    pub fn turn_begun(&self) -> bool {
+        self.begun
+    }
+
     pub fn status(&self) -> Status {
         if !self.open.is_empty() {
             Status::Blocked
@@ -641,6 +699,8 @@ impl Tracker {
         }
         match (msg_type(msg), subtype(msg)) {
             ("system", "init") => {
+                self.begun = true;
+                self.helper_ended = false;
                 if let Some(model) = msg.get("model").and_then(Value::as_str) {
                     self.model = Some(model.into());
                 }
@@ -658,13 +718,17 @@ impl Tracker {
             }
             ("result", _) => {
                 self.busy = false;
+                self.begun = false;
                 self.open.clear();
             }
             ("deck_host", _) => {
                 // The process went away: nothing is running or waiting any more.
-                if msg.get("state").and_then(Value::as_str) == Some("exited") {
+                if host_exited(msg) {
                     self.busy = false;
                     self.open.clear();
+                    self.helpers.clear();
+                    self.helper_ended = false;
+                    self.begun = false;
                 }
             }
             ("stream_event", _) | ("assistant", _) => self.busy = true,
@@ -675,6 +739,12 @@ impl Tracker {
             self.meter.turn_started();
         }
         self.meter.observe(msg);
+        if let Some(id) = helper_started(msg) {
+            self.helpers.insert(id.to_string());
+        }
+        if task_ended(msg).is_some_and(|id| self.helpers.remove(id)) {
+            self.helper_ended = true;
+        }
         if let Some(id) = permission_request_id(msg) {
             if !self.open.iter().any(|o| o == id) {
                 self.open.push(id.to_string());
@@ -705,6 +775,9 @@ enum Pin {
     Meta(&'static str),
     /// An open permission request, kept until it is closed.
     Request,
+    /// The start of a helper, kept until it ends: a server that restarts
+    /// must know that the work is not done.
+    Helper,
 }
 
 /// What a (re)subscribing client is sent: the current turn, the session's
@@ -717,6 +790,7 @@ pub struct Backlog {
     entries: VecDeque<(Entry, Pin)>,
     bytes: usize,
     open: BTreeMap<String, u64>,
+    helpers: BTreeMap<String, u64>,
 }
 
 /// Oldest unpinned events go first beyond this size.
@@ -727,6 +801,8 @@ impl Backlog {
         let text = msg.to_string();
         let pin = if permission_request_id(msg).is_some() {
             Pin::Request
+        } else if helper_started(msg).is_some() {
+            Pin::Helper
         } else {
             match (msg_type(msg), subtype(msg)) {
                 ("system", "init") => Pin::Meta("init"),
@@ -748,6 +824,18 @@ impl Backlog {
         if let Some(id) = closed_request_id(msg) {
             if let Some(req_seq) = self.open.remove(id) {
                 self.remove_where(|_, e| e.seq == req_seq);
+            }
+        }
+        if let Some(seq) = task_ended(msg).and_then(|id| self.helpers.remove(id)) {
+            self.remove_where(|p, e| *p == Pin::Helper && e.seq == seq);
+        }
+        if host_exited(msg) {
+            self.helpers.clear();
+            self.remove_where(|p, _| *p == Pin::Helper);
+        }
+        if let Some(id) = helper_started(msg) {
+            if let Some(old) = self.helpers.insert(id.to_string(), seq) {
+                self.remove_where(|p, e| *p == Pin::Helper && e.seq == old);
             }
         }
         if msg_type(msg) == "result" {

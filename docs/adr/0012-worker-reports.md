@@ -85,16 +85,48 @@ its own habits and other rules on reports won. So Deck decides what is shown
   short part itself: the first words that are not a heading, whole sentences
   up to 280 characters, one sentence when the message only tells that work was
   handed on, and the question the message ends on. DETAILS shows all of it.
+- **One task, two messages:** that it was handed on, and its result. Of the
+  reports a run made since it was last asked something (`work start`,
+  `work send`, the user's answer from MAIN) only the latest is shown, and a
+  close after a result is not. Of a turn that hands work on, only the
+  message after it is shown. The steps that deal with workers
+  (`deck-server work …`) are not shown unless they failed.
 - **Nothing twice.** What a MAIN writes in a turn that reports began goes into
   the DETAILS of the report it follows. Only a message that starts with
-  `[deck:note]` stands on its own. A question it ends on is shown under the
+  `[deck:note]`, in a turn begun by the reports of several runs, stands on its own. A question it ends on is shown under the
   report when the report asks none. When the run said nothing, the MAIN's
   words are the report.
-- Its reading of the workers in such a turn (`work result`, `list`, `task`) is
-  not shown, unless it failed.
 
 Other chats show whole messages, without the marks. The text a server keeps
 and `work result` prints has them.
+
+### An owner gets one result per task, not one per turn
+
+A worker's turn ends whenever it stops to wait: each built-in subagent that
+finishes begins and ends one more turn. Told of every turn, the owner got
+"part 4 is ready, waiting for the rest" over and over. Asking the model not to
+was not enough, so the server decides (`orchestra::verdict`, `State::settled`):
+
+- A turn that ended well is **held** while the worker's built-in subagents or
+  sessions it started are at work, or while events of those sessions wait for
+  it. Its next good turn takes the held one's place. Background shells and
+  teammates are not waited for: they may never end. Subagents that gave no
+  sign of life for 30 minutes are not waited for either; the owner then gets
+  what there is, and the result later.
+- With the result the worker is **settled**. What it does after that, the user
+  asked of it in its own chat: the owner hears nothing, also not that it was
+  closed. `work send` of the owner and the user's REPLY from the owner's chat
+  ask for a result again; a message in the worker's own chat does not. While
+  the worker is busy with something of the user's own, the owner's result is
+  that of the turn that took the owner's message in.
+- `blocked` and `failed` are told at once while a result is owed.
+
+`settled` is in the journal. The host keeps the start of each running subagent
+in its buffer, so a restarted server knows of them.
+
+`work wait` counts a worker with subagents at work as working.
+`meter::runtime_prompt` asks for one session per independent part, which the
+user sees, instead of subagents hidden in one session.
 
 ### MAIN does not retell a report
 

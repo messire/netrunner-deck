@@ -114,6 +114,7 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
+use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::{Backlog, Op, Tracker};
 use serde_json::{json, Value};
 
@@ -166,6 +167,19 @@ struct Agent {
     /// When the host's event connection last came up (unix ms): it replays
     /// its buffer first, so nothing is concluded from the state right then.
     linked_ms: u64,
+    /// The reply of its last good turn, until it is clear whether that is
+    /// the result of the whole work (`orchestra::verdict`).
+    held: Option<Held>,
+    /// What its owner sent while it worked on something of the user's own:
+    /// until it takes that in, a turn's end is not the owner's.
+    not_yet: Option<String>,
+}
+
+struct Held {
+    id: String,
+    turn: u64,
+    text: Option<String>,
+    ended_ms: u64,
 }
 
 impl Agent {
@@ -178,6 +192,8 @@ impl Agent {
         self.backlog = Backlog::default();
         self.tracker = Tracker::default();
         self.last_seq = None;
+        self.held = None;
+        self.not_yet = None;
         self.answered.clear();
         let reset =
             json!({ "event": "deck.agent.reset", "data": { "pane_id": pane_id, "epoch": epoch } })
@@ -204,6 +220,16 @@ impl Agent {
             && !self.tracker.meter.limit_hit
     }
 
+    /// Its built-in subagents at work; none once they were silent too long.
+    fn helpers(&self, now_ms: u64) -> usize {
+        let silent = now_ms.saturating_sub(self.last_activity_ms);
+        if silent < deck_agent::orchestra::SILENT_MS {
+            self.tracker.helpers()
+        } else {
+            0
+        }
+    }
+
     fn summary(&self, pane_id: &str) -> Value {
         let info = crate::api::orchestra::store().info(pane_id);
         json!({
@@ -216,6 +242,7 @@ impl Agent {
             "permission_mode": self.tracker.permission_mode,
             "open_requests": self.tracker.open_requests(),
             "started_by": self.started_by,
+            "helpers": self.helpers(now_ms()),
             "main": info.main,
             "depth": info.depth,
             "paused_workers": info.paused_workers,
@@ -635,7 +662,11 @@ fn start_signal_ticker() {
             crate::api::orchestra::store().cleanup(true);
             loop {
                 std::thread::sleep(SIGNAL_TICK);
-                pump_signals(&mut registry());
+                {
+                    let mut reg = registry();
+                    release_results(&mut reg);
+                    pump_signals(&mut reg);
+                }
                 crate::api::orchestra::store().cleanup(false);
             }
         });
@@ -643,17 +674,18 @@ fn start_signal_ticker() {
 }
 
 /// What a worker's event means for its owner: recorded in the journal,
-/// with the turn's reply kept for `work result --turn`.
+/// with the turn's reply kept for `work result --turn`. A turn that ended
+/// well is held until [`release_results`] sees that the work is done.
 fn note_worker(
     pane_id: &str,
-    agent: &Agent,
+    agent: &mut Agent,
     seq: u64,
     msg: &Value,
     changed: Option<deck_agent::Status>,
 ) {
-    let Some(owner) = agent.started_by.as_deref() else {
+    if agent.started_by.is_none() {
         return;
-    };
+    }
     let meter = &agent.tracker.meter;
     // The turn's number comes from the results kept on disk, not from this
     // run's meter: that one starts again at every server restart.
@@ -666,20 +698,114 @@ fn note_worker(
         )
     });
     let will_retry = meter.api_failed && agent.api_retries < MAX_API_RETRIES;
+    if ended.is_some() {
+        agent.held = None;
+    }
+    // Not asked for by its owner: the user reads it in the worker's chat.
+    if !crate::api::orchestra::store().owes(pane_id) {
+        return;
+    }
+    if agent.not_yet.is_some() {
+        if ended.is_some() {
+            agent.not_yet = None;
+        }
+        return;
+    }
     if let Some((kind, _)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
         let turn = ended.unwrap_or_else(|| crate::api::orchestra::store().next_turn(pane_id));
         let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
-        // First whose words they are, then the signal that names the event.
-        if let Some(session) = agent.tracker.session_id.as_deref() {
-            let seen = deck_agent::reports::Seen {
-                session,
-                pane: pane_id,
-                owner: Some(owner),
-            };
-            let text = msg.get("result").and_then(Value::as_str);
-            crate::api::orchestra::store().note_report(&seen, &id, turn, kind, text);
+        let text = msg.get("result").and_then(Value::as_str);
+        if kind == Kind::Completed {
+            agent.held = Some(Held {
+                id,
+                turn,
+                text: text.map(str::to_string),
+                ended_ms: now_ms(),
+            });
+        } else {
+            tell_owner(pane_id, agent, id, turn, kind, text);
         }
-        crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
+    }
+}
+
+/// Records a worker's event for its owner.
+fn tell_owner(pane_id: &str, agent: &Agent, id: String, turn: u64, kind: Kind, text: Option<&str>) {
+    let Some(owner) = agent.started_by.as_deref() else {
+        return;
+    };
+    // First whose words they are, then the signal that names the event.
+    if let Some(session) = agent.tracker.session_id.as_deref() {
+        let seen = deck_agent::reports::Seen {
+            session,
+            pane: pane_id,
+            owner: Some(owner),
+        };
+        crate::api::orchestra::store().note_report(&seen, &id, turn, kind, text);
+    }
+    crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
+}
+
+/// Tells the owners the results that are final by now: one per task, not
+/// one per turn. A worker whose subagents or own sessions still work goes
+/// on by itself when they are done, and its next reply takes the place of
+/// the held one.
+fn release_results(reg: &mut HashMap<String, Agent>) {
+    let now = now_ms();
+    let held: Vec<String> = reg
+        .iter()
+        .filter(|(_, a)| a.held.is_some())
+        .map(|(pane, _)| pane.clone())
+        .collect();
+    for pane in held {
+        let (mut sessions, mut session_blocked) = (false, false);
+        for (child, a) in reg.iter() {
+            if a.started_by.as_deref() != Some(pane.as_str())
+                || a.epoch.is_empty()
+                || !crate::api::orchestra::store().owes(child)
+            {
+                continue;
+            }
+            match a.tracker.status() {
+                deck_agent::Status::Blocked => session_blocked = true,
+                deck_agent::Status::Working => sessions = true,
+                deck_agent::Status::Idle => {
+                    sessions |= a.held.is_some() || a.retry_scheduled || a.continue_pending;
+                }
+            }
+        }
+        sessions |= crate::api::orchestra::store().has_unread(&pane);
+        let Some(agent) = reg.get_mut(&pane) else {
+            continue;
+        };
+        let Some(ended_ms) = agent.held.as_ref().map(|h| h.ended_ms) else {
+            continue;
+        };
+        let verdict = deck_agent::orchestra::verdict(&deck_agent::orchestra::Rest {
+            idle: agent.tracker.status() == deck_agent::Status::Idle,
+            helpers: agent.tracker.helpers(),
+            sessions,
+            session_blocked,
+            begun: agent.tracker.turn_begun(),
+            may_follow: agent.tracker.turn_may_follow(),
+            ended_ms: now.saturating_sub(ended_ms),
+            silent_ms: now.saturating_sub(agent.last_activity_ms),
+        });
+        if verdict == Verdict::Wait {
+            continue;
+        }
+        if let Some(h) = agent.held.take() {
+            tell_owner(
+                &pane,
+                agent,
+                h.id,
+                h.turn,
+                Kind::Completed,
+                h.text.as_deref(),
+            );
+        }
+        if verdict == Verdict::Final {
+            crate::api::orchestra::store().settle(&pane);
+        }
     }
 }
 
@@ -776,6 +902,23 @@ fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
     operate(&mut registry(), method, pane_id, params)
 }
 
+/// The owner, or the user from the owner's chat, asks something of a worker:
+/// its result goes to the owner again. What the worker does right now for
+/// the user alone does not.
+fn ask_for_owner(reg: &mut HashMap<String, Agent>, pane_id: &str, params: &Value) {
+    let mut store = crate::api::orchestra::store();
+    if let Some(agent) = reg.get_mut(pane_id) {
+        if !store.owes(pane_id) && agent.tracker.status() != deck_agent::Status::Idle {
+            agent.not_yet = params
+                .get("text")
+                .and_then(Value::as_str)
+                .map(|t| t.trim().to_string())
+                .filter(|t| !t.is_empty());
+        }
+    }
+    store.asked(pane_id);
+}
+
 /// [`operation`] with the registry held by the caller.
 fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params: &Value) -> Reply {
     let op = Op::from_request(method, params).map_err(|e| ("invalid_params", e))?;
@@ -817,6 +960,7 @@ fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params
                             return Err(("cycle_limit", format!("not sent. {text} Tell the user and stop writing to that session.")));
                         }
                     }
+                    ask_for_owner(reg, pane_id, params);
                 }
                 // Another chat writes to it: say who.
                 (Some(sender), _) => {
@@ -834,6 +978,23 @@ fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params
             // The user wrote: the lock lifts and automatic rounds start again.
             crate::api::guard::unlock(pane_id);
             crate::api::orchestra::store().user_wrote(pane_id);
+            if params.get("for_owner").and_then(Value::as_bool) == Some(true) {
+                ask_for_owner(reg, pane_id, params);
+            } else if let Some(agent) = reg.get(pane_id) {
+                // A worker at rest that did its work: this is the user's own
+                // matter with it. (One from before results were settled.)
+                let mut store = crate::api::orchestra::store();
+                if agent.tracker.status() == deck_agent::Status::Idle
+                    && agent.held.is_none()
+                    && agent.helpers(now_ms()) == 0
+                    && !agent.retry_scheduled
+                    && !agent.continue_pending
+                    && agent.queued.is_empty()
+                    && store.ended_well(pane_id)
+                {
+                    store.settle(pane_id);
+                }
+            }
         }
         let agent = reg.get_mut(pane_id).expect("looked up above");
         agent.api_retries = 0;
@@ -969,6 +1130,9 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         if !ids.is_empty() {
             crate::api::orchestra::store().owner_echo(pane_id, &ids);
         }
+        if agent.not_yet.as_ref().is_some_and(|t| text.contains(t)) {
+            agent.not_yet = None;
+        }
     }
     if is_result {
         crate::api::orchestra::store().owner_turn_ended(pane_id);
@@ -999,6 +1163,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         }
     }
     if is_result || changed.is_some() {
+        release_results(&mut reg);
         pump_signals(&mut reg);
     }
     drop(reg);

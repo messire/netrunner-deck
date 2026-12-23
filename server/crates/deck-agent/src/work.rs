@@ -248,6 +248,8 @@ pub fn state_of(agent: &Value) -> &'static str {
     match agent.get("status").and_then(Value::as_str) {
         Some("working") => "working",
         Some("blocked") => "blocked: needs the user",
+        // Its turn is over, its built-in subagents are not.
+        _ if agent.get("helpers").and_then(Value::as_u64).unwrap_or(0) > 0 => "working",
         _ => "idle",
     }
 }

@@ -32,8 +32,10 @@ pub fn runtime_prompt(server: &str, main: bool) -> String {
         ""
     } else {
         "Without being asked, when a task splits into independent parts that each take real work, \
-start them as parallel sessions, wait for all, and combine their results; keep small or \
-dependent steps to yourself or your built-in subagents. "
+start one session per part, as many as there are parts (five incidents are five sessions, not two; over the \
+limit, start the next when one is done), `work wait` for all and give one combined \
+result at the end. Asked to split or delegate, use these sessions, which the user sees, \
+not built-in subagents. Keep small or dependent steps to yourself or your built-in subagents. "
     };
     format!(
         "You run inside Netrunner Deck, as a chat session on the deck-server of machine \
@@ -409,7 +411,7 @@ mod tests {
         let p = runtime_prompt("box", false);
         assert!(p.contains("to yourself or"));
         let words = p.split_whitespace().count();
-        assert!((60..=325).contains(&words), "{words} words");
+        assert!((60..=365).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
         assert!(
             !p.contains('"'),

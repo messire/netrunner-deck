@@ -52,7 +52,8 @@ work start --title T` (one worker per separate task of the user, with --key for 
 may come back to, with --worktree when workers change the same repository in parallel). One \
 that goes on with what an open worker of yours did: `work send ID` to that worker. Hand it on \
 at once, without looking into it first, with all the worker needs to know, then tell the user \
-in one sentence of at most 15 words what was handed on and end your turn: not what the task is about, \
+in one sentence of at most 15 words what was handed on and end your turn (one task is two messages in this chat: this one \
+and the worker's result): not what the task is about, \
 what the worker will check or what comes next. A wish for something watched or repeated without the \
 user (every minute, each new message, whenever X) is a construct (bot): one worker builds, tries and starts it, \
 or repairs or rewrites it, and begins with `deck-server construct help`. The bots that exist you \
@@ -61,7 +62,7 @@ when a name fits several nodes, and before a delete say what is lost. Yourself y
 from what is already in this conversation, and put workers' results together. Do not use your \
 built-in subagents instead of workers. Only when the user asks you to do something yourself, \
 do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
-a worker finishes a turn, waits for the user, fails or is closed, the server sends you one \
+a worker is done with what you gave it, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
 The user \
 sees each worker's report in this chat, right above, and can answer the worker from \
@@ -85,7 +86,9 @@ that session's chat, as your report. People do not read long texts: begin it wit
 what you need from the user, in one to three short sentences, with no headings and no lists. Everything else \
 (what you checked, findings one by one, files, remarks) goes below a line that is only [deck:details]; Deck \
 shows it on a click. Leave that line out when there is nothing to put below it. These rules on length and form \
-stand above any other you were given."
+stand above any other you were given. That session gets one report per task, when all of it is done: \
+while subagents or sessions of yours still work, do not report on each that finishes; write the \
+result of the whole when the last one is done."
         .to_string()
 }
 
@@ -234,6 +237,69 @@ pub fn transition(
     (changed == Some(crate::Status::Blocked)).then_some((Kind::Blocked, meter.turns + 1))
 }
 
+/// What decides whether the end of a worker's turn is the end of its work.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Rest {
+    /// It is idle and asks nothing.
+    pub idle: bool,
+    /// Built-in subagents of it at work.
+    pub helpers: usize,
+    /// Sessions it started whose result it still waits for, or has not
+    /// taken in yet.
+    pub sessions: bool,
+    /// One of those waits for the user: that can take any time.
+    pub session_blocked: bool,
+    /// A turn has begun and nothing is written in it yet.
+    pub begun: bool,
+    /// A helper ended while the turn ran: one more turn may follow.
+    pub may_follow: bool,
+    /// Since the turn's end, and since the last sign of life.
+    pub ended_ms: u64,
+    pub silent_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Verdict {
+    /// Not the end: say nothing to the owner yet.
+    Wait,
+    /// The result of the whole work: the owner gets it, and nothing more.
+    Final,
+    /// Tell what there is; the work may still go on.
+    SoFar,
+}
+
+/// How long one more turn may take to begin by itself.
+const FOLLOW_MS: u64 = 5_000;
+/// A begun turn that writes nothing for so long was none (a local command).
+const BEGUN_MS: u64 = 2 * 60 * 1000;
+/// Helpers that gave no sign of life for so long are not waited for.
+pub const SILENT_MS: u64 = 30 * 60 * 1000;
+
+/// Whether the last turn's reply is a worker's result (ADR 0012: the owner
+/// gets one per task, not one per turn).
+pub fn verdict(r: &Rest) -> Verdict {
+    if !r.idle {
+        return Verdict::Wait;
+    }
+    if r.sessions {
+        return Verdict::Wait;
+    }
+    if r.helpers > 0 {
+        return if r.silent_ms >= SILENT_MS {
+            Verdict::SoFar
+        } else {
+            Verdict::Wait
+        };
+    }
+    if (r.begun && r.silent_ms < BEGUN_MS) || (r.may_follow && r.ended_ms < FOLLOW_MS) {
+        return Verdict::Wait;
+    }
+    if r.session_blocked {
+        return Verdict::SoFar;
+    }
+    Verdict::Final
+}
+
 /// The id of the transition the host event `seq` of `epoch` caused.
 pub fn event_id(worker: &str, epoch: &str, seq: u64) -> String {
     format!("{worker}/{epoch}/{seq}")
@@ -340,6 +406,10 @@ pub struct State {
     pub owners: BTreeMap<String, String>,
     pub events: Vec<Event>,
     pub cycles: BTreeMap<String, Pair>,
+    /// Workers whose owner has the result of all it asked for. What such a
+    /// worker does next, the user asked of it in its own chat: the owner
+    /// hears nothing of that.
+    pub settled: BTreeSet<String>,
 }
 
 impl State {
@@ -354,6 +424,16 @@ impl State {
         {
             if let Some(m) = m.as_str() {
                 s.mains.insert(m.to_string());
+            }
+        }
+        for w in v
+            .get("settled")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(w) = w.as_str() {
+                s.settled.insert(w.to_string());
             }
         }
         for (w, o) in v
@@ -410,7 +490,20 @@ impl State {
             "owners": self.owners,
             "events": self.events.iter().map(Event::to_json).collect::<Vec<_>>(),
             "cycles": cycles,
+            "settled": self.settled,
         })
+    }
+
+    /// Whether the worker's owner waits for a result of it.
+    pub fn owes(&self, worker: &str) -> bool {
+        self.owners.contains_key(worker) && !self.settled.contains(worker)
+    }
+
+    /// Whether `owner` has events of its workers it has not dealt with yet.
+    pub fn has_unread(&self, owner: &str) -> bool {
+        self.events
+            .iter()
+            .any(|e| e.owner == owner && e.stage != Stage::Processed)
     }
 
     /// How deep `pane` is: 0 when nobody started it.
@@ -553,6 +646,7 @@ impl State {
         );
         self.mains.remove(pane);
         self.owners.remove(pane);
+        self.settled.remove(pane);
         self.events.retain(|e| e.owner != pane);
         self.cycles.retain(|k, _| {
             k.split_once('\t')
@@ -836,6 +930,75 @@ mod tests {
         let p = worker_prompt();
         assert!(p.contains(DETAILS_TAG));
         assert!(!p.contains('"') && !p.contains('\n'));
+    }
+
+    #[test]
+    fn a_result_is_final_only_when_nothing_is_at_work() {
+        let done = Rest {
+            idle: true,
+            ..Default::default()
+        };
+        assert_eq!(verdict(&done), Verdict::Final);
+        let is = |r: Rest| verdict(&r);
+        assert_eq!(
+            is(Rest {
+                idle: false,
+                ..done
+            }),
+            Verdict::Wait
+        );
+        // Subagents: waited for, but not for ever.
+        let helpers = Rest { helpers: 7, ..done };
+        assert_eq!(is(helpers), Verdict::Wait);
+        let silent_ms = SILENT_MS;
+        assert_eq!(
+            is(Rest {
+                silent_ms,
+                ..helpers
+            }),
+            Verdict::SoFar
+        );
+        // Sessions of its own: the server knows for certain that they work.
+        let sessions = Rest {
+            sessions: true,
+            silent_ms,
+            ..done
+        };
+        assert_eq!(is(sessions), Verdict::Wait);
+        assert_eq!(
+            is(Rest {
+                session_blocked: true,
+                ..done
+            }),
+            Verdict::SoFar
+        );
+        // The last subagent ended while the turn ran: a turn may follow.
+        let last = Rest {
+            may_follow: true,
+            ..done
+        };
+        assert_eq!(is(last), Verdict::Wait);
+        assert_eq!(
+            is(Rest {
+                ended_ms: 5_000,
+                ..last
+            }),
+            Verdict::Final
+        );
+        let begun = Rest {
+            begun: true,
+            ended_ms: 60_000,
+            silent_ms: 60_000,
+            ..done
+        };
+        assert_eq!(is(begun), Verdict::Wait);
+        assert_eq!(
+            is(Rest {
+                silent_ms: BEGUN_MS,
+                ..begun
+            }),
+            Verdict::Final
+        );
     }
 
     #[test]

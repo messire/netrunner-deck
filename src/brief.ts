@@ -3,9 +3,10 @@
  * part, the rest behind DETAILS. Agents mark the short part themselves (a
  * line `[deck:details]` under it); a message without the mark is cut here.
  * Nor does a report appear twice: what a MAIN writes in a turn that reports
- * began stands in that report's DETAILS, unless it is marked as a note.
+ * began stands in that report's DETAILS, unless it is a note on several runs.
  * Pure; the view decides nothing.
  */
+import type { Reports } from "./reports";
 import type { ChatItem, ToolCall } from "./transcript";
 
 const DETAILS_TAG = "[deck:details]";
@@ -97,14 +98,17 @@ export function shortOf(t: Told, handed = false): Short {
   return { text: short, more: short !== text };
 }
 
+/** A note stands on its own only when it is about several runs together: one task has one result. */
+export const standsAlone = (note: boolean | undefined, about: string | undefined): boolean => !!note && !about;
+
 /**
  * What a MAIN wrote in the turns its workers' reports began, by the report
- * it stands under (its item key), its notes left out: those are shown.
+ * it stands under (its item key), without what stands on its own.
  */
 export function asides(items: readonly ChatItem[]): Map<string, string> {
   const out = new Map<string, string>();
   for (const it of items) {
-    if (it.kind !== "assistant" || !it.after || it.note || it.summary) continue;
+    if (it.kind !== "assistant" || !it.after || it.summary || standsAlone(it.note, it.about)) continue;
     out.set(it.after, [out.get(it.after), it.text.trim()].filter(Boolean).join("\n\n"));
   }
   return out;
@@ -123,16 +127,79 @@ export function reportWords(said: string, aside = ""): ReportWords {
   return { text: ask ? `${short.text}\n\n${ask}` : short.text, more: true, full: `${own.text}\n\n---\n\n**MAIN**\n\n${aside}` };
 }
 
-/** Whether a MAIN's item is left out of its chat: said in a report's card already, or only its reading of a report. */
-export function leftOut(it: ChatItem): boolean {
-  if (it.kind === "assistant") return !!it.after && !it.note;
-  return it.kind === "tools" && !!it.after && it.calls.every(readsWorkers);
+/**
+ * The items a MAIN's chat does not show. One task is two messages: that it
+ * was handed on, and its result. So of the reports a run made since it was
+ * last asked something (`work start`, `work send`, the user's answer from
+ * this chat) only the latest stands; the MAIN's words about a report are in
+ * its card already; and its dealings with workers are not shown at all.
+ */
+export function leftOut(items: readonly ChatItem[], reports: Reports = {}): Set<string> {
+  const out = new Set<string>();
+  /** The report that stands for a run so far. */
+  const standing = new Map<string, { key: string; worker: string; ts: number; result: boolean }>();
+  const answers = Object.values(reports).flatMap((r) => (r.replies ?? []).map((g) => ({ run: r.run, at: g.at })));
+  const asked = (worker: string) => { for (const [run, s] of standing) if (s.worker === worker) standing.delete(run); };
+  for (const it of items) {
+    if (it.kind === "tools") {
+      for (const c of it.calls) for (const w of askedIn(c, standing)) asked(w);
+      if (it.calls.every(staffWork)) out.add(it.key);
+    } else if (it.kind === "report") {
+      const { event, worker, what } = it.note;
+      const run = reports[event]?.run ?? worker;
+      const last = standing.get(run);
+      if (last && !answers.some((a) => a.run === run && a.at > last.ts && a.at <= it.ts)) {
+        // That a run with a result is closed is no result.
+        if (what === "closed" && last.result) { out.add(it.key); continue; }
+        out.add(last.key);
+      }
+      standing.set(run, { key: it.key, worker, ts: it.ts, result: what === "completed" || what === "failed" });
+    }
+  }
+  // The MAIN's own words: about a report, or before the one that says the work was handed on.
+  let before: string[] = [];
+  for (const it of items) {
+    if (it.kind === "user" || it.kind === "report") before = [];
+    if (it.kind !== "assistant") continue;
+    if (it.after) { if (out.has(it.after) || it.summary || !standsAlone(it.note, it.about)) out.add(it.key); continue; }
+    if (it.handed) { for (const k of before) out.add(k); before = []; }
+    if (it.summary || it.text.length <= CUT) before.push(it.key);
+  }
+  return out;
 }
-/** `deck-server work result …` and the like, alone on its line and gone well: looks at workers, changes nothing. */
-const readsWorkers = (c: ToolCall): boolean => {
+
+const commandOf = (c: Pick<ToolCall, "name" | "input">): string => {
   const command = (c.input as { command?: unknown } | null)?.command;
-  return c.name === "Bash" && !c.isError && typeof command === "string" && /^\s*\S*deck-server(?:\.exe)?["']?\s+work\s+(?:result|list|task)\b[^;&|<>`$\n]*$/.test(command);
+  return (c.name === "Bash" || c.name === "PowerShell") && typeof command === "string" ? command : "";
 };
+const SERVER = /["']?[^\s"'&|;]*deck-server(?:\.exe)?["']?/;
+/** The workers with a standing report that a call gives something new to do. */
+function askedIn(c: ToolCall, standing: ReadonlyMap<string, { worker: string }>): string[] {
+  const command = commandOf(c);
+  if (!command || c.isError) return [];
+  const sent = [...command.matchAll(new RegExp(`${SERVER.source}\\s+work\\s+send\\s+["']?([^\\s"']+)`, "g"))].map((m) => m[1]);
+  // A start with a key goes to the open worker of that key: its answer names it.
+  const started = new RegExp(`${SERVER.source}\\s+work\\s+start\\b`).test(command)
+    ? [...standing.values()].map((s) => s.worker).filter((w) => (c.result ?? "").split(/[^\w:-]+/).includes(w)) : [];
+  return [...sent, ...started];
+}
+
+/** A step that only deals with workers (`deck-server work …`, perhaps through `head` or `jq`) and did not fail. */
+function staffWork(c: ToolCall): boolean {
+  let s = commandOf(c);
+  if (!s || c.isError) return false;
+  // Task texts are not commands: here-documents and quoted words go first.
+  s = s.replace(/<<-?\s*(["']?)(\w+)\1([^\n]*)\n[\s\S]*?\n\s*\2(?=\s|\)|$)/g, " Q $3 ")
+    .replace(/["'][^"'\n]*deck-server(?:\.exe)?["']/g, "deck-server")
+    .replace(/'[^']*'/g, "Q").replace(/\$\(\s*cat\s+Q\s*\)/g, "Q")
+    .replace(/"((?:[^"\\]|\\[\s\S])*)"/g, (all, body: string) => (/\$\(|(?<!\\)`/.test(body) ? all : "Q"))
+    .replace(/\\\r?\n/g, " ").replace(/\d?>\s*(?:&\d|\/dev\/null)/g, " ");
+  if (/[`<>]|\$\(/.test(s)) return false;
+  const parts = s.split(/&&|\|\||[;|&\n]/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
+  const deals = (x: string) => /^(?:\w+=\S*\s+)*\S*deck-server(?:\.exe)?\s+(?:work\b|construct\s+(?:list|help)\b)/.test(x);
+  return parts.some(deals) && parts.every((x) => deals(x) || /^(?:\w+=\S*|(?:cd|cat|echo|printf|head|tail|grep|jq|sleep|wc|sort|true|sed\s+-n)(?:\s.*)?)$/.test(x));
+}
+
 /** A call that hands work to a worker. */
 export const handsOn = (name: string, input: unknown): boolean => {
   const command = (input as { command?: unknown } | null)?.command;

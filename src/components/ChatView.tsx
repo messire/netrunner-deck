@@ -18,7 +18,7 @@ import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
-import { asides, leftOut, shortOf, told } from "../brief";
+import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
 import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
 import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
@@ -216,6 +216,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   });
   // A MAIN's chat holds only the short part of what is said (src/brief.ts).
   const said = createMemo(() => (isMain() ? asides(chat().items) : new Map<string, string>()));
+  // ... and per task two messages: that it was handed on, and its result.
+  const hidden = createMemo(() => (isMain() ? leftOut(chat().items, reports()) : new Set<string>()));
   const readReports = async () => {
     const pane = p.paneId, ids = events();
     if (!ids.length) return;
@@ -801,7 +803,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     }
     if (!isMain()) return text;
     // As it will stand once it is written (src/brief.ts).
-    if (chat().after && !note) return "";
+    if (chat().after && !standsAlone(note, chat().about)) return "";
     return shortOf({ text, brief }, chat().handed).text;
   });
   createEffect(() => { const t = streaming(); if (t) streamedHead = t.slice(0, 200); });
@@ -872,11 +874,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </div></Show>
           <For each={shown()}>{(it, i) => (
             <>
-              <Show when={it.kind === "report" ? it : null} keyed fallback={<Show when={!isMain() || !leftOut(it)}><Item it={it} brief={isMain()} enter={enters(it)} feed={feed()} tip={titleTip}
+              <Show when={it.kind === "report" ? it : null} keyed fallback={<Show when={!hidden().has(it.key)}><Item it={it} brief={isMain()} enter={enters(it)} feed={feed()} tip={titleTip}
                 title={it.kind === "assistant" ? report(it.about)?.title : undefined}
                 acts={it.kind === "assistant" && it.about && !it.summary ? acts(it.about, it.text) : undefined}
                 editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} /></Show>}>{(rep) => (
-                <ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} />
+                <Show when={!hidden().has(rep.key)}><ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} /></Show>
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
                 <Show when={!f().open || status() !== "working"}>

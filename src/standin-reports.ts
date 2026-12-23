@@ -54,6 +54,13 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
   say(49, "Экспорт готов и проверен.\n\n## Что проверено\n\n- память не растёт;\n- 14 тестов из 14.\n\nОткрыть PR?");
   signal(40, "w1:p5 [Тесты CI] turn 1 completed (event w1:p5/e/1)");
   say(39, "Причина падений на Windows найдена, правка идёт.");
+  // Progress of the same task, as an older server told of every turn: only the latest shows.
+  for (let i = 1; i <= 3; i++) {
+    const event = `w1:p5/e/${i + 1}`;
+    kept[event] = { run: "ciA", turn: i + 1, type: "completed", at: now - (39 - i) * 60_000, replies: [], text: i < 3 ? `Часть ${i} готова, жду остальные.` : "Все три теста на Windows исправлены, CI зелёный." };
+    signal(39 - i, `w1:p5 [Тесты CI] turn ${i + 1} completed (event ${event})`);
+    say(39 - i, "[deck:note]\nЖдём остальные части.");
+  }
   signal(30, "w1:p6 [Тесты CI] turn 1 waits for the user (event w1:p6/e/1); w1:p7 [Миграция] turn 1 completed (event w1:p7/e/1)");
   say(29, "[deck:note]\nДве новости: по тестам на Linux нужен ваш ответ про кеш, миграция проверена и закрыта.");
   signal(10, "w1:p4 [Экспорт CSV] turn 2 failed (event w1:p4/e/2)");
