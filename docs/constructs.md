@@ -19,7 +19,7 @@ SHIKIGAMI, depending on the lexicon. This page is also what
    where to run it, naming them exactly. One fits: say so and go on. None: say why for
    each, and what would help. Never move to another node silently.
 3. Make a folder with `bot.json` and as few small programs as possible, plus
-   an example event to test with. Prefer `sh`, `python3` or `node` that the node already has, without
+   an example event to test with. Prefer `python3` or `node` (on Linux `sh` too) that the node already has, without
    packages to install. Never put a secret's value into it.
 4. `construct check DIR`, `construct create DIR --request KEY` (any name of this wish: said twice, it is
    still one bot), `construct trial ID` (with
@@ -212,5 +212,16 @@ Which target `act` writes to is checked before it starts; inside it, the program
 trusted with the secret it was given: give it one that reaches no further than it must.
 Before Linux 6.12 a program cannot signal its own children either (`timeout`, `kill`).
 
-Windows and macOS do not hold a program this way yet, so a bot with programs is refused
-there with that reason; one of `agent` alone runs.
+## The same on Windows
+
+Each bot has an AppContainer of its own, each run a job object:
+
+* files: Windows and Program Files, its package, `permissions.read`, the folder of the interpreter; writes
+  `$BOT_DATA` and a temporary folder Windows gives it. To open them Deck adds entries to the access lists of those
+  folders; a right that is taken away leaves an entry behind that fits nobody;
+* network: off, or the internet and the local network. **This machine itself (`localhost`) is never reached**;
+* `processes`, `memory_mb`, `timeout_s` and `output_kb` hold; the size of a file does not;
+* `python3` finds `python.exe` too. Python from the Microsoft Store does not start, neither do `sh`, `bash` and
+  `git` of Git for Windows; `.cmd` and `.bat` are refused. Write the programs in Python or Node.
+
+macOS does not hold a program yet: a bot with programs is refused there with that reason; one of `agent` alone runs.

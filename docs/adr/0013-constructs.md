@@ -18,7 +18,8 @@ closed and the server restarted, and it must not review twice.
 * **Nothing twice.** The event is on disk before the cursor moves, `acting` is on disk before `act`
   starts. A write that was cut is `unknown`: `verify` asks the source, else the user decides. No retry goes
   round that.
-* **The kernel holds the program,** not the manifest: Landlock and seccomp on Linux. A node without that
+* **The kernel holds the program,** not the manifest: Landlock and seccomp on Linux, an AppContainer
+  in a job object on Windows. A node without that
   refuses programs, trials too. No container and no helper program to install.
 * **Claude is one step without tools** on the machine's subscription, counted against the bot's day and
   the workers' limit of ADR 0011. What a source says is data between marks it cannot know.
@@ -32,7 +33,7 @@ closed and the server restarted, and it must not review twice.
 ## What it does not do
 
 * No list of allowed hosts: the network is on or off.
-* No isolation on Windows and macOS yet; the node says so.
+* No isolation on macOS yet; the node says so.
 * A program with a secret can use it for whatever that secret allows.
 * No code is rewritten by itself after a failure.
 * The history is bounded: 200 runs, 5000 keys of finished events.
