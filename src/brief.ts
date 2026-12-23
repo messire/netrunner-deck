@@ -118,7 +118,7 @@ export function reportWords(said: string, aside = ""): ReportWords {
   const short = shortOf(own);
   if (!aside) return { ...short, full: own.text };
   // A question to the user is not left behind a button.
-  const ask = short.text.includes("?") ? "" : closingQuestion(aside);
+  const ask = /\?["»”)*_]*(?=\s|$)/.test(short.text) ? "" : closingQuestion(aside);
   return { text: ask ? `${short.text}\n\n${ask}` : short.text, more: true, full: `${own.text}\n\n---\n\n**MAIN**\n\n${aside}` };
 }
 

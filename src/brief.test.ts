@@ -57,6 +57,10 @@ describe("a MAIN's turn that a report began", () => {
     const items = buildChat([...signal(), ...bash("deck-server work result w1:p4 && rm x"), ...says("x")]).items;
     expect(leftOut(items[1])).toBe(false);
   });
+  it("takes no question mark inside a word for a question", () => {
+    expect(reportWords("Fixed URLs with ?page=2.", "The change is ready. Deploy it now?").text).toBe("Fixed URLs with ?page=2.\n\nDeploy it now?");
+    expect(reportWords("Открыть PR?", "Готово. Открываем?").text).toBe("Открыть PR?");
+  });
   it("says the MAIN's words when the run had none", () => {
     expect(reportWords("", "Сессия упала.")).toEqual({ text: "Сессия упала.", more: false, full: "Сессия упала." });
   });
