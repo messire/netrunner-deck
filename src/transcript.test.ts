@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, meterText, parseLine, toolSummary, turnFooters } from "./transcript";
+import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters } from "./transcript";
 
 const line = (o: unknown) => JSON.stringify(o);
 
@@ -247,5 +247,21 @@ describe("queued messages and edited messages (branches)", () => {
     const s = chat([user("u1", null, "one"), reply("a1", "u1", "m1", "first"), L({ type: "system", uuid: "s1", parentUuid: "a1" }), user("u2", "s1", "two")]);
     const users = s.items.filter((i) => i.kind === "user");
     expect(users.map((u) => (u.kind === "user" ? u.at : undefined))).toEqual([null, "a1"]);
+  });
+});
+
+describe("a MAIN with nothing to add to a report", () => {
+  const TAG = "[deck:nothing-to-add]";
+  const says = (id: string, text: string) => parseLine(JSON.stringify({ type: "assistant", uuid: id, timestamp: "2026-12-23T00:00:00Z", message: { id, content: [{ type: "text", text }] } }));
+  it("shows no message, and the next one as usual", () => {
+    expect(buildChat([...says("1", TAG), ...says("2", "Нужно решение.")]).items.map((i) => i.kind === "assistant" && i.text)).toEqual(["Нужно решение."]);
+  });
+  it("loses only the mark when it said something after all", () => {
+    expect(spoken(`Два отчёта спорят.\n\n${TAG}\n`)).toBe("Два отчёта спорят.");
+    expect(spoken(`The mark ${TAG} is hidden by Deck.`)).toContain(TAG);
+  });
+  it("is not shown while it is being written", () => {
+    expect(["[", "[deck:not", TAG].every(maybeSilent)).toBe(true);
+    expect(maybeSilent("") || maybeSilent("[1] first")).toBe(false);
   });
 });

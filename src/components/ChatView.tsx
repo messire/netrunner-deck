@@ -6,7 +6,7 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
 import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
@@ -787,8 +787,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   // The reply being written, until the transcript has it.
   const streaming = createMemo(() => {
-    const text = (live()?.streaming ?? "").trim();
-    if (!text || !loaded()) return "";
+    const text = spoken(live()?.streaming ?? "").trim();
+    if (!text || !loaded() || maybeSilent(text)) return "";
     // Look through the current turn and the one before it: right after a
     // send the transcript already has the new prompt while the live stream
     // still holds the previous reply, which must not show a second time.

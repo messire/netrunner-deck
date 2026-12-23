@@ -73,6 +73,13 @@ A message of a turn that was begun by reports of one run is about that run and
 gets its title and actions. A turn begun by several runs, or by the user, is
 MAIN's own: plain header, and each report above it has its own actions.
 
+### MAIN does not retell a report
+
+The worker's own words stand in MAIN's chat already, so a summary under them is
+the same answer twice. `orchestra::main_prompt` lets a MAIN write only what the
+report does not say; otherwise its whole message is `[deck:nothing-to-add]`,
+which Deck does not show (an older Deck shows the mark).
+
 ## Consequences
 
 - Needs the updated deck-server. Reports made before the update get their
