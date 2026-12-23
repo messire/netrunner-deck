@@ -2,7 +2,7 @@
 
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
-## Unreleased
+## [0.25.0] — 2026-12-23
 - MAIN chats are short. A worker's report shows its outcome in a few sentences, and ▸ DETAILS opens the rest; long messages of the MAIN itself are folded the same way, and one that only tells that work was handed on is one sentence. Old messages in the chat too.
 - MAIN chats: the MAIN's retelling of a report no longer stands under it as a second message. It is in the report's DETAILS; only a question to you, or a note with something new, is shown. Runs that a MAIN starts are asked for a short outcome first (needs the updated deck-server).
 - CONSTRUCTS (bots; BOTS in Standard, SHIKIGAMI in Zen): small automatic workers that a deck-server runs by itself, without an open chat or Deck (#67–#73, #76). A construct looks at a source on a schedule or all the time, lets Claude think only when there is something new, and writes only where you allowed it. Say what you want in a MAIN chat or with + NEW: a worker builds it, tries it without writing anything, and starts it. The panel on the right shows the constructs of every linked node by state, with PAUSE, RESUME, RETRY, the period, the history, versions, a move to another node and delete. One that wants more rights than you gave waits for ALLOW on its card. Needs the updated deck-server. How they are made and what holds their programs: `docs/constructs.md`.
