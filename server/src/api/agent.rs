@@ -716,6 +716,15 @@ fn note_worker(
         let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
         let text = msg.get("result").and_then(Value::as_str);
         if kind == Kind::Completed {
+            // Replayed, and told before the server restarted: what is owed
+            // now is the result of something newer.
+            if crate::api::orchestra::store()
+                .reports
+                .session_of(&id)
+                .is_some()
+            {
+                return;
+            }
             agent.held = Some(Held {
                 id,
                 turn,
@@ -753,7 +762,9 @@ fn release_results(reg: &mut HashMap<String, Agent>) {
     let now = now_ms();
     let held: Vec<String> = reg
         .iter()
-        .filter(|(_, a)| a.held.is_some())
+        // A host that just connected replays what it had: a result in there
+        // may be an old one, with the work that followed still to come.
+        .filter(|(_, a)| a.held.is_some() && now.saturating_sub(a.linked_ms) >= SETTLE_MS)
         .map(|(pane, _)| pane.clone())
         .collect();
     for pane in held {
