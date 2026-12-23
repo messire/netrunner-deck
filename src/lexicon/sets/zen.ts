@@ -17,9 +17,12 @@ export const zen: Vocabulary = {
     run: ["PATH", "PATHS"],
     identity: ["AVATAR", "AVATARS"],
     node: ["TEMPLE", "TEMPLES"],
+    agent: ["SPIRIT", "SPIRITS"],
     daemon: ["SPIRIT", "SPIRITS"],
+    /** The same in both numbers. */
+    construct: ["SHIKIGAMI", "SHIKIGAMI"],
     loadout: ["DISCIPLINE", "DISCIPLINES"],
-    quickhack: ["TECHNIQUE", "TECHNIQUES"],
+    quickhack: ["TALISMAN", "TALISMANS"],
   },
 
   sections: (e) => ({

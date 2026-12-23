@@ -26,6 +26,7 @@ export function buildWording(t: Terms) {
   const { word: run, words: runs } = entities.run;
   const { word: identity, words: identities } = entities.identity;
   const { word: node, words: nodes } = entities.node;
+  const { word: agent, words: agents } = entities.agent;
   const { word: daemon, words: daemons } = entities.daemon;
   const { word: loadout } = entities.loadout;
   const { word: link } = entities.link;
@@ -65,14 +66,14 @@ export function buildWording(t: Terms) {
         `${sections.deckConfig}${down ? ` — a ${node} is offline` : ""}${found ? ` — new ${node} ${phrases.detected.toLowerCase()}` : ""}${rebootWaits ? ` — a ${node} waits for a ${reboot}` : ""}${update ? ` — ${messages.update.available.toLowerCase()}` : ""}`,
       rebootPending: `${loadout} ${states.synced.toLowerCase()}: a ${node} waits for a ${reboot} (${sections.rigControl})`,
       allOffline: (many: boolean) => `${many ? entities.node.many : entities.node.one} ${states.offline}`,
-      pulse: `${daemons}: ${executing} / total`,
+      pulse: `${agents}: ${executing} / total`,
       afterlife: (sign: string) => (sign ? `▞ ${sign} ▚` : ""),
     },
 
     keys: {
       identity: entities.identity.one,
       input: (waiting: number) => `${states.inputRequired}${waiting ? ` · ${waiting}` : ""}`,
-      menu: `SPACE · TAB · ${entities.daemon.one}`,
+      menu: `SPACE · TAB · ${entities.agent.one}`,
     },
 
     firstRun: {
@@ -200,7 +201,7 @@ export function buildWording(t: Terms) {
       archive: (m: string) => `archive: ${m}`,
       pulled: (n: number, repo: string, branch: string) => `pulled ${plural(n, "commit")} into ${repo} · ${branch} — see ${sections.uplink}`,
       noConversation: `this ${run} has no conversation yet — nothing to transfer`,
-      noInput: `no ${daemon} requires input`,
+      noInput: `no ${agent} requires input`,
       noSavedPath: `the ${node} did not say where the file was saved`,
       noReason: "no reason given",
       olderNode: "deck-server on that machine is older than this Deck: update it to see this here",
@@ -242,11 +243,11 @@ export function buildWording(t: Terms) {
       syncHint: `compare and sync the personal ${loadout} of two machines`,
       sync: `⇄ ${sections.loadoutSync}`,
       scan: actions.loadout.scan,
-      about: `CLAUDE.md · settings · skills · ${daemons} · commands · rules · MCP, per repository`,
-      classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${daemons}/commands/rules and writes tags: into their frontmatter`,
+      about: `CLAUDE.md · settings · skills · ${agents} · commands · rules · MCP, per repository`,
+      classifyHint: (n: number) => `shadow claude -p (haiku) tags the ${n} untagged skills/${agents}/commands/rules and writes tags: into their frontmatter`,
       groupHint: `a group of repositories (shared with ${sections.archives})`,
       kinds: {
-        instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.daemon.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
+        instructions: "INSTRUCTIONS", settings: "SETTINGS", skills: "SKILLS", daemons: entities.agent.many, commands: "COMMANDS", rules: "RULES", mcp: "MCP", hooks: "HOOKS", prompts: "PROMPTS",
       },
     },
 
@@ -441,7 +442,7 @@ export function buildWording(t: Terms) {
       addButton: verbs.slot,
       addHint: `${verbs.slot.toLowerCase()} a skill or command`,
       stepNode: node,
-      stepDaemon: daemon,
+      stepDaemon: agent,
       loadoutReady: `its ${loadout}`,
       loadoutUnread: `${loadout} not read yet`,
       execute: (name: string) => `${actions.quickhack.execute} /${name}`,

@@ -575,7 +575,7 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
       </div>
       <Reveal when={!p.folded}>
       <div class="map">
-        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} {lexicon.entities.daemon.many}</span></div>
+        <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} {lexicon.entities.agent.many}</span></div>
       <div class="cells">
         <For each={cells()}>
           {(c) => (
