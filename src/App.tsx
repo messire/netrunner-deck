@@ -38,7 +38,9 @@ import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
 import SideDock from "./components/SideDock";
-import Constructs from "./components/Constructs";
+import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
+import { createConstructs } from "./constructStore";
+import { noteOf } from "./constructs";
 import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
@@ -680,6 +682,24 @@ export default function App() {
     setMainRetry({ pane: paneId, name, error: last });
     showError(wording.sidebar.orchestra.mainFailed(name, last));
   };
+  // CONSTRUCTS (#76): the bots of every linked node, whatever is picked or open here.
+  const [moveAsked, setMoveAsked] = createSignal<{ name: string; from: string; to: string; answer: (yes: boolean) => void } | null>(null);
+  const bots = createConstructs({
+    servers: connected,
+    // An agent wants a bot on another node: the user says yes or no, then it goes like a move of their own.
+    askMove: async (id, from, to) => {
+      const at = (n: string) => bots.nodes().find((x) => x.id === n);
+      if (moveAsked()) throw new Error("another move waits for the user's answer");
+      const yes = await new Promise<boolean>((answer) => setMoveAsked({ name: at(from)?.bots.find((b) => b.id === id)?.name ?? id, from: at(from)?.name ?? from, to: at(to)?.name ?? to, answer }));
+      if (!yes) throw new Error("the user said no to the move");
+      await bots.move(id, from, to);
+    },
+  });
+  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => {
+    const pane = fullTree()?.panes.find((x) => x.pane_id === r.pane_id);
+    const tab = fullTree()?.tabs.find((t) => t.tab_id === pane?.tab_id);
+    return { pane: r.pane_id, name: tab?.label ?? pane?.label ?? r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" };
+  }));
   const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
   const newRunIn = (server: string) => { setMainIntent(false); newRepo(server); };
   // "+" next to SESSIONS: open a repository as a space, then ask what to run in it.
@@ -1391,8 +1411,10 @@ export default function App() {
         </Show>
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
-      <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: { count: 0 } }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs />}>
+      <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+        onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
+        onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
         view={hacksView()} onView={setHacksView}
         onSave={(hacks) => saveHacks({ ...hacksSaved(), hacks, collapsed: hacksSaved()?.collapsed ?? false })}
@@ -1404,6 +1426,10 @@ export default function App() {
       <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}
         server={(() => { const id = accountsServer(); const s = connected().find((x) => x.id === id); return s ? { name: s.name, kind: s.kind, version: s.status.version ?? null } : undefined; })()} />
 
+      <Reveal as="window" when={moveAsked()}>{(m) => {
+        const end = (yes: boolean) => { const { answer } = m(); setMoveAsked(null); answer(yes); };
+        return <MoveBox asked name={m().name} from={m().from} to={m().to} onGo={() => end(true)} onClose={() => end(false)} />;
+      }}</Reveal>
       <Reveal as="menu" when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Reveal>
       <Reveal as="menu" when={srvMenu() && view() === "deck"}>
         <div class="srv-anchor" style={{ left: `${deckTab?.getBoundingClientRect().left ?? 0}px`, top: `${deckTab?.getBoundingClientRect().bottom ?? 40}px` }}>

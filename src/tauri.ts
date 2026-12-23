@@ -12,6 +12,7 @@ import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { reportsScene } from "./standin-reports";
+import { constructsScene } from "./standin-constructs";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -237,6 +238,13 @@ const fake = (() => {
     trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
     trial.agents.push({ terminal_id: `t${n}`, agent: "deck-claude", agent_status: status, workspace_id: "w1", tab_id: `w1:t${n}`, pane_id: `w1:p${n}`, focused: false });
   }, emit);
+  const botScene = q.has("constructs") ? constructsScene(q.get("constructs")!) : null;
+  if (botScene) {
+    // The two nodes of #76's reference.
+    const local = servers.find((s) => s.id === "deck-server/try")!;
+    local.name = "Local";
+    servers.push({ ...local, id: "vps", name: "VPS Germany", address: "ssh://vps", remote: true, status: { ...local.status } });
+  }
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const treeOf = (server: unknown) => {
     const s = srv(server ?? "herdr");
@@ -449,6 +457,10 @@ const fake = (() => {
         const gh = (window as any).__deckGitHub ??= { signedIn: false, polls: 0 };
         const job = (kind: string, extra: Record<string, unknown> = {}) => { const id = `${kind}-${jobs.size + 1}`; jobs.set(id, { kind, at: Date.now(), extra }); return id; };
         const age = (id: string) => Date.now() - (jobs.get(id)?.at ?? 0);
+        if (m.startsWith("deck.construct.")) {
+          if (!botScene) throw new Error("invalid request: unknown variant");
+          return botScene(String(args.server), m, p);
+        }
         switch (m) {
           case "deck.git.clone.start": {
             const path = String(p.path).replace(/^~/, "/home/me");

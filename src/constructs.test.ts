@@ -1,0 +1,124 @@
+import { describe, expect, it } from "vitest";
+import { grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
+
+const bot = (o: Partial<Construct> = {}): Construct => ({
+  id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
+  reason: null, waiting: null, running: null, listening: null, next_ms: null, last_ok_ms: null, failures: 0, last_run: { at_ms: 88_000, ms: 5, ok: true, reason: null, kind: "check", events: 0 },
+  pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 50, trial: "ok", tested: true, leaving: null, arriving: false, ...o,
+});
+const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "VPS Germany", at: 90_000, error: null, old: false, bots: [bot()], skew: 0, ...o });
+const at = (b: Partial<Construct>, n: Partial<ConstructNode> = {}): Placed => ({ key: "k", bot: bot(b), node: node(n) });
+
+describe("groups", () => {
+  it("a bot between two runs is active; the same name on two nodes stays two", () => {
+    const g = grouped([node(), node({ id: "b", name: "Local", bots: [bot(), bot({ id: "bot-2", state: "failed" })] })]);
+    expect(g.map((x) => [x.id, x.items.map((i) => i.key)])).toEqual([["active", ["b|bot-1", "a|bot-1"]], ["failed", ["b|bot-2"]]]);
+  });
+  it("a node that does not answer is unknown, never active or failed", () => {
+    const g = grouped([node({ error: "offline", bots: [bot(), bot({ id: "x", state: "failed" })] })]);
+    expect(g.map((x) => x.id)).toEqual(["unknown"]);
+    expect(noteOf([node({ error: "offline", bots: [bot({ state: "failed" })] })])).toEqual({ count: 0, alarm: null });
+    expect(lastOf(at({}, { error: "offline" }), 150_000)).toContain("1 min");
+  });
+  it("the strip counts the active ones and says what is wrong", () => {
+    const n = noteOf([node({ bots: [bot(), bot({ id: "2", state: "failed" }), bot({ id: "3", attention: 1 })] })]);
+    expect(n.count).toBe(2);
+    expect(n.alarm?.kind).toBe("failed");
+    expect(noteOf([node({ bots: [bot({ asks: [{ version: 2, wants: ["network"] }] })] })]).alarm?.kind).toBe("input");
+  });
+});
+
+describe("a card", () => {
+  it("says when and what", () => {
+    expect(lastOf(at({}), 100_000)).toMatch(/12s/);
+    // The node's clock is a minute ahead: its own times count.
+    expect(lastOf(at({ last_run: { ...bot().last_run!, at_ms: 148_000 } }, { skew: 60_000 }), 100_000)).toMatch(/12s/);
+    expect(lastOf(at({ state: "failed", reason: "Connection timeout" }), 0)).toBe("Connection timeout");
+    expect([periodOf({ kind: "interval", every_s: 60 }), periodOf({ kind: "interval", every_s: 3600 }), periodOf({ kind: "interval", every_s: 90 })].map((x) => x.replace(/^\S+ /, ""))).toEqual(["1 min", "1 h", "90 s"]);
+    expect([5_000, 120_000, 7_200_000, 180_000_000].map(span)).toEqual(["5s", "2 min", "2 h", "2 d"]);
+  });
+  it("has one button for its state, and none that sends an unknown write again", () => {
+    expect([at({}), at({ state: "paused" }), at({ state: "failed" }), at({ state: "failed", attention: 1 }), at({ state: "stopped", tested: false }), at({}, { error: "x" }), at({ leaving: "b" })].map(mainAct))
+      .toEqual(["pause", "start", "retry", "details", "details", null, null]);
+  });
+  it("reads a period as people write it", () => {
+    expect([parsePeriod("5 min"), parsePeriod("every 2h"), parsePeriod("3s"), parsePeriod("soon")]).toEqual([{ kind: "interval", every_s: 300 }, { kind: "interval", every_s: 7200 }, null, null]);
+    expect(parsePeriod("0 9 * * 1-5 Europe/Belgrade")).toEqual({ kind: "cron", cron: "0 9 * * 1-5", tz: "Europe/Belgrade" });
+  });
+});
+
+/** Two nodes as `move_to.rs` behaves; `fail` breaks a call once, `lost` does it and loses the answer. */
+function nodes(o: { fail?: string; lost?: string; trial?: string } = {}) {
+  type N = { arriving: boolean; leaving: boolean; running: boolean; tested: boolean };
+  const at: Record<string, N | null> = { a: { arriving: false, leaving: false, running: true, tested: true }, b: null };
+  const log: string[] = [];
+  let bothRan = false;
+  const call = async (n: string, method: string) => {
+    log.push(`${n}.${method}`);
+    if (o.fail === `${n}.${method}`) { o.fail = undefined; throw new Error("cut"); }
+    const x = at[n];
+    let r: unknown = {};
+    if (method === "receive") at[n] ??= { arriving: true, leaving: false, running: false, tested: false };
+    else if (method === "gone") { if (x && !x.leaving) throw new Error("not moving"); at[n] = null; }
+    else if (method === "refuse") { if (x && !x.arriving) throw new Error("not moving"); at[n] = null; }
+    else if (!x) throw new Error("not_found: there is no bot bot-1 on this node");
+    else if (method === "trial") x.tested = o.trial !== "failed";
+    else if (method === "leave") { x.leaving = true; x.running = false; r = { stopped: true }; }
+    else if (method === "stay") { x.leaving = false; x.running = true; }
+    else if (method === "settle") { x.arriving = false; x.running = true; }
+    if (["get", "receive"].includes(method)) r = { ...at[n], trial: { state: o.trial ?? "ok", reason: "no gh" } };
+    if (at.a?.running && at.b?.running) bothRan = true;
+    if (o.lost === `${n}.${method}`) { o.lost = undefined; throw new Error("cut"); }
+    return r;
+  };
+  return { at, log, call, both: () => bothRan, go: () => moveConstruct(call, "bot-1", "a", "b", "B", 0) };
+}
+
+describe("a move", () => {
+  const there = (n: ReturnType<typeof nodes>) => [n.at.a, n.at.b?.running, n.both()];
+  it("tries it there, stops it here, hands it over", async () => {
+    const n = nodes();
+    await n.go();
+    expect(there(n)).toEqual([null, true, false]);
+    expect(n.log.indexOf("b.trial")).toBeLessThan(n.log.indexOf("a.leave"));
+  });
+  it("a trial that fails there leaves the old one as it was", async () => {
+    const n = nodes({ trial: "failed" });
+    await expect(n.go()).rejects.toThrow("no gh");
+    expect([n.at.a?.running, n.at.b, n.log.includes("a.leave")]).toEqual([true, null, false]);
+  });
+  for (const step of ["a.files", "b.receive", "b.trial", "a.leave", "a.handover", "b.accept", "a.gone", "b.settle"])
+    for (const how of ["fail", "lost"] as const)
+      it(`${how === "fail" ? "cut before" : "answer lost after"} ${step}: never both, and the same call ends it`, async () => {
+        const n = nodes({ [how]: step });
+        await expect(n.go()).rejects.toThrow("cut");
+        expect(n.both()).toBe(false);
+        // Before the old one is gone everything is as before; after it nothing runs until the move goes on.
+        expect(!!n.at.a?.running || !!n.at.b?.running).toBe(!["a.gone", "b.settle"].includes(step) || (step === "b.settle" && how === "lost"));
+        if (step === "b.settle" && how === "lost") return;
+        await n.go();
+        expect(there(n)).toEqual([null, true, false]);
+      });
+});
+
+describe("an agent's request for another node", () => {
+  const list = [{ id: "a", name: "Local" }, { id: "b", name: "VPS" }];
+  const run = async (method: string, params: Record<string, unknown>, to = "vps", taken = true) => {
+    const calls: [string, string, Record<string, unknown>][] = [];
+    await relayed({ source: "a", deck: "d", nodes: list, job: { id: 7, node: to, method, params }, move: async (...x) => x,
+      call: async (n, m, p) => { calls.push([n, m, p]); return m === "relay.take" ? { taken } : { ok: 1 }; } });
+    return calls;
+  };
+  it("goes to the node it names, marked as foreign, and is answered", async () => {
+    expect(await run("create", { spec: 1 })).toEqual([["a", "relay.take", { relay_id: 7, deck: "d" }], ["b", "create", { spec: 1, foreign: true, made_by: null }], ["a", "relay.answer", { relay_id: 7, result: { ok: 1 } }]]);
+  });
+  it("one that another Deck took is left alone; an unknown name is an answer", async () => {
+    expect(await run("list", {}, "vps", false)).toHaveLength(1);
+    const c = await run("list", {}, "mars");
+    expect((c[1][2].error as { message: string }).message).toContain("Local, VPS");
+    expect(() => nodeNamed([...list, { id: "c", name: "vps" }], "VPS", "a")).toThrow("more than one");
+  });
+  it("a move goes through the user's question", async () => {
+    expect((await run("move", { id: "bot-1", to: "vps" }, ""))[1][2].result).toEqual(["bot-1", "a", "b"]);
+  });
+});

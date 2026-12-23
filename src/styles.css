@@ -831,6 +831,49 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .dock-n,.dock-alarm{font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
 .dock-tab.on{background:var(--accent-brand);color:var(--text-on-brand)}
 .dock-tab.on:hover{color:var(--text-on-brand)}
+/* CONSTRUCTS: a card per bot, in groups that fold (#76) */
+.ct-list{gap:12px}
+.ct-group{display:flex;flex-direction:column;gap:6px}
+.ct-gh{display:flex;align-items:center;gap:6px;border:0;background:none;padding:2px 4px;color:var(--text-label);cursor:pointer;font:var(--weight-heavy) var(--size-label) var(--font-display);letter-spacing:var(--tracking-label);text-align:left}
+.ct-gh:hover{color:var(--text-highlight)}
+.ct-gh b{margin-left:auto;font:var(--weight-strong) var(--size-label-small) var(--font-mono)}
+.ct-gh:focus-visible,.ct-main:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.ct-group.is-failed .ct-gh{color:var(--text-danger)}
+.ct{--ct:var(--line-default);display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 10px;padding:8px 8px 8px 10px;position:relative;isolation:isolate}
+.ct:before{content:"";position:absolute;inset:0;z-index:-1;border:var(--border-hairline) solid var(--ct);background:linear-gradient(135deg,var(--ct) calc(var(--cut-card)*7.4/11),transparent calc(var(--cut-card)*7.4/11)),var(--surface-card);clip-path:polygon(var(--cut-card) 0,100% 0,100% 100%,0 100%,0 var(--cut-card))}
+.ct:hover{--ct:var(--line-frame-hover)}
+.ct.is-active{--ct:var(--line-accent)}
+.ct.is-failed{--ct:var(--danger)}
+.ct.is-unknown,.ct.is-stopped{color:var(--text-muted)}
+.ct.is-unknown:before{border-style:dashed}
+.ct-seal{display:grid;place-items:center;width:26px;height:26px;color:var(--text-accent)}
+.ct.is-failed .ct-seal{color:var(--text-danger)}
+.ct.is-paused .ct-seal,.ct.is-stopped .ct-seal,.ct.is-unknown .ct-seal{color:var(--text-muted)}
+.ct-main{display:flex;flex-direction:column;gap:1px;min-width:0;border:0;background:none;padding:0;text-align:left;color:inherit;cursor:pointer;font:inherit}
+.ct-main>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.ct-n{font-weight:var(--weight-heavy);color:var(--text-highlight)}
+.ct.is-unknown .ct-n,.ct.is-stopped .ct-n{color:var(--text-default)}
+.ct-w,.ct-s{font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
+.ct-main>.ct-s.bad,.ct-main>.ct-s.ask{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.ct-s.bad,.ct-err{color:var(--text-danger)}
+.ct-s.ask{color:var(--text-warning)}
+.ct-ops{display:flex;align-items:center;gap:2px}
+.ct-err{grid-column:1/-1;margin:4px 0 0;font:var(--size-caption) var(--font-mono);overflow-wrap:anywhere}
+.ct-note{margin:0;overflow-wrap:anywhere}
+.ct-text{margin:4px 0 10px;line-height:var(--leading-loose);overflow-wrap:anywhere}
+.ct-body{max-height:min(66vh,640px);overflow:auto;padding-right:6px}
+.ct-body h4{margin:14px 0 6px;color:var(--text-label);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
+.ct-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 14px;margin:8px 0}
+.ct-facts dt{color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
+.ct-facts dd{margin:0;overflow-wrap:anywhere;font:var(--size-code) var(--font-mono)}
+.ct-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.ct-wants{margin:4px 0 8px;padding-left:18px}
+.ct-ev{border-left:2px solid var(--text-warning);padding:4px 0 6px 10px;margin:0 0 10px;overflow-wrap:anywhere}
+.ct-ev p{margin:4px 0 6px}
+.ct-runs{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:var(--size-meta)}
+.ct-runs li.bad b{color:var(--text-danger)}
+.ct-runs pre{margin:4px 0;padding:6px 8px;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--size-caption) var(--font-mono);background:var(--surface-app)}
+.ct-wish{resize:vertical;min-height:110px;font:inherit;line-height:var(--leading-loose)}
 .dock-foot{flex:none;display:flex;padding:8px 10px 10px}
 .dock-foot>.ui-btn{flex:1}
 .dock-glyph{flex:none;vertical-align:-3px}
