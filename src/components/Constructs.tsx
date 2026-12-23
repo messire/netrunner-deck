@@ -68,7 +68,8 @@ export default function Constructs(p: Props) {
       ...(b.arriving && !nodes().some((n) => n.id !== x.node.id && (n.error !== null || n.bots.some((o) => o.id === b.id))) ? [{ label: m.carryOn, disabled: !up, run: () => act(x, "settle") }] : []),
       { label: m.moveTo, disabled: !still || !others.length, items: others.map((n) => ({ label: n.name.toUpperCase(), run: () => setMoving({ x: { ...x }, to: n.id, name: n.name }) })) },
       ...(b.state === "active" || b.state === "failed" || b.state === "paused" ? [{ label: m.stop, disabled: !still, run: () => { void act(x, "stop"); } }] : []),
-      { label: m.delete, danger: true, disabled: !still, run: () => { void run(x.key, async () => { const r = await p.store.act(x.node.id, "delete", { id: b.id }); setRemoving({ x: { ...x }, would: r.would_delete }); }); } },
+      // The box that follows says what goes with it and asks.
+      { label: m.delete, disabled: !still, run: () => { void run(x.key, async () => { const r = await p.store.act(x.node.id, "delete", { id: b.id }); setRemoving({ x: { ...x }, would: r.would_delete }); }); } },
     ]);
   };
 
@@ -78,10 +79,10 @@ export default function Constructs(p: Props) {
     return (
       <article class={`ct is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.key} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
-        <button type="button" class="ct-main" onClick={() => setOpen(q.x.key)} title={b().about || b().name}>
+        <button type="button" class="ct-main" onClick={() => setOpen(q.x.key)} title={[b().name, b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b>
           <span class="ct-w">{q.x.node.name} · {periodOf(b().trigger)}</span>
-          <span class="ct-s" classList={{ bad: q.x.node.error === null && b().state === "failed", ask: button() === "details" && b().tested }}>{lastOf(q.x, now())}</span>
+          <span class="ct-s" classList={{ bad: q.x.node.error === null && b().state === "failed", ask: q.x.node.error === null && !!(b().asks.length || b().attention) }}>{lastOf(q.x, now())}</span>
         </button>
         <span class="ct-ops">
           <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} disabled={busy()[q.x.key]} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={() => press(q.x, a())}>{w().acts[a()]}</Button>}</Show>
@@ -200,7 +201,7 @@ function Details(p: { x: Placed; now: number; busy: boolean; error: string | nul
               <Fact k={w().limits} v={((l) => w().limitsOf(l.timeout_s, l.processes, l.memory_mb, l.output_kb))(m().d.spec.limits)} />
               <dt>{w().version}</dt>
               <dd class="ct-row"><For each={m().d.versions.slice(-6)}>{(v) => (
-                <Show when={!v.runs && v.tested && !v.asks} fallback={<span class="micro">{v.version} · {v.runs ? w().runsNow : w().untestedVersion}</span>}>
+                <Show when={!v.runs && v.tested && !v.asks} fallback={<span class="micro">{w().version.toLowerCase()} {v.version}: {v.runs ? w().runsNow : w().untestedVersion}</span>}>
                   <Button size="compact" disabled={p.busy} onClick={() => void p.onAct("use", { version: v.version, revision: b().revision })}>{w().useVersion(v.version)}</Button>
                 </Show>
               )}</For></dd>

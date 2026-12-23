@@ -111,7 +111,7 @@ export function lastOf(x: Placed, now: number): string {
   if (b.state === "active" && b.waiting) return b.waiting;
   if (b.running !== null) return w.runningNow;
   if (b.state === "active" && b.trigger.kind === "live") return b.listening ? w.listening : w.connecting;
-  if (!b.last_run) return b.tested ? w.notYet : w.untested;
+  if (!b.last_run) return b.last_ok_ms !== null ? w.lastRun(ago(b.last_ok_ms)) : b.tested ? w.notYet : w.untested;
   return b.last_run.ok ? w.lastRun(ago(b.last_run.at_ms)) : w.lastFailed(ago(b.last_run.at_ms), b.last_run.reason ?? "");
 }
 
