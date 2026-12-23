@@ -73,9 +73,10 @@ function opening(text: string): string {
 export function closingQuestion(text: string): string {
   const last = text.trim().split(/\n\s*\n|\n/).pop()?.replace(LIST, "").trim() ?? "";
   if (!/\?["»”)*_]*$/.test(last)) return "";
-  if (last.length <= 200) return last;
+  // Only the question: what stands before it on the line may repeat the report.
   const q = /(?:^|[.!…]\s+)([^.!…]*\?["»”)*_]*)$/.exec(last)?.[1] ?? "";
-  return q.length <= 300 && whole(q) ? q : "";
+  if (q && q.length <= 300 && whole(q)) return q;
+  return last.length <= 200 ? last : "";
 }
 
 export interface Short { text: string; /** There is more to it than `text`. */ more: boolean }
