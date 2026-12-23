@@ -41,9 +41,13 @@ jobs:
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
   # The walls round a bot's programs are the system's own: only real programs show that they stand.
-  bots-windows:
-    name: isolation of bots (windows)
-    runs-on: windows-latest
+  bots:
+    name: isolation of bots (${{ matrix.system }})
+    runs-on: ${{ matrix.system }}-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows, ubuntu]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master

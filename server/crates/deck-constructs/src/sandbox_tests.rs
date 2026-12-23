@@ -131,9 +131,12 @@ fn a_program_named_by_its_path_opens_no_folder() {
     let bin = b.dir.join("other/bin");
     std::fs::create_dir_all(&bin).unwrap();
     let tool = bin.join("tool");
-    std::fs::copy("/bin/cat", &tool).unwrap();
+    // Not `cat`: where one program is all of coreutils, it goes by its name.
+    std::fs::copy("/bin/sh", &tool).unwrap();
     let argv = vec![
         tool.display().to_string(),
+        "-c".into(),
+        "read -r x < \"$0\"; echo \"$x\"".into(),
         b.dir.join("other/private").display().to_string(),
     ];
     let start = |b: &Box_| {
@@ -155,11 +158,11 @@ fn a_program_named_by_its_path_opens_no_folder() {
             },
             |l| text.push_str(l),
         )
-        .map(|_| text)
+        .map(|o| (text, o.log))
     };
     assert!(start(&b).unwrap_err().contains("permissions.read"));
     b.walls.read = vec![b.dir.join("other").display().to_string()];
-    assert_eq!(start(&b).unwrap(), "PRIVATE");
+    assert_eq!(start(&b).unwrap(), ("PRIVATE".into(), String::new()));
 }
 
 #[test]
