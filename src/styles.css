@@ -88,7 +88,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .tree-lg{margin:4px 0 0 16px}.tree-lg .y{color:var(--entity-repo)}.tree-lg .g{color:var(--entity-worktree)}.tree-lg .d{color:var(--entity-pane)}
 @keyframes pulse{from{opacity:.75}to{opacity:1}}
 /* main */
-.main{display:grid;grid-template-rows:36px 1fr;overflow:hidden;position:relative;min-width:0;background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
+/* clip, not hidden: a hidden box still scrolls to follow the caret, and there is no scrollbar to bring it back. */
+.main{display:grid;grid-template-rows:36px 1fr;overflow:clip;position:relative;min-width:0;min-height:0;background:linear-gradient(var(--overlay-wash-main),var(--overlay-wash-main)),var(--backdrop-main) var(--backdrop-main-place)}
 .tabs{display:flex;align-items:stretch;border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch;background:var(--surface-tabstrip);padding-left:8px;overflow:hidden}
 .tab{padding:0 16px;display:flex;align-items:center;gap:8px;color:var(--text-label);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);clip-path:polygon(0 0,calc(100% - var(--slant-tab)) 0,100% 100%,0 100%);margin-right:-4px;white-space:nowrap;cursor:pointer}
 /* the tab strip only (the sidebar's `row tab` keeps its plate): slanted on both sides, first one straight at the left */
@@ -110,12 +111,13 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .glitch .g-scan{position:absolute;inset:-2px -6px;pointer-events:none;background:var(--fx-scanlines);mix-blend-mode:multiply}
 .glitch.hot .g-scan{background:var(--fx-scanlines-hot);mix-blend-mode:normal;animation:g-noise .08s steps(2) infinite}
 @keyframes g-noise{0%{background-position:0 0,0 0}50%{background-position:0 1px,7px 0}100%{background-position:0 0,-4px 0}}
-.term{margin:8px;position:relative;border:var(--border-hairline) solid var(--line-brand);background:var(--surface-terminal);display:grid;grid-template-rows:30px 1fr;min-height:0;min-width:0;overflow:hidden}
+.term{margin:8px;position:relative;border:var(--border-hairline) solid var(--line-brand);background:var(--surface-terminal);display:grid;grid-template-rows:30px 1fr;min-height:0;min-width:0;overflow:clip}
 .term:before,.term:after{content:"";position:absolute;width:var(--frame-corner);height:var(--frame-corner);border:min(2px,var(--frame-corner)) solid var(--line-brand);pointer-events:none}
 .term:before{left:-2px;top:-2px;border-right:0;border-bottom:0}.term:after{right:-2px;bottom:-2px;border-left:0;border-top:0}
 .th{display:flex;align-items:center;gap:12px;padding:0 12px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch;font-size:var(--size-label);letter-spacing:var(--tracking-heading);color:var(--text-heading);font-weight:var(--weight-heavy);white-space:nowrap;overflow:hidden}
 .th .right{margin-left:auto}
-.pane-body{display:grid;grid-template-rows:1fr auto;min-height:0;min-width:0}
+/* minmax(0,…): a long unbroken line (the REPLY TO quote) is cut off instead of widening the whole chat. */
+.pane-body{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:1fr auto;min-height:0;min-width:0}
 .chat .pane-body{grid-template-rows:1fr auto auto auto auto}
 .xterm-host{min-height:0;min-width:0;overflow:hidden;padding:6px 12px 2px 14px;user-select:text}
 .xterm-host .xterm{height:100%}

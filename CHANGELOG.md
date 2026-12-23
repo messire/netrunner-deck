@@ -7,6 +7,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - What you ask a worker in its own chat stays there: MAIN hears nothing of it. A REPLY from the MAIN chat, or a new message of MAIN to that worker, brings its result to MAIN as before.
 - MAIN chats no longer show the steps in which MAIN deals with its workers, unless one failed.
 - A run that is asked to split or delegate work starts one run per independent part, up to the node's limit at once, instead of a few or of subagents hidden inside it.
+- Chat: with a long quote in REPLY TO, typing no longer pushes the whole chat to the left, where it stayed until a reload. The quote is cut off at the chat's width, the text you type wraps, and the chat's frame can no longer be moved.
 
 ## [0.25.0] — 2026-12-23
 - MAIN chats are short. A worker's report shows its outcome in a few sentences, and ▸ DETAILS opens the rest; long messages of the MAIN itself are folded the same way, and one that only tells that work was handed on is one sentence. Old messages in the chat too.
