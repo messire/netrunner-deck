@@ -74,6 +74,11 @@ pub fn sweep(mark: &str) {
     imp::sweep(mark);
 }
 
+/// What this system keeps about the bot in `dir`, which is about to be deleted.
+pub fn forget(dir: &Path) {
+    imp::forget(dir);
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
     use super::*;
@@ -550,6 +555,8 @@ mod imp {
             .sum()
     }
 
+    pub fn forget(_: &Path) {}
+
     pub fn sweep(mark: &str) {
         let wanted = format!("{}={mark}", crate::run::MARK_ENV);
         let is = |pid: i32| {
@@ -605,6 +612,7 @@ mod imp {
         }
     }
     pub fn sweep(_: &str) {}
+    pub fn forget(_: &Path) {}
 }
 
 #[cfg(all(test, target_os = "linux"))]

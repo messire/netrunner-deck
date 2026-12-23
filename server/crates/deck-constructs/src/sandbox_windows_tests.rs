@@ -1,7 +1,7 @@
 //! The walls with real programs: Python and Node, as bots use them.
 
 use crate::run::{has_program, run, End, Job, Outcome};
-use crate::sandbox::Walls;
+use crate::sandbox::{forget, Walls};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -17,6 +17,7 @@ struct Box_ {
 
 impl Drop for Box_ {
     fn drop(&mut self) {
+        forget(&self.dir);
         let _ = std::fs::remove_dir_all(&self.dir);
     }
 }

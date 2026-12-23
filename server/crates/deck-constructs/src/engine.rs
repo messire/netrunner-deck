@@ -260,6 +260,7 @@ impl Engine {
             let name = e.file_name().to_string_lossy().into_owned();
             if !e.path().join("bot.json").is_file() {
                 // Half made or half deleted.
+                sandbox::forget(&e.path());
                 let _ = std::fs::remove_dir_all(e.path());
                 continue;
             }
@@ -1621,6 +1622,7 @@ impl Engine {
         }
         // `bot.json` first: without it the folder is no bot at the next start.
         std::fs::remove_file(live.bot.dir.join("bot.json")).map_err(|e| internal(e.to_string()))?;
+        sandbox::forget(&live.bot.dir);
         let _ = std::fs::remove_dir_all(&live.bot.dir);
         bots.remove(id);
         self.touched();

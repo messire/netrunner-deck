@@ -16,7 +16,7 @@ use std::os::windows::ffi::OsStrExt;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::PathBuf;
 use std::ptr::{null, null_mut};
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 
 use windows_sys::Win32::Foundation::{
     LocalFree, SetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, WAIT_OBJECT_0,
@@ -26,7 +26,9 @@ use windows_sys::Win32::Security::Authorization::{
     EXPLICIT_ACCESS_W, GRANT_ACCESS, NO_MULTIPLE_TRUSTEE, SE_FILE_OBJECT, TRUSTEE_IS_SID,
     TRUSTEE_IS_UNKNOWN, TRUSTEE_W,
 };
-use windows_sys::Win32::Security::Isolation::DeriveAppContainerSidFromAppContainerName;
+use windows_sys::Win32::Security::Isolation::{
+    CreateAppContainerProfile, DeleteAppContainerProfile, DeriveAppContainerSidFromAppContainerName,
+};
 use windows_sys::Win32::Security::{
     EqualSid, FreeSid, GetAce, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL, DACL_SECURITY_INFORMATION,
     PSECURITY_DESCRIPTOR, PSID, SECURITY_CAPABILITIES, SID_AND_ATTRIBUTES,
@@ -37,6 +39,9 @@ use windows_sys::Win32::System::Threading::*;
 const READ: u32 = 0x0012_00A9; // read and execute
 const MODIFY: u32 = 0x0013_01BF;
 const INHERITED_BY_ALL_BELOW: u32 = 3;
+/// `HRESULT_FROM_WIN32(ERROR_ALREADY_EXISTS)`
+const ALREADY_THERE: i32 = 0x8007_00B7_u32 as i32;
+const PROFILES: &str = "containers";
 const INTERNET: &str = "S-1-15-3-1";
 const LOCAL_NETWORK: &str = "S-1-15-3-3";
 /// A capability of Deck's own, held by every bot: an interpreter that sits in
@@ -63,6 +68,12 @@ fn code(what: &str, code: u32) -> Result<(), String> {
     }
 }
 
+/// One change of access lists and containers at a time.
+fn one() -> MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 /// A SID and how it is given back.
 struct Sid {
     at: PSID,
@@ -83,15 +94,37 @@ impl Sid {
     }
 
     fn container(data: &Path, read: &[String]) -> Result<Sid, String> {
+        let _one = one();
         let mut name = String::from("deck.bot.");
         for salt in 0..2u8 {
             let mut h = std::hash::DefaultHasher::new();
             (salt, data, read).hash(&mut h);
             name.push_str(&format!("{:016x}", h.finish()));
         }
-        let mut at = null_mut();
-        // SAFETY: as above; the name is shorter than the 64 it may have.
-        let hr = unsafe { DeriveAppContainerSidFromAppContainerName(wide(name).as_ptr(), &mut at) };
+        // Kept next to the bot's folder, so that `forget` finds them all.
+        let list = data.with_file_name(PROFILES);
+        let known = std::fs::read_to_string(&list).unwrap_or_default();
+        if !known.lines().any(|l| l == name) {
+            std::fs::write(&list, format!("{known}{name}\n"))
+                .map_err(|e| format!("{}: {e}", list.display()))?;
+        }
+        let (mut at, name) = (null_mut(), wide(name));
+        let about = wide("A bot of Netrunner Deck");
+        // SAFETY: terminated strings (the name is shorter than the 64 it may have), a place for the SID.
+        let mut hr = unsafe {
+            CreateAppContainerProfile(
+                name.as_ptr(),
+                about.as_ptr(),
+                about.as_ptr(),
+                null(),
+                0,
+                &mut at,
+            )
+        };
+        if hr == ALREADY_THERE {
+            // SAFETY: as above.
+            hr = unsafe { DeriveAppContainerSidFromAppContainerName(name.as_ptr(), &mut at) };
+        }
         if hr < 0 {
             return Err(format!(
                 "AppContainer: {}",
@@ -130,8 +163,7 @@ impl Drop for Local {
 /// `path` and all below it: `rights` for `sid`. Nothing is done when they stand there already.
 fn open(path: &Path, sid: &Sid, rights: u32) -> Result<(), String> {
     // Reading a list and writing it back must not cross with another bot's.
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = one();
     let what = path.display().to_string();
     let name = wide(path);
     let (mut acl, mut descriptor): (*mut ACL, PSECURITY_DESCRIPTOR) = (null_mut(), null_mut());
@@ -503,3 +535,15 @@ impl Child {
 
 /// The job ends with this process: nothing outlives it.
 pub fn sweep(_: &str) {}
+
+/// Takes the containers of the bot in `dir` out of Windows again.
+pub fn forget(dir: &Path) {
+    let _one = one();
+    for name in std::fs::read_to_string(dir.join(PROFILES))
+        .unwrap_or_default()
+        .lines()
+    {
+        // SAFETY: a terminated string.
+        unsafe { DeleteAppContainerProfile(wide(name).as_ptr()) };
+    }
+}
