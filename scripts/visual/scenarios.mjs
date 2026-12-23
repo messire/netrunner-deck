@@ -98,8 +98,8 @@ export const scenarios = [
   { name: "legacy-servers", query: "?servers=legacy" },
 
   // ---- QUICKHACKS --------------------------------------------------------
-  { name: "quickhacks-collapsed", expect: ".hk-rail", storage: TERM, steps: [{ click: '.hk-head button[title="collapse"]' }] },
-  { name: "quickhacks-slot-wizard", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: '.hk-head button:has-text("SLOT")' }] },
+  { name: "quickhacks-collapsed", expect: ".dock-strip", storage: TERM, steps: [{ click: '.dock-tab[data-tab="quickhacks"]' }] },
+  { name: "quickhacks-slot-wizard", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: '.dock-foot button:has-text("SLOT")' }] },
   { name: "quickhacks-execute", expect: ".dlgbox.wiz", storage: TERM, steps: [{ click: '.hk-btn:has-text("/deploy")' }] },
   { name: "quickhacks-hover", storage: TERM, steps: [{ hover: '.hk-btn:has-text("/deploy")' }] },
   { name: "quickhacks-menu", expect: ".menu", query: "?xfer=1", storage: TERM, steps: [{ rightClick: '.hk-btn:has-text("/deploy")' }] },

@@ -1,4 +1,4 @@
-import { createEffect, createMemo, createResource, createSignal, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
@@ -37,6 +37,9 @@ import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
+import SideDock from "./components/SideDock";
+import Constructs from "./components/Constructs";
+import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
 import HarnessView from "./components/HarnessView";
@@ -87,7 +90,7 @@ export default function App() {
   const [hacksWidthRaw, setHacksWidthRaw] = createSignal(clampSide(Number(remembered("deck.hacksWidth")) || SIDE_MIN));
   const startHacksDrag = (e: PointerEvent) => {
     e.preventDefault();
-    const move = (ev: PointerEvent) => setHacksWidthRaw(clampSide(window.innerWidth - ev.clientX));
+    const move = (ev: PointerEvent) => setHacksWidthRaw(clampSide(window.innerWidth - STRIP - ev.clientX));
     const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); remember("deck.hacksWidth", String(hacksWidthRaw())); };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -487,7 +490,12 @@ export default function App() {
     setHacksSaved(next);
     api.quickhacksSet(next).then((saved) => setHacksSaved(saved)).catch((e) => showError(String(e)));
   };
-  const hacksWidth = () => (hacksSaved()?.collapsed ? 30 : hacksWidthRaw());
+  // The right side (#74): the strip, and the open panel beside the chat or, without room for both, over it.
+  createEffect(on(hacksSaved, (saved) => { if (saved) adoptDock(saved.collapsed); }));
+  const [windowWidth, setWindowWidth] = createSignal(window.innerWidth);
+  onMount(() => { const f = () => setWindowWidth(window.innerWidth); window.addEventListener("resize", f); onCleanup(() => window.removeEventListener("resize", f)); });
+  const dockOver = createMemo(() => dock().open !== null && liesOver(windowWidth(), sideWidth(), hacksWidthRaw(), daemonsWidth()));
+  const dockColumn = () => STRIP + (dock().open && !dockOver() ? hacksWidthRaw() : 0);
   // A hack pinned before hacks had a server gets this computer's deck-server
   // once, written down, instead of a guess on every start.
   createEffect(() => {
@@ -1264,8 +1272,8 @@ export default function App() {
   };
 
   return (
-    <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${hacksWidth()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
-      <Show when={view() === "deck" && !hacksSaved()?.collapsed}><div class="side-grip right" style={{ right: `${hacksWidth() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
+    <div class="frame" style={{ "grid-template-columns": view() === "deck" ? `${sideWidth()}px 1fr ${dockColumn()}px` : `${sideWidth()}px 1fr` }} onContextMenu={noBrowserMenu}>
+      <Show when={view() === "deck" && dock().open}><div class="side-grip right" style={{ right: `${STRIP + hacksWidthRaw() - 3}px` }} onPointerDown={startHacksDrag} onDblClick={() => { setHacksWidthRaw(SIDE_MIN); remember("deck.hacksWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <Show when={view() === "deck"}><div class="side-grip" style={{ left: `${sideWidth() - 3}px` }} onPointerDown={startSideDrag} onDblClick={() => { setSideWidth(SIDE_MIN); remember("deck.sideWidth", null); }} title="drag to resize · double-click resets" /></Show>
       <header class="titlebar" data-tauri-drag-region>
         <div class="vtabs">
@@ -1383,11 +1391,14 @@ export default function App() {
         </Show>
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
-      <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()} collapsed={hacksSaved()?.collapsed ?? false}
+      <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: { count: 0 } }}>{(tab) => (
+      <Show when={tab === "quickhacks"} fallback={<Constructs />}>
+      <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
         view={hacksView()} onView={setHacksView}
         onSave={(hacks) => saveHacks({ ...hacksSaved(), hacks, collapsed: hacksSaved()?.collapsed ?? false })}
-        onCollapse={(collapsed) => saveHacks({ ...hacksSaved(), hacks: hacksSaved()?.hacks ?? [], collapsed })}
         onOpenPane={(id) => { setSelectedPane(id); refetchTree(); }} onError={showError} onHackMenu={hackMenu} />
+      </Show>
+      )}</SideDock>
       </Show>
 
       <KeyBar tree={tree()} selectedPane={currentPane()} account={activeAccount()} waiting={waiting()}

@@ -15,6 +15,7 @@ import { serverOf } from "../servers";
 import AskCard from "./AskCard";
 import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive, type Ask } from "../agent";
 import AgentsPanel from "./AgentsPanel";
+import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
 import { subAgents } from "../subagents";
 import { GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
@@ -104,11 +105,6 @@ function foldedChat(id: string): Folded {
   }
   return f;
 }
-
-/** The AGENTS panel on the chat's right: open or hidden, for every chat, remembered. */
-const PANEL_KEY = "deck.chat.agentsPanel";
-const [agentsOpen, setAgentsOpenRaw] = createSignal((() => { try { return localStorage.getItem(PANEL_KEY) !== "0"; } catch { return true; } })());
-const setAgentsOpen = (v: boolean) => { setAgentsOpenRaw(v); try { localStorage.setItem(PANEL_KEY, v ? "1" : "0"); } catch { /* storage unavailable */ } };
 
 /** The image shown full-size over the chat (one per window). */
 const [zoom, setZoom] = createSignal<string | null>(null);
@@ -807,6 +803,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   // Sub-agents (and background shells) of the session, for the AGENTS panel.
   const agents = createMemo(() => subAgents(chat().items, chat().taskNotes, live()?.tasks));
+  // DAEMONS on the chat's right: shown or hidden per run (dock.ts); the window's right side asks how much room it takes.
+  const agentsOpen = () => daemonsOpen(p.paneId);
+  createEffect(() => setDaemonsWidth(agentsOpen() && agents().length ? Math.min(340, window.innerWidth * 0.38) : 0));
+  onCleanup(() => setDaemonsWidth(0));
   const agentsRunning = createMemo(() => agents().filter((a) => a.state === "running").length);
 
   // Full-size view of a thumbnail; click or Esc closes.
@@ -827,7 +827,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <Button aria-haspopup="menu" aria-expanded={modelMenu()} onClick={() => { setModeMenu(false); setModelMenu(!modelMenu()); }} title={wording.comms.modelHint}>{(live()?.model ?? "MODEL").toUpperCase()} ▾</Button>
           <Show when={status() !== "idle"}><Button onClick={interrupt} title={wording.comms.abortHint}>{wording.comms.abort}</Button></Show>
         </Show>
-        <Button variant={agentsRunning() ? "secondary" : "quiet"} aria-pressed={agentsOpen()} onClick={() => setAgentsOpen(!agentsOpen())}
+        <Button variant={agentsRunning() ? "secondary" : "quiet"} aria-pressed={agentsOpen()} onClick={() => showDaemons(p.paneId, !agentsOpen())}
           title={wording.comms.daemonsHint}>{wording.comms.daemons(agentsRunning(), agents().length)}</Button>
         <Show when={p.onTerminal}>{(t) => <Button title="raw terminal (prompts, menus, the CLI itself)" onClick={t()}>TERM</Button>}</Show>
       </div>
@@ -1017,7 +1017,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         );
       }}</Reveal>
       {titleTip.view("top", (t) => t)}
-      <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} onClose={() => setAgentsOpen(false)} /></Reveal>
+      <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} pinned={daemons().pinned} onPin={pinDaemons} onClose={() => showDaemons(p.paneId, false)} /></Reveal>
       </div>
     </div>
   );

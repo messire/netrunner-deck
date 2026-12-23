@@ -437,6 +437,16 @@ export function buildWording(t: Terms) {
       allowAlwaysHint: `allow, and don't ask again for this in this ${run}`,
     },
 
+    /** The strip and the panels at the window's right (#74). */
+    dock: {
+      strip: "side panels",
+      pin: "pin the panel",
+      pinHint: "keep it open when you click elsewhere",
+      unpinHint: "let it close when you click elsewhere",
+      close: "close the panel",
+      pinDaemonsHint: (pinned: boolean) => (pinned ? `let it give way to ${sections.constructs}` : `keep it beside ${sections.constructs}`),
+    },
+
     quickhacks: {
       add: actions.quickhack.slot,
       addButton: verbs.slot,
@@ -453,9 +463,6 @@ export function buildWording(t: Terms) {
         prompt: messages.quickhack.executing.toLowerCase(),
       },
       failed: (name: string, e: unknown) => `${messages.quickhack.failed}: ${name}: ${String(e)}`,
-      show: `show ${sections.quickhacks}`,
-      /** One letter per line; a word gap that does not collapse (no-break spaces) between words. */
-      rail: sections.quickhacks.split(" ").map((w) => w.split("").join(" ")).join("\u00a0\u00a0\u00a0"),
       none: `▞ ${empty.quickhacks}`,
       noneHint: `+ ${verbs.slot} picks a skill or command from the ${loadout}`,
       missingHint: `— not in this ${node}'s ${loadout}`,

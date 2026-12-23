@@ -1,0 +1,80 @@
+import { For, Show, createEffect, onCleanup, type JSX } from "solid-js";
+import { DOCK_TABS, dock, pressedOutside, setDock, togglePin, toggleTab, type DockTab } from "../dock";
+import { lexicon } from "../lexicon";
+import { wording } from "../lexicon/copy";
+import { IconButton, listenOutsidePress } from "../ui";
+
+/** What a tab says besides its name: a plain count, and a mark with its words for what needs the user. */
+export interface TabNote { count: number; alarm?: { kind: "failed" | "input"; text: string } | null }
+
+/** A press here is not "outside the panel": the strip and its grip, and what opens over the window. */
+const INSIDE = ".dock,.side-grip,.veil,.menu,.ui-tip,[role=dialog],[role=menu]";
+
+/**
+ * The window's right side (#74): the strip with its tabs, always there, and the open
+ * panel at its left. `over`: the panel lies over the chat (no room beside it).
+ */
+export default function SideDock(p: { width: number; over: boolean; notes: Record<DockTab, TabNote>; children: (tab: DockTab) => JSX.Element }) {
+  const tabs: Partial<Record<DockTab, HTMLButtonElement>> = {};
+  const name = (t: DockTab) => lexicon.sections[t];
+  /** Closes the panel; the focus goes back to its tab. */
+  const close = () => { const t = dock().open; setDock({ ...dock(), open: null }); if (t) tabs[t]?.focus(); };
+  createEffect(() => {
+    if (!dock().open) return;
+    onCleanup(listenOutsidePress(window, (t) => !!t.closest?.(INSIDE), () => setDock(pressedOutside(dock(), p.over))));
+  });
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("[role=dialog],[role=menu]")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    close();
+  };
+  const label = (t: DockTab) => { const n = p.notes[t]; return `${name(t)} · ${n.count}${n.alarm ? ` · ${n.alarm.text}` : ""}`; };
+  return (
+    <aside class="dock" classList={{ over: p.over && !!dock().open }}>
+      <Show when={dock().open} keyed>{(t) => (
+        <section id="dock-panel" class="dock-panel hacks" aria-label={name(t)} style={{ width: `${p.width}px` }} onKeyDown={onKey}>{p.children(t)}</section>
+      )}</Show>
+      <nav class="dock-strip" aria-label={wording.dock.strip}>
+        <For each={DOCK_TABS}>{(t) => (
+          <button ref={(el) => (tabs[t] = el)} type="button" class="dock-tab" classList={{ on: dock().open === t }} data-tab={t}
+            aria-expanded={dock().open === t} aria-controls={dock().open === t ? "dock-panel" : undefined} aria-label={label(t)} title={label(t)}
+            onClick={() => setDock(toggleTab(dock(), t))}>
+            <DockGlyph tab={t} />
+            <span class="dock-name">{name(t)}</span>
+            <b class="dock-n">{p.notes[t].count}</b>
+            <Show when={p.notes[t].alarm}>{(a) => <b class={`dock-alarm ${a().kind}`}>{a().kind === "failed" ? "!" : "?"}</b>}</Show>
+          </button>
+        )}</For>
+      </nav>
+    </aside>
+  );
+}
+
+/** The head of an open panel: its sign and name, the panel's own controls, pin and close. */
+export function DockHead(p: { tab: DockTab; children?: JSX.Element }) {
+  const pinned = () => dock().pinned[p.tab];
+  return (
+    <div class="hk-head">
+      <span class="plate"><DockGlyph tab={p.tab} /> {lexicon.sections[p.tab]}</span>
+      {p.children}
+      <IconButton size="compact" variant={pinned() ? "secondary" : "quiet"} class="dock-pin" aria-pressed={pinned()} label={wording.dock.pin} title={pinned() ? wording.dock.unpinHint : wording.dock.pinHint}
+        onClick={() => setDock(togglePin(dock(), p.tab))}><PinGlyph /></IconButton>
+      <IconButton size="compact" variant="quiet" label={wording.dock.close} title={wording.dock.close}
+        onClick={() => setDock({ ...dock(), open: null })}>▶</IconButton>
+    </div>
+  );
+}
+
+/** QUICKHACKS a bolt, CONSTRUCTS a cube, in the text's colour. */
+export function DockGlyph(p: { tab: DockTab }) {
+  return (
+    <svg class="dock-glyph" viewBox="0 0 16 16" width="16" height="16" fill={p.tab === "quickhacks" ? "currentColor" : "none"} stroke={p.tab === "quickhacks" ? "none" : "currentColor"} stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">
+      <path d={p.tab === "quickhacks" ? "M9.5 1 3 9h4l-1 6 7-8.5H8.8z" : "M8 1.5 14 5v6l-6 3.5L2 11V5zM2 5l6 3.4L14 5M8 8.4v6.1"} />
+    </svg>
+  );
+}
+
+export function PinGlyph() {
+  return <svg viewBox="0 0 12 12" width="12" height="12" fill="currentColor" aria-hidden="true"><path d="M3.5 1h5v1l-.8.6v2.6L9.5 7v1h-3v3L6 11.8 5.5 11V8h-3V7l1.8-1.8V2.6L3.5 2z" /></svg>;
+}
