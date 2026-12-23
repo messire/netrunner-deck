@@ -360,3 +360,61 @@ fn rewind_parses_and_round_trips() {
     assert_eq!(args[at + 1], "u-1");
     assert_eq!(args[at - 1], "s1");
 }
+
+#[test]
+fn subagents_are_followed_until_they_end() {
+    let started = |id: &str, kind: &str| json!({"type":"system","subtype":"task_started","task_id":id,"task_type":kind});
+    let ended = |id: &str| json!({"type":"system","subtype":"task_notification","task_id":id,"status":"completed"});
+    let result = json!({"type":"result","subtype":"success","result":"waiting"});
+    let mut t = Tracker::default();
+    let mut b = Backlog::default();
+    let mut seq = 0;
+    let mut feed = |t: &mut Tracker, b: &mut Backlog, msg: &Value| {
+        seq += 1;
+        t.observe(msg);
+        b.push(seq, msg);
+    };
+    feed(&mut t, &mut b, &json!({"type":"system","subtype":"init"}));
+    assert!(t.turn_begun());
+    feed(&mut t, &mut b, &started("a", "local_agent"));
+    feed(&mut t, &mut b, &started("b", "local_agent"));
+    // A dev server or a teammate may never end: not waited for.
+    feed(&mut t, &mut b, &started("c", "local_bash"));
+    feed(&mut t, &mut b, &started("d", "in_process_teammate"));
+    feed(&mut t, &mut b, &result);
+    assert_eq!((t.helpers(), t.turn_begun()), (2, false));
+    // A restarted server is sent what the host kept: it knows them too.
+    let replay = |b: &Backlog| {
+        let mut t = Tracker::default();
+        for e in b.since(None) {
+            t.observe(&serde_json::from_str(&e.msg).unwrap());
+        }
+        t.helpers()
+    };
+    assert_eq!(replay(&b), 2);
+    feed(&mut t, &mut b, &ended("a"));
+    assert!(t.turn_may_follow());
+    feed(&mut t, &mut b, &json!({"type":"system","subtype":"init"}));
+    assert!(!t.turn_may_follow());
+    feed(
+        &mut t,
+        &mut b,
+        &json!({"type":"system","subtype":"task_updated","task_id":"b","patch":{"is_backgrounded":true}}),
+    );
+    feed(&mut t, &mut b, &result);
+    assert_eq!((t.helpers(), replay(&b)), (1, 1));
+    feed(
+        &mut t,
+        &mut b,
+        &json!({"type":"system","subtype":"task_updated","task_id":"b","patch":{"status":"killed"}}),
+    );
+    assert_eq!((t.helpers(), replay(&b)), (0, 0));
+    // `claude` went away: so did its subagents.
+    feed(&mut t, &mut b, &started("e", "local_agent"));
+    feed(
+        &mut t,
+        &mut b,
+        &json!({"type":"deck_host","state":"exited"}),
+    );
+    assert_eq!((t.helpers(), replay(&b)), (0, 0));
+}

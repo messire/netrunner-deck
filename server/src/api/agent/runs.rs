@@ -340,7 +340,7 @@ pub(super) fn reply(params: &Value) -> Reply {
         &mut reg,
         "send",
         &pane,
-        &json!({ "text": reply_text(&event, turn, &quote, words), "images": params.get("images").cloned().unwrap_or(json!([])) }),
+        &json!({ "text": reply_text(&event, turn, &quote, words), "images": params.get("images").cloned().unwrap_or(json!([])), "for_owner": true }),
     )?;
     let id = reply_id.unwrap_or_else(|| format!("{event}#{}", now_ms()));
     store()
@@ -608,6 +608,8 @@ pub(super) fn restore(params: &Value) -> Reply {
         .filter(|o| *o != pane && registry().get(*o).is_some_and(|a| !a.epoch.is_empty()));
     if let Some(owner) = owner {
         let _ = super::adopt(&pane, &json!({ "owner": owner }));
+        // It comes back with nothing to do for its owner.
+        store().settle(&pane);
     }
     move_records(&session, &run.pane, &pane, &run.place);
     let begun = Instant::now();

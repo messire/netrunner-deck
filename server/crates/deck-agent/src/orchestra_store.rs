@@ -181,6 +181,7 @@ impl Store {
                 self.state
                     .owners
                     .insert(worker.to_string(), owner.to_string());
+                self.state.settled.remove(worker);
                 self.save();
                 // The pane id of an earlier, closed worker: its results are
                 // not this one's.
@@ -356,6 +357,39 @@ impl Store {
             .keys()
             .max()
             .map_or(1, |n| n + 1)
+    }
+
+    /// The owner (or the user, from the owner's chat) asks something of the
+    /// worker: the owner gets its result.
+    pub fn asked(&mut self, worker: &str) {
+        if self.state.settled.remove(worker) {
+            self.save();
+        }
+    }
+
+    /// The owner has all it asked of the worker.
+    pub fn settle(&mut self, worker: &str) {
+        if self.state.owes(worker) {
+            self.state.settled.insert(worker.to_string());
+            self.save();
+        }
+    }
+
+    pub fn owes(&self, worker: &str) -> bool {
+        self.state.owes(worker)
+    }
+
+    pub fn has_unread(&self, owner: &str) -> bool {
+        self.state.has_unread(owner)
+    }
+
+    /// The worker's last turn ended well.
+    pub fn ended_well(&self, worker: &str) -> bool {
+        self.read_results(worker)
+            .turns
+            .values()
+            .next_back()
+            .is_some_and(|t| !t.failed)
     }
 
     pub fn result_of(&self, worker: &str, turn: u64) -> Option<TurnResult> {
@@ -534,9 +568,11 @@ start again.",
     /// A pane was closed for good. A worker's owner gets `closed` (unless
     /// it closed the worker itself); what the pane owned is forgotten.
     pub fn pane_closed(&mut self, pane: &str, epoch: &str, session: Option<&str>) {
+        // Its owner has the result already: that the tab is gone is no news.
+        let quiet = self.state.settled.contains(pane);
         let owner = self.state.owners.get(pane).cloned();
         if let (Some(session), Some(owner)) = (session, owner.as_deref()) {
-            if !self.closing.contains(pane) {
+            if !quiet && !self.closing.contains(pane) {
                 let seen = Seen {
                     session,
                     pane,
@@ -554,7 +590,7 @@ start again.",
         if let Some(owner) = owner {
             if by_owner {
                 changed |= self.state.seen_by_owner(&owner, pane, now_ms());
-            } else {
+            } else if !quiet {
                 changed |= self.state.record(Event {
                     id: rules::closed_event_id(pane, epoch),
                     worker: pane.to_string(),
@@ -800,6 +836,37 @@ mod tests {
         // The owner goes: nothing is left to tell it.
         s.pane_closed("m", "e1", None);
         assert!(s.take_signal("m").is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_worker_owes_one_result_per_task_of_its_owner() {
+        let dir = temp("owes");
+        let mut s = open(&dir);
+        assert!(!s.owes("w"), "nobody started it");
+        s.adopt_owner("w", Some("m"));
+        assert!(s.owes("w"));
+        s.keep_result("w", "e/1", Some("done"), false);
+        s.worker_event("w", "m", "w/e/1".into(), 1, Kind::Completed);
+        assert!(s.has_unread("m") && s.ended_well("w"));
+        s.settle("w");
+        // Kept over a restart, also when the host says again who started it.
+        let mut s = open(&dir);
+        s.adopt_owner("w", Some("m"));
+        assert!(!s.owes("w"));
+        s.asked("w");
+        assert!(s.owes("w"));
+        s.keep_result("w", "e/2", None, true);
+        assert!(!s.ended_well("w"));
+        s.seen("m", &["w".to_string()], false);
+        assert!(!s.has_unread("m"));
+        // The user closes a worker whose result is known: no news.
+        s.settle("w");
+        s.pane_closed("w", "e", None);
+        assert!(s.take_signal("m").is_none());
+        // The next one in that pane starts afresh.
+        s.adopt_owner("w", Some("m"));
+        assert!(s.owes("w"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
