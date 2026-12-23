@@ -18,7 +18,7 @@ type Chat = (n: number, label: string, status: string) => void;
 export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, payload: unknown) => void) {
   const SERVER = "deck-server/try", MAIN = "w1:p3";
   const now = Date.now();
-  const at = (min: number) => new Date(now - min * 60_000).toISOString();
+  const at = (min: number) => new Date(Date.now() - min * 60_000).toISOString();
   interface Run { pane: string | null; n: number; title: string; status: string }
   const runs: Record<string, Run> = {
     csv: { pane: "w1:p4", n: 4, title: "Экспорт CSV", status: "idle" },

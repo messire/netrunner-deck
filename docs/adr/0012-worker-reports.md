@@ -47,7 +47,8 @@ A closed run, a tab with another conversation, a host that is away: refused
 with the reason, and Deck keeps the draft and its binding. `reply_id` makes a
 retry after a lost answer safe: it is delivered once. The worker gets
 `[deck:reply-to turn N (event …)]`, the quoted message and the user's words;
-MAIN's conversation gets nothing, the answer shows under the report.
+MAIN's conversation gets nothing: Deck shows the answer in its chat as the
+user's message, at its time (`repliesUnder`).
 
 **Close.** Only that run's tab (its pane, when the tab has more). A run with
 open workers of its own is refused; the group and the worktree stay. The owner

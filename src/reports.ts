@@ -38,6 +38,35 @@ export function eventsOf(items: readonly ChatItem[]): string[] {
   return [...ids].slice(-MAX_EVENTS);
 }
 
+/** An answer to a report as it stands in the owner's chat. */
+export interface ShownReply extends GivenReply { key: string; event: string }
+
+/**
+ * Where the user's answers to reports stand in the owner's chat: at their
+ * time, under the last item from before them (by its key), like every other
+ * message of theirs. The owner's own transcript does not have them: they went
+ * to the runs. `known` keeps the objects of the last call, so an answer that
+ * is shown already is not drawn anew.
+ */
+export function repliesUnder(items: readonly ChatItem[], reports: Reports, known: Map<string, ShownReply> = new Map()): Map<string, ShownReply[]> {
+  const all = Object.entries(reports).flatMap(([event, r]) => (r.replies ?? []).map((g, i) => {
+    const key = `${event}#${i}`;
+    const reply = known.get(key) ?? { ...g, key, event };
+    known.set(key, reply);
+    return reply;
+  })).sort((a, b) => a.at - b.at);
+  const under = new Map<string, ShownReply[]>();
+  for (const r of all) {
+    const own = items.findIndex((it) => it.kind === "report" && it.note.event === r.event);
+    if (own < 0) continue;
+    // Never over the report it answers, whatever the clocks say.
+    let i = items.length - 1;
+    while (i > own && items[i].ts > r.at) i--;
+    under.set(items[i].key, [...(under.get(items[i].key) ?? []), r]);
+  }
+  return under;
+}
+
 /** What the row under a message offers. Nothing without a known run. */
 export function actionsOf(r: Report | undefined): { reply: boolean; open: boolean; close: boolean; restore: boolean } {
   return {

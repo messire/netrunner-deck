@@ -1,8 +1,9 @@
-import { For, Show, createMemo, createSignal, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Button, IconButton } from "../ui";
 import type { createTip } from "../ui";
-import { actionsOf, quoteLine, type Report, type ReplyDraft } from "../reports";
+import { actionsOf, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
 import type { WorkerNote } from "../transcript";
+import { baseName, splitAttachments } from "../attach";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
@@ -65,12 +66,15 @@ export function RunActs(p: { report: Report; busy?: "closing" | "restoring"; err
   );
 }
 
-/** One report in its owner's chat: what the run said in that turn, the user's answers to it, and what can be done with the run. */
+/** One report in its owner's chat: what the run said in that turn, and what can be done with the run. */
 export function ReportCard(p: {
-  note: WorkerNote; report: Report | undefined; when: string; clock: (ts: number) => string; md: (text: string) => string; tip: TitleTip; enter?: boolean;
+  note: WorkerNote; report: Report | undefined; when: string; md: (text: string) => string; tip: TitleTip; enter?: boolean;
   acts?: JSX.Element;
 }) {
   const what = () => p.note.what;
+  // Asked once: the class is worked out anew with every read of the reports,
+  // and a card that is there already must not slide in again.
+  const enter = untrack(() => p.enter);
   const said = createMemo(() => p.report?.text?.trim() ?? "");
   const [long, setLong] = createSignal(false);
   const [whole, setWhole] = createSignal(false);
@@ -82,7 +86,7 @@ export function ReportCard(p: {
     onCleanup(() => ro.disconnect());
   });
   return (
-    <div class={`msg agent report${p.report?.state === "closed" ? " closed" : ""}${p.enter ? " msg-enter" : ""}`}><div class="bub">
+    <div class={`msg agent report${p.report?.state === "closed" ? " closed" : ""}${enter ? " msg-enter" : ""}`}><div class="bub">
       <Who title={p.report?.title} when={p.when} tip={p.tip}>
         <Show when={what() === "failed" || what() === "blocked"}><span class={`tag ${what()}`}>{what() === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span></Show>
       </Who>
@@ -92,10 +96,20 @@ export function ReportCard(p: {
         </Show>
       </div>
       <Show when={long()}><button type="button" class="report-more" onClick={() => setWhole(!whole())}>{whole() ? wording.comms.reportLess : wording.comms.reportMore}</button></Show>
-      <For each={p.report?.replies ?? []}>{(r) => (
-        <div class="report-reply"><span class="who">YOU <span class="when">{p.clock(r.at)}</span></span><div class="utext">{r.text || "…"}</div></div>
-      )}</For>
       {p.acts}
+    </div></div>
+  );
+}
+
+/** The user's answer to a report, in the owner's chat: `YOU ↩ title`, what it answers, the words. */
+export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined; when: string; words: (text: string) => JSX.Element }) {
+  const said = createMemo(() => splitAttachments(p.reply.text));
+  return (
+    <div class="msg user given-reply"><div class="bub">
+      <div class="who feed"><span class="who-n" title={p.title}>YOU ↩ {p.title ?? "…"}</span><span class="when">{p.when}</span></div>
+      <Show when={p.reply.quote}><div class="uquote">{quoteLine(p.reply.quote)}</div></Show>
+      <div class="utext">{p.words(said().text || (said().files.length ? "" : "…"))}</div>
+      <Show when={said().files.length}><div class="chat-files sent"><For each={said().files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
     </div></div>
   );
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, afterReply, attemptOf, eventsOf, quoteLine, reasonOf, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
-import { ChatBuilder, parseLine } from "./transcript";
+import { actionsOf, afterReply, attemptOf, eventsOf, quoteLine, reasonOf, repliesUnder, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
+import { ChatBuilder, parseLine, type ChatItem } from "./transcript";
 
 const report = (o: Partial<Report> = {}): Report => ({ run: "s1", title: "Тесты CI", state: "open", restorable: false, pane_id: "w1:p4", turn: 1, type: "completed", at: 0, ...o });
 const draft = (event: string, o: Partial<ReplyDraft> = {}): ReplyDraft => ({ event, quote: "q", own: false, ...o });
@@ -76,5 +76,24 @@ describe("reports in the feed", () => {
   it("an answer to a report is read back as the user's words, with what it answered", () => {
     const [b] = parseLine(user("1", "[deck:reply-to a/1 turn 1] The user answers your message:\n> Открыть PR?\n> Да или нет\n\nДа, открывай"));
     expect(b).toMatchObject({ kind: "user", text: "Да, открывай", reply: { quote: "Открыть PR?\nДа или нет" } });
+  });
+});
+
+describe("the user's answers in the owner's chat", () => {
+  const item = (kind: "report" | "assistant", key: string, ts: number, event = "") => ({ kind, key, ts, note: { event } }) as unknown as ChatItem;
+  const items = [item("report", "r1", 10, "a/1"), item("assistant", "m1", 20), item("report", "r2", 30, "b/1"), item("assistant", "m2", 40)];
+  const rep = (...replies: { text: string; at: number }[]) => ({ replies: replies.map((r) => ({ ...r, quote: "" })) }) as unknown as Report;
+  const placed = (all: Record<string, Report>) => [...repliesUnder(items, all)].map(([k, l]) => [k, l.map((r) => r.text)]);
+  it("stand at their time, not under the report they answer", () => {
+    expect(placed({ "a/1": rep({ text: "late", at: 50 }, { text: "early", at: 21 }), "b/1": rep({ text: "mid", at: 45 }) }))
+      .toEqual([["m1", ["early"]], ["m2", ["mid", "late"]]]);
+  });
+  it("never over their report, and not at all while it is not loaded", () => {
+    expect(placed({ "b/1": rep({ text: "x", at: 5 }), "z/1": rep({ text: "y", at: 50 }) })).toEqual([["r2", ["x"]]]);
+  });
+  it("stay the same objects when the reports are read again", () => {
+    const known = new Map();
+    const one = repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0];
+    expect(repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0]).toBe(one);
   });
 });
