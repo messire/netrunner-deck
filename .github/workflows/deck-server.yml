@@ -63,9 +63,12 @@ jobs:
       - name: aarch64 linker
         if: matrix.arch == 'aarch64'
         run: echo "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=aarch64-linux-gnu-gcc" >> "$GITHUB_ENV"
-      - name: Test deck-agent and deck-accounts
+      - name: Test Deck's own crates
         if: matrix.arch == 'x86_64'
-        run: cargo test --locked -p deck-agent -p deck-accounts
+        env:
+          # The isolation of bots is tested for real, never skipped.
+          DECK_NEEDS_WALLS: "1"
+        run: cargo test --locked -p deck-agent -p deck-accounts -p deck-constructs
       - name: Build
         env:
           HERDR_BUILD_COMMIT: ${{ github.sha }}

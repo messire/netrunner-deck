@@ -1,0 +1,16 @@
+[package]
+name = "deck-constructs"
+version = "0.1.0"
+edition = "2021"
+description = "Constructs (bots) of one deck-server node: registry, schedule, isolation, events without duplicates"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+# Cron in a named time zone, with its daylight-saving rules, on every platform (Windows has no tz database).
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-bundle-always"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

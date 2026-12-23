@@ -1,0 +1,293 @@
+//! One program of a bot, from start to end: clean environment, isolation
+//! (`sandbox`), time and output limits, the whole process tree gone
+//! afterwards, secrets out of everything that is kept.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+use crate::sandbox::{self, Walls};
+
+/// Marks every process of a bot, so one that slipped away is found.
+pub const MARK_ENV: &str = "DECK_CONSTRUCT_RUN";
+/// Variables the node sets itself: a bot cannot name a secret like them.
+pub const RESERVED_ENV: &[&str] = &[
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    "LANG",
+    "LD_PRELOAD",
+    "LD_LIBRARY_PATH",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "PATHEXT",
+    "BOT_DATA",
+    "BOT_STEP",
+    "BOT_TRIAL",
+    MARK_ENV,
+];
+/// How much of what a program said is kept with its run.
+pub const LOG_KEPT: usize = 4000;
+const LINE_MAX: usize = 256 * 1024;
+
+pub struct Job<'a> {
+    pub argv: &'a [String],
+    /// The package, read-only to it, and its working folder.
+    pub package: &'a Path,
+    /// The one folder it may write.
+    pub data: &'a Path,
+    pub step: &'static str,
+    pub trial: bool,
+    pub input: String,
+    pub secrets: &'a [(String, String)],
+    pub walls: Walls,
+    pub timeout: Option<Duration>,
+    pub output_max: u64,
+    pub mark: &'a str,
+    pub stop: Arc<AtomicBool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum End {
+    Exit(i32),
+    /// Killed by a signal, or without a code.
+    Killed,
+    Timeout,
+    TooMuchOutput,
+    /// Paused, stopped or the node goes down.
+    Stopped,
+}
+
+#[derive(Debug)]
+pub struct Outcome {
+    pub end: End,
+    /// The end of its error output, without secrets.
+    pub log: String,
+}
+
+/// `text` without the values of `secrets`.
+pub fn redact(text: &str, secrets: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    let mut values: Vec<&(String, String)> = secrets.iter().filter(|(_, v)| v.len() >= 4).collect();
+    // The longest first: one may be a part of another.
+    values.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+    for (name, value) in values {
+        out = out.replace(value.as_str(), &format!("[{name}]"));
+    }
+    out
+}
+
+fn tail(text: &str, max: usize) -> String {
+    let t = text.trim();
+    let mut start = t.len().saturating_sub(max);
+    while !t.is_char_boundary(start) {
+        start += 1;
+    }
+    if start > 0 {
+        format!("…{}", &t[start..])
+    } else {
+        t.to_string()
+    }
+}
+
+fn environment(command: &mut Command, job: &Job) {
+    command.env_clear();
+    for name in ["PATH", "LANG", "SYSTEMROOT", "COMSPEC", "PATHEXT"] {
+        if let Some(v) = std::env::var_os(name) {
+            command.env(name, v);
+        }
+    }
+    // Its home is its own folder: no profile, no sign-in of the user.
+    for name in ["HOME", "USERPROFILE", "TMPDIR", "TEMP", "TMP", "BOT_DATA"] {
+        command.env(name, job.data);
+    }
+    command.env("BOT_STEP", job.step);
+    if job.trial {
+        command.env("BOT_TRIAL", "1");
+    }
+    command
+        .env("PYTHONDONTWRITEBYTECODE", "1")
+        .env("PYTHONUNBUFFERED", "1");
+    for (name, value) in job.secrets {
+        command.env(name, value);
+    }
+    command.env(MARK_ENV, job.mark);
+}
+
+/// The program as a path: one of the package, else from the node's `PATH`.
+fn program(name: &str, package: &Path) -> Result<PathBuf, String> {
+    let own = package.join(name);
+    if (name.contains('/') || name.contains('\\')) && own.is_file() {
+        return Ok(own);
+    }
+    if Path::new(name).is_absolute() {
+        return Ok(PathBuf::from(name));
+    }
+    let names: Vec<String> = if cfg!(windows) {
+        ["", ".exe"].iter().map(|e| format!("{name}{e}")).collect()
+    } else {
+        vec![name.to_string()]
+    };
+    std::env::var_os("PATH")
+        .iter()
+        .flat_map(std::env::split_paths)
+        .flat_map(|dir| names.iter().map(move |n| dir.join(n)))
+        .find(|p| p.is_file())
+        .ok_or_else(|| format!("{name} is not on this node"))
+}
+
+/// Can `name` be started here?
+pub fn has_program(name: &str, package: &Path) -> bool {
+    program(name, package).is_ok_and(|p| p.is_file())
+}
+
+/// Runs `job`; every line of its output goes to `on_line` as it comes,
+/// without secrets. An error: it could not be started at all.
+pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> {
+    let exe = program(&job.argv[0], job.package)?;
+    let mut command = Command::new(&exe);
+    command
+        .args(&job.argv[1..])
+        .current_dir(job.package)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    environment(&mut command, job);
+    let held = sandbox::raise(&mut command, &job.walls, &exe, job.package, job.data)?;
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("{}: {e}", job.argv[0]))?;
+    let tree = held.hold(&child)?;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let mut stdin = child.stdin.take();
+    let input = job.input.clone();
+    // Its own thread: a program that never reads must not hold the node.
+    std::thread::spawn(move || {
+        if let Some(mut s) = stdin.take() {
+            let _ = s.write_all(input.as_bytes());
+        }
+    });
+    let out = child.stdout.take().ok_or("no output pipe")?;
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(out);
+        loop {
+            let mut line = Vec::new();
+            match reader
+                .by_ref()
+                .take(LINE_MAX as u64)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(n) if n > 0 && tx.send(line).is_ok() => {}
+                _ => break,
+            }
+        }
+    });
+    let mut err = child.stderr.take().ok_or("no error pipe")?;
+    let (etx, erx) = mpsc::channel();
+    std::thread::spawn(move || {
+        // Only the end is kept, but all of it is read: a full pipe would stop the program.
+        let (mut kept, mut buf) = (Vec::new(), [0u8; 8192]);
+        while let Ok(n) = err.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            kept.extend_from_slice(&buf[..n]);
+            if kept.len() > LOG_KEPT * 8 {
+                kept.drain(..kept.len() - LOG_KEPT * 4);
+            }
+        }
+        let _ = etx.send(kept);
+    });
+
+    let started = Instant::now();
+    let mut read = 0u64;
+    let end = loop {
+        match rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(line) => {
+                read += line.len() as u64;
+                if read > job.output_max && job.timeout.is_some() {
+                    break End::TooMuchOutput;
+                }
+                let text = String::from_utf8_lossy(&line);
+                on_line(redact(text.trim_end(), job.secrets).as_str());
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                std::thread::sleep(Duration::from_millis(20))
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if job.stop.load(Ordering::Relaxed) {
+            break End::Stopped;
+        }
+        if job.timeout.is_some_and(|t| started.elapsed() >= t) {
+            break End::Timeout;
+        }
+        if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
+            // What it said last is still in the pipe.
+            while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+                read += line.len() as u64;
+                if read > job.output_max && job.timeout.is_some() {
+                    break;
+                }
+                on_line(redact(String::from_utf8_lossy(&line).trim_end(), job.secrets).as_str());
+            }
+            if read > job.output_max && job.timeout.is_some() {
+                break End::TooMuchOutput;
+            }
+            break status.code().map_or(End::Killed, End::Exit);
+        }
+    };
+    finish(&mut child, tree, job.mark, matches!(end, End::Stopped));
+    let log = erx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    let log = tail(
+        &redact(&String::from_utf8_lossy(&log), job.secrets),
+        LOG_KEPT,
+    );
+    Ok(Outcome { end, log })
+}
+
+/// Ends what is left of the tree. `gently`: it may finish first (2 s).
+fn finish(child: &mut Child, tree: sandbox::Tree, mark: &str, gently: bool) {
+    if gently && matches!(child.try_wait(), Ok(None)) {
+        tree.ask();
+        let until = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < until && matches!(child.try_wait(), Ok(None)) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+    tree.kill();
+    let _ = child.kill();
+    let _ = child.wait();
+    sandbox::sweep(mark);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_secret_never_stays_in_a_text() {
+        let s = vec![
+            ("GH".to_string(), "tok-12345".to_string()),
+            ("LONG".to_string(), "tok-12345-and-more".to_string()),
+        ];
+        assert_eq!(
+            redact("a tok-12345-and-more b tok-12345", &s),
+            "a [LONG] b [GH]"
+        );
+        // Too short to be told from ordinary text.
+        assert_eq!(redact("abc", &[("X".into(), "abc".into())]), "abc");
+    }
+
+    #[test]
+    fn the_end_of_a_log_on_a_character() {
+        assert_eq!(tail("привет", 4), "…ет");
+        assert_eq!(tail(" ok ", 9), "ok");
+    }
+}
