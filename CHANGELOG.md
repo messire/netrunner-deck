@@ -3,6 +3,8 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- A run that was open before a deck-server update, or before MAKE MAIN, now gets the current rules when it is continued. Claude Code kept the rules of its first message, so an older MAIN did not know of constructs and made a chat that wakes itself instead of a bot. Needs the updated deck-server.
+- A run can no longer hand a worker a `/loop` where a construct is meant: it is told to make a construct, which shows in CONSTRUCTS and goes on without the chat.
 - MAIN chats: a task is two messages, that it was handed on and its result. A worker that waits for its subagents or for runs it started no longer reports each time one of them finishes; the result comes once, when all of it is done. Chats from before the update show only the latest report per task, too. Needs the updated deck-server.
 - What you ask a worker in its own chat stays there: MAIN hears nothing of it. A REPLY from the MAIN chat, or a new message of MAIN to that worker, brings its result to MAIN as before.
 - MAIN chats no longer show the steps in which MAIN deals with its workers, unless one failed.

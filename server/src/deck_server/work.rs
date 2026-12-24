@@ -46,9 +46,9 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 use deck_agent::work::{
-    isolation_conflict, limits_text, list_text, meter_text, parse, same_dir, session_with_key,
-    state_of, task_file_name, task_record, task_text, title_of, title_problem, wait_code,
-    worktree_branch, Args,
+    isolation_conflict, limits_text, list_text, loop_problem, meter_text, parse, same_dir,
+    session_with_key, state_of, task_file_name, task_record, task_text, title_of, title_problem,
+    wait_code, worktree_branch, Args,
 };
 use serde_json::{json, Value};
 
@@ -239,6 +239,9 @@ fn start(a: &Args) -> Result<Value, String> {
         return Err("the task is empty".into());
     }
     let me = caller();
+    if let Some(why) = me.as_ref().and_then(|_| loop_problem(&task)) {
+        return Err(why);
+    }
     drop_stale_records();
     // One session per piece of work: the live one of this key gets it.
     // Only among the caller's own sessions: two orchestrators may use the
@@ -948,6 +951,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
             "send" => {
                 let text = a.words[1..].join(" ");
+                if let Some(why) = caller().and_then(|_| loop_problem(&text)) {
+                    return Err(why);
+                }
                 let turns = turns_of(&id());
                 let v = call(
                     "deck.agent.send",

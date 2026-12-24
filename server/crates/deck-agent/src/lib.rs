@@ -107,8 +107,17 @@ pub mod proto {
         ResumeAt(&'a str, &'a str),
     }
 
+    /// Claude Code records a conversation's system prompt on its first
+    /// request and sends that record on every resume, whatever
+    /// `--append-system-prompt` says by then: a chat that got an updated
+    /// deck-server, or was made MAIN, would never hear its new rules. So the
+    /// record is off here (as `--system-prompt-snapshot off`, but a version
+    /// that does not know the field ignores it instead of not starting).
     pub fn initialize() -> String {
-        control_request(INIT_REQUEST_ID, json!({ "subtype": "initialize" }))
+        control_request(
+            INIT_REQUEST_ID,
+            json!({ "subtype": "initialize", "systemPromptSnapshot": false }),
+        )
     }
 
     pub fn control_request(request_id: &str, request: Value) -> String {

@@ -311,6 +311,17 @@ If the request says nothing that sets it apart, repeat with --same-title. Nothin
     })
 }
 
+/// Why an agent may not hand `task` to a session: a `/loop` makes a chat that
+/// wakes itself, which ends with that chat and is in no CONSTRUCTS panel.
+pub fn loop_problem(task: &str) -> Option<String> {
+    (task.split_whitespace().next() == Some("/loop")).then(|| {
+        "not handed on: a /loop ends with its chat and the user does not see it among the bots. \
+Something watched or repeated is a construct: give the worker the wish itself (what to watch, what to do, \
+how often) and tell it to begin with `deck-server construct help`"
+            .to_string()
+    })
+}
+
 /// A short tab label from the task.
 pub fn title_of(task: &str) -> String {
     let line = task
@@ -446,6 +457,15 @@ mod tests {
             .contains("--same-title"));
         assert_eq!(title_problem(Some("импортер"), &open, true), None);
         assert_eq!(title_problem(Some("Импортер Meta"), &open, false), None);
+    }
+
+    #[test]
+    fn a_loop_is_not_handed_on() {
+        assert!(loop_problem("/loop 5m /pr-review-bot").is_some());
+        assert!(loop_problem("  /loop").is_some());
+        assert_eq!(loop_problem("Explain what /loop does"), None);
+        assert_eq!(loop_problem("/loops"), None);
+        assert_eq!(loop_problem(""), None);
     }
 
     #[test]

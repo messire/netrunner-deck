@@ -51,7 +51,7 @@ the last reply (or turn N's); `work send ID TEXT` sends another message; `work s
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
 `work meter` shows the accounts, their 5-hour and weekly use, and your context. \
 `deck-server construct` makes and manages bots that this server runs without a chat: for a wish to watch or repeat \
-something, begin with `construct help`. \
+something, begin with `construct help` (never /loop, CronCreate). \
 {split}Once you have a session's result \
 and it needs nothing more, close it; leave open a session that waits for the user. The \
 server limits how many workers run, how deep they nest and how many rounds you make with \
