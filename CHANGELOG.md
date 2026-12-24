@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- With many long sessions Deck no longer hangs and fills the memory after its start or a deck-server restart. The open chat read and drew itself again at every event of every session, and each session replays all of its events to a new window; now it does so only when another chat is shown, and events that come together are drawn once. KEY VAULT and the other pages no longer wait behind that.
 - CYBERWARE: a plugin's switch works at once. Switched on, its startup command starts; switched off or removed, it ends with everything it started, without a restart of the deck-server. One that fails is started again after a pause, and the list shows whether it runs or failed. Needs the updated deck-server.
 - Plugins can take the place of an agent's tools while they are on (`[[deck.replaces]]`, `docs/plugins.md`).
 - Two Slack plugins in `plugins/`, each with its own switch: `slack-send` (agents write as your bot instead of from your account) and `slack-tasks` (what you write to the bot goes to MAIN, the answer comes back in the thread).

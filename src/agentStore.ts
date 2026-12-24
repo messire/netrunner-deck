@@ -6,21 +6,33 @@
  */
 import { createSignal } from "solid-js";
 import { api } from "./api";
-import { clearErrors, foldAgentLine, type AgentLive } from "./agent";
+import { clearErrors, foldLines, type AgentLive } from "./agent";
 import { serverOf } from "./servers";
 
 const [live, setLive] = createSignal<ReadonlyMap<string, AgentLive>>(new Map());
 const watched = new Set<string>();
 let listening: Promise<unknown> | null = null;
 
+/**
+ * Lines not applied yet. A session replays its whole stream to a new
+ * window, thousands of lines from each of dozens of panes: they are folded
+ * together, a frame's worth at a time, so that everything drawn from `live`
+ * is drawn once for all of them and not once for each.
+ */
+let waiting: [pane: string, line: unknown][] = [];
+const FRAME_MS = 16;
+
+function applyWaiting() {
+  const lines = waiting;
+  waiting = [];
+  setLive((m) => foldLines(m, lines.filter(([pane]) => watched.has(pane))));
+}
+
 function listenOnce() {
   listening ??= api.onAgent((pane, line) => {
     if (!watched.has(pane)) return;
-    setLive((m) => {
-      const next = new Map(m);
-      next.set(pane, foldAgentLine(m.get(pane), line));
-      return next;
-    });
+    if (!waiting.length) setTimeout(applyWaiting, FRAME_MS);
+    waiting.push([pane, line]);
   });
   return listening;
 }

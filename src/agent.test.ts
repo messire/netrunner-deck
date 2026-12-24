@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  agentStatus, allow, answerQuestions, applyMsg, askSummary, clearErrors, deny, emptyAgent, foldAgentLine, isHeadlessAgent, nextMode, questionsOf,
+  agentStatus, allow, answerQuestions, applyMsg, askSummary, clearErrors, deny, echoesSince, emptyAgent, foldAgentLine, foldLines, isHeadlessAgent, nextMode, questionsOf,
   type AgentLive,
 } from "./agent";
 
@@ -194,5 +194,28 @@ describe("meter (ADR 0007)", () => {
   it("seeds from the server's summary", () => {
     const a = foldAgentLine(undefined, { result: { epoch: "e", connected: true, meter: { context_window: 200000, five_hour_pct: 12 } } });
     expect(a.meter).toEqual({ contextWindow: 200000, fiveHourPct: 12 });
+  });
+});
+
+describe("many lines at once", () => {
+  it("lines of several panes give what they give one by one, in one map", () => {
+    const lines = stream();
+    const before = new Map([["other", emptyAgent("o")]]);
+    const after = foldLines(before, lines.flatMap((l) => [["a", l], ["b", l]] as const));
+    expect(after.get("a")).toEqual(fold(lines));
+    expect(after.get("b")).toEqual(fold(lines));
+    expect(after.get("other")).toBe(before.get("other"));
+    expect(before.size).toBe(1);
+    expect(foldLines(after, [])).toBe(after);
+  });
+
+  it("no echoed message is lost between two looks", () => {
+    const say = (a: AgentLive, text: string) => applyMsg(a, { type: "user", message: { role: "user", content: text } });
+    const one = say(emptyAgent("e"), "first");
+    const three = say(say(one, "second"), "second");
+    expect(echoesSince(three, 1)).toEqual(["second", "second"]);
+    expect(echoesSince(three, 3)).toEqual([]);
+    // A new session's count begins anew.
+    expect(echoesSince(one, 3)).toEqual(["first"]);
   });
 });
