@@ -107,6 +107,9 @@ async function bot() {
   }
 }
 
+/** The channels agents write in as the bot (config.json of slack-send), or null for all. */
+export const channels = async () => settingsOf((await bot())?.config_dirs ?? []).channels;
+
 /** What the bot remembers, if it can: a message never waits for that. */
 export function memoryOf(persona) {
   try { return persona?.state_dir ? new Memory(persona.state_dir) : null; } catch { return null; }

@@ -270,6 +270,19 @@ it("sends as the bot only while that is switched on, and never hides a failure",
   expect(slack.calls).toHaveLength(before);
 });
 
+it("sends in the channels the user listed only, an answer to a task anywhere", async () => {
+  writeFileSync(join(dir, "config", "config.json"), JSON.stringify({ allow: ["U1"], channels: ["C1"] }));
+  expect(await run("../slack-send/send.mjs", ["--channel", "C1"], "hello").code).toBe(0);
+  for (const args of [["--channel", "C2"], ["--channel", "C2", "--react", "eyes", "--ts", "1.1"]]) {
+    const other = run("../slack-send/send.mjs", args, "hello");
+    expect(await other.code).toBe(1);
+    expect(other.err).toContain("nothing was sent: the user lets the bot write in C1 only");
+  }
+  writeFileSync(join(dir, "t.json"), JSON.stringify({ id: "x", channel: "C3", ts: "1.1", thread: "1.1", text: "x", files: [], at: 1 }));
+  expect(await run("reply.mjs", [join(dir, "t.json")], "done").code).toBe(0);
+  expect(slack.said().map((m) => m.channel)).toEqual(["C1", "C3"]);
+});
+
 it("the persona is in every message of the bot while it is on, from the next one after a change", async () => {
   const send = async (...args) => { const p = run("../slack-send/send.mjs", ["--channel", "C1", ...args.slice(1)], args[0]); expect(await p.code).toBe(0); return [slack.said().at(-1).markdown_text, p.out]; };
   const PLAIN = "The report for `main` is ready.";
