@@ -51,6 +51,8 @@ const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})/;
 const QUOTE = /^\s*>/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)\n?$/;
+/** A section's head that is only bold: **4. Access** — …, **Logs:** … */
+const LABEL = /^\*\*(?:\d+[.)]|[^*\n]+(?::\*\*|\*\*\s*(?:[:—–]|-\s)))/;
 /** A line of a log, a trace, a query, a record: not prose, whatever words it holds. */
 const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}\]]|\[(?!(?:[^[\]\n]|\[[^[\]\n]*\])+\][([])|<(?![@#!]|https?:|mailto:)|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
 /** The line under a table's head: from there to the next empty line all is the table, with outer bars or without. */
@@ -241,7 +243,7 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
   for (const piece of all) {
     // Points of a list and headings are the facts of a message: in other words
     // they soon say something else, and no check here would see it.
-    if (!piece.prose || piece.lead || /[⟦⟧]/.test(piece.body)) continue;
+    if (!piece.prose || piece.lead || LABEL.test(piece.body) || /[⟦⟧]/.test(piece.body)) continue;
     const shielded = shield(piece.body);
     // One word, or nothing but marks and numbers, has no voice.
     if ((shielded.text.match(/\p{L}{2,}/gu) ?? []).length < 2) continue;

@@ -171,7 +171,7 @@ describe("the persona of the bot", () => {
   it("lets a paragraph end in a signature of its own line; points and headings are never asked for", async () => {
     const ask = model((b) => `${b}\n\nYours, the bot`);
     expect((await restyle("It is all done.", "calm", ask)).text).toBe("It is all done.\n\nYours, the bot");
-    for (const text of ["- one thing is done", "# The whole report"]) expect(await restyle(text, "calm", ask)).toEqual({ text, why: null, left: [] });
+    for (const text of ["- one thing is done", "# The whole report", "**4. Access** for the partners is given back", "**Logs** — kept for a year", "**Next steps:** none for today"]) expect(await restyle(text, "calm", ask)).toEqual({ text, why: null, left: [] });
   });
 
   it("a block the model leaves out stays, and one it was not given is not taken", async () => {
