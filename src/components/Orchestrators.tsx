@@ -3,7 +3,7 @@ import { kept } from "../kept";
 import Reveal from "./Reveal";
 import type { Pane, Tree } from "../api";
 import {
-  buildOrchestra, cardActive, chainOf, chatActive, chatsOf, matches, needsUser, shortPath, whereOf,
+  buildOrchestra, cardActive, cardShown, chainOf, chatActive, chatsOf, matches, needsUser, shortPath, whereOf,
   type Card, type CellState, type Chat,
 } from "../orchestra";
 import { lexicon } from "../lexicon";
@@ -25,7 +25,7 @@ interface Props {
   sections: OrchestraSection[];
   /** More than one server: each in its own fold, as in REPOSITORIES. */
   multi: boolean;
-  /** RUNS' filter: everything, or only what works, waits or failed. */
+  /** RUNS' filter: everything, or only what works, waits or failed (a MAIN is always listed). */
   mode: "active" | "all";
   selectedPane: string | null;
   onSelectPane: (paneId: string) => void;
@@ -99,7 +99,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
   const toggleSolo = () => setFlag(`solo:${q.sec.id}`, soloOpen());
   /** Standalone chats (and workers under them) that need the user: told on the header while the list is folded. */
   const soloAlarm = createMemo(() => standalone().reduce((n, x) => n + (needsUser(x.chat) ? 1 : 0) + (x.card?.problems.length ?? 0), 0));
-  const shown = (k: Card) => p.mode === "all" || cardActive(k);
+  const shown = (k: Card) => p.mode === "all" || cardShown(k);
   const allProblems = createMemo(() => {
     const seen = new Set<string>();
     const out: Chat[] = [];

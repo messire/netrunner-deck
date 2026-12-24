@@ -177,6 +177,9 @@ export const chatActive = (c: Chat): boolean => c.state === "run" || c.state ===
 /** Busy or waiting: the chat itself or anything under it works, waits or failed. */
 export const cardActive = (k: Card): boolean => (!!k.chat && chatActive(k.chat)) || k.members.some(chatActive);
 
+/** What RUNS' ACTIVE filter keeps in the MAIN group: every MAIN (the way into its chat, asleep or not), else busy or waiting cards. */
+export const cardShown = (k: Card): boolean => !!k.chat?.main || cardActive(k);
+
 /** The chain of owners above a chat, top first (names). */
 export function chainOf(chats: ReadonlyMap<string, Chat>, c: Chat): string[] {
   const out: string[] = [];

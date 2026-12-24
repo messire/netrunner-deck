@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AgentStatus, Role, Tree } from "./api";
-import { buildOrchestra, cardActive, chainOf, chatsOf, loadView, matches, saveView, shortPath, stateOf, VIEW_KEY } from "./orchestra";
+import { buildOrchestra, cardActive, cardShown, chainOf, chatsOf, loadView, matches, saveView, shortPath, stateOf, VIEW_KEY } from "./orchestra";
 
 /** A tree of chats: `[id, status, role?]`, each alone in its tab; `shells` adds plain terminals. */
 function tree(chats: [string, AgentStatus, Partial<Role>?][], shells: string[] = []): Tree {
@@ -94,6 +94,16 @@ describe("ORCHESTRATORS", () => {
       ["f", "idle", { main: true, failed: true }],
     ]));
     expect(o.mains.map(cardActive)).toEqual([true, false, true]);
+  });
+
+  it("ACTIVE never hides a MAIN, asleep or without workers; a sleeping group without an owner goes", () => {
+    const o = buildOrchestra(tree([
+      ["m", "idle", { main: true }],
+      ["q", "idle", { main: true }], ["qw", "idle", { started_by: "q" }],
+      ["lost", "idle", { started_by: "gone" }],
+    ]));
+    expect(o.mains.map(cardShown)).toEqual([true, true]);
+    expect(cardShown(o.orphans!)).toBe(false);
   });
 
   it("scales to hundreds of workers without double counting", () => {
