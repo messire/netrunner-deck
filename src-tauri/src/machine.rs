@@ -93,6 +93,10 @@ pub const METHODS: &[&str] = &[
     "plugin.enable",
     "plugin.disable",
     "plugin.log.list",
+    // The persona of the bots its plugins send as (ADR 0015).
+    "deck.persona.list",
+    "deck.persona.set",
+    "deck.persona.preview",
 ];
 
 /// `server` meaning this computer itself, with or without a server on it:

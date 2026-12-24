@@ -54,6 +54,7 @@ export const standard: Vocabulary = {
     /** "COMMAND GUARDS" wraps in the PREFERENCES list. */
     ice: "GUARDS",
     cyberware: "PLUGINS",
+    persona: "PERSONA",
     appearance: "APPEARANCE",
   }),
 

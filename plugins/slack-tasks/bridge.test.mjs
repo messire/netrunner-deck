@@ -66,13 +66,18 @@ function fakeSlack() {
 }
 
 function fakeDeck() {
-  const d = { agents: [], sent: [], enabled: true };
+  const d = { agents: [], sent: [], enabled: true, persona: { enabled: false, text: "" }, asks: [], reports: [], fail: null };
   d.server = net((c) => {
     c.on("error", () => {});
     c.on("data", (line) => {
       const { id, method, params } = JSON.parse(line);
       if (method === "deck.agent.send") d.sent.push(params);
-      const result = { "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
+      if (method === "deck.persona.report") d.reports.push(params);
+      if (method === "deck.ask") d.asks.push(params);
+      const error = d.fail?.[method];
+      if (error) { c.end(`${JSON.stringify({ id, error })}\n`); return; }
+      const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `Indeed, ${b}`])));
+      const result = { "deck.persona.get": d.persona, "deck.ask": method === "deck.ask" && { text: styled() }, "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
       c.end(`${JSON.stringify({ id, result })}\n`);
     });
   });
@@ -261,6 +266,78 @@ it("sends as the bot only while that is switched on, and never hides a failure",
   expect(await off.code).toBe(1);
   expect(off.err).toContain("switched off");
   expect(slack.calls).toHaveLength(before);
+});
+
+it("the persona is in every message of the bot while it is on, from the next one after a change", async () => {
+  const send = async (...args) => { const p = run("../slack-send/send.mjs", ["--channel", "C1", ...args.slice(1)], args[0]); expect(await p.code).toBe(0); return [slack.said().at(-1).markdown_text, p.out]; };
+  const PLAIN = "The report for `main` is ready.";
+  // Off, or on without a text: nothing is asked.
+  expect((await send(PLAIN))[0]).toBe(PLAIN);
+  deck.persona = { enabled: true, text: " \n" };
+  expect((await send(PLAIN))[0]).toBe(PLAIN);
+  expect(deck.asks).toEqual([]);
+
+  deck.persona = { enabled: true, text: "calm" };
+  expect((await send(PLAIN))[0]).toBe(`Indeed, ${PLAIN}`);
+  expect(deck.asks[0]).toMatchObject({ within_ms: 5000 });
+  expect(deck.asks[0].system).toContain("calm");
+  expect(deck.reports.at(-1).error).toBeUndefined();
+  deck.persona = { enabled: true, text: "loud" };
+  await send(PLAIN);
+  expect(deck.asks[1].system).toContain("loud");
+  expect(deck.asks[1].system).not.toContain("calm");
+  expect((await send(PLAIN, "--verbatim"))[0]).toBe(PLAIN);
+  expect(deck.asks).toHaveLength(2);
+  await send(PLAIN, "--rules", "no jokes");
+  expect(JSON.parse(deck.asks[2].prompt).rules).toBe("no jokes");
+
+  // Its failure is told, and never holds the message back.
+  deck.fail = { "deck.ask": { code: "timeout", message: "no answer within 5 seconds" } };
+  const [text, out] = await send(PLAIN);
+  expect(text).toBe(PLAIN);
+  expect(out).toContain("sent without the bot's persona: no answer within 5 seconds");
+  expect(deck.reports.at(-1).error).toBe("no answer within 5 seconds");
+  // A deck-server that has no personas yet.
+  deck.fail = { "deck.persona.get": { code: "invalid_request", message: "invalid request: unknown variant `deck.persona.get`" } };
+  expect(await send(PLAIN)).toEqual([PLAIN, "sent as the bot (ts 9.9)\n"]);
+
+  deck.fail = null;
+  deck.persona = { enabled: false, text: "loud" };
+  const asked = deck.asks.length;
+  expect((await send(PLAIN))[0]).toBe(PLAIN);
+  expect(deck.asks).toHaveLength(asked);
+});
+
+it("the bridge's own phrases and an answer have it, the task given to MAIN does not", async () => {
+  deck.persona = { enabled: true, text: "a very secret manner" };
+  run("bridge.mjs");
+  await until("it listens", () => slack.sockets.length);
+  slack.event("e1", task);
+  await until("it says so", () => slack.said().length);
+  slack.event("e2", { ...task, ts: "2.2" });
+  await until("it says so again", () => slack.said().length === 2);
+  for (const { markdown_text } of slack.said()) expect(markdown_text).toMatch(/^Indeed, No MAIN is open/);
+  // The phrase is asked for once.
+  expect(deck.asks).toHaveLength(1);
+
+  deck.agents = [MAIN];
+  await until("MAIN has both", () => deck.sent.length === 2);
+  for (const { text } of deck.sent) {
+    expect(text.startsWith("collect the report\n")).toBe(true);
+    expect(text).toContain("--verbatim");
+    expect(text).not.toContain("secret manner");
+  }
+  const [, , file] = /node "([^"]+)" "([^"]+)"/.exec(deck.sent[0].text);
+  const reply = run("reply.mjs", [file], "The rows are in.");
+  expect(await reply.code).toBe(0);
+  expect(slack.said().at(-1)).toEqual({ channel: "C1", thread_ts: "1.1", markdown_text: "Indeed, The rows are in." });
+});
+
+it("the preview shows the styled text with a persona that is not saved, and sends nothing", async () => {
+  const p = run("../slack-common/preview.mjs", [], JSON.stringify({ text: "calm", message: "All of it is done." }));
+  expect(await p.code).toBe(0);
+  expect(JSON.parse(p.out)).toMatchObject({ text: "Indeed, All of it is done.", why: null, left: [], ms: expect.any(Number) });
+  expect(slack.calls).toEqual([]);
 });
 
 it("the module names the connector's tools that write as the user, not a draft or reading", () => {

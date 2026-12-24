@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { APP, BOT, key, say, server, slack } from "../slack-common/slack.mjs";
+import { APP, BOT, hasPersona, key, say, server, slack } from "../slack-common/slack.mjs";
 import { Tasks } from "./store.mjs";
 import { WORDS, due, message, pickMain, taskOf } from "./tasks.mjs";
 
@@ -26,7 +26,7 @@ function config() {
   let c;
   try { c = JSON.parse(readFileSync(path, "utf8")); } catch (e) { throw new Error(`${path}: ${e.message}`); }
   if (!Array.isArray(c.allow) || !c.allow.length) throw new Error(`${path}: "allow" needs the Slack ids (U…) of those whose tasks are taken`);
-  return { allow: c.allow, main: c.main ?? null, words: WORDS[c.lang] ?? WORDS.en };
+  return { allow: c.allow, main: c.main ?? null, lang: c.lang in WORDS ? c.lang : "en" };
 }
 
 if (!globalThis.WebSocket) throw new Error(`Node 22 or newer is needed, this is ${process.version}`);
@@ -35,6 +35,10 @@ const appToken = key(APP);
 const me = (await slack("auth.test", {}, key(BOT))).user_id;
 const tasks = new Tasks(process.env.HERDR_PLUGIN_STATE_DIR);
 const seen = new Map();
+
+/** One of the bridge's own phrases into the task's thread. */
+const tell = (task, word) => quietly(say({ channel: task.channel, thread: task.thread, text: WORDS[settings.lang][word], phrase: { dir: process.env.HERDR_PLUGIN_STATE_DIR, lang: settings.lang } })
+  .then(({ note }) => { if (note) log(note); }));
 
 /** A word in the thread or a mark is a courtesy: its failure stops nothing. */
 const quietly = (promise) => promise.catch((e) => log(e.message));
@@ -96,12 +100,13 @@ async function keepListening(now) {
 async function give(task, agents) {
   const main = pickMain(agents, settings.main);
   if (!main) {
-    if (tasks.tell(task.id, "noMain")) quietly(say({ ...task, files: [], text: settings.words.noMain }));
+    if (tasks.tell(task.id, "noMain")) tell(task, "noMain");
     return;
   }
+  const styled = await hasPersona();
   // Noted first: after a crash in between, it is not given a second time.
   if (!tasks.give(task.id, { main: main.pane_id, server: process.env.HERDR_SOCKET_PATH })) return;
-  const text = message(task, `node "${ROOT}/reply.mjs" "${tasks.path(task.id).replaceAll("\\", "/")}"`);
+  const text = message(task, `node "${ROOT}/reply.mjs" "${tasks.path(task.id).replaceAll("\\", "/")}"`, styled);
   try {
     // No `from`: only the user's own words get here, they count as theirs.
     await server("deck.agent.send", { pane_id: main.pane_id, text });
@@ -134,7 +139,7 @@ async function tick() {
       if (task.given.server !== process.env.HERDR_SOCKET_PATH) continue;
       if (!seen.has(task.id)) seen.set(task.id, {});
       const word = due(task, agents, now, seen.get(task.id));
-      if (word && tasks.tell(task.id, word)) quietly(say({ ...task, files: [], text: settings.words[word] }));
+      if (word && tasks.tell(task.id, word)) tell(task, word);
     }
   } catch (e) {
     log(e.message);

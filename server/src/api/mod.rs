@@ -1,11 +1,13 @@
 pub(crate) mod accounts;
 pub(crate) mod agent;
+pub(crate) mod ask;
 pub mod client;
 pub(crate) mod construct;
 mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod machine;
 pub(crate) mod orchestra;
+pub(crate) mod persona;
 pub mod schema;
 mod server;
 mod status;

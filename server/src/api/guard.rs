@@ -77,7 +77,15 @@ fn replacements() -> Vec<Replacement> {
         .filter(|plugin| plugin.enabled)
         .flat_map(|plugin| {
             let manifest = std::fs::read_to_string(&plugin.manifest_path).unwrap_or_default();
-            replaces_in(&manifest, &plugin.plugin_id, &plugin.plugin_root)
+            let mut replaces = replaces_in(&manifest, &plugin.plugin_id, &plugin.plugin_root);
+            if !replaces.is_empty() {
+                if let Some(more) = crate::api::persona::told_to_agents(&manifest) {
+                    for r in &mut replaces {
+                        r.instead = format!("{}\n{more}", r.instead.trim_end());
+                    }
+                }
+            }
+            replaces
         })
         .collect()
 }

@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { WITHIN_MS, restyle, restylePhrase, unmarked } from "./persona.mjs";
 
 const API = process.env.DECK_SLACK_API ?? "https://slack.com/api/";
 /** Slack takes 12000 characters of Markdown in one message. */
@@ -80,10 +81,52 @@ export function parts(text, max = PART) {
   return out;
 }
 
-/** Writes as the bot; files go under the text. Gives the first message's ts, if there was a text. */
-export async function say({ channel, thread, text = "", files = [] }) {
+/** The bot whose persona this is (`[deck.persona]` in both manifests). */
+const GROUP = "deck.slack-bot";
+
+/** The question to the model, by the deck-server and on the machine's subscription. */
+export const ask = ({ system, prompt }, within = WITHIN_MS) =>
+  server("deck.ask", { system, prompt, model: "sonnet", within_ms: within }, within + 5000).then((r) => r.text);
+
+/** Whether the bot has a persona now. */
+export const hasPersona = () =>
+  server("deck.persona.get", { group: GROUP }).then((p) => p.enabled && Boolean(p.text?.trim()), () => false);
+
+/**
+ * The text as it goes out: in the persona's voice while that is on. Without
+ * one, nothing is asked and nothing changes. A failure never holds the
+ * message back: it goes out plain, and `note` says why.
+ */
+async function voiced(text, { verbatim, rules, phrase }) {
+  const plain = unmarked(text);
+  if (!text || verbatim) return { text: plain };
+  let persona;
+  try {
+    persona = await server("deck.persona.get", { group: GROUP });
+  } catch (e) {
+    // A deck-server from before the persona does not know the question.
+    if (/unknown (variant|method)|invalid request/i.test(e.message)) return { text: plain };
+    return { text: plain, note: `the bot's persona is not known: ${e.message}` };
+  }
+  if (!persona.enabled || !persona.text?.trim()) return { text: plain };
+  const done = phrase
+    ? await restylePhrase(text, persona.text, ask, phrase)
+    : await restyle(text, persona.text, ask, { rules });
+  server("deck.persona.report", { group: GROUP, error: done.why ?? undefined }).catch(() => {});
+  return { text: done.text, note: done.why ? `sent without the bot's persona: ${done.why}` : null };
+}
+
+/**
+ * Writes as the bot; files go under the text. Every message of the bot goes
+ * out here, so this is where it gets its persona. `rules`: what the user
+ * asked of this message; `verbatim`: the text as it is; `phrase` ({dir,
+ * lang}): a fixed one of the plugin. Gives the first message's `ts`, if there
+ * was a text, and a `note` when the persona could not be applied.
+ */
+export async function say({ channel, thread, text: written = "", files = [], ...how }) {
   // Read before anything is sent: a wrong path must not leave half a message.
   const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
+  const { text, note } = await voiced(written, how);
   let ts;
   let where = channel;
   // Only a message opens the direct chat with a user under the bot's scopes,
@@ -106,18 +149,18 @@ export async function say({ channel, thread, text = "", files = [] }) {
     }
     await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
   }
-  return ts;
+  return { ts, note };
 }
 
 /** One request to the deck-server this runs under. */
-export function server(method, params = {}) {
+export function server(method, params = {}, within = 15_000) {
   const path = process.env.HERDR_SOCKET_PATH;
   if (!path) return Promise.reject(new Error("HERDR_SOCKET_PATH is not set: this runs under a deck-server only"));
   return new Promise((resolve, reject) => {
     const socket = connect(process.platform === "win32" ? `\\\\.\\pipe\\${path}` : path);
     let text = "";
     socket.setEncoding("utf8");
-    socket.setTimeout(15_000, () => socket.destroy(new Error("deck-server does not answer")));
+    socket.setTimeout(within, () => socket.destroy(new Error("deck-server does not answer")));
     socket.on("connect", () => socket.write(`${JSON.stringify({ id: "slack", method, params })}\n`));
     socket.on("data", (chunk) => {
       text += chunk;
@@ -150,12 +193,13 @@ export async function stdin() {
   return text.replace(/^\uFEFF/, "").trim();
 }
 
-/** `--name value` pairs (a name in `many` may repeat) and what stands outside them. */
-export function args(argv, names, many = []) {
+/** `--name value` pairs (a name in `many` may repeat, one in `flags` has no value) and what stands outside them. */
+export function args(argv, names, many = [], flags = []) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].startsWith("--") ? argv[i].slice(2) : null;
     if (name === null) { out._.push(argv[i]); continue; }
+    if (flags.includes(name)) { out[name] = true; continue; }
     if (!names.includes(name) && !many.includes(name)) throw new Error(`unknown option --${name}`);
     const value = argv[++i];
     if (value === undefined) throw new Error(`--${name} needs a value`);

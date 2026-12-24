@@ -13,3 +13,11 @@ instead = """
 Nothing was sent. On this machine agents write in Slack as the bot, not from the user's account. Send it with this command, the text (Markdown) on standard input:
 node "{root}/send.mjs" --channel ID [--thread TS] [--file PATH]
 ID is a channel's (C...) or a person's (U...). A reaction: node "{root}/send.mjs" --channel ID --react NAME --ts TS. The bot cannot schedule a message. If it fails, tell the user why; do not look for another way to send from their account."""
+
+# Both Slack plugins write as one bot, which has one persona.
+[deck.persona]
+group = "deck.slack-bot"
+title = "Slack bot"
+preview = ["node", "../slack-common/preview.mjs"]
+agents = """
+Write it plainly: the bot's tone is added on the way to Slack. --verbatim sends the text as it is, [[verbatim]]...[[/verbatim]] keeps a part of it, --rules TEXT passes on what the user asked of the wording."""

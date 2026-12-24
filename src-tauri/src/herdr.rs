@@ -37,11 +37,17 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// transcripts on a busy node) can take well over [`CALL_TIMEOUT`].
 pub const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// CYBERWARE's PREVIEW waits for the model; the server gives it 40 seconds.
+const PREVIEW_TIMEOUT: Duration = Duration::from_secs(45);
+
 /// How long one request may take: [`SCAN_TIMEOUT`] for the archive scan,
+/// [`PREVIEW_TIMEOUT`] for a persona's preview,
 /// [`CALL_TIMEOUT`] for everything else.
 pub fn deadline_for(method: &str) -> Duration {
     if method == "deck.archive.scan" {
         SCAN_TIMEOUT
+    } else if method == "deck.persona.preview" {
+        PREVIEW_TIMEOUT
     } else {
         CALL_TIMEOUT
     }
