@@ -52,6 +52,7 @@ export interface PluginLog {
   plugin_id: string;
   event?: string | null;
   action_id?: string | null;
+  command?: string[];
   status: string;
   started_unix_ms: number;
   exit_code?: number | null;
@@ -67,12 +68,18 @@ export function pluginHooks(p: PluginInfo): string {
   return [...new Set(events)].concat(actions.length ? [`${actions.length} action${actions.length > 1 ? "s" : ""}`] : []).join(" · ");
 }
 
-/** Pure. How the startup command of a switched-on plugin does, from its newest log; null when it has none. */
+/** Pure. How the startup commands of a switched-on plugin do, each by its newest log: one that failed shows before those that run; null when none does either. */
 export function pluginState(p: PluginInfo, logs: PluginLog[]): "running" | "failed" | null {
   if (!p.enabled) return null;
-  const last = logs.filter((l) => l.plugin_id === p.plugin_id && l.event === "startup")
-    .reduce<PluginLog | null>((a, b) => (a && a.started_unix_ms > b.started_unix_ms ? a : b), null);
-  return last?.status === "running" || last?.status === "failed" ? last.status : null;
+  const last = new Map<string, PluginLog>();
+  for (const l of logs) {
+    if (l.plugin_id !== p.plugin_id || l.event !== "startup") continue;
+    const command = JSON.stringify(l.command ?? []);
+    const seen = last.get(command);
+    if (!seen || seen.started_unix_ms <= l.started_unix_ms) last.set(command, l);
+  }
+  const states = [...last.values()].map((l) => l.status);
+  return states.includes("failed") ? "failed" : states.includes("running") ? "running" : null;
 }
 
 /** Pure. The last lines of a plugin's command logs, newest first. */
