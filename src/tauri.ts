@@ -272,6 +272,8 @@ const fake = (() => {
       models: [{ value: "default", displayName: "Default (recommended)", description: "Opus for complex tasks" }, { value: "sonnet", displayName: "Sonnet", description: "Fast for everyday work" }, { value: "haiku", displayName: "Haiku", description: "Fastest" }] } } });
     agentEmit({ type: "system", subtype: "init", session_id: "fake-session", model: "claude-opus-5-5", permissionMode: "default" });
     agentEmit({ type: "user", message: { role: "user", content: "pick a file and write hi into it" } });
+    // `?replay=20000`: as many lines at once, what a long session replays to a new window.
+    for (let i = Number(q.get("replay") ?? 0); i > 0; i--) agentEmit({ type: "system", subtype: "status", session_id: "fake-session" });
     void agentSay("I'll ask which file you want first. ").then(() => agentAsk("q1", "AskUserQuestion", { questions: [{ question: "Which file should I write into?", header: "File", multiSelect: false, options: [{ label: "a.txt", description: "next to the README" }, { label: "b.txt", description: "in the scratch folder" }] }] }));
   };
   const agentCall = async (method: string, params: Record<string, unknown>) => {

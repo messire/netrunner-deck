@@ -89,17 +89,18 @@ export interface AgentLive {
   tasks: Record<string, LiveTask>;
   /** What the stream says about limits (ADR 0007 meter): the model's context window and the plan's 5-hour use, when known. */
   meter: { contextWindow: number | null; fiveHourPct: number | null };
-  /** The last user message `claude` echoed back (it took it), counted so the same text twice is two echoes. */
-  echo: { n: number; text: string };
+  /** The user messages `claude` echoed back (it took them): how many so far, and the texts of the newest, newest last. */
+  echo: { n: number; texts: string[] };
 }
 
 export const MAX_NOTES = 30;
+const MAX_ECHOES = 20;
 
 export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, text: "" },
+    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, texts: [] },
   };
 }
 
@@ -276,7 +277,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       next = clearErrors(next);
       return next.busy ? next : { ...next, busy: true };
     case "user":
-      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, text: userMessageText(msg) } } : next;
+      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, texts: [...next.echo.texts, userMessageText(msg)].slice(-MAX_ECHOES) } } : next;
     case "rate_limit_event": {
       const info = rec(msg.rate_limit_info);
       const u = num(info?.utilization);
@@ -362,6 +363,20 @@ export function foldAgentLine(prev: AgentLive | undefined, line: unknown): Agent
     default:
       return a;
   }
+}
+
+/** Several lines of several panes at once, in their order: one new map, or the same one without lines. */
+export function foldLines(live: ReadonlyMap<string, AgentLive>, lines: readonly (readonly [pane: string, line: unknown])[]): ReadonlyMap<string, AgentLive> {
+  if (!lines.length) return live;
+  const next = new Map(live);
+  for (const [pane, line] of lines) next.set(pane, foldAgentLine(next.get(pane), line));
+  return next;
+}
+
+/** The user messages echoed since there were `seen`, oldest first; all of them once the count began anew. */
+export function echoesSince(a: AgentLive, seen: number): string[] {
+  const fresh = a.echo.n >= seen ? a.echo.n - seen : a.echo.n;
+  return a.echo.texts.slice(Math.max(0, a.echo.texts.length - fresh));
 }
 
 /** deck-server panes run `deck-server agent` and report this agent label. */

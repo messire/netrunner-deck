@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, type JSX } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import Reveal from "./Reveal";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -13,7 +13,7 @@ import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from ".
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
-import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, type AgentLive, type Ask } from "../agent";
+import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, echoesSince, type AgentLive, type Ask } from "../agent";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
 import { setState as setPendingState, settle, taken, type Pending } from "../pending";
@@ -171,7 +171,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   createEffect(on(() => p.paneId, (pane) => setPendRaw(pendings.get(pane) ?? []), { defer: true }));
   createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items))));
-  createEffect(on(() => live()?.echo.n, () => { const e = live()?.echo; if (e?.text) setPend((l) => taken(l, e.text)); }, { defer: true }));
+  createEffect<{ pane: string; n: number }>((was) => {
+    const a = live(), pane = p.paneId, n = a?.echo.n ?? 0;
+    if (a && was.pane === pane && n !== was.n) {
+      const texts = echoesSince(a, was.n).filter(Boolean);
+      untrack(() => { if (texts.length) setPend((l) => texts.reduce(taken, l)); });
+    }
+    return { pane, n };
+  }, untrack(() => ({ pane: p.paneId, n: live()?.echo.n ?? 0 })));
   const [truncated, setTruncated] = createSignal(false);
   // The transcript has been read once for the session shown (until then the
   // live reply is not shown on its own, without the history above it).
@@ -395,7 +402,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     return true;
   };
   let shownPane = "";
-  createEffect(on(() => [p.sessionId, p.paneId] as const, ([id, pane]) => {
+  // Compared by value: `p.sessionId` is asked anew at every event of any
+  // session, and what follows reads and draws the whole chat again.
+  const which = createMemo(() => [p.sessionId, p.paneId] as const, undefined, { equals: (a, b) => a[0] === b[0] && a[1] === b[1] });
+  createEffect(on(which, ([id, pane]) => {
     // A headless pane's id drops to "" for a moment while its live link
     // reconnects; that is still the same conversation, so it stays on screen.
     if (!id && pane === shownPane && cur.offset > 0) return;
