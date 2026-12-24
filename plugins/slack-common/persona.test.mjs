@@ -124,6 +124,12 @@ describe("the persona of the bot", () => {
     expect(done.left).toEqual([{ text: "The first part went well for 5 people.", why: "a number changed" }]);
   });
 
+  it("lets a paragraph end in a signature of its own line, a list item or a heading not", async () => {
+    const ask = model((b) => `${b}\n\nYours, the bot`);
+    expect((await restyle("It is all done.", "calm", ask)).text).toBe("It is all done.\n\nYours, the bot");
+    for (const text of ["- one thing is done", "# The whole report"]) expect(await restyle(text, "calm", ask)).toMatchObject({ text, left: [{ why: "the structure changed" }] });
+  });
+
   it("a block the model leaves out stays, and one it was not given is not taken", async () => {
     const { text } = await restyle("All of this is dense.", "calm", async () => '```json\n{"7": "Something else entirely."}\n```');
     expect(text).toBe("All of this is dense.");

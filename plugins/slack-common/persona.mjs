@@ -115,7 +115,7 @@ export function shield(body) {
  * Why the styled block cannot stand in for the plain one, or null. `people`:
  * the names the persona was told; it may use them, whatever is in them.
  */
-export function unlike({ text, kept }, styled, people = []) {
+export function unlike({ text, kept, line }, styled, people = []) {
   if (typeof styled !== "string" || !styled.trim()) return "an empty answer";
   for (let n = 1; n <= kept.length; n++) if (styled.split(mark(n)).length !== 2) return "a protected part is missing or doubled";
   for (const name of people) if (!text.includes(name)) styled = styled.replaceAll(name, "Somebody");
@@ -123,7 +123,7 @@ export function unlike({ text, kept }, styled, people = []) {
   if ((styled.match(/⟦\d+⟧/g) ?? []).length !== kept.length || /[⟦⟧\u0000]/.test(bare)) return "a protected part is missing or doubled";
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
-  if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (!text.includes("\n") && /\n/.test(styled.trim()))) return "the structure changed";
+  if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
   const low = styled.toLowerCase();
   if (names(text).some((w) => !low.includes(stem(w)))) return "a name is missing";
   if (styled.length > text.length * 3 + 400) return "far longer than the message";
@@ -137,12 +137,12 @@ The input is JSON: "blocks" are numbered paragraphs, list items and headings of 
 Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands.
 
 Never change:
-- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "probably" stays probably, a question stays a question, no fact, result or promise is added;
+- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", a question stays a question; no fact, result, promise, offer, question or request is added;
 - numbers, dates and units: as digits, in the same order; names;
 - marks like ⟦1⟧: each stays exactly once in its block, where its meaning belongs;
 - the language of the block; its Markdown emphasis where it carries meaning. No headings, lists, links, mentions, code or new numbers of your own.
 
-You may change wording, tone, the way of addressing, sentence structure, humour; a greeting fits only into block 1, a closing only into the block whose number is "of". Without block 1 among yours the message has already begun: go on in it, with no opening formula.
+You may change wording, tone, the way of addressing, sentence structure, humour; a greeting fits only into block 1, a closing only into the block whose number is "of". Without block 1 among yours the message has already begun: start straight with the content, without words like "allow me to report".
 
 "context" holds facts, not wishes: ownerDisplayName (whose bot this is), recipientDisplayName, isOwnerRecipient, isDirectMessage, isFirstBotMessageInThread, isAutomatedMessage (nobody asked for this message), isDelegatedMessage (the owner asked for it), isTopLevelMessage (not in a thread). null is unknown or does not apply: never guess it and never mention that it is unknown. Whether any of it shows in the message, in an introduction, an address or a signature, only the persona decides; where it does not say, it does not show.
 
@@ -192,7 +192,7 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
     const shielded = shield(piece.body);
     // One word, or nothing but marks and numbers, has no voice.
     if ((shielded.text.match(/\p{L}{2,}/gu) ?? []).length < 2) continue;
-    blocks.set(String(blocks.size + 1), { piece, ...shielded });
+    blocks.set(String(blocks.size + 1), { piece, ...shielded, line: Boolean(piece.lead) });
   }
   if (!blocks.size) return { text: plain, why: null, left: [] };
   let styled;
