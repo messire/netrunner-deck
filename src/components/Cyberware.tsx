@@ -1,6 +1,6 @@
-import { For, Show, createResource, createSignal } from "solid-js";
+import { For, Show, createResource, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
-import { logLines, pluginHooks, unknownMethod, type PluginInfo, type PluginLog } from "../ice";
+import { logLines, pluginHooks, pluginState, unknownMethod, type PluginInfo, type PluginLog } from "../ice";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, NodeSection, Switch } from "../ui";
 
@@ -26,7 +26,10 @@ function Node(p: { id: string; name: string }) {
   const [list, { refetch }] = createResource(() => p.id, (id) =>
     api.machine<{ plugins: PluginInfo[] }>(id, "plugin.list").catch((e) => ({ error: err(e) })));
   const [logs, { refetch: refetchLogs }] = createResource(() => p.id, (id) =>
-    api.machine<{ logs: PluginLog[] }>(id, "plugin.log.list", { limit: 50 }).then((v) => v.logs ?? []).catch(() => [] as PluginLog[]));
+    api.machine<{ logs: PluginLog[] }>(id, "plugin.log.list", { limit: 200 }).then((v) => v.logs ?? []).catch(() => [] as PluginLog[]));
+  // A startup command can fail, or run again, while the page is open.
+  const timer = setInterval(() => { if (!logs.loading) refetchLogs(); }, 3000);
+  onCleanup(() => clearInterval(timer));
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [path, setPath] = createSignal("");
@@ -52,7 +55,12 @@ function Node(p: { id: string; name: string }) {
                 <For each={ps()}>{(x) => (
                   <>
                     <div class={`ice-rule ${x.enabled ? "" : "off"}`}>
-                      <Badge size="compact">{x.version}</Badge>
+                      <span class="marks">
+                        <Badge size="compact">{x.version}</Badge>
+                        <Show when={pluginState(x, logs.latest ?? [])}>
+                          {(state) => <Badge size="compact" tone={state() === "failed" ? "danger" : "success"}>{wording.cyberware.state[state()]}</Badge>}
+                        </Show>
+                      </span>
                       <span class="nm" title={`${x.plugin_id}\n${x.plugin_root}`}>{x.name}</span>
                       <span class="micro" title={x.description ?? undefined}>{pluginHooks(x) || x.description || x.plugin_id}</span>
                       <Button size="compact" onClick={() => setOpen(open() === x.plugin_id ? null : x.plugin_id)}>{wording.cyberware.log}</Button>
@@ -61,7 +69,7 @@ function Node(p: { id: string; name: string }) {
                     </div>
                     <For each={x.warnings ?? []}>{(w) => <div class="err">{w}</div>}</For>
                     <Show when={open() === x.plugin_id}>
-                      <pre class="ice-log">{logLines((logs() ?? []).filter((l) => l.plugin_id === x.plugin_id)).join("\n") || "—"}</pre>
+                      <pre class="ice-log">{logLines((logs.latest ?? []).filter((l) => l.plugin_id === x.plugin_id)).join("\n") || "—"}</pre>
                     </Show>
                   </>
                 )}</For>

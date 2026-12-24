@@ -718,6 +718,8 @@
  "wording.cyberware.install": "INSTALL",
  "wording.cyberware.remove": "REMOVE",
  "wording.cyberware.log": "LOG",
+ "wording.cyberware.state.running": "EXECUTING",
+ "wording.cyberware.state.failed": "FAILED",
  "wording.cyberware.unsupported": "no plugins on this node",
  "wording.cyberware.unreachable#0": "NODE OFFLINE · 2",
  "wording.cyberware.unreachable#1": "NODE OFFLINE · 1",

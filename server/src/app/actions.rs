@@ -1669,6 +1669,8 @@ impl AppState {
             AppEvent::WorktreeReadFinished(_) => Vec::new(),
             AppEvent::TabBarCommandFinished { .. } => Vec::new(),
             AppEvent::PluginCommandFinished { .. } => Vec::new(),
+            AppEvent::PluginStartupRetry { .. } => Vec::new(),
+            AppEvent::PluginRegistryChanged => Vec::new(),
         }
     }
 

@@ -22,6 +22,22 @@ impl App {
         context: &PluginInvocationContext,
         event_json: Option<String>,
     ) -> Result<PluginCommandLogInfo, (&'static str, String)> {
+        self.start_plugin_process(plugin, action_id, event, command, context, event_json, None)
+    }
+
+    /// `service`: a startup command, which ends when its plugin is switched
+    /// off and is started again when it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_plugin_process(
+        &mut self,
+        plugin: &InstalledPluginInfo,
+        action_id: Option<String>,
+        event: Option<String>,
+        command: Vec<String>,
+        context: &PluginInvocationContext,
+        event_json: Option<String>,
+        service: Option<std::sync::Arc<super::services::Service>>,
+    ) -> Result<PluginCommandLogInfo, (&'static str, String)> {
         let Some(program) = command.first().cloned() else {
             return Err((
                 "invalid_plugin_command",
@@ -121,14 +137,18 @@ impl App {
         let spawned = crate::thread_spawn::spawn_named("herdr-plugin-command", move || {
             // The worker may outlive App during normal server teardown.
             let _installation_lease = installation_lease;
-            let child =
-                crate::plugin_command::command_for_argv_in_dir(&program, &args, &plugin_root)
-                    .envs(env)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn();
+            let mut process =
+                crate::plugin_command::command_for_argv_in_dir(&program, &args, &plugin_root);
+            process
+                .envs(env)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = match service.as_deref() {
+                Some(service) => service.spawn(&mut process),
+                None => process.spawn(),
+            };
             let finished = match child {
-                Ok(child) => finish_plugin_child(log_id, child),
+                Ok(child) => finish_plugin_child(log_id, child, service.as_deref()),
                 Err(err) => crate::events::AppEvent::PluginCommandFinished {
                     log_id,
                     finished_unix_ms: current_unix_ms(),
@@ -138,7 +158,12 @@ impl App {
                     error: Some(err.to_string()),
                 },
             };
+            let retry = service.and_then(|service| service.ended(&finished));
             let _ = event_tx.blocking_send(finished);
+            if let Some((pause, retry)) = retry {
+                std::thread::sleep(pause);
+                let _ = event_tx.blocking_send(retry);
+            }
         });
         if let Err(err) = spawned {
             tracing::warn!(err = %err, "failed to spawn plugin command thread");
@@ -166,8 +191,6 @@ impl App {
                 tracing::warn!(%err, "plugin cleanup deferred");
             }
         }
-        let mut context = self.current_plugin_context("plugin.startup");
-        context.invocation_source = Some("startup".to_string());
         let mut plugins = self
             .state
             .installed_plugins
@@ -179,24 +202,10 @@ impl App {
             .collect::<Vec<_>>();
         plugins.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
         for plugin in plugins {
-            for startup in plugin.startup.clone() {
-                if ensure_platform_supported(
-                    &effective_platforms(&startup.platforms, &plugin.platforms).clone(),
-                    "startup",
-                )
-                .is_err()
-                {
-                    continue;
-                }
-                let _ = self.start_plugin_command(
-                    &plugin,
-                    None,
-                    Some("startup".to_string()),
-                    startup.command,
-                    &context,
-                    None,
-                );
-            }
+            self.start_plugin_services(&plugin);
+        }
+        if self.policy.persist_plugin_registry {
+            self.watch_plugin_registry();
         }
     }
 
@@ -252,16 +261,30 @@ impl App {
 
     fn push_plugin_command_log(&mut self, log: PluginCommandLogInfo) {
         self.state.plugin_command_logs.push(log);
-        if self.state.plugin_command_logs.len() > PLUGIN_COMMAND_LOG_LIMIT {
-            let extra = self.state.plugin_command_logs.len() - PLUGIN_COMMAND_LOG_LIMIT;
-            self.state.plugin_command_logs.drain(0..extra);
+        let logs = &mut self.state.plugin_command_logs;
+        while logs.len() > PLUGIN_COMMAND_LOG_LIMIT {
+            // The newest log of a startup command tells how it does now: it
+            // stays, however much the other commands write.
+            let oldest = (0..logs.len()).find(|&i| {
+                logs[i].event.as_deref() != Some("startup")
+                    || logs[i + 1..].iter().any(|later| {
+                        later.event == logs[i].event
+                            && later.plugin_id == logs[i].plugin_id
+                            && later.command == logs[i].command
+                    })
+            });
+            logs.remove(oldest.unwrap_or(0));
         }
     }
 }
 
 type PluginOutputReader = std::thread::JoinHandle<String>;
 
-fn finish_plugin_child(log_id: String, mut child: std::process::Child) -> crate::events::AppEvent {
+fn finish_plugin_child(
+    log_id: String,
+    mut child: std::process::Child,
+    service: Option<&super::services::Service>,
+) -> crate::events::AppEvent {
     let (stdout_reader, stderr_reader) =
         match spawn_plugin_output_readers(child.stdout.take(), child.stderr.take()) {
             Ok(readers) => readers,
@@ -282,6 +305,11 @@ fn finish_plugin_child(log_id: String, mut child: std::process::Child) -> crate:
             }
         };
     let wait = child.wait();
+    // Before its output is read to the end: what a failed one left behind
+    // would hold that open.
+    if let Some(service) = service {
+        service.exited(wait.as_ref().is_ok_and(|status| status.success()));
+    }
     // Descendants can hold the pipes open after the command exits; the run
     // ends when the command does, not when its output closes.
     let finished_unix_ms = current_unix_ms();
@@ -378,7 +406,7 @@ mod tests {
         let started = std::time::Instant::now();
 
         crate::thread_spawn::test_hook::fail_next_spawns(1);
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
 
         let crate::events::AppEvent::PluginCommandFinished {
             exit_code, error, ..
@@ -402,7 +430,7 @@ mod tests {
         let started = std::time::Instant::now();
 
         crate::thread_spawn::test_hook::fail_spawns_after(1, 1);
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
 
         let crate::events::AppEvent::PluginCommandFinished {
             exit_code, error, ..
@@ -446,7 +474,7 @@ mod tests {
             released_unix_ms
         });
 
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
         let released_unix_ms = releaser.join().unwrap();
 
         let crate::events::AppEvent::PluginCommandFinished {

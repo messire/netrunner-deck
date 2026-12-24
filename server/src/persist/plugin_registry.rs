@@ -12,6 +12,12 @@ fn registry_path() -> PathBuf {
     crate::config::config_dir().join("plugins.json")
 }
 
+/// Changes whenever the registry is written, by any server of this machine.
+pub(crate) fn stamp() -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(registry_path()).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 fn registry_lock_path() -> PathBuf {
     crate::config::config_dir().join(REGISTRY_LOCK_FILE)
 }

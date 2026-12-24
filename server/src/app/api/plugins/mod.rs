@@ -3,6 +3,7 @@ mod env;
 mod manifest;
 mod panes;
 mod runtime;
+mod services;
 
 use super::responses::{encode_error, encode_success};
 use crate::api::schema::{
@@ -23,6 +24,7 @@ use crate::api::schema::{PluginCommandStatus, PluginInvocationContext};
 pub(crate) use manifest::load_plugin_manifest;
 #[cfg(test)]
 use runtime::{read_capped_plugin_output, MAX_PLUGIN_COMMANDS_IN_FLIGHT};
+pub(crate) use services::PluginServices;
 
 impl App {
     fn replace_installed_plugins(&mut self, entries: Vec<InstalledPluginInfo>) {
@@ -84,6 +86,7 @@ impl App {
         }) {
             return encode_error(id, "plugin_registry_save_failed", err.to_string());
         }
+        self.start_plugin_services(&plugin);
         encode_success(id, ResponseResult::PluginLinked { plugin })
     }
 
@@ -126,6 +129,7 @@ impl App {
                 }
             };
         if removed {
+            self.stop_plugin_services(&plugin_id);
             // Drop plugin_panes records for this plugin (panes keep running).
             self.state
                 .plugin_panes
@@ -733,7 +737,13 @@ impl App {
         let Some(plugin) = self.state.installed_plugins.get(&plugin_id).cloned() else {
             return encode_error(id, "plugin_not_found", "plugin not found");
         };
-        if !enabled {
+        if enabled {
+            // Switched on twice: what runs goes on.
+            if !self.plugin_services.has(&plugin_id) {
+                self.start_plugin_services(&plugin);
+            }
+        } else {
+            self.stop_plugin_services(&plugin_id);
             self.clear_agent_view_for_source(&format!("plugin:{plugin_id}"));
         }
         if enabled {
@@ -915,7 +925,7 @@ action = "open"
 "#,
         );
         link_manifest(&mut app, &root);
-        app.state.plugin_commands_in_flight = runtime::MAX_PLUGIN_COMMANDS_IN_FLIGHT;
+        app.state.plugin_commands_in_flight = MAX_PLUGIN_COMMANDS_IN_FLIGHT;
         let response = app.handle_pane_link_activate(
             "click".into(),
             PaneLinkActivateParams {
@@ -3011,6 +3021,217 @@ command = ["sh", "-c", "printf '%s:%s' \"$HERDR_PLUGIN_ID\" \"$HERDR_PLUGIN_EVEN
         );
         let plugin = app.state.installed_plugins.get("example.startup").unwrap();
         assert_eq!(plugin.startup.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    fn wait_until(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while !done(app) {
+            assert!(std::time::Instant::now() < deadline, "timed out: {what}");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            app.drain_all_internal_events();
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_starts_and_ends_startup_commands_at_once() {
+        let mut app = test_app();
+        let root = unique_temp_path("plugin-service");
+        let pid_file = root.join("pid");
+        write_manifest_content(
+            &root,
+            &format!(
+                r#"
+id = "example.service"
+name = "Service"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["sh", "-c", "sleep 300 & echo $! > {}; wait"]
+"#,
+                pid_file.display()
+            ),
+        );
+        let pid =
+            || -> Option<i32> { std::fs::read_to_string(&pid_file).ok()?.trim().parse().ok() };
+        // SAFETY: signal 0 only asks whether the process exists.
+        let alive = |pid: i32| unsafe { libc::kill(pid, 0) } == 0;
+        let switch = |app: &mut App, on: bool| {
+            let params = PluginSetEnabledParams {
+                plugin_id: "example.service".into(),
+            };
+            app.handle_api_request(Request {
+                id: "switch".into(),
+                method: if on {
+                    Method::PluginEnable(params)
+                } else {
+                    Method::PluginDisable(params)
+                },
+            })
+        };
+
+        link_manifest(&mut app, &root);
+        wait_until(&mut app, "linked, it runs", |_| pid().is_some());
+        let first = pid().unwrap();
+        switch(&mut app, true);
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        assert_eq!(pid(), Some(first), "switched on twice, it goes on");
+
+        switch(&mut app, false);
+        // What the command itself started ends too.
+        wait_until(&mut app, "switched off, it ends", |_| !alive(first));
+        std::fs::remove_file(&pid_file).unwrap();
+        // Longer than the first pause after a failure.
+        std::thread::sleep(std::time::Duration::from_millis(2500));
+        app.drain_all_internal_events();
+        assert_eq!(pid(), None, "switched off, it is not started again");
+
+        switch(&mut app, true);
+        wait_until(&mut app, "switched on, it runs again", |_| pid().is_some());
+        let second = pid().unwrap();
+        drop(app);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        while alive(second) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "it outlived the server"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_switch_turned_in_another_server_holds_here() {
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let previous_config_home = std::env::var_os("XDG_CONFIG_HOME");
+        let base = unique_temp_path("plugin-shared-switch");
+        std::env::set_var("XDG_CONFIG_HOME", &base);
+        let root = base.join("plugin");
+        let content = r#"
+id = "example.shared"
+name = "Shared"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["sleep", "300"]
+"#;
+        write_manifest_content(&root, content);
+        let plugin = load_plugin_manifest(&root.display().to_string(), true).unwrap();
+        crate::persist::plugin_registry::update(|plugins| plugins.push(plugin)).unwrap();
+        let mut app = test_app();
+        app.policy.persist_plugin_registry = true;
+        app.run_plugin_startup_hooks();
+        app.reconcile_plugin_services();
+        // Also those of the machine's registry, not only of this server.
+        assert!(app.plugin_services.has("example.shared"));
+
+        let switch = |on| {
+            crate::persist::plugin_registry::update(|plugins| plugins[0].enabled = on).unwrap()
+        };
+        switch(false);
+        wait_until(&mut app, "switched off elsewhere", |app| {
+            !app.plugin_services.has("example.shared")
+        });
+        switch(true);
+        wait_until(&mut app, "switched on elsewhere", |app| {
+            app.plugin_services.has("example.shared")
+        });
+
+        // Linked anew elsewhere with another command: that one runs here too.
+        write_manifest_content(&root, &content.replace("300", "301"));
+        let relinked = load_plugin_manifest(&root.display().to_string(), true).unwrap();
+        crate::persist::plugin_registry::update(|plugins| plugins[0] = relinked).unwrap();
+        wait_until(&mut app, "changed elsewhere", |app| {
+            let status = |seconds: &str| {
+                let mut logs = app.state.plugin_command_logs.iter().rev();
+                logs.find(|log| log.command.last().map(String::as_str) == Some(seconds))
+                    .map(|log| log.status)
+            };
+            status("301") == Some(PluginCommandStatus::Running)
+                && status("300").is_some_and(|status| status != PluginCommandStatus::Running)
+        });
+
+        drop(app);
+        match previous_config_home {
+            Some(value) => std::env::set_var("XDG_CONFIG_HOME", value),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_startup_command_over_the_limit_starts_later() {
+        let mut app = test_app();
+        let root = unique_temp_path("plugin-service-limit");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.limit"
+name = "Limit"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["true"]
+"#,
+        );
+        app.state.plugin_commands_in_flight = MAX_PLUGIN_COMMANDS_IN_FLIGHT;
+        link_manifest(&mut app, &root);
+        assert_eq!(
+            app.state.plugin_command_logs[0].status,
+            PluginCommandStatus::Failed
+        );
+        app.state.plugin_commands_in_flight = 0;
+        wait_until(&mut app, "it starts when there is room", |app| {
+            app.state
+                .plugin_command_logs
+                .iter()
+                .any(|log| log.status == PluginCommandStatus::Succeeded)
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_startup_command_is_started_again() {
+        let mut app = test_app();
+        let root = unique_temp_path("plugin-service-retry");
+        let runs = root.join("runs");
+        write_manifest_content(
+            &root,
+            &format!(
+                r#"
+id = "example.retry"
+name = "Retry"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["sh", "-c", "echo x >> {0}; test $(wc -l < {0}) -ge 2 || {{ sleep 300 & exit 1; }}"]
+"#,
+                runs.display()
+            ),
+        );
+        link_manifest(&mut app, &root);
+        wait_until(&mut app, "the second run is well", |app| {
+            app.state
+                .plugin_command_logs
+                .iter()
+                .any(|log| log.status == PluginCommandStatus::Succeeded)
+        });
+        assert_eq!(app.state.plugin_command_logs.len(), 2);
+        assert_eq!(std::fs::read_to_string(&runs).unwrap(), "x\nx\n");
         let _ = std::fs::remove_dir_all(root);
     }
 
