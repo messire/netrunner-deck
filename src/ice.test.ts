@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { logLines, pluginHooks, toggledOff, unknownMethod, type IceRule, type PluginLog } from "./ice";
+import { logLines, pluginHooks, pluginState, toggledOff, unknownMethod, type IceRule, type PluginLog } from "./ice";
 
 const rule = (id: string, on: boolean): IceRule => ({ id, on, action: "ask", tools: "Bash", patterns: [], reason: "", builtin: true });
 
@@ -26,5 +26,14 @@ describe("CYBERWARE", () => {
     const l = (t: number, x: Partial<PluginLog>): PluginLog => ({ log_id: String(t), plugin_id: "x", status: "succeeded", started_unix_ms: t, ...x });
     expect(logLines([l(1, { stdout: "a\nb" }), l(2, { event: "pane.exited", status: "failed", exit_code: 1, stderr: "boom" })]))
       .toEqual(["pane.exited: failed (1) · boom", "startup: succeeded · b"]);
+  });
+  it("a plugin shows how its startup command does, only while it is on", () => {
+    const p = { plugin_id: "x", name: "x", version: "1", plugin_root: "/p", enabled: true };
+    const l = (t: number, status: string, x: Partial<PluginLog> = {}): PluginLog => ({ log_id: String(t), plugin_id: "x", event: "startup", status, started_unix_ms: t, ...x });
+    expect(pluginState(p, [l(1, "failed"), l(2, "running"), l(3, "failed", { plugin_id: "y" }), l(4, "failed", { event: "pane.exited" })])).toBe("running");
+    expect(pluginState(p, [l(2, "failed"), l(1, "running")])).toBe("failed");
+    expect(pluginState(p, [l(1, "succeeded")])).toBeNull();
+    expect(pluginState(p, [])).toBeNull();
+    expect(pluginState({ ...p, enabled: false }, [l(1, "failed")])).toBeNull();
   });
 });

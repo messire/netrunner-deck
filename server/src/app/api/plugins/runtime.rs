@@ -22,6 +22,22 @@ impl App {
         context: &PluginInvocationContext,
         event_json: Option<String>,
     ) -> Result<PluginCommandLogInfo, (&'static str, String)> {
+        self.start_plugin_process(plugin, action_id, event, command, context, event_json, None)
+    }
+
+    /// `service`: a startup command, which ends when its plugin is switched
+    /// off and is started again when it fails.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn start_plugin_process(
+        &mut self,
+        plugin: &InstalledPluginInfo,
+        action_id: Option<String>,
+        event: Option<String>,
+        command: Vec<String>,
+        context: &PluginInvocationContext,
+        event_json: Option<String>,
+        service: Option<std::sync::Arc<super::services::Service>>,
+    ) -> Result<PluginCommandLogInfo, (&'static str, String)> {
         let Some(program) = command.first().cloned() else {
             return Err((
                 "invalid_plugin_command",
@@ -121,12 +137,16 @@ impl App {
         let spawned = crate::thread_spawn::spawn_named("herdr-plugin-command", move || {
             // The worker may outlive App during normal server teardown.
             let _installation_lease = installation_lease;
-            let child =
-                crate::plugin_command::command_for_argv_in_dir(&program, &args, &plugin_root)
-                    .envs(env)
-                    .stdout(Stdio::piped())
-                    .stderr(Stdio::piped())
-                    .spawn();
+            let mut process =
+                crate::plugin_command::command_for_argv_in_dir(&program, &args, &plugin_root);
+            process
+                .envs(env)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+            let child = match service.as_deref() {
+                Some(service) => service.spawn(&mut process),
+                None => process.spawn(),
+            };
             let finished = match child {
                 Ok(child) => finish_plugin_child(log_id, child),
                 Err(err) => crate::events::AppEvent::PluginCommandFinished {
@@ -138,7 +158,12 @@ impl App {
                     error: Some(err.to_string()),
                 },
             };
+            let retry = service.and_then(|service| service.ended(&finished));
             let _ = event_tx.blocking_send(finished);
+            if let Some((pause, retry)) = retry {
+                std::thread::sleep(pause);
+                let _ = event_tx.blocking_send(retry);
+            }
         });
         if let Err(err) = spawned {
             tracing::warn!(err = %err, "failed to spawn plugin command thread");
@@ -166,8 +191,6 @@ impl App {
                 tracing::warn!(%err, "plugin cleanup deferred");
             }
         }
-        let mut context = self.current_plugin_context("plugin.startup");
-        context.invocation_source = Some("startup".to_string());
         let mut plugins = self
             .state
             .installed_plugins
@@ -179,24 +202,7 @@ impl App {
             .collect::<Vec<_>>();
         plugins.sort_by(|left, right| left.plugin_id.cmp(&right.plugin_id));
         for plugin in plugins {
-            for startup in plugin.startup.clone() {
-                if ensure_platform_supported(
-                    &effective_platforms(&startup.platforms, &plugin.platforms).clone(),
-                    "startup",
-                )
-                .is_err()
-                {
-                    continue;
-                }
-                let _ = self.start_plugin_command(
-                    &plugin,
-                    None,
-                    Some("startup".to_string()),
-                    startup.command,
-                    &context,
-                    None,
-                );
-            }
+            self.start_plugin_services(&plugin);
         }
     }
 

@@ -12,6 +12,10 @@
 //! * `deck.guard.set {enabled?, off?: [rule ids]}` → as `get`.
 //! * `deck.guard.unlock {pane_id}` → `{unlocked}`.
 //!
+//! A switched-on plugin can take the place of tools (`[[deck.replaces]]` in
+//! its manifest): such a call is refused with what to do instead, whatever
+//! ICE is set to, and locks nothing.
+//!
 //! Settings: `<config>/guards.json` (`deck_agent::guard::Config`). The lock
 //! lives in memory: a restarted server starts with none.
 
@@ -19,7 +23,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use deck_agent::guard::{self, Action, Config};
+use deck_agent::guard::{self, Action, Config, Replacement};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.guard.";
@@ -55,7 +59,59 @@ pub(crate) fn check(pane_id: Option<&str>, tool: &str, input: &Value) -> Value {
             reason: verdict.reason.clone(),
         });
     }
+    // A refusal of ICE stands; a question to the user is not needed for a
+    // call that is not made.
+    if verdict.action != Some(Action::Deny) {
+        if let Some(replaced) = guard::replaced(&replacements(), tool) {
+            return replaced.to_json();
+        }
+    }
     verdict.to_json()
+}
+
+/// `[[deck.replaces]]` of the plugins that are on now: read for each call,
+/// so a plugin's switch holds for open chats at once.
+fn replacements() -> Vec<Replacement> {
+    crate::persist::plugin_registry::load()
+        .iter()
+        .filter(|plugin| plugin.enabled)
+        .flat_map(|plugin| {
+            let manifest = std::fs::read_to_string(&plugin.manifest_path).unwrap_or_default();
+            replaces_in(&manifest, &plugin.plugin_id, &plugin.plugin_root)
+        })
+        .collect()
+}
+
+/// The `[[deck.replaces]]` tables of a manifest. `{root}` in `instead` is
+/// the plugin's folder, with forward slashes: every shell takes them.
+fn replaces_in(manifest: &str, plugin_id: &str, root: &str) -> Vec<Replacement> {
+    #[derive(Default, serde::Deserialize)]
+    struct Manifest {
+        #[serde(default)]
+        deck: Deck,
+    }
+    #[derive(Default, serde::Deserialize)]
+    struct Deck {
+        #[serde(default)]
+        replaces: Vec<Replaces>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Replaces {
+        tools: String,
+        instead: String,
+    }
+    let root = root.replace('\\', "/");
+    toml::from_str::<Manifest>(manifest)
+        .unwrap_or_default()
+        .deck
+        .replaces
+        .into_iter()
+        .map(|r| Replacement {
+            plugin: plugin_id.to_string(),
+            tools: r.tools,
+            instead: r.instead.replace("{root}", &root),
+        })
+        .collect()
 }
 
 /// The user wrote in that chat (or Deck unlocked it): the lock lifts.

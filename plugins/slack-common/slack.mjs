@@ -1,0 +1,162 @@
+// What both Slack plugins need: the bot's keys, Slack's Web API and the
+// deck-server they belong to. Node 22 or newer, no packages.
+import { readFileSync } from "node:fs";
+import { readFile } from "node:fs/promises";
+import { connect } from "node:net";
+import { homedir } from "node:os";
+import { basename, join } from "node:path";
+
+const API = process.env.DECK_SLACK_API ?? "https://slack.com/api/";
+/** Slack takes 12000 characters of Markdown in one message. */
+const PART = 11000;
+
+/** The value of a key in the text of KEY VAULT's file, read as deck-server reads it. */
+export function valueIn(text, name) {
+  for (const line of text.split(/\r?\n/).reverse()) {
+    const m = /^\s*(?:export\s+)?([^=\s]+)\s*=\s*(.*?)\s*$/.exec(line);
+    if (m?.[1] !== name) continue;
+    const quoted = /^(["'])(.*)\1$/.exec(m[2]);
+    const value = quoted ? quoted[2] : m[2];
+    if (value) return value;
+  }
+  return null;
+}
+
+/** A key of the bot from this machine's KEY VAULT (DECK CONFIG). */
+export function key(name) {
+  let value = process.env[name];
+  if (!value) {
+    try { value = valueIn(readFileSync(join(homedir(), ".claude", ".env"), "utf8"), name); } catch { /* no file yet */ }
+  }
+  if (!value) throw new Error(`${name} is not in this machine's KEY VAULT`);
+  return value;
+}
+
+export const BOT = "DECK_SLACK_BOT_TOKEN";
+export const APP = "DECK_SLACK_APP_TOKEN";
+
+const HINTS = {
+  not_in_channel: "the bot is not in that channel: ask the user to invite it",
+  channel_not_found: "no such channel for the bot: give its id (C…, D… or a user's U…); a private one needs the bot invited",
+  invalid_auth: "Slack does not take the bot's key: ask the user to renew it in KEY VAULT",
+  token_revoked: "the bot's key was revoked: ask the user to renew it in KEY VAULT",
+};
+
+/** One call of Slack's Web API. A refusal for haste is waited out; it was not carried out. */
+export async function slack(method, params = {}, token = key(BOT)) {
+  for (let attempt = 1; ; attempt++) {
+    const form = new URLSearchParams();
+    for (const [k, v] of Object.entries(params)) {
+      if (v !== undefined && v !== null) form.set(k, typeof v === "string" ? v : JSON.stringify(v));
+    }
+    const res = await fetch(API + method, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}` },
+      body: form,
+      signal: AbortSignal.timeout(30_000),
+    });
+    if (res.status === 429 && attempt < 4) {
+      await new Promise((r) => setTimeout(r, (Number(res.headers.get("retry-after")) || 5) * 1000));
+      continue;
+    }
+    if (!res.ok) throw new Error(`Slack answered ${res.status} to ${method}`);
+    const body = await res.json();
+    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error });
+    return body;
+  }
+}
+
+/** The text in parts Slack takes, cut at a line's end where there is one. */
+export function parts(text, max = PART) {
+  const out = [];
+  let rest = text.trim();
+  while (rest.length > max) {
+    const nl = rest.lastIndexOf("\n", max);
+    const at = nl > max / 2 ? nl : max;
+    out.push(rest.slice(0, at).trimEnd());
+    rest = rest.slice(at).trimStart();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+/** Writes as the bot; files go under the text. Gives the first message's ts, if there was a text. */
+export async function say({ channel, thread, text = "", files = [] }) {
+  // Read before anything is sent: a wrong path must not leave half a message.
+  const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
+  let ts;
+  let where = channel;
+  for (const part of parts(text)) {
+    const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
+    ts ??= sent.ts;
+    // A user's id opens a direct chat; files need the id of that chat.
+    where = sent.channel ?? where;
+  }
+  if (contents.length) {
+    const done = [];
+    for (const { name, data } of contents) {
+      const up = await slack("files.getUploadURLExternal", { filename: name, length: String(data.length) });
+      const res = await fetch(up.upload_url, { method: "POST", body: data, signal: AbortSignal.timeout(120_000) });
+      if (!res.ok) throw new Error(`Slack did not take ${name}: ${res.status}${ts ? " (the text was sent)" : ""}`);
+      done.push({ id: up.file_id, title: name });
+    }
+    await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
+  }
+  return ts;
+}
+
+/** One request to the deck-server this runs under. */
+export function server(method, params = {}) {
+  const path = process.env.HERDR_SOCKET_PATH;
+  if (!path) return Promise.reject(new Error("HERDR_SOCKET_PATH is not set: this runs under a deck-server only"));
+  return new Promise((resolve, reject) => {
+    const socket = connect(process.platform === "win32" ? `\\\\.\\pipe\\${path}` : path);
+    let text = "";
+    socket.setEncoding("utf8");
+    socket.setTimeout(15_000, () => socket.destroy(new Error("deck-server does not answer")));
+    socket.on("connect", () => socket.write(`${JSON.stringify({ id: "slack", method, params })}\n`));
+    socket.on("data", (chunk) => {
+      text += chunk;
+      const end = text.indexOf("\n");
+      if (end < 0) return;
+      socket.destroy();
+      try {
+        const reply = JSON.parse(text.slice(0, end));
+        if (reply.error) reject(Object.assign(new Error(reply.error.message), { code: reply.error.code }));
+        else resolve(reply.result);
+      } catch (e) { reject(e); }
+    });
+    socket.on("error", (e) => reject(Object.assign(e, { gone: true })));
+    socket.on("close", () => reject(Object.assign(new Error("deck-server closed the connection"), { gone: true })));
+  });
+}
+
+/** Whether the plugin is switched on in CYBERWARE now. */
+export async function switchedOn(id) {
+  const { plugins } = await server("plugin.list", { plugin_id: id });
+  return plugins.some((p) => p.enabled);
+}
+
+/** The text on standard input. */
+export async function stdin() {
+  if (process.stdin.isTTY) return "";
+  let text = "";
+  process.stdin.setEncoding("utf8");
+  for await (const chunk of process.stdin) text += chunk;
+  return text.replace(/^\uFEFF/, "").trim();
+}
+
+/** `--name value` pairs (a name in `many` may repeat) and what stands outside them. */
+export function args(argv, names, many = []) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const name = argv[i].startsWith("--") ? argv[i].slice(2) : null;
+    if (name === null) { out._.push(argv[i]); continue; }
+    if (!names.includes(name) && !many.includes(name)) throw new Error(`unknown option --${name}`);
+    const value = argv[++i];
+    if (value === undefined) throw new Error(`--${name} needs a value`);
+    if (many.includes(name)) (out[name] ??= []).push(value);
+    else out[name] = value;
+  }
+  return out;
+}

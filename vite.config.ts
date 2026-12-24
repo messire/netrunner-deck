@@ -67,6 +67,6 @@ export default defineConfig(({ command }) => ({
   test: {
     // Pure-logic modules only (dialogue, keys, events); no DOM, no xterm.
     environment: "node",
-    include: ["src/**/*.test.ts"],
+    include: ["src/**/*.test.ts", "plugins/**/*.test.mjs"],
   },
 }));

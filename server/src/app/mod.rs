@@ -170,6 +170,8 @@ pub struct App {
     // ponytail: server-lifetime pins defer reclamation until restart; use
     // per-pane leases only if reclamation during long-running sessions matters.
     pub(crate) plugin_installation_leases: crate::plugin_installations::Leases,
+    /// The plugins' startup commands that run now.
+    plugin_services: api::plugins::PluginServices,
     // False when startup could not pin every installation; cleanup could
     // otherwise reclaim files a restored consumer still uses.
     pub(crate) plugin_installation_cleanup_allowed: bool,
@@ -617,6 +619,7 @@ impl App {
 
         let mut app = Self {
             plugin_installation_leases,
+            plugin_services: Default::default(),
             plugin_installation_cleanup_allowed,
             config_diagnostic_deadline: None,
             toast_deadline: None,

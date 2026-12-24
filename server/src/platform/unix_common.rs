@@ -564,6 +564,15 @@ impl StatusCommandGuard {
         let process_id = child
             .id()
             .ok_or_else(|| std::io::Error::other("status command has no process id"))?;
+        Self::for_process_id(process_id)
+    }
+
+    /// The same for a child that a thread waits for.
+    pub(crate) fn for_child(child: &std::process::Child) -> std::io::Result<Self> {
+        Self::for_process_id(child.id())
+    }
+
+    fn for_process_id(process_id: u32) -> std::io::Result<Self> {
         let process_group_id = i32::try_from(process_id)
             .map_err(|_| std::io::Error::other("status command process id exceeds i32"))?;
         Ok(Self {

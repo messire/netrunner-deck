@@ -17,7 +17,7 @@ version = "0.1.0"
 min_herdr_version = "0.6.10"
 platforms = ["linux", "windows"]
 
-# Once when the server starts (a long-running bridge goes here).
+# While the plugin is on (a long-running bridge goes here).
 [[startup]]
 command = ["python3", "bridge.py"]
 
@@ -36,6 +36,27 @@ command = ["python3", "ping.py"]
 Install: DECK CONFIG › CYBERWARE › the node › path of the folder › INSTALL
 (`plugin.link`). Get the folder there first, for instance with OPEN
 REPOSITORY's clone.
+
+A startup command starts when the plugin is switched on or installed and
+when the server starts. Switched off or removed, it ends at once with
+everything it started. One that ends with an error is started again after a
+pause (2 seconds, doubling up to 5 minutes); one that ends well is not.
+CYBERWARE shows whether it runs or failed.
+
+## In place of a tool
+
+A plugin can do something in place of tools an agent has, while it is on:
+
+```toml
+[[deck.replaces]]
+tools = "mcp__.*chat.*__send_message"   # regex over the whole tool name
+instead = 'Not sent. Run: node "{root}/send.mjs" --channel ID, the text on standard input.'
+```
+
+deck-server refuses such a call in every permission mode, with ICE off too,
+and the agent reads `instead` (`{root}` is the plugin's folder). The session
+is not locked. Switched off, the tools work again at once, in open chats
+too. Herdr ignores the table.
 
 ## What a command gets
 
@@ -72,6 +93,28 @@ Useful methods, the same Deck uses:
 
 A plugin that answers for the user (a messenger bridge) acts with the
 user's authority: keep its list of allowed senders in its config dir.
+
+## Slack
+
+Two plugins in `plugins/`, each with its own switch; they need Node 22 on
+the server's machine and, in its KEY VAULT, the keys of a Slack app:
+`DECK_SLACK_BOT_TOKEN` (`xoxb-…`) and, for tasks, `DECK_SLACK_APP_TOKEN`
+(`xapp-…` with `connections:write`, Socket Mode on). The folder
+`slack-common` must stay next to them.
+
+* `slack-send`: on, agents write in Slack as the bot; off, with their own
+  Slack tools, from the user's account. When the bot fails the agent says
+  so; nothing is sent from the user's account instead. Reading Slack does
+  not change.
+* `slack-tasks`: on, what a listed person writes to the bot (a mention or a
+  direct message) goes to MAIN, and the answer comes back in that thread,
+  always from the bot. Its config dir holds `config.json`:
+  `{"allow": ["U…"], "main": null, "lang": "en"}` (`main`: a pane id, else
+  the MAIN last active). Slack gives each message to one connection only, so
+  switch it on on one machine.
+
+Scopes of the bot: `app_mentions:read`, `chat:write`, `files:write`,
+`im:history`, `reactions:write`; events `app_mention`, `message.im`.
 
 ## Rules of the road
 

@@ -192,6 +192,17 @@ impl App {
             return Vec::new();
         }
 
+        if let AppEvent::PluginStartupRetry {
+            plugin_id,
+            index,
+            run,
+            failures,
+        } = ev
+        {
+            self.retry_plugin_service(&plugin_id, index, run, failures);
+            return Vec::new();
+        }
+
         if let AppEvent::WorktreeReadFinished(result) = ev {
             self.handle_api_worktree_read_finished(*result);
             return Vec::new();

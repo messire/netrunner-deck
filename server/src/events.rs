@@ -211,6 +211,16 @@ pub enum AppEvent {
         stderr: String,
         error: Option<String>,
     },
+    /// A plugin's startup command failed and its pause is over.
+    PluginStartupRetry {
+        plugin_id: String,
+        /// Which of its startup commands.
+        index: usize,
+        /// Which start of the plugin it belongs to.
+        run: u64,
+        /// Failures in a row so far.
+        failures: u32,
+    },
     /// Background `git worktree add` completed.
     WorktreeAddFinished(Box<WorktreeAddResult>),
     /// Background `git worktree remove` completed.

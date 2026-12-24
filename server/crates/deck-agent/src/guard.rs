@@ -434,6 +434,31 @@ pub fn check(config: &Config, tool: &str, input: &Value, locked: bool) -> Verdic
     ask.unwrap_or_else(Verdict::pass)
 }
 
+/// What a switched-on plugin does in place of some tools
+/// (`[[deck.replaces]]` in its manifest, docs/plugins.md).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Replacement {
+    pub plugin: String,
+    /// Regex over the whole tool name.
+    pub tools: String,
+    /// What the agent is told to do instead.
+    pub instead: String,
+}
+
+/// The refusal of a call that a plugin does in its place. Not an ICE rule:
+/// nothing is wrong with the call, so the session is not locked, and it
+/// holds with ICE switched off.
+pub fn replaced(replacements: &[Replacement], tool: &str) -> Option<Verdict> {
+    let r = replacements.iter().find(|r| {
+        Regex::new(&format!("^(?:{})$", r.tools)).is_ok_and(|tools| tools.is_match(tool))
+    })?;
+    Some(Verdict {
+        action: Some(Action::Deny),
+        rule: Some(format!("plugin:{}", r.plugin)),
+        reason: r.instead.clone(),
+    })
+}
+
 /// What the hook prints for a verdict (`None`: nothing, exit 0).
 pub fn hook_output(v: &Verdict) -> Option<String> {
     let action = v.action?;
@@ -487,6 +512,25 @@ mod tests {
         for rule in builtin() {
             rule.compile().unwrap();
         }
+    }
+
+    #[test]
+    fn a_plugin_takes_the_place_of_the_tools_it_names() {
+        let list = [Replacement {
+            plugin: "me.chat".into(),
+            tools: "(?i)mcp__.*chat.*__send".into(),
+            instead: "run send.mjs".into(),
+        }];
+        let v = replaced(&list, "mcp__claude_ai_Chat__send").unwrap();
+        assert_eq!(v.action, Some(Action::Deny));
+        assert_eq!(v.reason, "run send.mjs");
+        assert_eq!(replaced(&list, "mcp__claude_ai_Chat__send_later"), None);
+        assert_eq!(replaced(&list, "Bash"), None);
+        let broken = [Replacement {
+            tools: "(".into(),
+            ..list[0].clone()
+        }];
+        assert_eq!(replaced(&broken, "Bash"), None);
     }
 
     #[test]

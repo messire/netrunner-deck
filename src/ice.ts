@@ -67,6 +67,14 @@ export function pluginHooks(p: PluginInfo): string {
   return [...new Set(events)].concat(actions.length ? [`${actions.length} action${actions.length > 1 ? "s" : ""}`] : []).join(" · ");
 }
 
+/** Pure. How the startup command of a switched-on plugin does, from its newest log; null when it has none. */
+export function pluginState(p: PluginInfo, logs: PluginLog[]): "running" | "failed" | null {
+  if (!p.enabled) return null;
+  const last = logs.filter((l) => l.plugin_id === p.plugin_id && l.event === "startup")
+    .reduce<PluginLog | null>((a, b) => (a && a.started_unix_ms > b.started_unix_ms ? a : b), null);
+  return last?.status === "running" || last?.status === "failed" ? last.status : null;
+}
+
 /** Pure. The last lines of a plugin's command logs, newest first. */
 export function logLines(logs: PluginLog[], max = 6): string[] {
   return [...logs]

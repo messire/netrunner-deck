@@ -1510,6 +1510,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .prefs .ice-rules.off{opacity:.45}
 .prefs .ice-rule{display:grid;grid-template-columns:auto minmax(90px,auto) minmax(0,1fr) auto auto auto;align-items:center;gap:10px;border:var(--border-hairline) solid var(--line-default);padding:5px 10px}
 .prefs .ice-rule.off{opacity:.5}
+.prefs .ice-rule .marks{display:flex;gap:6px}
 .prefs .ice-rule .nm{font:var(--weight-strong) var(--size-code-small) var(--font-mono);letter-spacing:var(--tracking-label);color:var(--text-accent);white-space:nowrap}
 .prefs .ice-rule .micro{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .prefs .ice-locked{display:flex;flex-direction:column;gap:4px;margin:6px 0}

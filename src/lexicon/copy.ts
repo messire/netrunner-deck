@@ -336,6 +336,7 @@ export function buildWording(t: Terms) {
       install: "INSTALL",
       remove: verbs.remove,
       log: "LOG",
+      state: { running: states.executing, failed: states.failed },
       unsupported: `no plugins on this ${node}`,
       unreachable: (e: string) => `${messages.node.offline} · ${e}`,
     },

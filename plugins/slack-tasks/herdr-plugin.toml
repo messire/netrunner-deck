@@ -1,0 +1,9 @@
+id = "deck.slack-tasks"
+name = "Slack: tasks for MAIN"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+description = "On: what the owner writes to the bot in Slack goes to MAIN, the result comes back in the same thread. Off: the bot does not listen."
+platforms = ["linux", "macos", "windows"]
+
+[[startup]]
+command = ["node", "bridge.mjs"]
