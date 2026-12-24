@@ -29,6 +29,8 @@ const FIXED = new RegExp([
   /\u0000\d+\u0000/, // a verbatim part, taken out before
   /(`+)(?:(?!\1)[\s\S])+?\1/,
   /!?\[(?:[^[\]\n]|\[[^[\]\n]*\])*\]\((?:<[^<>\n]*>|(?:[^\s()]|\((?:[^\s()]|\([^\s()]*\))*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\s*\)/, // a Markdown link
+  /!?\[(?:[^[\]\n]|\[[^[\]\n]*\])+\](?:\s?\[[^[\]\n]*\])?/, // a link by reference, or anything else in brackets
+  /"[^"\n]+"|«[^»\n]+»|“[^”\n]+”|„[^“”\n]+[“”]/, // words of others, a message of a program
   /<[^<>\s][^<>\n]*>/, // Slack's own <@U…>, <#C…>, <!here>, <https://…|…>
   /\b[a-z][a-z\d+.-]*:\/\/(?:[^\s<>()]|\([^\s<>()]*\))*(?:\([^\s<>()]*\)|[^\s<>.,;:!?()\]}'"»])/,
   /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/,
@@ -136,6 +138,8 @@ export function unlike({ text, kept, line }, styled, people = []) {
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
   if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
+  const signs = (s) => s.replace(/[^[\]{}|\\=^]/g, "");
+  if (signs(styled) !== signs(text)) return "the markup changed";
   const low = styled.toLowerCase();
   if (names(text).some((w) => !low.includes(stem(w)))) return "a name is missing";
   if (styled.length > text.length * 3 + 400) return "far longer than the message";

@@ -96,7 +96,12 @@ describe("the persona of the bot", () => {
     "[the [old] one](https://example.com/a \"a title\")",
     "[it](<https://example.com/a b>)",
     "https://example.com/wiki/Function_(mathematics)",
-  ])("a link is kept whole: %s", (link) => {
+    "[the guide][setup]",
+    "[setup][]",
+    "[setup]",
+    "\"no route to the host\"",
+    "«нет места на диске»",
+  ])("a link and a quotation are kept whole: %s", (link) => {
     expect(shield(`Please see (${link}), it helps.`)).toEqual({ kept: [link], text: "Please see (⟦1⟧), it helps." });
   });
 
