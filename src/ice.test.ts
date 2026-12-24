@@ -28,14 +28,15 @@ describe("CYBERWARE", () => {
       .toEqual(["pane.exited: failed (1) · boom", "startup: succeeded · b"]);
   });
   it("a plugin shows how its startup command does, only while it is on", () => {
-    const p = { plugin_id: "x", name: "x", version: "1", plugin_root: "/p", enabled: true };
-    const l = (t: number, status: string, x: Partial<PluginLog> = {}): PluginLog => ({ log_id: String(t), plugin_id: "x", event: "startup", status, started_unix_ms: t, ...x });
+    const [one, two] = [{ command: ["one"] }, { command: ["two"] }];
+    const p = { plugin_id: "x", name: "x", version: "1", plugin_root: "/p", enabled: true, startup: [one, two] };
+    const l = (t: number, status: string, x: Partial<PluginLog> = {}): PluginLog => ({ log_id: String(t), plugin_id: "x", event: "startup", command: ["one"], status, started_unix_ms: t, ...x });
     expect(pluginState(p, [l(1, "failed"), l(2, "running"), l(3, "failed", { plugin_id: "y" }), l(4, "failed", { event: "pane.exited" })])).toBe("running");
     expect(pluginState(p, [l(2, "failed"), l(1, "running")])).toBe("failed");
     expect(pluginState(p, [l(1, "succeeded")])).toBeNull();
-    const [one, two] = [{ command: ["one"] }, { command: ["two"] }];
     expect(pluginState(p, [l(1, "failed", one), l(2, "running", two)])).toBe("failed");
     expect(pluginState(p, [l(1, "running", one), l(2, "succeeded", two)])).toBe("running");
+    expect(pluginState({ ...p, startup: [two] }, [l(1, "failed", one), l(2, "running", two)])).toBe("running");
     expect(pluginState(p, [])).toBeNull();
     expect(pluginState({ ...p, enabled: false }, [l(1, "failed")])).toBeNull();
   });

@@ -1,7 +1,7 @@
 // The programs themselves against an imitation of Slack and of deck-server.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer as http } from "node:http";
 import { createServer as net } from "node:net";
 import { tmpdir } from "node:os";
@@ -252,4 +252,12 @@ it("sends as the bot only while that is switched on, and never hides a failure",
   expect(await off.code).toBe(1);
   expect(off.err).toContain("switched off");
   expect(slack.calls).toHaveLength(before);
+});
+
+it("the module names the connector's tools that write as the user, not a draft or reading", () => {
+  const manifest = readFileSync(join(HERE, "../slack-send/herdr-plugin.toml"), "utf8");
+  const tools = new RegExp(`^(?:${/^tools = "\(\?i\)(.*)"$/m.exec(manifest)[1]})$`, "i");
+  const named = (tool) => tools.test(`mcp__claude_ai_Slack__slack_${tool}`);
+  for (const tool of ["send_message", "schedule_message", "add_reaction", "complete_file_upload"]) expect(named(tool)).toBe(true);
+  for (const tool of ["send_message_draft", "read_thread", "search_public", "get_file_upload_url"]) expect(named(tool)).toBe(false);
 });

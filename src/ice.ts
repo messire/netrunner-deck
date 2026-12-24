@@ -42,6 +42,7 @@ export interface PluginInfo {
   description?: string | null;
   plugin_root: string;
   enabled: boolean;
+  startup?: { command: string[] }[];
   events?: { on: string }[];
   actions?: { id: string; title: string }[];
   warnings?: string[];
@@ -68,13 +69,15 @@ export function pluginHooks(p: PluginInfo): string {
   return [...new Set(events)].concat(actions.length ? [`${actions.length} action${actions.length > 1 ? "s" : ""}`] : []).join(" · ");
 }
 
-/** Pure. How the startup commands of a switched-on plugin do, each by its newest log: one that failed shows before those that run; null when none does either. */
+/** Pure. How the startup commands a switched-on plugin has now do, each by its newest log: one that failed shows before those that run; null when none does either. */
 export function pluginState(p: PluginInfo, logs: PluginLog[]): "running" | "failed" | null {
   if (!p.enabled) return null;
+  const current = new Set((p.startup ?? []).map((s) => JSON.stringify(s.command)));
   const last = new Map<string, PluginLog>();
   for (const l of logs) {
     if (l.plugin_id !== p.plugin_id || l.event !== "startup") continue;
     const command = JSON.stringify(l.command ?? []);
+    if (!current.has(command)) continue;
     const seen = last.get(command);
     if (!seen || seen.started_unix_ms <= l.started_unix_ms) last.set(command, l);
   }

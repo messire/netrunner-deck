@@ -8,7 +8,7 @@ platforms = ["linux", "macos", "windows"]
 # Reading and searching Slack stay with the user's connection; a draft too,
 # as the user sends it.
 [[deck.replaces]]
-tools = "(?i)mcp__.*slack.*__(slack_)?(send_message|schedule_message|post_message|add_reaction)"
+tools = "(?i)mcp__.*slack.*__(slack_)?(send_message|schedule_message|post_message|add_reaction|complete_file_upload)"
 instead = """
 Nothing was sent. On this machine agents write in Slack as the bot, not from the user's account. Send it with this command, the text (Markdown) on standard input:
 node "{root}/send.mjs" --channel ID [--thread TS] [--file PATH]
