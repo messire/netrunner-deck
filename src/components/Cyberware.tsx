@@ -3,12 +3,13 @@ import { api } from "../api";
 import { logLines, pluginHooks, pluginState, unknownMethod, type PluginInfo, type PluginLog } from "../ice";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, NodeSection, Switch } from "../ui";
+import Personas from "./Personas";
 
 /**
  * PREFERENCES › CYBERWARE: the plugins of each connected server (Herdr's
  * plugin format and `plugin.*` methods, which deck-server keeps): on/off,
  * REMOVE, the last lines of their logs, and INSTALL from a folder on that
- * machine. The server runs them; Deck only manages the list.
+ * machine. Below them, the personas of the bots they send as. The server runs them; Deck only manages the list.
  */
 export default function Cyberware(p: { servers: { id: string; name: string }[] }) {
   return (
@@ -80,6 +81,7 @@ function Node(p: { id: string; name: string }) {
                      onInput={(e) => setPath(e.currentTarget.value)} onKeyDown={(e) => { if (e.key === "Enter") install(); }} />
               <Button variant="primary" size="compact" disabled={busy() || !path().trim()} onClick={install}>{wording.cyberware.install}</Button>
             </div>
+            <Personas server={p.id} plugins={ps().map((x) => x.plugin_id).join()} />
           </>
         )}
       </Show>

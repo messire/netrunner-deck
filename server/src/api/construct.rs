@@ -13,12 +13,9 @@
 //! * `deck.construct.nodes {nodes?}`: Deck tells, an agent reads, which nodes
 //!   there are and what each can run.
 
-use std::io::{BufRead, BufReader, Read, Write};
-use std::path::Path;
-use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use deck_constructs::{AskError, Engine, Host, Relay};
 use serde_json::{json, Value};
@@ -44,19 +41,6 @@ pub(crate) fn asking() -> usize {
 }
 
 struct Server;
-
-/// The program's name as it can be started here.
-fn claude() -> Option<&'static str> {
-    let names: &[&str] = if cfg!(windows) {
-        &["claude.exe", "claude.cmd"]
-    } else {
-        &["claude"]
-    };
-    names
-        .iter()
-        .copied()
-        .find(|n| deck_constructs::run::has_program(n, Path::new("")))
-}
 
 struct Counted;
 impl Counted {
@@ -84,7 +68,7 @@ impl Host for Server {
     }
 
     fn may_ask(&self) -> Result<(), AskError> {
-        if claude().is_none() {
+        if crate::api::ask::claude().is_none() {
             return Err(AskError::Failed("Claude Code is not on this node".into()));
         }
         crate::api::agent::worker_slot().map_err(|_| AskError::Later {
@@ -100,106 +84,8 @@ impl Host for Server {
         model: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<String, AskError> {
-        let failed = |e: String| AskError::Failed(e);
         let _slot = Counted::new();
-        // An empty folder: no project's CLAUDE.md, settings or files.
-        let dir = crate::api::socket_path().with_file_name("construct-ask");
-        std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
-        let program = claude().ok_or_else(|| failed("Claude Code is not on this node".into()))?;
-        let mut command = crate::noninteractive_process::command(program);
-        command
-            .args(["-p", "--tools", "", "--strict-mcp-config"])
-            .args(["--disable-slash-commands", "--no-session-persistence"])
-            .args(["--setting-sources", "", "--output-format", "stream-json"])
-            .args(["--verbose", "--system-prompt", system])
-            .current_dir(&dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .env_remove(crate::HERDR_ENV_VAR)
-            .env_remove(crate::api::SOCKET_PATH_ENV_VAR);
-        if let Some(m) = model.filter(|m| !m.is_empty()) {
-            command.args(["--model", m]);
-        }
-        // Subscription only: no API key or other provider to fall back to.
-        for var in deck_agent::meter::PROVIDER_ENV {
-            command.env_remove(var);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|e| failed(format!("claude: {e}")))?;
-        let (mut stdin, stdout, mut stderr) = (
-            child.stdin.take().expect("piped"),
-            child.stdout.take().expect("piped"),
-            child.stderr.take().expect("piped"),
-        );
-        let text = prompt.to_string();
-        std::thread::spawn(move || {
-            let _ = stdin.write_all(text.as_bytes());
-        });
-        let errors = std::thread::spawn(move || {
-            let mut text = String::new();
-            let _ = stderr.read_to_string(&mut text);
-            text
-        });
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Ok(v) = serde_json::from_str::<Value>(&line) {
-                    if tx.send(v).is_err() {
-                        return;
-                    }
-                }
-            }
-        });
-        let until = Instant::now() + ANSWER_WITHIN;
-        let mut limited = None;
-        let mut result = None;
-        let cut = loop {
-            match rx.recv_timeout(Duration::from_millis(200)) {
-                Ok(v) => {
-                    if let Some(at) = deck_agent::meter::limit_reached(&v) {
-                        limited = Some(at.or(limited.flatten()));
-                    }
-                    if v["type"] == "result" {
-                        result = Some(v);
-                        break None;
-                    }
-                }
-                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break None,
-                Err(_) if stop.load(Ordering::Relaxed) => break Some("stopped"),
-                Err(_) if Instant::now() > until => break Some("no answer within 10 minutes"),
-                Err(_) => {}
-            }
-        };
-        if result.is_none() || cut.is_some() {
-            let _ = child.kill();
-        }
-        let _ = child.wait();
-        if let Some(why) = cut {
-            return Err(failed(why.into()));
-        }
-        if let Some(at) = limited {
-            return Err(AskError::Later {
-                reason: "the account's usage limit is reached".into(),
-                until_ms: at.map(|s| s.saturating_mul(1000)),
-            });
-        }
-        let Some(r) = result else {
-            let said = errors.join().unwrap_or_default();
-            let last = said.lines().last().unwrap_or("it ended without an answer");
-            return Err(failed(last.chars().take(300).collect()));
-        };
-        let text = r["result"].as_str().unwrap_or("").to_string();
-        if r["is_error"].as_bool() == Some(true) {
-            let why: String = text.chars().take(300).collect();
-            return Err(failed(if why.is_empty() {
-                "it ended on an error".into()
-            } else {
-                why
-            }));
-        }
-        Ok(text)
+        crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop)
     }
 }
 

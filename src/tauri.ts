@@ -461,6 +461,19 @@ const fake = (() => {
           if (!botScene) throw new Error("invalid request: unknown variant");
           return botScene(String(args.server), m, p);
         }
+        // `?persona=1`: a node with the Slack plugins; `persona=late`: the model does not answer in time.
+        if (q.has("persona") && (m === "plugin.list" || m === "plugin.log.list" || m.startsWith("deck.persona."))) {
+          const x = ((window as any).__deckPersona ??= { group: "deck.slack-bot", title: "Slack bot", plugins: ["deck.slack-send", "deck.slack-tasks"], enabled: true, preview: true,
+            text: "You are a calm, exquisitely polite concierge.\n\n- dry humour, never at the user's cost\n- addresses people as **sir** or **madam**",
+            failure: q.get("persona") === "late" ? { at_ms: Date.now() - 60_000, why: "no answer within 5 seconds" } : null });
+          if (m === "plugin.log.list") return { logs: [] };
+          if (m === "plugin.list") return { plugins: [["deck.slack-send", "Slack: send as the bot"], ["deck.slack-tasks", "Slack: tasks for MAIN"]].map(([plugin_id, name]) => ({ plugin_id, name, version: "0.1.0", plugin_root: `/home/me/plugins/${plugin_id}`, enabled: true, description: name })) };
+          if (m === "deck.persona.list") return { personas: [{ ...x }] };
+          if (m === "deck.persona.set") { if (p.enabled !== undefined) x.enabled = p.enabled; if (p.text !== undefined) x.text = p.text; return x; }
+          await new Promise((r) => setTimeout(r, 400));
+          if (q.get("persona") === "late") return { text: p.message, why: "no answer within 20 seconds", left: [], ms: 20_000 };
+          return { text: `I regret to report, sir: ${p.message}`, why: null, left: [{ text: "I put the old version back", why: "a number changed" }], ms: 2840, context: { ownerDisplayName: "Ann", recipientDisplayName: null, isOwnerRecipient: p.scene === "owner", isDirectMessage: p.scene !== "first", isFirstBotMessageInThread: p.scene === "first" ? true : null, isAutomatedMessage: null, isDelegatedMessage: null, isTopLevelMessage: p.scene !== "first" } };
+        }
         switch (m) {
           case "deck.git.clone.start": {
             const path = String(p.path).replace(/^~/, "/home/me");

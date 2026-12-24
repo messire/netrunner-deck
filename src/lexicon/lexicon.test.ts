@@ -61,7 +61,7 @@ describe("canonical names", () => {
       loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
-      ice: "ICE", cyberware: "CYBERWARE", appearance: "OPTICS",
+      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS",
     });
     expect(Object.values(lexicon.sections).join("|")).not.toMatch(/RUN (MAP|MATRIX)/);
   });
@@ -253,7 +253,7 @@ describe("two sets, one contract", () => {
       loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS",
       uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
-      ice: "GUARDS", cyberware: "PLUGINS", appearance: "APPEARANCE",
+      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE",
     });
     expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "" });
     expect(t.appearance).toEqual({ name: "STANDARD", theme: "THEME", mode: "COLOR MODE", lexicon: "TERMINOLOGY", dark: "DARK", light: "LIGHT", system: "SYSTEM" });

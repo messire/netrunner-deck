@@ -37,14 +37,19 @@ export function plain(text) {
     .replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
 }
 
+/** Told only while the bot has a persona: who writes stays plain, and can keep a text from it. */
+const STYLED = "Write it plainly: the bot's tone is added on the way to Slack. --verbatim sends the text as it is, "
+  + "[[verbatim]]...[[/verbatim]] keeps a part of it, --rules TEXT passes on what the user asked of the wording.";
+
 /** What MAIN gets: the user's words first, then how the answer gets back. */
-export function message(task, replyCommand) {
+export function message(task, replyCommand, styled = false) {
   const lines = [task.text];
   if (task.files.length) lines.push("", `Files in Slack: ${task.files.join(" ")}`);
   lines.push("", `[from Slack: channel ${task.channel}, thread ${task.thread}${task.inThread ? "; what was said before in that thread belongs to it, read it there" : ""}]`,
     "The user waits for the answer in that Slack thread, not here. Whoever does this task sends it there as the last step, "
       + "and a question to the user too: short Markdown on standard input, --file PATH adds a file:",
     replyCommand,
+    ...(styled ? [STYLED] : []),
     "Hand these lines on to the worker word for word.");
   return lines.join("\n");
 }

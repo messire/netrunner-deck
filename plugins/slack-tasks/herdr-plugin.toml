@@ -7,3 +7,9 @@ platforms = ["linux", "macos", "windows"]
 
 [[startup]]
 command = ["node", "bridge.mjs"]
+
+# Both Slack plugins write as one bot, which has one persona.
+[deck.persona]
+group = "deck.slack-bot"
+title = "Slack bot"
+preview = ["node", "../slack-common/preview.mjs"]

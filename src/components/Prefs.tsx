@@ -7,6 +7,7 @@ import AddHostDialog from "./AddHostDialog";
 import Connections from "./Connections";
 import Ice from "./Ice";
 import Cyberware from "./Cyberware";
+import { unsavedOn } from "../persona";
 import AppearancePage from "./Appearance";
 import Secrets from "./Secrets";
 import RigControl, { Warn, type Rigs } from "./RigControl";
@@ -95,6 +96,7 @@ export default function Prefs(p: {
   const [held, setHeld] = createSignal(false);
   const close = () => {
     if (secretsDirty()) { setSection("secrets"); setHeld(true); setTimeout(() => setHeld(false), 2500); return; }
+    if (unsavedOn(onlineOf().map((s) => s.id))) { setSection("cyberware"); setHeld(true); setTimeout(() => setHeld(false), 2500); return; }
     p.onClose();
   };
 
@@ -243,6 +245,7 @@ export default function Prefs(p: {
               <span class="sp" />
               <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
             </div>
+            <Reveal when={held()}><div class="err" role="alert">{wording.persona.unsaved}</div></Reveal>
             <Cyberware servers={onlineOf()} />
             <p class="micro">{wording.cyberware.explain}</p>
           </div>

@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { Memory, circumstances, settingsOf } from "./context.mjs";
+import { WITHIN_MS, restyle, restylePhrase, unmarked } from "./persona.mjs";
 
 const API = process.env.DECK_SLACK_API ?? "https://slack.com/api/";
 /** Slack takes 12000 characters of Markdown in one message. */
@@ -42,8 +44,12 @@ const HINTS = {
   token_revoked: "the bot's key was revoked: ask the user to renew it in KEY VAULT",
 };
 
-/** One call of Slack's Web API. A refusal for haste is waited out; it was not carried out. */
-export async function slack(method, params = {}, token = key(BOT)) {
+/**
+ * One call of Slack's Web API. A refusal for haste is waited out; it was not
+ * carried out. `within`: an answer that is of use only for so long, then the
+ * call is dropped.
+ */
+export async function slack(method, params = {}, token = key(BOT), within = null) {
   for (let attempt = 1; ; attempt++) {
     const form = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -53,15 +59,15 @@ export async function slack(method, params = {}, token = key(BOT)) {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: form,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(within ?? 30_000),
     });
-    if (res.status === 429 && attempt < 4) {
+    if (res.status === 429 && !within && attempt < 4) {
       await new Promise((r) => setTimeout(r, (Number(res.headers.get("retry-after")) || 5) * 1000));
       continue;
     }
     if (!res.ok) throw new Error(`Slack answered ${res.status} to ${method}`);
     const body = await res.json();
-    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error });
+    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error, refused: true });
     return body;
   }
 }
@@ -80,44 +86,131 @@ export function parts(text, max = PART) {
   return out;
 }
 
-/** Writes as the bot; files go under the text. Gives the first message's ts, if there was a text. */
-export async function say({ channel, thread, text = "", files = [] }) {
+/** The bot whose persona this is (`[deck.persona]` in both manifests). */
+export const GROUP = "deck.slack-bot";
+
+/** The question to the model, by the deck-server and on the machine's subscription. */
+export const ask = ({ system, prompt }, within = WITHIN_MS) =>
+  server("deck.ask", { system, prompt, model: "sonnet", within_ms: within }, within + 5000).then((r) => r.text);
+
+/** Whether the bot has a persona now. */
+export const hasPersona = () =>
+  server("deck.persona.get", { group: GROUP }).then((p) => p.enabled && Boolean(p.text?.trim()), () => false);
+
+/** The bot's persona and where its plugins keep things; null under a deck-server that knows none. */
+async function bot() {
+  try {
+    return await server("deck.persona.get", { group: GROUP });
+  } catch (e) {
+    if (/unknown (variant|method)|invalid request/i.test(e.message)) return null;
+    throw e;
+  }
+}
+
+/** What the bot remembers, if it can: a message never waits for that. */
+export function memoryOf(persona) {
+  try { return persona?.state_dir ? new Memory(persona.state_dir) : null; } catch { return null; }
+}
+
+/** The facts about one message. Slack is asked for names only, the model for nothing. */
+export async function contextOf(persona, memory, { channel, to, ...rest }) {
+  const { owner, names } = settingsOf(persona.config_dirs ?? []);
+  const who = to ?? (/^[UW]/.test(channel) ? channel : memory?.behind(channel)) ?? null;
+  const name = (id) => memory?.name(id, names, (user, within) => slack("users.info", { user }, key(BOT), within)).catch(() => null) ?? null;
+  const [ownerName, toName] = await Promise.all([name(owner), who === owner ? name(null) : name(who)]);
+  const { delegated } = rest;
+  // A task counts as the owner's only when it is known who that is.
+  return circumstances({ ...rest, channel, owner, to: who, ownerName, toName: who === owner ? ownerName : toName, delegated: delegated === "by-recipient" ? (owner && who ? owner === who : null) : delegated });
+}
+
+/**
+ * The text as it goes out: in the persona's voice while that is on. Without
+ * one, nothing is asked and nothing changes. A failure never holds the
+ * message back: it goes out plain, and `note` says why.
+ */
+async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about }) {
+  const plain = unmarked(text);
+  if (!text || verbatim || !persona?.enabled || !persona.text?.trim()) return { text: plain };
+  // One wait for it all: a name that is looked up takes its time from the model's.
+  const until = Date.now() + WITHIN_MS;
+  const context = await contextOf(persona, memory, about);
+  const inTime = (q) => ask(q, Math.max(1, until - Date.now())).catch((e) => {
+    throw e.code === "timeout" ? new Error(`no answer within ${WITHIN_MS / 1000} seconds`) : e;
+  });
+  const done = phrase
+    ? await restylePhrase(text, persona.text, inTime, { ...phrase, context })
+    : await restyle(text, persona.text, inTime, { rules, context });
+  const why = done.why ?? (done.left.length ? `in ${done.left.length} of its parts, ${[...new Set(done.left.map((l) => l.why))].join(", ")}` : null);
+  server("deck.persona.report", { group: GROUP, error: why ?? undefined }).catch(() => {});
+  return { text: done.text, note: why ? `sent without the bot's persona: ${why}` : null };
+}
+
+/**
+ * Writes as the bot; files go under the text. Every message of the bot goes
+ * out here, so this is where it gets its persona. `rules`: what the user
+ * asked of this message; `verbatim`: the text as it is; `phrase` ({dir,
+ * lang}): a fixed one of the plugin. `to` (a person's id), `automatic` and
+ * `delegated` are what the sender knows of the circumstances. Gives the first
+ * message's `ts`, if there was a text, and a `note` when the persona could
+ * not be applied.
+ */
+export async function say({ channel, thread, text: written = "", files = [], ...how }) {
   // Read before anything is sent: a wrong path must not leave half a message.
   const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
+  let persona = null;
+  let unknown = null;
+  try { persona = await bot(); } catch (e) { unknown = `the bot's persona is not known: ${e.message}`; }
+  const memory = memoryOf(persona);
+  // Marked before it is written, with the persona off too: of several
+  // messages at the same moment one is the first in the thread.
+  let entered = null;
+  try { entered = thread && memory ? memory.enter(memory.room(channel), thread) : null; } catch { /* then it is not known */ }
   let ts;
   let where = channel;
-  // Only a message opens the direct chat with a user under the bot's scopes,
-  // so files without a text go under their names there.
-  const words = parts(text);
-  if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
-  for (const part of words) {
-    const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
-    ts ??= sent.ts;
-    // A user's id opens a direct chat; files need the id of that chat.
-    where = sent.channel ?? where;
-  }
-  if (contents.length) {
-    const done = [];
-    for (const { name, data } of contents) {
-      const up = await slack("files.getUploadURLExternal", { filename: name, length: String(data.length) });
-      const res = await fetch(up.upload_url, { method: "POST", body: data, signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`Slack did not take ${name}: ${res.status}${ts ? " (the text was sent)" : ""}`);
-      done.push({ id: up.file_id, title: name });
+  try {
+    const { text, note } = await voiced(written, persona, memory, { ...how, channel, thread, first: entered?.first });
+    // Only a message opens the direct chat with a user under the bot's scopes,
+    // so files without a text go under their names there.
+    const words = parts(text);
+    if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
+    for (const part of words) {
+      const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
+      ts ??= sent.ts;
+      // A user's id opens a direct chat; files need the id of that chat.
+      where = sent.channel ?? where;
     }
-    await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
+    if (ts && memory) {
+      try {
+        if (!thread) memory.enter(where, ts);
+        memory.meet(where, how.to ?? (/^[UW]/.test(channel) ? channel : null));
+      } catch { /* only costs a fact next time */ }
+    }
+    if (contents.length) {
+      const done = [];
+      for (const { name, data } of contents) {
+        const up = await slack("files.getUploadURLExternal", { filename: name, length: String(data.length) });
+        const res = await fetch(up.upload_url, { method: "POST", body: data, signal: AbortSignal.timeout(120_000) });
+        if (!res.ok) throw new Error(`Slack did not take ${name}: ${res.status}${ts ? " (the text was sent)" : ""}`);
+        done.push({ id: up.file_id, title: name });
+      }
+      await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
+    }
+    return { ts, note: note ?? unknown };
+  } catch (e) {
+    if (!ts) entered?.undo();
+    throw e;
   }
-  return ts;
 }
 
 /** One request to the deck-server this runs under. */
-export function server(method, params = {}) {
+export function server(method, params = {}, within = 15_000) {
   const path = process.env.HERDR_SOCKET_PATH;
   if (!path) return Promise.reject(new Error("HERDR_SOCKET_PATH is not set: this runs under a deck-server only"));
   return new Promise((resolve, reject) => {
     const socket = connect(process.platform === "win32" ? `\\\\.\\pipe\\${path}` : path);
     let text = "";
     socket.setEncoding("utf8");
-    socket.setTimeout(15_000, () => socket.destroy(new Error("deck-server does not answer")));
+    socket.setTimeout(within, () => socket.destroy(new Error("deck-server does not answer")));
     socket.on("connect", () => socket.write(`${JSON.stringify({ id: "slack", method, params })}\n`));
     socket.on("data", (chunk) => {
       text += chunk;
@@ -150,12 +243,13 @@ export async function stdin() {
   return text.replace(/^\uFEFF/, "").trim();
 }
 
-/** `--name value` pairs (a name in `many` may repeat) and what stands outside them. */
-export function args(argv, names, many = []) {
+/** `--name value` pairs (a name in `many` may repeat, one in `flags` has no value) and what stands outside them. */
+export function args(argv, names, many = [], flags = []) {
   const out = { _: [] };
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].startsWith("--") ? argv[i].slice(2) : null;
     if (name === null) { out._.push(argv[i]); continue; }
+    if (flags.includes(name)) { out[name] = true; continue; }
     if (!names.includes(name) && !many.includes(name)) throw new Error(`unknown option --${name}`);
     const value = argv[++i];
     if (value === undefined) throw new Error(`--${name} needs a value`);

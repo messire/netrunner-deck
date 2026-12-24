@@ -55,6 +55,7 @@ export const netrunner: Vocabulary = {
     ice: "ICE",
     /** Each node's plugins (Herdr's plugin format). */
     cyberware: "CYBERWARE",
+    persona: "PERSONA",
     /** Theme, colour mode and lexicon: how the deck looks and speaks (Kiroshi optics). Approved by the owner 2026-12-16. */
     appearance: "OPTICS",
   }),

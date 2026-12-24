@@ -13,7 +13,7 @@ export type EntityKey =
 export type SectionKey =
   | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks" | "constructs"
   | "uplink" | "daemons" | "deckConfig" | "commandInterface" | "keyVault" | "comms" | "connections" | "alerts" | "rigControl" | "updates"
-  | "ice" | "cyberware" | "appearance";
+  | "ice" | "cyberware" | "persona" | "appearance";
 
 export type VerbKey =
   | "new" | "add" | "init" | "execute" | "resume" | "abort" | "terminate" | "establish" | "close" | "switch" | "scan" | "rescan" | "refresh"

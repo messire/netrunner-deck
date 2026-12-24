@@ -1,0 +1,268 @@
+//! One question to Claude and one answer: no tools, no session, no project.
+//! The bots of this node ask this way (`construct`), and a plugin does with
+//!
+//! * `deck.ask {system, prompt, model?, within_ms?}` → `{text}`; errors:
+//!   `limit` (the account's usage limit), `timeout`, `failed`.
+//!
+//! Always on the subscription of the machine's active account, never with an
+//! API key or another provider, and never tried again here. Six questions of
+//! plugins run at a time; waiting for a turn counts as part of the time.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Condvar, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use deck_constructs::AskError;
+use serde_json::{json, Value};
+
+const METHOD: &str = "deck.ask";
+const AT_ONCE: usize = 6;
+const WITHIN: Duration = Duration::from_secs(30);
+const WITHIN_MOST: Duration = Duration::from_secs(120);
+
+/// The program's name as it can be started here.
+pub(crate) fn claude() -> Option<&'static str> {
+    let names: &[&str] = if cfg!(windows) {
+        &["claude.exe", "claude.cmd"]
+    } else {
+        &["claude"]
+    };
+    names
+        .iter()
+        .copied()
+        .find(|n| deck_constructs::run::has_program(n, Path::new("")))
+}
+
+fn too_long(within: Duration) -> String {
+    match within.as_secs() {
+        s if s >= 120 => format!("no answer within {} minutes", s / 60),
+        s => format!("no answer within {s} seconds"),
+    }
+}
+
+/// Claude's answer, or why there is none. Nothing it started stays behind.
+pub(crate) fn claude_answers(
+    system: &str,
+    prompt: &str,
+    model: Option<&str>,
+    within: Duration,
+    stop: &AtomicBool,
+) -> Result<String, AskError> {
+    let until = Instant::now() + within;
+    let failed = |e: String| AskError::Failed(e);
+    // An empty folder: no project's CLAUDE.md, settings or files.
+    let dir = crate::api::socket_path().with_file_name("construct-ask");
+    std::fs::create_dir_all(&dir).map_err(|e| failed(e.to_string()))?;
+    let program = claude().ok_or_else(|| failed("Claude Code is not on this node".into()))?;
+    let mut command = crate::noninteractive_process::command(program);
+    command
+        .args(["-p", "--tools", "", "--strict-mcp-config"])
+        .args(["--disable-slash-commands", "--no-session-persistence"])
+        .args(["--setting-sources", "", "--output-format", "stream-json"])
+        .args(["--verbose", "--system-prompt", system])
+        .current_dir(&dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove(crate::HERDR_ENV_VAR)
+        .env_remove(crate::api::SOCKET_PATH_ENV_VAR);
+    if let Some(m) = model.filter(|m| !m.is_empty()) {
+        command.args(["--model", m]);
+    }
+    // Subscription only: no API key or other provider to fall back to.
+    for var in deck_agent::meter::PROVIDER_ENV {
+        command.env_remove(var);
+    }
+    crate::platform::configure_status_command(&mut command);
+    let mut child = command
+        .spawn()
+        .map_err(|e| failed(format!("claude: {e}")))?;
+    let mut tree = match crate::platform::StatusCommandGuard::for_child(&child) {
+        Ok(tree) => tree,
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(failed(format!("claude: {e}")));
+        }
+    };
+    let (mut stdin, stdout, mut stderr) = (
+        child.stdin.take().expect("piped"),
+        child.stdout.take().expect("piped"),
+        child.stderr.take().expect("piped"),
+    );
+    let text = prompt.to_string();
+    std::thread::spawn(move || {
+        let _ = stdin.write_all(text.as_bytes());
+    });
+    let errors = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stderr.read_to_string(&mut text);
+        text
+    });
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Ok(v) = serde_json::from_str::<Value>(&line) {
+                if tx.send(v).is_err() {
+                    return;
+                }
+            }
+        }
+    });
+    let mut limited = None;
+    let mut result = None;
+    let cut = loop {
+        match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(v) => {
+                if let Some(at) = deck_agent::meter::limit_reached(&v) {
+                    limited = Some(at.or(limited.flatten()));
+                }
+                if v["type"] == "result" {
+                    result = Some(v);
+                    break None;
+                }
+            }
+            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
+                break Some("stopped".to_string())
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if Instant::now() > until {
+            break Some(too_long(within));
+        }
+    };
+    // With the answer here there is nothing left to wait for.
+    tree.terminate();
+    let _ = child.kill();
+    let _ = child.wait();
+    if let Some(at) = limited {
+        return Err(AskError::Later {
+            reason: "the account's usage limit is reached".into(),
+            until_ms: at.map(|s| s.saturating_mul(1000)),
+        });
+    }
+    if let Some(why) = cut {
+        return Err(failed(why));
+    }
+    let Some(r) = result else {
+        let said = errors.join().unwrap_or_default();
+        let last = said.lines().last().unwrap_or("it ended without an answer");
+        return Err(failed(last.chars().take(300).collect()));
+    };
+    let text = r["result"].as_str().unwrap_or("").to_string();
+    if r["is_error"].as_bool() == Some(true) {
+        let why: String = text.chars().take(300).collect();
+        return Err(failed(if why.is_empty() {
+            "it ended on an error".into()
+        } else {
+            why
+        }));
+    }
+    Ok(text)
+}
+
+/// A place among the questions that run at once.
+struct Turn;
+
+static TURNS: Mutex<usize> = Mutex::new(0);
+static FREED: Condvar = Condvar::new();
+
+impl Turn {
+    fn take(within: Duration) -> Option<Turn> {
+        let running = TURNS.lock().unwrap_or_else(PoisonError::into_inner);
+        let (mut running, _) = FREED
+            .wait_timeout_while(running, within, |n| *n >= AT_ONCE)
+            .unwrap_or_else(PoisonError::into_inner);
+        if *running >= AT_ONCE {
+            return None;
+        }
+        *running += 1;
+        Some(Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        *TURNS.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+        FREED.notify_one();
+    }
+}
+
+fn ask(params: &Value) -> Result<Value, (&'static str, String)> {
+    let word = |name: &str| params.get(name).and_then(Value::as_str);
+    let prompt = word("prompt")
+        .filter(|p| !p.trim().is_empty())
+        .ok_or(("invalid_params", "prompt is required".to_string()))?;
+    let within = params
+        .get("within_ms")
+        .and_then(Value::as_u64)
+        .map_or(WITHIN, Duration::from_millis)
+        .min(WITHIN_MOST);
+    let until = Instant::now() + within;
+    let late = || ("timeout", too_long(within));
+    let _turn = Turn::take(within).ok_or_else(late)?;
+    let left = until.saturating_duration_since(Instant::now());
+    let text = claude_answers(
+        word("system").unwrap_or(""),
+        prompt,
+        word("model"),
+        left,
+        &AtomicBool::new(false),
+    )
+    .map_err(|e| match e {
+        AskError::Later { reason, .. } => ("limit", reason),
+        AskError::Failed(_) if Instant::now() >= until => late(),
+        AskError::Failed(why) => ("failed", why),
+    })?;
+    Ok(json!({ "text": text }))
+}
+
+/// The reply line for `deck.ask`; `None` for any other line.
+pub(crate) fn handle(line: &str) -> Option<String> {
+    if !line.contains(METHOD) {
+        return None;
+    }
+    let request: Value = serde_json::from_str(line).ok()?;
+    if request.get("method")?.as_str()? != METHOD {
+        return None;
+    }
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
+    let params = request.get("params").cloned().unwrap_or(Value::Null);
+    Some(
+        match ask(&params) {
+            Ok(r) => json!({ "id": id, "result": r }),
+            Err((code, message)) => {
+                json!({ "id": id, "error": { "code": code, "message": message } })
+            }
+        }
+        .to_string(),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn one_question_too_many_waits_for_its_turn_and_no_longer() {
+        let first = Turn::take(Duration::ZERO).expect("free");
+        let _others: Vec<_> = (1..AT_ONCE)
+            .map(|_| Turn::take(Duration::ZERO).expect("free"))
+            .collect();
+        assert!(Turn::take(Duration::from_millis(20)).is_none());
+        drop(first);
+        assert!(Turn::take(Duration::from_millis(20)).is_some());
+    }
+
+    #[test]
+    fn only_its_own_method_is_answered() {
+        assert!(handle(r#"{"id":1,"method":"ping","params":{"x":"deck.ask"}}"#).is_none());
+        let r = handle(r#"{"id":1,"method":"deck.ask","params":{"prompt":" "}}"#).unwrap();
+        assert!(r.contains("invalid_params"), "{r}");
+    }
+}
