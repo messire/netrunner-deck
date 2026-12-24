@@ -44,8 +44,12 @@ const HINTS = {
   token_revoked: "the bot's key was revoked: ask the user to renew it in KEY VAULT",
 };
 
-/** One call of Slack's Web API. A refusal for haste is waited out; it was not carried out. */
-export async function slack(method, params = {}, token = key(BOT)) {
+/**
+ * One call of Slack's Web API. A refusal for haste is waited out; it was not
+ * carried out. `within`: an answer that is of use only for so long, then the
+ * call is dropped.
+ */
+export async function slack(method, params = {}, token = key(BOT), within = null) {
   for (let attempt = 1; ; attempt++) {
     const form = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) {
@@ -55,15 +59,15 @@ export async function slack(method, params = {}, token = key(BOT)) {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: form,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(within ?? 30_000),
     });
-    if (res.status === 429 && attempt < 4) {
+    if (res.status === 429 && !within && attempt < 4) {
       await new Promise((r) => setTimeout(r, (Number(res.headers.get("retry-after")) || 5) * 1000));
       continue;
     }
     if (!res.ok) throw new Error(`Slack answered ${res.status} to ${method}`);
     const body = await res.json();
-    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error });
+    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error, refused: true });
     return body;
   }
 }
@@ -112,7 +116,7 @@ export function memoryOf(persona) {
 export async function contextOf(persona, memory, { channel, to, ...rest }) {
   const { owner, names } = settingsOf(persona.config_dirs ?? []);
   const who = to ?? (/^[UW]/.test(channel) ? channel : memory?.behind(channel)) ?? null;
-  const name = (id) => memory?.name(id, names, slack).catch(() => null) ?? null;
+  const name = (id) => memory?.name(id, names, (user, within) => slack("users.info", { user }, key(BOT), within)).catch(() => null) ?? null;
   const [ownerName, toName] = await Promise.all([name(owner), who === owner ? name(null) : name(who)]);
   const { delegated } = rest;
   // A task counts as the owner's only when it is known who that is.
@@ -131,8 +135,9 @@ async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about
   const done = phrase
     ? await restylePhrase(text, persona.text, ask, { ...phrase, context })
     : await restyle(text, persona.text, ask, { rules, context });
-  server("deck.persona.report", { group: GROUP, error: done.why ?? undefined }).catch(() => {});
-  return { text: done.text, note: done.why ? `sent without the bot's persona: ${done.why}` : null };
+  const why = done.why ?? (done.left.length ? `in ${done.left.length} of its parts, ${[...new Set(done.left.map((l) => l.why))].join(", ")}` : null);
+  server("deck.persona.report", { group: GROUP, error: why ?? undefined }).catch(() => {});
+  return { text: done.text, note: why ? `sent without the bot's persona: ${why}` : null };
 }
 
 /**

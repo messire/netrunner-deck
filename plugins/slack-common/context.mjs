@@ -72,22 +72,19 @@ export class Memory {
 
   /**
    * What a person is called: as the settings say, else as Slack does, which
-   * answers only a bot with the `users:read` scope. Either answer holds a day.
+   * answers only a bot with the `users:read` scope. Either answer holds a day;
+   * a late one is not waited for.
    */
-  async name(user, names, slack) {
+  async name(user, names, ask) {
     if (!user) return null;
     if (names[user]) return clean(names[user]);
     const path = file(this.people, user);
     const kept = json(path);
     if (kept && Date.now() - kept.at < DAY_MS) return kept.name;
-    let timer;
-    const late = new Promise((r) => { timer = setTimeout(r, NAME_WITHIN_MS, undefined); });
-    const asked = slack("users.info", { user }).then(
+    const name = await ask(user, NAME_WITHIN_MS).then(
       ({ user: u }) => clean(u?.profile?.display_name || u?.profile?.real_name || u?.real_name),
-      (e) => (e.code ? null : undefined),
+      (e) => (e.refused ? null : undefined),
     );
-    const name = await Promise.race([asked, late]);
-    clearTimeout(timer);
     if (name === undefined) return null;
     writeFileSync(path, JSON.stringify({ name, at: Date.now() }));
     return name;

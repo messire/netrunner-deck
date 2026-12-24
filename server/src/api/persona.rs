@@ -14,7 +14,7 @@
 //!
 //! * `deck.persona.list` → `{personas: [{group, title, plugins, enabled,
 //!   text, preview, failure}]}`; `failure` is `{at_ms, why}` of the last
-//!   message that went out plain because the style failed, until one succeeds.
+//!   message that went out plain, or in part, as its style failed, until one succeeds.
 //! * `deck.persona.get {group}` → `{enabled, text, state_dir, config_dirs}`; a
 //!   plugin asks before each message, so a change holds for the next one.
 //!   `state_dir` is a folder that all programs of the bot share, `config_dirs`

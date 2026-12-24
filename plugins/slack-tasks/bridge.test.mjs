@@ -25,6 +25,7 @@ function fakeSlack() {
     req.setEncoding("utf8").on("data", (c) => (body += c)).on("end", () => {
       if (req.url === "/upload") { s.uploads.push(body); res.end("OK"); return; }
       const method = req.url.replace("/api/", "");
+      if (s.silent === method) return;
       const params = Object.fromEntries(new URLSearchParams(body));
       s.calls.push({ method, params, token: req.headers.authorization });
       const port = s.server.address().port;
@@ -77,7 +78,7 @@ function fakeDeck() {
       if (method === "deck.ask") d.asks.push(params);
       const error = d.fail?.[method];
       if (error) { c.end(`${JSON.stringify({ id, error })}\n`); return; }
-      const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `Indeed, ${b}`])));
+      const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `${d.break ? "7" : "Indeed"}, ${b}`])));
       const result = { "deck.persona.get": { ...d.persona, state_dir: join(dir, "bot"), config_dirs: [join(dir, "config")] }, "deck.ask": method === "deck.ask" && { text: styled() }, "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
       c.end(`${JSON.stringify({ id, result })}\n`);
     });
@@ -292,6 +293,14 @@ it("the persona is in every message of the bot while it is on, from the next one
   await send(PLAIN, "--rules", "no jokes");
   expect(JSON.parse(deck.asks[2].prompt).rules).toBe("no jokes");
 
+  // A part that was changed too much stays plain, and that is told.
+  deck.break = true;
+  const [kept, told] = await send("The report has 3 rows.");
+  expect(kept).toBe("The report has 3 rows.");
+  expect(told).toContain("without the bot's persona: in 1 of its parts, a number changed");
+  expect(deck.reports.at(-1).error).toContain("a number changed");
+  deck.break = false;
+
   // Its failure is told, and never holds the message back.
   deck.fail = { "deck.ask": { code: "timeout", message: "no answer within 5 seconds" } };
   const [text, out] = await send(PLAIN);
@@ -374,6 +383,13 @@ it("the persona gets the facts of each message, and only those that are known", 
   expect(context()).toMatchObject({ ownerDisplayName: null, recipientDisplayName: null, isOwnerRecipient: null });
   expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(2);
   expect(await run("../slack-send/send.mjs", ["--channel", "C1", "--why", "perhaps"], "x").code).toBe(1);
+
+  // A name that does not come holds up neither the message nor the command.
+  slack.silent = "users.info";
+  const began = Date.now();
+  await send("--channel", "U4");
+  expect(context().recipientDisplayName).toBe(null);
+  expect(Date.now() - began).toBeLessThan(4000);
 });
 
 it("of messages at the same moment one is the first in the thread, and one that failed does not count", async () => {

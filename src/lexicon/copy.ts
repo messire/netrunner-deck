@@ -354,7 +354,7 @@ export function buildWording(t: Terms) {
       close: "CLOSE",
       unsavedHint: "unsaved changes · SAVE or REVERT",
       unsaved: "Unsaved persona: SAVE or REVERT first.",
-      failure: (at: string, why: string) => `${at} · a message went out plain: ${why}`,
+      failure: (at: string, why: string) => `${at} · a message went out without the persona: ${why}`,
       preview: "PREVIEW",
       previewing: "…",
       previewAbout: "with the text above, saved or not; nothing is sent",
