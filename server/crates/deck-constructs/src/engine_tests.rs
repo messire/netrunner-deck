@@ -45,6 +45,12 @@ impl Host for Fake {
             .pop_front()
             .unwrap_or(Ok("looks fine".into()))
     }
+    fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
+        self.ask("", whole.prompt, whole.model, stop)
+    }
+    fn look_in(&self, whole: &Whole, _: &AtomicBool) -> Result<String, AskError> {
+        Ok(format!("looked in {}", whole.folder))
+    }
     fn support(&self) -> Result<&'static str, String> {
         if self.unsupported.load(Ordering::Relaxed) {
             Err("no walls here".into())
@@ -983,4 +989,94 @@ fn a_bot_an_agent_of_another_node_made_waits_for_the_user() {
     n.call("approve", json!({ "id": id, "version": 1 }));
     n.settle(&id);
     assert_eq!(n.call("start", json!({ "id": id }))["state"], "active");
+}
+
+fn whole(folder: &Path) -> Value {
+    json!({
+        "contract": 1, "name": "Reviewer", "trigger": { "kind": "interval", "every_s": 60 },
+        "work": { "agent": { "prompt": "/review", "workspace": folder } },
+        "limits": { "ai_per_day": 1440 }, "retry": { "attempts": 2, "backoff_s": 60 },
+    })
+}
+
+#[test]
+fn a_whole_claude_waits_for_the_user_even_at_home_and_its_trial_runs_nothing() {
+    let n = node();
+    let v = n.call(
+        "create",
+        json!({ "request_id": "w", "spec": whole(&n.dir) }),
+    );
+    let id = v["id"].as_str().unwrap().to_string();
+    assert!(v["asks"][0]["wants"][0]
+        .as_str()
+        .unwrap()
+        .starts_with("Claude Code with every tool"));
+    assert_eq!(n.refused("trial", json!({ "id": id })), "needs_consent");
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["trial"]["state"], "ok");
+    assert!(n.get(&id)["trial"]["result"]
+        .as_str()
+        .unwrap()
+        .starts_with("looked in"));
+    assert_eq!(n.asked(), 0);
+}
+
+#[test]
+fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
+    let n = node();
+    let id = n.made(whole(&n.dir));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    n.call("start", json!({ "id": id }));
+    let say = |a: Result<&str, AskError>| {
+        n.host
+            .answers
+            .lock()
+            .unwrap()
+            .push_back(a.map(str::to_string))
+    };
+    let failed = || Err(AskError::Failed("broke".into()));
+    let runs = || n.call("history", json!({ "id": id }))["runs"].clone();
+
+    // Quiet rounds are one line, and one with work says what it did.
+    let _ = [Ok(SKIP), Ok(SKIP), Ok("answered two")].map(say);
+    n.after(0, &id);
+    n.after(60, &id);
+    n.after(60, &id);
+    assert_eq!(runs()[1]["times"], 2);
+    assert_eq!(runs()[0]["notes"], json!(["answered two"]));
+    assert_eq!(n.get(&id)["ai_today"], 3);
+    assert_eq!(n.get(&id)["pending"], 0);
+
+    // The plan's limit: it waits, and nothing piles up meanwhile.
+    let until = n.host.now_ms() + 3_600_000;
+    say(Err(AskError::Later {
+        reason: "limit".into(),
+        until_ms: Some(until),
+    }));
+    n.after(60, &id);
+    assert_eq!(n.get(&id)["waiting"], "limit");
+    n.after(600, &id);
+    assert_eq!(n.asked(), 4);
+    n.after(3000, &id);
+    n.after(0, &id);
+    assert_eq!(n.asked(), 5);
+    assert_eq!(n.get(&id)["waiting"], Value::Null);
+
+    // Failures in a row end it; a good round between them forgets them.
+    say(failed());
+    n.after(60, &id);
+    assert_eq!(n.get(&id)["state"], "active");
+    n.after(60, &id);
+    assert_eq!(n.get(&id)["failures"], 0);
+    let _ = [failed(), failed()].map(say);
+    n.after(60, &id);
+    n.after(60, &id);
+    assert_eq!(n.get(&id)["state"], "failed");
+    assert_eq!(n.get(&id)["reason"], "Claude: broke");
+    assert_eq!(
+        n.refused("event", json!({ "id": id, "event": { "key": "x" } })),
+        "invalid_params"
+    );
 }

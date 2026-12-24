@@ -74,7 +74,8 @@ pub struct Work {
     /// Reads the source; prints one JSON object a line (docs/constructs.md).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub check: Option<Vec<String>>,
-    /// Claude, once per event that got this far. It has no tools.
+    /// Claude, once per event that got this far, without tools; with
+    /// `workspace` a whole Claude Code, once per time that is due.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<AgentStep>,
     /// The only step that writes outside.
@@ -91,6 +92,24 @@ pub struct AgentStep {
     pub prompt: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Claude Code as in a chat in this folder: every tool, the user's skills
+    /// and connectors, nobody asked. It looks, thinks and writes by itself,
+    /// and what it has done is its own to remember.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
+    /// MCP servers and connectors a run cannot do without, by their name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<String>,
+}
+
+impl AgentStep {
+    /// The command the prompt starts with (`/pr-review` → `pr-review`).
+    pub fn command(&self) -> Option<&str> {
+        let word = self.prompt.trim_start().strip_prefix('/')?;
+        let word = word.split_whitespace().next()?;
+        // `/home/me/x` is a path, not a command.
+        (!word.contains('/')).then_some(word)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -243,6 +262,29 @@ impl Spec {
             if a.prompt.trim().is_empty() || a.prompt.len() > MAX_TEXT {
                 return Err("work.agent.prompt must be 1 to 16384 bytes".into());
             }
+            match &a.workspace {
+                Some(dir) if !std::path::Path::new(dir).is_absolute() => {
+                    return Err(format!(
+                        "work.agent.workspace: {dir} is not an absolute path"
+                    ));
+                }
+                // What a source says must not reach a Claude that may do anything.
+                Some(_) if w.check.is_some() || w.act.is_some() => {
+                    return Err("work.agent.workspace does the whole work itself: no check, act or verify beside it".into());
+                }
+                Some(_)
+                    if !matches!(
+                        self.trigger,
+                        Trigger::Interval { .. } | Trigger::Cron { .. }
+                    ) =>
+                {
+                    return Err("work.agent.workspace runs by interval or cron only".into());
+                }
+                None if !a.connectors.is_empty() => {
+                    return Err("work.agent.connectors need work.agent.workspace".into());
+                }
+                _ => {}
+            }
         }
         match &self.trigger {
             Trigger::Interval { every_s } => {
@@ -297,10 +339,22 @@ impl Spec {
         between("limits.processes", l.processes.into(), 1, 512)?;
         between("limits.memory_mb", l.memory_mb, 32, 65536)?;
         between("limits.output_kb", l.output_kb, 1, 16384)?;
-        between("limits.ai_per_day", l.ai_per_day.into(), 0, 1000)?;
+        between("limits.ai_per_day", l.ai_per_day.into(), 0, 5000)?;
         between("retry.attempts", self.retry.attempts.into(), 1, 100)?;
         between("retry.backoff_s", self.retry.backoff_s, 1, 3600)?;
         Ok(())
+    }
+
+    /// The agent step when it is a whole Claude Code.
+    pub fn whole(&self) -> Option<(&AgentStep, &str)> {
+        let a = self.work.agent.as_ref()?;
+        Some((a, a.workspace.as_deref()?))
+    }
+
+    /// The right no agent gives, not even on its own node: in words.
+    pub fn whole_right(&self) -> Option<String> {
+        self.whole()
+            .map(|(_, dir)| format!("Claude Code with every tool and connector in {dir}"))
     }
 
     /// Runs programs of its own, which need the node's isolation. Claude
@@ -319,6 +373,9 @@ impl Spec {
         let mut nothing = self.clone();
         nothing.permissions = Permissions::default();
         nothing.secrets.clear();
+        if let Some(a) = &mut nothing.work.agent {
+            a.workspace = None;
+        }
         nothing.grows(self)
     }
 
@@ -326,6 +383,11 @@ impl Spec {
     /// Empty: the change needs no consent.
     pub fn grows(&self, next: &Spec) -> Vec<String> {
         let mut out = Vec::new();
+        if let Some(right) = next.whole_right() {
+            if self.whole_right().as_ref() != Some(&right) {
+                out.push(right);
+            }
+        }
         if next.permissions.network && !self.permissions.network {
             out.push("network".to_string());
         }
@@ -433,6 +495,42 @@ pub(crate) mod tests {
             old.grows(&Spec::parse(v).unwrap()),
             ["github.review in acme/other", "secret github"]
         );
+    }
+
+    #[test]
+    fn a_whole_claude_stands_alone_and_is_a_right_of_its_own() {
+        let v = json!({
+            "contract": 1, "name": "Reviewer", "trigger": { "kind": "interval", "every_s": 60 },
+            "work": { "agent": { "prompt": "/pr-review now", "workspace": "/srv/app", "connectors": ["claude.ai Slack"] } },
+            "limits": { "ai_per_day": 1440, "timeout_s": 1800 },
+        });
+        let s = Spec::parse(v.clone()).unwrap();
+        assert_eq!(s.work.agent.as_ref().unwrap().command(), Some("pr-review"));
+        let right = "Claude Code with every tool and connector in /srv/app";
+        assert_eq!(s.wants(), [right]);
+        let mut plain = s.clone();
+        plain.work.agent.as_mut().unwrap().workspace = None;
+        assert_eq!(plain.grows(&s), [right]);
+        assert!(s.grows(&s).is_empty());
+
+        let bad = |change: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = v.clone();
+            change(&mut v);
+            Spec::parse(v).unwrap_err()
+        };
+        assert!(bad(&|v| v["work"]["agent"]["workspace"] = json!("app")).contains("absolute"));
+        assert!(bad(&|v| v["work"]["check"] = json!(["x"])).contains("whole work"));
+        assert!(bad(&|v| v["trigger"] = json!({ "kind": "event" })).contains("interval or cron"));
+        assert!(bad(&|v| {
+            v["work"]["agent"]
+                .as_object_mut()
+                .unwrap()
+                .remove("workspace");
+        })
+        .contains("connectors"));
+        let mut path = s.work.agent.unwrap();
+        path.prompt = "/srv/app is the folder".into();
+        assert_eq!(path.command(), None);
     }
 
     #[test]

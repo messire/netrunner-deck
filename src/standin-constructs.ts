@@ -1,7 +1,8 @@
 /**
  * The browser stand-in's bots (`?constructs=1`, src/tauri.ts): two nodes that answer
  * `deck.construct.*` with the reference bots of #76. `?constructs=many`: a hundred of them,
- * with long names. `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes),
+ * with long names. `?constructs=chats`: two chats that wake themselves too. `?constructs=whole`: one that is a whole
+ * Claude Code. `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes),
  * `__deckBotsDown` (ids of nodes that do not answer), `__deckBotsOld`.
  */
 type Bot = Record<string, any>;
@@ -29,8 +30,13 @@ export function constructsScene(kind: string) {
     nodes.local.push(bot("bot-5", "Issue Sorter", { kind: "cron", cron: "0 9 * * 1-5", tz: "Europe/Belgrade" }, { state: "stopped", desired: "stopped", tested: false, last_run: null, asks: [{ version: 1, wants: ["network", "github.label in acme/app", "secret github"] }] }));
     Object.assign(nodes.vps[0], { attention: 1, pending: 1, events: [{ key: "acme/wallet#12@9f3c2e1:review", target: "acme/wallet", at_ms: ago(400), stage: "unknown", attempts: 5, error: "the write took longer than 120 s", due_ms: null, yours: true }] });
   }
+  if (kind === "whole") nodes.vps.push(bot("bot-6", "PR Review Bot", min(1), { about: "Answers review requests in #team", workspace: "/home/me/project", state: "stopped", desired: "stopped", tested: false, last_run: null, next_ms: null, ai_per_day: 1440, asks: [{ version: 1, wants: ["Claude Code with every tool and connector in /home/me/project", "1440 AI calls a day"] }] }));
   if (kind === "many") for (let i = 0; i < 100; i++) nodes[i % 2 ? "vps" : "local"].push(bot(`bot-m${i}`, i % 9 ? `Watcher ${i}` : `A watcher with a name that is far too long for any card, number ${i}`, min(5), i % 5 ? {} : { desired: "stopped", state: "stopped" }));
   const w = window as any;
+  const day = 86_400_000;
+  const chat = (pane_id: string, cron: string, o: Bot = {}) => ({ pane_id, session_id: `s-${pane_id}`, status: "idle", connected: true, failed: false, last_ms: ago(42), jobs: [{ id: "230c56b1", cron, prompt: "/pr-review-bot", created_ms: Date.now() - day / 4, ends_ms: Date.now() + 6.75 * day }], ...o });
+  const chats: Record<string, Bot[]> = kind === "chats" ? { local: [chat("w1:p1", "* * * * *"), chat("w1:p2", "*/5 * * * *", { status: "blocked" })], vps: [] } : { local: [], vps: [] };
+  w.__deckChatBots = chats;
   w.__deckBots = nodes; w.__deckBotsDown ??= []; w.__deckBotsOld ??= [];
   let seq = 1;
   return async (server: string, method: string, p: Record<string, any>): Promise<unknown> => {
@@ -39,7 +45,7 @@ export function constructsScene(kind: string) {
     if (w.__deckBotsDown.includes(own)) throw new Error("the link is closed");
     const list = nodes[own];
     const m = method.slice("deck.construct.".length);
-    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own) };
+    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), chats: structuredClone(chats[own]), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own) };
     if (m === "relay.take") { const at = w.__deckRelays.findIndex((r: any) => r.id === p.relay_id); return { taken: at >= 0 && !!w.__deckRelays.splice(at, 1) }; }
     if (m === "relay.answer") { w.__deckRelayed = p; return { known: true }; }
     if (m === "node") return { contract: 1, programs_allowed: own === "vps", reason: null };
@@ -50,6 +56,7 @@ export function constructsScene(kind: string) {
     // Long enough to see that a button waits for its answer.
     await new Promise((r) => setTimeout(r, 250));
     const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/wallet" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
+    if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/pr-review-bot", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
     switch (m) {
       case "history": return { runs: x.last_run ? [
         { n: 9, ...x.last_run, ai: 0, times: x.last_run.ok ? 14 : 1, version: x.version, log: x.last_run.ok ? "" : "socket: timed out after 30 s\nretrying is up to the node" },

@@ -562,7 +562,7 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
 /// reads). A file, not inline JSON: on Windows `claude` may be a `.cmd`,
 /// and quotes do not survive its command line. `None` when it cannot be
 /// written: the session then runs without ICE, as before.
-fn ice_settings_file() -> Option<String> {
+pub(crate) fn ice_settings_file() -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let exe = exe.to_string_lossy();
     // A binary replaced by an update reads "<path> (deleted)": the hook

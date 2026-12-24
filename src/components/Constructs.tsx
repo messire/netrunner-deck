@@ -4,7 +4,7 @@ import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
 import type { Constructs as Store } from "../constructStore";
 import { constructCall } from "../constructStore";
-import { grouped, lastOf, mainAct, newConstructText, parsePeriod, periodOf, span, type Act, type ConstructDetails, type ConstructRun, type Group, type Placed } from "../constructs";
+import { grouped, lastOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, span, type Act, type ConstructDetails, type ConstructRun, type Group, type Placed } from "../constructs";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -25,6 +25,8 @@ interface Props {
   /** Sends the text to that MAIN and shows its chat. */
   onSend: (pane: string, text: string) => Promise<void>;
   onNewMain: () => void;
+  /** Shows the chat of a bot that is one. */
+  onOpenPane: (pane: string) => void;
 }
 
 /** CONSTRUCTS (#76): the bots of every linked node, whichever chat is open. */
@@ -55,9 +57,10 @@ export default function Constructs(p: Props) {
   const [moving, setMoving] = createSignal<{ x: Placed; to: string; name: string } | null>(null);
   const [making, setMaking] = createSignal(false);
   const placed = (key: string | null) => groups().flatMap((g) => g.items).find((x) => x.key === key) ?? null;
-  const press = (x: Placed, a: Act) => { if (a === "details") setOpen(x.key); else void act(x, a); };
+  const press = (x: Placed, a: Act) => { if (x.bot.chat) p.onOpenPane(x.bot.chat.pane); else if (a === "details") setOpen(x.key); else void act(x, a); };
 
   const menu = (e: MouseEvent, x: Placed) => {
+    if (x.bot.chat) { const { pane } = x.bot.chat; p.onMenu(e, x.bot.name, [{ label: w().acts.open, run: () => p.onOpenPane(pane) }]); return; }
     const m = w().menu, b = x.bot, up = x.node.error === null, still = up && !b.leaving && !b.arriving;
     const others = nodes().filter((n) => n.id !== x.node.id && n.error === null && !n.old);
     p.onMenu(e, b.name, [
@@ -79,10 +82,10 @@ export default function Constructs(p: Props) {
     return (
       <article class={`ct is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.key} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
-        <button type="button" class="ct-main" onClick={() => setOpen(q.x.key)} title={[b().name, b().about].filter(Boolean).join("\n")}>
+        <button type="button" class="ct-main" onClick={() => press(q.x, "details")} title={[b().name, b().about].filter(Boolean).join("\n")}>
           <b class="ct-n">{b().name}</b>
-          <span class="ct-w">{q.x.node.name} · {periodOf(b().trigger)}</span>
-          <span class="ct-s" classList={{ bad: q.x.node.error === null && b().state === "failed", ask: q.x.node.error === null && !!(b().asks.length || b().attention) }}>{lastOf(q.x, now())}</span>
+          <span class="ct-w">{q.x.node.name} · {periodOf(b().trigger)}<Show when={b().chat}>{(c) => <> · {w().chatUntil(span(c().ends_ms - now() - q.x.node.skew))}</>}</Show></span>
+          <span class="ct-s" classList={{ bad: q.x.node.error === null && b().state === "failed", ask: q.x.node.error === null && needsUser(b()) }}>{lastOf(q.x, now())}</span>
         </button>
         <span class="ct-ops">
           <Show when={button()}>{(a) => <Button size="compact" variant={a() === "retry" || a() === "details" ? "caution" : "secondary"} disabled={busy()[q.x.key]} aria-label={`${w().acts[a()]} · ${b().name}`} onClick={() => press(q.x, a())}>{w().acts[a()]}</Button>}</Show>
@@ -156,7 +159,7 @@ function Details(p: { x: Placed; now: number; busy: boolean; error: string | nul
   });
   const seen = () => (more.state === "errored" ? undefined : more.latest);
   const time = (ms: number | null) => (ms === null ? "—" : new Date(ms - p.x.node.skew).toLocaleString());
-  const rights = (d: ConstructDetails) => { const r = d.spec.permissions; return [r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
+  const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && w().wholeIn(whole), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
   const Fact = (q: { k: string; v: string }) => <><dt>{q.k}</dt><dd>{q.v}</dd></>;
   return (
     <Dialog size="wide" class="ct-box" label={b().name} title={`▞ ${b().name}`} crumb={p.x.node.name} onClose={() => p.onClose()} hint={w().asleep} actions={<Button onClick={() => p.onClose()}>CLOSE</Button>}>
@@ -198,7 +201,7 @@ function Details(p: { x: Placed; now: number; busy: boolean; error: string | nul
             <>
               <Fact k={w().rights} v={rights(m().d)} />
               <Show when={m().d.spec.secrets.length}><Fact k={w().secrets} v={m().d.spec.secrets.map((s) => `${s.from} → ${s.for.join(", ")}`).join(" · ")} /></Show>
-              <Fact k={w().limits} v={((l) => w().limitsOf(l.timeout_s, l.processes, l.memory_mb, l.output_kb))(m().d.spec.limits)} />
+              <Fact k={w().limits} v={((l) => m().d.spec.work.agent?.workspace ? `${l.timeout_s} s` : w().limitsOf(l.timeout_s, l.processes, l.memory_mb, l.output_kb))(m().d.spec.limits)} />
               <dt>{w().version}</dt>
               <dd class="ct-row"><For each={m().d.versions.slice(-6)}>{(v) => (
                 <Show when={!v.runs && v.tested && !v.asks} fallback={<span class="micro">{w().version.toLowerCase()} {v.version}: {v.runs ? w().runsNow : w().untestedVersion}</span>}>

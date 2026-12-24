@@ -18,6 +18,7 @@
 
 pub mod attach;
 pub mod guard;
+pub mod loops;
 pub mod meter;
 pub mod orchestra;
 pub mod orchestra_store;

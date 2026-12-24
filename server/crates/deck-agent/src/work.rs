@@ -12,6 +12,7 @@ pub const USAGE: &str = "usage: deck-server work <command> [--json]
                                                     with --key, your live session of that key gets TASK instead;
                                                     with --worktree, it works in its own branch and git worktree
                                                     made from the current commit (nothing is merged for you)
+                                                    (--loop: TASK may be a /loop, for a bot the user wants to talk with)
   task [ID]                                         the task a session was started with (default: your own),
                                                     and its worktree, branch and base commit if it has one
   list [--all]                                      the sessions you started (--all: every one)
@@ -38,6 +39,7 @@ pub struct Args {
     pub key: Option<String>,
     pub worktree: bool,
     pub same_title: bool,
+    pub looped: bool,
     pub turn: Option<u64>,
     pub cycles: Option<u64>,
     pub depth: Option<u64>,
@@ -70,6 +72,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
             "--worktree" => out.worktree = true,
             "--same-title" => out.same_title = true,
+            "--loop" => out.looped = true,
             "--turn" | "--cycles" | "--depth" | "--workers" => {
                 let n: u64 = value()?
                     .parse()
@@ -311,13 +314,15 @@ If the request says nothing that sets it apart, repeat with --same-title. Nothin
     })
 }
 
-/// Why an agent may not hand `task` to a session: a `/loop` makes a chat that
-/// wakes itself, which ends with that chat and is in no CONSTRUCTS panel.
-pub fn loop_problem(task: &str) -> Option<String> {
-    (task.split_whitespace().next() == Some("/loop")).then(|| {
-        "not handed on: a /loop ends with its chat and the user does not see it among the bots. \
+/// Why an agent may not simply hand `task` to a session: a `/loop` makes a
+/// chat that wakes itself, which ends with that chat, and after a week. Right
+/// only for a bot the user wants to talk with (`--loop`).
+pub fn loop_problem(task: &str, meant: bool) -> Option<String> {
+    (!meant && task.split_whitespace().next() == Some("/loop")).then(|| {
+        "not handed on: a /loop ends with its chat, and after 7 days. \
 Something watched or repeated is a construct: give the worker the wish itself (what to watch, what to do, \
-how often) and tell it to begin with `deck-server construct help`"
+how often) and tell it to begin with `deck-server construct help`. A construct can use a Skill, tools and claude.ai \
+connectors (Slack, Gmail) too. Only when the user asks for a chat, repeat this with --loop: they see that chat among the bots too"
             .to_string()
     })
 }
@@ -461,11 +466,12 @@ mod tests {
 
     #[test]
     fn a_loop_is_not_handed_on() {
-        assert!(loop_problem("/loop 5m /pr-review-bot").is_some());
-        assert!(loop_problem("  /loop").is_some());
-        assert_eq!(loop_problem("Explain what /loop does"), None);
-        assert_eq!(loop_problem("/loops"), None);
-        assert_eq!(loop_problem(""), None);
+        assert!(loop_problem("/loop 5m /pr-review-bot", false).is_some());
+        assert!(loop_problem("  /loop", false).is_some());
+        assert_eq!(loop_problem("/loop 5m /pr-review-bot", true), None);
+        assert_eq!(loop_problem("Explain what /loop does", false), None);
+        assert_eq!(loop_problem("/loops", false), None);
+        assert_eq!(loop_problem("", false), None);
     }
 
     #[test]

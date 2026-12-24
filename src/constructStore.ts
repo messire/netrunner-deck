@@ -1,9 +1,9 @@
-import { createEffect, createSignal, onCleanup } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { api } from "./api";
-import { moveConstruct, relayed, type Call, type Construct, type ConstructNode, type RelayJob } from "./constructs";
-import type { ServerView } from "./servers";
+import { chatBot, moveConstruct, relayed, type Call, type ChatBot, type Construct, type ConstructNode, type RelayJob } from "./constructs";
 import { unknownMethod } from "./ice";
 import { sourceError } from "./sources";
+import { tagId, type ServerView } from "./servers";
 
 const EVERY = 2500;
 /** A node too old for this is asked again now and then: it may have been updated. */
@@ -12,19 +12,24 @@ const NODES_EVERY = 45_000;
 
 export const constructCall: Call = (node, method, params) => api.machine<any>(node, `deck.construct.${method}`, params);
 
-interface ListReply { seq: number; same?: boolean; now_ms: number; bots?: Construct[]; relays?: RelayJob[] }
+interface ListReply { seq: number; same?: boolean; now_ms: number; bots?: Construct[]; /** Chats that wake themselves; an older server does not say. */ chats?: ChatBot[]; relays?: RelayJob[] }
+
+/** A node as it answered: its chats apart, still without the names of their tabs. */
+type Told = ConstructNode & { chats: ChatBot[] };
 
 /** Asks every linked deck-server for its bots, all the time: they live without this window, and it is their way to each other. */
-export function createConstructs(p: { servers: () => ServerView[]; askMove: (id: string, from: string, to: string) => Promise<void> }) {
-  const [nodes, setNodes] = createSignal<ConstructNode[]>([]);
+export function createConstructs(p: { servers: () => ServerView[]; askMove: (id: string, from: string, to: string) => Promise<void>; /** The name of a chat's tab; `null`: it is closed. */ chatName: (pane: string) => string | null }) {
+  const [heard, setNodes] = createSignal<Told[]>([]);
+  // A chat's card has the name of its tab, whenever that changes, and goes with it.
+  const nodes = createMemo(() => heard().map(({ chats, ...n }): ConstructNode => ({ ...n, bots: [...n.bots, ...chats.flatMap((c) => { const pane = tagId(n.id, c.pane_id), name = p.chatName(pane); return name === null || !c.jobs.length ? [] : [chatBot(c, pane, name)]; })] })));
   const deck = `deck-${Math.random().toString(36).slice(2)}`;
   const seqs = new Map<string, number>(), nextAt = new Map<string, number>(), busy = new Set<string>();
   const shown = () => p.servers().filter((s) => s.kind === "deck-server");
-  const change = (id: string, f: (n: ConstructNode) => ConstructNode) => setNodes((all) => all.map((n) => (n.id === id ? f(n) : n)));
+  const change = (id: string, f: (n: Told) => Told) => setNodes((all) => all.map((n) => (n.id === id ? f(n) : n)));
   // The nodes follow the linked servers; one that is down keeps what it said last.
   createEffect(() => {
     const now = shown();
-    setNodes((had) => now.map((s) => ({ ...(had.find((n) => n.id === s.id) ?? { id: s.id, at: null, error: null, old: false, bots: [], skew: 0 }), name: s.name })));
+    setNodes((had) => now.map((s) => ({ ...(had.find((n) => n.id === s.id) ?? { id: s.id, at: null, error: null, old: false, bots: [], chats: [], skew: 0 }), name: s.name })));
     for (const id of [...seqs.keys()]) if (!now.some((s) => s.id === id)) seqs.delete(id);
   });
 
@@ -36,12 +41,12 @@ export function createConstructs(p: { servers: () => ServerView[]; askMove: (id:
       const r = await constructCall(s.id, "list", { relay: true, since: seqs.get(s.id) ?? null }) as ListReply;
       const at = Date.now();
       seqs.set(s.id, r.seq);
-      change(s.id, (n) => ({ ...n, at, error: null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [] }));
+      change(s.id, (n) => ({ ...n, at, error: null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [], chats: r.chats ?? [] }));
       for (const job of r.relays ?? [])
         void relayed({ call: constructCall, source: s.id, deck, job, nodes: nodes(), move: async (id, from, to) => { await p.askMove(id, from, to); return constructCall(to, "get", { id }); } }).catch(() => { /* its server is gone: the agent hears that there */ });
     } catch (e) {
       const text = String(e);
-      if (unknownMethod(text)) { nextAt.set(s.id, Date.now() + OLD_EVERY); change(s.id, (n) => ({ ...n, old: true, error: null, bots: [] })); }
+      if (unknownMethod(text)) { nextAt.set(s.id, Date.now() + OLD_EVERY); change(s.id, (n) => ({ ...n, old: true, error: null, bots: [], chats: [] })); }
       // It starts: not lost.
       else if (!text.includes("not_ready") && !/are starting/.test(text)) change(s.id, (n) => ({ ...n, error: sourceError(e) }));
       seqs.delete(s.id);

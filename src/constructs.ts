@@ -22,10 +22,14 @@ export interface Construct {
   asks: { version: number; wants: string[] }[];
   ai_today: number; ai_total: number; ai_per_day: number;
   trial: string; tested: boolean; leaving: string | null; arriving: boolean;
+  /** Set when it is no construct but a chat that wakes itself: the run to open, and until when it repeats. */
+  chat?: { pane: string; asks: boolean; linked: boolean; ends_ms: number };
 }
+/** A chat that wakes itself (`/loop`), as its node tells it (server: `deck_agent::loops`). */
+export interface ChatBot { pane_id: string; session_id: string; status: "idle" | "working" | "blocked"; connected: boolean; failed: boolean; last_ms: number | null; jobs: { id: string; cron: string; prompt: string; created_ms: number; ends_ms: number }[] }
 export interface ConstructEvent { key: string; target: string | null; at_ms: number; stage: "new" | "ready" | "acting" | "unknown" | "failed"; attempts: number; error: string | null; due_ms: number | null; yours: boolean }
 export interface ConstructDetails extends Construct {
-  spec: { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: Record<string, unknown> };
+  spec: { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: { agent?: { workspace?: string } } & Record<string, unknown> };
   versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
   events: ConstructEvent[];
 }
@@ -50,7 +54,32 @@ export function grouped(nodes: ConstructNode[]): { id: Group; items: Placed[] }[
 }
 
 /** Pure. Does it wait for the user: a yes to rights, an event only a person can settle. */
-export const needsUser = (b: Construct) => b.attention > 0 || b.asks.length > 0;
+export const needsUser = (b: Construct) => b.attention > 0 || b.asks.length > 0 || !!b.chat?.asks;
+
+/** Pure. `*\/5 * * * *` is every 5 minutes; a line that is no plain period stays as it is. */
+export function triggerOf(cron: string): Trigger {
+  const f = cron.trim().split(/\s+/);
+  const step = (x: string, of: number) => { const n = x === "*" ? 1 : Number(/^\*\/(\d+)$/.exec(x)?.[1] ?? 0); return n > 0 && of % n === 0 ? n : null; };
+  if (f.length === 5 && f.slice(2).every((x) => x === "*")) {
+    const min = f[1] === "*" ? step(f[0], 60) : null;
+    if (min) return { kind: "interval", every_s: min * 60 };
+    const hours = /^\d+$/.test(f[0]) ? step(f[1], 24) : null;
+    if (hours) return { kind: "interval", every_s: hours * 3600 };
+  }
+  return { kind: "cron", cron };
+}
+
+/** Pure. A chat that wakes itself as a card among the bots. `pane`: its id in Deck; `name`: its tab's. */
+export function chatBot(c: ChatBot, pane: string, name: string): Construct {
+  const first = c.jobs[0];
+  return {
+    id: `chat:${c.pane_id}`, name, about: c.jobs.map((j) => j.prompt).join("\n"), owner: "", version: 1, last_version: 1, revision: 1, trigger: triggerOf(first.cron),
+    desired: "active", state: c.failed ? "failed" : "active", reason: null, waiting: null, running: c.status === "working" ? c.last_ms ?? first.created_ms : null, listening: null, next_ms: null, last_ok_ms: null, failures: 0,
+    last_run: c.last_ms === null ? null : { at_ms: c.last_ms, ms: 0, ok: true, reason: null, kind: "check", events: 0 },
+    pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 0, trial: "ok", tested: true, leaving: null, arriving: false,
+    chat: { pane, asks: c.status === "blocked", linked: c.connected, ends_ms: Math.max(...c.jobs.map((j) => j.ends_ms)) },
+  };
+}
 
 /** Pure. The strip's note (#74): how many are active; failed before waiting for the user. */
 export function noteOf(nodes: ConstructNode[]): { count: number; alarm: { kind: "failed" | "input"; text: string } | null } {
@@ -104,6 +133,8 @@ export function lastOf(x: Placed, now: number): string {
   if (node.error !== null) return node.at === null ? w.neverSeen : w.lastContact(span(now - node.at));
   if (b.leaving) return w.leaving(b.leaving);
   if (b.arriving) return w.arriving;
+  if (b.chat?.asks) return w.chatAsks;
+  if (b.chat && !b.chat.linked) return w.chatAway;
   if (b.state === "failed") return b.reason ?? w.failed;
   if (b.trial === "running") return w.onTrial;
   if (b.asks.length) return w.asksFor(b.asks[0].wants.join(", "));
@@ -115,10 +146,11 @@ export function lastOf(x: Placed, now: number): string {
   return b.last_run.ok ? w.lastRun(ago(b.last_run.at_ms)) : w.lastFailed(ago(b.last_run.at_ms), b.last_run.reason ?? "");
 }
 
-export type Act = "pause" | "start" | "retry" | "details";
+export type Act = "pause" | "start" | "retry" | "details" | "open";
 /** Pure. The one button of a card. An unknown write is never simply tried again: its card leads to the question. */
 export function mainAct(x: Placed): Act | null {
   if (x.node.error !== null || x.bot.leaving || x.bot.arriving) return null;
+  if (x.bot.chat) return "open";
   if (x.bot.asks.length || x.bot.attention) return "details";
   if (x.bot.state === "failed") return "retry";
   if (x.bot.state === "active") return "pause";

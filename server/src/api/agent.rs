@@ -261,6 +261,34 @@ fn registry() -> std::sync::MutexGuard<'static, HashMap<String, Agent>> {
         .unwrap_or_else(PoisonError::into_inner)
 }
 
+/// The conversations open here.
+pub(crate) fn sessions() -> HashSet<String> {
+    registry()
+        .values()
+        .filter_map(|a| a.tracker.session_id.clone())
+        .collect()
+}
+
+/// The chats whose conversation is in `loops` (`deck.construct.list`).
+pub(crate) fn looping(loops: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
+    registry()
+        .iter()
+        .filter_map(|(pane, a)| {
+            let id = a.tracker.session_id.as_ref()?;
+            let found = loops.get(id)?;
+            Some(json!({
+                "pane_id": pane,
+                "session_id": id,
+                "status": a.tracker.status().as_str(),
+                "connected": a.host_connected,
+                "failed": a.tracker.meter.turn_failed,
+                "jobs": found["jobs"],
+                "last_ms": found["last_ms"],
+            }))
+        })
+        .collect()
+}
+
 fn event_line(pane_id: &str, epoch: &str, seq: u64, msg: &str) -> String {
     format!(
         r#"{{"event":"deck.agent.event","data":{{"pane_id":{},"epoch":{},"seq":{seq},"msg":{msg}}}}}"#,

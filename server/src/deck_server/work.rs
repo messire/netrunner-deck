@@ -239,7 +239,7 @@ fn start(a: &Args) -> Result<Value, String> {
         return Err("the task is empty".into());
     }
     let me = caller();
-    if let Some(why) = me.as_ref().and_then(|_| loop_problem(&task)) {
+    if let Some(why) = me.as_ref().and_then(|_| loop_problem(&task, a.looped)) {
         return Err(why);
     }
     drop_stale_records();
@@ -951,7 +951,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             }
             "send" => {
                 let text = a.words[1..].join(" ");
-                if let Some(why) = caller().and_then(|_| loop_problem(&text)) {
+                if let Some(why) = caller().and_then(|_| loop_problem(&text, a.looped)) {
                     return Err(why);
                 }
                 let turns = turns_of(&id());

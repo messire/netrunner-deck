@@ -11,6 +11,6 @@ pub mod schedule;
 pub mod spec;
 pub mod store;
 
-pub use engine::{AskError, Engine, Host, Refusal};
+pub use engine::{AskError, Engine, Host, Refusal, Whole};
 pub use relay::Relay;
 pub use spec::CONTRACT;

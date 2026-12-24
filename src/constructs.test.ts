@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
+import { chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -120,5 +120,26 @@ describe("an agent's request for another node", () => {
   });
   it("a move goes through the user's question", async () => {
     expect((await run("move", { id: "bot-1", to: "vps" }, ""))[1][2].result).toEqual(["bot-1", "a", "b"]);
+  });
+});
+
+describe("a chat that wakes itself", () => {
+  const job = { id: "230c56b1", cron: "*/5 * * * *", prompt: "/pr-review-bot", created_ms: 0, ends_ms: 604_800_000 };
+  const chat = (o = {}) => at(chatBot({ pane_id: "w1:p3", session_id: "s", status: "idle", connected: true, failed: false, last_ms: 88_000, jobs: [job], ...o }, "a|w1:p3", "PR bot"));
+  it("stands among the bots, active between two runs, and opens its run", () => {
+    const x = chat();
+    expect(noteOf([node({ bots: [x.bot] })])).toEqual({ count: 1, alarm: null });
+    expect([x.bot.name, periodOf(x.bot.trigger).replace(/^\S+ /, ""), mainAct(x), x.bot.chat?.pane]).toEqual(["PR bot", "5 min", "open", "a|w1:p3"]);
+    expect(lastOf(x, 100_000)).toMatch(/12s/);
+  });
+  it("says when it waits for the user, runs, failed or never ran", () => {
+    const line = (o: object) => lastOf(chat(o), 100_000);
+    expect(new Set([line({}), line({ status: "blocked" }), line({ status: "working" }), line({ failed: true }), line({ connected: false }), line({ last_ms: null })]).size).toBe(6);
+    expect(noteOf([node({ bots: [chat({ status: "blocked" }).bot] })]).alarm?.kind).toBe("input");
+    expect(noteOf([node({ bots: [chat({ failed: true }).bot] })]).alarm?.kind).toBe("failed");
+  });
+  it("reads a cron line as a period only when it is one", () => {
+    expect(["* * * * *", "*/2 * * * *", "7 */3 * * *", "*/7 * * * *", "0 9 * * 1-5", "0 9 * * *"].map(triggerOf)).toEqual([
+      { kind: "interval", every_s: 60 }, { kind: "interval", every_s: 120 }, { kind: "interval", every_s: 10_800 }, { kind: "cron", cron: "*/7 * * * *" }, { kind: "cron", cron: "0 9 * * 1-5" }, { kind: "cron", cron: "0 9 * * *" }]);
   });
 });

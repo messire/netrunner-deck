@@ -15,8 +15,10 @@ SHIKIGAMI, depending on the lexicon. This page is also what
 2. `deck-server construct nodes`: where can it run? A node must be online, speak
    contract 1, isolate programs (`programs_allowed`) and have the programs, the
    secrets and the network path the bot needs. A Skill is an instruction, not a
-   program: what it uses must be on that node. The connectors of a chat (Slack, Gmail and
-   others from claude.ai) are not there for a bot: it reaches such a service with a token from KEY VAULT. Several nodes fit: ask the user
+   program: what it uses must be on that node. A program reaches a service (Slack, say) with a token from
+   KEY VAULT. A bot that needs a Skill, tools or the user's claude.ai connectors is a
+   [whole Claude Code](#a-whole-claude-code). Only when the user wants to talk with it, it is a chat:
+   `work start --loop --title T "/loop 5m WISH"`; that ends after 7 days. Several nodes fit: ask the user
    where to run it, naming them exactly. One fits: say so and go on. None: say why for
    each, and what would help. Never move to another node silently.
 3. Make a folder with `bot.json` and as few small programs as possible, plus
@@ -62,10 +64,10 @@ and the user allows such a bot's rights on its card before it is tried.
 | Field | Meaning |
 |---|---|
 | `trigger` | `interval` (`every_s`, from 10) · `cron` (`cron`: five fields, `tz`: `Europe/Berlin`; without it the node's zone) · `live` (`check` runs all the time) · `event` (someone hands events in with `construct event`) |
-| `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription), `act` (the only step that writes outside), `verify` (did `act` get through?). Commands are lists; nothing goes through a shell |
+| `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription; with `workspace`: [all of them](#a-whole-claude-code)), `act` (the only step that writes outside), `verify` (did `act` get through?). Commands are lists; nothing goes through a shell |
 | `permissions` | `network` on or off · `read`: absolute paths besides its own files · `actions`: every target `act` may write to, exactly |
 | `secrets` | `vault:NAME` (KEY VAULT of that node) or `github` (its GitHub sign-in), given as a variable to the steps in `for` only |
-| `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 |
+| `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 (at most 5000) |
 | `retry` | `attempts` 5, `backoff_s` 30 (doubles, at most an hour) |
 | `backfill` | `true`: work through what is already there too. Otherwise the first check only notes where it starts |
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
@@ -183,6 +185,34 @@ A chat is the same with `"trigger": {"kind": "live"}`: `check` connects, prints
 `{"ready": true}`, then an event and a cursor for each message, for ever; when the
 connection breaks it ends with 1 and is started again from its cursor. `agent`
 decides whether the message matters (`[skip]`), or `check` does when a rule is enough: that costs no call.
+
+## A whole Claude Code
+
+For work that a Skill describes, or that needs tools, subagents or a claude.ai connector:
+
+```json
+{
+  "contract": 1,
+  "name": "Review Bot",
+  "trigger": { "kind": "interval", "every_s": 60 },
+  "work": { "agent": { "prompt": "/pr-review-bot", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"] } },
+  "limits": { "timeout_s": 1800, "ai_per_day": 1440 }
+}
+```
+
+* `workspace`: the folder it starts in, as a chat in BYPASS would: the user's settings, Skills, connectors and MCP
+  servers. It does the whole work, so there is no `check`, `act` or `verify`, and it runs by `interval` or `cron` only.
+* `connectors`: names as `claude mcp list` has them. A round without one of them fails instead of finding nothing.
+* **Nothing holds it.** Only ICE looks at its calls, and what ICE would ask the user about is refused, as nobody is
+  there. So the user allows it on the card, also on this node, before it is tried.
+* A trial runs nothing: it looks whether Claude Code starts there and has the Skill and the connectors.
+* Every round is a new session that remembers nothing. The Skill must keep in a file what it has done, read that file
+  **every** round, and write it before and after it answers: what holds "nothing twice" for the other bots does
+  not see what this one does.
+* Rounds never overlap; one that took longer than the period is followed by one, not by all it missed.
+  `timeout_s`, PAUSE and STOP end it where it is. It counts as one AI call, however much it does.
+* It answers `[skip]` when there was nothing to do and `[failed] WHY` when something it needs is away. A round that
+  failed is not repeated; the next one looks afresh.
 
 ## Changing, moving, deleting
 

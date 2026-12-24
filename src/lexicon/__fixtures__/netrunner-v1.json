@@ -1642,5 +1642,20 @@
  "wording.constructs.whichMain": "WHICH MAIN BUILDS IT",
  "wording.constructs.noMain": "There is no MAIN yet. Start one; your text is kept until then.",
  "wording.constructs.startMain": "NEW MAIN",
- "wording.constructs.send": "HAND IT OVER"
+ "wording.constructs.send": "HAND IT OVER",
+ "wording.constructs.chatUntil#0": "ends in 2",
+ "wording.constructs.chatUntil#1": "ends in 1",
+ "wording.constructs.chatUntil#2": "ends in x",
+ "wording.constructs.chatUntil#3": "ends in true",
+ "wording.constructs.chatUntil#4": "ends in false",
+ "wording.constructs.chatUntil#5": "ends in 0",
+ "wording.constructs.chatAsks": "Waits for your answer",
+ "wording.constructs.chatAway": "No contact with its run",
+ "wording.constructs.acts.open": "OPEN RUN",
+ "wording.constructs.wholeIn#0": "Claude Code with every tool and connector, in 2",
+ "wording.constructs.wholeIn#1": "Claude Code with every tool and connector, in 1",
+ "wording.constructs.wholeIn#2": "Claude Code with every tool and connector, in x",
+ "wording.constructs.wholeIn#3": "Claude Code with every tool and connector, in true",
+ "wording.constructs.wholeIn#4": "Claude Code with every tool and connector, in false",
+ "wording.constructs.wholeIn#5": "Claude Code with every tool and connector, in 0"
 }
