@@ -32,6 +32,7 @@ function fakeSlack() {
         "auth.test": { user_id: "BOT" },
         "apps.connections.open": { url: `ws://127.0.0.1:${port}/socket` },
         "chat.postMessage": { ts: "9.9", channel: params.channel?.replace(/^U/, "D") },
+        "users.info": { user: { profile: { display_name: s.users?.[params.user] ?? "" } } },
         "files.getUploadURLExternal": { upload_url: `http://127.0.0.1:${port}/upload`, file_id: "F1" },
       }[method] ?? {};
       res.end(JSON.stringify(s.refuse[method] ? { ok: false, error: s.refuse[method] } : { ok: true, ...answer }));
@@ -77,7 +78,7 @@ function fakeDeck() {
       const error = d.fail?.[method];
       if (error) { c.end(`${JSON.stringify({ id, error })}\n`); return; }
       const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `Indeed, ${b}`])));
-      const result = { "deck.persona.get": d.persona, "deck.ask": method === "deck.ask" && { text: styled() }, "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
+      const result = { "deck.persona.get": { ...d.persona, state_dir: join(dir, "bot"), config_dirs: [join(dir, "config")] }, "deck.ask": method === "deck.ask" && { text: styled() }, "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
       c.end(`${JSON.stringify({ id, result })}\n`);
     });
   });
@@ -316,6 +317,7 @@ it("the bridge's own phrases and an answer have it, the task given to MAIN does 
   await until("it says so", () => slack.said().length);
   slack.event("e2", { ...task, ts: "2.2" });
   await until("it says so again", () => slack.said().length === 2);
+  expect(JSON.parse(deck.asks[0].prompt).context).toMatchObject({ isOwnerRecipient: true, isAutomatedMessage: true, isDelegatedMessage: false });
   for (const { markdown_text } of slack.said()) expect(markdown_text).toMatch(/^Indeed, No MAIN is open/);
   // The phrase is asked for once.
   expect(deck.asks).toHaveLength(1);
@@ -331,13 +333,84 @@ it("the bridge's own phrases and an answer have it, the task given to MAIN does 
   const reply = run("reply.mjs", [file], "The rows are in.");
   expect(await reply.code).toBe(0);
   expect(slack.said().at(-1)).toEqual({ channel: "C1", thread_ts: "1.1", markdown_text: "Indeed, The rows are in." });
+  expect(JSON.parse(deck.asks.at(-1).prompt).context).toMatchObject({ isOwnerRecipient: true, isFirstBotMessageInThread: false, isAutomatedMessage: false, isDelegatedMessage: true });
+});
+
+it("the persona gets the facts of each message, and only those that are known", async () => {
+  const context = () => JSON.parse(deck.asks.at(-1).prompt).context;
+  const send = async (...args) => { const p = run("../slack-send/send.mjs", args, "The report is ready."); expect(await p.code).toBe(0); };
+  const now = () => `${Date.now() / 1000 + 1}`;
+  deck.persona = { enabled: true, text: "calm" };
+  writeFileSync(join(dir, "config", "config.json"), JSON.stringify({ allow: ["U1", "U2"], owner: "U1", names: { U1: "Ann" } }));
+  slack.users = { U2: "Bob\n<!here>" };
+
+  // To its owner's direct chat, then the same chat by its own id.
+  await send("--channel", "U1", "--why", "delegated");
+  const direct = { ownerDisplayName: "Ann", recipientDisplayName: "Ann", isOwnerRecipient: true, isDirectMessage: true, isFirstBotMessageInThread: null, isAutomatedMessage: false, isDelegatedMessage: true, isTopLevelMessage: true };
+  expect(context()).toEqual(direct);
+  await send("--channel", "D1");
+  expect(context()).toEqual({ ...direct, isAutomatedMessage: null, isDelegatedMessage: null });
+  // No id reaches the model.
+  expect(deck.asks.at(-1).prompt).not.toMatch(/U1|D1/);
+
+  // A channel: who it is for only when that is said.
+  await send("--channel", "C1", "--why", "automatic");
+  expect(context()).toEqual({ ownerDisplayName: "Ann", recipientDisplayName: null, isOwnerRecipient: null, isDirectMessage: false, isFirstBotMessageInThread: null, isAutomatedMessage: true, isDelegatedMessage: false, isTopLevelMessage: true });
+  await send("--channel", "C1", "--thread", now(), "--to", "U2");
+  expect(context()).toMatchObject({ recipientDisplayName: "Bob !here", isOwnerRecipient: false, isFirstBotMessageInThread: true, isTopLevelMessage: false });
+  await send("--channel", "C1", "--to", "U2");
+  expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(1);
+  // Under its own message it is not the first; of a thread older than what it remembers it does not know.
+  await send("--channel", "C1", "--thread", "9.9");
+  expect(context().isFirstBotMessageInThread).toBe(false);
+  await send("--channel", "C1", "--thread", "5.5");
+  expect(context().isFirstBotMessageInThread).toBe(null);
+
+  // Without the right to read names, and without an owner in the settings.
+  writeFileSync(join(dir, "config", "config.json"), JSON.stringify({ allow: ["U1", "U2"] }));
+  slack.refuse["users.info"] = "missing_scope";
+  await send("--channel", "U3");
+  await send("--channel", "U3");
+  expect(context()).toMatchObject({ ownerDisplayName: null, recipientDisplayName: null, isOwnerRecipient: null });
+  expect(slack.calls.filter((c) => c.method === "users.info")).toHaveLength(2);
+  expect(await run("../slack-send/send.mjs", ["--channel", "C1", "--why", "perhaps"], "x").code).toBe(1);
+});
+
+it("of messages at the same moment one is the first in the thread, and one that failed does not count", async () => {
+  deck.persona = { enabled: true, text: "calm" };
+  const thread = `${Date.now() / 1000 + 5}`;
+  const send = () => run("../slack-send/send.mjs", ["--channel", "C1", "--thread", thread], "The report is ready.").code;
+  slack.refuse["chat.postMessage"] = "not_in_channel";
+  expect(await send()).toBe(1);
+  delete slack.refuse["chat.postMessage"];
+  deck.asks.length = 0;
+  expect(await Promise.all([send(), send(), send(), send()])).toEqual([0, 0, 0, 0]);
+  expect(deck.asks.map((q) => JSON.parse(q.prompt).context.isFirstBotMessageInThread).sort()).toEqual([false, false, false, true]);
+  // Written while the persona was off: it counts all the same.
+  const other = `${Date.now() / 1000 + 6}`;
+  deck.persona = { enabled: false, text: "calm" };
+  await run("../slack-send/send.mjs", ["--channel", "C1", "--thread", other], "One is done.").code;
+  deck.persona = { enabled: true, text: "calm" };
+  await run("../slack-send/send.mjs", ["--channel", "C1", "--thread", other], "Two are done.").code;
+  expect(JSON.parse(deck.asks.at(-1).prompt).context.isFirstBotMessageInThread).toBe(false);
 });
 
 it("the preview shows the styled text with a persona that is not saved, and sends nothing", async () => {
   const p = run("../slack-common/preview.mjs", [], JSON.stringify({ text: "calm", message: "All of it is done." }));
   expect(await p.code).toBe(0);
   expect(JSON.parse(p.out)).toMatchObject({ text: "Indeed, All of it is done.", why: null, left: [], ms: expect.any(Number) });
-  expect(slack.calls).toEqual([]);
+  writeFileSync(join(dir, "config", "config.json"), JSON.stringify({ allow: ["U1"], names: { U1: "Ann", U2: "Bob" } }));
+  const known = {
+    owner: ["Ann", true, true, null, null, null, true], colleague: ["Bob", false, true, null, null, null, true],
+    first: ["Bob", false, false, true, null, null, false], reply: ["Bob", false, false, false, null, null, false],
+    automatic: [null, null, false, null, true, false, true], delegated: ["Bob", false, true, null, false, true, true],
+  };
+  for (const [scene, facts] of Object.entries(known)) {
+    const shown = run("../slack-common/preview.mjs", [], JSON.stringify({ text: "calm", message: "All of it is done.", scene }));
+    expect(await shown.code).toBe(0);
+    expect([scene, ...Object.values(JSON.parse(shown.out).context)]).toEqual([scene, "Ann", ...facts]);
+  }
+  expect(slack.said()).toEqual([]);
 });
 
 it("the module names the connector's tools that write as the user, not a draft or reading", () => {

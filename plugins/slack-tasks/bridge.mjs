@@ -37,7 +37,7 @@ const tasks = new Tasks(process.env.HERDR_PLUGIN_STATE_DIR);
 const seen = new Map();
 
 /** One of the bridge's own phrases into the task's thread. */
-const tell = (task, word) => quietly(say({ channel: task.channel, thread: task.thread, text: WORDS[settings.lang][word], phrase: { dir: process.env.HERDR_PLUGIN_STATE_DIR, lang: settings.lang } })
+const tell = (task, word) => quietly(say({ channel: task.channel, thread: task.thread, text: WORDS[settings.lang][word], to: task.user, automatic: true, delegated: false, phrase: { dir: process.env.HERDR_PLUGIN_STATE_DIR, lang: settings.lang } })
   .then(({ note }) => { if (note) log(note); }));
 
 /** A word in the thread or a mark is a courtesy: its failure stops nothing. */

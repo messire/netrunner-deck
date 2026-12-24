@@ -472,7 +472,7 @@ const fake = (() => {
           if (m === "deck.persona.set") { if (p.enabled !== undefined) x.enabled = p.enabled; if (p.text !== undefined) x.text = p.text; return x; }
           await new Promise((r) => setTimeout(r, 400));
           if (q.get("persona") === "late") return { text: p.message, why: "no answer within 20 seconds", left: [], ms: 20_000 };
-          return { text: `I regret to report, sir: ${p.message}`, why: null, left: [{ text: "I put the old version back", why: "a number changed" }], ms: 2840 };
+          return { text: `I regret to report, sir: ${p.message}`, why: null, left: [{ text: "I put the old version back", why: "a number changed" }], ms: 2840, context: { ownerDisplayName: "Ann", recipientDisplayName: null, isOwnerRecipient: p.scene === "owner", isDirectMessage: p.scene !== "first", isFirstBotMessageInThread: p.scene === "first" ? true : null, isAutomatedMessage: null, isDelegatedMessage: null, isTopLevelMessage: p.scene !== "first" } };
         }
         switch (m) {
           case "deck.git.clone.start": {

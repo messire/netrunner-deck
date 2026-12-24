@@ -1530,6 +1530,7 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .ps-sides{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
 .ps-sides>div{min-width:0;border:var(--border-hairline) solid var(--line-default);padding:8px 10px}
 .ps-sides>div>.micro{display:block;margin-bottom:6px}
+.ps-facts{margin:0;overflow-wrap:anywhere}
 .dlgbox.ps-box{width:min(1100px,92vw);max-width:92vw}
 .ps-body{display:flex;flex-direction:column;gap:10px;max-height:74vh;overflow:auto}
 .ps-view{max-height:360px;overflow:auto}

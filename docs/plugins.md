@@ -78,8 +78,9 @@ CYBERWARE then shows the switch, the text and PREVIEW below the plugins. The
 server only keeps them (`personas.json` in its config dir); the plugin asks
 `deck.persona.get` before each message, applies the text itself, for instance
 with `deck.ask`, and tells `deck.persona.report` how it went. `preview` gets
-`{"text", "message"}` as JSON on standard input and prints
-`{"text", "why", "left": [{"text", "why"}], "ms"}`; it must send nothing.
+`{"text", "message", "scene"}` as JSON on standard input (`scene`: `owner`,
+`colleague`, `first`, `reply`, `automatic` or `delegated`) and prints
+`{"text", "why", "left": [{"text", "why"}], "ms", "context"}`; it must send nothing.
 Herdr ignores the table.
 
 ## What a command gets
@@ -113,7 +114,7 @@ Useful methods, the same Deck uses:
 | `deck.agent.send {pane_id, text, from?}` | a message into a chat; without `from: "agent"` it counts as the user's and lifts an ICE lock |
 | `deck.agent.respond {pane_id, request_id, response}` | answer a question or a permission request |
 | `deck.ask {system, prompt, model?, within_ms?}` | one question to Claude on the machine's subscription, without tools: `{text}`, or an error `limit`, `timeout`, `failed` |
-| `deck.persona.get {group}` | `{enabled, text}` of a bot's persona |
+| `deck.persona.get {group}` | `{enabled, text}` of a bot's persona, `state_dir` shared by its plugins, `config_dirs` of each |
 | `deck.persona.report {group, error?}` | how the last styling went; CYBERWARE shows an error |
 | `deck.accounts.list` | the machine's accounts and their use |
 | `events.subscribe` | Herdr's event stream (stays open) |
@@ -146,6 +147,16 @@ keeps a text from it with `--verbatim`, a part with
 `[[verbatim]]…[[/verbatim]]`, and passes on what the user asked of the wording
 with `--rules TEXT`. A message whose style does not come within 5 seconds goes
 out plain. Constructs do not have the persona yet.
+
+The persona's text can use the circumstances of a message: `ownerDisplayName`,
+`recipientDisplayName`, `isOwnerRecipient`, `isDirectMessage`,
+`isFirstBotMessageInThread`, `isAutomatedMessage`, `isDelegatedMessage`,
+`isTopLevelMessage`; `null` is unknown. For instance: "Introduce yourself as
+the assistant of the owner in the first message of a thread, unless you write
+to the owner." `config.json` can say who that is and what people are called:
+`{"owner": "U…", "names": {"U…": "Ann"}}`. Without `owner` it is the only one
+in `allow`. Names that are not there come from Slack if the bot has the scope
+`users:read`; it works without.
 
 Scopes of the bot: `app_mentions:read`, `chat:write`, `files:write`,
 `im:history`, `reactions:write`; events `app_mention`, `message.im`.

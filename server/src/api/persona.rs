@@ -15,12 +15,15 @@
 //! * `deck.persona.list` → `{personas: [{group, title, plugins, enabled,
 //!   text, preview, failure}]}`; `failure` is `{at_ms, why}` of the last
 //!   message that went out plain because the style failed, until one succeeds.
-//! * `deck.persona.get {group}` → `{enabled, text}`; a plugin asks before
-//!   each message, so a change holds for the next one.
+//! * `deck.persona.get {group}` → `{enabled, text, state_dir, config_dirs}`; a
+//!   plugin asks before each message, so a change holds for the next one.
+//!   `state_dir` is a folder that all programs of the bot share, `config_dirs`
+//!   are the config folders of its plugins.
 //! * `deck.persona.set {group, enabled?, text?}` → as `get`.
-//! * `deck.persona.preview {group, text, message}` → what the plugin's
-//!   `preview` program answers: `{text, message}` as JSON on its standard
-//!   input, one JSON object on its output. Nothing is saved or sent.
+//! * `deck.persona.preview {group, text, message, scene?}` → what the
+//!   plugin's `preview` program answers: `{text, message, scene}` as JSON on
+//!   its standard input, one JSON object on its output. Nothing is saved or
+//!   sent. The server does not know what the scenes mean.
 //! * `deck.persona.report {group, error?}`: how the last styling went.
 //!
 //! Settings: `<config>/personas.json`, for every deck-server of the machine.
@@ -79,6 +82,20 @@ fn declared_in(manifest: &str) -> Option<Declared> {
         .deck
         .persona
         .filter(|d| !d.group.is_empty())
+}
+
+/// The plugins here that name a bot, on or off: id, folder, what they name.
+fn declared() -> impl Iterator<Item = (String, String, Declared)> {
+    crate::persist::plugin_registry::load()
+        .into_iter()
+        .filter_map(|plugin| {
+            let manifest = std::fs::read_to_string(&plugin.manifest_path).ok()?;
+            Some((
+                plugin.plugin_id,
+                plugin.plugin_root,
+                declared_in(&manifest)?,
+            ))
+        })
 }
 
 fn file() -> PathBuf {
@@ -148,11 +165,7 @@ fn failures() -> std::sync::MutexGuard<'static, HashMap<String, Failure>> {
 fn list() -> Result<Value, String> {
     let saved = read()?;
     let mut out: BTreeMap<String, Value> = BTreeMap::new();
-    for plugin in crate::persist::plugin_registry::load() {
-        let manifest = std::fs::read_to_string(&plugin.manifest_path).unwrap_or_default();
-        let Some(d) = declared_in(&manifest) else {
-            continue;
-        };
+    for (plugin_id, _, d) in declared() {
         let persona = saved.get(&d.group).cloned().unwrap_or_default();
         let entry = out.entry(d.group.clone()).or_insert_with(|| {
             json!({
@@ -168,7 +181,7 @@ fn list() -> Result<Value, String> {
             })
         });
         if let Some(plugins) = entry["plugins"].as_array_mut() {
-            plugins.push(json!(plugin.plugin_id));
+            plugins.push(json!(plugin_id));
         }
         if !d.preview.is_empty() {
             entry["preview"] = json!(true);
@@ -178,15 +191,13 @@ fn list() -> Result<Value, String> {
 }
 
 fn preview(group: &str, params: &Value) -> Result<Value, String> {
-    let (root, argv) = crate::persist::plugin_registry::load()
-        .into_iter()
-        .find_map(|plugin| {
-            let manifest = std::fs::read_to_string(&plugin.manifest_path).ok()?;
-            let d = declared_in(&manifest)?;
-            (d.group == group && !d.preview.is_empty()).then_some((plugin.plugin_root, d.preview))
-        })
+    let (root, argv) = declared()
+        .find(|(_, _, d)| d.group == group && !d.preview.is_empty())
+        .map(|(_, root, d)| (root, d.preview))
         .ok_or("no plugin here can show this persona")?;
-    let input = json!({ "text": params["text"], "message": params["message"] }).to_string();
+    let input =
+        json!({ "text": params["text"], "message": params["message"], "scene": params["scene"] })
+            .to_string();
     let failed = |e: std::io::Error| format!("{}: {e}", argv[0]);
     let mut command = crate::noninteractive_process::command(&argv[0]);
     command
@@ -254,7 +265,16 @@ fn answer(method: &str, params: &Value) -> Result<Value, String> {
         .ok_or("group is required")?;
     let shown = |p: Persona| json!({ "enabled": p.enabled, "text": p.text });
     match method {
-        "get" => get(group).map(shown),
+        "get" => get(group).map(|p| {
+            let mut v = shown(p);
+            let dirs: Vec<Value> = declared()
+                .filter(|(_, _, d)| d.group == group)
+                .map(|(id, _, _)| json!(crate::plugin_paths::plugin_config_dir(&id)))
+                .collect();
+            v["state_dir"] = json!(crate::plugin_paths::plugin_state_dir(group));
+            v["config_dirs"] = json!(dirs);
+            v
+        }),
         "set" => set(
             group,
             params.get("enabled").and_then(Value::as_bool),

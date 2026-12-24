@@ -20,4 +20,4 @@ group = "deck.slack-bot"
 title = "Slack bot"
 preview = ["node", "../slack-common/preview.mjs"]
 agents = """
-Write it plainly: the bot's tone is added on the way to Slack. --verbatim sends the text as it is, [[verbatim]]...[[/verbatim]] keeps a part of it, --rules TEXT passes on what the user asked of the wording."""
+Write it plainly: the bot's tone is added on the way to Slack. --verbatim sends the text as it is, [[verbatim]]...[[/verbatim]] keeps a part of it, --rules TEXT passes on what the user asked of the wording. Say what you know of the message: --to ID, the person (U...) it is for when it goes to a channel; --why delegated when the user asked for this message, --why automatic when nobody did (a schedule, a monitor). Leave out what you are not sure of."""

@@ -70,6 +70,24 @@ describe("the persona of the bot", () => {
     expect(await restyle(long, "calm", once)).toEqual({ text: long, why: "late", left: [] });
   });
 
+  it("leaves a table alone, with outer bars or without", async () => {
+    const ask = model((b) => `Indeed, ${b}`);
+    const TABLE = "Service | Current status\n--- | ---\nWorker queue | Running normally\nThe last one without a bar\n";
+    expect((await restyle(`${TABLE}\nAll of it is well.`, "calm", ask)).text).toBe(`${TABLE}\nIndeed, All of it is well.`);
+    expect(given(ask)).toBe("All of it is well.");
+  });
+
+  it("gets the circumstances as facts, and may use the names in them", async () => {
+    const context = { ownerDisplayName: "Ann 007", recipientDisplayName: null, isFirstBotMessageInThread: true };
+    const ask = model((b) => `I write for Ann 007. ${b}`);
+    const { text, left } = await restyle("The report has 3 rows.", "calm", ask, { context });
+    expect({ text, left }).toEqual({ text: "I write for Ann 007. The report has 3 rows.", left: [] });
+    expect(JSON.parse(ask.asked[0].prompt).context).toEqual(context);
+    expect((await restyle("The report has 3 rows.", "calm", ask)).left[0].why).toBe("a number changed");
+    // What to do with them is the persona's business: no word of it in the frame.
+    expect(ask.asked[0].system).toContain("only the persona decides");
+  });
+
   it("asks nothing for a message without prose", async () => {
     const ask = model((b) => b);
     for (const text of ["```\nnpm run build and more\n```", "https://example.com/x", "Done", "[[verbatim]]Take this as it is.[[/verbatim]]", "<@U1> `a b c`"]) {
@@ -142,7 +160,10 @@ describe("a fixed phrase", () => {
     expect(await say("An agent waits for you now.", "calm", "en")).toBe(2);
     expect(await say(PHRASE, "calm", "ru")).toBe(3);
     expect(await say(PHRASE, "loud", "en")).toBe(4);
-    expect(await say(PHRASE, "loud", "en")).toBe(4);
+    const to = async (context) => { await restylePhrase(PHRASE, "loud", ask, { dir, lang: "en", context }); return ask.asked.length; };
+    expect(await to({ isOwnerRecipient: true })).toBe(5);
+    expect(await to({ isOwnerRecipient: false })).toBe(6);
+    expect(await to({ isOwnerRecipient: true })).toBe(6);
   });
 
   it("that failed is asked for again", async () => {

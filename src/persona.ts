@@ -27,7 +27,13 @@ export interface PreviewResult {
   /** The blocks that stayed plain. */
   left: { text: string; why: string }[];
   ms: number;
+  /** The facts the persona got, null for one that is not known. */
+  context?: Record<string, string | boolean | null>;
 }
+
+/** The circumstances PREVIEW can try; what each means for a message is the plugin's. */
+export const SCENES = ["owner", "colleague", "first", "reply", "automatic", "delegated"] as const;
+export type Scene = (typeof SCENES)[number];
 
 type Drafts = Readonly<Record<string, string>>;
 const keyOf = (server: string, group: string) => JSON.stringify([server, group]);

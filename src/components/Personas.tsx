@@ -6,8 +6,8 @@ import { api } from "../api";
 import { unknownMethod } from "../ice";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { LIMIT_MS, draftOf, dropGone, setDraft, type Persona, type PreviewResult } from "../persona";
-import { Button, Dialog, Notice, Switch, focusSoon } from "../ui";
+import { LIMIT_MS, SCENES, draftOf, dropGone, setDraft, type Persona, type PreviewResult, type Scene } from "../persona";
+import { Button, ChoiceGroup, Dialog, Notice, Switch, focusSoon } from "../ui";
 import Reveal from "./Reveal";
 
 const err = (e: unknown) => String(e).replace(/^Error: /, "");
@@ -65,11 +65,12 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
 
   // One preview for the block and the large editor.
   const [message, setMessage] = createSignal<string>(w().sample);
+  const [scene, setScene] = createSignal<Scene>("owner");
   const [trying, setTrying] = createSignal(false);
   const [shown, setShown] = createSignal<{ message: string; result: PreviewResult } | null>(null);
   const [failed, setFailed] = createSignal<string | null>(null);
   const preview = async () => {
-    const q = { group: p.persona.group, text: text(), message: message() };
+    const q = { group: p.persona.group, text: text(), message: message(), scene: scene() };
     setTrying(true); setFailed(null); setShown(null);
     try { setShown({ message: q.message, result: await api.machine<PreviewResult>(p.server, "deck.persona.preview", q) }); }
     catch (e) { setFailed(err(e)); } finally { setTrying(false); }
@@ -98,6 +99,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
         <Button size="compact" disabled={trying() || !message().trim() || !text().trim()} onClick={preview}>{trying() ? w().previewing : w().preview}</Button>
       </div>
       <textarea class="arc-q wide ps-text" rows={3} aria-label={w().message} placeholder={w().message} value={message()} onInput={(e) => setMessage(e.currentTarget.value)} />
+      <ChoiceGroup size="compact" label={w().scene} value={scene()} onChange={setScene} items={SCENES.map((id) => ({ id, label: w().scenes[id] }))} />
       <Show when={failed()}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
       <Show when={shown()}>{(s) => (
         <>
@@ -105,6 +107,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
             <div><span class="micro">{w().original}</span><div class="mdtext" innerHTML={md(s().message)} /></div>
             <div><span class="micro">{w().styled} · {`${(s().result.ms / 1000).toFixed(1)} s`}</span><div class="mdtext" innerHTML={md(s().result.text)} /></div>
           </div>
+          <Show when={s().result.context}>{(c) => <p class="micro ps-facts">{w().facts} {Object.entries(c()).map(([k, v]) => `${k}: ${v}`).join(" · ")}</p>}</Show>
           <Show when={s().result.why}>{(why) => <Notice tone="warning">{w().allPlain(why())}</Notice>}</Show>
           <Show when={!s().result.why && s().result.ms > LIMIT_MS}><Notice tone="warning">{w().tooSlow}</Notice></Show>
           <For each={s().result.left}>{(l) => <Notice tone="warning">{w().partPlain(l.text.length > 80 ? `${l.text.slice(0, 80)}…` : l.text, l.why)}</Notice>}</For>

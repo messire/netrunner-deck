@@ -5,6 +5,7 @@ import { readFile } from "node:fs/promises";
 import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
+import { Memory, circumstances, settingsOf } from "./context.mjs";
 import { WITHIN_MS, restyle, restylePhrase, unmarked } from "./persona.mjs";
 
 const API = process.env.DECK_SLACK_API ?? "https://slack.com/api/";
@@ -82,7 +83,7 @@ export function parts(text, max = PART) {
 }
 
 /** The bot whose persona this is (`[deck.persona]` in both manifests). */
-const GROUP = "deck.slack-bot";
+export const GROUP = "deck.slack-bot";
 
 /** The question to the model, by the deck-server and on the machine's subscription. */
 export const ask = ({ system, prompt }, within = WITHIN_MS) =>
@@ -92,26 +93,44 @@ export const ask = ({ system, prompt }, within = WITHIN_MS) =>
 export const hasPersona = () =>
   server("deck.persona.get", { group: GROUP }).then((p) => p.enabled && Boolean(p.text?.trim()), () => false);
 
+/** The bot's persona and where its plugins keep things; null under a deck-server that knows none. */
+async function bot() {
+  try {
+    return await server("deck.persona.get", { group: GROUP });
+  } catch (e) {
+    if (/unknown (variant|method)|invalid request/i.test(e.message)) return null;
+    throw e;
+  }
+}
+
+/** What the bot remembers, if it can: a message never waits for that. */
+export function memoryOf(persona) {
+  try { return persona?.state_dir ? new Memory(persona.state_dir) : null; } catch { return null; }
+}
+
+/** The facts about one message. Slack is asked for names only, the model for nothing. */
+export async function contextOf(persona, memory, { channel, to, ...rest }) {
+  const { owner, names } = settingsOf(persona.config_dirs ?? []);
+  const who = to ?? (/^[UW]/.test(channel) ? channel : memory?.behind(channel)) ?? null;
+  const name = (id) => memory?.name(id, names, slack).catch(() => null) ?? null;
+  const [ownerName, toName] = await Promise.all([name(owner), who === owner ? name(null) : name(who)]);
+  const { delegated } = rest;
+  // A task counts as the owner's only when it is known who that is.
+  return circumstances({ ...rest, channel, owner, to: who, ownerName, toName: who === owner ? ownerName : toName, delegated: delegated === "by-recipient" ? (owner && who ? owner === who : null) : delegated });
+}
+
 /**
  * The text as it goes out: in the persona's voice while that is on. Without
  * one, nothing is asked and nothing changes. A failure never holds the
  * message back: it goes out plain, and `note` says why.
  */
-async function voiced(text, { verbatim, rules, phrase }) {
+async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about }) {
   const plain = unmarked(text);
-  if (!text || verbatim) return { text: plain };
-  let persona;
-  try {
-    persona = await server("deck.persona.get", { group: GROUP });
-  } catch (e) {
-    // A deck-server from before the persona does not know the question.
-    if (/unknown (variant|method)|invalid request/i.test(e.message)) return { text: plain };
-    return { text: plain, note: `the bot's persona is not known: ${e.message}` };
-  }
-  if (!persona.enabled || !persona.text?.trim()) return { text: plain };
+  if (!text || verbatim || !persona?.enabled || !persona.text?.trim()) return { text: plain };
+  const context = await contextOf(persona, memory, about);
   const done = phrase
-    ? await restylePhrase(text, persona.text, ask, phrase)
-    : await restyle(text, persona.text, ask, { rules });
+    ? await restylePhrase(text, persona.text, ask, { ...phrase, context })
+    : await restyle(text, persona.text, ask, { rules, context });
   server("deck.persona.report", { group: GROUP, error: done.why ?? undefined }).catch(() => {});
   return { text: done.text, note: done.why ? `sent without the bot's persona: ${done.why}` : null };
 }
@@ -120,36 +139,57 @@ async function voiced(text, { verbatim, rules, phrase }) {
  * Writes as the bot; files go under the text. Every message of the bot goes
  * out here, so this is where it gets its persona. `rules`: what the user
  * asked of this message; `verbatim`: the text as it is; `phrase` ({dir,
- * lang}): a fixed one of the plugin. Gives the first message's `ts`, if there
- * was a text, and a `note` when the persona could not be applied.
+ * lang}): a fixed one of the plugin. `to` (a person's id), `automatic` and
+ * `delegated` are what the sender knows of the circumstances. Gives the first
+ * message's `ts`, if there was a text, and a `note` when the persona could
+ * not be applied.
  */
 export async function say({ channel, thread, text: written = "", files = [], ...how }) {
   // Read before anything is sent: a wrong path must not leave half a message.
   const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
-  const { text, note } = await voiced(written, how);
+  let persona = null;
+  let unknown = null;
+  try { persona = await bot(); } catch (e) { unknown = `the bot's persona is not known: ${e.message}`; }
+  const memory = memoryOf(persona);
+  // Marked before it is written, with the persona off too: of several
+  // messages at the same moment one is the first in the thread.
+  let entered = null;
+  try { entered = thread && memory ? memory.enter(memory.room(channel), thread) : null; } catch { /* then it is not known */ }
   let ts;
   let where = channel;
-  // Only a message opens the direct chat with a user under the bot's scopes,
-  // so files without a text go under their names there.
-  const words = parts(text);
-  if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
-  for (const part of words) {
-    const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
-    ts ??= sent.ts;
-    // A user's id opens a direct chat; files need the id of that chat.
-    where = sent.channel ?? where;
-  }
-  if (contents.length) {
-    const done = [];
-    for (const { name, data } of contents) {
-      const up = await slack("files.getUploadURLExternal", { filename: name, length: String(data.length) });
-      const res = await fetch(up.upload_url, { method: "POST", body: data, signal: AbortSignal.timeout(120_000) });
-      if (!res.ok) throw new Error(`Slack did not take ${name}: ${res.status}${ts ? " (the text was sent)" : ""}`);
-      done.push({ id: up.file_id, title: name });
+  try {
+    const { text, note } = await voiced(written, persona, memory, { ...how, channel, thread, first: entered?.first });
+    // Only a message opens the direct chat with a user under the bot's scopes,
+    // so files without a text go under their names there.
+    const words = parts(text);
+    if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
+    for (const part of words) {
+      const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
+      ts ??= sent.ts;
+      // A user's id opens a direct chat; files need the id of that chat.
+      where = sent.channel ?? where;
     }
-    await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
+    if (ts && memory) {
+      try {
+        if (!thread) memory.enter(where, ts);
+        memory.meet(where, how.to ?? (/^[UW]/.test(channel) ? channel : null));
+      } catch { /* only costs a fact next time */ }
+    }
+    if (contents.length) {
+      const done = [];
+      for (const { name, data } of contents) {
+        const up = await slack("files.getUploadURLExternal", { filename: name, length: String(data.length) });
+        const res = await fetch(up.upload_url, { method: "POST", body: data, signal: AbortSignal.timeout(120_000) });
+        if (!res.ok) throw new Error(`Slack did not take ${name}: ${res.status}${ts ? " (the text was sent)" : ""}`);
+        done.push({ id: up.file_id, title: name });
+      }
+      await slack("files.completeUploadExternal", { files: done, channel_id: where, thread_ts: thread });
+    }
+    return { ts, note: note ?? unknown };
+  } catch (e) {
+    if (!ts) entered?.undo();
+    throw e;
   }
-  return { ts, note };
 }
 
 /** One request to the deck-server this runs under. */
