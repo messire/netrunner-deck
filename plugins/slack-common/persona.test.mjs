@@ -91,6 +91,15 @@ describe("the persona of the bot", () => {
     expect((await restyle(plain, "calm", swap)).text).toBe(plain);
   });
 
+  it.each([
+    "[the article](https://example.com/wiki/Function_(mathematics))",
+    "[the [old] one](https://example.com/a \"a title\")",
+    "[it](<https://example.com/a b>)",
+    "https://example.com/wiki/Function_(mathematics)",
+  ])("a link is kept whole: %s", (link) => {
+    expect(shield(`Please see (${link}), it helps.`)).toEqual({ kept: [link], text: "Please see (⟦1⟧), it helps." });
+  });
+
   it("a hyphen inside a word is no option", () => {
     expect(shield("A well-known, long-running job of 3 rows").kept).toEqual([]);
   });
