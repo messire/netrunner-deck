@@ -86,7 +86,11 @@ export async function say({ channel, thread, text = "", files = [] }) {
   const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
   let ts;
   let where = channel;
-  for (const part of parts(text)) {
+  // Only a message opens the direct chat with a user under the bot's scopes,
+  // so files without a text go under their names there.
+  const words = parts(text);
+  if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
+  for (const part of words) {
     const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
     ts ??= sent.ts;
     // A user's id opens a direct chat; files need the id of that chat.

@@ -31,7 +31,7 @@ function fakeSlack() {
       const answer = {
         "auth.test": { user_id: "BOT" },
         "apps.connections.open": { url: `ws://127.0.0.1:${port}/socket` },
-        "chat.postMessage": { ts: "9.9", channel: params.channel },
+        "chat.postMessage": { ts: "9.9", channel: params.channel?.replace(/^U/, "D") },
         "files.getUploadURLExternal": { upload_url: `http://127.0.0.1:${port}/upload`, file_id: "F1" },
       }[method] ?? {};
       res.end(JSON.stringify(s.refuse[method] ? { ok: false, error: s.refuse[method] } : { ok: true, ...answer }));
@@ -240,6 +240,15 @@ it("sends as the bot only while that is switched on, and never hides a failure",
   expect(await on.code).toBe(0);
   expect(slack.said()).toEqual([{ channel: "C1", thread_ts: "5.5", markdown_text: "hello" }]);
   expect(slack.calls.at(-1).token).toBe("Bearer xoxb-vault");
+
+  // A file alone to a person: their direct chat has to be opened first.
+  const file = join(dir, "report.txt");
+  writeFileSync(file, "42");
+  expect(await run(send, ["--channel", "U7", "--file", file]).code).toBe(0);
+  expect(slack.said().at(-1)).toEqual({ channel: "U7", markdown_text: "report.txt" });
+  expect(slack.calls.at(-1)).toMatchObject({ method: "files.completeUploadExternal", params: { channel_id: "D7" } });
+  expect(await run(send, ["--channel", "C1", "--file", file]).code).toBe(0);
+  expect(slack.said()).toHaveLength(2);
 
   slack.refuse["chat.postMessage"] = "not_in_channel";
   const refused = run(send, ["--channel", "C2"], "hello");
