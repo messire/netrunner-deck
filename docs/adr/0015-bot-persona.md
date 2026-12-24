@@ -20,14 +20,18 @@ do all of that, stay in the session, and miss what no agent wrote.
   API key and other provider taken out, the way constructs ask. It knows
   nothing of messengers. The persona's text sits in a frame that says it only
   describes the sound; without tools it could not do more anyway.
-* The model gets prose only. Code, tables, quotes, logs and data stay out,
-  by what a block is, never by the message's length. Links, mentions, paths
+* The model gets prose only, in paragraphs. Code, tables, quotes, logs and
+  data stay out, and so do headings and the points of a list: those are the
+  facts of a message, and in other words they said other things ("whoever has
+  the rights applies it" became "only they can"), which no check sees. It is
+  decided by what a block is, never by the message's length. Links, mentions, paths
   and identifiers inside a sentence are marks it has to give back. Each block
   is then checked (marks, numbers in their order, names, no new link or
   mention, same form); one that fails stays as its author wrote it.
 * A message waits 5 seconds. A long one is asked for in up to six parts at
-  once, as one question of that length takes 7 to 8. No answer, or a wrong
-  one: the whole message goes out plain, and the agent and CYBERWARE say why.
+  once, as one question of that length takes 7 to 8. A part without
+  an answer, or with a wrong one, goes out plain, the others do not wait for
+  it; the agent and CYBERWARE say why.
   A message is never held back for its style.
 * `[deck.persona]` in a manifest names the bot. Plugins of one bot name the
   same group and share one persona. The switch and the text are the node's

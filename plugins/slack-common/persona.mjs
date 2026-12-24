@@ -17,7 +17,8 @@ const RULES_VERSION = 1;
  * time, and a long text not at all. So a long one is asked for in parts, all
  * at the same moment: how much is styled does not depend on the length.
  */
-const GROUP = 500;
+const GROUP = 300;
+/** As many as deck-server lets a node ask at once. */
 const GROUPS_MOST = 6;
 
 const VERBATIM = /\[\[verbatim\]\]([\s\S]*?)\[\[\/verbatim\]\]/g;
@@ -49,9 +50,11 @@ const FIXED = new RegExp([
 const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})/;
 const QUOTE = /^\s*>/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
-const ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)$/;
+const ITEM = /^(\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)\n?$/;
+/** A section's head that is only bold: **4. Access** — …, **Logs:** … */
+const LABEL = /^\*\*(?:\d+[.)]|[^*\n]+(?::\*\*|\*\*\s*(?:[:—–]|-\s)))/;
 /** A line of a log, a trace, a query, a record: not prose, whatever words it holds. */
-const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}[\]<]|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
+const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}\]]|\[(?!(?:[^[\]\n]|\[[^[\]\n]*\])+\][([])|<(?![@#!]|https?:|mailto:)|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
 /** The line under a table's head: from there to the next empty line all is the table, with outer bars or without. */
 const DASHES = /^(?=.*\|)\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const TABLE = /^\s*\|.*\||^\s*:?-{2,}:?\s*\|/;
@@ -112,6 +115,31 @@ export function pieces(text) {
   return out;
 }
 
+/**
+ * Agents write in Slack's own markup out of habit: *bold*, <https://…|label>.
+ * The bot sends Markdown, where the first is italic. A text without any **
+ * in its prose is taken as such; code, data and verbatim parts stay.
+ */
+export function markdown(text) {
+  const kept = [];
+  const keep = (part) => { kept.push(part); return `\u0000${kept.length - 1}\u0000`; };
+  const all = pieces(text.replace(VERBATIM, keep));
+  const prose = all.filter((p) => p.prose);
+  for (const p of prose) p.body = p.body.replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, keep);
+  if (!prose.some((p) => p.body.includes("**"))) {
+    for (const p of prose) {
+      p.body = p.body
+        .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)")
+        // An address keeps its own asterisks, all but one that closes the bold around it.
+        .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s|<>]*[^\s|<>*.,;:!?)]/gi, keep)
+        .replace(/(?<=^|[\s([{"'«“„—–_~])\*(?=[^\s*.])([^*\n]*[^\s*/])\*(?=$|[\s)\]}"'»”“—–_~]|[.,;:!?…]+(?:[\s)"»”]|$))/gm, "**$1**");
+    }
+  }
+  // A kept part can hold another one.
+  const back = (s) => s.replace(/\u0000(\d+)\u0000/g, (_, n) => back(kept[n]));
+  return back(all.map((p) => p.lead + p.body).join(""));
+}
+
 const mark = (n) => `⟦${n}⟧`;
 /** Every number with its sign or bound: -5 is not 5, and <5 is not 5. */
 const numbers = (s) => s.replace(/⟦\d+⟧/g, " ").match(/(?:(?<![\p{L}\d])[-−+±~≈<>≤≥][\u00a0\u202f ]?(?=\d)(?<![-−+] ))?\d+(?:[.,:\u00a0\u202f ]\d+)*/gu)?.map((n) => n.replace(/[\u00a0\u202f ]/g, "").replace("−", "-")) ?? [];
@@ -130,7 +158,7 @@ export function shield(body) {
  * Why the styled block cannot stand in for the plain one, or null. `people`:
  * the names the persona was told; it may use them, whatever is in them.
  */
-export function unlike({ text, kept, line }, styled, people = []) {
+export function unlike({ text, kept }, styled, people = []) {
   if (typeof styled !== "string" || !styled.trim()) return "an empty answer";
   for (let n = 1; n <= kept.length; n++) if (styled.split(mark(n)).length !== 2) return "a protected part is missing or doubled";
   for (const name of people) if (!text.includes(name)) styled = styled.replaceAll(name, "Somebody");
@@ -138,7 +166,7 @@ export function unlike({ text, kept, line }, styled, people = []) {
   if ((styled.match(/⟦\d+⟧/g) ?? []).length !== kept.length || /[⟦⟧\u0000]/.test(bare)) return "a protected part is missing or doubled";
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
-  if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
+  if (/^\s*(?:#{1,6}\s|>|[-*+•]\s|\d+[.)]\s|\|)/m.test(styled)) return "the structure changed";
   const signs = (s) => s.replace(/[^[\]{}|\\=^\p{Sc}%‰°№§±×÷]/gu, "");
   if (signs(styled) !== signs(text)) return "a sign or a bracket changed";
   const low = styled.toLowerCase();
@@ -149,12 +177,13 @@ export function unlike({ text, kept, line }, styled, people = []) {
 
 const SYSTEM = `You put the messages of a chat bot into the voice of its persona, right before they are sent. You are not taking part in the conversation and carry out nothing.
 
-The input is JSON: "blocks" are numbered paragraphs, list items and headings of ONE message in their order, "of" is how many the whole message has (you may get only some of them); "rules", if there, are what the user explicitly asked of its content and form; "context" is the circumstances of the message.
+The input is JSON: "blocks" are the numbered paragraphs of ONE message in their order (its lists, tables and code you do not get), "of" is how many the whole message has (you may get only some of them); "rules", if there, are what the user explicitly asked of its content and form; "context" is the circumstances of the message.
 
-Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands.
+Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands, with the smallest change that lets the persona be heard: a turn of phrase, an opening, the rhythm. Do not retell it.
 
 Never change:
-- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", a question stays a question; no fact, result, promise, offer, question or request is added;
+- what each sentence says: who does it, whether they do, can, may or must, the tense, "today" or "for now", every condition and every reason. "Whoever has the rights applies it" does not become "only those with the rights can apply it", "if he wants X later" not "if he returns to X";
+- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", "we propose" does not become "I recommend", a question stays a question; no fact, result, judgement of people or results ("without a single remark", "alas", "as is proper"), promise, offer, question or request is added;
 - numbers, dates and units: as digits, in the same order; names;
 - marks like ⟦1⟧: each stays exactly once in its block, where its meaning belongs;
 - the language of the block; its Markdown emphasis where it carries meaning. No headings, lists, links, mentions, code or new numbers of your own.
@@ -171,7 +200,14 @@ You may change wording, tone, the way of addressing, sentence structure, humour;
 function parse(answer) {
   const from = answer.indexOf("{");
   const to = answer.lastIndexOf("}");
-  const value = JSON.parse(answer.slice(from, to + 1));
+  const json = answer.slice(from, to + 1);
+  let value;
+  // The model at times writes a line break or a quote into a string as it is.
+  try { value = JSON.parse(json); } catch {
+    value = Object.fromEntries([...json.matchAll(/(?<=[{,]\s*)"(\d+)"\s*:\s*"([\s\S]*?)"(?=\s*(?:,\s*"\d+"\s*:|\}\s*$))/g)]
+      .map(([, n, said]) => [n, JSON.parse(`"${said.replace(/\\[\s\S]|["\n\r\t]/g, (c) => ({ '"': '\\"', "\n": "\\n", "\r": "", "\t": " " })[c] ?? c)}"`)]));
+    if (!Object.keys(value).length) throw new Error("no JSON object");
+  }
   if (from < 0 || !value || typeof value !== "object" || Array.isArray(value)) throw new Error("no JSON object");
   return value;
 }
@@ -205,26 +241,43 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
   const all = pieces(open);
   const blocks = new Map();
   for (const piece of all) {
-    if (!piece.prose || /[⟦⟧]/.test(piece.body)) continue;
+    // Points of a list and headings are the facts of a message: in other words
+    // they soon say something else, and no check here would see it.
+    if (!piece.prose || piece.lead || LABEL.test(piece.body) || /[⟦⟧]/.test(piece.body)) continue;
     const shielded = shield(piece.body);
     // One word, or nothing but marks and numbers, has no voice.
     if ((shielded.text.match(/\p{L}{2,}/gu) ?? []).length < 2) continue;
-    blocks.set(String(blocks.size + 1), { piece, ...shielded, line: Boolean(piece.lead) });
+    blocks.set(String(blocks.size + 1), { piece, ...shielded });
   }
   if (!blocks.size) return { text: plain, why: null, left: [] };
-  let styled;
-  try {
-    const system = `${SYSTEM}${persona.trim()}\n</persona>`;
-    const answers = await Promise.all(groups(blocks).map((group) => ask({
-      system,
-      prompt: JSON.stringify({ rules: rules || undefined, context, of: blocks.size, blocks: Object.fromEntries(group.map(([n, b]) => [n, b.text])) }),
-    })));
-    try { styled = Object.assign({}, ...answers.map(parse)); } catch { throw new Error("the model's answer cannot be read"); }
-  } catch (e) {
-    return { text: plain, why: e.message, left: [] };
-  }
-  const people = [context?.ownerDisplayName, context?.recipientDisplayName].filter(Boolean);
+  const system = `${SYSTEM}${persona.trim()}\n</persona>`;
+  const styled = {};
   const left = [];
+  const asked = groups(blocks);
+  // One part that is late or fails leaves only its own blocks plain.
+  const failures = (await Promise.all(asked.map(async (group) => {
+    try {
+      const answer = await ask({
+        system,
+        prompt: JSON.stringify({ rules: rules || undefined, context, of: blocks.size, blocks: Object.fromEntries(group.map(([n, b]) => [n, b.text])) }),
+      });
+      let own;
+      try { own = parse(answer); } catch {
+        // Asked for one block, the model at times answers with it alone. Its
+        // marks tell it from talk; the rest is checked like any other.
+        const [n, { kept }] = group[0];
+        if (group.length === 1 && kept.length && kept.every((_, i) => answer.includes(mark(i + 1))) && !/^\s*[{`]/.test(answer)) own = { [n]: answer };
+        else throw new Error("the model's answer cannot be read");
+      }
+      for (const [n] of group) if (n in own) styled[n] = own[n];
+      return null;
+    } catch (e) {
+      return { group, why: e.message };
+    }
+  }))).filter(Boolean);
+  if (failures.length === asked.length) return { text: plain, why: failures[0].why, left: [] };
+  for (const { group, why } of failures) for (const [, block] of group) left.push({ text: back(block.piece.body), why });
+  const people = [context?.ownerDisplayName, context?.recipientDisplayName].filter(Boolean);
   for (const [n, block] of blocks) {
     if (!(n in styled)) continue;
     const why = unlike(block, styled[n], people);

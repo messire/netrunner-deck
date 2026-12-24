@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- PERSONA of the Slack bot: in a long message only the parts whose style is late go out plain, not all of it, and a paragraph that begins with a mention or a link gets its style too. Points of a list and headings stay as written: in other words they lost their exact meaning. CYBERWARE says when a persona is saved but switched off. Bold and links that agents write the Slack way (`*bold*`) arrive as such, not in italics.
 - CONSTRUCTS also shows runs that wake themselves (`/loop`): bots that live in a chat. The card has the period, the last run, how long it still repeats (Claude Code ends it after 7 days) and OPEN; one that waits for your answer or failed raises the alarm. Needs the updated deck-server.
 - A run can start such a bot again, with `deck-server work start --loop`; without `--loop` it is told to make a construct first.
 - A construct can be a whole Claude Code (`work.agent.workspace`): it works with your skills, tools and claude.ai connectors such as Slack, on its schedule and without a chat, and does not end after 7 days. It may do what a run in BYPASS may, so it starts only after your ALLOW on its card. Needs the updated deck-server.

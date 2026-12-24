@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { pieces, restyle, restylePhrase, shield, unlike } from "./persona.mjs";
+import { markdown, pieces, restyle, restylePhrase, shield, unlike } from "./persona.mjs";
 
 /** A model that answers with `change` of every block it is given. */
 const model = (change) => {
@@ -49,10 +49,7 @@ describe("the persona of the bot", () => {
     expect({ why, left }).toEqual({ why: null, left: [] });
     for (const never of ["SELECT", "worker started", "connection was reset", "net.js", "status", "| load", "user said", "src/import.ts", "npm test", "example.com", "U123"]) expect(given(ask)).not.toContain(never);
     expect(text).toBe(REPORT
-      .replace("# Nightly", "# Indeed, Nightly")
       .replace("The import", "Indeed, The import")
-      .replace("- the first", "- Indeed, the first")
-      .replace("- [x] the second", "- [x] Indeed, the second")
       .replace("Probably", "Indeed, Probably"));
   });
 
@@ -64,17 +61,22 @@ describe("the persona of the bot", () => {
     expect(ask.asked).toHaveLength(6);
     expect(ask.asked.flatMap((q) => Object.keys(JSON.parse(q.prompt).blocks))).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 1)));
     expect(text.match(/Indeed,/g)).toHaveLength(60);
-    // One part without an answer: no message half in one voice, half in another.
+    // One part without an answer does not take the voice from the others.
     let n = 0;
     const once = async (q) => { if (++n === 3) throw new Error("late"); return ask(q); };
-    expect(await restyle(long, "calm", once)).toEqual({ text: long, why: "late", left: [] });
+    const some = await restyle(long, "calm", once);
+    // The third part alone stays as it was written.
+    expect(some.why).toBeNull();
+    expect(new Set(some.left.map((l) => l.why))).toEqual(new Set(["late"]));
+    for (const { text } of some.left) expect(some.text).not.toContain(`Indeed, ${text}`);
+    expect(some.text).toContain("Indeed, ");
   });
 
   it("leaves a quote whole and code inside a list item, and goes on after them", async () => {
     const ask = model((b) => `Indeed, ${b}`);
     const KEPT = "> This is the quoted original.\nThis is still in that quote.\n\n- ```sh\n  echo some important text\n  ```\n1. ~~~\n   more of the code\n   ~~~\n";
     const { text, left } = await restyle(`${KEPT}- an item after it\n\n\`\`\`npm test\`\`\` is what I ran.`, "calm", ask);
-    expect(text).toBe(`${KEPT}- Indeed, an item after it\n\nIndeed, \`\`\`npm test\`\`\` is what I ran.`);
+    expect(text).toBe(`${KEPT}- an item after it\n\nIndeed, \`\`\`npm test\`\`\` is what I ran.`);
     expect(left).toEqual([]);
   });
 
@@ -166,10 +168,10 @@ describe("the persona of the bot", () => {
     expect(done.left).toEqual([{ text: "The first part went well for 5 people.", why: "a number changed" }]);
   });
 
-  it("lets a paragraph end in a signature of its own line, a list item or a heading not", async () => {
+  it("lets a paragraph end in a signature of its own line; points and headings are never asked for", async () => {
     const ask = model((b) => `${b}\n\nYours, the bot`);
     expect((await restyle("It is all done.", "calm", ask)).text).toBe("It is all done.\n\nYours, the bot");
-    for (const text of ["- one thing is done", "# The whole report"]) expect(await restyle(text, "calm", ask)).toMatchObject({ text, left: [{ why: "the structure changed" }] });
+    for (const text of ["- one thing is done", "# The whole report", "**4. Access** for the partners is given back", "**Logs** — kept for a year", "**Next steps:** none for today"]) expect(await restyle(text, "calm", ask)).toEqual({ text, why: null, left: [] });
   });
 
   it("a block the model leaves out stays, and one it was not given is not taken", async () => {
@@ -184,12 +186,56 @@ describe("the persona of the bot", () => {
     for (const said of ["Of course, sir!", "[1]", ""]) expect(await restyle(text, "calm", async () => said)).toMatchObject({ text: plain, why: "the model's answer cannot be read" });
   });
 
+  it("a paragraph that begins with a mention or a link is prose, a record is not", () => {
+    const prose = (line) => pieces(line).some((p) => p.prose);
+    for (const line of ["<@U1> the fix is in, please look.", "<https://a.example/x|PR 5> is ready to read.", "[PR 5](https://a.example/x) is ready to read.", "- <@U1> looks at it"]) expect([line, prose(line)]).toEqual([line, true]);
+    for (const line of ["<div class=a>some text here</div>", "[1, 2, 3] some values", "[INFO] server is up", "{ a: some value }"]) expect([line, prose(line)]).toEqual([line, false]);
+  });
+
+  it("reads an answer whose strings hold bare line breaks or quotes", async () => {
+    const said = (answer) => restyle("One thing is done.\n\nThe other thing waits.", "calm", async () => answer);
+    expect(await said('{"1": "At your service.\n\nOne thing is done.", "2": "The "other\\" thing waits."}'))
+      .toEqual({ text: 'At your service.\n\nOne thing is done.\n\nThe "other" thing waits.', why: null, left: [] });
+  });
+
+  it("takes a single block that came without JSON, when its marks are there", async () => {
+    const text = "<@U1> the fix is in, please look.";
+    expect(await restyle(text, "calm", async () => "At your service.\n\n⟦1⟧, the fix is in, pray look.")).toEqual({ text: "At your service.\n\n<@U1>, the fix is in, pray look.", why: null, left: [] });
+    expect((await restyle(text, "calm", async () => "Of course, sir!")).text).toBe(text);
+  });
+
+  it("asks for each point of a list with • by itself", () => {
+    expect(pieces("Three ways:\n• the first one\n• the second one\n").filter((p) => p.prose).map((p) => p.lead + p.body)).toEqual(["Three ways:", "• the first one", "• the second one"]);
+  });
+
   it("passes on what the user asked, above the persona", async () => {
     await restyle("This is the message.", "Always joke.", polite, { rules: "no jokes" });
     const { system, prompt } = polite.asked.at(-1);
     expect(JSON.parse(prompt).rules).toBe("no jokes");
     expect(system).toContain('"rules" come before the persona');
     expect(system.endsWith("<persona>\nAlways joke.\n</persona>")).toBe(true);
+  });
+});
+
+describe("Slack's own markup", () => {
+  it("becomes Markdown when the text has no bold of its own", () => {
+    expect(markdown("*Plan*: 2 * 3 and a*b*c\n* one\n* two *big* things, <https://a.example/x|the PR>")).toBe("**Plan**: 2 * 3 and a*b*c\n* one\n* two **big** things, [the PR](https://a.example/x)");
+    expect(markdown("*so* and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>")).toBe("**so** and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>");
+  });
+
+  it("stays as it is in every form of code", () => {
+    for (const code of ["- ```sh\n  echo \"*foo*\"\n  ```", "Run it:\n\n    echo *foo* now\n", "See ``a ` *foo* b`` there.", "~~~\n*foo*\n~~~", "In `a [[verbatim]]*b*[[/verbatim]]` it is."]) expect(markdown(code)).toBe(code);
+  });
+
+  it("leaves the asterisks of addresses and patterns", () => {
+    const text = "Get [the build](https://a.example/*latest*/build), src/*.ts and lib/*.js, *.md,*.txt too, or *.md and src/*";
+    expect(markdown(text)).toBe(text);
+    expect(markdown("*see <https://a.example/*x*/y|it>* or *https://a.example/z*.")).toBe("**see [it](https://a.example/*x*/y)** or **https://a.example/z**.");
+  });
+
+  it("stays when the text is Markdown", () => {
+    const text = "**Plan** with *care*, ***both***";
+    expect(markdown(text)).toBe(text);
   });
 });
 
