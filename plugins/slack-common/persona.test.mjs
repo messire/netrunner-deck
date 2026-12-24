@@ -226,6 +226,10 @@ describe("Slack's own markup", () => {
     expect(markdown("*so* and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>")).toBe("**so** and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>");
   });
 
+  it("stays as it is in every form of code", () => {
+    for (const code of ["- ```sh\n  echo \"*foo*\"\n  ```", "Run it:\n\n    echo *foo* now\n", "See ``a ` *foo* b`` there.", "~~~\n*foo*\n~~~", "In `a [[verbatim]]*b*[[/verbatim]]` it is."]) expect(markdown(code)).toBe(code);
+  });
+
   it("stays when the text is Markdown", () => {
     const text = "**Plan** with *care*, ***both***";
     expect(markdown(text)).toBe(text);

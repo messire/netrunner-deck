@@ -25,23 +25,6 @@ const VERBATIM = /\[\[verbatim\]\]([\s\S]*?)\[\[\/verbatim\]\]/g;
 /** The text without the marks around its verbatim parts. */
 export const unmarked = (text) => text.replace(VERBATIM, "$1");
 
-/**
- * Agents write in Slack's own markup out of habit: *bold*, <https://…|label>.
- * The bot sends Markdown, where the first is italic. A text without any **
- * is taken as such; code and verbatim parts stay.
- */
-export function markdown(text) {
-  const kept = /(\[\[verbatim\]\][\s\S]*?\[\[\/verbatim\]\]|^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\2|(?![\s\S]))|`[^`\n]+`)/gm;
-  if (text.replace(kept, "").includes("**")) return text;
-  let out = "";
-  let at = 0;
-  const own = (s) => s
-    .replace(/(?<![\p{L}\p{N}*\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\p{L}\p{N}*])/gu, "**$1**")
-    .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)");
-  for (const m of text.matchAll(kept)) { out += own(text.slice(at, m.index)) + m[0]; at = m.index + m[0].length; }
-  return out + own(text.slice(at));
-}
-
 /** What stays letter for letter inside a sentence. */
 const FIXED = new RegExp([
   /\u0000\d+\u0000/, // a verbatim part, taken out before
@@ -128,6 +111,29 @@ export function pieces(text) {
     i = end;
   }
   return out;
+}
+
+/**
+ * Agents write in Slack's own markup out of habit: *bold*, <https://…|label>.
+ * The bot sends Markdown, where the first is italic. A text without any **
+ * in its prose is taken as such; code, data and verbatim parts stay.
+ */
+export function markdown(text) {
+  const kept = [];
+  const keep = (part) => { kept.push(part); return `\u0000${kept.length - 1}\u0000`; };
+  const all = pieces(text.replace(VERBATIM, keep));
+  const prose = all.filter((p) => p.prose);
+  for (const p of prose) p.body = p.body.replace(/(?<!`)(`+)(?!`)[\s\S]*?[^`]\1(?!`)/g, keep);
+  if (!prose.some((p) => p.body.includes("**"))) {
+    for (const p of prose) {
+      p.body = p.body
+        .replace(/(?<![\p{L}\p{N}*\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\p{L}\p{N}*])/gu, "**$1**")
+        .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)");
+    }
+  }
+  // A kept part can hold another one.
+  const back = (s) => s.replace(/\u0000(\d+)\u0000/g, (_, n) => back(kept[n]));
+  return back(all.map((p) => p.lead + p.body).join(""));
 }
 
 const mark = (n) => `⟦${n}⟧`;
