@@ -70,6 +70,14 @@ describe("the persona of the bot", () => {
     expect(await restyle(long, "calm", once)).toEqual({ text: long, why: "late", left: [] });
   });
 
+  it("leaves a quote whole and code inside a list item, and goes on after them", async () => {
+    const ask = model((b) => `Indeed, ${b}`);
+    const KEPT = "> This is the quoted original.\nThis is still in that quote.\n\n- ```sh\n  echo some important text\n  ```\n1. ~~~\n   more of the code\n   ~~~\n";
+    const { text, left } = await restyle(`${KEPT}- an item after it\n\n\`\`\`npm test\`\`\` is what I ran.`, "calm", ask);
+    expect(text).toBe(`${KEPT}- Indeed, an item after it\n\nIndeed, \`\`\`npm test\`\`\` is what I ran.`);
+    expect(left).toEqual([]);
+  });
+
   it("leaves a table alone, with outer bars or without", async () => {
     const ask = model((b) => `Indeed, ${b}`);
     const TABLE = "Service | Current status\n--- | ---\nWorker queue | Running normally\nThe last one without a bar\n";

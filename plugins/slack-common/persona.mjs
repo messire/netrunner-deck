@@ -41,7 +41,9 @@ const FIXED = new RegExp([
   /\b(?=[\w.-]*\d)(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\b/, // PR87, v1.2.3, 1f3a9c, ABC-12
 ].map((r) => `(?:${r.source.replaceAll("\\1", "\\k<tick>").replace("(`+)", "(?<tick>`+)")})`).join("|"), "gu");
 
-const FENCE = /^\s*(`{3,}|~{3,})/;
+/** A code block's first line, also as the first thing of a list item. */
+const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})/;
+const QUOTE = /^\s*>/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)$/;
 /** A line of a log, a trace, a query, a record: not prose, whatever words it holds. */
@@ -76,8 +78,16 @@ export function pieces(text) {
       i = end;
       continue;
     }
+    // A quote's paragraph goes on without its mark until something else begins.
+    if (QUOTE.test(line)) {
+      let end = i + 1;
+      while (end < lines.length && lines[end].trim() && ![FENCE, ITEM, RULE].some((r) => r.test(lines[end]))) end++;
+      raw(lines.slice(i, end).join(""));
+      i = end;
+      continue;
+    }
     const item = ITEM.exec(line.replace(/\n$/, ""));
-    if (!line.trim() || /^\s*>/.test(line) || TABLE.test(line) || RULE.test(line) || DATA.test(line) || (/^(?: {4}|\t)/.test(line) && !item)) { raw(line); i++; continue; }
+    if (!line.trim() || TABLE.test(line) || RULE.test(line) || DATA.test(line) || (/^(?: {4}|\t)/.test(line) && !item)) { raw(line); i++; continue; }
     if (item) {
       out.push({ lead: item[1], body: item[2], prose: !DATA.test(item[2]) });
       if (line.endsWith("\n")) raw("\n");
@@ -85,7 +95,7 @@ export function pieces(text) {
       continue;
     }
     let end = i + 1;
-    while (end < lines.length && lines[end].trim() && ![FENCE, ITEM, DASHES, TABLE, RULE, DATA, /^\s*>/].some((r) => r.test(lines[end]))) end++;
+    while (end < lines.length && lines[end].trim() && ![FENCE, ITEM, DASHES, TABLE, RULE, DATA, QUOTE].some((r) => r.test(lines[end]))) end++;
     // A table's head stands above its line of dashes.
     if (end < lines.length && DASHES.test(lines[end]) && lines[end - 1].includes("|")) end--;
     if (end === i) { raw(line); i++; continue; }
