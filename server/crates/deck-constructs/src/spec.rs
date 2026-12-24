@@ -499,15 +499,21 @@ pub(crate) mod tests {
 
     #[test]
     fn a_whole_claude_stands_alone_and_is_a_right_of_its_own() {
+        // Absolute on the system the test runs on.
+        let dir = if cfg!(windows) {
+            r"C:\srv\app"
+        } else {
+            "/srv/app"
+        };
         let v = json!({
             "contract": 1, "name": "Reviewer", "trigger": { "kind": "interval", "every_s": 60 },
-            "work": { "agent": { "prompt": "/pr-review now", "workspace": "/srv/app", "connectors": ["claude.ai Slack"] } },
+            "work": { "agent": { "prompt": "/pr-review now", "workspace": dir, "connectors": ["claude.ai Slack"] } },
             "limits": { "ai_per_day": 1440, "timeout_s": 1800 },
         });
         let s = Spec::parse(v.clone()).unwrap();
         assert_eq!(s.work.agent.as_ref().unwrap().command(), Some("pr-review"));
-        let right = "Claude Code with every tool and connector in /srv/app";
-        assert_eq!(s.wants(), [right]);
+        let right = format!("Claude Code with every tool and connector in {dir}");
+        assert_eq!(s.wants(), [right.clone()]);
         let mut plain = s.clone();
         plain.work.agent.as_mut().unwrap().workspace = None;
         assert_eq!(plain.grows(&s), [right]);

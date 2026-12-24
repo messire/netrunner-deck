@@ -72,37 +72,31 @@ pub(crate) fn claude_answers(
     run(command, prompt, within, stop, &mut |v| {
         Ok((v["type"] == "result").then(|| v.clone()))
     })
+    .and_then(|r| text_of(&r))
 }
 
 /// A bot's whole Claude Code (`work.agent.workspace`): as a chat in BYPASS in
 /// that folder, with the user's settings, skills and connectors, and ICE as
 /// in every chat. One run, no session kept: what lasts, its skill writes down.
 pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
-    let mut last = None;
     let mut command = whole_command(whole, "bypassPermissions")?;
     command.args(["--append-system-prompt", WHOLE_SYSTEM]);
-    // The end of the output ends the run: what it started in the background
-    // may still bring a second result.
-    let done = run(command, whole.prompt, whole.within, stop, &mut |v| {
+    // The end of the output ends the run, not the first result: what it
+    // started in the background may still bring a second one.
+    let r = run(command, whole.prompt, whole.within, stop, &mut |v| {
         if v["type"] == "system" && v["subtype"] == "init" {
             missing(whole, v)?;
         }
-        if v["type"] == "result" {
-            last = Some(v.clone());
-        }
         Ok(None)
-    });
-    let text = match (done, last) {
-        // The service is down for a moment: no fault of the bot's.
-        (Err(AskError::Failed(_)), Some(r)) if deck_agent::meter::api_failure(&r) => {
-            Err(AskError::Later {
-                reason: "Claude cannot be reached".into(),
-                until_ms: None,
-            })
-        }
-        (Err(AskError::Failed(_)), Some(r)) if !stop.load(Ordering::Relaxed) => text_of(&r),
-        (done, _) => done,
-    }?;
+    })?;
+    // The service is down for a moment: no fault of the bot's.
+    if deck_agent::meter::api_failure(&r) {
+        return Err(AskError::Later {
+            reason: "Claude cannot be reached".into(),
+            until_ms: None,
+        });
+    }
+    let text = text_of(&r)?;
     match text.trim_start().strip_prefix("[failed]") {
         Some(why) => Err(AskError::Failed(why.trim().chars().take(300).collect())),
         None => Ok(text),
@@ -134,6 +128,7 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
             Ok(Some(json!({ "result": found.join("; ") })))
         },
     )
+    .and_then(|r| text_of(&r))
 }
 
 const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
@@ -204,14 +199,15 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     Ok(command)
 }
 
-/// Runs `command` until `seen` has what it wants or the output ends.
+/// Runs `command` until `seen` has what it wants; else its last result, once
+/// the output ends. One that is cut short has none, whatever it said before.
 fn run(
     mut command: Command,
     prompt: &str,
     within: Duration,
     stop: &AtomicBool,
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
-) -> Result<String, AskError> {
+) -> Result<Value, AskError> {
     let until = Instant::now() + within;
     let failed = |e: String| AskError::Failed(e);
     command
@@ -262,6 +258,7 @@ fn run(
     let mut limited = None;
     let mut result = None;
     let mut refused = None;
+    let mut last = None;
     let cut = loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(v) => {
@@ -269,6 +266,7 @@ fn run(
                     limited = Some(at.or(limited.flatten()));
                 }
                 match seen(&v) {
+                    Ok(None) if v["type"] == "result" => last = Some(v),
                     Ok(None) => {}
                     Ok(Some(v)) => {
                         result = Some(v);
@@ -280,7 +278,10 @@ fn run(
                     }
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Disconnected) => {
+                result = last.take();
+                break None;
+            }
             Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
                 break Some("stopped".to_string())
             }
@@ -305,12 +306,11 @@ fn run(
     if let Some(why) = cut {
         return Err(failed(why));
     }
-    let Some(r) = result else {
+    result.ok_or_else(|| {
         let said = errors.join().unwrap_or_default();
         let last = said.lines().last().unwrap_or("it ended without an answer");
-        return Err(failed(last.chars().take(300).collect()));
-    };
-    text_of(&r)
+        failed(last.chars().take(300).collect())
+    })
 }
 
 /// The words of a `result` line, or its error.
