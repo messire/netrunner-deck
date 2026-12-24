@@ -582,6 +582,17 @@ impl StatusCommandGuard {
 }
 
 impl StatusCommandGuard {
+    /// The command has exited. With nothing of it left, its id may go to
+    /// another process: then there is nothing to end later.
+    pub(crate) fn release_if_empty(&mut self) {
+        if let Some(process_group_id) = self.process_group_id {
+            // SAFETY: signal 0 only asks whether the group exists.
+            if unsafe { libc::kill(-process_group_id, 0) } != 0 {
+                self.process_group_id = None;
+            }
+        }
+    }
+
     pub(crate) fn terminate(&mut self) {
         if let Some(process_group_id) = self.process_group_id.take() {
             // The command was spawned as this process group's leader. Killing the

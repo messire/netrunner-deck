@@ -162,6 +162,8 @@ impl StatusCommandGuard {
         Ok(Self)
     }
 
+    pub(crate) fn release_if_empty(&mut self) {}
+
     pub(crate) fn terminate(&mut self) {}
 }
 

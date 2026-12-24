@@ -27,6 +27,8 @@ enum Process {
     NotYet,
     /// Dropped, the guard ends the command and all it started.
     Runs(StatusCommandGuard),
+    Failed,
+    /// The plugin was switched off.
     Stopped,
 }
 
@@ -73,17 +75,35 @@ impl Service {
         *self.process() = Process::Stopped;
     }
 
-    /// The command ended: after which pause to try again, if at all. One
-    /// that ended well keeps its guard: what it left in the background goes
-    /// on until the plugin is switched off.
+    /// The command itself exited; what it started may still run, and hold its
+    /// output open. After a failure that ends too, at once. After a good end
+    /// it goes on until the plugin is switched off.
+    pub(super) fn exited(&self, success: bool) {
+        let mut process = self.process();
+        match &mut *process {
+            Process::Runs(guard) if success => guard.release_if_empty(),
+            Process::Runs(_) => *process = Process::Failed,
+            Process::NotYet | Process::Failed | Process::Stopped => {}
+        }
+    }
+
+    /// The command ended: after which pause to try again, if at all.
     pub(super) fn ended(&self, finished: &AppEvent) -> Option<(Duration, AppEvent)> {
         let AppEvent::PluginCommandFinished { exit_code, .. } = finished else {
             return None;
         };
-        if *exit_code == Some(0) || matches!(*self.process(), Process::Stopped) {
+        if *exit_code == Some(0) {
             return None;
         }
-        self.stop();
+        // It may have failed to start, or to be waited for.
+        self.exited(false);
+        self.retry()
+    }
+
+    fn retry(&self) -> Option<(Duration, AppEvent)> {
+        if matches!(*self.process(), Process::Stopped) {
+            return None;
+        }
         let failures = if self.started.elapsed() >= RAN_WELL {
             0
         } else {
@@ -193,12 +213,29 @@ impl App {
             None,
             Some(service.clone()),
         );
-        if let (Ok(_), Some(running)) = (
-            started,
-            self.plugin_services.running.get_mut(&plugin.plugin_id),
-        ) {
-            running.services.retain(|s| s.index != index);
-            running.services.push(service);
+        match started {
+            Ok(_) => {
+                if let Some(running) = self.plugin_services.running.get_mut(&plugin.plugin_id) {
+                    running.services.retain(|s| s.index != index);
+                    running.services.push(service);
+                }
+            }
+            // Too many commands run now: later, like after a failure.
+            Err(("plugin_command_limit_reached", _)) => {
+                let Some((pause, retry)) = service.retry() else {
+                    return;
+                };
+                let event_tx = self.event_tx.clone();
+                if let Err(err) =
+                    crate::thread_spawn::spawn_named("herdr-plugin-retry", move || {
+                        std::thread::sleep(pause);
+                        let _ = event_tx.blocking_send(retry);
+                    })
+                {
+                    tracing::warn!(%err, "failed to schedule a plugin startup command");
+                }
+            }
+            Err((_, err)) => tracing::warn!(%err, "plugin startup command not started"),
         }
     }
 

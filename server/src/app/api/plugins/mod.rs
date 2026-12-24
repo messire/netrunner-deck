@@ -925,7 +925,7 @@ action = "open"
 "#,
         );
         link_manifest(&mut app, &root);
-        app.state.plugin_commands_in_flight = runtime::MAX_PLUGIN_COMMANDS_IN_FLIGHT;
+        app.state.plugin_commands_in_flight = MAX_PLUGIN_COMMANDS_IN_FLIGHT;
         let response = app.handle_pane_link_activate(
             "click".into(),
             PaneLinkActivateParams {
@@ -3107,6 +3107,40 @@ command = ["sh", "-c", "sleep 300 & echo $! > {}; wait"]
 
     #[cfg(unix)]
     #[test]
+    fn a_startup_command_over_the_limit_starts_later() {
+        let mut app = test_app();
+        let root = unique_temp_path("plugin-service-limit");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.limit"
+name = "Limit"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["true"]
+"#,
+        );
+        app.state.plugin_commands_in_flight = MAX_PLUGIN_COMMANDS_IN_FLIGHT;
+        link_manifest(&mut app, &root);
+        assert_eq!(
+            app.state.plugin_command_logs[0].status,
+            PluginCommandStatus::Failed
+        );
+        app.state.plugin_commands_in_flight = 0;
+        wait_until(&mut app, "it starts when there is room", |app| {
+            app.state
+                .plugin_command_logs
+                .iter()
+                .any(|log| log.status == PluginCommandStatus::Succeeded)
+        });
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_failed_startup_command_is_started_again() {
         let mut app = test_app();
         let root = unique_temp_path("plugin-service-retry");
@@ -3122,7 +3156,7 @@ min_herdr_version = "0.6.10"
 platforms = ["linux", "macos"]
 
 [[startup]]
-command = ["sh", "-c", "echo x >> {0}; test $(wc -l < {0}) -ge 2"]
+command = ["sh", "-c", "echo x >> {0}; test $(wc -l < {0}) -ge 2 || {{ sleep 300 & exit 1; }}"]
 "#,
                 runs.display()
             ),

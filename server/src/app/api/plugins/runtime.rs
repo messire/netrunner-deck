@@ -148,7 +148,7 @@ impl App {
                 None => process.spawn(),
             };
             let finished = match child {
-                Ok(child) => finish_plugin_child(log_id, child),
+                Ok(child) => finish_plugin_child(log_id, child, service.as_deref()),
                 Err(err) => crate::events::AppEvent::PluginCommandFinished {
                     log_id,
                     finished_unix_ms: current_unix_ms(),
@@ -267,7 +267,11 @@ impl App {
 
 type PluginOutputReader = std::thread::JoinHandle<String>;
 
-fn finish_plugin_child(log_id: String, mut child: std::process::Child) -> crate::events::AppEvent {
+fn finish_plugin_child(
+    log_id: String,
+    mut child: std::process::Child,
+    service: Option<&super::services::Service>,
+) -> crate::events::AppEvent {
     let (stdout_reader, stderr_reader) =
         match spawn_plugin_output_readers(child.stdout.take(), child.stderr.take()) {
             Ok(readers) => readers,
@@ -288,6 +292,11 @@ fn finish_plugin_child(log_id: String, mut child: std::process::Child) -> crate:
             }
         };
     let wait = child.wait();
+    // Before its output is read to the end: what a failed one left behind
+    // would hold that open.
+    if let Some(service) = service {
+        service.exited(wait.as_ref().is_ok_and(|status| status.success()));
+    }
     // Descendants can hold the pipes open after the command exits; the run
     // ends when the command does, not when its output closes.
     let finished_unix_ms = current_unix_ms();
@@ -384,7 +393,7 @@ mod tests {
         let started = std::time::Instant::now();
 
         crate::thread_spawn::test_hook::fail_next_spawns(1);
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
 
         let crate::events::AppEvent::PluginCommandFinished {
             exit_code, error, ..
@@ -408,7 +417,7 @@ mod tests {
         let started = std::time::Instant::now();
 
         crate::thread_spawn::test_hook::fail_spawns_after(1, 1);
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
 
         let crate::events::AppEvent::PluginCommandFinished {
             exit_code, error, ..
@@ -452,7 +461,7 @@ mod tests {
             released_unix_ms
         });
 
-        let finished = finish_plugin_child("log".into(), child);
+        let finished = finish_plugin_child("log".into(), child, None);
         let released_unix_ms = releaser.join().unwrap();
 
         let crate::events::AppEvent::PluginCommandFinished {

@@ -1379,6 +1379,9 @@ fn resume_suspended_process(process_id: Option<u32>) -> std::io::Result<()> {
 }
 
 impl StatusCommandGuard {
+    /// Nothing to do: a job, unlike a process id, never becomes another's.
+    pub(crate) fn release_if_empty(&mut self) {}
+
     pub(crate) fn terminate(&mut self) {
         if self.job != 0 {
             // KILL_ON_JOB_CLOSE terminates the shell and every descendant still in
