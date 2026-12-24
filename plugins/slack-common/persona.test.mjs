@@ -49,10 +49,7 @@ describe("the persona of the bot", () => {
     expect({ why, left }).toEqual({ why: null, left: [] });
     for (const never of ["SELECT", "worker started", "connection was reset", "net.js", "status", "| load", "user said", "src/import.ts", "npm test", "example.com", "U123"]) expect(given(ask)).not.toContain(never);
     expect(text).toBe(REPORT
-      .replace("# Nightly", "# Indeed, Nightly")
       .replace("The import", "Indeed, The import")
-      .replace("- the first", "- Indeed, the first")
-      .replace("- [x] the second", "- [x] Indeed, the second")
       .replace("Probably", "Indeed, Probably"));
   });
 
@@ -79,7 +76,7 @@ describe("the persona of the bot", () => {
     const ask = model((b) => `Indeed, ${b}`);
     const KEPT = "> This is the quoted original.\nThis is still in that quote.\n\n- ```sh\n  echo some important text\n  ```\n1. ~~~\n   more of the code\n   ~~~\n";
     const { text, left } = await restyle(`${KEPT}- an item after it\n\n\`\`\`npm test\`\`\` is what I ran.`, "calm", ask);
-    expect(text).toBe(`${KEPT}- Indeed, an item after it\n\nIndeed, \`\`\`npm test\`\`\` is what I ran.`);
+    expect(text).toBe(`${KEPT}- an item after it\n\nIndeed, \`\`\`npm test\`\`\` is what I ran.`);
     expect(left).toEqual([]);
   });
 
@@ -171,10 +168,10 @@ describe("the persona of the bot", () => {
     expect(done.left).toEqual([{ text: "The first part went well for 5 people.", why: "a number changed" }]);
   });
 
-  it("lets a paragraph end in a signature of its own line, a list item or a heading not", async () => {
+  it("lets a paragraph end in a signature of its own line; points and headings are never asked for", async () => {
     const ask = model((b) => `${b}\n\nYours, the bot`);
     expect((await restyle("It is all done.", "calm", ask)).text).toBe("It is all done.\n\nYours, the bot");
-    for (const text of ["- one thing is done", "# The whole report"]) expect(await restyle(text, "calm", ask)).toMatchObject({ text, left: [{ why: "the structure changed" }] });
+    for (const text of ["- one thing is done", "# The whole report"]) expect(await restyle(text, "calm", ask)).toEqual({ text, why: null, left: [] });
   });
 
   it("a block the model leaves out stays, and one it was not given is not taken", async () => {

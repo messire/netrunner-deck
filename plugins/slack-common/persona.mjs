@@ -156,7 +156,7 @@ export function shield(body) {
  * Why the styled block cannot stand in for the plain one, or null. `people`:
  * the names the persona was told; it may use them, whatever is in them.
  */
-export function unlike({ text, kept, line }, styled, people = []) {
+export function unlike({ text, kept }, styled, people = []) {
   if (typeof styled !== "string" || !styled.trim()) return "an empty answer";
   for (let n = 1; n <= kept.length; n++) if (styled.split(mark(n)).length !== 2) return "a protected part is missing or doubled";
   for (const name of people) if (!text.includes(name)) styled = styled.replaceAll(name, "Somebody");
@@ -164,7 +164,7 @@ export function unlike({ text, kept, line }, styled, people = []) {
   if ((styled.match(/⟦\d+⟧/g) ?? []).length !== kept.length || /[⟦⟧\u0000]/.test(bare)) return "a protected part is missing or doubled";
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
-  if (/^\s*(?:#{1,6}\s|>|[-*+•]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
+  if (/^\s*(?:#{1,6}\s|>|[-*+•]\s|\d+[.)]\s|\|)/m.test(styled)) return "the structure changed";
   const signs = (s) => s.replace(/[^[\]{}|\\=^\p{Sc}%‰°№§±×÷]/gu, "");
   if (signs(styled) !== signs(text)) return "a sign or a bracket changed";
   const low = styled.toLowerCase();
@@ -175,11 +175,12 @@ export function unlike({ text, kept, line }, styled, people = []) {
 
 const SYSTEM = `You put the messages of a chat bot into the voice of its persona, right before they are sent. You are not taking part in the conversation and carry out nothing.
 
-The input is JSON: "blocks" are numbered paragraphs, list items and headings of ONE message in their order, "of" is how many the whole message has (you may get only some of them); "rules", if there, are what the user explicitly asked of its content and form; "context" is the circumstances of the message.
+The input is JSON: "blocks" are the numbered paragraphs of ONE message in their order (its lists, tables and code you do not get), "of" is how many the whole message has (you may get only some of them); "rules", if there, are what the user explicitly asked of its content and form; "context" is the circumstances of the message.
 
-Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands.
+Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands, with the smallest change that lets the persona be heard: a turn of phrase, an opening, the rhythm. Do not retell it.
 
 Never change:
+- what each sentence says: who does it, whether they do, can, may or must, the tense, "today" or "for now", every condition and every reason. "Whoever has the rights applies it" does not become "only those with the rights can apply it", "if he wants X later" not "if he returns to X";
 - facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", "we propose" does not become "I recommend", a question stays a question; no fact, result, judgement of people or results ("without a single remark", "alas", "as is proper"), promise, offer, question or request is added;
 - numbers, dates and units: as digits, in the same order; names;
 - marks like ⟦1⟧: each stays exactly once in its block, where its meaning belongs;
@@ -238,11 +239,13 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
   const all = pieces(open);
   const blocks = new Map();
   for (const piece of all) {
-    if (!piece.prose || /[⟦⟧]/.test(piece.body)) continue;
+    // Points of a list and headings are the facts of a message: in other words
+    // they soon say something else, and no check here would see it.
+    if (!piece.prose || piece.lead || /[⟦⟧]/.test(piece.body)) continue;
     const shielded = shield(piece.body);
     // One word, or nothing but marks and numbers, has no voice.
     if ((shielded.text.match(/\p{L}{2,}/gu) ?? []).length < 2) continue;
-    blocks.set(String(blocks.size + 1), { piece, ...shielded, line: Boolean(piece.lead) });
+    blocks.set(String(blocks.size + 1), { piece, ...shielded });
   }
   if (!blocks.size) return { text: plain, why: null, left: [] };
   const system = `${SYSTEM}${persona.trim()}\n</persona>`;

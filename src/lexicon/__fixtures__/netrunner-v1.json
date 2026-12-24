@@ -729,7 +729,7 @@
  "wording.cyberware.unreachable#4": "NODE OFFLINE · false",
  "wording.cyberware.unreachable#5": "NODE OFFLINE · 0",
  "wording.persona.about": "how the bot's messages sound, nothing else",
- "wording.persona.explain": "Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. Runs, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes and tables stay as they are; what gets no answer in 5 seconds goes out plain. What CONSTRUCTS send does not have it yet.",
+ "wording.persona.explain": "Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. Runs, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes, tables, lists and headings stay as they are; what gets no answer in 5 seconds goes out plain. What CONSTRUCTS send does not have it yet.",
  "wording.persona.toggle#0": "persona of 2",
  "wording.persona.toggle#1": "persona of 1",
  "wording.persona.toggle#2": "persona of x",

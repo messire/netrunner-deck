@@ -142,7 +142,7 @@ the server's machine and, in its KEY VAULT, the keys of a Slack app:
   switch it on on one machine.
 
 Both send as one bot with one persona. While it is on, every message goes out
-in its voice; code, tables, quotes, numbers, links and names stay. An agent
+in its voice; code, tables, lists, headings, quotes, numbers, links and names stay. An agent
 keeps a text from it with `--verbatim`, a part with
 `[[verbatim]]…[[/verbatim]]`, and passes on what the user asked of the wording
 with `--rules TEXT`. What gets no style within 5 seconds goes

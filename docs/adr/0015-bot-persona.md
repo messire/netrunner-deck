@@ -20,8 +20,11 @@ do all of that, stay in the session, and miss what no agent wrote.
   API key and other provider taken out, the way constructs ask. It knows
   nothing of messengers. The persona's text sits in a frame that says it only
   describes the sound; without tools it could not do more anyway.
-* The model gets prose only. Code, tables, quotes, logs and data stay out,
-  by what a block is, never by the message's length. Links, mentions, paths
+* The model gets prose only, in paragraphs. Code, tables, quotes, logs and
+  data stay out, and so do headings and the points of a list: those are the
+  facts of a message, and in other words they said other things ("whoever has
+  the rights applies it" became "only they can"), which no check sees. It is
+  decided by what a block is, never by the message's length. Links, mentions, paths
   and identifiers inside a sentence are marks it has to give back. Each block
   is then checked (marks, numbers in their order, names, no new link or
   mention, same form); one that fails stays as its author wrote it.

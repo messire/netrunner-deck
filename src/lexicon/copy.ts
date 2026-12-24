@@ -343,7 +343,7 @@ export function buildWording(t: Terms) {
 
     persona: {
       about: "how the bot's messages sound, nothing else",
-      explain: `Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. ${cap(runs)}, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes and tables stay as they are; what gets no answer in 5 seconds goes out plain. What ${sections.constructs} send does not have it yet.`,
+      explain: `Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. ${cap(runs)}, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes, tables, lists and headings stay as they are; what gets no answer in 5 seconds goes out plain. What ${sections.constructs} send does not have it yet.`,
       toggle: (name: string) => `persona of ${name}`,
       text: "persona instructions, Markdown",
       placeholder: "Who the bot is and how it speaks: character, manner, words it likes, how it greets and signs off.",
