@@ -418,3 +418,12 @@ fn subagents_are_followed_until_they_end() {
     );
     assert_eq!((t.helpers(), replay(&b)), (0, 0));
 }
+
+/// A resumed chat follows the rules of this server, not those its first
+/// message was sent with.
+#[test]
+fn initialize_keeps_no_record_of_the_system_prompt() {
+    let v: serde_json::Value = serde_json::from_str(&crate::proto::initialize()).unwrap();
+    assert_eq!(v["request"]["subtype"], "initialize");
+    assert_eq!(v["request"]["systemPromptSnapshot"], false);
+}

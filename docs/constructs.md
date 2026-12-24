@@ -15,7 +15,8 @@ SHIKIGAMI, depending on the lexicon. This page is also what
 2. `deck-server construct nodes`: where can it run? A node must be online, speak
    contract 1, isolate programs (`programs_allowed`) and have the programs, the
    secrets and the network path the bot needs. A Skill is an instruction, not a
-   program: what it uses must be on that node. Several nodes fit: ask the user
+   program: what it uses must be on that node. The connectors of a chat (Slack, Gmail and
+   others from claude.ai) are not there for a bot: it reaches such a service with a token from KEY VAULT. Several nodes fit: ask the user
    where to run it, naming them exactly. One fits: say so and go on. None: say why for
    each, and what would help. Never move to another node silently.
 3. Make a folder with `bot.json` and as few small programs as possible, plus

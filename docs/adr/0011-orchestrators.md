@@ -137,6 +137,12 @@ Chats whose owner is gone (or whose chain runs in a circle) get a NO OWNER
 card. The pick is kept in `deck.runs.view`; without such a server the tabs
 are hidden and the pick stays. Nothing is guessed from names or paths.
 
+Claude Code (seen in 2.1.329) records the system prompt with the first request
+and sends the record on every resume. deck-server switches that off in
+`initialize` (`systemPromptSnapshot: false`), so an updated server or MAKE
+MAIN reaches chats that were open before. Price: when the rules did change,
+the next message of such a chat is read without the prompt cache once.
+
 ## Not done
 
 * MAIN on one server driving workers on another.
