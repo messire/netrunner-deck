@@ -10,14 +10,19 @@
 //! * `deck.construct.relay.take {relay_id, deck}`, `.relay.answer {relay_id,
 //!   result | error}`: Deck did it;
 //! * `deck.construct.relay.ask {node, method, params, wait_s}`: an agent asks;
+//! * `list` also gives `chats`: chats of this server that wake themselves
+//!   (`/loop`), `{pane_id, session_id, status, connected, failed, jobs, last_ms}`
+//!   (`deck_agent::loops`); Deck shows them among the bots;
 //! * `deck.construct.nodes {nodes?}`: Deck tells, an agent reads, which nodes
 //!   there are and what each can run.
 
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use deck_constructs::{AskError, Engine, Host, Relay};
+use deck_agent::loops::Loops;
+use deck_constructs::{AskError, Engine, Host, Relay, Whole};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.construct.";
@@ -87,6 +92,16 @@ impl Host for Server {
         let _slot = Counted::new();
         crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop)
     }
+
+    fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
+        self.may_ask()?;
+        let _slot = Counted::new();
+        crate::api::ask::claude_works(whole, stop)
+    }
+
+    fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
+        crate::api::ask::claude_looks(whole, stop)
+    }
 }
 
 fn owner() -> String {
@@ -100,9 +115,61 @@ fn owner() -> String {
         })
 }
 
+/// What the chats' transcripts say about what repeats there, by session.
+static LOOPS: Mutex<BTreeMap<String, Loops>> = Mutex::new(BTreeMap::new());
+const LOOPS_EVERY: Duration = Duration::from_secs(3);
+
+/// Follows the transcripts of the open chats. On a thread of its own: the
+/// first read of a long one takes its time, and no request waits for it.
+fn follow_loops() {
+    while !STOPPING.load(Ordering::Relaxed) {
+        let open = crate::api::agent::sessions();
+        for session in &open {
+            let had = LOOPS
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(session)
+                .cloned();
+            let mut loops = had.unwrap_or_default();
+            if crate::api::transcript::follow(session, &mut loops).is_ok() {
+                LOOPS
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(session.clone(), loops);
+            }
+        }
+        LOOPS
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|id, _| open.contains(id));
+        std::thread::sleep(LOOPS_EVERY);
+    }
+}
+
+/// The open chats that wake themselves.
+fn chats() -> Vec<Value> {
+    let now = deck_accounts::now_ms();
+    let live: BTreeMap<String, Value> = LOOPS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .filter_map(|(id, l)| Some((id.clone(), l.to_json(now)?)))
+        .collect();
+    if live.is_empty() {
+        return Vec::new();
+    }
+    crate::api::agent::looping(&live)
+}
+
 /// Called once when deck-server starts: the bots go on where they were.
 pub(crate) fn start() {
     let root = crate::api::socket_path().with_file_name("constructs");
+    let followed = std::thread::Builder::new()
+        .name("deck-loops".into())
+        .spawn(follow_loops);
+    if let Err(err) = followed {
+        tracing::warn!(%err, "chats that wake themselves are not shown");
+    }
     let spawned = std::thread::Builder::new()
         .name("deck-constructs".into())
         .spawn(move || {
@@ -186,6 +253,9 @@ fn answer(method: &str, params: &Value) -> Answer {
         ("not_ready".to_string(), why.to_string())
     })?;
     let mut result = engine.call(method, params).map_err(own)?;
+    if method == "list" {
+        result["chats"] = json!(chats());
+    }
     if method == "list" && params.get("relay").and_then(Value::as_bool) == Some(true) {
         result["relays"] = json!(relay().waiting());
     }

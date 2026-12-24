@@ -10,13 +10,13 @@
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use deck_constructs::AskError;
+use deck_constructs::{AskError, Whole};
 use serde_json::{json, Value};
 
 const METHOD: &str = "deck.ask";
@@ -52,7 +52,6 @@ pub(crate) fn claude_answers(
     within: Duration,
     stop: &AtomicBool,
 ) -> Result<String, AskError> {
-    let until = Instant::now() + within;
     let failed = |e: String| AskError::Failed(e);
     // An empty folder: no project's CLAUDE.md, settings or files.
     let dir = crate::api::socket_path().with_file_name("construct-ask");
@@ -65,14 +64,157 @@ pub(crate) fn claude_answers(
         .args(["--setting-sources", "", "--output-format", "stream-json"])
         .args(["--verbose", "--system-prompt", system])
         .current_dir(&dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env_remove(crate::HERDR_ENV_VAR)
         .env_remove(crate::api::SOCKET_PATH_ENV_VAR);
     if let Some(m) = model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
     }
+    // With the answer here there is nothing left to wait for.
+    run(command, prompt, within, stop, &mut |v| {
+        Ok((v["type"] == "result").then(|| v.clone()))
+    })
+    .and_then(|r| text_of(&r))
+}
+
+/// A bot's whole Claude Code (`work.agent.workspace`): as a chat in BYPASS in
+/// that folder, with the user's settings, skills and connectors, and ICE as
+/// in every chat. One run, no session kept: what lasts, its skill writes down.
+pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
+    let mut command = whole_command(whole, "bypassPermissions")?;
+    command.args(["--append-system-prompt", WHOLE_SYSTEM]);
+    // The end of the output ends the run, not the first result: what it
+    // started in the background may still bring a second one.
+    let r = run(command, whole.prompt, whole.within, stop, &mut |v| {
+        if v["type"] == "system" && v["subtype"] == "init" {
+            missing(whole, v)?;
+        }
+        Ok(None)
+    })?;
+    // The service is down for a moment: no fault of the bot's.
+    if deck_agent::meter::api_failure(&r) {
+        return Err(AskError::Later {
+            reason: "Claude cannot be reached".into(),
+            until_ms: None,
+        });
+    }
+    let text = text_of(&r)?;
+    match text.trim_start().strip_prefix("[failed]") {
+        Some(why) => Err(AskError::Failed(why.trim().chars().take(300).collect())),
+        None => Ok(text),
+    }
+}
+
+/// Starts it, reads what it has at hand and ends it before it works.
+pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
+    // Harmless, should it get that far.
+    let command = whole_command(whole, "plan")?;
+    run(
+        command,
+        "Answer OK. Call no tool.",
+        whole.within.min(Duration::from_secs(120)),
+        stop,
+        &mut |v| {
+            if v["type"] != "system" || v["subtype"] != "init" {
+                return Ok(None);
+            }
+            missing(whole, v)?;
+            let mut found = vec![format!(
+                "Claude Code {} starts in {}",
+                v["claude_code_version"].as_str().unwrap_or("?"),
+                whole.folder
+            )];
+            found.extend(whole.command.map(|c| format!("/{c} is there")));
+            found.extend(whole.connectors.iter().map(|c| format!("{c} is there")));
+            found.push("nothing was run: a trial cannot hold it from writing".into());
+            Ok(Some(json!({ "result": found.join("; ") })))
+        },
+    )
+    .and_then(|r| text_of(&r))
+}
+
+const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
+Do one round of the work and end; the next round starts by itself, in a new session that remembers nothing of this one, so \
+whatever it has to know goes into the files your instructions name. Start no loop, schedule or background work that outlives \
+your answer. Your last message goes into the bot's history: say in a few lines what you did. When there was nothing to do, \
+answer exactly [skip]. When a tool or connector you need does not work, change nothing half-way and answer [failed] and why. \
+Work you hand to a subagent belongs to this round: wait for it.";
+
+/// What the run needs and `init` does not have.
+fn missing(whole: &Whole, init: &Value) -> Result<(), AskError> {
+    let has = |list: &str, name: &str| {
+        init[list]
+            .as_array()
+            .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(name)))
+    };
+    if let Some(c) = whole.command {
+        if !has("slash_commands", c) && !has("skills", c) {
+            return Err(AskError::Failed(format!("there is no /{c} on this node")));
+        }
+    }
+    for name in whole.connectors {
+        let status = init["mcp_servers"]
+            .as_array()
+            .and_then(|l| l.iter().find(|s| s["name"].as_str() == Some(name)))
+            .map(|s| s["status"].as_str().unwrap_or("unknown"));
+        match status {
+            // `pending`: it still connects, and the first use waits for it.
+            Some("connected" | "pending") => {}
+            Some(s) => return Err(AskError::Failed(format!("{name} is not connected ({s})"))),
+            None => {
+                return Err(AskError::Failed(format!(
+                    "{name} is not among this node's connectors"
+                )))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
+    let program =
+        claude().ok_or_else(|| AskError::Failed("Claude Code is not on this node".into()))?;
+    // Without ICE a bot would have fewer guards than a chat: then rather not at all.
+    let ice = crate::ice_settings_file()
+        .ok_or_else(|| AskError::Failed("the ICE hook could not be written".into()))?;
+    let mut command = crate::noninteractive_process::command(program);
+    command
+        .args(["-p", "--no-session-persistence", "--permission-mode", mode])
+        .args(["--output-format", "stream-json", "--verbose"])
+        .args(["--settings", &ice])
+        .args([
+            "--disallowedTools",
+            "AskUserQuestion,CronCreate,ScheduleWakeup",
+        ])
+        .current_dir(whole.folder)
+        // The hook asks this server; the run itself is no pane.
+        .env(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            crate::api::socket_path().as_os_str(),
+        )
+        .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "never");
+    if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
+        command.args(["--model", m]);
+    }
+    Ok(command)
+}
+
+/// Runs `command` until `seen` has what it wants; else its last result, once
+/// the output ends. One that is cut short has none, whatever it said before.
+fn run(
+    mut command: Command,
+    prompt: &str,
+    within: Duration,
+    stop: &AtomicBool,
+    seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
+) -> Result<Value, AskError> {
+    let until = Instant::now() + within;
+    let failed = |e: String| AskError::Failed(e);
+    command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove(crate::HERDR_ENV_VAR);
     // Subscription only: no API key or other provider to fall back to.
     for var in deck_agent::meter::PROVIDER_ENV {
         command.env_remove(var);
@@ -115,18 +257,31 @@ pub(crate) fn claude_answers(
     });
     let mut limited = None;
     let mut result = None;
+    let mut refused = None;
+    let mut last = None;
     let cut = loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
             Ok(v) => {
                 if let Some(at) = deck_agent::meter::limit_reached(&v) {
                     limited = Some(at.or(limited.flatten()));
                 }
-                if v["type"] == "result" {
-                    result = Some(v);
-                    break None;
+                match seen(&v) {
+                    Ok(None) if v["type"] == "result" => last = Some(v),
+                    Ok(None) => {}
+                    Ok(Some(v)) => {
+                        result = Some(v);
+                        break None;
+                    }
+                    Err(e) => {
+                        refused = Some(e);
+                        break None;
+                    }
                 }
             }
-            Err(RecvTimeoutError::Disconnected) => break None,
+            Err(RecvTimeoutError::Disconnected) => {
+                result = last.take();
+                break None;
+            }
             Err(RecvTimeoutError::Timeout) if stop.load(Ordering::Relaxed) => {
                 break Some("stopped".to_string())
             }
@@ -136,10 +291,12 @@ pub(crate) fn claude_answers(
             break Some(too_long(within));
         }
     };
-    // With the answer here there is nothing left to wait for.
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
+    if let Some(e) = refused {
+        return Err(e);
+    }
     if let Some(at) = limited {
         return Err(AskError::Later {
             reason: "the account's usage limit is reached".into(),
@@ -149,15 +306,19 @@ pub(crate) fn claude_answers(
     if let Some(why) = cut {
         return Err(failed(why));
     }
-    let Some(r) = result else {
+    result.ok_or_else(|| {
         let said = errors.join().unwrap_or_default();
         let last = said.lines().last().unwrap_or("it ended without an answer");
-        return Err(failed(last.chars().take(300).collect()));
-    };
+        failed(last.chars().take(300).collect())
+    })
+}
+
+/// The words of a `result` line, or its error.
+fn text_of(r: &Value) -> Result<String, AskError> {
     let text = r["result"].as_str().unwrap_or("").to_string();
     if r["is_error"].as_bool() == Some(true) {
         let why: String = text.chars().take(300).collect();
-        return Err(failed(if why.is_empty() {
+        return Err(AskError::Failed(if why.is_empty() {
             "it ended on an error".into()
         } else {
             why
@@ -257,6 +418,32 @@ mod tests {
         assert!(Turn::take(Duration::from_millis(20)).is_none());
         drop(first);
         assert!(Turn::take(Duration::from_millis(20)).is_some());
+    }
+
+    #[test]
+    fn a_whole_claude_needs_its_command_and_its_connectors() {
+        let names = ["claude.ai Slack".to_string()];
+        let whole = Whole {
+            prompt: "/review",
+            model: None,
+            folder: "/srv",
+            connectors: &names,
+            command: Some("review"),
+            within: Duration::from_secs(1),
+        };
+        let init = |status: &str, command: &str| {
+            json!({ "slash_commands": [command],
+                "mcp_servers": [{ "name": "claude.ai Slack", "status": status }] })
+        };
+        let why = |v: &Value| match missing(&whole, v) {
+            Err(AskError::Failed(e)) => e,
+            other => panic!("{other:?}"),
+        };
+        assert!(missing(&whole, &init("connected", "review")).is_ok());
+        assert!(missing(&whole, &init("pending", "review")).is_ok());
+        assert!(why(&init("needs-auth", "review")).contains("needs-auth"));
+        assert!(why(&init("connected", "other")).contains("/review"));
+        assert!(why(&json!({ "slash_commands": ["review"] })).contains("connectors"));
     }
 
     #[test]

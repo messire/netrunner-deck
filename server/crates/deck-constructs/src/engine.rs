@@ -44,6 +44,18 @@ pub enum AskError {
     Failed(String),
 }
 
+/// One run of a whole Claude Code (`work.agent.workspace`).
+pub struct Whole<'a> {
+    pub prompt: &'a str,
+    pub model: Option<&'a str>,
+    pub folder: &'a str,
+    /// Without one of these the run is a failure, not a quiet one.
+    pub connectors: &'a [String],
+    /// The command that has to be there.
+    pub command: Option<&'a str>,
+    pub within: Duration,
+}
+
 /// What the engine needs from the server around it.
 pub trait Host: Send + Sync + 'static {
     fn now_ms(&self) -> u64;
@@ -59,6 +71,10 @@ pub trait Host: Send + Sync + 'static {
         model: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<String, AskError>;
+    /// Claude Code with all its tools; its last words.
+    fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError>;
+    /// Would `work_in` find what it needs? Asks the model nothing.
+    fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError>;
     fn run(&self, job: &Job, on_line: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
         crate::run::run(job, on_line)
     }
@@ -215,6 +231,18 @@ fn prompt_of(instruction: &str, e: &Event, mark: &str) -> String {
         "{instruction}\n\nBEGIN EVENT {mark}\n{}\nEND EVENT {mark}",
         serde_json::to_string_pretty(&body).unwrap_or_default()
     )
+}
+
+fn whole_of(spec: &Spec) -> Option<Whole<'_>> {
+    let (a, folder) = spec.whole()?;
+    Some(Whole {
+        prompt: &a.prompt,
+        model: a.model.as_deref(),
+        folder,
+        connectors: &a.connectors,
+        command: a.command(),
+        within: Duration::from_secs(spec.limits.timeout_s),
+    })
 }
 
 /// How an event fared in this run.
@@ -621,6 +649,14 @@ impl Engine {
 
     /// One run: look at the source when it is time, then work through what is due.
     fn pass(&self, p: &Pass, check: bool) {
+        if p.spec.whole().is_some() {
+            // Left from a version that worked on events.
+            let _ = self.with(&p.id, |l| l.bot.state.events.clear());
+            if check {
+                self.whole(p);
+            }
+            return;
+        }
         let mut go_on = true;
         if check {
             go_on = if p.spec.work.check.is_some() {
@@ -644,6 +680,63 @@ impl Engine {
         if go_on {
             self.work(p);
         }
+    }
+
+    /// A run of a whole Claude Code. No event is kept for it: one that failed
+    /// or was cut is made good by the next, which looks afresh.
+    fn whole(&self, p: &Pass) {
+        let Some(whole) = whole_of(&p.spec) else {
+            return;
+        };
+        let started = self.host.now_ms();
+        let answer = self
+            .count(p)
+            .and_then(|()| self.host.work_in(&whole, &p.stop));
+        let now = self.host.now_ms();
+        let _ = self.with(&p.id, |l| {
+            let bot = &mut l.bot;
+            let mut run = RunRecord {
+                at_ms: started,
+                ms: now.saturating_sub(started),
+                kind: "work".into(),
+                ok: true,
+                ai: 1,
+                ..Default::default()
+            };
+            match answer {
+                Ok(text) => {
+                    let text = text.trim();
+                    if text == SKIP || text.is_empty() {
+                        // Like an empty check: many of them are one line.
+                        (run.kind, run.ai) = ("check".into(), 0);
+                    } else {
+                        run.events = 1;
+                        run.notes.push(text.chars().take(2000).collect());
+                    }
+                    bot.record(run);
+                    let s = &mut bot.state;
+                    s.begun = true;
+                    s.failures = 0;
+                    s.waiting = None;
+                    s.last_ok_ms = Some(now);
+                    s.next_ms = schedule::next_ms(&p.spec.trigger, now);
+                }
+                Err(AskError::Later { reason, until_ms }) => {
+                    bot.state.waiting = Some(reason);
+                    bot.state.next_ms = Some(until_ms.unwrap_or(0).max(now + 60_000));
+                }
+                // Paused in the middle: not its fault.
+                Err(AskError::Failed(_)) if p.stop.load(Ordering::Relaxed) => {}
+                Err(AskError::Failed(why)) => {
+                    let why = format!("Claude: {why}");
+                    run.ok = false;
+                    run.reason = Some(why.clone());
+                    bot.record(run);
+                    bot.state.waiting = None;
+                    fail(bot, now, why, &Told::default());
+                }
+            }
+        });
     }
 
     fn check(&self, p: &Pass) -> bool {
@@ -963,15 +1056,9 @@ impl Engine {
         Fate::Failed(why.to_string())
     }
 
-    /// Asks Claude about one event, within the bot's calls of the day. The
-    /// call is counted before it is made: a restart gives none back.
-    fn think(
-        &self,
-        p: &Pass,
-        instruction: &str,
-        model: Option<&str>,
-        e: &Event,
-    ) -> Result<String, AskError> {
+    /// Takes one of the bot's calls of the day. It is counted before it is
+    /// made: a restart gives none back.
+    fn count(&self, p: &Pass) -> Result<(), AskError> {
         self.host.may_ask()?;
         let now = self.host.now_ms();
         let day = schedule::day_of(now);
@@ -989,15 +1076,25 @@ impl Engine {
             free
         });
         match counted {
-            Ok(true) => {}
-            Ok(false) => {
-                return Err(AskError::Later {
-                    reason: format!("the bot's {max} AI calls of today are used"),
-                    until_ms: Some(now + 600_000),
-                })
-            }
-            Err(e) => return Err(AskError::Failed(e)),
+            Ok(true) => Ok(()),
+            Ok(false) => Err(AskError::Later {
+                reason: format!("the bot's {max} AI calls of today are used"),
+                until_ms: Some(now + 600_000),
+            }),
+            Err(e) => Err(AskError::Failed(e)),
         }
+    }
+
+    /// Asks Claude about one event, within the bot's calls of the day.
+    fn think(
+        &self,
+        p: &Pass,
+        instruction: &str,
+        model: Option<&str>,
+        e: &Event,
+    ) -> Result<String, AskError> {
+        self.count(p)?;
+        let now = self.host.now_ms();
         let mark = format!(
             "{:x}",
             now ^ (std::process::id() as u64) << 40
@@ -1112,6 +1209,15 @@ impl Engine {
             self.host.support()?;
         }
         let mut t = Trial::default();
+        if let Some(whole) = whole_of(&p.spec) {
+            // It could write anywhere, so a trial only looks whether all is there.
+            t.result = Some(self.host.look_in(&whole, &p.stop).map_err(|e| match e {
+                AskError::Later { reason, .. } | AskError::Failed(reason) => {
+                    format!("Claude: {reason}")
+                }
+            })?);
+            return Ok(t);
+        }
         let mut events: Vec<Event> = sample.into_iter().collect();
         if w.check.is_some() {
             let live = p.spec.trigger == Trigger::Live;
@@ -1401,6 +1507,11 @@ impl Engine {
                 live.bot.through(key);
             }
             "event" => {
+                if live.bot.spec.whole().is_some() {
+                    return Err(invalid(
+                        "this bot looks for its work itself: it takes no events",
+                    ));
+                }
                 let e =
                     event_of(params.get("event").unwrap_or(&Value::Null), now).map_err(invalid)?;
                 if live.bot.state.desired != Desired::Active {
@@ -1552,7 +1663,12 @@ impl Engine {
                     };
                     // An agent of another node asked: what it may do here is the user's to say.
                     let foreign = params.get("foreign").and_then(Value::as_bool) == Some(true);
-                    let asks = if foreign { spec.wants() } else { Vec::new() };
+                    // A whole Claude Code is that on every node.
+                    let asks = if foreign {
+                        spec.wants()
+                    } else {
+                        spec.whole_right().into_iter().collect()
+                    };
                     let mut bot = Bot::create(&self.root, meta, spec, &files).map_err(invalid)?;
                     if !asks.is_empty() {
                         bot.state.asks.insert(1, asks);
@@ -1654,6 +1770,11 @@ impl Engine {
         for r in &spec.permissions.read {
             if !Path::new(r).exists() {
                 out.push(format!("{r} is not on this node"));
+            }
+        }
+        if let Some((_, dir)) = spec.whole() {
+            if !Path::new(dir).is_dir() {
+                out.push(format!("{dir} is not on this node"));
             }
         }
         if spec.work.agent.is_some() {

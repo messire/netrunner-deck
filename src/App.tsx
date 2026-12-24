@@ -686,6 +686,7 @@ export default function App() {
   const [moveAsked, setMoveAsked] = createSignal<{ name: string; from: string; to: string; answer: (yes: boolean) => void } | null>(null);
   const bots = createConstructs({
     servers: connected,
+    chatName: (id) => { const pane = fullTree()?.panes.find((x) => x.pane_id === id); return pane ? fullTree()?.tabs.find((t) => t.tab_id === pane.tab_id)?.label ?? pane.label ?? id : null; },
     // An agent wants a bot on another node: the user says yes or no, then it goes like a move of their own.
     askMove: async (id, from, to) => {
       const at = (n: string) => bots.nodes().find((x) => x.id === n);
@@ -1412,7 +1413,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}

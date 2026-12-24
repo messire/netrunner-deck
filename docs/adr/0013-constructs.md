@@ -23,12 +23,27 @@ closed and the server restarted, and it must not review twice.
   refuses programs, trials too. No container and no helper program to install.
 * **Claude is one step without tools** on the machine's subscription, counted against the bot's day and
   the workers' limit of ADR 0011. What a source says is data between marks it cannot know.
+* **A whole Claude Code is a right of its own** (`work.agent.workspace`, 2026-12-24). A Skill with tools and
+  claude.ai connectors (Slack) cannot be cut into check, think and act, and as a chat with `/loop` it ended after
+  7 days while its context only grew. It runs as a chat in BYPASS does, behind ICE, one round at a time in a new session. No kernel
+  holds it and the engine cannot see what it wrote, so "nothing twice" is its Skill's to keep; the user allows it on
+  the card even for an agent of the same node, and a trial only looks whether everything is there. It takes no
+  events: what strangers write would reach a Claude that may do anything without having asked for it.
 * **More rights need the user**, on the bot's card. An agent has no command for that. So does every right of a bot
   that an agent of another node makes.
 * **Deck is the way between nodes.** Servers do not know each other. An agent's request for another node
   waits at its server until a Deck does it there. Deck also carries a move; at every step at most one copy may run.
 * **Making one is an agent's work** (MAIN hands it to a worker), with `deck-server construct` and
   [constructs.md](../constructs.md), which that command prints.
+
+## Chats that wake themselves
+
+A chat with a `/loop` is a bot too, one the user can talk with. It stays a chat;
+CONSTRUCTS shows it beside the constructs, with OPEN as its only button.
+`deck.construct.list` gives them as `chats`, read from the transcripts (`deck_agent::loops`): Claude Code
+restores its jobs on `--resume` without a word, so nothing else says what still repeats. Claude Code ends
+a job after 7 days; the card says how long is left. An agent starts one with `work start --loop`; without
+that a `/loop` is refused, as a construct is the first choice.
 
 ## What it does not do
 

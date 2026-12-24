@@ -100,6 +100,17 @@ fn find(session_id: &str) -> Option<PathBuf> {
         .find(|candidate| candidate.is_file())
 }
 
+/// Reads what the conversation got since the last time (`deck_agent::loops`).
+pub(crate) fn follow(
+    session_id: &str,
+    loops: &mut deck_agent::loops::Loops,
+) -> std::io::Result<()> {
+    let path = find(session_id).ok_or(std::io::ErrorKind::NotFound)?;
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    loops.follow(&mut file, len)
+}
+
 /// Which of `needles` the conversation of `session_id` holds on disk (in
 /// its last 4 MiB): what its `claude` has taken in for good. Asked before
 /// a worker signal is sent a second time (`api/agent.rs`), so a restart
