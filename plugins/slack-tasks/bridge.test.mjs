@@ -281,7 +281,8 @@ it("the persona is in every message of the bot while it is on, from the next one
 
   deck.persona = { enabled: true, text: "calm" };
   expect((await send(PLAIN))[0]).toBe(`Indeed, ${PLAIN}`);
-  expect(deck.asks[0]).toMatchObject({ within_ms: 5000 });
+  expect(deck.asks[0].within_ms).toBeGreaterThan(3500);
+  expect(deck.asks[0].within_ms).toBeLessThanOrEqual(5000);
   expect(deck.asks[0].system).toContain("calm");
   expect(deck.reports.at(-1).error).toBeUndefined();
   deck.persona = { enabled: true, text: "loud" };
@@ -390,6 +391,8 @@ it("the persona gets the facts of each message, and only those that are known", 
   await send("--channel", "U4");
   expect(context().recipientDisplayName).toBe(null);
   expect(Date.now() - began).toBeLessThan(4000);
+  // Its time comes out of the one wait there is, not on top of it.
+  expect(deck.asks.at(-1).within_ms).toBeLessThanOrEqual(4001);
 });
 
 it("of messages at the same moment one is the first in the thread, and one that failed does not count", async () => {

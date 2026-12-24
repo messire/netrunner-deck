@@ -9,7 +9,7 @@ const DAY_MS = 86_400_000;
 /** How long it is remembered in which threads the bot has written. */
 const KEEP_MS = 90 * DAY_MS;
 /** A name is worth no more than this of the message's time. */
-const NAME_WITHIN_MS = 1500;
+const NAME_WITHIN_MS = 1000;
 
 const json = (path) => { try { return JSON.parse(readFileSync(path, "utf8")); } catch { return null; } };
 const file = (dir, name) => join(dir, String(name).replace(/[^\w.-]/g, "_"));

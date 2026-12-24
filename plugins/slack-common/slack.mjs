@@ -131,10 +131,15 @@ export async function contextOf(persona, memory, { channel, to, ...rest }) {
 async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about }) {
   const plain = unmarked(text);
   if (!text || verbatim || !persona?.enabled || !persona.text?.trim()) return { text: plain };
+  // One wait for it all: a name that is looked up takes its time from the model's.
+  const until = Date.now() + WITHIN_MS;
   const context = await contextOf(persona, memory, about);
+  const inTime = (q) => ask(q, Math.max(1, until - Date.now())).catch((e) => {
+    throw e.code === "timeout" ? new Error(`no answer within ${WITHIN_MS / 1000} seconds`) : e;
+  });
   const done = phrase
-    ? await restylePhrase(text, persona.text, ask, { ...phrase, context })
-    : await restyle(text, persona.text, ask, { rules, context });
+    ? await restylePhrase(text, persona.text, inTime, { ...phrase, context })
+    : await restyle(text, persona.text, inTime, { rules, context });
   const why = done.why ?? (done.left.length ? `in ${done.left.length} of its parts, ${[...new Set(done.left.map((l) => l.why))].join(", ")}` : null);
   server("deck.persona.report", { group: GROUP, error: why ?? undefined }).catch(() => {});
   return { text: done.text, note: why ? `sent without the bot's persona: ${why}` : null };
