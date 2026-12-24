@@ -163,6 +163,18 @@ it("without a MAIN it says so once, keeps the task over a restart and gives it l
   await until("MAIN has it", () => deck.sent.length);
 });
 
+it("two servers of one machine give a task on once", async () => {
+  deck.agents = [MAIN];
+  run("bridge.mjs");
+  run("bridge.mjs");
+  await until("both listen", () => slack.sockets.length === 2);
+  // Slack may send the same one again to the other connection.
+  for (const [i, socket] of slack.sockets.entries()) slack.send(socket, { type: "events_api", envelope_id: `e${i}`, payload: { event: task } });
+  await until("MAIN has it", () => deck.sent.length);
+  await new Promise((r) => setTimeout(r, 300));
+  expect(deck.sent).toHaveLength(1);
+});
+
 it("connects again when Slack asks for it", async () => {
   run("bridge.mjs");
   await until("it listens", () => slack.sockets.length);

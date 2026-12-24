@@ -18,6 +18,8 @@ use crate::platform::StatusCommandGuard;
 /// The pause before a failed command is started again; it doubles.
 const RETRY_FIRST: Duration = Duration::from_secs(2);
 const RETRY_MAX: Duration = Duration::from_secs(5 * 60);
+/// How soon a switch turned in another server of this machine holds here.
+const WATCH_EVERY: Duration = Duration::from_secs(2);
 /// One that ran this long was well: its next failure counts as the first.
 const RAN_WELL: Duration = Duration::from_secs(60);
 
@@ -236,6 +238,46 @@ impl App {
                 }
             }
             Err((_, err)) => tracing::warn!(%err, "plugin startup command not started"),
+        }
+    }
+
+    /// The servers of a machine share the plugins and their switches: each
+    /// one follows what the others change.
+    pub(super) fn watch_plugin_registry(&self) {
+        let event_tx = self.event_tx.clone();
+        let mut last = crate::persist::plugin_registry::stamp();
+        let watch = move || loop {
+            std::thread::sleep(WATCH_EVERY);
+            if event_tx.is_closed() {
+                return;
+            }
+            let now = crate::persist::plugin_registry::stamp();
+            if now != last {
+                last = now;
+                let _ = event_tx.blocking_send(AppEvent::PluginRegistryChanged);
+            }
+        };
+        if let Err(err) = crate::thread_spawn::spawn_named("herdr-plugin-watch", watch) {
+            tracing::warn!(%err, "plugin switches of other servers are not followed");
+        }
+    }
+
+    pub(crate) fn reconcile_plugin_services(&mut self) {
+        if let Err(err) = self.refresh_installed_plugins() {
+            tracing::warn!(%err, "failed to read the plugin registry");
+            return;
+        }
+        let plugins = &self.state.installed_plugins;
+        self.plugin_services
+            .running
+            .retain(|id, _| plugins.get(id).is_some_and(|plugin| plugin.enabled));
+        let missing = plugins
+            .values()
+            .filter(|plugin| plugin.enabled && !self.plugin_services.has(&plugin.plugin_id))
+            .cloned()
+            .collect::<Vec<_>>();
+        for plugin in missing {
+            self.start_plugin_services(&plugin);
         }
     }
 

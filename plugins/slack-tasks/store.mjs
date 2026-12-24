@@ -26,6 +26,12 @@ export class Tasks {
   }
   /** What the bridge knows of a task goes in; the answer's mark is the other program's. */
   update(id, change) { write(this.path(id), { ...read(this.path(id)), ...change }); }
+  /** Several servers of one machine run a bridge each over the same tasks: only one gives a task on. */
+  claim(id) {
+    try { writeFileSync(join(this.dir, `${id}.claim`), "", { flag: "wx" }); return true; }
+    catch (e) { if (e.code === "EEXIST") return false; throw e; }
+  }
+  unclaim(id) { unlinkSync(join(this.dir, `${id}.claim`)); }
   /** The mark of an answer is a file of its own: two programs never write one file. */
   static answered(path) { writeFileSync(path.replace(/\.json$/, ".answered"), ""); }
   open(now) {
@@ -37,7 +43,7 @@ export class Tasks {
       let task;
       try { task = read(this.path(id)); } catch { continue; }
       if (now - task.at > KEEP_MS) {
-        for (const end of [".json", ".answered"]) try { unlinkSync(join(this.dir, id + end)); } catch { /* not there */ }
+        for (const end of [".json", ".answered", ".claim"]) try { unlinkSync(join(this.dir, id + end)); } catch { /* not there */ }
       } else if (!answered.has(id) && task.told !== "silent") out.push(task);
     }
     return out.sort((a, b) => a.at - b.at);

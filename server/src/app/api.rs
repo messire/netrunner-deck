@@ -192,6 +192,11 @@ impl App {
             return Vec::new();
         }
 
+        if let AppEvent::PluginRegistryChanged = ev {
+            self.reconcile_plugin_services();
+            return Vec::new();
+        }
+
         if let AppEvent::PluginStartupRetry {
             plugin_id,
             index,

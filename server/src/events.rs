@@ -211,6 +211,8 @@ pub enum AppEvent {
         stderr: String,
         error: Option<String>,
     },
+    /// The plugin registry was written, by this server or another one.
+    PluginRegistryChanged,
     /// A plugin's startup command failed and its pause is over.
     PluginStartupRetry {
         plugin_id: String,

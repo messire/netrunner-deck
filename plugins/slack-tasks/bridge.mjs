@@ -103,14 +103,18 @@ async function give(task, agents) {
     return;
   }
   // Noted first: after a crash in between, it is not given a second time.
-  tasks.update(task.id, { state: "given", main: main.pane_id, told: null });
+  if (!tasks.claim(task.id)) return;
+  tasks.update(task.id, { state: "given", main: main.pane_id, server: process.env.HERDR_SOCKET_PATH, told: null });
   const text = message(task, `node "${ROOT}/reply.mjs" "${tasks.path(task.id).replaceAll("\\", "/")}"`);
   try {
     // No `from`: only the user's own words get here, they count as theirs.
     await server("deck.agent.send", { pane_id: main.pane_id, text });
   } catch (e) {
     // Refused, so it did not arrive. A connection that broke off tells nothing.
-    if (!e.gone) tasks.update(task.id, { state: "waiting" });
+    if (!e.gone) {
+      tasks.update(task.id, { state: "waiting" });
+      tasks.unclaim(task.id);
+    }
     throw e;
   }
 }
@@ -133,6 +137,8 @@ async function tick() {
     for (const id of seen.keys()) if (!open.some((t) => t.id === id)) seen.delete(id);
     for (const task of open) {
       if (task.state === "waiting") { await give(task, agents); continue; }
+      // Another server's MAIN has it: that one's bridge looks after it.
+      if (task.server !== process.env.HERDR_SOCKET_PATH) continue;
       if (!seen.has(task.id)) seen.set(task.id, {});
       const word = due(task, agents, now, seen.get(task.id));
       if (!word) continue;

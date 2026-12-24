@@ -1670,6 +1670,7 @@ impl AppState {
             AppEvent::TabBarCommandFinished { .. } => Vec::new(),
             AppEvent::PluginCommandFinished { .. } => Vec::new(),
             AppEvent::PluginStartupRetry { .. } => Vec::new(),
+            AppEvent::PluginRegistryChanged => Vec::new(),
         }
     }
 

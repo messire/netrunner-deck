@@ -204,6 +204,9 @@ impl App {
         for plugin in plugins {
             self.start_plugin_services(&plugin);
         }
+        if self.policy.persist_plugin_registry {
+            self.watch_plugin_registry();
+        }
     }
 
     pub(crate) fn run_plugin_event_hooks(&mut self, event: &crate::api::schema::EventEnvelope) {
@@ -258,9 +261,19 @@ impl App {
 
     fn push_plugin_command_log(&mut self, log: PluginCommandLogInfo) {
         self.state.plugin_command_logs.push(log);
-        if self.state.plugin_command_logs.len() > PLUGIN_COMMAND_LOG_LIMIT {
-            let extra = self.state.plugin_command_logs.len() - PLUGIN_COMMAND_LOG_LIMIT;
-            self.state.plugin_command_logs.drain(0..extra);
+        let logs = &mut self.state.plugin_command_logs;
+        while logs.len() > PLUGIN_COMMAND_LOG_LIMIT {
+            // The newest log of a startup command tells how it does now: it
+            // stays, however much the other commands write.
+            let oldest = (0..logs.len()).find(|&i| {
+                logs[i].event.as_deref() != Some("startup")
+                    || logs[i + 1..].iter().any(|later| {
+                        later.event == logs[i].event
+                            && later.plugin_id == logs[i].plugin_id
+                            && later.command == logs[i].command
+                    })
+            });
+            logs.remove(oldest.unwrap_or(0));
         }
     }
 }

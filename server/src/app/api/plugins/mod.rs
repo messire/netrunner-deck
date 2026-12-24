@@ -3107,6 +3107,56 @@ command = ["sh", "-c", "sleep 300 & echo $! > {}; wait"]
 
     #[cfg(unix)]
     #[test]
+    fn a_switch_turned_in_another_server_holds_here() {
+        let _guard = crate::config::test_config_env_lock().lock().unwrap();
+        let previous_config_home = std::env::var_os("XDG_CONFIG_HOME");
+        let base = unique_temp_path("plugin-shared-switch");
+        std::env::set_var("XDG_CONFIG_HOME", &base);
+        let root = base.join("plugin");
+        write_manifest_content(
+            &root,
+            r#"
+id = "example.shared"
+name = "Shared"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+platforms = ["linux", "macos"]
+
+[[startup]]
+command = ["sleep", "300"]
+"#,
+        );
+        let plugin = load_plugin_manifest(&root.display().to_string(), true).unwrap();
+        crate::persist::plugin_registry::update(|plugins| plugins.push(plugin)).unwrap();
+        let mut app = test_app();
+        app.policy.persist_plugin_registry = true;
+        app.run_plugin_startup_hooks();
+        app.reconcile_plugin_services();
+        // Also those of the machine's registry, not only of this server.
+        assert!(app.plugin_services.has("example.shared"));
+
+        let switch = |on| {
+            crate::persist::plugin_registry::update(|plugins| plugins[0].enabled = on).unwrap()
+        };
+        switch(false);
+        wait_until(&mut app, "switched off elsewhere", |app| {
+            !app.plugin_services.has("example.shared")
+        });
+        switch(true);
+        wait_until(&mut app, "switched on elsewhere", |app| {
+            app.plugin_services.has("example.shared")
+        });
+
+        drop(app);
+        match previous_config_home {
+            Some(value) => std::env::set_var("XDG_CONFIG_HOME", value),
+            None => std::env::remove_var("XDG_CONFIG_HOME"),
+        }
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn a_startup_command_over_the_limit_starts_later() {
         let mut app = test_app();
         let root = unique_temp_path("plugin-service-limit");
