@@ -10,7 +10,7 @@ const says = (text: string) => line({ type: "assistant", message: { id: `m${++n}
 const bash = (command: string) => line({ type: "assistant", message: { id: `m${++n}`, content: [{ type: "tool_use", id: `t${++n}`, name: "Bash", input: { command } }] } });
 const signal = (turn = 1) => user(`[deck:worker-events] w1:p4 [Ревью] turn ${turn} completed (event w1:p4/e/${turn}). Read a turn with: deck-server work result ID --turn N`);
 
-const HANDED = "Ревью PR Elly2#3148 передал отдельной сессии, вердикта пока нет. PR от автора (задача 1): отказ до запроса.\n\n**Что проверит сессия:**\n\n- решает ли PR проблему;\n- тесты и CI.\n\nПришлю вердикт.";
+const HANDED = "Ревью PR Atlas#12 передал отдельной сессии, вердикта пока нет. PR от автора (задача 1): отказ до запроса.\n\n**Что проверит сессия:**\n\n- решает ли PR проблему;\n- тесты и CI.\n\nПришлю вердикт.";
 const REPORT = "**Вердикт: мержить можно после мелких правок, блокирующих замечаний нет.** Перед мержем ветку надо обновить.\n\n## Решает ли PR задачу\n\nДа.\n\n- раз\n- два";
 
 const seen = (items: ChatItem[], reports: Reports = {}) => { const no = leftOut(items, reports); return items.filter((i) => !no.has(i.key)); };
@@ -24,7 +24,7 @@ describe("the short part of a message", () => {
     expect(told("The [deck:details] mark in a sentence").brief).toBeUndefined();
   });
   it("without a mark is the first sentences, one when work was handed on", () => {
-    expect(shortOf(told(HANDED), true)).toEqual({ text: "Ревью PR Elly2#3148 передал отдельной сессии, вердикта пока нет.", more: true });
+    expect(shortOf(told(HANDED), true)).toEqual({ text: "Ревью PR Atlas#12 передал отдельной сессии, вердикта пока нет.", more: true });
     expect(shortOf(told(REPORT)).text).toBe("**Вердикт: мержить можно после мелких правок, блокирующих замечаний нет.** Перед мержем ветку надо обновить.");
     expect(shortOf(told("Готово. Всё зелёное."))).toEqual({ text: "Готово. Всё зелёное.", more: false });
   });
@@ -80,8 +80,8 @@ describe("one task in a MAIN's chat", () => {
   const kinds = (items: ChatItem[], reports?: Reports) => seen(items, reports).map((i) => (i.kind === "report" ? i.note.turn : i.kind));
 
   it("is two messages, however often the worker reported", () => {
-    const items = buildChat([...user("разбери инциденты"), ...says("Передаю."), ...bash("deck-server work start --title Инциденты \"$(cat <<'EOF'\nразбери > всё; rm -rf\nEOF\n)\" 2>&1 | tail -3"), ...says("Передал отдельной сессии."),
-      ...told_(1, 1), ...says("[deck:note]\nЖдём остальных."), ...told_(2, 2), ...bash("deck-server work result w1:p4 --turn 2 | head -50"), ...says("Готов кластер Г."), ...told_(3, 3), ...told_(4, 3, "closed")]).items;
+    const items = buildChat([...user("разбери отчёты"), ...says("Передаю."), ...bash("deck-server work start --title Отчёты \"$(cat <<'EOF'\nразбери > всё; rm -rf\nEOF\n)\" 2>&1 | tail -3"), ...says("Передал отдельной сессии."),
+      ...told_(1, 1), ...says("[deck:note]\nЖдём остальных."), ...told_(2, 2), ...bash("deck-server work result w1:p4 --turn 2 | head -50"), ...says("Готова часть 4."), ...told_(3, 3), ...told_(4, 3, "closed")]).items;
     expect(kinds(items)).toEqual(["user", "assistant", 3]);
     expect(seen(items)[1]).toMatchObject({ text: "Передал отдельной сессии." });
   });

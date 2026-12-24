@@ -189,7 +189,7 @@ const fake = (() => {
   // over several levels, a few waiting or failed, and three standalone chats.
   if (q.get("orchestra") === "big") {
     const roles: { pane_id: string; main: boolean; started_by?: string | null; failed?: boolean }[] = [{ pane_id: "w1:p2", main: false }];
-    const repos = ["INDRIVE", "BANCOPLATA", "Attribution", "Importer", "Database", "Payments", "Search", "Billing"];
+    const repos = ["Alpha", "Beta", "Gamma", "Delta", "Database", "Payments", "Search", "Billing"];
     const jobs = ["Hotfix", "Tests", "Review", "Build", "Migration", "Refactor", "Docs", "Bench"];
     let n = 3;
     const space = (label: string, repo: string, branch: string) => {
@@ -226,10 +226,10 @@ const fake = (() => {
         roles.push({ pane_id: id, main: false, started_by: leads[1 + (k % (leads.length - 1))], failed: kind === "failed" });
       }
     };
-    main("INCIDENT RESPONDER", 87, 32, [[0, "input"], [1, "failed"], [2, "input"], [3, "failed"], [4, "input"]]);
-    main("ELLY2", 32, 23, [[5, "input"]]);
+    main("BUILD KEEPER", 87, 32, [[0, "input"], [1, "failed"], [2, "input"], [3, "failed"], [4, "input"]]);
+    main("ATLAS", 32, 23, [[5, "input"]]);
     main("NETRUNNER", 12, 26, []);
-    for (const [label, st] of [["CONFIDENCE", "idle"], ["REFACTORING", "working"], ["WHAT IS INC", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
+    for (const [label, st] of [["CLEANUP", "idle"], ["REFACTORING", "working"], ["SCRATCH", "idle"]] as const) roles.push({ pane_id: chat(label, st, "w1"), main: false });
     (trial as { roles?: unknown[] }).roles = roles;
   }
   // ?orchestra=reports (#58, #59, #63): a MAIN chat with its runs' reports (src/standin-reports.ts).
@@ -243,7 +243,7 @@ const fake = (() => {
     // The two nodes of #76's reference.
     const local = servers.find((s) => s.id === "deck-server/try")!;
     local.name = "Local";
-    servers.push({ ...local, id: "vps", name: "VPS Germany", address: "ssh://vps", remote: true, status: { ...local.status } });
+    servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
   const treeOf = (server: unknown) => {
@@ -581,7 +581,7 @@ const fake = (() => {
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Users/me/.claude/CLAUDE.md", size: 1200, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "settings", name: "settings.json", path: "C:/Users/me/.claude/settings.json", size: 300, mtime_ms: Date.now(), local: false, tags: [] },
         { kind: "skill", name: "deploy", path: "C:/Users/me/.claude/skills/deploy/SKILL.md", size: 900, mtime_ms: Date.now(), local: false, description: "ship it", tags: ["ops"] },
-        ...(new URLSearchParams(location.search).has("hacks") ? ["ir-report", "review", "hotfix"].map((name) => ({ kind: name === "review" ? "command" : "skill", name, path: `C:/Users/me/.claude/${name === "review" ? "commands/review.md" : `skills/${name}/SKILL.md`}`, size: 900, mtime_ms: Date.now(), local: false, tags: [] })) : []),
+        ...(new URLSearchParams(location.search).has("hacks") ? ["week-report", "review", "hotfix"].map((name) => ({ kind: name === "review" ? "command" : "skill", name, path: `C:/Users/me/.claude/${name === "review" ? "commands/review.md" : `skills/${name}/SKILL.md`}`, size: 900, mtime_ms: Date.now(), local: false, tags: [] })) : []),
         { kind: "agent", name: "reviewer", path: "C:/Users/me/.claude/agents/reviewer.md", size: 700, mtime_ms: Date.now(), local: false, tags: [] },
       ] }, { key: "atlas", name: "atlas", root: "C:/Workspace/atlas", personal: false, exists: true, items: [
         { kind: "claude_md", name: "CLAUDE.md", path: "C:/Workspace/atlas/CLAUDE.md", size: 4200, mtime_ms: Date.now() - 86400e3, local: false, tags: [] },
@@ -622,8 +622,8 @@ const fake = (() => {
         { id: "h2", name: "review", kind: "command", source: "personal", path: "/home/dev/.claude/commands/review.md", server: "dev@build-box.example.com/deck-server" },
         // ?hacks=1 (#60-#62): long hints, no metadata, two of one name, one the node does not have, an unknown icon.
         ...(q.has("hacks") ? [
-          { id: "h3", name: "ir-report", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/ir-report/SKILL.md", server: "deck-server/try", icon: "quickhack.broadcast", argument_hint: "<период: 7d | 30d | 2026-12-01..2026-12-07>", description: "Отчёт по инцидентам за период: сколько было, сколько длились, что повторялось." },
-          { id: "h4", name: "ir-analysis-correction", kind: "skill", source: "project", repo_key: "atlas", repo_name: "Atlas", path: "C:/Workspace/Atlas/.claude/skills/ir-analysis-correction/SKILL.md", server: "deck-server/try", icon: "quickhack.analysis", argument_hint: "<начало 2026-11-01T00:00:00+03:00> <конец 2026-11-30T23:59:59+03:00> [--channel #incident-response-corrections-and-follow-ups]", description: "Пересчитывает разбор инцидентов за выбранный промежуток с учётом поправок из канала.\n\nСверяет время начала и конца каждого инцидента с сообщениями в канале, отмечает расхождения и готовит исправленный текст. Старый разбор не меняется, пока вы не подтвердите новый: сначала показывается список отличий по каждому инциденту с ссылкой на источник." },
+          { id: "h3", name: "week-report", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/week-report/SKILL.md", server: "deck-server/try", icon: "quickhack.broadcast", argument_hint: "<период: 7d | 30d | 2026-12-01..2026-12-07>", description: "Отчёт за период: сколько сборок было, сколько длились, что повторялось." },
+          { id: "h4", name: "period-totals-correction", kind: "skill", source: "project", repo_key: "atlas", repo_name: "Atlas", path: "C:/Workspace/Atlas/.claude/skills/period-totals-correction/SKILL.md", server: "deck-server/try", icon: "quickhack.analysis", argument_hint: "<начало 2026-11-01T00:00:00+03:00> <конец 2026-11-30T23:59:59+03:00> [--channel #corrections-and-follow-ups-of-the-period]", description: "Пересчитывает итоги за выбранный промежуток с учётом поправок из канала.\n\nСверяет время начала и конца каждой записи с сообщениями в канале, отмечает расхождения и готовит исправленный текст. Старый отчёт не меняется, пока вы не подтвердите новый: сначала показывается список отличий по каждой записи с ссылкой на источник." },
           { id: "h5", name: "review", kind: "command", source: "project", repo_key: "atlas", repo_name: "Atlas", path: "C:/Workspace/Atlas/.claude/commands/review.md", server: "deck-server/try", icon: "quickhack.scan" },
           { id: "h6", name: "review", kind: "command", source: "personal", path: "C:/Users/me/.claude/commands/review.md", server: "deck-server/try", icon: null },
           { id: "h7", name: "chaos", kind: "skill", source: "personal", path: "C:/Users/me/.claude/skills/chaos/SKILL.md", server: "deck-server/try", icon: "quickhack.gone" },

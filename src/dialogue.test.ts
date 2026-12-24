@@ -294,8 +294,8 @@ describe("wrapAnsi", () => {
 
 describe("inputHint", () => {
   it("reads the ghost suggestion and the status line under the box", () => {
-    const raw = ["● done", "", "────────", "❯ \x1b[2mпочини FunctionalTestPassed\x1b[0m", "────────", "  ⏵⏵ bypass permissions on (shift+tab to cycle)", ""].join("\n");
-    expect(inputHint(raw)).toEqual({ suggestion: "почини FunctionalTestPassed", status: "⏵⏵ bypass permissions on (shift+tab to cycle)", below: [], activity: "" });
+    const raw = ["● done", "", "────────", "❯ \x1b[2mпочини SampleTestPassed\x1b[0m", "────────", "  ⏵⏵ bypass permissions on (shift+tab to cycle)", ""].join("\n");
+    expect(inputHint(raw)).toEqual({ suggestion: "почини SampleTestPassed", status: "⏵⏵ bypass permissions on (shift+tab to cycle)", below: [], activity: "" });
   });
   it("carries the CLI's activity line and the background-agent panel", () => {
     const raw = ["● done", "", "✻ Waiting for 2 background agents to finish", "", "────────", "❯ ", "────────",
@@ -322,9 +322,9 @@ describe("menuOf", () => {
     expect(m?.title).toBe("Bash command git push Do you want to proceed?");
   });
   it("reads an AskUserQuestion with wrapped options and a moved cursor; a plain prompt is no menu", () => {
-    const raw = ["Подход", "Какой режим выбрать?", "", "  1. Холостой режим (Рекомендую) Добавляю ручку /api/ops: агент работает на", "     стенде без PR", "❯ 2. Боевой режим", "  3. Chat about this", ""].join("\n");
+    const raw = ["Подход", "Какой режим выбрать?", "", "  1. Холостой режим (Рекомендую) Добавляю ручку /api/mode: агент работает на", "     стенде без PR", "❯ 2. Боевой режим", "  3. Chat about this", ""].join("\n");
     const m = menuOf(raw);
-    expect(m?.options.map((o) => o.label)).toEqual(["Холостой режим (Рекомендую) Добавляю ручку /api/ops: агент работает на стенде без PR", "Боевой режим", "Chat about this"]);
+    expect(m?.options.map((o) => o.label)).toEqual(["Холостой режим (Рекомендую) Добавляю ручку /api/mode: агент работает на стенде без PR", "Боевой режим", "Chat about this"]);
     expect(m?.current).toBe(1);
     expect(m?.title).toBe("Подход Какой режим выбрать?");
     const real = ["  Ran 2 shell commands", "──────────", " ☐ Access", "", "│ Для отчёта нужно одно разрешение", "│ «authorization timeout» — окно не было подтверждено", "",

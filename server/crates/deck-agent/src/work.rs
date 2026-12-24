@@ -308,7 +308,7 @@ request, e.g. --title \"Leave calendar\"";
     (same && !same_ok).then(|| {
         format!(
             "not started: another open session of yours is called \"{title}\". Name this one by what \
-sets it apart in the request (\"Importer TikTok\", \"Importer Meta\"); no numbers, nothing made up. \
+sets it apart in the request (\"Tests Linux\", \"Tests Windows\"); no numbers, nothing made up. \
 If the request says nothing that sets it apart, repeat with --same-title. Nothing was opened."
         )
     })
@@ -456,12 +456,12 @@ mod tests {
             None
         );
         assert_eq!(title_problem(Some("CI"), &none, false), None);
-        let open = ["Импортер".to_string()];
-        assert!(title_problem(Some("импортер"), &open, false)
+        let open = ["Экспорт".to_string()];
+        assert!(title_problem(Some("экспорт"), &open, false)
             .unwrap()
             .contains("--same-title"));
-        assert_eq!(title_problem(Some("импортер"), &open, true), None);
-        assert_eq!(title_problem(Some("Импортер Meta"), &open, false), None);
+        assert_eq!(title_problem(Some("экспорт"), &open, true), None);
+        assert_eq!(title_problem(Some("Экспорт Второй"), &open, false), None);
     }
 
     #[test]

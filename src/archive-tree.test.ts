@@ -63,13 +63,13 @@ describe("buildArchiveTree / deletePlan", () => {
 });
 
 describe("groupRepos / moveRepo", () => {
-  const repos = buildArchiveTree([e({ id: "1", cwd: "C:\\w\\Atlas" }), e({ id: "2", cwd: "C:\\w\\lupex" }), e({ id: "3", cwd: "C:\\w\\deck" })]);
-  const groups = [{ id: "p", name: "Personal", repos: ["LUPEX", "gone"], hidden: true }, { id: "e", name: "Empty", repos: [], hidden: false }];
+  const repos = buildArchiveTree([e({ id: "1", cwd: "C:\\w\\Atlas" }), e({ id: "2", cwd: "C:\\w\\notes" }), e({ id: "3", cwd: "C:\\w\\deck" })]);
+  const groups = [{ id: "p", name: "Personal", repos: ["NOTES", "gone"], hidden: true }, { id: "e", name: "Empty", repos: [], hidden: false }];
   it("main group first, then the user's groups in order; membership by case-insensitive key", () => {
     const sec = groupRepos(repos, groups);
     expect(sec.map((s) => s.group?.name ?? "main")).toEqual(["main", "Personal", "Empty"]);
     expect(sec[0].repos.map((r) => r.name).sort()).toEqual(["Atlas", "deck"]);
-    expect(sec[1].repos.map((r) => r.name)).toEqual(["lupex"]);
+    expect(sec[1].repos.map((r) => r.name)).toEqual(["notes"]);
     expect(sec[2].repos).toEqual([]);
   });
   it("moveRepo puts a repo in exactly one group, or back to main with null", () => {
@@ -77,7 +77,7 @@ describe("groupRepos / moveRepo", () => {
     expect(moved[1].repos).toEqual(["atlas"]);
     const back = moveRepo(moved, "atlas", null);
     expect(back.every((g) => !g.repos.includes("atlas"))).toBe(true);
-    expect(moveRepo(groups, "lupex", "e").map((g) => g.repos)).toEqual([["gone"], ["lupex"]]);
+    expect(moveRepo(groups, "notes", "e").map((g) => g.repos)).toEqual([["gone"], ["notes"]]);
   });
 });
 
