@@ -43,7 +43,8 @@ everything it started. One that ends with an error is started again after a
 pause (2 seconds, doubling up to 5 minutes); one that ends well is not.
 CYBERWARE shows whether it runs or failed. The deck-servers of one machine
 share the plugins and their switches: each runs the startup commands, over
-the same config and state dirs.
+the same config and state dirs, and starts them anew when the plugin is
+installed again with others.
 
 ## In place of a tool
 

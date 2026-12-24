@@ -131,7 +131,21 @@ fn pause(failures: u32) -> Duration {
 
 struct Running {
     run: u64,
+    /// The plugin as it was when its commands started.
+    plugin: InstalledPluginInfo,
     services: Vec<Arc<Service>>,
+}
+
+impl Running {
+    /// Whether the plugin is still on and what runs is still what it starts.
+    fn current(&self, plugin: &InstalledPluginInfo) -> bool {
+        let old = &self.plugin;
+        plugin.enabled
+            && plugin.plugin_root == old.plugin_root
+            && plugin.version == old.version
+            && plugin.platforms == old.platforms
+            && plugin.startup == old.startup
+    }
 }
 
 impl Drop for Running {
@@ -170,6 +184,7 @@ impl App {
             plugin.plugin_id.clone(),
             Running {
                 run,
+                plugin: plugin.clone(),
                 services: Vec::new(),
             },
         );
@@ -268,9 +283,11 @@ impl App {
             return;
         }
         let plugins = &self.state.installed_plugins;
-        self.plugin_services
-            .running
-            .retain(|id, _| plugins.get(id).is_some_and(|plugin| plugin.enabled));
+        self.plugin_services.running.retain(|id, running| {
+            plugins
+                .get(id)
+                .is_some_and(|plugin| running.current(plugin))
+        });
         let missing = plugins
             .values()
             .filter(|plugin| plugin.enabled && !self.plugin_services.has(&plugin.plugin_id))

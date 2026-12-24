@@ -3113,9 +3113,7 @@ command = ["sh", "-c", "sleep 300 & echo $! > {}; wait"]
         let base = unique_temp_path("plugin-shared-switch");
         std::env::set_var("XDG_CONFIG_HOME", &base);
         let root = base.join("plugin");
-        write_manifest_content(
-            &root,
-            r#"
+        let content = r#"
 id = "example.shared"
 name = "Shared"
 version = "0.1.0"
@@ -3124,8 +3122,8 @@ platforms = ["linux", "macos"]
 
 [[startup]]
 command = ["sleep", "300"]
-"#,
-        );
+"#;
+        write_manifest_content(&root, content);
         let plugin = load_plugin_manifest(&root.display().to_string(), true).unwrap();
         crate::persist::plugin_registry::update(|plugins| plugins.push(plugin)).unwrap();
         let mut app = test_app();
@@ -3145,6 +3143,20 @@ command = ["sleep", "300"]
         switch(true);
         wait_until(&mut app, "switched on elsewhere", |app| {
             app.plugin_services.has("example.shared")
+        });
+
+        // Linked anew elsewhere with another command: that one runs here too.
+        write_manifest_content(&root, &content.replace("300", "301"));
+        let relinked = load_plugin_manifest(&root.display().to_string(), true).unwrap();
+        crate::persist::plugin_registry::update(|plugins| plugins[0] = relinked).unwrap();
+        wait_until(&mut app, "changed elsewhere", |app| {
+            let status = |seconds: &str| {
+                let mut logs = app.state.plugin_command_logs.iter().rev();
+                logs.find(|log| log.command.last().map(String::as_str) == Some(seconds))
+                    .map(|log| log.status)
+            };
+            status("301") == Some(PluginCommandStatus::Running)
+                && status("300").is_some_and(|status| status != PluginCommandStatus::Running)
         });
 
         drop(app);
