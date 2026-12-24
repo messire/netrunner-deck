@@ -61,7 +61,7 @@ describe("the persona of the bot", () => {
     const long = Array.from({ length: 60 }, (_, i) => `This is paragraph ${i} of a long story, told at some length.`).join("\n\n");
     const { text } = await restyle(long, "calm", ask);
     // In parts, asked for at once, each block in one of them.
-    expect(ask.asked).toHaveLength(10);
+    expect(ask.asked).toHaveLength(6);
     expect(ask.asked.flatMap((q) => Object.keys(JSON.parse(q.prompt).blocks))).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 1)));
     expect(text.match(/Indeed,/g)).toHaveLength(60);
     // One part without an answer does not take the voice from the others.
@@ -199,6 +199,16 @@ describe("the persona of the bot", () => {
     const said = (answer) => restyle("One thing is done.\n\nThe other thing waits.", "calm", async () => answer);
     expect(await said('{"1": "At your service.\n\nOne thing is done.", "2": "The "other\\" thing waits."}'))
       .toEqual({ text: 'At your service.\n\nOne thing is done.\n\nThe "other" thing waits.', why: null, left: [] });
+  });
+
+  it("takes a single block that came without JSON, when its marks are there", async () => {
+    const text = "<@U1> the fix is in, please look.";
+    expect(await restyle(text, "calm", async () => "At your service.\n\n⟦1⟧, the fix is in, pray look.")).toEqual({ text: "At your service.\n\n<@U1>, the fix is in, pray look.", why: null, left: [] });
+    expect((await restyle(text, "calm", async () => "Of course, sir!")).text).toBe(text);
+  });
+
+  it("asks for each point of a list with • by itself", () => {
+    expect(pieces("Three ways:\n• the first one\n• the second one\n").filter((p) => p.prose).map((p) => p.lead + p.body)).toEqual(["Three ways:", "• the first one", "• the second one"]);
   });
 
   it("passes on what the user asked, above the persona", async () => {

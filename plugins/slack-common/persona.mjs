@@ -18,7 +18,8 @@ const RULES_VERSION = 1;
  * at the same moment: how much is styled does not depend on the length.
  */
 const GROUP = 300;
-const GROUPS_MOST = 10;
+/** As many as deck-server lets a node ask at once. */
+const GROUPS_MOST = 6;
 
 const VERBATIM = /\[\[verbatim\]\]([\s\S]*?)\[\[\/verbatim\]\]/g;
 /** The text without the marks around its verbatim parts. */
@@ -66,7 +67,7 @@ const FIXED = new RegExp([
 const FENCE = /^\s*(?:(?:[-*+]|\d+[.)])\s+)*(`{3,}(?!.*`)|~{3,})/;
 const QUOTE = /^\s*>/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
-const ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)$/;
+const ITEM = /^(\s*(?:[-*+•]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)\n?$/;
 /** A line of a log, a trace, a query, a record: not prose, whatever words it holds. */
 const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}\]]|\[(?!(?:[^[\]\n]|\[[^[\]\n]*\])+\][([])|<(?![@#!]|https?:|mailto:)|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
 /** The line under a table's head: from there to the next empty line all is the table, with outer bars or without. */
@@ -155,7 +156,7 @@ export function unlike({ text, kept, line }, styled, people = []) {
   if ((styled.match(/⟦\d+⟧/g) ?? []).length !== kept.length || /[⟦⟧\u0000]/.test(bare)) return "a protected part is missing or doubled";
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
-  if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
+  if (/^\s*(?:#{1,6}\s|>|[-*+•]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
   const signs = (s) => s.replace(/[^[\]{}|\\=^\p{Sc}%‰°№§±×÷]/gu, "");
   if (signs(styled) !== signs(text)) return "a sign or a bracket changed";
   const low = styled.toLowerCase();
@@ -171,7 +172,7 @@ The input is JSON: "blocks" are numbered paragraphs, list items and headings of 
 Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands.
 
 Never change:
-- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", a question stays a question; no fact, result, judgement ("without a single remark"), promise, offer, question or request is added;
+- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", "we propose" does not become "I recommend", a question stays a question; no fact, result, judgement of people or results ("without a single remark", "alas", "as is proper"), promise, offer, question or request is added;
 - numbers, dates and units: as digits, in the same order; names;
 - marks like ⟦1⟧: each stays exactly once in its block, where its meaning belongs;
 - the language of the block; its Markdown emphasis where it carries meaning. No headings, lists, links, mentions, code or new numbers of your own.
@@ -248,7 +249,13 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
         prompt: JSON.stringify({ rules: rules || undefined, context, of: blocks.size, blocks: Object.fromEntries(group.map(([n, b]) => [n, b.text])) }),
       });
       let own;
-      try { own = parse(answer); } catch { throw new Error("the model's answer cannot be read"); }
+      try { own = parse(answer); } catch {
+        // Asked for one block, the model at times answers with it alone. Its
+        // marks tell it from talk; the rest is checked like any other.
+        const [n, { kept }] = group[0];
+        if (group.length === 1 && kept.length && kept.every((_, i) => answer.includes(mark(i + 1))) && !/^\s*[{`]/.test(answer)) own = { [n]: answer };
+        else throw new Error("the model's answer cannot be read");
+      }
       for (const [n] of group) if (n in own) styled[n] = own[n];
       return null;
     } catch (e) {
