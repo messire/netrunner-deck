@@ -39,17 +39,16 @@ describe("tasks", () => {
   });
 
   it("speaks up once for a question and once for a silence", () => {
-    const task = { state: "given", main: "m", told: null };
+    const task = { given: { main: "m" }, asked: false };
     const list = (status) => [{ pane_id: "m", status: "idle" }, { pane_id: "w", started_by: "m", status }, { pane_id: "x", status: "working" }];
     expect(chain(list("idle"), "m").map((a) => a.pane_id)).toEqual(["m", "w"]);
     const seen = {};
     expect(due(task, list("blocked"), 0, seen)).toBeNull();
     expect(due(task, list("blocked"), BLOCKED_MS, seen)).toBe("asks");
-    expect(due({ ...task, told: "asks" }, list("blocked"), BLOCKED_MS * 2, seen)).toBeNull();
+    expect(due({ ...task, asked: true }, list("blocked"), BLOCKED_MS * 2, seen)).toBeNull();
     expect(due(task, list("working"), 0, seen)).toBeNull();
     expect(due(task, list("idle"), 1, seen)).toBeNull();
     expect(due(task, list("idle"), 1 + QUIET_MS, seen)).toBe("silent");
-    expect(due({ ...task, told: "silent" }, list("idle"), 9 * QUIET_MS, seen)).toBeNull();
   });
 });
 

@@ -42,7 +42,7 @@ const quietly = (promise) => promise.catch((e) => log(e.message));
 function arrived(event) {
   const task = taskOf(event, settings.allow, me);
   if (!task) return;
-  if (!tasks.add({ ...task, at: Date.now(), state: "waiting" })) return;
+  if (!tasks.add({ ...task, at: Date.now() })) return;
   log(`task ${task.id}`);
   quietly(slack("reactions.add", { channel: task.channel, timestamp: task.ts, name: "eyes" }));
   setImmediate(tick);
@@ -55,7 +55,7 @@ async function listen() {
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { ws.close(); reject(new Error("Slack did not say hello")); }, 20_000);
     ws.onerror = () => { clearTimeout(timer); reject(new Error("the connection to Slack failed")); };
-    ws.onclose = () => { clearTimeout(timer); if (socket === ws) lost(); else reject(new Error("Slack closed the connection")); };
+    ws.onclose = () => { clearTimeout(timer); if (socket === ws) { socket = null; lost(); } else reject(new Error("Slack closed the connection")); };
     ws.onmessage = ({ data }) => {
       const m = JSON.parse(data);
       if (m.type === "hello") { clearTimeout(timer); resolve(); return; }
@@ -96,25 +96,18 @@ async function keepListening(now) {
 async function give(task, agents) {
   const main = pickMain(agents, settings.main);
   if (!main) {
-    if (task.told !== "noMain") {
-      tasks.update(task.id, { told: "noMain" });
-      quietly(say({ ...task, files: [], text: settings.words.noMain }));
-    }
+    if (tasks.tell(task.id, "noMain")) quietly(say({ ...task, files: [], text: settings.words.noMain }));
     return;
   }
   // Noted first: after a crash in between, it is not given a second time.
-  if (!tasks.claim(task.id)) return;
-  tasks.update(task.id, { state: "given", main: main.pane_id, server: process.env.HERDR_SOCKET_PATH, told: null });
+  if (!tasks.give(task.id, { main: main.pane_id, server: process.env.HERDR_SOCKET_PATH })) return;
   const text = message(task, `node "${ROOT}/reply.mjs" "${tasks.path(task.id).replaceAll("\\", "/")}"`);
   try {
     // No `from`: only the user's own words get here, they count as theirs.
     await server("deck.agent.send", { pane_id: main.pane_id, text });
   } catch (e) {
     // Refused, so it did not arrive. A connection that broke off tells nothing.
-    if (!e.gone) {
-      tasks.update(task.id, { state: "waiting" });
-      tasks.unclaim(task.id);
-    }
+    if (!e.gone) tasks.notGiven(task.id);
     throw e;
   }
 }
@@ -136,14 +129,12 @@ async function tick() {
     const open = tasks.open(now);
     for (const id of seen.keys()) if (!open.some((t) => t.id === id)) seen.delete(id);
     for (const task of open) {
-      if (task.state === "waiting") { await give(task, agents); continue; }
+      if (!task.given) { await give(task, agents); continue; }
       // Another server's MAIN has it: that one's bridge looks after it.
-      if (task.server !== process.env.HERDR_SOCKET_PATH) continue;
+      if (task.given.server !== process.env.HERDR_SOCKET_PATH) continue;
       if (!seen.has(task.id)) seen.set(task.id, {});
       const word = due(task, agents, now, seen.get(task.id));
-      if (!word) continue;
-      tasks.update(task.id, { told: word });
-      quietly(say({ ...task, files: [], text: settings.words[word] }));
+      if (word && tasks.tell(task.id, word)) quietly(say({ ...task, files: [], text: settings.words[word] }));
     }
   } catch (e) {
     log(e.message);

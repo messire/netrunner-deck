@@ -72,13 +72,12 @@ export function chain(agents, main) {
  * keeps since when, between looks.
  */
 export function due(task, agents, now, seen) {
-  if (task.state !== "given" || task.answered || task.told === "silent") return null;
-  const all = chain(agents, task.main);
+  const all = chain(agents, task.given.main);
   const blocked = all.some((a) => a.status === "blocked");
   const rest = all.every((a) => a.status === "idle" && !a.helpers);
   seen.blocked = blocked ? seen.blocked ?? now : null;
   seen.rest = rest ? seen.rest ?? now : null;
-  if (blocked && task.told !== "asks" && now - seen.blocked >= BLOCKED_MS) return "asks";
+  if (blocked && !task.asked && now - seen.blocked >= BLOCKED_MS) return "asks";
   if (rest && now - seen.rest >= QUIET_MS) return "silent";
   return null;
 }

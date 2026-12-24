@@ -183,6 +183,31 @@ it("connects again when Slack asks for it", async () => {
   await until("a second connection", () => slack.sockets.length > 1);
 });
 
+it("a key revoked while it listens ends it too", async () => {
+  const bridge = run("bridge.mjs");
+  await until("it listens", () => bridge.err.includes("listening"));
+  slack.refuse["apps.connections.open"] = "token_revoked";
+  slack.sockets[0].destroy();
+  expect(await bridge.code).toBe(1);
+  expect(bridge.err.trim()).toMatch(/key was revoked: ask the user to renew it in KEY VAULT$/);
+});
+
+it("speaks once for a task that all left without an answer, over a restart too", async () => {
+  // Given long ago; a second task shows that looks go on.
+  const dirOf = join(dir, "state", "tasks");
+  mkdirSync(dirOf);
+  writeFileSync(join(dirOf, "C1-1.1.json"), JSON.stringify({ id: "C1-1.1", channel: "C1", ts: "1.1", thread: "1.1", text: "x", files: [], at: Date.now() }));
+  writeFileSync(join(dirOf, "C1-1.1.silent"), "");
+  deck.agents = [MAIN];
+  run("bridge.mjs");
+  await until("it listens", () => slack.sockets.length);
+  slack.event("e1", { ...task, ts: "2.2" });
+  await until("MAIN has the other", () => deck.sent.length);
+  expect(deck.sent).toHaveLength(1);
+  expect(deck.sent[0].text).toContain("C1-2.2.json");
+  expect(slack.said()).toEqual([]);
+});
+
 it("ends when deck-server is gone", async () => {
   const bridge = run("bridge.mjs");
   await until("it listens", () => slack.sockets.length);
