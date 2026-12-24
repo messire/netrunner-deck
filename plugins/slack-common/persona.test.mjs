@@ -230,6 +230,12 @@ describe("Slack's own markup", () => {
     for (const code of ["- ```sh\n  echo \"*foo*\"\n  ```", "Run it:\n\n    echo *foo* now\n", "See ``a ` *foo* b`` there.", "~~~\n*foo*\n~~~", "In `a [[verbatim]]*b*[[/verbatim]]` it is."]) expect(markdown(code)).toBe(code);
   });
 
+  it("leaves the asterisks of addresses and patterns", () => {
+    const text = "Get [the build](https://a.example/*latest*/build), src/*.ts and lib/*.js, *.md,*.txt too, or *.md and src/*";
+    expect(markdown(text)).toBe(text);
+    expect(markdown("*see <https://a.example/*x*/y|it>* or *https://a.example/z*.")).toBe("**see [it](https://a.example/*x*/y)** or **https://a.example/z**.");
+  });
+
   it("stays when the text is Markdown", () => {
     const text = "**Plan** with *care*, ***both***";
     expect(markdown(text)).toBe(text);

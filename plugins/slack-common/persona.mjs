@@ -127,8 +127,10 @@ export function markdown(text) {
   if (!prose.some((p) => p.body.includes("**"))) {
     for (const p of prose) {
       p.body = p.body
-        .replace(/(?<![\p{L}\p{N}*\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\p{L}\p{N}*])/gu, "**$1**")
-        .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)");
+        .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)")
+        // An address keeps its own asterisks, all but one that closes the bold around it.
+        .replace(/\b[a-z][a-z\d+.-]*:\/\/[^\s|<>]*[^\s|<>*.,;:!?)]/gi, keep)
+        .replace(/(?<=^|[\s([{"'«“„—–_~])\*(?=[^\s*.])([^*\n]*[^\s*/])\*(?=$|[\s)\]}"'»”“—–_~]|[.,;:!?…]+(?:[\s)"»”]|$))/gm, "**$1**");
     }
   }
   // A kept part can hold another one.
