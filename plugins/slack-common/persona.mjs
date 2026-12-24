@@ -39,7 +39,8 @@ const FIXED = new RegExp([
   /(?:[A-Za-z]:\\|~?\.{0,2}\/)?[\w.-]+(?:[\\/][\w.-]+)+/, // a path, a branch
   /\b[A-Za-z][\w-]*\.[a-z][a-z\d]{0,5}\b(?!\.\w)/, // file.ext
   /(?<![\p{L}\w-])--?[A-Za-z][\w-]*/, // an option
-  /(?<![\p{L}\w.,])[-−+±~≈<>≤≥]?[$€£₽]?\d+(?:[.,:\u00a0\u202f ]\d+)*[\u00a0\u202f ]?(?:%|‰|°[CF]?|[$€£₽]|[kKMGT]?i?[Bb](?:\/s|ps)?|ms|µs|sec|min|[shdmg]|[kcm]m|[km]g|k?W|[kMG]?Hz|USD|EUR|GBP|RUB|мс|сек|мин|ч|[КМГТ]?Б|руб|км|см|мм|кг)(?![\p{L}\d])/u, // a quantity with its unit
+  /(?<![\p{L}\w.,])[-−+±~≈<>≤≥]?\p{Sc}[-−]?[\u00a0\u202f ]?\d+(?:[.,:\u00a0\u202f ]\d+)*(?:[\u00a0\u202f ]?(?:[kKMB]|bn|тыс|млн|млрд)(?![\p{L}\d]))?/u, // $50, €1.2M
+  /(?<![\p{L}\w.,])[-−+±~≈<>≤≥]?\d+(?:[.,:\u00a0\u202f ]\d+)*[\u00a0\u202f ]?(?:%|‰|°[CF]?|\p{Sc}|[kKMGT]?i?[Bb](?:\/s|ps)?|ms|µs|sec|min|[shdmg]|[kcm]m|[km]g|k?W|[kMG]?Hz|USD|EUR|GBP|RUB|мс|сек|мин|ч|[КМГТ]?Б|руб|км|см|мм|кг)(?![\p{L}\d])/u, // a quantity with its unit
   /\b\w*[A-Za-z]\w*_\w+\b|\b[a-z]+[A-Z]\w*\b/, // snake_case, camelCase
   /\b(?=[\w.-]*\d)(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\b/, // PR87, v1.2.3, 1f3a9c, ABC-12
 ].map((r) => `(?:${r.source.replaceAll("\\1", "\\k<tick>").replace("(`+)", "(?<tick>`+)")})`).join("|"), "gu");
@@ -138,8 +139,8 @@ export function unlike({ text, kept, line }, styled, people = []) {
   if (numbers(styled).join(" ") !== numbers(text).join(" ")) return "a number changed";
   if (/`|<[^\s<>][^<>]*>|\]\(|:\/\/|\bwww\.|(?<![\p{L}\w])[@#][\p{L}\w]/u.test(bare)) return "a link, a mention or code was added";
   if (/^\s*(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|\|)/m.test(styled) || (line && /\n/.test(styled.trim()))) return "the structure changed";
-  const signs = (s) => s.replace(/[^[\]{}|\\=^]/g, "");
-  if (signs(styled) !== signs(text)) return "the markup changed";
+  const signs = (s) => s.replace(/[^[\]{}|\\=^\p{Sc}%‰°№§±×÷]/gu, "");
+  if (signs(styled) !== signs(text)) return "a sign or a bracket changed";
   const low = styled.toLowerCase();
   if (names(text).some((w) => !low.includes(stem(w)))) return "a name is missing";
   if (styled.length > text.length * 3 + 400) return "far longer than the message";

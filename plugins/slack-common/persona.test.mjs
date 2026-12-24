@@ -84,6 +84,9 @@ describe("the persona of the bot", () => {
     ["Please keep the -i option enabled.", "-i", "-f"],
     ["It took 30 ms on average.", "ms", "s"],
     ["The disk is 80 % full.", " %", ""],
+    ["The service costs $50 each month.", "$", "€"],
+    ["The bill came to -£1,200.50 this year.", "£", "$"],
+    ["The bonus is paid in $ only.", "$", "€"],
     ["Файл занял 12 ГБ на диске.", "ГБ", "МБ"],
   ])("a sign, a unit and a short option stay: %s", async (plain, from, to) => {
     expect((await restyle(plain, "calm", model((b) => `Indeed, ${b}`))).text).toBe(`Indeed, ${plain}`);
