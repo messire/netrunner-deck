@@ -261,7 +261,7 @@ describe("inputBoxStart: the pinned input area", () => {
 
 describe("classify with the input box already split off (livePrompt: false)", () => {
   it("the last ❯ line is a user turn, not the live prompt", () => {
-    const lines = ["● reply", "", "❯ 4 задача уже сделана", "  3 задача относится ко 2", "", "● Skill(clickup-task)"];
+    const lines = ["● reply", "", "❯ 4 задача уже сделана", "  3 задача относится ко 2", "", "● Skill(some-skill)"];
     expect(classify(lines, lines, { livePrompt: false }).slice(2, 4)).toEqual(["user", "user"]);
     expect(classify(lines, lines)[2]).toBeNull();
   });
