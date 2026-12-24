@@ -78,6 +78,23 @@ describe("the persona of the bot", () => {
     expect(left).toEqual([]);
   });
 
+  it.each([
+    ["The temperature is -5 degrees.", "-5", "5"],
+    ["The answer took <5 tries.", "<5", "5"],
+    ["Please keep the -i option enabled.", "-i", "-f"],
+    ["It took 30 ms on average.", "ms", "s"],
+    ["The disk is 80 % full.", " %", ""],
+    ["Файл занял 12 ГБ на диске.", "ГБ", "МБ"],
+  ])("a sign, a unit and a short option stay: %s", async (plain, from, to) => {
+    expect((await restyle(plain, "calm", model((b) => `Indeed, ${b}`))).text).toBe(`Indeed, ${plain}`);
+    const swap = model((b) => b.replace(from, to));
+    expect((await restyle(plain, "calm", swap)).text).toBe(plain);
+  });
+
+  it("a hyphen inside a word is no option", () => {
+    expect(shield("A well-known, long-running job of 3 rows").kept).toEqual([]);
+  });
+
   it("leaves a table alone, with outer bars or without", async () => {
     const ask = model((b) => `Indeed, ${b}`);
     const TABLE = "Service | Current status\n--- | ---\nWorker queue | Running normally\nThe last one without a bar\n";

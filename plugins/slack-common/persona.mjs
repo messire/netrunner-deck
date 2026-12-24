@@ -36,7 +36,8 @@ const FIXED = new RegExp([
   /(?<!\w):[a-z\d_+-]*[a-z][a-z\d_+-]*:(?!\w)/, // :emoji:
   /(?:[A-Za-z]:\\|~?\.{0,2}\/)?[\w.-]+(?:[\\/][\w.-]+)+/, // a path, a branch
   /\b[A-Za-z][\w-]*\.[a-z][a-z\d]{0,5}\b(?!\.\w)/, // file.ext
-  /--?[a-z][\w-]+(?==|\b)/, // an option
+  /(?<![\p{L}\w-])--?[A-Za-z][\w-]*/, // an option
+  /(?<![\p{L}\w.,])[-−+±~≈<>≤≥]?[$€£₽]?\d+(?:[.,:\u00a0\u202f ]\d+)*[\u00a0\u202f ]?(?:%|‰|°[CF]?|[$€£₽]|[kKMGT]?i?[Bb](?:\/s|ps)?|ms|µs|sec|min|[shdmg]|[kcm]m|[km]g|k?W|[kMG]?Hz|USD|EUR|GBP|RUB|мс|сек|мин|ч|[КМГТ]?Б|руб|км|см|мм|кг)(?![\p{L}\d])/u, // a quantity with its unit
   /\b\w*[A-Za-z]\w*_\w+\b|\b[a-z]+[A-Z]\w*\b/, // snake_case, camelCase
   /\b(?=[\w.-]*\d)(?=[\w.-]*[A-Za-z])[\w-]+(?:\.[\w-]+)*\b/, // PR87, v1.2.3, 1f3a9c, ABC-12
 ].map((r) => `(?:${r.source.replaceAll("\\1", "\\k<tick>").replace("(`+)", "(?<tick>`+)")})`).join("|"), "gu");
@@ -109,7 +110,8 @@ export function pieces(text) {
 }
 
 const mark = (n) => `⟦${n}⟧`;
-const numbers = (s) => s.replace(/⟦\d+⟧/g, " ").match(/\d+(?:[.,:\u00a0\u202f ]\d+)*/g)?.map((n) => n.replace(/[\u00a0\u202f ]/g, "")) ?? [];
+/** Every number with its sign or bound: -5 is not 5, and <5 is not 5. */
+const numbers = (s) => s.replace(/⟦\d+⟧/g, " ").match(/(?:(?<![\p{L}\d])[-−+±~≈<>≤≥][\u00a0\u202f ]?(?=\d)(?<![-−+] ))?\d+(?:[.,:\u00a0\u202f ]\d+)*/gu)?.map((n) => n.replace(/[\u00a0\u202f ]/g, "").replace("−", "-")) ?? [];
 /** Names: words with a capital that do not open a sentence. */
 const names = (s) => [...s.matchAll(/(?<=[\p{Ll}\d,;:)»"] [«"(]?)\p{Lu}[\p{L}\d]{2,}/gu)].map((m) => m[0]);
 /** A name's end changes with its case in many languages. */
