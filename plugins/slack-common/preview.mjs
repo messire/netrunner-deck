@@ -2,7 +2,7 @@
 // message takes on its way out, without Slack at its end.
 import { GROUP, ask, contextOf, memoryOf, server, stdin } from "./slack.mjs";
 import { settingsOf } from "./context.mjs";
-import { restyle } from "./persona.mjs";
+import { markdown, restyle } from "./persona.mjs";
 
 const { text, message, scene } = JSON.parse(await stdin());
 
@@ -25,5 +25,5 @@ const context = { ...await contextOf(persona, memoryOf(persona), { ...facts, to 
 // that it takes too long.
 const PATIENT_MS = 20_000;
 const from = Date.now();
-const done = await restyle(message, text, (q) => ask(q, PATIENT_MS), { context });
+const done = await restyle(markdown(message), text, (q) => ask(q, PATIENT_MS), { context });
 console.log(JSON.stringify({ ...done, context, ms: Date.now() - from }));

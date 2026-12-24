@@ -125,6 +125,7 @@ function Block(p: { server: string; persona: Persona; onChanged: () => Promise<u
         <Switch checked={p.persona.enabled} label={w().toggle(p.persona.title)} disabled={busy()} onChange={(enabled) => void set({ enabled })} />
       </div>
       <Show when={error()}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+      <Show when={!p.persona.enabled && p.persona.text.trim()}><Notice tone="warning">{w().off}</Notice></Show>
       <Show when={p.persona.enabled && !p.persona.text.trim()}><p class="micro">{w().empty}</p></Show>
       <Show when={p.persona.enabled && p.persona.failure}>{(f) => <Notice tone="warning">{w().failure(new Date(f().at_ms).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }), f().why)}</Notice>}</Show>
       <Editor rows={5} />

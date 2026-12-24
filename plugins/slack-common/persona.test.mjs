@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { pieces, restyle, restylePhrase, shield, unlike } from "./persona.mjs";
+import { markdown, pieces, restyle, restylePhrase, shield, unlike } from "./persona.mjs";
 
 /** A model that answers with `change` of every block it is given. */
 const model = (change) => {
@@ -61,13 +61,18 @@ describe("the persona of the bot", () => {
     const long = Array.from({ length: 60 }, (_, i) => `This is paragraph ${i} of a long story, told at some length.`).join("\n\n");
     const { text } = await restyle(long, "calm", ask);
     // In parts, asked for at once, each block in one of them.
-    expect(ask.asked).toHaveLength(6);
+    expect(ask.asked).toHaveLength(10);
     expect(ask.asked.flatMap((q) => Object.keys(JSON.parse(q.prompt).blocks))).toEqual(Array.from({ length: 60 }, (_, i) => String(i + 1)));
     expect(text.match(/Indeed,/g)).toHaveLength(60);
-    // One part without an answer: no message half in one voice, half in another.
+    // One part without an answer does not take the voice from the others.
     let n = 0;
     const once = async (q) => { if (++n === 3) throw new Error("late"); return ask(q); };
-    expect(await restyle(long, "calm", once)).toEqual({ text: long, why: "late", left: [] });
+    const some = await restyle(long, "calm", once);
+    // The third part alone stays as it was written.
+    expect(some.why).toBeNull();
+    expect(new Set(some.left.map((l) => l.why))).toEqual(new Set(["late"]));
+    for (const { text } of some.left) expect(some.text).not.toContain(`Indeed, ${text}`);
+    expect(some.text).toContain("Indeed, ");
   });
 
   it("leaves a quote whole and code inside a list item, and goes on after them", async () => {
@@ -184,12 +189,36 @@ describe("the persona of the bot", () => {
     for (const said of ["Of course, sir!", "[1]", ""]) expect(await restyle(text, "calm", async () => said)).toMatchObject({ text: plain, why: "the model's answer cannot be read" });
   });
 
+  it("a paragraph that begins with a mention or a link is prose, a record is not", () => {
+    const prose = (line) => pieces(line).some((p) => p.prose);
+    for (const line of ["<@U1> the fix is in, please look.", "<https://a.example/x|PR 5> is ready to read.", "[PR 5](https://a.example/x) is ready to read.", "- <@U1> looks at it"]) expect([line, prose(line)]).toEqual([line, true]);
+    for (const line of ["<div class=a>some text here</div>", "[1, 2, 3] some values", "[INFO] server is up", "{ a: some value }"]) expect([line, prose(line)]).toEqual([line, false]);
+  });
+
+  it("reads an answer whose strings hold bare line breaks or quotes", async () => {
+    const said = (answer) => restyle("One thing is done.\n\nThe other thing waits.", "calm", async () => answer);
+    expect(await said('{"1": "At your service.\n\nOne thing is done.", "2": "The "other\\" thing waits."}'))
+      .toEqual({ text: 'At your service.\n\nOne thing is done.\n\nThe "other" thing waits.', why: null, left: [] });
+  });
+
   it("passes on what the user asked, above the persona", async () => {
     await restyle("This is the message.", "Always joke.", polite, { rules: "no jokes" });
     const { system, prompt } = polite.asked.at(-1);
     expect(JSON.parse(prompt).rules).toBe("no jokes");
     expect(system).toContain('"rules" come before the persona');
     expect(system.endsWith("<persona>\nAlways joke.\n</persona>")).toBe(true);
+  });
+});
+
+describe("Slack's own markup", () => {
+  it("becomes Markdown when the text has no bold of its own", () => {
+    expect(markdown("*Plan*: 2 * 3 and a*b*c\n* one\n* two *big* things, <https://a.example/x|the PR>")).toBe("**Plan**: 2 * 3 and a*b*c\n* one\n* two **big** things, [the PR](https://a.example/x)");
+    expect(markdown("*so* and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>")).toBe("**so** and `*code*`\n```\n*raw*\n```\n[[verbatim]]*as is*[[/verbatim]] <@U1> <https://a.example>");
+  });
+
+  it("stays when the text is Markdown", () => {
+    const text = "**Plan** with *care*, ***both***";
+    expect(markdown(text)).toBe(text);
   });
 });
 

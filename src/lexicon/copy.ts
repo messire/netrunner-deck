@@ -343,11 +343,12 @@ export function buildWording(t: Terms) {
 
     persona: {
       about: "how the bot's messages sound, nothing else",
-      explain: `Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. ${cap(runs)}, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes and tables stay as they are; without an answer in 5 seconds the message goes out plain. What ${sections.constructs} send does not have it yet.`,
+      explain: `Applied to every message its plugins send as the bot, right before it goes out, on this machine's subscription. ${cap(runs)}, their instructions and what you read in Deck never change. It gets the circumstances of the message as facts (whose bot it is, who it writes to, whether it is its first message in a thread); what to make of them is up to its text. Code, numbers, URLs, quotes and tables stay as they are; what gets no answer in 5 seconds goes out plain. What ${sections.constructs} send does not have it yet.`,
       toggle: (name: string) => `persona of ${name}`,
       text: "persona instructions, Markdown",
       placeholder: "Who the bot is and how it speaks: character, manner, words it likes, how it greets and signs off.",
       empty: "On, but without a text: messages go out plain.",
+      off: "OFF: this text is saved, but messages go out plain. The switch above turns it on.",
       expand: "EXPAND",
       revert: "REVERT",
       save: "SAVE",
@@ -368,7 +369,7 @@ export function buildWording(t: Terms) {
       sample: "The build failed: 3 of 240 tests did not pass. The new library version is probably the cause, but this is not confirmed yet.\nI put the old version back and started the check again, see `npm test`.",
       original: "ORIGINAL",
       styled: "AS THE BOT",
-      tooSlow: "This took longer than 5 seconds: a real message would go out plain.",
+      tooSlow: "This took longer than 5 seconds: in a real message the parts that come later stay plain.",
       allPlain: (why: string) => `Stays plain: ${why}`,
       partPlain: (part: string, why: string) => `This part stays plain, ${why}: ${part}`,
     },

@@ -6,7 +6,7 @@ import { connect } from "node:net";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { Memory, circumstances, settingsOf } from "./context.mjs";
-import { WITHIN_MS, restyle, restylePhrase, unmarked } from "./persona.mjs";
+import { WITHIN_MS, markdown, restyle, restylePhrase, unmarked } from "./persona.mjs";
 
 const API = process.env.DECK_SLACK_API ?? "https://slack.com/api/";
 /** Slack takes 12000 characters of Markdown in one message. */
@@ -154,7 +154,9 @@ async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about
  * message's `ts`, if there was a text, and a `note` when the persona could
  * not be applied.
  */
-export async function say({ channel, thread, text: written = "", files = [], ...how }) {
+export async function say({ channel, thread, text: given = "", files = [], ...how }) {
+  // `verbatim` is about the words: bold is to look bold with it too.
+  const written = markdown(given);
   // Read before anything is sent: a wrong path must not leave half a message.
   const contents = await Promise.all(files.map(async (path) => ({ name: basename(path), data: await readFile(path) })));
   let persona = null;

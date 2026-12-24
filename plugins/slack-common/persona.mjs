@@ -17,12 +17,29 @@ const RULES_VERSION = 1;
  * time, and a long text not at all. So a long one is asked for in parts, all
  * at the same moment: how much is styled does not depend on the length.
  */
-const GROUP = 500;
-const GROUPS_MOST = 6;
+const GROUP = 300;
+const GROUPS_MOST = 10;
 
 const VERBATIM = /\[\[verbatim\]\]([\s\S]*?)\[\[\/verbatim\]\]/g;
 /** The text without the marks around its verbatim parts. */
 export const unmarked = (text) => text.replace(VERBATIM, "$1");
+
+/**
+ * Agents write in Slack's own markup out of habit: *bold*, <https://…|label>.
+ * The bot sends Markdown, where the first is italic. A text without any **
+ * is taken as such; code and verbatim parts stay.
+ */
+export function markdown(text) {
+  const kept = /(\[\[verbatim\]\][\s\S]*?\[\[\/verbatim\]\]|^[ \t]*(`{3,}|~{3,})[\s\S]*?(?:^[ \t]*\2|(?![\s\S]))|`[^`\n]+`)/gm;
+  if (text.replace(kept, "").includes("**")) return text;
+  let out = "";
+  let at = 0;
+  const own = (s) => s
+    .replace(/(?<![\p{L}\p{N}*\\])\*(?=[^\s*])([^*\n]*[^\s*])\*(?![\p{L}\p{N}*])/gu, "**$1**")
+    .replace(/<((?:https?:\/\/|mailto:)[^\s|<>()]+)\|([^<>\n[\]]+)>/g, "[$2]($1)");
+  for (const m of text.matchAll(kept)) { out += own(text.slice(at, m.index)) + m[0]; at = m.index + m[0].length; }
+  return out + own(text.slice(at));
+}
 
 /** What stays letter for letter inside a sentence. */
 const FIXED = new RegExp([
@@ -51,7 +68,7 @@ const QUOTE = /^\s*>/;
 const RULE = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const ITEM = /^(\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|\s*#{1,6}\s+)(.*)$/;
 /** A line of a log, a trace, a query, a record: not prose, whatever words it holds. */
-const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}[\]<]|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
+const DATA = /^\s*(?:at\s+\S+[(:]|Traceback\b|File "|\S*(?:Error|Exception|error|warning)(?:\[\w+\])?:\s|\[?\d{4}-\d\d-\d\d[T ]\d|\[?\d\d:\d\d:\d\d|\[(?:INFO|WARN|ERROR|DEBUG)|(?:INFO|WARN|WARNING|ERROR|DEBUG|FATAL)\b|[{}\]]|\[(?!(?:[^[\]\n]|\[[^[\]\n]*\])+\][([])|<(?![@#!]|https?:|mailto:)|"[^"]+"\s*:|[\w.-]+=\S|[$>] \S|(?:SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE|ALTER|DROP|FROM|WHERE|JOIN|GROUP BY|ORDER BY)\s)/;
 /** The line under a table's head: from there to the next empty line all is the table, with outer bars or without. */
 const DASHES = /^(?=.*\|)\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
 const TABLE = /^\s*\|.*\||^\s*:?-{2,}:?\s*\|/;
@@ -154,7 +171,7 @@ The input is JSON: "blocks" are numbered paragraphs, list items and headings of 
 Answer with JSON only: {"<number>": "<the block in the persona's voice>"}. Leave out every block that is to stay as it is: dense facts, metrics, file lists, commands, steps to follow literally. A block of connected prose is restyled wherever in the message it stands.
 
 Never change:
-- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", a question stays a question; no fact, result, promise, offer, question or request is added;
+- facts, results, the actual status (done, partly done, failed, not checked) and how sure the message is: "it seems" does not become "most likely", a question stays a question; no fact, result, judgement ("without a single remark"), promise, offer, question or request is added;
 - numbers, dates and units: as digits, in the same order; names;
 - marks like ⟦1⟧: each stays exactly once in its block, where its meaning belongs;
 - the language of the block; its Markdown emphasis where it carries meaning. No headings, lists, links, mentions, code or new numbers of your own.
@@ -171,7 +188,14 @@ You may change wording, tone, the way of addressing, sentence structure, humour;
 function parse(answer) {
   const from = answer.indexOf("{");
   const to = answer.lastIndexOf("}");
-  const value = JSON.parse(answer.slice(from, to + 1));
+  const json = answer.slice(from, to + 1);
+  let value;
+  // The model at times writes a line break or a quote into a string as it is.
+  try { value = JSON.parse(json); } catch {
+    value = Object.fromEntries([...json.matchAll(/(?<=[{,]\s*)"(\d+)"\s*:\s*"([\s\S]*?)"(?=\s*(?:,\s*"\d+"\s*:|\}\s*$))/g)]
+      .map(([, n, said]) => [n, JSON.parse(`"${said.replace(/\\[\s\S]|["\n\r\t]/g, (c) => ({ '"': '\\"', "\n": "\\n", "\r": "", "\t": " " })[c] ?? c)}"`)]));
+    if (!Object.keys(value).length) throw new Error("no JSON object");
+  }
   if (from < 0 || !value || typeof value !== "object" || Array.isArray(value)) throw new Error("no JSON object");
   return value;
 }
@@ -212,19 +236,28 @@ export async function restyle(source, persona, ask, { rules, context } = {}) {
     blocks.set(String(blocks.size + 1), { piece, ...shielded, line: Boolean(piece.lead) });
   }
   if (!blocks.size) return { text: plain, why: null, left: [] };
-  let styled;
-  try {
-    const system = `${SYSTEM}${persona.trim()}\n</persona>`;
-    const answers = await Promise.all(groups(blocks).map((group) => ask({
-      system,
-      prompt: JSON.stringify({ rules: rules || undefined, context, of: blocks.size, blocks: Object.fromEntries(group.map(([n, b]) => [n, b.text])) }),
-    })));
-    try { styled = Object.assign({}, ...answers.map(parse)); } catch { throw new Error("the model's answer cannot be read"); }
-  } catch (e) {
-    return { text: plain, why: e.message, left: [] };
-  }
-  const people = [context?.ownerDisplayName, context?.recipientDisplayName].filter(Boolean);
+  const system = `${SYSTEM}${persona.trim()}\n</persona>`;
+  const styled = {};
   const left = [];
+  const asked = groups(blocks);
+  // One part that is late or fails leaves only its own blocks plain.
+  const failures = (await Promise.all(asked.map(async (group) => {
+    try {
+      const answer = await ask({
+        system,
+        prompt: JSON.stringify({ rules: rules || undefined, context, of: blocks.size, blocks: Object.fromEntries(group.map(([n, b]) => [n, b.text])) }),
+      });
+      let own;
+      try { own = parse(answer); } catch { throw new Error("the model's answer cannot be read"); }
+      for (const [n] of group) if (n in own) styled[n] = own[n];
+      return null;
+    } catch (e) {
+      return { group, why: e.message };
+    }
+  }))).filter(Boolean);
+  if (failures.length === asked.length) return { text: plain, why: failures[0].why, left: [] };
+  for (const { group, why } of failures) for (const [, block] of group) left.push({ text: back(block.piece.body), why });
+  const people = [context?.ownerDisplayName, context?.recipientDisplayName].filter(Boolean);
   for (const [n, block] of blocks) {
     if (!(n in styled)) continue;
     const why = unlike(block, styled[n], people);
