@@ -158,7 +158,30 @@ await run("new-tab", { storage: TERM }, async (t) => {
   await t.page.click(`${box} input.arc-q`); await t.settle(100);
   check("new tab (click): a click inside the box does not close", (await t.live(box)) === 1);
   await t.page.keyboard.press("Escape"); await t.settle();
-  check("new tab: listeners back to the start after three openings", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+  // Held Enter on "+" (stock Herdr asks first): the repeats must not confirm the question they opened.
+  const enter = async (times) => { for (let i = 0; i < times; i++) { await t.page.keyboard.down("Enter"); await t.settle(100); } };
+  await t.page.focus(".tabs .tab.add");
+  await enter(6);
+  check("new tab: a held Enter on + opens the dialog and does not confirm it", (await t.live(box)) === 1 && (await tabs()) === tabs0 + 1, `dialogs ${await t.live(box)}, tabs ${tabs0 + 1} → ${await tabs()}`);
+  await t.page.keyboard.up("Enter");
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("new tab: Esc gives the focus back to the + that opened it", (await t.live(box)) === 0 && await t.focusedIn(".tabs .tab.add"));
+  await enter(1); await t.page.keyboard.up("Enter");
+  await enter(6); await t.page.keyboard.up("Enter"); await t.settle(1500);
+  check("new tab: the next press of Enter confirms, once", (await t.live(box)) === 0 && (await tabs()) === tabs0 + 2, `tabs ${tabs0 + 1} → ${await tabs()}`);
+  check("new tab: listeners back to the start after all openings", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+});
+
+// NEW CONSTRUCT: a text area without an Enter of its own, so a held Enter goes on writing newlines.
+await run("held-newline", { storage: TERM, query: "?constructs" }, async (t) => {
+  const area = ".dlgbox .ct-wish";
+  await t.page.click('.dock-tab[data-tab="constructs"]'); await t.settle();
+  await t.page.locator('.dock-foot button:has-text("NEW")').last().click(); await t.settle();
+  await t.page.keyboard.type("a");
+  for (let i = 0; i < 4; i++) await t.page.keyboard.down("Enter");
+  await t.page.keyboard.up("Enter"); await t.settle();
+  const text = await t.page.inputValue(area);
+  check("text area in a dialog: a held Enter writes a newline per repeat", text === "a\n\n\n\n", JSON.stringify(text));
 });
 
 // RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
@@ -804,6 +827,48 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
   await resize(1300);
   check("tab strip: a new width brings the tab back", (await look()).shown);
   await resize(1440);
+
+  // What is before the shown tab, and its own type, may grow while the strip keeps its width:
+  // only the names and the tab's own size tell.
+  const beside = async () => { await t.wait(300); const x = await look(); return { on: x.on, count: x.count, room: x.room, scroll: x.scroll, shown: x.shown }; };
+  await wheel(-20000); await p.click(tab(20)); await t.wait(300);
+  await wheel(-20000); await resize(1300); await resize(1440); // now at the strip's right edge
+  const calm = await beside();
+  await p.evaluate(() => { window.__deckTrial.tabs[2].label += " renamed to something longer"; }); await announce();
+  const renamed = await beside();
+  check("tab strip: a tab renamed on the left does not push the shown one out", calm.shown && renamed.shown && renamed.room === calm.room && renamed.scroll > calm.scroll + 50, JSON.stringify([calm, renamed]));
+  await p.evaluate(() => {
+    const T = window.__deckTrial, at = { workspace_id: "w1", tab_id: "w1:tleft", focused: false, agent_status: "idle" };
+    T.tabs.splice(1, 0, { ...at, number: 2, label: "a tab added on the left", pane_count: 1 });
+    T.panes.push({ ...at, pane_id: "w1:pleft", terminal_id: "tleft", cwd: "C:\\Temp\\scratch", agent: "deck-claude" });
+  }); await announce();
+  const added = await beside();
+  check("tab strip: a tab added on the left does not push the shown one out", added.count === 31 && added.on === 21 && added.shown && added.room === calm.room && added.scroll > renamed.scroll + 50, JSON.stringify([renamed, added]));
+  await p.evaluate(() => { const T = window.__deckTrial; for (const k of ["tabs", "panes"]) T[k].splice(0, T[k].length, ...T[k].filter((x) => x.tab_id !== "w1:tleft")); }); await announce();
+  const before = await beside();
+  await p.addStyleTag({ content: ".tab-list .tab{letter-spacing:4px!important}" }).then((s) => s.evaluate((n) => { n.id = "wide-type"; }));
+  const grown = await beside();
+  check("tab strip: tabs that grow in a strip of the same width keep the shown one in view", grown.shown && grown.room === before.room && grown.scroll > before.scroll + 50, JSON.stringify([before, grown]));
+  await p.evaluate(() => document.getElementById("wide-type").remove());
+
+  // The state's mark has one width, whatever the theme's font makes of the glyphs.
+  for (const theme of ["zen", "classic", "netrunner"]) {
+    await appearance(t, ["setThemePreference", theme]); await t.wait(300);
+    const widths = {};
+    for (const s of ["idle", "working", "blocked"]) {
+      await status(12, s);
+      widths[s] = await p.locator(tab(10)).evaluate((n) => [n.textContent.trim()[0], n.getBoundingClientRect().width]);
+    }
+    const w = Object.values(widths);
+    check(`tab strip: ${theme}: a tab is as wide in every state`, new Set(w.map((x) => x[0])).size === 3 && w.every((x) => Math.abs(x[1] - w[0][1]) < 0.01), JSON.stringify(widths));
+  }
+  await status(12, "idle");
+  if (await t.live(".nav-offer")) {
+    await p.focus(".nav-offer .x"); await p.keyboard.press("Enter"); await t.wait(300);
+    l = await look();
+    check("tab strip: an offer dismissed from the keyboard leaves the focus on the shown tab", !(await t.live(".nav-offer")) && l.at === l.on, JSON.stringify(l));
+  } else check("tab strip: an offer is there to dismiss from the keyboard", false);
+  await p.click(tab(29)); await t.wait(300);
 
   // Keyboard.
   await p.focus(".tab-list .tab.on");

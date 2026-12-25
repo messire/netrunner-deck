@@ -1467,7 +1467,7 @@ export default function App() {
           models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
           onClose={closePrefs} />
       </Reveal>
-      <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(); return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => setNewTabFor(null)} />; }}</Reveal>
+      <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(), opener = document.activeElement as HTMLElement | null; return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => { setNewTabFor(null); focusSoon(() => opener); }} />; }}</Reveal>
       <Reveal as="window" when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => { setRepoBox(false); setMainIntent(false); }} check={checkFolder} create={createFolder}
         where={repoServerName()} remote={isRemote(repoTarget())} loading={isRemote(repoTarget()) && remoteFolders() === null}
         server={repoTarget()} cloneable={onDeckServer(repoTarget())} /></Reveal>

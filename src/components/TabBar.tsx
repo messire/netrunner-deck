@@ -3,7 +3,7 @@ import type { AgentStatus, Tab, Tree } from "../api";
 import Glitch from "./Glitch";
 import { kept } from "../kept";
 import { revealAt } from "../nav";
-import { choiceAfter } from "../ui";
+import { choiceAfter, focusSoon } from "../ui";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
@@ -143,7 +143,7 @@ export default function TabBar(p: {
         <Show when={p.offer}>{(o) => (
           <span class={`nav-offer ${o().kind}`}>
             <button class="nav-b" title={wording.nav.offerHint(o().name)} aria-label={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}>{o().kind === "request" ? "▲" : "✓"} <span class="nm">{o().name}</span> →</button>
-            <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={() => p.onDropOffer()}>×</button>
+            <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={(e) => { p.onDropOffer(); if (e.detail === 0) focusSoon(() => els.get(active() ?? "")); }}>×</button>
           </span>
         )}</Show>
         <Show when={p.back !== null}>
