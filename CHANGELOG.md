@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- CONSTRUCTS: a bot that waits for your ALLOW keeps waiting when it is changed meanwhile. A new version counted as allowed if it wanted no more than the one you had not allowed yet. Needs the updated deck-server.
 - `slack-send` can be kept to some channels: there agents write as your bot and nothing goes out from your account, everywhere else all stays as it was (`channels` in its `config.json`; for any plugin `only` in `[[deck.replaces]]`). Needs an updated deck-server.
 - PERSONA of the Slack bot: in a long message only the parts whose style is late go out plain, not all of it, and a paragraph that begins with a mention or a link gets its style too. Points of a list and headings stay as written: in other words they lost their exact meaning. CYBERWARE says when a persona is saved but switched off. Bold and links that agents write the Slack way (`*bold*`) arrive as such, not in italics.
 - CONSTRUCTS also shows runs that wake themselves (`/loop`): bots that live in a chat. The card has the period, the last run, how long it still repeats (Claude Code ends it after 7 days) and OPEN; one that waits for your answer or failed raises the alarm. Needs the updated deck-server.

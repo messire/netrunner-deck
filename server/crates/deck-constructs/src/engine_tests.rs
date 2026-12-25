@@ -991,6 +991,31 @@ fn a_bot_an_agent_of_another_node_made_waits_for_the_user() {
     assert_eq!(n.call("start", json!({ "id": id }))["state"], "active");
 }
 
+#[test]
+fn a_new_version_does_not_shed_what_the_user_has_not_agreed_to() {
+    let n = node();
+    let v = n.call(
+        "create",
+        json!({ "request_id": "x", "spec": spec(), "foreign": true }),
+    );
+    let id = v["id"].as_str().unwrap().to_string();
+    let v = n.call(
+        "update",
+        json!({ "id": id, "revision": v["revision"], "set": { "name": "Other", "permissions": { "actions": [{ "kind": "github.review", "target": "acme/app" }] } } }),
+    );
+    // The right it no longer wants is not asked for.
+    assert_eq!(
+        v["asks"][1]["wants"],
+        json!(["github.review in acme/app", "secret github"])
+    );
+    for version in [1, 2] {
+        let trial = json!({ "id": id, "version": version, "apply": true });
+        assert_eq!(n.refused("trial", trial), "needs_consent");
+    }
+    n.call("approve", json!({ "id": id, "version": 2 }));
+    n.call("trial", json!({ "id": id, "version": 2, "apply": true }));
+}
+
 fn whole(folder: &Path) -> Value {
     json!({
         "contract": 1, "name": "Reviewer", "trigger": { "kind": "interval", "every_s": 60 },
