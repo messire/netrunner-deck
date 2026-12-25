@@ -74,9 +74,11 @@
 //! Worker reports (ADR 0012, `api/agent/runs.rs`): an event an owner was
 //! told of leads to the conversation it came from, whatever pane that has.
 //!
-//! * `deck.agent.reports {events}` → `{reports: {EVENT: {run, title, state,
-//!   restorable, pane_id, status, turn, type, text, replies}}}`; an event
-//!   whose conversation is not known is left out.
+//! * `deck.agent.reports {events, owner_session?}` → `{reports: {EVENT:
+//!   {run, title, state, restorable, pane_id, status, turn, type, text, at,
+//!   replies}}}`; an event whose conversation is not known is left out.
+//!   With `owner_session` also what that conversation handed on (`work
+//!   start`, `work send`): events of type `handed`, without turn or text.
 //! * `deck.agent.reply {event, text, images?, quote?, reply_id?}`: the
 //!   user's answer to that report, to that conversation only.
 //! * `deck.agent.run_close {event, stop?}` → `{state}`: closes that one
@@ -969,8 +971,41 @@ fn ask_for_owner(reg: &mut HashMap<String, Agent>, pane_id: &str, params: &Value
     store.asked(pane_id);
 }
 
-/// [`operation`] with the registry held by the caller.
+/// [`operation`] with the registry held by the caller. Work an owner gave
+/// its worker is noted, so the owner's chat leads to that run at once.
 fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params: &Value) -> Reply {
+    let done = hand_over_op(reg, method, pane_id, params)?;
+    let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
+    if method == "send" && from_agent {
+        note_hand_over(reg, pane_id, params.get("sender").and_then(Value::as_str));
+    }
+    Ok(done)
+}
+
+fn note_hand_over(reg: &HashMap<String, Agent>, pane_id: &str, sender: Option<&str>) {
+    let session = |pane: &str| reg.get(pane).and_then(|a| a.tracker.session_id.as_deref());
+    let Some(worker) = reg.get(pane_id) else {
+        return;
+    };
+    let Some(owner) = sender.filter(|s| worker.started_by.as_deref() == Some(*s)) else {
+        return;
+    };
+    if let (Some(session), Some(by)) = (session(pane_id), session(owner)) {
+        let seen = deck_agent::reports::Seen {
+            session,
+            pane: pane_id,
+            owner: Some(owner),
+        };
+        crate::api::orchestra::store().note_handed(&seen, &worker.epoch, by);
+    }
+}
+
+fn hand_over_op(
+    reg: &mut HashMap<String, Agent>,
+    method: &str,
+    pane_id: &str,
+    params: &Value,
+) -> Reply {
     let op = Op::from_request(method, params).map_err(|e| ("invalid_params", e))?;
     let agent = reg
         .get_mut(pane_id)

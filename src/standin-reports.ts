@@ -5,7 +5,8 @@
  * run_restore` as deck-server does (ADR 0012), on synthetic data.
  * Test hooks: `window.__deckReplies` (what was delivered and where),
  * `window.__deckReplyFail` (the reason the next answers are refused with),
- * `window.__deckReportSignal(text)` (a new worker signal in the chat).
+ * `window.__deckReportSignal(text)` (a new worker signal in the chat),
+ * `window.__deckHandOver()` (the user asks, the MAIN hands it to a new run).
  */
 interface Trial {
   tabs: { tab_id: string; label: string }[];
@@ -37,6 +38,8 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
     "w1:p7/e/1": { run: "db", turn: 1, type: "completed", at: now - 20 * 60_000, replies: [], text: "Миграция прошла на копии, откат проверен." },
     "w1:p4/e/2": { run: "csv", turn: 2, type: "failed", at: now - 10 * 60_000, replies: [], text: null },
   };
+  // Work the MAIN gave its runs: no reports, but events of the runs too.
+  const hand = (run: string, min: number) => { kept[`${runs[run].pane ?? `w1:p${runs[run].n}`}/e/handed-${min}`] = { run, turn: 0, type: "handed", text: null, at: Date.parse(at(min)), replies: [] }; };
   let n = 0;
   const lines: string[] = [];
   const say = (min: number, text: string) => lines.push(JSON.stringify({ type: "assistant", uuid: `a${++n}`, timestamp: at(min), message: { id: `m${n}`, content: [{ type: "text", text }] } }));
@@ -48,7 +51,8 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
   const signal = (min: number, body: string) => user(min, `[deck:worker-events] ${body}. Read a turn with: deck-server work result ID --turn N`);
   user(60, "Сделай экспорт в CSV, почини тесты в CI на Windows и Linux и проверь миграцию базы.");
   bash(59, "deck-server work start --title 'Экспорт CSV' 'Сделай экспорт в CSV'");
-  say(59, "Передал четыре задачи отдельным сессиям, результатов пока нет. Экспорт пишется потоком.\n\n**Что проверят сессии:**\n\n- не растёт ли память;\n- почему падают тесты на Windows;\n- можно ли откатить миграцию.\n\nПришлю итог по каждой.");
+  for (const run of Object.keys(runs)) hand(run, 59);
+  say(58.9, "Передал четыре задачи отдельным сессиям, результатов пока нет. Экспорт пишется потоком.\n\n**Что проверят сессии:**\n\n- не растёт ли память;\n- почему падают тесты на Windows;\n- можно ли откатить миграцию.\n\nПришлю итог по каждой.");
   signal(50, "w1:p4 [Экспорт CSV] turn 1 completed (event w1:p4/e/1)");
   bash(49, "deck-server work result w1:p4 --turn 1");
   say(49, "Экспорт готов и проверен.\n\n## Что проверено\n\n- память не растёт;\n- 14 тестов из 14.\n\nОткрыть PR?");
@@ -71,6 +75,16 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
     signal(0, body);
     emit("deck://transcript", { session_id: `fake-${MAIN}`, len: lines.length });
   };
+  w.__deckHandOver = () => {
+    runs.docs = { pane: "w1:p8", n: 8, title: "Аудит документации", status: "working" };
+    chat(8, runs.docs.title, "working");
+    user(0.03, "Проверь документацию.");
+    bash(0.02, "deck-server work start --title 'Аудит документации' 'Проверь документацию'");
+    hand("docs", 0.02);
+    say(0, "Передал аудит документации отдельной сессии.");
+    changed();
+    emit("deck://transcript", { session_id: `fake-${MAIN}`, len: lines.length });
+  };
   const seen = new Set<string>();
   const changed = () => { roles(); emit("herdr://event", { server: SERVER, event: "layout_updated" }); };
   const refuse = (method: string, why: string): never => { throw new Error(`the server refused deck.agent.${method}: ${why}`); };
@@ -82,7 +96,7 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
       const ev = kept[String(p.event)];
       const run = ev && runs[ev.run];
       if (method === "reports") {
-        return { reports: Object.fromEntries((p.events as string[]).filter((e) => kept[e]).map((e) => {
+        return { reports: Object.fromEntries([...(p.events as string[]), ...(p.owner_session === `fake-${MAIN}` ? Object.keys(kept).filter((e) => kept[e].type === "handed") : [])].filter((e) => kept[e]).map((e) => {
           const k = kept[e], r = runs[k.run];
           r.title = labelOf(r) ?? r.title;
           return [e, { ...k, run: k.run, title: r.title, state: r.pane ? "open" : "closed", restorable: true, pane_id: r.pane, status: r.pane ? r.status : null, replies: [...k.replies] }];

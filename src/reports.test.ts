@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, afterReply, attemptOf, eventsOf, quoteLine, reasonOf, repliesUnder, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
 import { ChatBuilder, parseLine, type ChatItem } from "./transcript";
 
 const report = (o: Partial<Report> = {}): Report => ({ run: "s1", title: "Тесты CI", state: "open", restorable: false, pane_id: "w1:p4", turn: 1, type: "completed", at: 0, ...o });
@@ -48,6 +48,36 @@ describe("the answer being written (#58)", () => {
   it("says the server's reason without its code; quotes in one line", () => {
     expect(reasonOf(new Error("the server refused deck.agent.reply: the run is closed"))).toBe("the run is closed");
     expect(quoteLine("## Готово\n\n- `a`: **да**")).toBe("Готово - a: да");
+  });
+});
+
+describe("work handed on", () => {
+  const user = (key: string, ts: number): ChatItem => ({ kind: "user", key, ts, text: "x", images: [], files: [] });
+  const says = (key: string, ts: number, o: object = {}): ChatItem => ({ kind: "assistant", key, ts, text: "x", msgId: key, summary: false, ...o });
+  const handed = (run: string, at: number, o: Partial<Report> = {}) => report({ run, at, type: "handed", ...o });
+  const got = (items: ChatItem[], reports: Record<string, Report>, left?: Set<string>) => Object.fromEntries(handedIn(items, reports, left));
+
+  it("the message that tells of it leads to each run, before any report", () => {
+    const items = [user("u1", 10), says("m1", 15), says("m2", 30), user("u2", 40), says("m3", 50)];
+    expect(got(items, { "a/h": handed("a", 20), "b/h": handed("b", 21), "a/1": report({ at: 45 }) })).toEqual({ m2: ["a/h", "b/h"] });
+    expect(got(items, { "a/h": handed("a", 41), "b/h": handed("b", 12) }, new Set(["m1"]))).toEqual({ m2: ["b/h"], m3: ["a/h"] });
+  });
+  it("a run given work twice in a turn stands once, by the later one", () => {
+    expect(got([user("u1", 10), says("m1", 30)], { "a/h1": handed("a", 11), "a/h2": handed("a", 12) })).toEqual({ m1: ["a/h2"] });
+  });
+  it("nothing told of it in that turn, or only a report's turn did, or it is not loaded: no other message gets it", () => {
+    const h = { "a/h": handed("a", 20) };
+    expect(got([user("u1", 10), user("u2", 30), says("m1", 40)], h)).toEqual({});
+    expect(got([user("u1", 10), says("m1", 40, { after: "r:1" })], h)).toEqual({});
+    expect(got([user("u1", 25), says("m1", 40)], h)).toEqual({});
+    expect(got([], h)).toEqual({});
+  });
+  it("an answer given there stands in the feed at its time", () => {
+    const items = [user("u1", 10), says("m1", 30), user("u2", 60)];
+    const under = (at: number, feed = items) => [...repliesUnder(feed, { "a/h": handed("a", 20, { replies: [{ text: "и тесты", quote: "x", at }] }) })].map(([k, l]) => [k, l[0].event]);
+    expect(under(40)).toEqual([["m1", "a/h"]]);
+    expect(under(70)).toEqual([["u2", "a/h"]]);
+    expect(under(40, [user("u2", 60)])).toEqual([]);
   });
 });
 

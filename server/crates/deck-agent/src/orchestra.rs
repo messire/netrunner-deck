@@ -305,6 +305,11 @@ pub fn event_id(worker: &str, epoch: &str, seq: u64) -> String {
     format!("{worker}/{epoch}/{seq}")
 }
 
+/// The id of a hand-over of work to a worker.
+pub fn handed_event_id(worker: &str, epoch: &str, at_ms: u64) -> String {
+    format!("{worker}/{epoch}/handed-{at_ms}")
+}
+
 /// The id of a worker's close (one per worker and host).
 pub fn closed_event_id(worker: &str, epoch: &str) -> String {
     format!("{worker}/{epoch}/closed")

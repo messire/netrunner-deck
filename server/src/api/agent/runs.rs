@@ -78,7 +78,7 @@ fn pane_gone(pane: &str) -> bool {
 
 /// `deck.agent.reports`.
 pub(super) fn reports(params: &Value) -> Reply {
-    let ids: Vec<String> = params
+    let mut ids: Vec<String> = params
         .get("events")
         .and_then(Value::as_array)
         .into_iter()
@@ -86,6 +86,11 @@ pub(super) fn reports(params: &Value) -> Reply {
         .filter_map(|e| e.as_str().map(str::to_string))
         .collect();
     link_old(&ids);
+    // What the chat's own conversation handed on: Deck cannot name those.
+    if let Some(by) = text(params, "owner_session") {
+        let handed = store().reports.handed_by(by);
+        ids.extend(handed.into_iter().map(|h| h.event));
+    }
     let kept = store().reports.events(&ids);
     let sessions: HashSet<&String> = kept.iter().map(|(_, s, _)| s).collect();
     let mut states: HashMap<String, Value> = HashMap::new();

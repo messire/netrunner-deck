@@ -1360,6 +1360,7 @@
  "wording.comms.report.failed": "the turn ended on an error",
  "wording.comms.report.blocked": "waits for your answer",
  "wording.comms.report.closed": "the run was closed",
+ "wording.comms.report.handed": "the task was handed on",
  "wording.comms.reportMore": "▸ DETAILS",
  "wording.comms.reportLess": "▾ HIDE DETAILS",
  "wording.quickhacks.moveUp": "MOVE UP",

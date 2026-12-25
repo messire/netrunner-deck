@@ -232,6 +232,15 @@ impl Store {
             .note(seen.session, event, turn, kind, text, now_ms());
     }
 
+    /// The conversation `by` gave the worker `seen` work: its chat can lead
+    /// to that run from now on.
+    pub fn note_handed(&mut self, seen: &Seen, epoch: &str, by: &str) {
+        self.run_open(seen, None);
+        let now = now_ms();
+        let id = rules::handed_event_id(seen.pane, epoch, now);
+        self.reports.handed(seen.session, &id, by, now);
+    }
+
     /// Those of `ids` no run is known for, as far as the journal and the
     /// kept results tell what they were (a server from before ADR 0012
     /// noted no runs). A result outlives its event in the journal.

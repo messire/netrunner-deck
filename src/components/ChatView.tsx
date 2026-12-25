@@ -20,7 +20,7 @@ import { setState as setPendingState, settle, taken, type Pending } from "../pen
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
 import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
-import { actionsOf, afterReply, attemptOf, eventsOf, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { ActionCard, Button, CardActions, Dialog, KeyButton, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
@@ -212,7 +212,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // renamed, closed, restored, restarted) and after what is done here.
   const isMain = () => !!p.tree?.roles?.some((r) => r.pane_id === p.paneId && r.main);
   const events = createMemo(() => (headless() ? eventsOf(chat().items) : []), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
-  const feed = () => isMain() || events().length > 0;
+  // Its messages that tell of work handed on: the server is asked which runs got it.
+  const handing = createMemo(() => (headless() ? chat().items.filter((it) => it.kind === "assistant" && it.handed).length : 0));
+  const feed = () => isMain() || events().length > 0 || handed().size > 0;
   const [reports, setReports] = createSignal<Reports>(knownReports.get(p.paneId) ?? {});
   const report = (event: string | undefined) => (event ? reports()[event] : undefined);
   /** The user's answers to reports, by the item they stand under. */
@@ -225,11 +227,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const said = createMemo(() => (isMain() ? asides(chat().items) : new Map<string, string>()));
   // ... and per task two messages: that it was handed on, and its result.
   const hidden = createMemo(() => (isMain() ? leftOut(chat().items, reports()) : new Set<string>()));
+  /** Runs that were given work, by the message that tells of it: their actions stand there before any report. */
+  const handed = createMemo(() => handedIn(chat().items, reports(), hidden()));
+  const handedBy = (key: string): string[] => handed().get(key) ?? [];
   const readReports = async () => {
     const pane = p.paneId, ids = events();
-    if (!ids.length) return;
+    if (!ids.length && !handing()) return;
     try {
-      const got = await api.reports(pane, ids);
+      const got = await api.reports(pane, ids, p.sessionId);
       knownReports.set(pane, got);
       if (!disposed && pane === p.paneId) setReports(got);
     } catch { /* an older server, or no link: the last answer stays, without one there are no actions */ }
@@ -237,7 +242,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const readReportsSoon = debounceTrailing(() => { void readReports(); }, 200);
   onCleanup(() => readReportsSoon.cancel());
   createEffect(on(() => p.paneId, (pane) => setReports(knownReports.get(pane) ?? {}), { defer: true }));
-  createEffect(on(() => [events(), p.tree], () => readReportsSoon()));
+  createEffect(on(() => [events(), handing(), p.tree], () => readReportsSoon()));
 
   /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
   const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, "closing" | "restoring">>>({});
@@ -316,10 +321,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     input.style.height = "";
   }, { defer: true }));
   const titleTip = createTip<string>();
-  /** The row of actions for a message about the report `event`; `words`: the owner's own message, quoted instead of the report. */
-  const acts = (event: string, words?: string) => (
+  /** The row of actions for a message about the report `event`; `words`: the owner's own message, quoted instead of the report; `named`: one of several runs under it. */
+  const acts = (event: string, words?: string, named = () => false) => (
     <Show when={report(event)}>{(r) => (
-      <RunActs report={r()} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
+      <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
         onReply: () => startReply(event, words ?? (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
         onClose: () => void closeRun(event),
@@ -885,8 +890,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <For each={shown()}>{(it, i) => (
             <>
               <Show when={it.kind === "report" ? it : null} keyed fallback={<Show when={!hidden().has(it.key)}><Item it={it} brief={isMain()} enter={enters(it)} feed={feed()} tip={titleTip}
-                title={it.kind === "assistant" ? report(it.about)?.title : undefined}
-                acts={it.kind === "assistant" && it.about && !it.summary ? acts(it.about, it.text) : undefined}
+                title={it.kind === "assistant" ? report(handedBy(it.key).length === 1 ? handedBy(it.key)[0] : it.about)?.title : undefined}
+                acts={it.kind === "assistant" && !it.summary ? <Show when={handedBy(it.key).length} fallback={it.about ? acts(it.about, it.text) : undefined}>
+                  <For each={handedBy(it.key)}>{(event) => acts(event, it.text, () => handedBy(it.key).length > 1)}</For>
+                </Show> : undefined}
                 editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} /></Show>}>{(rep) => (
                 <Show when={!hidden().has(rep.key)}><ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} /></Show>
               )}</Show>

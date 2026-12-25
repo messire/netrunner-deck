@@ -461,8 +461,8 @@ export function buildWording(t: Terms) {
       stopText: (title: string) => `${title} is still working. Closing it stops the work.`,
       stopConfirm: `${verbs.abort} · ${verbs.close}`,
       report: {
-        completed: "finished, with nothing to say", failed: "the turn ended on an error", blocked: "waits for your answer", closed: `the ${run} was closed`,
-      } as Record<"completed" | "failed" | "blocked" | "closed", string>,
+        completed: "finished, with nothing to say", failed: "the turn ended on an error", blocked: "waits for your answer", closed: `the ${run} was closed`, handed: "the task was handed on",
+      } as Record<"completed" | "failed" | "blocked" | "closed" | "handed", string>,
       reportMore: "▸ DETAILS",
       reportLess: "▾ HIDE DETAILS",
       attach: `${verbs.add.toLowerCase()} ${attachment} (or drop files here, or paste a copied file)`,

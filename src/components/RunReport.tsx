@@ -44,12 +44,14 @@ export interface RunHandlers {
  * The row under a message about one run: ↩ REPLY at the left, OPEN and CLOSE
  * at the right. Its place is always kept, so showing it on hover or focus
  * moves nothing. A closed run's row stays in view: ✓ CLOSED and RESTORE.
+ * `name`: the message is about several runs, so each row says whose it is and stays.
  */
-export function RunActs(p: { report: Report; busy?: "closing" | "restoring"; error?: string; on: RunHandlers }) {
+export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "restoring"; error?: string; on: RunHandlers }) {
   const can = () => actionsOf(p.report);
-  const stays = () => p.report.state !== "open" || !!p.busy || !!p.error;
+  const stays = () => p.report.state !== "open" || !!p.name || !!p.busy || !!p.error;
   return (
     <div class={`run-acts${stays() ? " stays" : ""}`}>
+      <Show when={p.name}>{(n) => <span class="run-name" title={n()}>{n()}</span>}</Show>
       <Show when={p.report.state === "closed"} fallback={
         <Button size="compact" variant="quiet" icon="↩" disabled={!can().reply} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
       }><span class="run-closed">✓ {wording.comms.runClosed}</span></Show>
