@@ -1626,15 +1626,15 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .bm{margin:0 0 8px;border:var(--border-hairline) solid var(--line-default)}
 .bm-hd{font:var(--size-caption) var(--font-mono);letter-spacing:var(--tracking-display);color:var(--text-accent);padding:4px 8px 2px}
 .bm-line{display:flex;align-items:stretch}
-.bm-it{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 0 2px 8px;border:0;background:none;color:var(--text-default);font:inherit;text-align:left;cursor:pointer}
+.bm-it{flex:1;min-width:0;display:flex;align-items:center;gap:8px;min-height:28px;padding:2px 4px 2px 8px;border:0;background:none;color:var(--text-default);font:inherit;text-align:left;cursor:pointer}
 .bm-it .nm{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bm-it .from{flex:0 1000 auto;min-width:0;margin-left:auto;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font-size:var(--size-caption)}
 .bm-line:hover{background:var(--surface-plate-soft)}
 .bm-line:has(.sel){box-shadow:inset 3px 0 0 var(--text-accent)}
 .bm-it.sel .nm{color:var(--text-accent);font-weight:var(--weight-strong)}
-.bm-st{flex:none;width:8px;height:8px;border:var(--border-hairline) solid var(--status-run-idle-soft)}
-.bm-st.w{background:var(--status-run-working-soft);border-color:var(--status-run-working-soft)}
-.bm-st.b{background:var(--status-run-blocked);border-color:var(--status-run-blocked)}
+/* A lone mark, not a cell in a grid: hollow needs the ink that stands out on the panel. */
+.bm-it .oc-mk.i{--c:var(--status-run-idle-soft)}
+.bm-it:focus-visible,.bm-x:focus-visible{outline:2px solid var(--focus-ring);outline-offset:-2px}
 .bm-x{flex:none;width:26px;border:0;background:none;color:var(--text-muted);cursor:pointer;opacity:0}
 .bm-line:hover .bm-x,.bm-x:focus-visible{opacity:1}
 .bm-x:hover{color:var(--text-danger)}

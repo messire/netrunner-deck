@@ -2,7 +2,9 @@ import { readdirSync, readFileSync } from "node:fs";
 import type * as Web from "solid-js/web";
 import { createServer, type ViteDevServer } from "vite";
 import solid from "vite-plugin-solid";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import type { AgentStatus, Tree } from "../api";
+import { follow } from "../nav";
 
 // The tests run without a DOM, so the components are compiled to strings here.
 type Name = "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
@@ -200,6 +202,65 @@ describe("NodeSection", () => {
 describe("TaskProgress", () => {
   it("a bar filled to the percentage and the phase; one class for every job", () => {
     expect(html("TaskProgress", { percent: 40, label: "Receiving" })).toBe('<div class="task-progress"><div class="seg"><i style="width:40%"></i></div><span class="micro">Receiving</span></div>');
+  });
+});
+
+describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () => {
+  type Parts = { Bookmarks: (p: never) => never; Orchestrators: (p: never) => never };
+  let part: Parts;
+  beforeAll(async () => {
+    // The MAIN's card is open: its matrix is drawn. Read once, when the module loads.
+    vi.stubGlobal("localStorage", { getItem: (k: string) => (k === "deck.orchestra.open" ? '{"card:m":true}' : null), setItem: () => {} });
+    part = {
+      Bookmarks: (await vite.ssrLoadModule("/src/components/Bookmarks.tsx")).default,
+      Orchestrators: (await vite.ssrLoadModule("/src/components/Orchestrators.tsx")).default,
+    };
+  }, 30_000);
+  afterAll(() => vi.unstubAllGlobals());
+
+  /** A MAIN `m`, its worker `w` in this state, and a pane `sh` without an agent. */
+  const tree = (status: AgentStatus, failed: boolean): Tree => ({
+    workspaces: [{ workspace_id: "w1", label: "atlas" }],
+    tabs: ["m", "w", "sh"].map((id) => ({ tab_id: `t-${id}`, workspace_id: "w1", label: id.toUpperCase() })),
+    panes: ["m", "w", "sh"].map((id) => ({ pane_id: id, workspace_id: "w1", tab_id: `t-${id}`, agent: id === "sh" ? null : "claude", agent_status: id === "sh" ? "unknown" : status })),
+    agents: ["m", "w"].map((id) => ({ pane_id: id, agent: "claude", agent_status: id === "m" ? "idle" : status })),
+    roles: [{ pane_id: "m", main: true }, { pane_id: "w", main: false, started_by: "m", failed }],
+  }) as unknown as Tree;
+  const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], p as never)).replace(/<!--.*?-->/g, "");
+  const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
+  const markOf = (tag: string) => attr(tag, "class")?.match(/\boc-mk (\w)\b/)?.[1];
+  const list = [{ pane: "w", session: null }, { pane: "sh", session: null }];
+  const bookmark = (t: Tree, name: string) => {
+    const s = draw("Bookmarks", { tree: t, list, selectedPane: "w", serverName: () => "NODE-1" });
+    const at = s.indexOf(`<button class="bm-it`, name === "W" ? 0 : s.indexOf(`>W<`));
+    const button = s.slice(at, s.indexOf("</button>", at));
+    return { mark: markOf(button.slice(button.indexOf("<i "))), title: attr(open(button), "title"), label: attr(open(button), "aria-label") };
+  };
+  const cell = (t: Tree) => {
+    const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
+    const tag = s.match(/<button role="gridcell"[^>]*>/)![0];
+    return { mark: markOf(tag), label: attr(tag, "aria-label") };
+  };
+
+  const table: [AgentStatus, boolean, string, string][] = [
+    ["working", false, "w", "EXECUTING"], ["working", true, "w", "EXECUTING"],
+    ["blocked", false, "b", "INPUT REQUIRED"], ["blocked", true, "b", "INPUT REQUIRED"],
+    ["idle", false, "i", "STANDBY"], ["idle", true, "f", "FAILED"],
+    ["done", false, "i", "STANDBY"], ["done", true, "f", "FAILED"],
+    ["unknown", false, "u", "UNKNOWN"], ["unknown", true, "f", "FAILED"],
+  ];
+  it.each(table)("%s, failed %s: mark %s, %s", (status, failed, mark, word) => {
+    const t = tree(status, failed);
+    expect(cell(t)).toEqual({ mark, label: `W · ${word} · M · atlas` });
+    expect(bookmark(t, "W")).toEqual({ mark, title: `W · M · NODE-1 · ${word}`, label: `W · M · NODE-1 · ${word}` });
+  });
+  it("a pane without an agent is no chat: its own status", () => {
+    expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "u", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
+  });
+  it("a new status shows on the same bookmark, not set again", () => {
+    const next = tree("idle", true);
+    expect(follow(list, next.panes)).toBe(list);
+    expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["w", "f"]);
   });
 });
 

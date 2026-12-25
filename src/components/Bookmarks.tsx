@@ -1,12 +1,11 @@
 import { For, Show, createMemo } from "solid-js";
 import { serverOf } from "../servers";
-import { chainOf, chatsOf, whereOf } from "../orchestra";
+import { chatsOf, stateOf, whereOf } from "../orchestra";
 import { paneName, type Bookmark } from "../nav";
-import type { AgentStatus, Pane, Tree } from "../api";
-import { runState } from "../lexicon";
+import type { Pane, Tree } from "../api";
+import { chatState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-
-const DOT: Partial<Record<AgentStatus, string>> = { working: "w", blocked: "b", done: "d" };
+import { RunMark } from "../ui";
 
 /** The bookmarked sessions, above everything else in the sidebar: one click from any other. */
 export default function Bookmarks(p: {
@@ -27,20 +26,21 @@ export default function Bookmarks(p: {
         <div class="bm-hd">★ {wording.nav.bookmarks}</div>
         <For each={open()}>{(id) => {
           const pane = () => p.tree?.panes.find((x) => x.pane_id === id);
-          const status = () => chats().get(id)?.status ?? pane()?.agent_status ?? "unknown";
+          /** As the activity matrix has it; a pane without an agent is no chat there. */
+          const state = () => chats().get(id)?.state ?? stateOf(pane()?.agent_status ?? "unknown", false);
           const name = () => paneName(p.tree, id);
           /** Who started it, else where it works. */
           const from = () => {
             const c = chats().get(id);
-            if (!c) return "";
-            return chainOf(chats(), c).pop() ?? whereOf(c).repo;
+            return c ? chats().get(c.owner ?? "")?.label ?? whereOf(c).repo : "";
           };
+          const about = () => [name(), from(), p.serverName(serverOf(id)), chatState(state())].filter(Boolean).join(" · ");
           return (
             <div class="bm-line">
               <button class={`bm-it ${id === p.selectedPane ? "sel" : ""}`} aria-current={id === p.selectedPane ? "true" : undefined}
-                      title={[name(), from(), p.serverName(serverOf(id)), runState(status())].filter(Boolean).join(" · ")}
+                      title={about()} aria-label={about()}
                       onClick={() => p.onSelect(id)} onContextMenu={(e) => { e.preventDefault(); const x = pane(); if (x) p.onMenu(e, x); }}>
-                <i class={`bm-st ${DOT[status()] ?? ""}`} aria-hidden="true" />
+                <RunMark state={state()} />
                 <span class="nm">{name()}</span>
                 <span class="from">{from()}</span>
               </button>
