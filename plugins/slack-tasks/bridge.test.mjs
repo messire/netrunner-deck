@@ -1,13 +1,13 @@
 // The programs themselves against an imitation of Slack and of deck-server.
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { createServer as http } from "node:http";
 import { createServer as net } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const until = async (what, look) => {
@@ -28,6 +28,7 @@ function fakeSlack() {
       if (s.silent === method) return;
       const params = Object.fromEntries(new URLSearchParams(body));
       s.calls.push({ method, params, token: req.headers.authorization });
+      if (method === "chat.postMessage" && s.post) { s.post(res); return; }
       const port = s.server.address().port;
       const answer = {
         "auth.test": { user_id: "BOT" },
@@ -68,14 +69,15 @@ function fakeSlack() {
 }
 
 function fakeDeck() {
-  const d = { agents: [], sent: [], enabled: true, persona: { enabled: false, text: "" }, asks: [], reports: [], fail: null };
+  const d = { agents: [], sent: [], enabled: true, persona: { enabled: false, text: "" }, asks: [], reports: [], fail: null, looks: 0 };
   d.server = net((c) => {
     c.on("error", () => {});
     c.on("data", (line) => {
       const { id, method, params } = JSON.parse(line);
       if (method === "deck.agent.send") d.sent.push(params);
       if (method === "deck.persona.report") d.reports.push(params);
-      if (method === "deck.ask") d.asks.push(params);
+      if (method === "deck.agent.list") d.looks++;
+      if (method === "deck.ask") { d.asks.push(params); d.asked?.(); }
       const error = d.fail?.[method];
       if (error) { c.end(`${JSON.stringify({ id, error })}\n`); return; }
       const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `${d.break ? "7" : "Indeed"}, ${b}`])));
@@ -454,4 +456,228 @@ it("the module names the connector's tools that write as the user, not a draft o
   const named = (tool) => tools.test(`mcp__claude_ai_Slack__slack_${tool}`);
   for (const tool of ["send_message", "schedule_message", "add_reaction", "complete_file_upload"]) expect(named(tool)).toBe(true);
   for (const tool of ["send_message_draft", "read_thread", "search_public", "get_file_upload_url"]) expect(named(tool)).toBe(false);
+});
+
+/** What the bridge says itself, and what becomes of that when Slack or the bridge fails. */
+describe("the bridge's own phrases", () => {
+  const ID = "C1-1.1";
+  const at = (name) => join(dir, "state", "tasks", name);
+  const marks = (word) => readdirSync(at("")).filter((name) => name.startsWith(`${ID}.${word}`));
+  const kept = (name) => JSON.parse(readFileSync(at(`${ID}.${name}`), "utf8"));
+  const looks = (n) => { const end = deck.looks + n; return until("more looks", () => deck.looks >= end); };
+  /** The programs' clock goes on by this much; `timeouts` run faster by that factor. */
+  let ahead = 0;
+  const skip = (ms) => {
+    ahead += ms;
+    writeFileSync(join(dir, "ahead.next"), String(ahead));
+    renameSync(join(dir, "ahead.next"), join(dir, "ahead"));
+  };
+  const clock = (timeouts = 1) => {
+    ahead = 0;
+    skip(0);
+    writeFileSync(join(dir, "clock.mjs"), `import { readFileSync } from "node:fs";
+      const now = Date.now, timeout = AbortSignal.timeout;
+      Date.now = () => now() + Number(readFileSync(${JSON.stringify(join(dir, "ahead"))}, "utf8"));
+      AbortSignal.timeout = (ms) => timeout.call(AbortSignal, ms / ${timeouts});`);
+    env.NODE_OPTIONS = `--import ${pathToFileURL(join(dir, "clock.mjs"))}`;
+  };
+  /** A task that is due to hear `word`, once the bridge has looked for a while. */
+  const waiting = (word) => {
+    mkdirSync(at(""), { recursive: true });
+    writeFileSync(at(`${ID}.json`), JSON.stringify({ id: ID, channel: "C1", ts: "1.1", thread: "1.1", user: "U1", text: "x", files: [], at: Date.now() }));
+    if (word !== "noMain") writeFileSync(at(`${ID}.given`), JSON.stringify({ main: "m", server: env.HERDR_SOCKET_PATH }));
+    deck.agents = { noMain: [], asks: [{ ...MAIN, status: "blocked" }], silent: [{ ...MAIN, status: "idle" }] }[word];
+  };
+  const becomesDue = async (word) => { if (word !== "noMain") { await looks(2); skip(100_000); } };
+  const busy = (res) => { res.writeHead(429, { "retry-after": "40" }); res.end(); };
+
+  beforeEach(() => clock());
+
+  it.each(["noMain", "asks", "silent"])("%s is said again after a refusal that passes, and then once", async (word) => {
+    waiting(word);
+    slack.post = busy;
+    run("bridge.mjs");
+    await becomesDue(word);
+    await until("refused", () => marks(word).includes(`${ID}.${word}-retry`));
+    expect(kept(`${word}-retry`)).toMatchObject({ attempt: 1, reason: "Slack answered 429 to chat.postMessage" });
+    slack.post = null;
+    // Slack asked for 40 seconds, more than the first pause.
+    skip(35_000);
+    await looks(3);
+    expect(slack.said()).toHaveLength(1);
+    skip(10_000);
+    await until("said", () => marks(word).includes(`${ID}.${word}`));
+    expect(kept(word)).toEqual({ ts: "9.9" });
+    skip(4_000_000);
+    await looks(3);
+    expect(slack.said()).toHaveLength(2);
+    expect(marks(word)).not.toContain(`${ID}.${word}-sending`);
+    expect(deck.sent).toEqual([]);
+    if (word !== "noMain") return;
+    deck.agents = [MAIN];
+    await until("MAIN has it", () => deck.sent.length);
+    await looks(2);
+    expect(deck.sent).toHaveLength(1);
+  });
+
+  it("a refusal for good is given up with its reason, over a restart too", async () => {
+    waiting("silent");
+    slack.refuse["chat.postMessage"] = "not_in_channel";
+    const first = run("bridge.mjs");
+    await becomesDue("silent");
+    await until("given up", () => marks("silent").includes(`${ID}.silent-failed`));
+    skip(4_000_000);
+    await looks(3);
+    expect(first.err.match(/C1-1\.1\.silent given up: .*the bot is not in that channel/g)).toHaveLength(1);
+    first.child.kill();
+    await first.code;
+    run("bridge.mjs");
+    await looks(2);
+    await becomesDue("silent");
+    await looks(3);
+    expect(slack.said()).toHaveLength(1);
+    expect(marks("silent")).toEqual([`${ID}.silent-failed`]);
+  });
+
+  it.each([["no answer in time", () => {}], ["a connection that breaks off", (res) => res.destroy()]])("%s: it may have arrived, so it is not said again", async (_, post) => {
+    clock(40);
+    waiting("silent");
+    slack.post = post;
+    const bridge = run("bridge.mjs");
+    await becomesDue("silent");
+    await until("unknown", () => marks("silent").includes(`${ID}.silent-unknown`));
+    expect(kept("silent-unknown").reason).toBeTruthy();
+    skip(4_000_000);
+    await looks(3);
+    expect(slack.said()).toHaveLength(1);
+    expect(marks("silent")).toEqual([`${ID}.silent-unknown`]);
+    expect(bridge.err.match(/silent may have arrived/g)).toHaveLength(1);
+  });
+
+  it("two bridges say it once, and give the task on once when MAIN comes meanwhile", async () => {
+    let answer = null;
+    slack.post = (res) => { answer = res; };
+    waiting("noMain");
+    run("bridge.mjs");
+    run("bridge.mjs");
+    await until("both listen", () => slack.sockets.length === 2);
+    await until("one says it", () => answer);
+    await looks(6);
+    expect(marks("noMain")).toEqual([`${ID}.noMain-sending`]);
+    deck.agents = [MAIN];
+    await until("MAIN has it", () => deck.sent.length);
+    answer.end(JSON.stringify({ ok: true, ts: "9.9", channel: "C1" }));
+    await until("said", () => marks("noMain").includes(`${ID}.noMain`));
+    await looks(4);
+    expect(slack.said()).toHaveLength(1);
+    expect(deck.sent).toHaveLength(1);
+  });
+
+  it.each(["noMain", "silent"])("while Slack takes its time for %s, another task still reaches MAIN", async (word) => {
+    let answer = null;
+    slack.post = (res) => { answer = res; };
+    waiting(word);
+    run("bridge.mjs");
+    await until("it listens", () => slack.sockets.length);
+    await becomesDue(word);
+    await until("Slack has it", () => answer);
+    deck.agents = [MAIN];
+    slack.event("e1", { ...task, ts: "2.2" });
+    await until("MAIN has the other", () => deck.sent.some(({ text }) => text.includes("C1-2.2.json")));
+    expect(marks(word)).toEqual([`${ID}.${word}-sending`]);
+    expect(slack.said()).toHaveLength(1);
+  });
+
+  it("a task that is given on while the phrase gets its voice has a MAIN: nothing is said", async () => {
+    waiting("noMain");
+    deck.persona = { enabled: true, text: "calm" };
+    // By another server's bridge.
+    deck.asked = () => writeFileSync(at(`${ID}.given`), JSON.stringify({ main: "m", server: "another" }));
+    run("bridge.mjs");
+    await until("the phrase gets its voice", () => deck.asks.length);
+    await until("let go", () => !marks("noMain").includes(`${ID}.noMain-sending`));
+    expect(marks("noMain")).toEqual([]);
+    expect(slack.said()).toEqual([]);
+  });
+
+  it("an attempt that a crash cut off is neither a success nor repeated", async () => {
+    waiting("silent");
+    writeFileSync(at(`${ID}.silent-sending`), JSON.stringify({ at: 1, attempt: 1 }));
+    const bridge = run("bridge.mjs");
+    await becomesDue("silent");
+    await looks(4);
+    expect(slack.said()).toEqual([]);
+    expect(marks("silent")).toEqual([`${ID}.silent-sending`]);
+    expect(bridge.err.match(/C1-1\.1\.silent: unfinished attempt/g)).toHaveLength(1);
+  });
+
+  it("an answer that comes first ends it: before the next attempt, and while the phrase gets its voice", async () => {
+    waiting("silent");
+    slack.post = busy;
+    run("bridge.mjs");
+    await becomesDue("silent");
+    await until("refused", () => marks("silent").includes(`${ID}.silent-retry`));
+    slack.post = null;
+    deck.persona = { enabled: true, text: "calm" };
+    deck.asked = () => writeFileSync(at(`${ID}.answered`), "");
+    skip(50_000);
+    await until("the phrase gets its voice", () => deck.asks.length);
+    await until("let go", () => !marks("silent").includes(`${ID}.silent-sending`));
+    // The bot has not written in that thread.
+    expect(readdirSync(join(dir, "bot", "threads"))).toEqual([]);
+    rmSync(at(`${ID}.answered`));
+    deck.asked = null;
+    slack.post = busy;
+    await until("refused again", () => slack.said().length === 2 && !marks("silent").includes(`${ID}.silent-sending`));
+    slack.post = null;
+    writeFileSync(at(`${ID}.answered`), "");
+    skip(4_000_000);
+    await looks(3);
+    expect(slack.said()).toHaveLength(2);
+    expect(kept("silent-retry").attempt).toBe(2);
+  });
+
+  it("clears old tasks away at the start and every hour", async () => {
+    const old = () => writeFileSync(at("C1-0.1.json"), JSON.stringify({ id: "C1-0.1", at: 1 }));
+    waiting("noMain");
+    old();
+    run("bridge.mjs");
+    await until("cleared away", () => !existsSync(at("C1-0.1.json")));
+    old();
+    await looks(3);
+    expect(existsSync(at("C1-0.1.json"))).toBe(true);
+    skip(3_600_000);
+    await until("cleared away again", () => !existsSync(at("C1-0.1.json")));
+    expect(existsSync(at(`${ID}.json`))).toBe(true);
+  });
+
+  it("what Slack took stays taken while the disk cannot note it", async () => {
+    let answer = null;
+    slack.post = (res) => { answer = res; };
+    waiting("noMain");
+    const bridge = run("bridge.mjs");
+    await until("one says it", () => answer);
+    mkdirSync(at(`${ID}.noMain`));
+    answer.end(JSON.stringify({ ok: true, ts: "9.9", channel: "C1" }));
+    await until("it cannot be noted", () => bridge.err.includes(`${ID}.noMain: `));
+    await looks(3);
+    expect(bridge.err.match(/C1-1\.1\.noMain: /g)).toHaveLength(1);
+    rmdirSync(at(`${ID}.noMain`));
+    await until("noted", () => existsSync(at(`${ID}.noMain`)));
+    await looks(2);
+    expect(kept("noMain")).toEqual({ ts: "9.9" });
+    expect(slack.said()).toHaveLength(1);
+  });
+
+  it.each(["noMain", "asks", "silent"])("a mark from before counts as said: %s", async (word) => {
+    waiting(word);
+    // Empty or a number, as older versions left them.
+    writeFileSync(at(`${ID}.${word}`), "");
+    for (const more of ["json", "given"]) if (existsSync(at(`${ID}.${more}`))) writeFileSync(at(`C1-2.2.${more}`), readFileSync(at(`${ID}.${more}`), "utf8").replaceAll("1.1", "2.2"));
+    writeFileSync(at(`C1-2.2.${word}`), "1766600000000");
+    run("bridge.mjs");
+    await becomesDue(word);
+    await looks(3);
+    expect(slack.said()).toEqual([]);
+  });
 });

@@ -2,7 +2,7 @@
  * Visual-regression scenarios for the browser stand-in (see README.md).
  *
  * A scenario: { name, query?, storage?, load?, steps?, expect? }
- *   query    appended to the base URL, e.g. "?xfer=1" (src/tauri.ts reads ?signin ?servers=0|down|legacy ?remote=1 ?xfer=1 ?update=1 ?rig=old)
+ *   query    appended to the base URL, e.g. "?xfer=1" (src/tauri.ts reads ?signin ?servers=0|down|legacy ?remote=1 ?xfer=1 ?update=1 ?rig=old ?orchestra=1|states|big|reports)
  *   storage  localStorage seeded before the app's first script runs (every scenario starts with an empty storage)
  *   load     fake ms to run after navigation (default 2500)
  *   steps    in order; each step is followed by `settle` fake ms (default 600, or `wait` for a pure wait):
@@ -30,6 +30,12 @@ const matrixHead = '.side .plate.sec:has-text("ACTIVITY MATRIX")';
 const vtab = (label) => `.titlebar .vtab:has-text("${label}")`;
 /** A tree row's context menu (right-click on the row). */
 const treeRow = (label) => `.side .ss:has(.nm:text-is("${label}"))`;
+/** RUNS › ORCHESTRATORS with a run in every state, each of them (and a shell) bookmarked, the MAIN's matrix open. */
+const trialPane = (n) => `deck-server/try|w1:p${n}`;
+const STATES = {
+  "deck.selectedPane": trialPane(7), "deck.runs.view": "orchestrators", "deck.orchestra.open": JSON.stringify({ [`card:${trialPane(3)}`]: true }),
+  "deck.bookmarks": JSON.stringify([4, 6, 7, 5, 8, 9, 1].map((n) => ({ pane: trialPane(n), session: null }))),
+};
 /** The trial deck-server's section in RUNS (with ?xfer=1 its spaces are git checkouts: COPY TO / MOVE TO, NEW WORKTREE). */
 const trialSec = '.side .srv-sec:has(.row.srv:has-text("DECK-SERVER · TRY"))';
 
@@ -64,6 +70,8 @@ export const scenarios = [
   { name: "sidebar-servers-xfer", query: "?xfer=1", storage: TERM, steps: [{ scrollIntoView: '.side .row.srv:has-text("BUILD-BOX")' }] },
   { name: "sidebar-hover-row", storage: TERM, steps: [{ hover: treeRow("tests") }] },
   { name: "sidebar-tab-expanded", storage: TERM, steps: [{ click: '.side .ss.split:has-text("REVIEW") button.tg' }] },
+  { name: "sidebar-bookmarks", expect: [".bm-it.sel", ".oc-grid"], query: "?orchestra=states", storage: STATES },
+  { name: "sidebar-bookmarks-focus", expect: ".bm-it:focus-visible", query: "?orchestra=states", storage: STATES, steps: [{ focus: ".bm-it >> nth=1" }, { tab: 2 }] },
   { name: "menu-pane", expect: ".menu", storage: TERM, steps: [{ rightClick: treeRow("tests") }] },
   { name: "menu-workspace", expect: ".menu", storage: TERM, steps: [{ rightClick: ".side .wt-hd:has-text('ATLAS')" }] },
   { name: "menu-workspace-hover-danger", expect: ".menu", storage: TERM, steps: [{ rightClick: ".side .wt-hd:has-text('ATLAS')" }, { hover: '.menu >> text="CLOSE SPACE"' }] },

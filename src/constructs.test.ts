@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
+import { brokenOf, chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
   reason: null, waiting: null, running: null, listening: null, next_ms: null, last_ok_ms: null, failures: 0, last_run: { at_ms: 88_000, ms: 5, ok: true, reason: null, kind: "check", events: 0 },
   pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 50, trial: "ok", tested: true, leaving: null, arriving: false, ...o,
 });
-const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Remote", at: 90_000, error: null, old: false, bots: [bot()], skew: 0, ...o });
+const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Remote", at: 90_000, error: null, old: false, bots: [bot()], broken: [], skew: 0, ...o });
 const at = (b: Partial<Construct>, n: Partial<ConstructNode> = {}): Placed => ({ key: "k", bot: bot(b), node: node(n) });
 
 describe("groups", () => {
@@ -25,6 +25,17 @@ describe("groups", () => {
     expect(n.count).toBe(2);
     expect(n.alarm?.kind).toBe("failed");
     expect(noteOf([node({ bots: [bot({ asks: [{ version: 2, wants: ["network"] }] })] })]).alarm?.kind).toBe("input");
+  });
+});
+
+describe("records a node could not load", () => {
+  it("are told per node, also when both have the same id, and make no card", () => {
+    const nodes = [node({ broken: [{ id: "bot-9", reason: "bad json" }] }), node({ id: "b", name: "Local", error: "offline", bots: [], broken: [{ id: "bot-9", reason: "no file" }] }), node({ id: "c" })];
+    expect(brokenOf(nodes)).toEqual([
+      { id: "a", name: "Remote", stale: false, records: [{ id: "bot-9", reason: "bad json" }] },
+      { id: "b", name: "Local", stale: true, records: [{ id: "bot-9", reason: "no file" }] },
+    ]);
+    expect(grouped(nodes).flatMap((g) => g.items.map((x) => x.key))).toEqual(["a|bot-1", "c|bot-1"]);
   });
 });
 

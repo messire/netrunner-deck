@@ -148,6 +148,16 @@ button is `role=radio` with `aria-checked`.
 - `color` keeps the colour a domain table gives its state (session and sync states).
 - The data's letter case is not changed, and a long name is cut with an ellipsis.
 
+## RunMark
+
+The state of a chat as a 12px mark: `RunMark` (`state`: a `CellState`, from `stateOf` in
+`src/orchestra.ts`) in the matrix's legend and in a bookmark. Its class is `RUN_MARK`, which the
+matrix's cells (buttons themselves) and the tree's state boxes take too; its word is `chatState` of
+the lexicon. States differ by shape as well as colour: executing filled, input required `!`, failed a
+cross, standby hollow, unknown dashed. The mark is `aria-hidden`; the control it stands in names the
+state. In a bookmark standby is drawn in `status-run-idle-soft`, which stands out on the panel by
+itself.
+
 ## Where they are used
 
 Archives, Loadout (catalogue and sync), Uplink, all Deck Config sections, the run
@@ -328,7 +338,7 @@ changed.
 | Popup outside press | ContextMenu, ServerMenu, Palette | what counts as inside | `listenOutsidePress` | all 3. The three menus stay apart: context menu with armed items and a submenu, the node menu (`role=menu`, focus moves), the filtering palette |
 | Node fold in Deck Config | Identities, ICE, Cyberware | error line on services | `NodeSection` `kind` | all 3. Connections' machine cards stay apart: a list of linked services with actions, not a fold |
 | Job progress | NewRepoBox clone, transfer dialogs | class name only (`.clone-progress` / `.xfer-progress`, the same rules) | `TaskProgress`, one class `.task-progress` | both. `QuotaBar` stays apart: a level with tiers and effects, not a task meter |
-| Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. Terminal tabs are documents (close, drag, status), not tab panels |
+| Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. The terminal tab strip is a `tablist` of buttons with one Tab stop (`choiceAfter`; the arrows move the focus, Enter or Space opens), without `tabpanel`: its tabs are open documents (close, status) shown in one pane view that is not theirs, so there is no panel to name with `aria-controls` |
 | Status pips and labels | tree, session map, chat header, daemons, links, sync pills | the same state has different colours per surface | — | apart; #18 names the paints by kind, not surface (`status-run-*`, `-soft`, `-emphasis`, `-faint`) |
 | Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | apart on purpose (per-entity iconography); their tints are `create-*` tokens, the sweep lights `fx-scan-accent-soft` and the entity glows |
 | Pane headers | TerminalView, ChatView | status colours inline, popovers | — | apart: two places with different content; the inline colours go with #18 |

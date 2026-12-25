@@ -15,7 +15,7 @@ used (`ThemeFamily.lexicon`; Classic: Standard, the others: Netrunner), see `lex
 | --- | --- |
 | `src/lexicon/sets/netrunner.ts`, `sets/standard.ts`, `sets/zen.ts` | the base words of each set: entities, section names, verbs, states, participles, exceptions |
 | `src/lexicon/terms.ts` | the contract (`Vocabulary`) and `buildTerms`: actions, messages, empty states and link states derived from a set's base words; the protected names; `LEGACY_SEARCH`, the pre-v1 search words |
-| `src/lexicon/index.ts` | the provider: `lexicon`, `count`, `noun`, `plural`, `runState`, `daemonState`, `lexiconFor(id)`, `live` |
+| `src/lexicon/index.ts` | the provider: `lexicon`, `count`, `noun`, `plural`, `runState`, `chatState`, `daemonState`, `lexiconFor(id)`, `live` |
 | `src/lexicon/copy.ts` | `wording`: complete sentences, hints and labels of each surface, built from a set's terms (`buildWording`) |
 | `src/lexicon/native.ts` | `nativeError`: Deck's own native-side errors in the active set's words |
 | `src/lexicon/audit.ts`, `lexicon.test.ts` | the checks: nothing else spells these words, no label is kept from import time, every set complete |

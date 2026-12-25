@@ -35,8 +35,10 @@ export interface ConstructDetails extends Construct {
 }
 export interface ConstructRun { n: number; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number }
 
+/** A record of a bot that its node could not load: it has no card. */
+export interface Broken { id: string; reason: string }
 /** What Deck knows of one node. `at`: when it last answered; `error`: why it does not now. */
-export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; /** Its clock minus this computer's. */ skew: number }
+export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; broken: Broken[]; /** Its clock minus this computer's. */ skew: number }
 /** A bot on its card: ids repeat on two nodes while one is moved. */
 export interface Placed { key: string; bot: Construct; node: ConstructNode }
 
@@ -52,6 +54,9 @@ export function grouped(nodes: ConstructNode[]): { id: Group; items: Placed[] }[
   all.sort((a, b) => a.bot.name.localeCompare(b.bot.name) || a.node.name.localeCompare(b.node.name) || a.bot.id.localeCompare(b.bot.id));
   return GROUPS.map((id) => ({ id, items: all.filter((x) => groupOf(x) === id) })).filter((g) => g.items.length);
 }
+
+/** Pure. The nodes with records they could not load. `stale`: said before the contact was lost. */
+export const brokenOf = (nodes: ConstructNode[]) => nodes.filter((n) => n.broken.length).map((n) => ({ id: n.id, name: n.name, stale: n.error !== null, records: n.broken }));
 
 /** Pure. Does it wait for the user: a yes to rights, an event only a person can settle. */
 export const needsUser = (b: Construct) => b.attention > 0 || b.asks.length > 0 || !!b.chat?.asks;
