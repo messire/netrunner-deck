@@ -107,8 +107,12 @@ async function bot() {
   }
 }
 
-/** The channels agents write in as the bot (config.json of slack-send), or null for all. */
-export const channels = async () => settingsOf((await bot())?.config_dirs ?? []).channels;
+/**
+ * The channels agents write in as the bot (config.json of slack-send), or
+ * null for all. Not to be had now: null too, a message never waits for that,
+ * and Slack lets the bot write only where it was invited.
+ */
+export const channels = () => bot().then((b) => settingsOf(b?.config_dirs ?? []).channels, () => null);
 
 /** What the bot remembers, if it can: a message never waits for that. */
 export function memoryOf(persona) {

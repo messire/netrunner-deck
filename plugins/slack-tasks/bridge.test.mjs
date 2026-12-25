@@ -281,6 +281,9 @@ it("sends in the channels the user listed only, an answer to a task anywhere", a
   writeFileSync(join(dir, "t.json"), JSON.stringify({ id: "x", channel: "C3", ts: "1.1", thread: "1.1", text: "x", files: [], at: 1 }));
   expect(await run("reply.mjs", [join(dir, "t.json")], "done").code).toBe(0);
   expect(slack.said().map((m) => m.channel)).toEqual(["C1", "C3"]);
+  // What the server cannot tell now holds no message back.
+  deck.fail = { "deck.persona.get": { code: "internal", message: "personas.json: unreadable" } };
+  expect(await run("../slack-send/send.mjs", ["--channel", "C1"], "again").code).toBe(0);
 });
 
 it("the persona is in every message of the bot while it is on, from the next one after a change", async () => {
