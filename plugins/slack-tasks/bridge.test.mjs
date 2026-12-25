@@ -554,7 +554,7 @@ describe("the bridge's own phrases", () => {
     expect(bridge.err.match(/silent may have arrived/g)).toHaveLength(1);
   });
 
-  it("two bridges say it once, and neither waits for Slack before it gives a task on", async () => {
+  it("two bridges say it once, and give the task on once when MAIN comes meanwhile", async () => {
     let answer = null;
     slack.post = (res) => { answer = res; };
     waiting("noMain");
@@ -571,6 +571,33 @@ describe("the bridge's own phrases", () => {
     await looks(4);
     expect(slack.said()).toHaveLength(1);
     expect(deck.sent).toHaveLength(1);
+  });
+
+  it.each(["noMain", "silent"])("while Slack takes its time for %s, another task still reaches MAIN", async (word) => {
+    let answer = null;
+    slack.post = (res) => { answer = res; };
+    waiting(word);
+    run("bridge.mjs");
+    await until("it listens", () => slack.sockets.length);
+    await becomesDue(word);
+    await until("Slack has it", () => answer);
+    deck.agents = [MAIN];
+    slack.event("e1", { ...task, ts: "2.2" });
+    await until("MAIN has the other", () => deck.sent.some(({ text }) => text.includes("C1-2.2.json")));
+    expect(marks(word)).toEqual([`${ID}.${word}-sending`]);
+    expect(slack.said()).toHaveLength(1);
+  });
+
+  it("a task that is given on while the phrase gets its voice has a MAIN: nothing is said", async () => {
+    waiting("noMain");
+    deck.persona = { enabled: true, text: "calm" };
+    // By another server's bridge.
+    deck.asked = () => writeFileSync(at(`${ID}.given`), JSON.stringify({ main: "m", server: "another" }));
+    run("bridge.mjs");
+    await until("the phrase gets its voice", () => deck.asks.length);
+    await until("let go", () => !marks("noMain").includes(`${ID}.noMain-sending`));
+    expect(marks("noMain")).toEqual([]);
+    expect(slack.said()).toEqual([]);
   });
 
   it("an attempt that a crash cut off is neither a success nor repeated", async () => {
@@ -596,6 +623,8 @@ describe("the bridge's own phrases", () => {
     skip(50_000);
     await until("the phrase gets its voice", () => deck.asks.length);
     await until("let go", () => !marks("silent").includes(`${ID}.silent-sending`));
+    // The bot has not written in that thread.
+    expect(readdirSync(join(dir, "bot", "threads"))).toEqual([]);
     rmSync(at(`${ID}.answered`));
     deck.asked = null;
     slack.post = busy;

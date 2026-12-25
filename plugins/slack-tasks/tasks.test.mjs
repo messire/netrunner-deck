@@ -6,7 +6,7 @@ import { parts, say, valueIn } from "../slack-common/slack.mjs";
 import { BLOCKED_MS, QUIET_MS, RETRIES_MS, chain, due, failed, message, pickMain, plain, taskOf } from "./tasks.mjs";
 import { Tasks } from "./store.mjs";
 
-vi.mock("node:fs", async (original) => { const fs = await original(); return { ...fs, readFileSync: vi.fn(fs.readFileSync) }; });
+vi.mock("node:fs", async (original) => { const fs = await original(); return { ...fs, ...Object.fromEntries(["readFileSync", "rmSync", "writeFileSync"].map((name) => [name, vi.fn(fs[name])])) }; });
 
 const mention = { type: "app_mention", user: "U1", channel: "C1", ts: "1.2", text: "<@B> look at <https://x.io/a|x.io/a> &amp; tell" };
 
@@ -150,6 +150,33 @@ describe("the store", () => {
     for (const name of ["C1-1.1.answered", "C1-2.1.json"]) utimesSync(file(name), old, old);
     tasks.clean(NOW);
     expect(files()).toEqual(["C1-3.1.answered", "C1-4.1.json"]);
+  });
+
+  it("a clearing that stops midway leaves no task without its marks", () => {
+    for (let i = 0; i < 8; i++) put(`C1-${i}.1`, NOW - 31 * DAY, "given", "answered", "asks");
+    const real = rmSync.getMockImplementation();
+    const begun = new Set();
+    rmSync.mockImplementation((path, how) => {
+      const id = path.slice(0, path.lastIndexOf("."));
+      if (begun.has(id)) throw new Error("stopped");
+      begun.add(id);
+      real(path, how);
+    });
+    try { tasks.clean(NOW); } finally { rmSync.mockImplementation(real); }
+    expect(files()).toHaveLength(24);
+    expect(files().filter((name) => name.endsWith(".json"))).toEqual([]);
+  });
+
+  it("a full disk does not hold a phrase back for good", () => {
+    const real = writeFileSync.getMockImplementation();
+    writeFileSync.mockImplementationOnce((path, _, how) => {
+      real(path, "", how);
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+    });
+    expect(() => tasks.reserve("C1-1.1.silent", { attempt: 1 })).toThrow("ENOSPC");
+    expect(files()).toEqual([]);
+    expect(tasks.reserve("C1-1.1.silent", { attempt: 1 })).toBe(true);
+    expect(tasks.reserve("C1-1.1.silent", { attempt: 1 })).toBe(false);
   });
 
   it("goes on when another bridge clears away the same", () => {

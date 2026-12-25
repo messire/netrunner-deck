@@ -151,8 +151,8 @@ the server's machine and, in its KEY VAULT, the keys of a Slack app:
   When the thread gets no answer, the bot says so itself: no MAIN is open, an
   agent waits in Deck, or all are done. What became of that is a file next to
   the task (`tasks/` in the state dir) and a line in the plugin's log. Refused
-  for now (haste, no connection): it is tried again, five times in a little
-  over an hour, as long as it still holds. `….silent-failed`: Slack refuses it,
+  for now (haste, no connection): it is tried again, up to four times in
+  a little over an hour (five attempts in all), as long as it still holds. `….silent-failed`: Slack refuses it,
   or did so all that time; put right what the reason says. `….silent-unknown`,
   or a `….silent-sending` that stays: Slack may have it, so it is not sent
   again; look into the thread. The task itself goes on in either case. To have

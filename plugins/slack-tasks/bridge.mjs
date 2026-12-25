@@ -43,20 +43,21 @@ const logged = new Set();
 /** For what each look would find again. */
 const logOnce = (text) => { if (!logged.has(text)) { logged.add(text); log(text); } };
 
-/** Phrases on their way, and the outcomes among them that the disk did not take yet. */
-const telling = new Set();
+/** What became of phrases, where the disk did not take it yet. */
 const owed = new Map();
 
 const FAILED = { "-retry": "refused for now", "-failed": "given up", "-unknown": "may have arrived, is not tried again" };
 
-/** One of the bridge's own phrases into the task's thread. Nothing waits for it, and its failure stops nothing. */
+/**
+ * One of the bridge's own phrases into the task's thread. Nothing waits for
+ * it, and its failure stops nothing. Until it is settled, the file that
+ * `reserve` made keeps later looks from it.
+ */
 async function tell(task, word) {
   const name = `${task.id}.${word}`;
-  if (telling.has(name)) return;
   try {
     const attempt = tasks.attempt(task.id, word, Date.now());
     if (!attempt || !tasks.reserve(name, { at: Date.now(), attempt })) return;
-    telling.add(name);
     const state = process.env.HERDR_PLUGIN_STATE_DIR;
     // Another bridge may have tried in between, the answer may have come.
     const still = () => tasks.attempt(task.id, word, Date.now()) === attempt && !(word === "noMain" && tasks.has(`${task.id}.given`));
@@ -72,7 +73,6 @@ function settle(name, outcome) {
   try {
     tasks.settle(name, outcome);
     owed.delete(name);
-    telling.delete(name);
   } catch (e) {
     owed.set(name, outcome);
     logOnce(`${name}: ${e.message}`);
