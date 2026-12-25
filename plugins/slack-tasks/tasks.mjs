@@ -87,6 +87,21 @@ export function due(task, agents, now, seen) {
   return null;
 }
 
+/** After a refusal that may pass, a phrase is tried again this much later; over an hour in all. */
+export const RETRIES_MS = [30_000, 120_000, 600_000, 3_600_000];
+
+/**
+ * What an attempt to say a phrase leaves behind when it fails with `e`: tried
+ * again only if Slack certainly did not take it.
+ */
+export function failed(e, attempt, now) {
+  const reason = [e.message, e.cause?.code].filter(Boolean).join(": ");
+  if (e.outcome === "unknown") return { mark: "-unknown", reason, sent: e.sent };
+  const wait = e.outcome === "temporary" && RETRIES_MS[attempt - 1];
+  if (!wait) return { mark: "-failed", reason };
+  return { mark: "-retry", reason, attempt, next: now + Math.max(wait, (e.retryAfter ?? 0) * 1000) };
+}
+
 export const WORDS = {
   en: {
     noMain: "No MAIN is open in Deck. The task is kept and starts when one is.",
