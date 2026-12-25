@@ -37,6 +37,12 @@ export function shownPane(t: Tree | undefined, picked: string | null, shown: str
   return (t.panes.find((p) => p.workspace_id === ws?.workspace_id && p.focused) ?? t.panes[0])?.pane_id ?? null;
 }
 
+/** The scroll offset that brings a tab into a strip `view` wide: its nearest edge, its start when it is wider. The offset as it is when nothing is hidden (rounding aside). */
+export function revealAt(left: number, width: number, at: number, view: number): number {
+  const to = left < at || width > view ? left : Math.max(at, left + width - view);
+  return Math.abs(to - at) <= 1 ? at : to;
+}
+
 /** A session's name as the sidebar shows it. */
 export function paneName(ix: TreeIndex, id: string): string {
   const pane = ix.panes.get(id);

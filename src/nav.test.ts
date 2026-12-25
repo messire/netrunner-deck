@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Tree } from "./api";
-import { backTo, follow, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit } from "./nav";
+import { backTo, follow, loadMarks, paneName, revealAt, saveMarks, shownPane, toggleMark, visit } from "./nav";
 import { chatsOf } from "./orchestra";
 import { buildForest, indexTree } from "./tree";
 
@@ -141,5 +141,21 @@ describe("cost over one tree (#104)", () => {
     expect(b.ids).toBe(2 * a.ids);
     expect(b.all).toBe(2 * a.all);
     expect(b.all).toBeLessThan(40 * 1000);
+  });
+});
+
+describe("a tab brought into the strip", () => {
+  it("moves by the least: to the nearer edge, or not at all", () => {
+    expect(revealAt(50, 100, 80, 300)).toBe(50);
+    expect(revealAt(350, 100, 80, 300)).toBe(150);
+    expect(revealAt(100, 100, 80, 300)).toBe(80);
+  });
+  it("shows the start of a tab wider than the strip", () => {
+    expect(revealAt(200, 400, 0, 300)).toBe(200);
+    expect(revealAt(200, 400, 350, 300)).toBe(200);
+  });
+  it("leaves a rounding difference alone", () => {
+    expect(revealAt(79.4, 100, 80, 300)).toBe(80);
+    expect(revealAt(280.6, 100, 80, 300)).toBe(80);
   });
 });

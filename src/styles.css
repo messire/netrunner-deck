@@ -92,11 +92,19 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .tabs{display:flex;align-items:stretch;border-bottom:var(--border-hairline) solid var(--line-default);border-image:var(--rule-bar) 0 0 100% 0/0 0 var(--rule-bar-width) 0/0 0 calc(var(--rule-bar-width) / 2) 0 stretch;background:var(--surface-tabstrip);padding-left:8px;overflow:hidden}
 .tab{padding:0 16px;display:flex;align-items:center;gap:8px;color:var(--text-label);font-weight:var(--weight-strong);letter-spacing:var(--tracking-meta);font-size:var(--size-heading);clip-path:polygon(0 0,calc(100% - var(--slant-tab)) 0,100% 100%,0 100%);margin-right:-4px;white-space:nowrap;cursor:pointer}
 /* the tab strip only (the sidebar's `row tab` keeps its plate): slanted on both sides, first one straight at the left */
-.tabs .tab{position:relative;padding:0 12px 0 16px;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:var(--tab-overlap);background:var(--tab-fill)}
+.tabs .tab{position:relative;padding:0 12px 0 16px;clip-path:polygon(var(--slant-tab) 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%);margin-right:var(--tab-overlap);background:var(--tab-fill);border:0;line-height:inherit}
+/* + stands after the scrolled list, over its last tab as the tabs lie over each other */
+.tab-list .tab:last-child{margin-right:0}.tabs .tab.add{flex:none;margin:0 0 0 var(--tab-overlap)}
 .tabs .tab:not(.on):hover{background:var(--tab-fill-hover)}
 /* between two tabs: the theme's short stroke (none where slanted tabs overlap) */
-.tabs .tab+.tab:before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:var(--rule-tab-width);background:var(--rule-tab) center/100% 100% no-repeat;pointer-events:none}
+.tabs .tab+.tab:before,.tabs .tab.add:before{content:"";position:absolute;left:0;top:28%;bottom:28%;width:var(--rule-tab-width);background:var(--rule-tab) center/100% 100% no-repeat;pointer-events:none}
 .tabs .tab:first-child{padding-left:12px;clip-path:polygon(0 0,100% 0,calc(100% - var(--slant-tab)) 100%,0 100%)}
+/* the state's mark keeps one width (the glyphs differ), so a new state moves no tab */
+.tab-st{display:inline-block;text-align:center}.tab-st:before{content:"◆";display:block;height:0;visibility:hidden}
+/* the ring stands inside the clipped sides and leans with them (the strip is 35px high) */
+.tabs .tab:focus-visible{outline:none}
+.tabs .tab:focus-visible:after{content:"";position:absolute;inset:3px calc(var(--slant-tab) / 2 + 3px);transform:skewX(calc(-1 * atan2(var(--slant-tab),35px)));outline:1px solid var(--focus-ring);pointer-events:none}
+.tabs .tab.on:focus-visible:after{outline-color:var(--tab-current-ink)}
 .tab.on{color:var(--tab-current-ink);background:var(--stroke-active) left bottom/var(--stroke-active-width) var(--stroke-active-height) no-repeat,var(--tab-current-fill)}
 .pulse-strip{display:flex;align-items:center;gap:12px;padding:0 16px;font:var(--size-figure) var(--font-mono);white-space:nowrap;border-right:var(--border-hairline) solid var(--line-default);height:100%}
 /* AFTER LIFE: permanent faint RGB fringe; Glitch.tsx drives bursts of torn slices, channel split and scanline noise */
@@ -1642,13 +1650,15 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .bm-x{flex:none;width:26px;border:0;background:none;color:var(--text-muted);cursor:pointer;opacity:0}
 .bm-line:hover .bm-x,.bm-x:focus-visible{opacity:1}
 .bm-x:hover{color:var(--text-danger)}
-.tab-list{flex:1 1 0;min-width:0;display:flex;align-items:stretch;overflow:hidden}
-.tab-nav{flex:none;display:flex;align-items:stretch}
-.nav-b{display:flex;align-items:center;gap:6px;padding:0 10px;border:0;background:none;color:var(--text-label);font:inherit;font-size:var(--size-caption);letter-spacing:var(--tracking-meta);white-space:nowrap;cursor:pointer}
+.tab-list{flex:0 1 auto;min-width:0;display:flex;align-items:stretch;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
+/* its names give way before the room of the tabs and + does */
+.tab-nav{flex:none;max-width:calc(100% - 160px);margin-left:auto;display:flex;align-items:stretch}
+.nav-b{min-width:0;display:flex;align-items:center;gap:6px;padding:0 10px;border:0;background:none;color:var(--text-label);font:inherit;font-size:var(--size-caption);letter-spacing:var(--tracking-meta);white-space:nowrap;cursor:pointer}
 .nav-b:hover{color:var(--text-accent)}
-.nav-b .nm{max-width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--text-default)}
-.nav-b.star{font-size:var(--size-heading)}.nav-b.star.on{color:var(--text-accent)}
-.nav-offer{display:flex;align-items:stretch}.nav-offer .x{padding:0 6px 0 0}
+.nav-b:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-3px}
+.nav-b .nm{min-width:0;max-width:140px;overflow:hidden;text-overflow:ellipsis;color:var(--text-default)}
+.nav-b:is(.x,.star){flex:none}.nav-b.star{font-size:var(--size-heading)}.nav-b.star.on{color:var(--text-accent)}
+.nav-offer{min-width:0;display:flex;align-items:stretch}.nav-offer .x{margin-left:-6px;padding:0 6px}
 .nav-offer.request .nav-b:not(.x){color:var(--status-run-blocked)}
 .chat .pane-body>.chat-log,.chat .pane-body>.chat-down{grid-area:1/1}
 .chat-down{align-self:end;justify-self:center;z-index:2;margin-bottom:12px;padding:6px 14px;border:var(--border-hairline) solid var(--text-accent);background:var(--surface-terminal);color:var(--text-accent);font:inherit;font-size:var(--size-caption);letter-spacing:var(--tracking-meta);cursor:pointer}
