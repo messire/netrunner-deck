@@ -193,3 +193,39 @@ describe("the list", () => {
     expect(t.asked("b", "get")).toHaveLength(1);
   });
 });
+
+describe("records a node could not load", () => {
+  const broken = [{ id: "bot-9", reason: "bad json" }];
+  const same = () => ({ seq: 1, same: true, now_ms: Date.now() });
+  it("stay over an unchanged answer and an offline node, and go with a full answer", async () => {
+    const t = start();
+    await t.lists("a")[0].ok(answer(1, { broken }));
+    await t.lists("b")[0].ok(answer(1, { bots: [], broken: [{ id: "bot-9", reason: "no file" }] }));
+    await tick();
+    await t.lists("a")[1].ok(same());
+    expect([t.node("a")?.broken, t.node("b")?.broken[0].reason]).toEqual([broken, "no file"]);
+    t.link([server("a", "offline"), server("b")]);
+    expect(t.node("a")).toMatchObject({ error: "offline", broken });
+    t.link([server("a"), server("b")]);
+    await t.lists("a")[2].ok(same());
+    expect(t.node("a")).toMatchObject({ error: null, broken });
+    await tick();
+    await t.lists("a")[3].ok(answer(2, { broken: [] }));
+    expect(t.node("a")?.broken).toEqual([]);
+  });
+  it("an older server says nothing of them, or knows no bots: there are none", async () => {
+    const t = start();
+    for (const id of ["a", "b"]) await t.lists(id)[0].ok(answer(1, { broken }));
+    await tick();
+    await t.lists("a")[1].ok(answer(2));
+    await t.lists("b")[1].fail("unknown variant `list`");
+    expect([t.node("a")?.broken, t.node("b")?.broken]).toEqual([[], []]);
+  });
+  it("go with their node", async () => {
+    const t = start();
+    await t.lists("a")[0].ok(answer(1, { broken }));
+    t.link([server("b")]);
+    t.link([server("a"), server("b")]);
+    expect(t.node("a")?.broken).toEqual([]);
+  });
+});

@@ -1,6 +1,6 @@
 import { createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { api } from "./api";
-import { chatBot, moveConstruct, relayed, type Call, type ChatBot, type Construct, type ConstructNode, type RelayJob } from "./constructs";
+import { chatBot, moveConstruct, relayed, type Broken, type Call, type ChatBot, type Construct, type ConstructNode, type RelayJob } from "./constructs";
 import { unknownMethod } from "./ice";
 import { sourceError } from "./sources";
 import { tagId, type ServerView } from "./servers";
@@ -12,7 +12,7 @@ const NODES_EVERY = 45_000;
 
 export const constructCall: Call = (node, method, params) => api.machine<any>(node, `deck.construct.${method}`, params);
 
-interface ListReply { seq: number; same?: boolean; now_ms: number; bots?: Construct[]; /** Chats that wake themselves; an older server does not say. */ chats?: ChatBot[]; relays?: RelayJob[] }
+interface ListReply { seq: number; same?: boolean; now_ms: number; bots?: Construct[]; /** An older server does not say. */ broken?: Broken[]; /** Chats that wake themselves; an older server does not say. */ chats?: ChatBot[]; relays?: RelayJob[] }
 
 /** A node as it answered: its chats apart, still without the names of their tabs. */
 type Told = ConstructNode & { chats: ChatBot[] };
@@ -46,13 +46,13 @@ export function createConstructs(p: { servers: () => ServerView[]; askMove: (id:
       const at = Date.now();
       link.seq = r.seq;
       // An answer that was on its way when the node went down does not bring it back.
-      change(id, (n) => ({ ...n, at, error: offline(id) ? n.error : null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [], chats: r.chats ?? [] }));
+      change(id, (n) => ({ ...n, at, error: offline(id) ? n.error : null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [], broken: r.same ? n.broken : r.broken ?? [], chats: r.chats ?? [] }));
       for (const job of r.relays ?? [])
         void relayed({ call: constructCall, source: id, deck, job, nodes: nodes(), move: async (bot, from, to) => { await p.askMove(bot, from, to); return constructCall(to, "get", { id: bot }); } }).catch(() => { /* its server is gone: the agent hears that there */ });
     } catch (e) {
       if (!current()) return;
       const text = String(e), down = offline(id);
-      if (unknownMethod(text)) { link.nextAt = down ? 0 : Date.now() + OLD_EVERY; change(id, (n) => ({ ...n, old: true, error: down ? n.error : null, bots: [], chats: [] })); }
+      if (unknownMethod(text)) { link.nextAt = down ? 0 : Date.now() + OLD_EVERY; change(id, (n) => ({ ...n, old: true, error: down ? n.error : null, bots: [], broken: [], chats: [] })); }
       // It starts: not lost.
       else if (!text.includes("not_ready") && !/are starting/.test(text)) change(id, (n) => ({ ...n, error: sourceError(e) }));
       link.seq = null;
@@ -79,7 +79,7 @@ export function createConstructs(p: { servers: () => ServerView[]; askMove: (id:
   createEffect(() => {
     const now = shown();
     // The nodes follow the linked servers; one that is down keeps what it said last.
-    setNodes((had) => now.map((s) => ({ ...(had.find((n) => n.id === s.id) ?? { id: s.id, at: null, error: null, old: false, bots: [], chats: [], skew: 0 }), name: s.name })));
+    setNodes((had) => now.map((s) => ({ ...(had.find((n) => n.id === s.id) ?? { id: s.id, at: null, error: null, old: false, bots: [], broken: [], chats: [], skew: 0 }), name: s.name })));
     for (const id of links.keys()) if (!now.some((s) => s.id === id)) links.delete(id);
     for (const { id } of now) if (!links.has(id)) links.set(id, { seq: null, nextAt: 0, busy: false, again: false });
     refresh();

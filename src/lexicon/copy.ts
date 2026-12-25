@@ -527,6 +527,8 @@ export function buildWording(t: Terms) {
       noneHint: `+ ${actions.construct.new}: say what to watch, what to do and how often`,
       oldNodes: (names: string) => `${names}: its deck-server is too old for ${entities.construct.words}`,
       lostNodes: (names: string) => `no contact: ${names}`,
+      broken: (name: string) => `${name}: ${entities.construct.words} that could not be loaded`,
+      brokenStale: `Out of date: no contact with this ${node}, it said this last.`,
       periodTitle: "CHANGE PERIOD",
       periodHint: "5 min · 2 h · 1 d · or a cron line: 0 9 * * 1-5 Europe/Berlin",
       periodBad: "Not a period: 5 min, 2 h, or five cron fields (10 s at least).",
