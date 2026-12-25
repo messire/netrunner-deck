@@ -3,6 +3,13 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Bookmarks show a run's state as the ACTIVITY MATRIX does: FAILED has its cross, a run that waits for you its exclamation mark, UNKNOWN a dashed frame. The tooltip and what a screen reader says name the same state (#103).
+- Tabs: the tab of the run on screen stays in view when the window gets narrower, when BACK or an offered run appears and when the theme changes; where you scrolled the strip yourself, it stays. Scroll it with the wheel. + is always in reach, and the strip works from the keyboard: arrows, Home and End move, Enter opens (#105).
+- Enter held down no longer confirms the dialog that it has just opened (#105).
+- CONSTRUCTS: records that a node could not load are listed with their reason; the node no longer looks empty (#101).
+- CONSTRUCTS: removing a node while a command runs, or linking it again, no longer lets an old answer into the new list (#100).
+- `slack-tasks`: a note to the thread ("no MAIN is open", "an agent waits for you", "done without an answer") counts as said only when Slack has taken it. One that Slack refuses for now is tried again, up to four times in a little over an hour; one that may have arrived is not repeated, and CYBERWARE › LOG has the reason (#99).
+- `slack-tasks` no longer reads every finished task every five seconds, and with many bookmarks and runs Deck does far less work at each update (#102, #104).
 - Bookmarks: ☆ beside the tabs, or BOOKMARK in a run's menu, keeps a run at the top of the sidebar, a MAIN's worker too. Each shows its state and who started it. They are kept over a restart of Deck and find a run again that was closed and restored.
 - Deck no longer changes the run on screen by itself. Coming back to its window after a notification opened the run that notification was about; now that run is offered beside the tabs, and opens with a click. When the run on screen is closed, Deck goes to the one you looked at before, not to the one the server has in focus.
 - ← BACK beside the tabs goes to the run shown before this one, and on to the ones before that.
