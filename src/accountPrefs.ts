@@ -123,13 +123,18 @@ export function ordered<T extends { email: string }>(accounts: T[], order: strin
   return accounts.map((a, i) => ({ a, i })).sort((x, y) => at(x.a.email) - at(y.a.email) || x.i - y.i).map((x) => x.a);
 }
 
-/** A server's last auto-switch decision (`switched` in `deck.accounts.list`). */
-export interface Switched { at_ms: number; from: string | null; to: string | null; reason: string; continued: number; wait_until: string | null }
+/**
+ * A server's last auto-switch decision (`switched` in `deck.accounts.list`).
+ * `returned`: back to an account higher in the order that has room again
+ * (not said by an older deck-server, which never does that).
+ */
+export interface Switched { at_ms: number; from: string | null; to: string | null; reason: string; returned?: boolean; continued: number; wait_until: string | null }
 
 /** The notification text for a decision, or null when it was already shown. */
 export function switchNotice(serverName: string, s: Switched | undefined, seenAt: number | undefined, name: (email: string) => string): string | null {
   if (!s || !s.at_ms || s.at_ms === seenAt) return null;
   const from = s.from ? name(s.from) : "—";
   if (!s.to) return wording.alerts.quotaDepleted(serverName, from, s.wait_until && new Date(s.wait_until).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  if (s.returned) return wording.alerts.quotaRestored(serverName, from, name(s.to));
   return wording.alerts.quotaSwitched(serverName, from, name(s.to), s.continued);
 }

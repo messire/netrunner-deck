@@ -155,6 +155,9 @@ struct Agent {
     last_activity_ms: u64,
     /// After an account switch: send "continue" when `claude` runs again.
     continue_pending: bool,
+    /// The machine's login changed and this `claude` still runs on the one
+    /// before (`Some(true)`: AUTO-SWITCH changed it).
+    old_login: Option<bool>,
     /// "continue"s sent in a row after turns that ended on an API or
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
@@ -196,6 +199,7 @@ impl Agent {
         self.last_seq = None;
         self.held = None;
         self.not_yet = None;
+        self.old_login = None;
         self.answered.clear();
         let reset =
             json!({ "event": "deck.agent.reset", "data": { "pane_id": pane_id, "epoch": epoch } })
@@ -874,13 +878,6 @@ pub(crate) fn continue_cut_turns() -> usize {
     n
 }
 
-/// The switch did not happen: no "continue" is owed.
-pub(crate) fn forget_continues() {
-    for agent in registry().values_mut() {
-        agent.continue_pending = false;
-    }
-}
-
 /// At most this many "continue"s in a row after API or network failures.
 const MAX_API_RETRIES: u32 = 3;
 /// The wait before the n-th of them (n from 1): 30 s, 60 s, 90 s.
@@ -948,6 +945,15 @@ pub(crate) fn restart_all() {
     for agent in reg.values_mut().filter(|a| !a.epoch.is_empty()) {
         deliver(agent, line.clone());
     }
+}
+
+/// The machine's account changed: every agent starts `claude` again on it
+/// once it is idle; a turn under way ends on the login it started with.
+pub(crate) fn login_changed(auto: bool) {
+    for agent in registry().values_mut().filter(|a| !a.epoch.is_empty()) {
+        agent.old_login = Some(auto);
+    }
+    restart_all();
 }
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
@@ -1231,6 +1237,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
     if running {
+        agent.old_login = None;
         runs::came_up(pane_id, agent.tracker.session_id.as_deref());
     }
     if running && agent.continue_pending {
@@ -1239,7 +1246,19 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
             deliver(agent, op.to_line());
         }
     }
-    let limit = deck_agent::meter::limit_reached(&msg).is_some();
+    // What a host replays when it connects is no news. Nor does the limit of
+    // the login before say anything about the one now: such a turn only goes
+    // on after its restart, if AUTO-SWITCH moved the machine.
+    let mut limit = None;
+    if let Some(said) = deck_agent::meter::limit_reached(&msg) {
+        match agent.old_login {
+            Some(auto) => agent.continue_pending |= auto,
+            None if now_ms().saturating_sub(agent.linked_ms) >= SETTLE_MS => {
+                limit = Some(said.or(agent.tracker.meter.limit_resets_at));
+            }
+            None => {}
+        }
+    }
     if msg.get("type").and_then(Value::as_str) == Some("result") {
         if agent.tracker.meter.api_failed {
             schedule_api_retry(pane_id, agent);
@@ -1252,8 +1271,8 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         pump_signals(&mut reg);
     }
     drop(reg);
-    if limit {
-        crate::api::accounts::limit_reached();
+    if let Some(resets_at) = limit {
+        crate::api::accounts::limit_reached(resets_at.map(|s| s.saturating_mul(1000)));
     }
 }
 

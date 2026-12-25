@@ -3,6 +3,8 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- AUTO-SWITCH keeps to your order: when an identity higher in it has room again, the node goes back to it, not only when the current one is used up. It asks at the moment of the reset and switches only when fresh figures show room in both the 5h and the 7d quota; runs under way finish first, and constructs move along. An identity you switch to by hand is kept for 2 minutes, then the order counts again: to stay on it, move it up or switch AUTO-SWITCH off. Needs the updated deck-server.
+- A limit reported by a run that still works under the previous identity no longer makes AUTO-SWITCH leave the new one, and a construct refused at the limit goes on under the next identity instead of waiting for the reset of the old one. Needs the updated deck-server.
 - Bookmarks: ☆ beside the tabs, or BOOKMARK in a run's menu, keeps a run at the top of the sidebar, a MAIN's worker too. Each shows its state and who started it. They are kept over a restart of Deck and find a run again that was closed and restored.
 - Deck no longer changes the run on screen by itself. Coming back to its window after a notification opened the run that notification was about; now that run is offered beside the tabs, and opens with a click. When the run on screen is closed, Deck goes to the one you looked at before, not to the one the server has in focus.
 - ← BACK beside the tabs goes to the run shown before this one, and on to the ones before that.

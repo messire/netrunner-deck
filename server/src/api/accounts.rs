@@ -7,8 +7,8 @@
 //!
 //! * `deck.accounts.list` → `{schemaVersion, managed, signedIn,
 //!   activeAccountNumber, accounts: [{number, email, organizationName,
-//!   active, usageStatus, usage, lastGoodUsage}]}` (the shape of
-//!   `cswap list --json`);
+//!   active, usageStatus, usage, usageAt, lastGoodUsage}]}` (the shape
+//!   of `cswap list --json`, and when the figures were read);
 //! * `deck.accounts.switch {number}` → the list;
 //! * `deck.accounts.remove {number}` → the list;
 //! * `deck.accounts.login.start` → `{login_id, url}`;
@@ -30,21 +30,26 @@
 //! headless agent to start `claude` again at its next idle moment, so it
 //! runs under the new account.
 //!
-//! AUTO-SWITCH runs here, not in Deck: a background check every 30 s (the
-//! active account's usage is cached at most 30 s), and at once when a
-//! session's stream reports the plan's limit ([`limit_reached`]), switches
-//! to the next allowed account with room. After a switch that happened the
-//! next one waits 2 minutes; checks without a switch never wait. The last decision is the list's `switched`
-//! (`{at_ms, from, to, reason, continued, wait_until}`; `to: null` = no
-//! account had room, sessions wait until `wait_until`): the
-//! `deck.accounts.switched` event connected Decks pick up with the list.
+//! AUTO-SWITCH runs here, not in Deck, and once per machine, constructs
+//! included (`deck_accounts::autoswitch` decides and switches): every 30 s,
+//! at an account's reset, when a list Deck asked for calls for it, and at
+//! once when a session's stream reports the plan's limit
+//! ([`limit_reached`]). At the limit it goes to the next allowed account
+//! with room; while the active account has room, only back to one higher in
+//! the order that is shown to have room again. After every change of the
+//! login, the user's too, nothing is switched for 2 minutes. The last
+//! decision is the list's `switched` (`{at_ms, from, to, reason, returned,
+//! continued, wait_until}`; `returned` = back up the order, no limit was
+//! reached; `to: null` = no account had room, sessions wait until
+//! `wait_until`): the `deck.accounts.switched` event connected Decks pick up
+//! with the list.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use deck_accounts::autoswitch::{self, Settings};
-use deck_accounts::{Accounts, Curl};
+use deck_accounts::autoswitch::{self, AutoSwitch, Decision, Reason};
+use deck_accounts::{now_ms, Accounts, Curl};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.accounts.";
@@ -55,6 +60,11 @@ fn accounts() -> &'static Accounts<Curl> {
         let store = crate::config::config_dir().join("accounts");
         Accounts::new(deck_accounts::Paths::from_env(store), Curl::default())
     })
+}
+
+fn auto() -> &'static AutoSwitch {
+    static AUTO: OnceLock<AutoSwitch> = OnceLock::new();
+    AUTO.get_or_init(|| AutoSwitch::new(&accounts().paths().store))
 }
 
 /// The reply line for a `deck.accounts.*` or `deck.repos.list` request;
@@ -112,19 +122,20 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     };
     let failed = |e: String| ("accounts_error", e);
     let result: Result<Value, (&str, String)> = match method {
-        "list" => accounts().list().map(with_switched).map_err(failed),
+        "list" => accounts()
+            .list()
+            .inspect(|list| {
+                // Fresh figures: no need to wait for the next check.
+                if auto().due(list, now_ms()) {
+                    wake();
+                }
+            })
+            .map(with_switched)
+            .map_err(failed),
         "switch" => number().and_then(|n| {
             accounts()
                 .switch(n)
-                .inspect(|changed| {
-                    // The user's choice holds: AUTO-SWITCH waits its pause
-                    // before it may switch again (a limit reported by a
-                    // session still on the old login must not undo it).
-                    if changed.live_changed {
-                        last().at = Some(Instant::now());
-                    }
-                })
-                .map(restart_agents_if_changed)
+                .map(chosen_by_user)
                 .map(with_switched)
                 .map_err(failed)
         }),
@@ -140,7 +151,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 .unwrap_or(false);
             accounts()
                 .login_finish(&login, &code, activate)
-                .map(restart_agents_if_changed)
+                .map(chosen_by_user)
                 .map_err(failed)
         }),
         other => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
@@ -156,17 +167,13 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     )
 }
 
-fn settings_path() -> std::path::PathBuf {
-    accounts().paths().store.join("auto-switch.json")
-}
-
 fn settings_reply() -> Value {
-    let (s, configured) = autoswitch::load(&settings_path());
+    let (s, configured) = autoswitch::load(&auto().settings_path());
     json!({ "enabled": s.enabled, "order": s.order, "excluded": s.excluded, "configured": configured })
 }
 
 fn set_settings(params: &Value) -> Result<Value, String> {
-    let (mut s, _) = autoswitch::load(&settings_path());
+    let (mut s, _) = autoswitch::load(&auto().settings_path());
     if let Some(on) = params.get("enabled").and_then(Value::as_bool) {
         s.enabled = on;
     }
@@ -187,43 +194,59 @@ fn set_settings(params: &Value) -> Result<Value, String> {
     if let Some(excluded) = emails("excluded") {
         s.excluded = excluded;
     }
-    autoswitch::save(&settings_path(), &s.normalized())?;
+    autoswitch::save(&auto().settings_path(), &s.normalized())?;
     Ok(settings_reply())
 }
 
-/// The last auto-switch decision, and when its 2-minute pause ends.
-struct Last {
-    at: Option<Instant>,
-    event: Value,
-}
-
-fn last() -> std::sync::MutexGuard<'static, Last> {
-    static LAST: Mutex<Last> = Mutex::new(Last {
-        at: None,
-        event: Value::Null,
-    });
+/// The last auto-switch decision.
+fn last() -> std::sync::MutexGuard<'static, Value> {
+    static LAST: Mutex<Value> = Mutex::new(Value::Null);
     LAST.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn with_switched(mut list: Value) -> Value {
-    let event = last().event.clone();
+    let event = last().clone();
     if !event.is_null() {
         list["switched"] = event;
     }
     list
 }
 
-const CHECK_EVERY: Duration = Duration::from_secs(30);
-const PAUSE: Duration = Duration::from_secs(120);
-
 static TRIGGER: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
 
-/// A session's stream reported the plan's limit: check now (or after the
-/// pause), even if the usage figures do not show it yet.
-pub(crate) fn limit_reached() {
+/// Asks for a check now.
+fn wake() {
     if let Some(tx) = TRIGGER.get() {
         let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
     }
+}
+
+/// A session's stream reported the plan's limit (`until_ms`: its reset, if
+/// said): check now (or after the pause), even if the usage figures do not
+/// show it yet.
+pub(crate) fn limit_reached(until_ms: Option<u64>) {
+    auto().limit(now_ms(), until_ms);
+    wake();
+}
+
+/// The account new calls of Claude run on.
+pub(crate) fn active() -> Option<String> {
+    auto().active()
+}
+
+/// A construct's call that started on account `on` was refused at the plan's
+/// limit: the same switch as for a session, awaited, since the bot must know
+/// when to try again. `None`: soon, on another account.
+pub(crate) fn call_refused(on: Option<String>, until_ms: Option<u64>) -> Option<u64> {
+    if active() == on {
+        auto().limit(now_ms(), until_ms);
+        check();
+    }
+    if active() != on {
+        return None;
+    }
+    // In the pause the switch may still come right after it.
+    auto().paused_until(now_ms()).or(until_ms)
 }
 
 /// Starts this server's AUTO-SWITCH check (deck-server only).
@@ -232,94 +255,56 @@ pub(crate) fn start_auto_switch() {
     if TRIGGER.set(Mutex::new(tx)).is_err() {
         return;
     }
-    std::thread::spawn(move || {
-        let mut forced = false;
-        loop {
-            let pause_left = last()
-                .at
-                .map(|at| PAUSE.saturating_sub(at.elapsed()))
-                .filter(|d| !d.is_zero());
-            let wait = match (forced, pause_left) {
-                (true, Some(left)) => left,
-                _ => CHECK_EVERY,
-            };
-            match rx.recv_timeout(wait) {
-                Ok(()) => forced = true,
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
-            }
-            while rx.try_recv().is_ok() {
-                forced = true;
-            }
-            let paused = last().at.is_some_and(|at| at.elapsed() < PAUSE);
-            if paused {
-                continue;
-            }
-            check(forced);
-            forced = false;
+    std::thread::spawn(move || loop {
+        // At once after a start: a reset may have passed meanwhile.
+        check();
+        let wait = Duration::from_millis(auto().next_check_in(now_ms()));
+        if rx.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
+            return;
         }
+        while rx.try_recv().is_ok() {}
     });
 }
 
-fn now_ms() -> u64 {
-    deck_accounts::now_ms()
-}
-
 /// One AUTO-SWITCH decision.
-fn check(forced: bool) {
-    let (s, _) = autoswitch::load(&settings_path());
-    if !s.enabled {
-        return;
-    }
-    let Ok(list) = accounts().list() else {
-        return;
-    };
-    if list.get("signedIn").and_then(Value::as_bool) != Some(true) {
-        return;
-    }
-    if !forced && !autoswitch::active_exhausted(&list) {
-        return;
-    }
-    let from = autoswitch::active_email(&list);
-    let reason = if forced {
-        "a session reported the limit"
-    } else {
-        "usage at the limit"
-    };
-    let event = match autoswitch::next_account(&list, &s, forced) {
-        Some(n) => {
-            let continued = crate::api::agent::continue_cut_turns();
-            match accounts().switch(n) {
-                Ok(changed) => {
-                    // The pause after a switch: only a switch that happened starts it.
-                    last().at = Some(Instant::now());
-                    restart_agents_if_changed(changed);
-                    json!({ "at_ms": now_ms(), "from": from, "to": autoswitch::email_of(&list, n),
-                        "reason": reason, "continued": continued, "wait_until": null })
-                }
-                Err(err) => {
-                    crate::api::agent::forget_continues();
-                    tracing::warn!(%err, "auto-switch failed");
-                    return;
-                }
-            }
+fn check() {
+    let (decision, changed) = match auto().check(accounts(), now_ms()) {
+        Ok(done) => done,
+        Err(err) => {
+            tracing::warn!(%err, "auto-switch failed");
+            return;
         }
-        None => json!({ "at_ms": now_ms(), "from": from, "to": null, "reason": reason,
-            "continued": 0, "wait_until": autoswitch::earliest_reset(&list, &s) }),
     };
-    let mut l = last();
+    let mut continued = 0;
+    if let Some(changed) = changed {
+        // Back up the order no limit was reached: no turn was cut.
+        let returned = matches!(&decision, Decision::Move(m) if m.reason == Reason::Return);
+        if !returned {
+            continued = crate::api::agent::continue_cut_turns();
+        }
+        if changed.live_changed {
+            crate::api::agent::login_changed(true);
+        }
+    }
+    let Some(event) = decision.event(now_ms(), continued) else {
+        return;
+    };
+    let mut last = last();
     // Still nothing free, as before: the same decision, not a new one.
-    let same = |k: &str| l.event.get(k) == event.get(k);
+    let same = |k: &str| last.get(k) == event.get(k);
     if event["to"].is_null() && same("to") && same("from") && same("wait_until") {
         return;
     }
     tracing::info!(%event, "auto-switch");
-    l.event = event;
+    *last = event;
 }
 
-fn restart_agents_if_changed(changed: deck_accounts::Changed) -> Value {
+/// The user changed the login: agents start again under it, and AUTO-SWITCH
+/// takes note at once, so its pause counts from now.
+fn chosen_by_user(changed: deck_accounts::Changed) -> Value {
     if changed.live_changed {
-        crate::api::agent::restart_all();
+        crate::api::agent::login_changed(false);
+        wake();
     }
     changed.result
 }

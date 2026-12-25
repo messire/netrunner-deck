@@ -708,6 +708,8 @@ export function buildWording(t: Terms) {
       complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
+      /** AUTO-SWITCH went back up the order: no quota was reached. */
+      quotaRestored: (where: string, from: string, to: string) => `${where}: ${to} has room again · switched back from ${from}`,
       quotaDepleted: (where: string, from: string, until: string | null) => `${where}: ${from} reached its ${quota} and no other ${identity} has room${tail(until && `until ${until}`)}`,
     },
 

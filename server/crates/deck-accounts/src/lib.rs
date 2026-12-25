@@ -109,6 +109,26 @@ pub fn usage_ttl(is_active: bool) -> Duration {
         USAGE_TTL
     }
 }
+
+/// When usage figures that name a reset are worth asking for again (ms).
+/// One second later than said: [`parse_rfc3339`] drops the fraction.
+fn reset_due_ms(resets_at: &str) -> Option<u64> {
+    u64::try_from(parse_rfc3339(resets_at)?)
+        .ok()
+        .map(|s| (s + 1) * 1000)
+}
+
+/// Every reset the figures name (5 hours, week, one model's), as
+/// [`reset_due_ms`].
+fn resets(usage: &Value) -> Vec<u64> {
+    let windows = ["fiveHour", "sevenDay"].iter().filter_map(|w| usage.get(w));
+    let scoped = usage.get("scoped").and_then(Value::as_array);
+    windows
+        .chain(scoped.into_iter().flatten())
+        .filter_map(|w| str_of(w, "resetsAt").and_then(reset_due_ms))
+        .collect()
+}
+
 /// A sign-in that was started but not finished is forgotten after this.
 const LOGIN_TTL: Duration = Duration::from_secs(30 * 60);
 /// Tokens this close to expiry count as expired.
@@ -307,6 +327,23 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146097 + doe - 719468;
     Some(days * 86400 + h * 3600 + mi * 60 + sec as i64 - offset)
+}
+
+/// Seconds since the epoch as an RFC 3339 time (UTC).
+pub fn format_rfc3339(s: i64) -> String {
+    let (days, t) = (s.div_euclid(86400), s.rem_euclid(86400));
+    // The civil date from days (Howard Hinnant's algorithm).
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = yoe + era * 400 + i64::from(m <= 2);
+    let (h, mi, sec) = (t / 3600, t % 3600 / 60, t % 60);
+    format!("{y:04}-{m:02}-{day:02}T{h:02}:{mi:02}:{sec:02}+00:00")
 }
 
 /// "6d 4h", "12h 26m", "40m": the time left until `resets_at`.
@@ -517,15 +554,22 @@ impl Slot {
     }
 }
 
+/// Times here are the wall clock's (ms): a machine that slept must not take
+/// figures from before its sleep for new ones, and the monotonic clock may
+/// stand still meanwhile.
 #[derive(Default)]
 struct UsageCache {
-    at: Option<Instant>,
+    /// When the endpoint was last asked, whatever came of it.
+    asked_ms: Option<u64>,
+    /// When `usage` was read from the endpoint; `None` for figures of an
+    /// earlier run.
+    taken_ms: Option<u64>,
     usage: Option<Value>,
     last_good: Option<Value>,
     status: String,
     /// The endpoint refused (429 or its own failure): not asked again
     /// before this.
-    retry_at: Option<Instant>,
+    retry_ms: Option<u64>,
     /// Refusals in a row.
     fails: u32,
 }
@@ -793,18 +837,23 @@ impl<H: Http> Accounts<H> {
     }
 
     /// Every account with its usage, as `cswap list --json` prints it, plus
-    /// `managed` and `signedIn` (a live login exists).
+    /// `managed`, `signedIn` (a live login exists) and each account's
+    /// `usageAt` (ms: when its figures were read; null when not known).
     pub fn list(&self) -> Result<Value> {
+        self.list_at(now_ms())
+    }
+
+    /// [`Self::list`] at a given time.
+    pub fn list_at(&self, now: u64) -> Result<Value> {
         let (active, slots, signed_in) = {
             let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
             self.reconcile()?
         };
-        let now = now_ms();
         let now_s = (now / 1000) as i64;
         let mut accounts = Vec::new();
         for slot in &slots {
             let is_active = active == Some(slot.number);
-            let (usage, last_good, status) = self.usage_of(slot, is_active, now);
+            let (usage, last_good, status, taken) = self.usage_of(slot, is_active, now);
             let org = str_of(slot.account(), "organizationName");
             accounts.push(json!({
                 "number": slot.number,
@@ -813,6 +862,7 @@ impl<H: Http> Accounts<H> {
                 "active": is_active,
                 "usageStatus": status,
                 "usage": usage.map(|u| refresh_countdowns(&u, now_s)),
+                "usageAt": taken,
                 "lastGoodUsage": last_good.map(|u| refresh_countdowns(&u, now_s)),
             }));
         }
@@ -827,20 +877,32 @@ impl<H: Http> Accounts<H> {
 
     /// Usage of one account, from the cache or the endpoint. While the
     /// endpoint refuses, or the inactive account's token has expired, the
-    /// last known figures are served with status `stale`.
+    /// last known figures are served with status `stale`. Figures whose
+    /// window was reset since are asked for anew, whatever their age; not
+    /// while the endpoint refuses.
     fn usage_of(
         &self,
         slot: &Slot,
         is_active: bool,
         now: u64,
-    ) -> (Option<Value>, Option<Value>, String) {
+    ) -> (Option<Value>, Option<Value>, String, Option<u64>) {
+        let answer = |c: &UsageCache| {
+            let (usage, last_good) = (c.usage.clone(), c.last_good.clone());
+            (usage, last_good, c.status.clone(), c.taken_ms)
+        };
         {
             let cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(c) = cache.get(&slot.number) {
-                let fresh = c.at.is_some_and(|at| at.elapsed() < usage_ttl(is_active));
-                let waiting = c.retry_at.is_some_and(|at| Instant::now() < at);
+                let ttl = usage_ttl(is_active).as_millis() as u64;
+                let fresh = c.asked_ms.is_some_and(|at| {
+                    let reset = |u| resets(u).iter().any(|r| at < *r && *r <= now);
+                    at <= now && now - at < ttl && !c.usage.as_ref().is_some_and(reset)
+                });
+                // Longer than any wait there is: the clock was set back.
+                let longest = MAX_RETRY_AFTER.as_millis() as u64;
+                let waiting = c.retry_ms.is_some_and(|at| now < at && at - now <= longest);
                 if fresh || waiting {
-                    return (c.usage.clone(), c.last_good.clone(), c.status.clone());
+                    return answer(c);
                 }
             }
         }
@@ -848,7 +910,7 @@ impl<H: Http> Accounts<H> {
         let email = slot.email();
         let mut cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
         let c = cache.entry(slot.number).or_default();
-        c.at = Some(Instant::now());
+        c.asked_ms = Some(now);
         if c.last_good.is_none() {
             c.last_good = self.saved_usage(email);
         }
@@ -856,7 +918,8 @@ impl<H: Http> Accounts<H> {
             Ok(usage) => {
                 c.status = "ok".into();
                 c.fails = 0;
-                c.retry_at = None;
+                c.retry_ms = None;
+                c.taken_ms = Some(now);
                 if let Some(u) = &usage {
                     if c.last_good.as_ref() != Some(u) {
                         self.save_usage(email, u);
@@ -867,7 +930,8 @@ impl<H: Http> Accounts<H> {
             }
             Err(NoUsage::Busy(retry_after)) => {
                 c.fails = c.fails.saturating_add(1);
-                c.retry_at = Some(Instant::now() + usage_backoff(c.fails, retry_after, is_active));
+                let wait = usage_backoff(c.fails, retry_after, is_active);
+                c.retry_ms = Some(now + wait.as_millis() as u64);
                 c.status = "stale".into();
                 c.usage = c.last_good.clone();
             }
@@ -880,7 +944,7 @@ impl<H: Http> Accounts<H> {
                 c.usage = None;
             }
         }
-        (c.usage.clone(), c.last_good.clone(), c.status.clone())
+        answer(c)
     }
 
     fn fetch_usage(
@@ -1002,9 +1066,26 @@ impl<H: Http> Accounts<H> {
 
     /// Makes account `number` the machine's login.
     pub fn switch(&self, number: u32) -> Result<Changed> {
+        let changed = self.switch_if(number, now_ms(), |_| true)?;
+        Ok(changed.expect("no condition"))
+    }
+
+    /// [`Self::switch`], if `still` holds for the account that is the login
+    /// at that moment: asked under the lock every change of the login takes,
+    /// so nothing comes between the question and the switch. `None`: it did
+    /// not, nothing was changed.
+    pub fn switch_if(
+        &self,
+        number: u32,
+        now: u64,
+        still: impl FnOnce(Option<u32>) -> bool,
+    ) -> Result<Option<Changed>> {
         let changed = {
             let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
             let (active, slots, _) = self.reconcile()?;
+            if !still(active) {
+                return Ok(None);
+            }
             let target = slots
                 .iter()
                 .find(|s| s.number == number)
@@ -1028,10 +1109,10 @@ impl<H: Http> Accounts<H> {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&number);
-        Ok(Changed {
-            result: self.list()?,
+        Ok(Some(Changed {
+            result: self.list_at(now)?,
             live_changed: changed,
-        })
+        }))
     }
 
     /// Drops an account from the store (not the active one: switch first).

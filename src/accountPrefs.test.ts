@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { accountsMode, legacyAutoSwitch, markMigrated, migrationFor, nextAccount, ordered, setLocalAutoSwitch, switchNotice } from "./accountPrefs";
+import { LEXICON_IDS } from "./lexicon";
+import { wordingFor } from "./lexicon/copy";
 
 const store = new Map<string, string>();
 beforeEach(() => {
@@ -31,6 +33,11 @@ describe("auto-switch on the server", () => {
     expect(switchNotice("box", s, 5, name)).toBeNull();
     expect(switchNotice("box", undefined, 0, name)).toBeNull();
     expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its quota and no other identity has room/);
+  });
+  it("says why it went back, in every lexicon", () => {
+    const s = { at_ms: 5, from: "c@x", to: "a@x", reason: "an account higher in the order has room again", returned: true, continued: 0, wait_until: null };
+    expect(switchNotice("box", s, 0, (e) => e)).toBe("box: a@x has room again · switched back from c@x");
+    for (const id of LEXICON_IDS) expect(wordingFor(id).alerts.quotaRestored("box", "c@x", "a@x"), id).toMatch(/a@x has room again .* c@x$/);
   });
 });
 

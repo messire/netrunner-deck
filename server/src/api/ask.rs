@@ -209,6 +209,9 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     Ok(command)
 }
 
+/// Why a call has to wait when the plan's limit refused it.
+pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
+
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
 fn run(
@@ -309,7 +312,7 @@ fn run(
     }
     if let Some(at) = limited {
         return Err(AskError::Later {
-            reason: "the account's usage limit is reached".into(),
+            reason: AT_LIMIT.into(),
             until_ms: at.map(|s| s.saturating_mul(1000)),
         });
     }
