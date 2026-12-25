@@ -193,6 +193,7 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
+    crate::ask_for_artifacts(&mut command);
     if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
     }
