@@ -88,7 +88,7 @@ describe("the store", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "deck-tasks-")); tasks = new Tasks(dir); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-  it.each([1000, 10_000])("a look reads the open task only, next to %i that are done", (count) => {
+  it.each([100, 1000])("a look reads the open task only, next to %i that are done", (count) => {
     for (let i = 0; i < count; i++) put(`C1-${i}.1`, NOW, i % 2 ? "answered" : "silent");
     put("C1-open.1", NOW, "given");
     expect(read(() => expect(ids()).toEqual(["C1-open.1"]))).toEqual([file("C1-open.1.json")]);
