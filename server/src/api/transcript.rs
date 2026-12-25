@@ -111,29 +111,30 @@ pub(crate) fn follow(
     loops.follow(&mut file, len)
 }
 
+/// The end of the conversation of `session_id` on disk, up to 4 MiB.
+fn tail(session_id: &str) -> Option<String> {
+    let mut file = std::fs::File::open(find(session_id)?).ok()?;
+    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
+    file.seek(SeekFrom::Start(len.saturating_sub(MAX_CHUNK)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.take(MAX_CHUNK).read_to_end(&mut bytes).ok()?;
+    Some(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// The reply that ended the last finished turn of `session_id`.
+pub(crate) fn last_reply(session_id: &str) -> Option<String> {
+    deck_agent::meter::last_reply(&tail(session_id)?)
+}
+
 /// Which of `needles` the conversation of `session_id` holds on disk (in
 /// its last 4 MiB): what its `claude` has taken in for good. Asked before
 /// a worker signal is sent a second time (`api/agent.rs`), so a restart
 /// between the first send and its echo does not put it there twice.
 pub(crate) fn holds(session_id: &str, needles: &[String]) -> Vec<String> {
-    let Some(path) = find(session_id) else {
+    let Some(text) = tail(session_id) else {
         return Vec::new();
     };
-    let Ok(mut file) = std::fs::File::open(path) else {
-        return Vec::new();
-    };
-    let len = file.metadata().map(|m| m.len()).unwrap_or(0);
-    if file
-        .seek(SeekFrom::Start(len.saturating_sub(MAX_CHUNK)))
-        .is_err()
-    {
-        return Vec::new();
-    }
-    let mut bytes = Vec::new();
-    if file.take(MAX_CHUNK).read_to_end(&mut bytes).is_err() {
-        return Vec::new();
-    }
-    let text = String::from_utf8_lossy(&bytes);
     needles
         .iter()
         .filter(|n| text.contains(n.as_str()))

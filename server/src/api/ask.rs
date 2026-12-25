@@ -169,6 +169,15 @@ fn missing(whole: &Whole, init: &Value) -> Result<(), AskError> {
     Ok(())
 }
 
+/// `claude -p` counts as an SDK host, where Claude Code leaves the claude.ai
+/// Artifact tools off unless asked; a chat and a whole Claude Code want them.
+/// An explicit CLAUDE_CODE_ARTIFACT (e.g. 0) in the environment wins.
+pub(crate) fn with_artifact_tools(command: &mut Command) {
+    if std::env::var_os("CLAUDE_CODE_ARTIFACT").is_none() {
+        command.env("CLAUDE_CODE_ARTIFACT", "1");
+    }
+}
+
 fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     let program =
         claude().ok_or_else(|| AskError::Failed("Claude Code is not on this node".into()))?;
@@ -193,6 +202,7 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
+    with_artifact_tools(&mut command);
     if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
     }

@@ -507,12 +507,23 @@ fn last_result(pane_id: &str, params: &Value) -> Reply {
             crate::api::orchestra::store().seen(owner, &[pane_id.to_string()], false);
         }
     }
+    let session = agent.tracker.session_id.clone();
+    let mut text = agent.tracker.meter.last_result.clone();
+    let (status, turn) = (agent.tracker.status().as_str(), agent.tracker.meter.turns);
+    drop(reg);
+    // A host that started again (a server update) has seen no turn end yet;
+    // the conversation on disk has.
+    if text.is_none() {
+        text = session
+            .as_deref()
+            .and_then(crate::api::transcript::last_reply);
+    }
     Ok(json!({
         "pane_id": pane_id,
-        "session_id": agent.tracker.session_id,
-        "status": agent.tracker.status().as_str(),
-        "text": agent.tracker.meter.last_result,
-        "turn": agent.tracker.meter.turns,
+        "session_id": session,
+        "status": status,
+        "text": text,
+        "turn": turn,
     }))
 }
 
