@@ -257,6 +257,55 @@ impl Meter {
     }
 }
 
+/// The reply that ended the last finished turn in a transcript (or its
+/// end): the last words of the assistant in a message that calls no tool.
+/// Each block of a message is a line of its own there.
+pub fn last_reply(jsonl: &str) -> Option<String> {
+    let mut calls: Vec<String> = Vec::new();
+    // The message the reply is in, and its texts, the last one first.
+    let mut reply: Option<String> = None;
+    let mut texts: Vec<String> = Vec::new();
+    for line in jsonl.lines().rev().filter(|l| l.contains("\"assistant\"")) {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v["type"].as_str() != Some("assistant") || v["isSidechain"].as_bool() == Some(true) {
+            continue;
+        }
+        let id = v
+            .pointer("/message/id")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if reply.as_deref().is_some_and(|r| r != id || r.is_empty()) {
+            break;
+        }
+        let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else {
+            continue;
+        };
+        if blocks
+            .iter()
+            .any(|b| b["type"].as_str() == Some("tool_use"))
+            || v.pointer("/message/stop_reason").and_then(Value::as_str) == Some("tool_use")
+        {
+            calls.push(id.to_string());
+        }
+        if calls.iter().any(|c| c == id) {
+            continue;
+        }
+        let words = blocks
+            .iter()
+            .filter_map(|b| b["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !words.trim().is_empty() {
+            reply = Some(id.to_string());
+            texts.push(words);
+        }
+    }
+    texts.reverse();
+    reply.map(|_| texts.join("\n\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -460,5 +509,32 @@ mod tests {
         assert!(!m.turn_failed);
         m.observe(&json!({"type":"result","is_error":false,"result":"ok"}));
         assert!(!m.turn_failed);
+    }
+
+    #[test]
+    fn the_last_reply_is_found_in_the_transcript() {
+        let says = |id: &str, block: Value| {
+            json!({"type":"assistant","message":{"id":id,"content":[block]}}).to_string()
+        };
+        let text = |t: &str| json!({"type":"text","text":t});
+        let aside = json!({"type":"assistant","isSidechain":true,"message":{"id":"s","content":[text("a helper")]}});
+        let lines = [
+            "cut off\"}".to_string(),
+            says("0", text("An older one.")),
+            says("a", text("Done: **all** green.")),
+            says("a", text("Next?")),
+            json!({"type":"user","message":{"content":"and now?"}}).to_string(),
+            says("b", text("Let me look.")),
+            says(
+                "b",
+                json!({"type":"tool_use","id":"t","name":"Bash","input":{}}),
+            ),
+            aside.to_string(),
+        ];
+        assert_eq!(
+            last_reply(&lines.join("\n")).as_deref(),
+            Some("Done: **all** green.\n\nNext?")
+        );
+        assert_eq!(last_reply(&lines[5..].join("\n")), None);
     }
 }

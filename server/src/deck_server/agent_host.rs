@@ -644,12 +644,7 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
         for var in deck_agent::meter::PROVIDER_ENV {
             command.env_remove(var);
         }
-        // `claude -p` counts as an SDK host, where Claude Code leaves the
-        // claude.ai Artifact tool off unless asked; a chat pane wants it.
-        // An explicit CLAUDE_CODE_ARTIFACT (e.g. 0) in the environment wins.
-        if std::env::var_os("CLAUDE_CODE_ARTIFACT").is_none() {
-            command.env("CLAUDE_CODE_ARTIFACT", "1");
-        }
+        crate::api::ask::with_artifact_tools(&mut command);
         match command.spawn() {
             Ok(child) => return Ok(child),
             Err(err) if err.kind() == io::ErrorKind::NotFound => last = Some(err),
