@@ -4,7 +4,7 @@ import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
 import type { Constructs as Store } from "../constructStore";
 import { constructCall } from "../constructStore";
-import { grouped, lastOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, span, type Act, type ConstructDetails, type ConstructRun, type Group, type Placed } from "../constructs";
+import { brokenOf, grouped, lastOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, span, type Act, type ConstructDetails, type ConstructRun, type Group, type Placed } from "../constructs";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -34,6 +34,7 @@ export default function Constructs(p: Props) {
   const w = () => wording.constructs;
   const nodes = p.store.nodes;
   const groups = kept(() => grouped(nodes()), "id");
+  const broken = kept(() => brokenOf(nodes()), "id");
   const [folded, setFolded] = createSignal<Record<string, boolean>>(JSON.parse(read(FOLDED) ?? "{}"));
   const fold = (g: Group) => { const next = { ...folded(), [g]: !folded()[g] }; setFolded(next); write(FOLDED, JSON.stringify(next)); };
   const [now, setNow] = createSignal(Date.now());
@@ -101,15 +102,22 @@ export default function Constructs(p: Props) {
     <>
       <DockHead tab="constructs" />
       <div class="hk-list ct-list">
+        <For each={broken()}>{(n) => (
+          <section class="ct-broken" tabindex="0" aria-label={w().broken(n.name)}>
+            <Notice tone="danger">✕ {w().broken(n.name)}</Notice>
+            <Show when={n.stale}><p class="micro ct-note">{w().brokenStale}</p></Show>
+            <ul><For each={n.records}>{(r) => <li><b>{r.id}</b> — {r.reason}</li>}</For></ul>
+          </section>
+        )}</For>
         <For each={groups()}>{(g) => (
           <section class={`ct-group is-${g.id}`} aria-label={w().groups[g.id]}>
             <button type="button" class="ct-gh" aria-expanded={!folded()[g.id]} onClick={() => fold(g.id)}><span aria-hidden="true">{folded()[g.id] ? "▸" : "▾"}</span> {w().groups[g.id]} <b>{g.items.length}</b></button>
             <Show when={!folded()[g.id]}><For each={g.items}>{(x) => <Bot x={x} />}</For></Show>
           </section>
         )}</For>
-        <Show when={!groups().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
+        <Show when={!groups().length && !broken().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
         <Show when={names((n) => n.old)}>{(t) => <p class="micro ct-note">{w().oldNodes(t())}</p>}</Show>
-        <Show when={names((n) => n.error !== null && !n.bots.length)}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
+        <Show when={names((n) => n.error !== null && !n.bots.length && !n.broken.length)}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
       </div>
       <div class="dock-foot"><Button size="compact" onClick={() => setMaking(true)} title={w().newHint} icon="+">{lexicon.actions.construct.new}</Button></div>
 

@@ -2,7 +2,8 @@
  * The browser stand-in's bots (`?constructs=1`, src/tauri.ts): two nodes that answer
  * `deck.construct.*` with the reference bots of #76. `?constructs=many`: a hundred of them,
  * with long names. `?constructs=chats`: two chats that wake themselves too. `?constructs=whole`: one that is a whole
- * Claude Code. `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes),
+ * Claude Code. `?constructs=broken`: records that could not be loaded, one id on both nodes.
+ * `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes), `__deckBotsBroken`,
  * `__deckBotsDown` (ids of nodes that do not answer), `__deckBotsOld`.
  */
 type Bot = Record<string, any>;
@@ -37,6 +38,10 @@ export function constructsScene(kind: string) {
   const chat = (pane_id: string, cron: string, o: Bot = {}) => ({ pane_id, session_id: `s-${pane_id}`, status: "idle", connected: true, failed: false, last_ms: ago(42), jobs: [{ id: "1a2b3c4d", cron, prompt: "/review", created_ms: Date.now() - day / 4, ends_ms: Date.now() + 6.75 * day }], ...o });
   const chats: Record<string, Bot[]> = kind === "chats" ? { local: [chat("w1:p1", "* * * * *"), chat("w1:p2", "*/5 * * * *", { status: "blocked" })], vps: [] } : { local: [], vps: [] };
   w.__deckChatBots = chats;
+  w.__deckBotsBroken = kind === "broken" ? {
+    local: [{ id: "bot-9", reason: "bot.json: expected `,` or `}` at line 7 column 3" }],
+    vps: [{ id: "bot-9", reason: "bot.json: No such file or directory (os error 2)" }, { id: "bot-a4f1c09e", reason: `state.json: invalid type: string "soon", expected u64 at line 1 column 212, in /home/me/.local/share/deck-server/constructs/${"a-folder-with-a-long-name-".repeat(6)}/state.json` }],
+  } : {};
   w.__deckBots = nodes; w.__deckBotsDown ??= []; w.__deckBotsOld ??= [];
   let seq = 1;
   return async (server: string, method: string, p: Record<string, any>): Promise<unknown> => {
@@ -45,7 +50,7 @@ export function constructsScene(kind: string) {
     if (w.__deckBotsDown.includes(own)) throw new Error("the link is closed");
     const list = nodes[own];
     const m = method.slice("deck.construct.".length);
-    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), chats: structuredClone(chats[own]), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own) };
+    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), broken: w.__deckBotsBroken[own], chats: structuredClone(chats[own]), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own) };
     if (m === "relay.take") { const at = w.__deckRelays.findIndex((r: any) => r.id === p.relay_id); return { taken: at >= 0 && !!w.__deckRelays.splice(at, 1) }; }
     if (m === "relay.answer") { w.__deckRelayed = p; return { known: true }; }
     if (m === "node") return { contract: 1, programs_allowed: own === "vps", reason: null };
