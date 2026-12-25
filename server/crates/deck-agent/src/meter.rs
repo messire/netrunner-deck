@@ -32,7 +32,7 @@ pub fn runtime_prompt(server: &str, main: bool) -> String {
         ""
     } else {
         "Without being asked, when a task splits into independent parts that each take real work, \
-start one session per part, as many as there are parts (five incidents are five sessions, not two; over the \
+start one session per part, as many as there are parts (five reports are five sessions, not two; over the \
 limit, start the next when one is done), `work wait` for all and give one combined \
 result at the end. Asked to split or delegate, use these sessions, which the user sees, \
 not built-in subagents. Keep small or dependent steps to yourself or your built-in subagents. "

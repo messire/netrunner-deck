@@ -88,11 +88,11 @@ describe("harness sync", () => {
 
   it("finds a new object the other machine already has under another id", () => {
     const o = (id: string, hash: string, scope = "") => ({ id, scope, kind: id.replace(/^@[^:]+:/, "").split("/")[0], name: id.slice(id.lastIndexOf("/") + 1), hash, mtime_ms: 0 });
-    const nr = [row("skill/sql", "newhere", "push", "h1", null), row("skill/ir", "newhere", "push", "h2", null), row("skill/x", "newhere", "push", "h3", null)];
-    const right = [o("@elly:skill/sql", "h1", "elly"), o("@elly:skill/IR", "zz", "elly"), o("skill/old-name", "h3")];
+    const nr = [row("skill/sql", "newhere", "push", "h1", null), row("skill/pr", "newhere", "push", "h2", null), row("skill/x", "newhere", "push", "h3", null)];
+    const right = [o("@team:skill/sql", "h1", "team"), o("@team:skill/PR", "zz", "team"), o("skill/old-name", "h3")];
     expect(elsewhereOf(nr, [], right)).toEqual({
-      "skill/sql": { id: "@elly:skill/sql", scope: "elly", name: "sql", same: true },
-      "skill/ir": { id: "@elly:skill/IR", scope: "elly", name: "IR", same: false },
+      "skill/sql": { id: "@team:skill/sql", scope: "team", name: "sql", same: true },
+      "skill/pr": { id: "@team:skill/PR", scope: "team", name: "PR", same: false },
       "skill/x": { id: "skill/old-name", scope: "", name: "old-name", same: true },
     });
   });

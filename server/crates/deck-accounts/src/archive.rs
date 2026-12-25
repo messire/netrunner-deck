@@ -1056,7 +1056,7 @@ mod tests {
     #[test]
     fn workspaces_in_reads_herdr_session_shape() {
         let v = json!({ "workspaces": [
-            { "id": "w8", "custom_name": "b1-vu4", "identity_cwd": "C:\\Users\\me\\.herdr\\worktrees\\Atlas\\feature-x\\",
+            { "id": "w8", "custom_name": "my-space", "identity_cwd": "C:\\Users\\me\\.herdr\\worktrees\\Atlas\\feature-x\\",
               "worktree_space": { "label": "feature-x", "repo_root": "\\\\?\\C:\\Workspace\\Atlas", "checkout_path": "C:/Users/me/.herdr/worktrees/Atlas/feature-x", "is_linked_worktree": true },
               "tabs": [ { "custom_name": "main", "panes": { "1": { "cwd": "C:\\x\\", "agent_session": { "source": "herdr:claude", "agent": "claude", "kind": "id", "value": "aaaa" } } } },
                         { "custom_name": "shell", "panes": { "2": { "cwd": "C:\\x\\" } } } ] },
@@ -1066,7 +1066,7 @@ mod tests {
         assert_eq!(ws.len(), 1, "shell-only workspaces are skipped");
         let w = &ws[0];
         assert_eq!(w.key, "aaaa");
-        assert_eq!(w.label, "b1-vu4");
+        assert_eq!(w.label, "my-space");
         assert_eq!(w.branch.as_deref(), Some("feature-x"));
         assert_eq!(w.repo_name.as_deref(), Some("Atlas"));
         assert_eq!(w.repo_root.as_deref(), Some(r"C:\Workspace\Atlas"));
@@ -1126,11 +1126,11 @@ mod tests {
             "cut line\"}\n",
             r#"{"type":"ai-title","aiTitle":"old","sessionId":"s"}"#,
             "\n",
-            r#"{"type":"ai-title","aiTitle":"Разбор алертов","sessionId":"s"}"#,
+            r#"{"type":"ai-title","aiTitle":"Разбор тестов","sessionId":"s"}"#,
             "\n",
             r#"{"type":"user","message":{"content":"about \"ai-title\" lines"}}"#,
         );
-        assert_eq!(title_in(ai).as_deref(), Some("Разбор алертов"));
+        assert_eq!(title_in(ai).as_deref(), Some("Разбор тестов"));
         let custom = format!(
             "{}\n{ai}",
             r#"{"type":"custom-title","customTitle":"Mine","sessionId":"s"}"#

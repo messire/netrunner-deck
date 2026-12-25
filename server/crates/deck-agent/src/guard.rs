@@ -443,15 +443,32 @@ pub struct Replacement {
     pub tools: String,
     /// What the agent is told to do instead.
     pub instead: String,
+    /// Holds only for calls whose input has one of these values in a field of
+    /// that name (a regex); `None`: for every call.
+    pub only: Option<(String, Vec<String>)>,
+}
+
+impl Replacement {
+    fn covers(&self, tool: &str, input: &Value) -> bool {
+        let whole = |pattern: &str, s: &str| {
+            Regex::new(&format!("^(?:{pattern})$")).is_ok_and(|r| r.is_match(s))
+        };
+        whole(&self.tools, tool)
+            && self.only.as_ref().is_none_or(|(field, values)| {
+                input.as_object().is_some_and(|o| {
+                    o.iter().any(|(k, v)| {
+                        v.as_str().is_some_and(|v| values.iter().any(|x| x == v)) && whole(field, k)
+                    })
+                })
+            })
+    }
 }
 
 /// The refusal of a call that a plugin does in its place. Not an ICE rule:
 /// nothing is wrong with the call, so the session is not locked, and it
 /// holds with ICE switched off.
-pub fn replaced(replacements: &[Replacement], tool: &str) -> Option<Verdict> {
-    let r = replacements.iter().find(|r| {
-        Regex::new(&format!("^(?:{})$", r.tools)).is_ok_and(|tools| tools.is_match(tool))
-    })?;
+pub fn replaced(replacements: &[Replacement], tool: &str, input: &Value) -> Option<Verdict> {
+    let r = replacements.iter().find(|r| r.covers(tool, input))?;
     Some(Verdict {
         action: Some(Action::Deny),
         rule: Some(format!("plugin:{}", r.plugin)),
@@ -520,17 +537,38 @@ mod tests {
             plugin: "me.chat".into(),
             tools: "(?i)mcp__.*chat.*__send".into(),
             instead: "run send.mjs".into(),
+            only: None,
         }];
-        let v = replaced(&list, "mcp__claude_ai_Chat__send").unwrap();
+        let none = json!({});
+        let v = replaced(&list, "mcp__claude_ai_Chat__send", &none).unwrap();
         assert_eq!(v.action, Some(Action::Deny));
         assert_eq!(v.reason, "run send.mjs");
-        assert_eq!(replaced(&list, "mcp__claude_ai_Chat__send_later"), None);
-        assert_eq!(replaced(&list, "Bash"), None);
+        assert_eq!(
+            replaced(&list, "mcp__claude_ai_Chat__send_later", &none),
+            None
+        );
+        assert_eq!(replaced(&list, "Bash", &none), None);
         let broken = [Replacement {
             tools: "(".into(),
             ..list[0].clone()
         }];
-        assert_eq!(replaced(&broken, "Bash"), None);
+        assert_eq!(replaced(&broken, "Bash", &none), None);
+    }
+
+    #[test]
+    fn a_plugin_can_take_a_tools_place_for_some_calls_only() {
+        let list = [Replacement {
+            plugin: "me.chat".into(),
+            tools: "send".into(),
+            instead: "run send.mjs".into(),
+            only: Some(("room(_id)?".into(), vec!["R1".into(), "R2".into()])),
+        }];
+        let held = |input: Value| replaced(&list, "send", &input).is_some();
+        assert!(held(json!({"room_id": "R1", "text": "x"})));
+        assert!(held(json!({"room": "R2"})));
+        assert!(!held(json!({"room_id": "R3", "text": "R1"})));
+        assert!(!held(json!({"text": "x"})));
+        assert!(!held(Value::Null));
     }
 
     #[test]
