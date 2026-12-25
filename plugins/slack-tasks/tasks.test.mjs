@@ -1,6 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parts, say, valueIn } from "../slack-common/slack.mjs";
 import { BLOCKED_MS, QUIET_MS, RETRIES_MS, chain, due, failed, message, pickMain, plain, taskOf } from "./tasks.mjs";
+import { Tasks } from "./store.mjs";
+
+vi.mock("node:fs", async (original) => { const fs = await original(); return { ...fs, readFileSync: vi.fn(fs.readFileSync) }; });
 
 const mention = { type: "app_mention", user: "U1", channel: "C1", ts: "1.2", text: "<@B> look at <https://x.io/a|x.io/a> &amp; tell" };
 
@@ -59,6 +65,107 @@ describe("tasks", () => {
     expect(failed(e("temporary", { retryAfter: 90 }), 1, 0).next).toBe(90_000);
     expect(failed(e("permanent"), 1, 0)).toEqual({ mark: "-failed", reason });
     expect(failed(e("unknown", { sent: "9.9" }), 1, 0)).toEqual({ mark: "-unknown", reason, sent: "9.9" });
+  });
+});
+
+describe("the store", () => {
+  const DAY = 86_400_000;
+  const NOW = Date.now();
+  let dir, tasks;
+  const file = (name) => join(dir, "tasks", name);
+  const files = () => readdirSync(join(dir, "tasks")).sort();
+  const put = (id, at, ...marks) => {
+    tasks.add({ id, at, text: "x" });
+    for (const mark of marks) writeFileSync(file(`${id}.${mark}`), mark === "given" ? '{"main":"m"}' : "");
+  };
+  const ids = (of = tasks, now = NOW) => of.open(now).map((t) => t.id);
+  /** The tasks whose text was read meanwhile. */
+  const read = (what) => {
+    readFileSync.mockClear();
+    what();
+    return readFileSync.mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith(".json"));
+  };
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "deck-tasks-")); tasks = new Tasks(dir); });
+  afterEach(() => rmSync(dir, { recursive: true, force: true }));
+
+  it.each([1000, 10_000])("a look reads the open task only, next to %i that are done", (count) => {
+    for (let i = 0; i < count; i++) put(`C1-${i}.1`, NOW, i % 2 ? "answered" : "silent");
+    put("C1-open.1", NOW, "given");
+    expect(read(() => expect(ids()).toEqual(["C1-open.1"]))).toEqual([file("C1-open.1.json")]);
+    expect(read(() => tasks.clean(NOW))).toHaveLength(count + 1);
+    expect(read(() => tasks.clean(NOW))).toEqual([]);
+    put("C1-new.1", NOW);
+    expect(read(() => tasks.clean(NOW))).toEqual([file("C1-new.1.json")]);
+  });
+
+  it("gives the open ones in their order, with what became of them", () => {
+    put("C1-2.1", NOW - 1, "asks");
+    put("C1-1.1", NOW - 2, "given", "asks-failed", "silent-sending");
+    put("C1-3.1", NOW, "silent-unknown", "silent-retry", "silent-failed");
+    put("C1-4.1", NOW, "silent", "silent-retry");
+    expect(tasks.open(NOW)).toEqual([
+      { id: "C1-1.1", at: NOW - 2, text: "x", asked: false, given: { main: "m" } },
+      { id: "C1-2.1", at: NOW - 1, text: "x", asked: true, given: null },
+      { id: "C1-3.1", at: NOW, text: "x", asked: false, given: null },
+    ]);
+    expect(tasks.add({ id: "C1-4.1", at: NOW })).toBe(false);
+  });
+
+  it("sees what another program does between two looks, and a task once it is whole", () => {
+    const other = new Tasks(dir);
+    put("C1-1.1", NOW);
+    expect(ids(other)).toEqual(["C1-1.1"]);
+    Tasks.answered(tasks.path("C1-1.1"));
+    expect(ids(other)).toEqual([]);
+    const whole = JSON.stringify({ id: "C1-2.1", at: NOW });
+    writeFileSync(file("C1-2.1.json"), whole.slice(0, 9));
+    other.clean(NOW);
+    expect(ids(other)).toEqual([]);
+    writeFileSync(file("C1-2.1.json"), whole);
+    expect(ids(other)).toEqual(["C1-2.1"]);
+    // The time was not taken from the part.
+    other.clean(NOW + 31 * DAY);
+    expect(files()).toEqual([]);
+  });
+
+  it("keeps a task and its marks for 30 days from when it came, over a restart too", () => {
+    const marks = ["given", "asks", "noMain-retry", "silent-failed", "silent-sending", "silent-unknown"];
+    put("C1-1.1", NOW - 30 * DAY, ...marks);
+    put("C1-2.1", NOW - 29 * DAY, "answered");
+    tasks.clean(NOW);
+    expect(ids()).toEqual(["C1-1.1"]);
+    expect(files()).toHaveLength(9);
+    expect(ids(tasks, NOW + 1)).toEqual([]);
+    new Tasks(dir).clean(NOW + 1);
+    expect(files()).toEqual(["C1-2.1.answered", "C1-2.1.json"]);
+    // The first one's memory of what the other cleared away does no harm.
+    tasks.clean(NOW + 1);
+    tasks.clean(NOW + 2 * DAY);
+    expect(files()).toEqual([]);
+  });
+
+  it("clears away by their age what has no task and what cannot be read", () => {
+    const old = new Date(NOW - 31 * DAY);
+    for (const name of ["C1-1.1.answered", "C1-2.1.json", "C1-3.1.answered", "C1-4.1.json"]) writeFileSync(file(name), "");
+    for (const name of ["C1-1.1.answered", "C1-2.1.json"]) utimesSync(file(name), old, old);
+    tasks.clean(NOW);
+    expect(files()).toEqual(["C1-3.1.answered", "C1-4.1.json"]);
+  });
+
+  it("goes on when another bridge clears away the same", () => {
+    const other = new Tasks(dir);
+    for (const id of ["C1-1.1", "C1-2.1", "C1-3.1"]) put(id, NOW - 31 * DAY, "answered");
+    // While this one reads the first, the other takes the second away in part.
+    const real = readFileSync.getMockImplementation();
+    readFileSync.mockImplementationOnce((...args) => {
+      unlinkSync(file("C1-2.1.json"));
+      return real(...args);
+    });
+    tasks.clean(NOW);
+    other.clean(NOW);
+    expect(files().filter((name) => !name.startsWith("C1-2.1"))).toEqual([]);
+    tasks.clean(NOW + 31 * DAY);
+    expect(files()).toEqual([]);
   });
 });
 

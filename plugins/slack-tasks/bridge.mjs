@@ -10,6 +10,7 @@ import { WORDS, due, failed, message, pickMain, taskOf } from "./tasks.mjs";
 const TICK_MS = Number(process.env.DECK_SLACK_TICK_MS ?? 5000);
 /** A connection that died unnoticed (a machine that slept) lasts no longer than this. */
 const RENEW_MS = 10 * 60_000;
+const CLEAN_MS = 60 * 60_000;
 /** How long Slack may take for one of the bridge's phrases. */
 const SAY_MS = 30_000;
 const ROOT = dirname(fileURLToPath(import.meta.url)).replaceAll("\\", "/");
@@ -155,6 +156,13 @@ async function give(task, agents) {
   }
 }
 
+let cleanAt = 0;
+function clean(now) {
+  if (now < cleanAt) return;
+  cleanAt = now + CLEAN_MS;
+  try { tasks.clean(now); } catch (e) { log(e.message); }
+}
+
 let ticking = false;
 let away = 0;
 let last = Date.now();
@@ -166,6 +174,7 @@ async function tick() {
   if (now - last > TICK_MS + 30_000) lost();
   last = now;
   for (const [name, outcome] of owed) settle(name, outcome);
+  clean(now);
   try {
     keepListening(now);
     const { agents } = await server("deck.agent.list");

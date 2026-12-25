@@ -608,6 +608,20 @@ describe("the bridge's own phrases", () => {
     expect(kept("silent-retry").attempt).toBe(2);
   });
 
+  it("clears old tasks away at the start and every hour", async () => {
+    const old = () => writeFileSync(at("C1-0.1.json"), JSON.stringify({ id: "C1-0.1", at: 1 }));
+    waiting("noMain");
+    old();
+    run("bridge.mjs");
+    await until("cleared away", () => !existsSync(at("C1-0.1.json")));
+    old();
+    await looks(3);
+    expect(existsSync(at("C1-0.1.json"))).toBe(true);
+    skip(3_600_000);
+    await until("cleared away again", () => !existsSync(at("C1-0.1.json")));
+    expect(existsSync(at(`${ID}.json`))).toBe(true);
+  });
+
   it("what Slack took stays taken while the disk cannot note it", async () => {
     let answer = null;
     slack.post = (res) => { answer = res; };

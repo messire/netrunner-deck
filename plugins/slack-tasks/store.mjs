@@ -9,7 +9,7 @@
 // `-retry` (not yet, when to try again), `-failed` or `-unknown` (it may have
 // arrived). One that stays after a crash holds the phrase back for good:
 // nobody knows whether Slack has it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEEP_MS = 30 * 86_400_000;
@@ -25,6 +25,8 @@ function create(path, value) {
 export class Tasks {
   constructor(dir) {
     this.dir = join(dir, "tasks");
+    /** When each task came: that never changes, so `clean` reads a task once. */
+    this.times = new Map();
     mkdirSync(this.dir, { recursive: true });
   }
   path(id) { return join(this.dir, `${id}.json`); }
@@ -77,19 +79,43 @@ export class Tasks {
     }
     return marks;
   }
-  /** The tasks nobody has answered yet: `given` is null for one that waits. */
+  /**
+   * The tasks nobody has answered yet: `given` is null for one that waits.
+   * This runs every few seconds, so of those that are done only the names
+   * are looked at.
+   */
   open(now) {
     const out = [];
     for (const [id, has] of this.marks()) {
+      if (!has.has("json") || has.has("answered") || has.has("silent")) continue;
       try {
         const task = read(this.path(id));
-        if (now - task.at > KEEP_MS) {
-          for (const mark of has) unlinkSync(join(this.dir, `${id}.${mark}`));
-        } else if (!has.has("answered") && !has.has("silent")) {
-          out.push({ ...task, asked: has.has("asks"), given: has.has("given") ? read(join(this.dir, `${id}.given`)) : null });
-        }
+        if (now - task.at > KEEP_MS) continue;
+        out.push({ ...task, asked: has.has("asks"), given: has.has("given") ? read(join(this.dir, `${id}.given`)) : null });
       } catch { /* being written or cleared away right now: next time */ }
     }
     return out.sort((a, b) => a.at - b.at);
+  }
+  /** Clears away what is too old. Another bridge may be at it too. */
+  clean(now) {
+    const marks = this.marks();
+    for (const id of this.times.keys()) if (!marks.get(id)?.has("json")) this.times.delete(id);
+    for (const [id, has] of marks) {
+      try {
+        if (now - this.since(id, has) <= KEEP_MS) continue;
+        // The task first: marks without one are cleared away later, a task without its marks would start again.
+        for (const mark of new Set(["json", ...has])) rmSync(join(this.dir, `${id}.${mark}`), { force: true });
+      } catch { /* next time */ }
+    }
+  }
+  /** When the task came. Without one that can be read, the age of the files counts. */
+  since(id, has) {
+    if (!this.times.has(id)) {
+      let at;
+      try { ({ at } = read(this.path(id))); } catch { /* gone, or cut off */ }
+      if (!Number.isFinite(at)) return Math.max(...[...has].map((mark) => statSync(join(this.dir, `${id}.${mark}`)).mtimeMs));
+      this.times.set(id, at);
+    }
+    return this.times.get(id);
   }
 }
