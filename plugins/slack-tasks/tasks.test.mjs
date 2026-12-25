@@ -1,6 +1,6 @@
-import { describe, expect, it } from "vitest";
-import { parts, valueIn } from "../slack-common/slack.mjs";
-import { BLOCKED_MS, QUIET_MS, chain, due, message, pickMain, plain, taskOf } from "./tasks.mjs";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { parts, say, valueIn } from "../slack-common/slack.mjs";
+import { BLOCKED_MS, QUIET_MS, RETRIES_MS, chain, due, failed, message, pickMain, plain, taskOf } from "./tasks.mjs";
 
 const mention = { type: "app_mention", user: "U1", channel: "C1", ts: "1.2", text: "<@B> look at <https://x.io/a|x.io/a> &amp; tell" };
 
@@ -50,6 +50,16 @@ describe("tasks", () => {
     expect(due(task, list("idle"), 1, seen)).toBeNull();
     expect(due(task, list("idle"), 1 + QUIET_MS, seen)).toBe("silent");
   });
+
+  it("tries again only what Slack did not take for certain, and not forever", () => {
+    const e = (outcome, more) => Object.assign(new Error("fetch failed", { cause: { code: "ECONNREFUSED" } }), { outcome, ...more });
+    const reason = "fetch failed: ECONNREFUSED";
+    expect(RETRIES_MS.map((_, i) => failed(e("temporary"), i + 1, 1000))).toEqual(RETRIES_MS.map((ms, i) => ({ mark: "-retry", reason, attempt: i + 1, next: 1000 + ms })));
+    expect(failed(e("temporary"), RETRIES_MS.length + 1, 0)).toEqual({ mark: "-failed", reason });
+    expect(failed(e("temporary", { retryAfter: 90 }), 1, 0).next).toBe(90_000);
+    expect(failed(e("permanent"), 1, 0)).toEqual({ mark: "-failed", reason });
+    expect(failed(e("unknown", { sent: "9.9" }), 1, 0)).toEqual({ mark: "-unknown", reason, sent: "9.9" });
+  });
 });
 
 describe("slack", () => {
@@ -65,5 +75,48 @@ describe("slack", () => {
     expect(parts("aaaa\nbbbb\ncccc", 10)).toEqual(["aaaa\nbbbb", "cccc"]);
     expect(parts("x".repeat(25), 10).join("")).toBe("x".repeat(25));
     expect(parts("  ")).toEqual([]);
+  });
+
+  describe("tells what became of a message", () => {
+    afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
+    /** The error of a message of two parts, when Slack answers so. */
+    const post = async (...answers) => {
+      vi.stubEnv("DECK_SLACK_BOT_TOKEN", "xoxb-test");
+      vi.stubEnv("HERDR_SOCKET_PATH", "");
+      const calls = vi.fn(async () => { const a = answers.shift(); if (a instanceof Error) throw a; return a; });
+      vi.stubGlobal("fetch", calls);
+      const e = await say({ channel: "C1", thread: "1.1", text: "x".repeat(12_000), within: 1000 }).then(() => null, (e) => e);
+      return { outcome: e.outcome, sent: e.sent, calls: calls.mock.calls.length };
+    };
+    const refusal = (error) => Response.json({ ok: false, error });
+    const net = (cause) => Object.assign(new TypeError("fetch failed"), { cause });
+
+    it.each([
+      ["a refusal", refusal("not_in_channel"), "permanent"],
+      ["a refusal that passes", refusal("ratelimited"), "temporary"],
+      ["an error inside Slack", refusal("internal_error"), "unknown"],
+      ["haste", new Response("", { status: 429 }), "temporary"],
+      ["a server error", new Response("", { status: 503 }), "unknown"],
+      ["no JSON", new Response("<html>"), "unknown"],
+      ["JSON that says nothing", Response.json(null), "unknown"],
+      ["no address", net({ code: "ENOTFOUND", syscall: "getaddrinfo" }), "temporary"],
+      ["no connection", net({ code: "UND_ERR_CONNECT_TIMEOUT" }), "temporary"],
+      ["none to any address", net({ code: "ETIMEDOUT", errors: [{ syscall: "connect" }, { syscall: "connect" }] }), "temporary"],
+      ["a connection that broke off", net({ code: "ECONNRESET", syscall: "read" }), "unknown"],
+      ["no answer in time", new DOMException("aborted", "TimeoutError"), "unknown"],
+    ])("%s", async (_, answer, outcome) => {
+      expect(await post(answer)).toEqual({ outcome, sent: undefined, calls: 1 });
+    });
+
+    it("a part of it is out: unknown, whatever stopped the rest", async () => {
+      expect(await post(Response.json({ ok: true, ts: "9.9" }), refusal("ratelimited"))).toEqual({ outcome: "unknown", sent: "9.9", calls: 2 });
+    });
+
+    it("no key: nothing was sent", async () => {
+      vi.stubEnv("DECK_SLACK_BOT_TOKEN", "");
+      vi.stubEnv("HOME", "/nowhere");
+      vi.stubEnv("USERPROFILE", "/nowhere");
+      await expect(say({ channel: "C1", text: "x" })).rejects.toMatchObject({ outcome: "permanent" });
+    });
   });
 });

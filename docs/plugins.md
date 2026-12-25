@@ -148,6 +148,16 @@ the server's machine and, in its KEY VAULT, the keys of a Slack app:
   the MAIN last active). Slack gives each message to one connection only, so
   switch it on on one machine.
 
+  When the thread gets no answer, the bot says so itself: no MAIN is open, an
+  agent waits in Deck, or all are done. What became of that is a file next to
+  the task (`tasks/` in the state dir) and a line in the plugin's log. Refused
+  for now (haste, no connection): it is tried again, five times in a little
+  over an hour, as long as it still holds. `….silent-failed`: Slack refuses it,
+  or did so all that time; put right what the reason says. `….silent-unknown`,
+  or a `….silent-sending` that stays: Slack may have it, so it is not sent
+  again; look into the thread. The task itself goes on in either case. To have
+  the phrase tried once more, remove that file.
+
 Both send as one bot with one persona. While it is on, every message goes out
 in its voice; code, tables, lists, headings, quotes, numbers, links and names stay. An agent
 keeps a text from it with `--verbatim`, a part with

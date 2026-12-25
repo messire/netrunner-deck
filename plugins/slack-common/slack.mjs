@@ -44,10 +44,25 @@ const HINTS = {
   token_revoked: "the bot's key was revoked: ask the user to renew it in KEY VAULT",
 };
 
+/** Refusals that pass by themselves, and those after which it may have been done all the same. */
+const TEMPORARY = ["ratelimited", "rate_limited", "service_unavailable"];
+const UNSURE = ["internal_error", "fatal_error", "request_timeout"];
+
+const outcomeOf = (refusal) => (!refusal || UNSURE.includes(refusal) ? "unknown" : TEMPORARY.includes(refusal) ? "temporary" : "permanent");
+
+/** A connection that never came about carried no request; one that broke off may have. */
+function broken(e) {
+  const early = (c) => ["connect", "getaddrinfo"].includes(c?.syscall) || c?.code === "UND_ERR_CONNECT_TIMEOUT";
+  // Several where the name has several addresses.
+  throw Object.assign(e, { outcome: (e.cause?.errors ?? [e.cause]).every(early) ? "temporary" : "unknown" });
+}
+
 /**
  * One call of Slack's Web API. A refusal for haste is waited out; it was not
  * carried out. `within`: an answer that is of use only for so long, then the
- * call is dropped.
+ * call is dropped, and haste is not waited out either. An error's `outcome`:
+ * "temporary" and "permanent" when it was not carried out for certain, else
+ * "unknown"; `retryAfter` is in seconds.
  */
 export async function slack(method, params = {}, token = key(BOT), within = null) {
   for (let attempt = 1; ; attempt++) {
@@ -60,14 +75,15 @@ export async function slack(method, params = {}, token = key(BOT), within = null
       headers: { authorization: `Bearer ${token}` },
       body: form,
       signal: AbortSignal.timeout(within ?? 30_000),
-    });
+    }).catch(broken);
+    const retryAfter = Number(res.headers.get("retry-after")) || 5;
     if (res.status === 429 && !within && attempt < 4) {
-      await new Promise((r) => setTimeout(r, (Number(res.headers.get("retry-after")) || 5) * 1000));
+      await new Promise((r) => setTimeout(r, retryAfter * 1000));
       continue;
     }
-    if (!res.ok) throw new Error(`Slack answered ${res.status} to ${method}`);
-    const body = await res.json();
-    if (!body.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body.error] ?? body.error}`), { code: body.error, refused: true });
+    if (!res.ok) throw Object.assign(new Error(`Slack answered ${res.status} to ${method}`), { outcome: res.status === 429 ? "temporary" : "unknown", retryAfter });
+    const body = await res.json().catch(broken);
+    if (!body?.ok) throw Object.assign(new Error(`Slack refused ${method}: ${HINTS[body?.error] ?? body?.error}`), { code: body?.error, refused: true, outcome: outcomeOf(body?.error), retryAfter });
     return body;
   }
 }
@@ -159,9 +175,12 @@ async function voiced(text, persona, memory, { verbatim, rules, phrase, ...about
  * lang}): a fixed one of the plugin. `to` (a person's id), `automatic` and
  * `delegated` are what the sender knows of the circumstances. Gives the first
  * message's `ts`, if there was a text, and a `note` when the persona could
- * not be applied.
+ * not be applied. `still` is asked right before the first message: when it
+ * says no, nothing is sent (`dropped`). `within` is Slack's time for each
+ * message. An error has an `outcome` as in `slack`, and the `ts` in `sent`
+ * when a part of it is out.
  */
-export async function say({ channel, thread, text: given = "", files = [], ...how }) {
+export async function say({ channel, thread, text: given = "", files = [], still = () => true, within, ...how }) {
   // `verbatim` is about the words: bold is to look bold with it too.
   const written = markdown(given);
   // Read before anything is sent: a wrong path must not leave half a message.
@@ -182,8 +201,12 @@ export async function say({ channel, thread, text: given = "", files = [], ...ho
     // so files without a text go under their names there.
     const words = parts(text);
     if (!words.length && /^[UW]/.test(channel)) words.push(...parts(contents.map((c) => c.name).join("\n")));
+    if (!still()) {
+      entered?.undo();
+      return { dropped: true };
+    }
     for (const part of words) {
-      const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part });
+      const sent = await slack("chat.postMessage", { channel: where, thread_ts: thread, markdown_text: part }, key(BOT), within);
       ts ??= sent.ts;
       // A user's id opens a direct chat; files need the id of that chat.
       where = sent.channel ?? where;
@@ -206,7 +229,10 @@ export async function say({ channel, thread, text: given = "", files = [], ...ho
     }
     return { ts, note: note ?? unknown };
   } catch (e) {
-    if (!ts) entered?.undo();
+    if (ts) throw Object.assign(e, { outcome: "unknown", sent: ts });
+    entered?.undo();
+    // What failed on this machine sent nothing.
+    e.outcome ??= "permanent";
     throw e;
   }
 }

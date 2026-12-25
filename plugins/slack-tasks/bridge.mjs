@@ -5,11 +5,13 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP, BOT, hasPersona, key, say, server, slack } from "../slack-common/slack.mjs";
 import { Tasks } from "./store.mjs";
-import { WORDS, due, message, pickMain, taskOf } from "./tasks.mjs";
+import { WORDS, due, failed, message, pickMain, taskOf } from "./tasks.mjs";
 
 const TICK_MS = Number(process.env.DECK_SLACK_TICK_MS ?? 5000);
 /** A connection that died unnoticed (a machine that slept) lasts no longer than this. */
 const RENEW_MS = 10 * 60_000;
+/** How long Slack may take for one of the bridge's phrases. */
+const SAY_MS = 30_000;
 const ROOT = dirname(fileURLToPath(import.meta.url)).replaceAll("\\", "/");
 
 const log = (text) => console.error(`${new Date().toISOString()} ${text}`);
@@ -36,11 +38,47 @@ const me = (await slack("auth.test", {}, key(BOT))).user_id;
 const tasks = new Tasks(process.env.HERDR_PLUGIN_STATE_DIR);
 const seen = new Map();
 
-/** One of the bridge's own phrases into the task's thread. */
-const tell = (task, word) => quietly(say({ channel: task.channel, thread: task.thread, text: WORDS[settings.lang][word], to: task.user, automatic: true, delegated: false, phrase: { dir: process.env.HERDR_PLUGIN_STATE_DIR, lang: settings.lang } })
-  .then(({ note }) => { if (note) log(note); }));
+const logged = new Set();
+/** For what each look would find again. */
+const logOnce = (text) => { if (!logged.has(text)) { logged.add(text); log(text); } };
 
-/** A word in the thread or a mark is a courtesy: its failure stops nothing. */
+/** Phrases on their way, and the outcomes among them that the disk did not take yet. */
+const telling = new Set();
+const owed = new Map();
+
+const FAILED = { "-retry": "refused for now", "-failed": "given up", "-unknown": "may have arrived, is not tried again" };
+
+/** One of the bridge's own phrases into the task's thread. Nothing waits for it, and its failure stops nothing. */
+async function tell(task, word) {
+  const name = `${task.id}.${word}`;
+  if (telling.has(name)) return;
+  try {
+    const attempt = tasks.attempt(task.id, word, Date.now());
+    if (!attempt || !tasks.reserve(name, { at: Date.now(), attempt })) return;
+    telling.add(name);
+    const state = process.env.HERDR_PLUGIN_STATE_DIR;
+    // Another bridge may have tried in between, the answer may have come.
+    const still = () => tasks.attempt(task.id, word, Date.now()) === attempt && !(word === "noMain" && tasks.has(`${task.id}.given`));
+    const outcome = await say({ channel: task.channel, thread: task.thread, text: WORDS[settings.lang][word], to: task.user, automatic: true, delegated: false, phrase: { dir: state, lang: settings.lang }, still, within: SAY_MS })
+      .then(({ ts, note, dropped }) => { if (note) log(note); return dropped ? null : { mark: "", ts }; }, (e) => failed(e, attempt, Date.now()));
+    if (outcome?.reason) log(`${name} ${FAILED[outcome.mark]}: ${outcome.reason}`);
+    settle(name, outcome);
+  } catch (e) { logOnce(`${name}: ${e.message}`); }
+}
+
+/** What Slack did is not forgotten when the disk fails: noted at a later look then. */
+function settle(name, outcome) {
+  try {
+    tasks.settle(name, outcome);
+    owed.delete(name);
+    telling.delete(name);
+  } catch (e) {
+    owed.set(name, outcome);
+    logOnce(`${name}: ${e.message}`);
+  }
+}
+
+/** A mark is a courtesy: its failure stops nothing. */
 const quietly = (promise) => promise.catch((e) => log(e.message));
 
 function arrived(event) {
@@ -100,7 +138,7 @@ async function keepListening(now) {
 async function give(task, agents) {
   const main = pickMain(agents, settings.main);
   if (!main) {
-    if (tasks.tell(task.id, "noMain")) tell(task, "noMain");
+    tell(task, "noMain");
     return;
   }
   const styled = await hasPersona();
@@ -127,6 +165,7 @@ async function tick() {
   // The clock jumped: the machine slept, and the connection did not live through it.
   if (now - last > TICK_MS + 30_000) lost();
   last = now;
+  for (const [name, outcome] of owed) settle(name, outcome);
   try {
     keepListening(now);
     const { agents } = await server("deck.agent.list");
@@ -139,7 +178,7 @@ async function tick() {
       if (task.given.server !== process.env.HERDR_SOCKET_PATH) continue;
       if (!seen.has(task.id)) seen.set(task.id, {});
       const word = due(task, agents, now, seen.get(task.id));
-      if (word && tasks.tell(task.id, word)) tell(task, word);
+      if (word) tell(task, word);
     }
   } catch (e) {
     log(e.message);
@@ -147,5 +186,6 @@ async function tick() {
   } finally { ticking = false; }
 }
 
+for (const name of tasks.unfinished()) log(`${name}: unfinished attempt, it may have arrived and is not tried again (unless another bridge is at it now)`);
 await tick();
 setInterval(tick, TICK_MS);
