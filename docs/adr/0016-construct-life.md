@@ -2,112 +2,142 @@
 
 Status: draft, 2026-12-25 (issues #115 to #122; auto-switch #123 is in ADR 0007)
 
-ADR 0013 made bots that run without a chat. They never end by themselves, forget why they did
-what they did after 200 runs, lose a call that ICE would ask about, and take one thing at a time.
+ADR 0013 made bots that run without a chat. They never end by themselves, forget why they did what they did after
+200 runs, lose a call that ICE would ask about, and take one thing at a time.
 
 ## Decision
 
-ADR 0013 stays: one engine in deck-server, one folder a bot, nothing twice, the kernel holds programs,
-more rights need the user. Everything below is part of that engine and holds for every bot, whoever
-made it and with whatever prompt. ADR 0007's "no task engine" stays for chats; a queue is something a *bot* may switch on.
+ADR 0013 stays: one engine in deck-server, one folder a bot, nothing written twice blindly, the kernel holds programs, more rights
+need the user. Everything below is part of that engine and holds for every bot, whoever made it and with whatever prompt.
+ADR 0007's "no task engine" stays for chats; a queue is something a *bot* may switch on. No new dependency.
+
+Each part is a module with its own file in the bot's folder and its own share of the RPC, as `move_to` is today:
+`life.rs` (`life.json`), `hold.rs` (`holds.json`), `queue.rs` (`tasks.json`), `ledger.rs`, `migrate.rs`. Files of their own, because an
+older server drops unknown fields of `state.json` in silence but leaves unknown files alone.
 
 ### Contract 2
 
-`contract: 1` is still read and runs exactly as before. `contract: 2` adds, all optional:
+`contract: 1` is read and runs as before (one difference: what ICE refused is now also kept as a hold). `contract: 2` adds, all optional:
 
 ```json
-"goal": "what is true when it did its work", "accept": ["how one sees that"],
+"goal": "what is true when it did its work", "accept": ["how one sees that"], "effects": ["posts a review in acme/app"],
 "life": { "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged and deployed",
           "deadline": "2027-01-31T18:00:00Z", "end": "archive" },
 "work": { "done": ["python3", "done.py"] },
-"queue": { "active": 3, "reconcile_s": 60, "stall_s": 900 }
+"queue": { "active": 3, "stall_s": 900, "task_max_s": 86400 }
 ```
 
-* `life.kind`: `once` (one successful round of its work ends it), `until` (its condition holds), `deadline` (the time came),
-  `persistent` (never by itself). Absent = `persistent`. `deadline` may also stand on `until`: then the time ends it *without success*.
-* `life.end`: `stop` (stays listed, stopped), `archive` (leaves the active list), `dispose` (archive, and the package
-  and data folder are packed away). Never a delete: `delete --confirm` stays the user's alone.
-* A node's `node` and `list` say `contract: 2` and `features: ["life","ledger","holds","queue","migration"]`. Deck and
-  agents offer only what `features` names. A field of contract 2 in a contract 1 spec is refused.
+* `life.kind`: `once`, `until`, `deadline`, `persistent` (the default). `deadline` may stand on `until` too: then time ends it *without success*.
+* `life.end`: `stop` (stays listed), `archive` (leaves the list), `dispose` (moved to `constructs-archive/<id>`, `bot.json` last). Never a delete.
+* `work.done` is a step like the others (`Step::Done`: secrets, walls, `problems`, trial).
+* `effects`: in words, for a whole Claude Code, whose targets the engine cannot check; shown on the card.
+* `list` and `node` say `features: ["life","ledger","holds","queue","migration"]`; clients go by it alone, a missing one is an empty list.
+* Contract 2 fields in a contract 1 spec are refused. An `update` with a lower contract is refused; only `use` and `migration.undo` go back.
+
+### Runs and who they are
+
+* `Live.runs` holds any number of runs. Every run, whole Claude Code included, has a **run token** (random, in memory and on disk while it runs) in
+  `DECK_CONSTRUCT_RUN`, together with the mark `sweep` knows. At start the server ends every process that bears a mark before it reads tasks (macOS: process group and start time, kept on disk).
+* The token *identifies*, it does not protect. The ICE hook sends it with `cwd` and `session_id`; `work start` and `construct create` send it: the server records bot, task and run as the owner,
+  depth counts from there, a pane made so is the bot's child, its asks are the bot's holds, and the bot's end waits for it. `construct create` from a bot always needs the user's consent, as `foreign` does. An ICE rule denies a nested
+  `claude` that skips permissions inside a bot's run. ICE's lock after a deny holds for the token until the round ends.
+* **Honest limit.** All clients of the user speak over one socket. An agent that wants to can reach it. So: no command and no relay for the user's own methods; a built-in ICE rule denies
+  commands that name them, the socket, or the engine's files; on Linux the server refuses them to a peer (SO_PEERCRED) whose ancestors bear a run token or a pane id. A detached process with a cleaned environment gets past this. Every
+  answer is in the ledger with its peer. This is a seat belt like ICE, not a wall.
+* The last message of a whole run is parsed in one place: `[skip]`, `[failed] WHY`, `[done] {json}`, `[hold] QUESTION`, `[wait] WHAT; until ISO-TIME` (without a time: looked at again by the next check), else a result.
+* A cut whole run (update, crash) is `interrupted`. We promise **one session at a time and no blind repeat**, not "never twice": the next session is told it was cut, gets the ledger, and looks at the target first; if it cannot tell, it asks.
 
 ### The end (`life.rs`)
 
-`until` needs evidence, from the source, twice:
+Evidence comes from the source, twice. `work.done` gets `{life, cursor, config, now_ms}`, a whole Claude Code ends with `[done] JSON`:
+`{"id": "...", "state": "done|open|cancelled|unknown", "version": "...", "proof": {...}, "children_open": n, "undelivered": n}`.
 
-* with programs: `work.done` gets `{life, cursor, config, now_ms}` and prints `{"state": "done|open|cancelled|unknown",
-  "version": "...", "proof": {...}, "children_open": n, "undelivered": n}`;
-* a whole Claude Code ends its round with `[done] {the same JSON}`.
-
-Only `done` or `cancelled` with a `proof`, an `id` that is the spec's, no open child, no undelivered message counts, and only when
-a **second**, later look of its own (a new session) says the same `version`. Anything else (error, no access, empty list, silence, another
-assignee, an open hold) is `unknown`: the bot goes on. A task that reopened before the end clears the first look; after the end `restore` brings the bot back.
-Outcomes: `succeeded`, `cancelled`, `expired`, `stopped_by_user`, `replaced`.
-
-The end is a state machine on disk (`state.ending`), one idempotent step a tick, no client needed:
-`claimed → confirmed → draining` (no new starts; a write finishes, children deliver) `→ recorded` (outcome, open obligations and
-artifacts are in the ledger, fsynced) `→ released` (its own process trees, by their marks; its schedule) `→ ended`. A step that cannot be written is tried again and nothing
-is released before `recorded`. Files outside the bot's own folder are never touched; uncommitted work found in a folder a run made is kept and named.
-`meta.ended = {at_ms, outcome, reason, proof, end}`; such bots are in `list.archive`, not in `list.bots`.
+* Looked at after a successful round, at most every 10 minutes; the second look at least 5 minutes after the first, in a new session, same `id` and `version`. `life.json` keeps both, the time and the proof.
+* Only `done`/`cancelled` with a proof and the spec's own `id` count. Error, no access, empty list, silence, another assignee: `unknown`, the bot goes on. Reopened or a new event in between: the first look is void.
+* Never while events (unknown and failed ones too), tasks, holds, waits or children are open or a version waits for consent. `deadline` ends all the same, `expired`, and what was open is recorded as open.
+* `once` ends after one round that did its work; `[skip]`, an empty check, a hold and a failure are none. It needs `backfill: true` or no `check`.
+* Steps on disk, one idempotent step a tick, no client needed: `confirmed → draining` (no new starts; running ones are *not* stopped, they finish or reach their limit) `→ recorded` (ledger, fsynced) `→ released` (its own marked processes,
+  schedule, temporary folders) `→ ended`. Order of files: ledger, `life.json`, `bot.json`; loading finishes what lies between. Nothing is released before `recorded`. Uncommitted work in a worktree of a child is kept and named.
+* An ended bot has `desired: stopped`, `next_ms: null`, does not count among the 200, and is in `archive.list`. `restore` clears the looks and brings it back stopped, its rights and trial checked again.
+* Outcomes: `succeeded`, `cancelled`, `expired`, `stopped_by_user`, `replaced`.
 
 ### The ledger (`ledger.rs`)
 
-One append-only store a node, `ledger/` beside `constructs/`: JSON lines in segments (`000001.jsonl`, 4 MB), each record fsynced, a torn last line dropped
-at open. No database: no new dependency, readable without Deck, and an index in memory is enough for one node. Records:
+One append-only store a node, in the session's data folder beside `constructs/`: JSON lines in segments of 4 MB; a torn last line is dropped at open; the index is in memory. Record:
+`{seq, op?, at_ms, kind, bot, bot_name, bot_version, task, run, worker, parent, thread, artifact, action, text, data, cost?}`; `kind`: `run`, `task`, `fact`, `hypothesis`, `attempt`, `decision`, `result`, `next`, `hold`, `end`, `postmortem`, `migration`.
 
-`{seq, at_ms, kind, bot, bot_name, bot_version, task, run, worker, parent, thread, artifact, action, text, data}`; `kind`: `bot`, `run`, `task`, `event`, `fact`,
-`hypothesis`, `attempt`, `decision`, `blocked`, `result`, `external`, `hold`, `answer`, `handover`, `next`, `end`, `postmortem`, `migration`.
-
-* **Secrets never enter**: known values of the bot's secrets and the usual shapes of tokens are cut out before the write, in every string.
-* **Growth**: sealed segments are compressed away oldest first above `ledger_mb` (256) only when nothing open refers to them; then their `task`, `result`, `end`, `hold` records are kept in a summary segment.
-* **Backup**: every sealed segment and a daily snapshot of `bot.json`/`state.json`/specs go to `<config>/bots-backup/` with SHA-256; `ledger.verify` restores into a scratch folder and compares.
-* **Registry**: `<config>/bots-registry.json`, written apart from the ledger: components, paths, configurations, names of secrets (never values), and how to restore.
-* **Hand-over**: a run's end = result + `next` step in the ledger, then its processes and temporary folders go, also on a hold. If the server died in between, the next start finishes it.
-* **Postmortem**: a queued job of its own, lowest priority, when the node is quiet: on an end that was no success, on `failed`, by command. Claude without tools reads the ledger's extract.
+* `op` names a step (`<bot>/end/recorded`); an append with a known `op` does nothing.
+* It has a lock of its own and is never written while the engine's lock is held. `hold`, `end`, `result`, `next` are fsynced at once, the rest at most a second later. Empty checks are not recorded.
+* Agents write with `deck-server construct note KIND TEXT [--way W --conditions C]`; bot, task and run come from the token. `attempt` needs both; the server refuses the third equal pair. A session that gives the same way another name is not caught.
+* Secrets: known values of the bot's secrets and the shapes of tokens are cut before the write, in every string. Best effort: free text can still say something private; the folder is 0700.
+* Growth: above `ledger_mb` (256) the oldest segments are rewritten with their open and final records only.
+* Backup: 14 daily snapshots (ledger, bots without `data/` over 4 MB) with SHA-256 in `constructs-backup/`, or in the user's `backup_dir`. The default is the same disk: it covers a broken file or a failed update, not a lost disk. `ledger.verify` restores into a scratch folder and compares.
+* `registry.json` beside it, written apart from the ledger: components, paths, configurations, names of secrets, how to restore. No account or key is needed for the store itself.
+* Hand-over: result and `next` are in the ledger before a run's processes and temporary folders go, also on a hold; a start after a crash finishes it.
+* Postmortem: an own job of lowest priority when the node is quiet: on an end without success, on `failed`, by command, or by `postmortem_every_days`. Claude without tools reads the ledger's extract. It needs no original session.
 
 ### Holds (`hold.rs`)
 
-ICE has three answers for a bot's run: allowed, **asks**, forbidden. Until now "asks" was refused and forgotten. Now the guard hook tells the server
-which run asks (an unguessable run token in the environment, inherited by every child), and the server
+ICE answers a bot's call: allowed, **asks**, forbidden. "Asks" was refused and forgotten; now the server (1) allows it when an unused grant for exactly this call exists, else (2) keeps a hold and refuses, saying: held as H-7, do not
+try another way, go on with what does not depend on it, end with `[hold H-7]`.
 
-1. allows it when an unused grant for *exactly* this call exists: the grant is spent in that moment, on disk first;
-2. else keeps a hold and refuses the call, saying: held as H-7, do not try another way, go on with what does not depend on it, end with `[hold H-7]`.
-
-A hold: `{id, bot, bot_version, task, run, node, who, tool, input (secrets cut), digest, rule, risk, advice, at_ms, state, seq}`. `digest` = SHA-256 over tool and canonical input (uncut).
-The same digest asked again is the same hold. A forbidden or declined digest or rule stays refused for that task by any tool ICE's rules see. No answer = nothing happens, for ever.
-Answers (`deck.construct.hold.answer {id, seq, answer: allow_once|decline|reply|later, text?}`): only from Deck, never by an agent or the relay; `seq` must be the current one;
-a second answer is `already_answered`. Allowing checks again that the bot, its version, its rights and the rule are what they were, else the hold is `stale`.
-After an answer the task continues once (its continuation is a record with an id), also after a restart. A cancelled task withdraws its holds.
-A bot asks a question of its own the same way: `[hold] QUESTION` as the last message. Waiting for something outside (`[wait] WHAT, until WHEN`) is a different state and never listed among decisions.
-What is already granted by the spec's rights is never asked again. Text that came from a source or channel is never a grant.
+* Exactly: HMAC with a key of the node over the tool, the real path of `cwd`, and the fields that have effect (`command`, `run_in_background`; other tools: all but `description` and `timeout`). A call a secret had to be cut from cannot be granted: "pass the secret by variable or file".
+  A file the command names may change meanwhile; the card says so. The continuation gets the exact call.
+* A hold: `{id, bot, bot_version, revision, task, run, who, tool, call, cwd, digest, rule, risk, advice, consequence, thread, due, at_ms, state, seq}`. `risk` is the rule's; `advice` and `consequence` are the agent's own words, marked as such.
+* The same digest again is the same hold. After a decline that digest, and the same rule on the same target, stay refused for that task. "By another tool" is caught as far as ICE's patterns see it.
+* No answer: nothing happens, for ever. Answers `allow_once | decline | reply | later`, with `seq` and the bot's revision; a second one is `already_answered`. Allowing checks bot, version, rights and rule again, else `stale`.
+* A grant is at most once: spent on disk before the call is let through. Spent and not known to have run: "may have run", asked again. Engine not there (update): the call is refused with "try again in a minute" and kept in a spool file.
+* After an answer the task goes on once (an id on disk), also after a restart. A cancelled task withdraws its holds. Without a queue the round is the unit: the bot goes on, each round is told what is held, and after an answer exactly one extra round gets it.
+* `[hold] QUESTION` is the bot's own question. `[wait]` is another state and never among decisions. A right the spec has is never asked again. Text from a source or channel is never a grant. With ICE off nothing is held; the panel says so.
+* Chats are not touched: nothing here adds a question to a chat in BYPASS.
 
 ### The queue (`queue.rs`, `load.rs`)
 
-`queue` makes the bot's events tasks: each has `priority`, `due`, `after` (keys), `resource`, `claim` (the task's global id). A task runs in a session of its own (`work.agent`, whole Claude Code allowed), so an empty `check` calls no model.
-At most `active` run at once; `held`, `waiting` and `paused` tasks hold no slot. Order: priority, then deadline, then age, where waiting raises priority.
-A claim is node-wide: two bots with the same `claim` do not both run it. One `resource` has one holder. `starting` is on disk before a session starts; after a restart a task without a living session is queued again with its ledger, never twice.
-The node starts nothing more when it is overloaded (load over the CPUs, less than 10% or 1 GB of memory free, workers' limit, account limit). What a session splits up itself is not limited by the bot.
-`stall_s` without progress (stream events, ledger notes, processor time or output of its process tree) starts a diagnosis: a tree that works is a long operation and goes on; one that does not is ended, recorded, and tried
-another way. The same way under the same conditions at most twice; when a session says it knows no other way, the task is a hold with what was tried.
+`queue` makes the bot's events tasks (`priority`, `due`, `after`, `resource`, `claim`), each in a session of its own; an empty `check` calls no model. `trigger.every_s` is the reconciliation, 60 by default for a queue; `construct event` wakes it at once.
 
-`check` beside a whole Claude Code is allowed only with `queue`; "Claude Code with every tool, on what SOURCE says" is a right of its own that the user allows on the card.
+* At most `active` run; `held`, `waiting`, `paused` hold no slot. Order: priority, deadline, age; waiting raises priority. A freed slot is filled in the same tick.
+* `claim` is node-wide: the second bot's task waits, is done with a pointer when the first succeeds, free when it fails. A `resource` has one holder.
+* `starting` is on disk before a session starts. Found `starting` without a session: queued again. Found `running`: `interrupted` (above).
+* Overload: nothing more starts. Linux `/proc/loadavg`, `/proc/meminfo`, `/proc/pressure/*`; macOS `getloadavg`, `vm_stat`; Windows `GlobalMemoryStatusEx`, `GetSystemTimes`. What cannot be read does not block, and `node` says so. Also the workers' and the account's limit. What a session splits up itself has no limit of the bot's, only the node's.
+* `limits.timeout_s` does not end a task's session; `stall_s` without progress (stream, notes, processor time or output of its tree) starts a diagnosis: a tree that works is a long operation; one that does not is ended, recorded, tried another way. `task_max_s` becomes a hold, not a kill. No way left: a hold with what was tried.
+* `check` beside a whole Claude Code is allowed with `queue` only, and is a right of its own over the check command, `config` and the package's digest: a change of any asks again. Events stand between marks as data. A stranger who can write to the source can try to steer a Claude that has all the user's tools; ICE stops only what its rules see. `authors` (allow list) is recommended and shown on the card.
 
 ### Migration (`migrate.rs`)
 
-`migration.json {version, state, bots: {...}}` beside the ledger. When the server's `MIGRATION` number is above it, one order is kept and worked through without any client, once per number, not per release:
+`migration.json {version, state, bots}`. While the build's `MIGRATION` is above it, one order is worked through, by the server alone, before the first tick only the backup. Once per number, not per release; any contract 1 bot without an entry is taken, whenever it was made or moved in.
 
-`backup → inventory → sort → prepare → try → switch → report`, resumable per bot. Inventory = bots, broken records (never "none"), chats with `/loop`. Sorting is done by a built-in read-only Claude run
-(the guard refuses every tool that is not known to read, whatever ICE is set to), which gives per bot a class (`active|waiting|finished|permanent|duplicate|overlap|unclear`), its purpose, ids and evidence. The server applies it only as far as it can prove it:
-contract 2 with a life, `finished` through the end above with its two looks, `duplicate` only when source, action, targets, rights and schedule are the same. Everything else keeps its behaviour and is looked at again later.
-Never more rights, never a delete, never a chat closed; a bot the user paused stays paused. Handing over uses the drain of the end and keeps cursor, keys of what is done, open events and holds.
-Rollback per bot: `migration.undo {id}` puts the version, state and schedule of the backup back, keeping keys done since. Other nodes: Deck passes each node's digest of its bots with `nodes`; a duplicate across nodes is ended only on the node that is not the elder's, and only while the elder is known to run.
+`backup → inventory → sort → prepare → try → switch → report`, resumable per bot.
 
-### Deck
+* Inventory: bots, records that cannot be read (`unreadable`, never "none"), chats with `/loop`, workers and sessions, the user's own schedules of the system. Only bots are ever changed; for the rest the report says what the user may close.
+* Sorting: `claude -p --permission-mode dontAsk --tools Read,Grep,Glob` with an explicit `--allowedTools` list of read-only connector tools by full name; no shell, no fetch. The guard is a second layer. It proposes class (`active|waiting|finished|permanent|duplicate|overlap|unclear`), purpose, ids and evidence; the server applies what it can prove.
+* Applied: contract 2 with a life (rights equal or fewer); `finished` through the end above with its two looks; `duplicate` when source, action, targets, rights and schedule are the same (the elder by `created_ms`, then id, stays and takes over keys, events and holds). `overlap` is merged only when one bot's sources, targets, rights and schedule contain the other's; else both stay. `unclear` keeps its behaviour and is looked at daily.
+* Never more rights, a delete, or a chat closed; a bot the user paused stays paused. Switching drains, checks the revision, keeps cursor, keys, events, holds.
+* Undo per bot: version, spec, schedule and `desired` of before; cursor, events, keys, written ids and holds stay current. A merged duplicate gets its own cursor back with the winner's keys added.
+* Across nodes: digests come with `nodes` through Deck as a hint only. The node that would end its copy asks the elder through the relay right before (`get`: active, same digest, a success since); no answer: nothing.
+* `MIGRATION` stays 0 until the acceptance of #122 passed.
 
-One list of decisions of every node, an archive, and the migration's report, in the CONSTRUCTS panel, from `list`: `holds`, `archive`, `migration`, and per bot `life`, `ending`, `next`, `queue`.
+### Going back to an older server
+
+Stable offers an older release (ADR 0008). Before an *older* build is installed the server switches each migrated bot to its last contract 1 version with the current cursor and keys, and stops and names those without one. A binary put back by hand skips that: contract 2 bots stand still there as `broken` and go on when the new server returns; ended bots stay stopped.
+An update asks the engine to drain first (no new starts, 60 s for running writes). On Windows an update is a restart: whole runs are `interrupted`, holds and grants survive.
+
+### Moving between nodes
+
+`leave` refuses while a bot ends, or has holds or tasks that the call's `features` (the target's) do not cover; `handover` carries life, tasks, holds and its open ledger records. Grants never travel: holds arrive to be asked anew. An old Deck sends no features and gets a readable refusal.
+
+### Making one (#119)
+
+`check` and `create` return `similar`: bots here with the same source, id or action; the instructions say extend first. The default request key is name, source and action, without the chat. An ended bot with that key is offered for `restore`.
+Node: where the user said, else the only one that fits, else by the user's preference (`construct nodes --prefer`), online, data allowed there, least load; asked only when the data decides and is not known. An existing bot is never moved in silence. A trial never writes outside; for a whole Claude Code it runs nothing, so its first round is looked at.
+
+### Deck (#121)
+
+One list of decisions of every node, archive, and the migration's report in the CONSTRUCTS panel. Commands name node, bot, revision and `seq`; a node without contact is "unknown", not empty; a bot is found by node and id, never by position (#106); publishing is serialised (#110).
+For released Decks: open holds count in `attention` and stand in `waiting` as "held: needs a newer Deck".
 
 ## RPC (`deck.construct.*`)
 
-`list` adds `features`, `holds: Hold[]` (open), `archive: Ended[]` (newest 50), `migration` (short); per bot `life`, `ending`, `next`, `queue: {active, max, queued, held, waiting}`.
-`archive.list {query, before}`, `archive.restore {id, revision}`, `hold.list {state}`, `hold.answer`, `task.list {id}`, `task.set {id, key, action: pause|resume|cancel|priority}`,
-`ledger.search {query, bot, task, kind, from_ms, to_ms, before, limit}`, `ledger.verify`, `postmortem {id}`, `migration.get`, `migration.undo {id}`, `migration.run` (looks again at what was unclear).
-`hold.answer`, `approve`, `migration.undo` are the user's: not in the relay and not in the command line.
+`list` adds `features`, `holds` (open), `archived` (count), `migration` (short), and per bot `life {spec, last_look, proof, ending}`, `next`, `queue {active, max, queued, held, waiting}`; every change of these moves `seq`.
+`archive.list {query, before}`, `archive.restore {id, revision}`, `hold.list {state}`, `hold.answer {id, seq, revision, answer, text?, until_ms?}`, `task.list {id}`, `task.set {id, key, action: pause|resume|cancel|priority, value?}`,
+`ledger.search {query, bot, task, kind, from_ms, to_ms, before, limit}`, `ledger.note`, `ledger.verify`, `postmortem {id}`, `migration.get`, `migration.undo {id}`.
+The user's own, neither in the relay nor in the command line: `approve`, `hold.answer`, `migration.undo`.
