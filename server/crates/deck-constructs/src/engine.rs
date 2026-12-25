@@ -1607,7 +1607,17 @@ impl Engine {
         let v = live.bot.meta.last_version + 1;
         live.bot.write_version(v, &spec, &files).map_err(invalid)?;
         live.bot.meta.last_version = v;
-        let asks = live.bot.spec.grows(&spec);
+        let mut asks = live.bot.spec.grows(&spec);
+        // What the user has not agreed to yet for the version it comes from
+        // is still not agreed to.
+        if let Some(open) = live.bot.state.asks.get(&old) {
+            let wants = spec.wants();
+            for a in open {
+                if wants.contains(a) && !asks.contains(a) {
+                    asks.push(a.clone());
+                }
+            }
+        }
         let free = asks.is_empty();
         if !free {
             live.bot.state.asks.insert(v, asks);
