@@ -9,7 +9,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - CONSTRUCTS: records that a node could not load are listed with their reason; the node no longer looks empty (#101).
 - CONSTRUCTS: removing a node while a command runs, or linking it again, no longer lets an old answer into the new list (#100).
 - `slack-tasks`: a note to the thread ("no MAIN is open", "an agent waits for you", "done without an answer") counts as said only when Slack has taken it. One that Slack refuses for now is tried again, up to four times in a little over an hour; one that may have arrived is not repeated, and CYBERWARE › LOG has the reason (#99).
-- `slack-tasks` no longer reads every finished task every five seconds, and with many bookmarks and runs Deck does far less work at each update (#102, #104).
+- `slack-tasks` no longer reads every finished task every five seconds (#102). Bookmarks and run names are looked up without going through every run again for each of them (#104).
 - Bookmarks: ☆ beside the tabs, or BOOKMARK in a run's menu, keeps a run at the top of the sidebar, a MAIN's worker too. Each shows its state and who started it. They are kept over a restart of Deck and find a run again that was closed and restored.
 - Deck no longer changes the run on screen by itself. Coming back to its window after a notification opened the run that notification was about; now that run is offered beside the tabs, and opens with a click. When the run on screen is closed, Deck goes to the one you looked at before, not to the one the server has in focus.
 - ← BACK beside the tabs goes to the run shown before this one, and on to the ones before that.

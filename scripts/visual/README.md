@@ -61,7 +61,7 @@ contexts), `--list` (print the scenario names), `--scenarios FILE` (another scen
 first load: e.g. `--appearance '{"theme":"plain-fixture","mode":"light","lexicon":"standard"}'` to see the
 test fixture or another lexicon; such captures are for looking at, not for comparing with the Netrunner
 baselines). It exits 1 if a scenario failed (after 3 attempts).
-A full capture (119 scenarios × 2 DPRs = 238 captures; the four `prefs-appearance*` of #22 have no
+A full capture (121 scenarios × 2 DPRs = 242 captures; the four `prefs-appearance*` of #22 have no
 v0.21.1 baseline, compare lists them as "only in NEW") takes about 3½ minutes with `--jobs 4` and
 writes about 290 MB (PNGs 0.35–1 MB, styles.json ~0.85 MB on average, 1.5 MB at most).
 
