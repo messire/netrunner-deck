@@ -57,6 +57,7 @@ import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
+import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
 function remembered(key: string): string | null {
@@ -221,17 +222,28 @@ export default function App() {
     const sel = selectedPane();
     if (first && sel && !sel.includes("|")) setSelectedPane(migrateKey(sel, first));
   });
-  // Pick the focused pane of the focused workspace when nothing is selected yet.
-  const currentPane = () => {
-    const t = tree();
-    if (!t) return null;
-    const explicit = selectedPane();
-    if (explicit && t.panes.some((p) => p.pane_id === explicit)) return explicit;
-    const ws = t.workspaces.find((w) => w.focused) ?? t.workspaces[0];
-    const pane = t.panes.find((p) => p.workspace_id === ws?.workspace_id && p.focused) ?? t.panes[0];
-    return pane?.pane_id ?? null;
-  };
+  // The session on screen (nav.ts): only the user changes it, unless it is closed.
+  let trail: string[] = [];
+  const currentPane = createMemo<string | null>((was) => shownPane(tree(), selectedPane(), was, trail), null);
   const selectPane = (id: string) => { setSelectedPane(id); api.focus("pane", id).catch(() => {}); };
+  // BACK: whatever changed the session, the one before it is a click away.
+  const [previous, setPrevious] = createSignal<string | null>(null);
+  let goingBack = false;
+  let lastShown: string | null = null; // kept over a moment without any session (every link down)
+  createEffect(on([currentPane, tree], ([now, t], was) => {
+    const from = was?.[0] ?? null;
+    if (now && now !== from) { trail = visit(trail, goingBack ? null : from ?? lastShown, now); lastShown = now; }
+    goingBack = false;
+    setPrevious(backTo(trail, t?.panes ?? [], now));
+  }));
+  const goBack = () => { const id = previous(); if (id) { goingBack = true; selectPane(id); } };
+  // Bookmarks: this Deck's own, over every server.
+  const markStore = typeof localStorage === "undefined" ? undefined : localStorage;
+  const [marks, setMarksRaw] = createSignal<Bookmark[]>(loadMarks(markStore));
+  const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
+  const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullTree()?.panes ?? []));
+  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), t.panes)); }));
+  const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
   // Orchestrators (ADR 0011): who started whom, over every connected server.
   const forestAll = createMemo(() => buildForest(fullTree()));
   const owners = createMemo(() => ownersOf(forestAll()));
@@ -939,6 +951,7 @@ export default function App() {
     items: [
       { label: "FOCUS IN HERDR", hint: "tab.focus", run: () => api.focus("tab", t.tab_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "tab.rename", run: () => rename("tab", t.tab_id, t.label) },
+      ...markItems(tabPane(t)?.pane_id),
       ...mainItems(tabPane(t)?.pane_id),
       { label: "NEW TAB", hint: "tab.create", run: () => newTabOrPick(t.workspace_id) },
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", tabPane(t)?.pane_id, { direction: "right" }) },
@@ -952,6 +965,7 @@ export default function App() {
       { label: "OPEN", run: () => selectPane(pane.pane_id) },
       { label: "FOCUS IN HERDR", hint: "pane.focus", run: () => api.focus("pane", pane.pane_id).catch((er) => showError(String(er))) },
       { label: "RENAME", hint: "pane.rename", run: () => rename("pane", pane.pane_id, pane.label ?? "") },
+      ...markItems(pane.pane_id),
       ...mainItems(pane.pane_id),
       ...(claudeSession(pane.pane_id) ? transferItems(serverOf(pane.pane_id), (mode, to) => openTransfer(mode, "session", pane.workspace_id, to, pane.pane_id)) : []),
       { label: "SPLIT RIGHT", hint: "pane.split", run: () => runAction("pane.split", pane.pane_id, { direction: "right" }) },
@@ -1131,11 +1145,13 @@ export default function App() {
   // NOTIFICATIONS (notify.ts): an agent on any connected server that
   // finishes its turn or starts waiting for the user, while its session is
   // not the one in view (or Deck is in the background), raises a Windows
-  // notification and/or a sound. Getting the focus back soon after opens it.
+  // notification and/or a sound. Deck then offers that session beside the
+  // tabs; it never opens it by itself.
   const [notifySettings, setNotifySettings] = createSignal<NotifySettings>(loadNotify());
   const sounds = { done: new Audio(doneSound), request: new Audio(requestSound) };
   let lastStatus = new Map<string, AgentStatus>();
-  let pendingJump: { pane: string; at: number } | null = null;
+  const [offer, setOffer] = createSignal<{ pane: string; kind: NotifyKind } | null>(null);
+  createEffect(() => { if (offer()?.pane === currentPane()) setOffer(null); });
   createEffect(() => {
     const t = fullTree();
     if (!t) return;
@@ -1159,22 +1175,14 @@ export default function App() {
       // The words are read, not followed: a lexicon switch must not re-run this effect.
       const { title, body } = untrack(() => notifyText(kind, `${a ? agentName(t, a) : pane}${srv}`));
       api.notify(title, body).catch(() => {});
-      if (!look.focused) pendingJump = { pane, at: Date.now() };
+      if (pane !== look.selected) setOffer({ pane, kind });
       if (kind === "request" || !sound) sound = kind;
     }
     if (sound && s.sound) { const a = sounds[sound]; a.currentTime = 0; a.play().catch(() => {}); }
     lastStatus = now;
   });
-  onMount(() => {
-    // Clicking the notification brings Deck to the front: open that session.
-    const onFocusJump = () => {
-      const j = pendingJump;
-      pendingJump = null;
-      if (j && Date.now() - j.at < 120_000 && fullTree()?.panes.some((x) => x.pane_id === j.pane)) { setView("deck"); selectPane(j.pane); }
-    };
-    window.addEventListener("focus", onFocusJump);
-    onCleanup(() => window.removeEventListener("focus", onFocusJump));
-  });
+  /** The offered session while it is open and in the shown scope. */
+  const offerShown = () => { const o = offer(); return o && tree()?.panes.some((x) => x.pane_id === o.pane) ? { ...o, name: paneName(tree(), o.pane) } : null; };
 
   const activeAccount = () => accounts()?.accounts.find((a) => a.active);
   let deckTab: HTMLButtonElement | undefined;
@@ -1350,6 +1358,8 @@ export default function App() {
         activity={activity()}
         now={mapNow()}
         gitSync={gitSync()}
+        bookmarks={marks()}
+        onUnmark={toggleBookmark}
         onSelectPane={selectPane}
         onSwitchAccount={switchAccount}
         onRefreshAccounts={() => refetchAccounts()}
@@ -1387,7 +1397,10 @@ export default function App() {
       />
 
       <main class="main">
-        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick} />
+        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick}
+          marked={isMarked(marks(), currentPane())} onMark={toggleBookmark}
+          back={previous() ? paneName(tree(), previous()) : null} onBack={goBack}
+          offer={offerShown()} onOffer={selectPane} onDropOffer={() => setOffer(null)} />
         <Show when={currentPane()} fallback={<div class="empty">{wording.firstRun.noPane}</div>}>
           {(id) => (
             <Show when={headless(id())} fallback={

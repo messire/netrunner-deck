@@ -165,6 +165,20 @@ export function buildWording(t: Terms) {
       },
     },
 
+    /** Moving between sessions (src/nav.ts). */
+    nav: {
+      back: "BACK",
+      backHint: (name: string) => `back to ${name}`,
+      bookmarks: "BOOKMARKS",
+      mark: "BOOKMARK",
+      unmark: "REMOVE BOOKMARK",
+      markHint: `keep this ${run} at the top of the sidebar`,
+      offerHint: (name: string) => `${verbs.open.toLowerCase()} ${name}`,
+      dropOffer: "dismiss",
+      latest: "LATEST",
+      latestHint: "go to the last message",
+    },
+
     menu: {
       pullHint: `git pull --ff-only · log in ${sections.uplink}`,
       closeArchive: `${verbs.close} · ${verbs.archive}`,

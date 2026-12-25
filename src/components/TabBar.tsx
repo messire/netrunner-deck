@@ -1,4 +1,4 @@
-import { For, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { Tab, Tree } from "../api";
 import Glitch from "./Glitch";
 import { lexicon } from "../lexicon";
@@ -10,6 +10,16 @@ export default function TabBar(p: {
   onSelectPane: (id: string) => void;
   onTabMenu: (e: MouseEvent, tab: Tab) => void;
   onNewTab: (workspaceId: string) => void;
+  /** The session on screen is bookmarked. */
+  marked: boolean;
+  onMark: (id: string) => void;
+  /** Name of the session shown before this one; null: there is none. */
+  back: string | null;
+  onBack: () => void;
+  /** Another session that finished or waits for the user. */
+  offer: { pane: string; kind: "done" | "request"; name: string } | null;
+  onOffer: (id: string) => void;
+  onDropOffer: () => void;
 }) {
   const workspaceId = () => p.tree?.panes.find((x) => x.pane_id === p.selectedPane)?.workspace_id ?? null;
   const tabs = createMemo(() => {
@@ -25,8 +35,21 @@ export default function TabBar(p: {
         return { tab, pane: agent ?? panes[0], label, on: panes.some((x) => x.pane_id === p.selectedPane) };
       });
   });
+  // Many tabs: the shown session's one is scrolled into the strip.
+  let strip!: HTMLDivElement;
+  createEffect(() => {
+    tabs();
+    queueMicrotask(() => {
+      const el = strip?.querySelector<HTMLElement>(".tab.on");
+      if (!el) return;
+      const a = el.getBoundingClientRect(), b = strip.getBoundingClientRect();
+      if (a.right > b.right) strip.scrollLeft += a.right - b.right;
+      if (a.left < b.left) strip.scrollLeft -= b.left - a.left;
+    });
+  });
   return (
     <div class="tabs">
+      <div class="tab-list" ref={strip}>
       <For each={tabs()}>
         {(t) => (
           <div class={`tab ${t.on ? "on" : ""}`} onClick={() => t.pane && p.onSelectPane(t.pane.pane_id)}
@@ -36,6 +59,21 @@ export default function TabBar(p: {
         )}
       </For>
       {workspaceId() ? <div class="tab add" title="new tab in this space (tab.create)" onClick={() => p.onNewTab(workspaceId()!)}>+</div> : null}
+      </div>
+      <div class="tab-nav">
+        <Show when={p.offer}>{(o) => (
+          <span class={`nav-offer ${o().kind}`}>
+            <button class="nav-b" title={wording.nav.offerHint(o().name)} onClick={() => p.onOffer(o().pane)}>{o().kind === "request" ? "▲" : "✓"} <span class="nm">{o().name}</span> →</button>
+            <button class="nav-b x" title={wording.nav.dropOffer} aria-label={wording.nav.dropOffer} onClick={() => p.onDropOffer()}>×</button>
+          </span>
+        )}</Show>
+        <Show when={p.back !== null}>
+          <button class="nav-b" title={wording.nav.backHint(p.back!)} onClick={() => p.onBack()}>← {wording.nav.back} <span class="nm">{p.back}</span></button>
+        </Show>
+        <Show when={p.selectedPane}>{(id) => (
+          <button class={`nav-b star ${p.marked ? "on" : ""}`} aria-pressed={p.marked} aria-label={wording.nav.mark} title={p.marked ? wording.nav.unmark : `${wording.nav.mark}: ${wording.nav.markHint}`} onClick={() => p.onMark(id())}>{p.marked ? "★" : "☆"}</button>
+        )}</Show>
+      </div>
     </div>
   );
 }

@@ -13,6 +13,8 @@ import { wording } from "../lexicon/copy";
 import { Badge, InlineEdit, QuotaBar, QuotaEnso, ServerSection } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
 import Orchestrators, { type MainRetry, type OrchestraSection } from "./Orchestrators";
+import Bookmarks from "./Bookmarks";
+import type { Bookmark } from "../nav";
 import { loadView, orchestraServers, saveView, type RunsView } from "../orchestra";
 
 export interface SwitchError { number: number; message: string }
@@ -42,6 +44,9 @@ interface Props {
   switching?: number | null;
   switchError?: SwitchError | null;
   selectedPane: string | null;
+  /** Bookmarked sessions, and taking one off. */
+  bookmarks?: Bookmark[];
+  onUnmark?: (paneId: string) => void;
   onSelectPane: (paneId: string) => void;
   onSwitchAccount: (number: number) => void;
   onRefreshAccounts: () => void;
@@ -322,6 +327,8 @@ export default function Sidebar(p: Props) {
 
   return (
     <aside class="side" ref={(el) => (aside = el)}>
+      <Bookmarks tree={p.tree} list={p.bookmarks ?? []} selectedPane={p.selectedPane} serverName={(id) => p.sections?.find((s) => s.id === id)?.name}
+        onSelect={p.onSelectPane} onRemove={(id) => p.onUnmark?.(id)} onMenu={p.onPaneMenu} />
       <section class={`spanel ${mode() !== "closed" ? "open" : ""}`}>
       <div class="plate-row">
         <SectionHead label={lexicon.sections.runs} seal="runs" open={mode() !== "closed"} badge={modeLabel(mode())} badgeRef={(el) => (modeBadge = el)} title={modeHint(mode())} onClick={cycleMode} />
