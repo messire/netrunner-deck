@@ -196,7 +196,7 @@ mod tests {
             + "\n"
     }
     fn every(cron: &str) -> Value {
-        json!({"cron":cron,"prompt":"/pr-review-bot","recurring":true})
+        json!({"cron":cron,"prompt":"/review","recurring":true})
     }
     fn read(l: &mut Loops, text: &str) {
         l.follow(&mut Cursor::new(text.as_bytes()), text.len() as u64)
@@ -227,11 +227,11 @@ mod tests {
         text += &call("t2", "CronDelete", json!({"id":"9db93bb8"}));
         text += &result("t2", json!({"id":"9db93bb8"}));
         text += &call("t3", "CronCreate", every("* * * * *"));
-        text += &result("t3", json!({"id":"230c56b1"}));
+        text += &result("t3", json!({"id":"1a2b3c4d"}));
         read(&mut l, &text);
         let now = l.to_json(CREATED).unwrap();
         assert_eq!(now["jobs"].as_array().unwrap().len(), 1);
-        assert_eq!(now["jobs"][0]["id"], "230c56b1");
+        assert_eq!(now["jobs"][0]["id"], "1a2b3c4d");
         assert_eq!(now["jobs"][0]["ends_ms"], CREATED + JOB_LIVES_MS);
         assert_eq!(l.to_json(CREATED + JOB_LIVES_MS), None);
     }
@@ -257,7 +257,7 @@ mod tests {
     fn the_last_run_is_the_last_turn_a_job_began() {
         let mut l = Loops::default();
         let mut text = call("t1", "CronCreate", every("* * * * *"));
-        text += &result("t1", json!({"id":"230c56b1"}));
+        text += &result("t1", json!({"id":"1a2b3c4d"}));
         let turn = |at: &str, more: &str| {
             format!("{{\"type\":\"user\",\"timestamp\":\"{at}\",\"turnOrigin\":\"scheduled\"{more},\"message\":{{\"content\":\"x\"}}}}\n")
         };
@@ -271,7 +271,7 @@ mod tests {
     fn a_line_still_being_written_is_read_later() {
         let mut l = Loops::default();
         let text =
-            call("t1", "CronCreate", every("* * * * *")) + &result("t1", json!({"id":"230c56b1"}));
+            call("t1", "CronCreate", every("* * * * *")) + &result("t1", json!({"id":"1a2b3c4d"}));
         for cut in [10, 200, text.len() - 1, text.len()] {
             read(&mut l, &text[..cut]);
         }

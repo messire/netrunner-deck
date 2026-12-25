@@ -34,7 +34,7 @@ export function constructsScene(kind: string) {
   if (kind === "many") for (let i = 0; i < 100; i++) nodes[i % 2 ? "vps" : "local"].push(bot(`bot-m${i}`, i % 9 ? `Watcher ${i}` : `A watcher with a name that is far too long for any card, number ${i}`, min(5), i % 5 ? {} : { desired: "stopped", state: "stopped" }));
   const w = window as any;
   const day = 86_400_000;
-  const chat = (pane_id: string, cron: string, o: Bot = {}) => ({ pane_id, session_id: `s-${pane_id}`, status: "idle", connected: true, failed: false, last_ms: ago(42), jobs: [{ id: "230c56b1", cron, prompt: "/pr-review-bot", created_ms: Date.now() - day / 4, ends_ms: Date.now() + 6.75 * day }], ...o });
+  const chat = (pane_id: string, cron: string, o: Bot = {}) => ({ pane_id, session_id: `s-${pane_id}`, status: "idle", connected: true, failed: false, last_ms: ago(42), jobs: [{ id: "1a2b3c4d", cron, prompt: "/review", created_ms: Date.now() - day / 4, ends_ms: Date.now() + 6.75 * day }], ...o });
   const chats: Record<string, Bot[]> = kind === "chats" ? { local: [chat("w1:p1", "* * * * *"), chat("w1:p2", "*/5 * * * *", { status: "blocked" })], vps: [] } : { local: [], vps: [] };
   w.__deckChatBots = chats;
   w.__deckBots = nodes; w.__deckBotsDown ??= []; w.__deckBotsOld ??= [];
@@ -56,7 +56,7 @@ export function constructsScene(kind: string) {
     // Long enough to see that a button waits for its answer.
     await new Promise((r) => setTimeout(r, 250));
     const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/wallet" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
-    if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/pr-review-bot", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
+    if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/review", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
     switch (m) {
       case "history": return { runs: x.last_run ? [
         { n: 9, ...x.last_run, ai: 0, times: x.last_run.ok ? 14 : 1, version: x.version, log: x.last_run.ok ? "" : "socket: timed out after 30 s\nretrying is up to the node" },

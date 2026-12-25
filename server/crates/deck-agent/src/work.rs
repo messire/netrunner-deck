@@ -466,9 +466,9 @@ mod tests {
 
     #[test]
     fn a_loop_is_not_handed_on() {
-        assert!(loop_problem("/loop 5m /pr-review-bot", false).is_some());
+        assert!(loop_problem("/loop 5m /review", false).is_some());
         assert!(loop_problem("  /loop", false).is_some());
-        assert_eq!(loop_problem("/loop 5m /pr-review-bot", true), None);
+        assert_eq!(loop_problem("/loop 5m /review", true), None);
         assert_eq!(loop_problem("Explain what /loop does", false), None);
         assert_eq!(loop_problem("/loops", false), None);
         assert_eq!(loop_problem("", false), None);

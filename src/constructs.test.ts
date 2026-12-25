@@ -124,7 +124,7 @@ describe("an agent's request for another node", () => {
 });
 
 describe("a chat that wakes itself", () => {
-  const job = { id: "230c56b1", cron: "*/5 * * * *", prompt: "/pr-review-bot", created_ms: 0, ends_ms: 604_800_000 };
+  const job = { id: "1a2b3c4d", cron: "*/5 * * * *", prompt: "/review", created_ms: 0, ends_ms: 604_800_000 };
   const chat = (o = {}) => at(chatBot({ pane_id: "w1:p3", session_id: "s", status: "idle", connected: true, failed: false, last_ms: 88_000, jobs: [job], ...o }, "a|w1:p3", "PR bot"));
   it("stands among the bots, active between two runs, and opens its run", () => {
     const x = chat();
