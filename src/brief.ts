@@ -202,6 +202,5 @@ function staffWork(c: ToolCall): boolean {
 
 /** A call that hands work to a worker. */
 export const handsOn = (name: string, input: unknown): boolean => {
-  const command = (input as { command?: unknown } | null)?.command;
-  return name === "Bash" && typeof command === "string" && /deck-server(?:\.exe)?["']?\s+work\s+(?:start|send)\b/.test(command);
+  return /deck-server(?:\.exe)?["']?\s+work\s+(?:start|send)\b/.test(commandOf({ name, input }));
 };

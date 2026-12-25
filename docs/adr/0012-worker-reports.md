@@ -32,11 +32,26 @@ event and what the user answered). It outlives the event journal, because the
 owner's transcript keeps its reports for good; the oldest closed runs go
 after 500.
 
+### Work handed on is an event too
+
+The user wants to act on a run while it works, not only after its first
+report. So the message an owner gives its worker (`work start`, `work send`)
+is noted when it is delivered: an event `<worker>/<epoch>/handed-<ms>` of the
+run, with the owner's Claude session id and the time. It is no signal, the
+owner is told nothing. Reply, close and restore take it like any other event.
+
+Deck asks for the hand-overs of the conversation it shows (`owner_session`)
+and puts their actions under the first message shown after them in the same
+turn of the user (`handedIn`). Here time does find the place in the chat, but
+never the target: which run it is comes from the server. Both times are of one
+machine. No such message in that turn: no actions until the report. A message
+about several runs has a named row for each.
+
 ### Methods
 
 | Method | Does |
 | --- | --- |
-| `deck.agent.reports {events}` | per event: run, title, `open` / `closed` / `offline`, restorable, pane, text, answers |
+| `deck.agent.reports {events, owner_session?}` | per event: run, title, `open` / `closed` / `offline`, restorable, pane, text, answers; with `owner_session` also that conversation's hand-overs |
 | `deck.agent.reply {event, text, images?, quote?, reply_id?}` | the user's answer to that run only |
 | `deck.agent.run_close {event, stop?}` | closes that run; a working one answers `working` until `stop` is given |
 | `deck.agent.run_restore {event, owner?}` | the same conversation in a tab again |

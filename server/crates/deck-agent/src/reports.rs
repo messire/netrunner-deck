@@ -8,7 +8,8 @@
 //! than it (the owner's transcript shows its reports for good):
 //!
 //! * `runs.json`: every run with its title, owner, whether it was closed,
-//!   where it stood then, and the ids of its events.
+//!   where it stood then, the ids of its events, and when which
+//!   conversation handed it work.
 //! * `reports/<session>.json`: the text of each event and what the user
 //!   answered to it.
 
@@ -26,8 +27,23 @@ pub const REPLY_TAG: &str = "[deck:reply-to";
 const MAX_CLOSED: usize = 500;
 /// Events kept per run.
 const MAX_EVENTS: usize = 400;
+/// Hand-overs told of at once: the newest.
+const MAX_HANDED: usize = 500;
+/// The type of a hand-over among a run's events.
+pub const HANDED: &str = "handed";
 /// Characters of the chosen message put in front of an answer.
 const MAX_QUOTE: usize = 1200;
+
+/// Work another conversation gave a run (`work start`, `work send`): an
+/// event of the run like its reports, so the user can act on the run before
+/// it has said anything.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HandOver {
+    pub event: String,
+    /// The Claude session id of the owner, whose chat tells of it.
+    pub by: String,
+    pub at_ms: u64,
+}
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Run {
@@ -42,6 +58,7 @@ pub struct Run {
     /// What a restore puts back (folder, space, model, mode, task record).
     pub place: Value,
     pub events: Vec<String>,
+    pub handed: Vec<HandOver>,
 }
 
 impl Run {
@@ -50,6 +67,9 @@ impl Run {
             "title": self.title, "pane_id": self.pane, "owner_id": self.owner,
             "closed_at": self.closed_ms,
             "touched_at": self.touched_ms, "place": self.place, "events": self.events,
+            "handed": self.handed.iter()
+                .map(|h| json!({ "event": h.event, "by": h.by, "at": h.at_ms }))
+                .collect::<Vec<_>>(),
         })
     }
 
@@ -68,6 +88,19 @@ impl Run {
                 .into_iter()
                 .flatten()
                 .filter_map(|e| e.as_str().map(str::to_string))
+                .collect(),
+            handed: v
+                .get("handed")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|h| {
+                    Some(HandOver {
+                        event: h["event"].as_str()?.to_string(),
+                        by: h["by"].as_str()?.to_string(),
+                        at_ms: h["at"].as_u64()?,
+                    })
+                })
                 .collect(),
         }
     }
@@ -262,6 +295,43 @@ impl Reports {
         text: Option<&str>,
         now_ms: u64,
     ) {
+        let kept = json!({ "turn": turn, "type": kind.as_str(), "text": text, "at": now_ms });
+        self.keep(session, event, kept, now_ms);
+    }
+
+    /// The conversation `by` gave this run work (the run is there).
+    pub fn handed(&mut self, session: &str, event: &str, by: &str, now_ms: u64) {
+        if self.by_event.contains_key(event) {
+            return;
+        }
+        let Some(run) = self.runs.get_mut(session) else {
+            return;
+        };
+        run.handed.push(HandOver {
+            event: event.to_string(),
+            by: by.to_string(),
+            at_ms: now_ms,
+        });
+        self.keep(
+            session,
+            event,
+            json!({ "type": HANDED, "at": now_ms }),
+            now_ms,
+        );
+    }
+
+    /// What the conversation `by` handed on, oldest first.
+    pub fn handed_by(&self, by: &str) -> Vec<HandOver> {
+        let mut all: Vec<HandOver> = self
+            .runs
+            .values()
+            .flat_map(|r| r.handed.iter().filter(|h| h.by == by).cloned())
+            .collect();
+        all.sort_by(|a, b| (a.at_ms, &a.event).cmp(&(b.at_ms, &b.event)));
+        all.split_off(all.len().saturating_sub(MAX_HANDED))
+    }
+
+    fn keep(&mut self, session: &str, event: &str, kept: Value, now_ms: u64) {
         if self.by_event.contains_key(event) {
             return;
         }
@@ -271,10 +341,11 @@ impl Reports {
         run.events.push(event.to_string());
         run.touched_ms = now_ms;
         let mut texts = self.texts(session);
-        texts[event] = json!({ "turn": turn, "type": kind.as_str(), "text": text, "at": now_ms });
+        texts[event] = kept;
         let run = self.runs.get_mut(session).expect("looked up above");
         while run.events.len() > MAX_EVENTS {
             let old = run.events.remove(0);
+            run.handed.retain(|h| h.event != old);
             self.by_event.remove(&old);
             if let Some(o) = texts.as_object_mut() {
                 o.remove(&old);
@@ -442,6 +513,7 @@ pub fn event_words(kind: &str, turn: u64) -> String {
         "blocked" => format!("turn {turn} waits for the user"),
         "failed" => format!("turn {turn} failed"),
         "closed" => "the session was closed".to_string(),
+        HANDED => "the task was handed on".to_string(),
         _ => format!("turn {turn} completed"),
     }
 }
@@ -552,6 +624,43 @@ mod tests {
         let a = r.run("A").unwrap();
         assert_eq!((a.pane.as_str(), a.closed_ms), ("p8", None));
         assert_eq!(a.events.len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_hand_over_leads_to_its_run_before_it_said_anything() {
+        let dir = temp("handed");
+        let mut r = Reports::open(&dir);
+        r.handed("A", "p2/e/handed-1", "M", 1);
+        assert!(r.handed_by("M").is_empty(), "no such run yet");
+        r.open_run(&seen("A", "p2"), Some("Import".into()), 1);
+        r.open_run(&seen("B", "p3"), Some("Export".into()), 1);
+        r.handed("B", "p3/e/handed-3", "M", 3);
+        r.handed("A", "p2/e/handed-2", "M", 2);
+        r.handed("A", "p2/e/handed-2", "M", 9);
+        r.handed("A", "p2/e/handed-4", "other", 4);
+        r.note("A", "p2/e/7", 1, Kind::Completed, Some("done"), 5);
+        r.closed("A", 6);
+        // Another conversation takes the pane.
+        r.open_run(&seen("C", "p2"), Some("Stranger".into()), 7);
+        let mut r = Reports::open(&dir);
+        let of = |r: &Reports, by: &str| -> Vec<(String, u64)> {
+            let all = r.handed_by(by).into_iter();
+            all.map(|h| (h.event, h.at_ms)).collect()
+        };
+        assert_eq!(
+            of(&r, "M"),
+            [("p2/e/handed-2".into(), 2), ("p3/e/handed-3".into(), 3)]
+        );
+        assert_eq!(r.session_of("p2/e/handed-2"), Some("A"));
+        assert_eq!(r.event("p2/e/handed-2").unwrap()["type"], HANDED);
+        // It is no turn of the run.
+        assert_eq!(r.session_of_turn("p2/e", 0), None);
+        // An event too many takes the hand-over with it.
+        for n in 0..MAX_EVENTS as u64 {
+            r.note("A", &format!("p8/e/{n}"), n, Kind::Completed, None, 10);
+        }
+        assert_eq!(of(&r, "M"), [("p3/e/handed-3".into(), 3)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

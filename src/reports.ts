@@ -21,7 +21,8 @@ export interface Report {
   pane_id?: string | null;
   status?: string | null;
   turn: number;
-  type: WorkerNote["what"];
+  /** `handed`: no report, but work this chat gave the run; its words are the owner's own message. */
+  type: WorkerNote["what"] | "handed";
   /** The run's own last words in that turn, when it had any. */
   text?: string | null;
   at: number;
@@ -36,6 +37,29 @@ export function eventsOf(items: readonly ChatItem[]): string[] {
   const ids = new Set<string>();
   for (const it of items) if (it.kind === "report") ids.add(it.note.event);
   return [...ids].slice(-MAX_EVENTS);
+}
+
+/**
+ * Which of the owner's messages tells that a run was given work, by item key:
+ * the first one shown after it in that turn of the user's (`left`: not shown).
+ * The server says what was handed on and when; the transcript is written on
+ * the same machine, by the same clock. A run given work twice counts once.
+ */
+export function handedIn(items: readonly ChatItem[], reports: Reports, left: ReadonlySet<string> = new Set()): Map<string, string[]> {
+  const under = new Map<string, string[]>();
+  const all = Object.entries(reports).filter(([, r]) => r.type === "handed").sort(([, a], [, b]) => a.at - b.at);
+  for (const [event, r] of all) {
+    // Older than what is loaded of the chat.
+    if (!items.length || r.at < items[0].ts) continue;
+    let from = items.length - 1;
+    while (from > 0 && !(items[from].kind === "user" && items[from].ts <= r.at)) from--;
+    const end = items.findIndex((it, i) => i > from && it.kind === "user");
+    const told = items.slice(from, end < 0 ? undefined : end)
+      .find((it) => it.kind === "assistant" && !it.summary && !it.after && it.ts >= r.at && !left.has(it.key));
+    if (!told) continue;
+    under.set(told.key, [...(under.get(told.key) ?? []).filter((e) => reports[e].run !== r.run), event]);
+  }
+  return under;
 }
 
 /** An answer to a report as it stands in the owner's chat. */
@@ -57,7 +81,9 @@ export function repliesUnder(items: readonly ChatItem[], reports: Reports, known
   })).sort((a, b) => a.at - b.at);
   const under = new Map<string, ShownReply[]>();
   for (const r of all) {
-    const own = items.findIndex((it) => it.kind === "report" && it.note.event === r.event);
+    const to = reports[r.event];
+    const own = to.type !== "handed" ? items.findIndex((it) => it.kind === "report" && it.note.event === r.event)
+      : items.length && items[0].ts <= r.at ? items.findIndex((it) => it.ts >= to.at) : -1;
     if (own < 0) continue;
     // Never over the report it answers, whatever the clocks say.
     let i = items.length - 1;

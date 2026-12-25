@@ -271,11 +271,12 @@ export const api = {
   },
   /**
    * Worker reports (ADR 0012), asked of the server of the chat they stand in, by event id.
+   * With them comes what the conversation `session` handed on (type `handed`; an older server says nothing of it).
    * The pane ids that come back are tagged. `reply` answers one, `runClose` / `runRestore` act on its run.
    */
-  reports: async (chatKey: string, events: string[]): Promise<Reports> => {
+  reports: async (chatKey: string, events: string[], session: string): Promise<Reports> => {
     const { server } = splitId(chatKey);
-    const r = await invoke<{ reports: Reports }>("agent_call", { server: srv(server), method: "reports", params: { events } });
+    const r = await invoke<{ reports: Reports }>("agent_call", { server: srv(server), method: "reports", params: { events, owner_session: session } });
     return Object.fromEntries(Object.entries(r.reports ?? {}).map(([k, v]) => [k, { ...v, pane_id: v.pane_id && server ? tagId(server, v.pane_id) : v.pane_id }]));
   },
   reportReply: (chatKey: string, params: { event: string; text: string; images: unknown[]; quote?: string; reply_id: string }) =>

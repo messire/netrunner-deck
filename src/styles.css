@@ -1612,6 +1612,8 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .msg:hover .run-acts>:disabled,.msg:focus-within .run-acts>:disabled,.run-acts.stays>:disabled{opacity:var(--opacity-disabled)}
 @media (hover:none){.run-acts{border-top-color:var(--line-default)}.run-acts>*{opacity:1}}
 .run-acts .sp{flex:1}
+.run-acts+.run-acts{margin-top:0}
+.run-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta)}
 .run-closed,.run-wait{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap}
 .run-err{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono);min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .chat-reply{flex-wrap:wrap;align-items:center;color:var(--entity-agent)}

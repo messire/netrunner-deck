@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- MAIN chats: the message that says work was handed on has ↩ REPLY, OPEN RUN and CLOSE RUN at once, not only the run's first report. When it went to several runs, each has its own row with its name. Needs the updated deck-server; work handed on before the update gets them with its report, as before.
 - A construct that is a whole Claude Code has the claude.ai Artifact tools, as chats have. Needs the updated deck-server.
 - `deck-server work result` gives a session's last reply after a deck-server update too; it said "no finished turn yet" until the next one. Needs the updated deck-server.
 - CONSTRUCTS: a bot that waits for your ALLOW keeps waiting when it is changed meanwhile. A new version counted as allowed if it wanted no more than the one you had not allowed yet. Needs the updated deck-server.
