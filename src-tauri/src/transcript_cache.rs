@@ -547,7 +547,7 @@ mod tests {
     #[test]
     fn reopening_reads_only_whats_new_and_older_walks_to_the_start() {
         let root = tmp("walk");
-        let cache = Cache::new(&root, Some("chicago"));
+        let cache = Cache::new(&root, Some("node-a"));
         let mut srv = Server {
             text: lines(400),
             sent: 0,

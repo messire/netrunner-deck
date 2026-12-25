@@ -62,7 +62,7 @@ pub(crate) fn check(pane_id: Option<&str>, tool: &str, input: &Value) -> Value {
     // A refusal of ICE stands; a question to the user is not needed for a
     // call that is not made.
     if verdict.action != Some(Action::Deny) {
-        if let Some(replaced) = guard::replaced(&replacements(), tool) {
+        if let Some(replaced) = guard::replaced(&replacements(), tool, input) {
             return replaced.to_json();
         }
     }
@@ -77,7 +77,12 @@ fn replacements() -> Vec<Replacement> {
         .filter(|plugin| plugin.enabled)
         .flat_map(|plugin| {
             let manifest = std::fs::read_to_string(&plugin.manifest_path).unwrap_or_default();
-            let mut replaces = replaces_in(&manifest, &plugin.plugin_id, &plugin.plugin_root);
+            let mut replaces = replaces_in(
+                &manifest,
+                &plugin.plugin_id,
+                &plugin.plugin_root,
+                &crate::plugin_paths::plugin_config_dir(&plugin.plugin_id),
+            );
             if !replaces.is_empty() {
                 if let Some(more) = crate::api::persona::told_to_agents(&manifest) {
                     for r in &mut replaces {
@@ -92,7 +97,12 @@ fn replacements() -> Vec<Replacement> {
 
 /// The `[[deck.replaces]]` tables of a manifest. `{root}` in `instead` is
 /// the plugin's folder, with forward slashes: every shell takes them.
-fn replaces_in(manifest: &str, plugin_id: &str, root: &str) -> Vec<Replacement> {
+fn replaces_in(
+    manifest: &str,
+    plugin_id: &str,
+    root: &str,
+    config_dir: &std::path::Path,
+) -> Vec<Replacement> {
     #[derive(Default, serde::Deserialize)]
     struct Manifest {
         #[serde(default)]
@@ -107,7 +117,26 @@ fn replaces_in(manifest: &str, plugin_id: &str, root: &str) -> Vec<Replacement> 
     struct Replaces {
         tools: String,
         instead: String,
+        only: Option<Only>,
     }
+    #[derive(serde::Deserialize)]
+    struct Only {
+        field: String,
+        list: String,
+    }
+    // Without the list the rule holds for every call: a mistake in the file
+    // must not hand the tools back in silence.
+    let listed = |name: &str| -> Option<Vec<String>> {
+        let text = std::fs::read_to_string(config_dir.join("config.json")).ok()?;
+        let config: Value = serde_json::from_str(&text).ok()?;
+        let values = config.get(name)?.as_array()?;
+        Some(
+            values
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
+                .collect(),
+        )
+    };
     let root = root.replace('\\', "/");
     toml::from_str::<Manifest>(manifest)
         .unwrap_or_default()
@@ -118,6 +147,7 @@ fn replaces_in(manifest: &str, plugin_id: &str, root: &str) -> Vec<Replacement> 
             plugin: plugin_id.to_string(),
             tools: r.tools,
             instead: r.instead.replace("{root}", &root),
+            only: r.only.and_then(|o| Some((o.field, listed(&o.list)?))),
         })
         .collect()
 }
@@ -194,4 +224,23 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         }
         .to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_manifest_narrows_its_rule_by_the_plugins_config() {
+        let dir = std::env::temp_dir().join(format!("deck-replaces-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = "[[deck.replaces]]\ntools = \"send\"\ninstead = \"run {root}/x\"\nonly = { field = \"room\", list = \"rooms\" }";
+        let only = || replaces_in(manifest, "me.chat", "/p", &dir)[0].only.clone();
+        assert_eq!(only(), None);
+        std::fs::write(dir.join("config.json"), r#"{"rooms": ["R1"]}"#).unwrap();
+        assert_eq!(only(), Some(("room".into(), vec!["R1".into()])));
+        std::fs::write(dir.join("config.json"), r#"{"rooms": "#).unwrap();
+        assert_eq!(only(), None);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

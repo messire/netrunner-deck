@@ -53,8 +53,8 @@ describe("toolSummary", () => {
     expect(toolSummary("Bash", { command: "git status\ngit log" })).toBe("git status");
     expect(toolSummary("Read", { file_path: "C:\\x\\a.rs" })).toBe("C:\\x\\a.rs");
     expect(toolSummary("Grep", { pattern: "foo", path: "src" })).toBe("foo in src");
-    expect(toolSummary("Skill", { skill: "clickup-task" })).toBe("clickup-task");
-    expect(toolSummary("mcp__slack__send", { channel: "#sre", text: "hi" })).toBe("#sre");
+    expect(toolSummary("Skill", { skill: "some-skill" })).toBe("some-skill");
+    expect(toolSummary("mcp__slack__send", { channel: "#general", text: "hi" })).toBe("#general");
   });
 });
 

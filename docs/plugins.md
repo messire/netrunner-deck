@@ -61,6 +61,11 @@ and the agent reads `instead` (`{root}` is the plugin's folder). The session
 is not locked. Switched off, the tools work again at once, in open chats
 too. Herdr ignores the table.
 
+`only = { field = "room(_id)?", list = "rooms" }` narrows it to calls whose
+input has, in a field of that name (a regex), one of the values listed under
+`rooms` in the plugin's `config.json`. Without that list the rule holds for
+every call.
+
 ## The persona of a bot
 
 A plugin that writes as a bot can let the user decide how the bot sounds
@@ -133,7 +138,9 @@ the server's machine and, in its KEY VAULT, the keys of a Slack app:
 * `slack-send`: on, agents write in Slack as the bot; off, with their own
   Slack tools, from the user's account. When the bot fails the agent says
   so; nothing is sent from the user's account instead. Reading Slack does
-  not change.
+  not change. `{"channels": ["C…"]}` in its config dir's `config.json` keeps
+  the bot to those channels: there agents write as the bot only, elsewhere
+  from the user's account only.
 * `slack-tasks`: on, what a listed person writes to the bot (a mention or a
   direct message) goes to MAIN, and the answer comes back in that thread,
   always from the bot. Its config dir holds `config.json`:

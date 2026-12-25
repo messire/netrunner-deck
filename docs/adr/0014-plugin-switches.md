@@ -18,6 +18,9 @@ decide who agents write as: they have the user's own connector.
   what to run. The manifests are read for each call, so the switch holds for
   open chats without a restart. It is not an ICE rule: no lock, no question,
   and it does not depend on ICE being on.
+* A rule can hold for some calls only (`only`): the manifest names the field
+  of the input, the user's `config.json` its values. The server knows them as
+  text, not as channels.
 * A plugin that takes the place of tools never falls back to them by itself.
   Switched on and broken, it says so.
 * Slack is two plugins, sending as the bot and tasks from Slack: each is of

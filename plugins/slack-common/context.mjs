@@ -25,6 +25,8 @@ export function settingsOf(configDirs) {
   return {
     owner: all.find((c) => typeof c.owner === "string")?.owner ?? (allow.length === 1 ? allow[0] : null),
     names: Object.assign({}, ...all.map((c) => c.names)),
+    // Where agents write as the bot; null is everywhere.
+    channels: all.find((c) => Array.isArray(c.channels))?.channels ?? null,
   };
 }
 

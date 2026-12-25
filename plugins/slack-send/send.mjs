@@ -1,5 +1,5 @@
 // What an agent runs to write in Slack as the bot, while this plugin is on.
-import { args, say, slack, stdin, switchedOn } from "../slack-common/slack.mjs";
+import { args, channels, say, slack, stdin, switchedOn } from "../slack-common/slack.mjs";
 
 try {
   const a = args(process.argv.slice(2), ["channel", "thread", "react", "ts", "rules", "to", "why"], ["file"], ["verbatim"]);
@@ -7,6 +7,10 @@ try {
   // An agent may remember this command from before the switch was turned.
   if (!(await switchedOn("deck.slack-send"))) {
     throw new Error("nothing was sent: writing as the bot is switched off now; use your own Slack tools, which write from the user's account");
+  }
+  const only = await channels();
+  if (only && !only.includes(a.channel)) {
+    throw new Error(`nothing was sent: the user lets the bot write in ${only.join(", ") || "no channel"} only; elsewhere use your own Slack tools, which write from the user's account`);
   }
   if (a.react) {
     if (!a.ts) throw new Error("--react needs --ts, the message's");
