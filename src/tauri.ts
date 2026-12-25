@@ -172,7 +172,9 @@ const fake = (() => {
   }
   // ?orchestra=1: the trial server knows orchestrators (ADR 0011): a MAIN
   // chat, its two workers and a worker of a worker that waits for the user.
-  if (q.get("orchestra") === "1") {
+  // ?orchestra=states (#103): the same with a worker in every other state too.
+  const states = q.get("orchestra") === "states";
+  if (q.get("orchestra") === "1" || states) {
     const chat = (n: number, label: string, status: string) => {
       trial.tabs.push({ tab_id: `w1:t${n}`, workspace_id: "w1", number: n, label, focused: false, pane_count: 1, agent_status: status });
       trial.panes.push({ pane_id: `w1:p${n}`, terminal_id: `t${n}`, workspace_id: "w1", tab_id: `w1:t${n}`, focused: false, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status: status });
@@ -184,6 +186,11 @@ const fake = (() => {
       { pane_id: "w1:p4", main: false, started_by: "w1:p3" }, { pane_id: "w1:p5", main: false, started_by: "w1:p3" },
       { pane_id: "w1:p6", main: false, started_by: "w1:p4" },
     ];
+    if (states) {
+      chat(7, "tests", "idle"); chat(8, "docs", "done"); chat(9, "bench", "unknown");
+      (trial as { roles?: unknown[] }).roles!.push({ pane_id: "w1:p7", main: false, started_by: "w1:p3", failed: true },
+        { pane_id: "w1:p8", main: false, started_by: "w1:p3" }, { pane_id: "w1:p9", main: false, started_by: "w1:p3" });
+    }
   }
   // ?orchestra=big (#50–#52): three MAIN chats with 124, 56 and 38 workers
   // over several levels, a few waiting or failed, and three standalone chats.

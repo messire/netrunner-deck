@@ -7,7 +7,7 @@ import { notifyText } from "../notify";
 import fixture from "./__fixtures__/netrunner-v1.json";
 import { CANONICAL, LEGACY, STANDARD, shownText, staticReads } from "./audit";
 import { buildWording, withExceptions, wording, wordingFor } from "./copy";
-import { LEXICON_IDS, LEXICON_SETS, activeLexicon, count, daemonState, lexicon, lexiconFor, noun, plural, runState } from "./index";
+import { LEXICON_IDS, LEXICON_SETS, activeLexicon, chatState, count, daemonState, lexicon, lexiconFor, noun, plural, runState } from "./index";
 import { nativeError, nativeErrorFor } from "./native";
 import { countIn, daemonStateIn, nounIn, runStateIn } from "./terms";
 
@@ -117,6 +117,9 @@ describe("states keep their meaning", () => {
   it("a run", () => {
     expect(["working", "blocked", "idle", "done", "unknown"].map(runState)).toEqual(["EXECUTING", "INPUT REQUIRED", "STANDBY", "COMPLETE", "UNKNOWN"]);
     expect(runState("compacting")).toBe("COMPACTING"); // not guessed
+  });
+  it("a chat in the matrix, its legend and the bookmarks", () => {
+    expect((["run", "input", "failed", "idle", "unknown"] as const).map(chatState)).toEqual(["EXECUTING", "INPUT REQUIRED", "FAILED", "STANDBY", "UNKNOWN"]);
   });
   it("a daemon: failed and stopped are not complete", () => {
     expect(["running", "done", "failed", "stopped"].map(daemonState)).toEqual(["EXECUTING", "COMPLETE", "FAILED", "TERMINATED"]);

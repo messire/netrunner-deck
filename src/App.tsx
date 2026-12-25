@@ -31,7 +31,7 @@ import TransferDialog, { type TransferState } from "./components/TransferDialog"
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
 import { ended, runTransfer, sleep, waitJob } from "./jobs";
-import { buildForest, buildTree, crewOf, leadOf, ownersOf, rowLabel, type RepoNode } from "./tree";
+import { buildForest, buildTree, crewOf, indexTree, leadOf, ownersOf, type RepoNode } from "./tree";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
@@ -206,6 +206,9 @@ export default function App() {
   });
   /** What the deck shows: ALL servers or the one picked on the tab. */
   const tree = createMemo(() => filterTree(fullTree(), shown() === "all" ? null : shown()));
+  // Two trees, two indexes; one while everything is shown (the same tree then).
+  const fullIndex = createMemo(() => indexTree(fullTree()));
+  const treeIndex = createMemo(() => (tree() === fullTree() ? fullIndex() : indexTree(tree())));
   const panesOf = (id: string) => fullTree()?.panes.filter((x) => serverOf(x.pane_id) === id).length ?? 0;
   const sections = createMemo((): SidebarSection[] =>
     shown() === "all" && connected().length > 1
@@ -241,15 +244,15 @@ export default function App() {
   const markStore = typeof localStorage === "undefined" ? undefined : localStorage;
   const [marks, setMarksRaw] = createSignal<Bookmark[]>(loadMarks(markStore));
   const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
-  const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullTree()?.panes ?? []));
-  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), t.panes)); }));
+  const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
+  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), fullIndex())); }));
   const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
   // Orchestrators (ADR 0011): who started whom, over every connected server.
   const forestAll = createMemo(() => buildForest(fullTree()));
   const owners = createMemo(() => ownersOf(forestAll()));
   /** What the sessions started by `pane` wait on: shown and answered in its chat. */
   const crewAsks = (pane: string) => crewOf(forestAll(), pane)
-    .map((w) => ({ paneId: w.id, name: rowLabel(w), asks: agentOf(w.id)?.asks ?? [] }))
+    .map((w) => ({ paneId: w.id, name: w.row, asks: agentOf(w.id)?.asks ?? [] }))
     .filter((w) => w.asks.length > 0);
 
   // ---- ACCOUNTS: the Claude accounts of the machine that owns the selected
@@ -1182,7 +1185,7 @@ export default function App() {
     lastStatus = now;
   });
   /** The offered session while it is open and in the shown scope. */
-  const offerShown = () => { const o = offer(); return o && tree()?.panes.some((x) => x.pane_id === o.pane) ? { ...o, name: paneName(tree(), o.pane) } : null; };
+  const offerShown = () => { const o = offer(); return o && treeIndex().panes.has(o.pane) ? { ...o, name: paneName(treeIndex(), o.pane) } : null; };
 
   const activeAccount = () => accounts()?.accounts.find((a) => a.active);
   let deckTab: HTMLButtonElement | undefined;
@@ -1399,7 +1402,7 @@ export default function App() {
       <main class="main">
         <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick}
           marked={isMarked(marks(), currentPane())} onMark={toggleBookmark}
-          back={previous() ? paneName(tree(), previous()) : null} onBack={goBack}
+          back={previous() ? paneName(treeIndex(), previous()!) : null} onBack={goBack}
           offer={offerShown()} onOffer={selectPane} onDropOffer={() => setOffer(null)} />
         <Show when={currentPane()} fallback={<div class="empty">{wording.firstRun.noPane}</div>}>
           {(id) => (

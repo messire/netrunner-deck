@@ -56,7 +56,7 @@ export const CANONICAL = /\b(RUNS?|IDENTIT(Y|IES)|NODES?|DAEMONS?|LOADOUTS?|LINK
 export const STANDARD = /\b(SESSION MAP|COMMAND PALETTE|GUARDS|PULL LOG|SERVER RESTARTS|QUICK ACTIONS?|USAGE LIMITS?|CONTEXT COMPACTION|CONNECTION|SIGN-INS|CRASHED|INTERRUPT(ED)?|(UN)?PIN(NED)?|RESTART(ING|S)?|UNNAMED|STARTING|STOPPED|EXHAUSTED|IDLE)\b|\b([Uu]sage limits?|[Qq]uick actions?|[Ss]ign-ins)\b/;
 
 /** Names a module imports from the lexicon: reading one of them is reading a set. */
-const PROVIDED = /^(lexicon|wording|count|noun|runState|daemonState|nativeError)$/;
+const PROVIDED = /^(lexicon|wording|count|noun|runState|chatState|daemonState|nativeError)$/;
 
 /**
  * Pure. Reads of the lexicon kept when a module is imported or a component is

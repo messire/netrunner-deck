@@ -148,6 +148,16 @@ button is `role=radio` with `aria-checked`.
 - `color` keeps the colour a domain table gives its state (session and sync states).
 - The data's letter case is not changed, and a long name is cut with an ellipsis.
 
+## RunMark
+
+The state of a chat as a 12px mark: `RunMark` (`state`: a `CellState`, from `stateOf` in
+`src/orchestra.ts`) in the matrix's legend and in a bookmark. Its class is `RUN_MARK`, which the
+matrix's cells (buttons themselves) and the tree's state boxes take too; its word is `chatState` of
+the lexicon. States differ by shape as well as colour: executing filled, input required `!`, failed a
+cross, standby hollow, unknown dashed. The mark is `aria-hidden`; the control it stands in names the
+state. In a bookmark standby is drawn in `status-run-idle-soft`, which stands out on the panel by
+itself.
+
 ## Where they are used
 
 Archives, Loadout (catalogue and sync), Uplink, all Deck Config sections, the run

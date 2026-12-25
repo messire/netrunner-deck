@@ -6,9 +6,9 @@ import {
   buildOrchestra, cardActive, cardShown, chainOf, chatActive, chatsOf, matches, needsUser, shortPath, whereOf,
   type Card, type CellState, type Chat,
 } from "../orchestra";
-import { lexicon } from "../lexicon";
+import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Badge, ServerSection } from "../ui";
+import { Badge, RUN_MARK, RunMark, ServerSection } from "../ui";
 
 /** One server's part of ORCHESTRATORS. */
 export interface OrchestraSection {
@@ -57,11 +57,6 @@ function setFlag(k: string, on: boolean) {
   try { storage()?.setItem(OPEN_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
 }
 
-/** A state's mark class (the session map's): run filled, input and failed marked, idle hollow. */
-const MARK: Record<CellState, string> = { run: "w", input: "b", failed: "f", idle: "i", unknown: "u" };
-const stateWord = (s: CellState) => ({
-  run: lexicon.states.executing, input: lexicon.states.inputRequired, failed: lexicon.states.failed, idle: lexicon.states.standby, unknown: lexicon.states.unknown,
-})[s];
 const two = (n: number) => String(n).padStart(2, "0");
 
 /** RUNS › ORCHESTRATORS: per server, the MAIN cards, then the standalone chats. */
@@ -167,12 +162,12 @@ function ChatRow(q: { c: Chat; p: Props }) {
   const kind = () => { const k = q.c.agent?.display_agent ?? q.c.agent?.agent ?? q.c.pane.agent ?? ""; return /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase(); };
   return (
     <div class="ss-line">
-      <div class={`ss ${q.c.id === q.p.selectedPane ? "sel" : ""}`} title={[q.c.pane.cwd, stateWord(q.c.state)].filter(Boolean).join(" · ")}
+      <div class={`ss ${q.c.id === q.p.selectedPane ? "sel" : ""}`} title={[q.c.pane.cwd, chatState(q.c.state)].filter(Boolean).join(" · ")}
            onClick={() => q.p.onSelectPane(q.c.id)} onContextMenu={(e) => { e.preventDefault(); q.p.onPaneMenu(e, q.c.pane); }}>
         <span class="nm">{q.c.label}</span>
         <span class="kd">{kind()}</span>
       </div>
-      <span class={`ss-st ${MARK[q.c.state] === "w" || MARK[q.c.state] === "b" ? MARK[q.c.state] : ""}`} title={stateWord(q.c.state)} />
+      <span class={`ss-st ${RUN_MARK[q.c.state] === "w" || RUN_MARK[q.c.state] === "b" ? RUN_MARK[q.c.state] : ""}`} title={chatState(q.c.state)} />
     </div>
   );
 }
@@ -186,7 +181,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
   const [problemsOnly, setProblemsOnly] = createSignal(false);
   const name = () => q.k.chat?.label ?? wording.sidebar.orchestra.orphans;
   const sel = () => !!q.k.chat && q.k.chat.id === p.selectedPane;
-  const own = () => (q.k.chat ? MARK[q.k.chat.state] : "");
+  const own = () => (q.k.chat ? RUN_MARK[q.k.chat.state] : "");
   return (
     <div class={`oc-card ${open() ? "open" : ""} ${q.plain ? "plain" : ""} ${sel() ? "sel" : ""}`}>
       <div class="ss-line">
@@ -202,7 +197,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
           </Show>
         </div>
         <Show when={q.k.chat} fallback={<span class="ss-st oc-nost" aria-hidden="true" />}>
-          <span class={`ss-st ${own() === "w" || own() === "b" ? own() : ""}`} title={stateWord(q.k.chat!.state)} />
+          <span class={`ss-st ${own() === "w" || own() === "b" ? own() : ""}`} title={chatState(q.k.chat!.state)} />
         </Show>
       </div>
       <Reveal when={open()}>
@@ -226,7 +221,7 @@ function Matrix(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat> }) {
   const cells = createMemo(() => q.k.members.filter((c) => (!filter() || c.state === filter()) && matches(c, query())));
   const describe = (c: Chat) => {
     const w = whereOf(c);
-    return wording.sidebar.orchestra.cell(c.label, stateWord(c.state), chainOf(q.chats, c).join(" › "), [w.repo, w.branch].filter(Boolean).join(" / ")) + (c.pane.cwd ? ` · ${c.pane.cwd}` : "");
+    return wording.sidebar.orchestra.cell(c.label, chatState(c.state), chainOf(q.chats, c).join(" › "), [w.repo, w.branch].filter(Boolean).join(" / ")) + (c.pane.cwd ? ` · ${c.pane.cwd}` : "");
   };
   let grid: HTMLDivElement | undefined;
   const columns = () => {
@@ -269,7 +264,7 @@ function Matrix(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat> }) {
             <div class="oc-grid" role="grid" aria-label={`${lexicon.sections.activityMatrix} · ${q.k.label}`} ref={(el) => (grid = el)} onKeyDown={onKey}
                  onMouseLeave={() => setPeek(null)}>
               <For each={cells()}>{(c, i) => (
-                <button role="gridcell" class={`oc-cell oc-mk ${MARK[c.state]} ${c.id === p.selectedPane ? "cur" : ""}`}
+                <button role="gridcell" class={`oc-cell oc-mk ${RUN_MARK[c.state]} ${c.id === p.selectedPane ? "cur" : ""}`}
                         tabIndex={i() === Math.min(at(), cells().length - 1) ? 0 : -1}
                         aria-label={describe(c)} aria-selected={c.id === p.selectedPane}
                         onMouseEnter={() => setPeek(c)} onFocus={() => { setAt(i()); setPeek(c); }}
@@ -282,9 +277,9 @@ function Matrix(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat> }) {
         </Reveal>
         <div class="oc-lg" title={wording.sidebar.orchestra.legendHint}>
           <For each={legend.filter((l) => l.s !== "unknown" || q.k.counts.unknown > 0)}>{(l) => (
-            <button class={`oc-lgi ${MARK[l.s]} ${filter() === l.s ? "on" : ""}`} aria-pressed={filter() === l.s}
+            <button class={`oc-lgi ${RUN_MARK[l.s]} ${filter() === l.s ? "on" : ""}`} aria-pressed={filter() === l.s}
                     onClick={() => setFilter(filter() === l.s ? null : l.s)}>
-              <i class={`oc-mk ${MARK[l.s]}`} aria-hidden="true" /><b>{q.k.counts[l.key]}</b> {stateWord(l.s)}
+              <RunMark state={l.s} /><b>{q.k.counts[l.key]}</b> {chatState(l.s)}
             </button>
           )}</For>
         </div>

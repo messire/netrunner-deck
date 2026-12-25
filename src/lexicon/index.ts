@@ -11,6 +11,7 @@ import { shownLexicon, type LexiconId } from "../appearance";
 import { netrunner } from "./sets/netrunner";
 import { standard } from "./sets/standard";
 import { zen } from "./sets/zen";
+import type { CellState } from "../orchestra";
 import { buildTerms, countIn, daemonStateIn, nounIn, runStateIn, type EntityKey, type Terms, type Vocabulary } from "./terms";
 
 export type { EntityKey, VerbKey, Terms, Vocabulary } from "./terms";
@@ -105,6 +106,11 @@ export const noun = (n: number, key: EntityKey) => nounIn(lexiconFor(activeLexic
 
 /** How a run's reported status is shown. A status Deck does not know keeps its own name. */
 export const runState = (status: string): string => runStateIn(lexiconFor(activeLexicon()), status);
+
+/** How a chat's state (`stateOf`, orchestra.ts) is shown: the matrix, its legend, the bookmarks. */
+export const chatState = (s: CellState): string => ({
+  run: lexicon.states.executing, input: lexicon.states.inputRequired, failed: lexicon.states.failed, idle: lexicon.states.standby, unknown: lexicon.states.unknown,
+})[s];
 
 /** How a daemon's state is shown. */
 export const daemonState = (state: string): string => daemonStateIn(lexiconFor(activeLexicon()), state);
