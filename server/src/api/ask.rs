@@ -16,7 +16,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use deck_constructs::{AskError, Whole};
+use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
 use serde_json::{json, Value};
 
 const METHOD: &str = "deck.ask";
@@ -69,7 +69,10 @@ pub(crate) fn claude_answers(
         command.args(["--model", m]);
     }
     // With the answer here there is nothing left to wait for.
-    run(command, prompt, within, stop, &mut |v| {
+    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = deck_constructs::run::canonical(&root).unwrap_or(root);
+    let mark = runs::mark(&root, "ask", "-", &runs::random());
+    run(command, &mark, prompt, within, stop, &|_| {}, &mut |v| {
         Ok((v["type"] == "result").then(|| v.clone()))
     })
     .and_then(|r| text_of(&r))
@@ -80,15 +83,31 @@ pub(crate) fn claude_answers(
 /// in every chat. One run, no session kept: what lasts, its skill writes down.
 pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
     let mut command = whole_command(whole, "bypassPermissions")?;
-    command.args(["--append-system-prompt", WHOLE_SYSTEM]);
+    let system = match &whole.told {
+        Some(more) => format!("{WHOLE_SYSTEM}\n\n{more}"),
+        None => WHOLE_SYSTEM.into(),
+    };
+    command.args(["--append-system-prompt", &system]);
     // The end of the output ends the run, not the first result: what it
     // started in the background may still bring a second one.
-    let r = run(command, whole.prompt, whole.within, stop, &mut |v| {
-        if v["type"] == "system" && v["subtype"] == "init" {
-            missing(whole, v)?;
-        }
-        Ok(None)
-    })?;
+    let (prompt, within) = (whole.prompt, whole.within);
+    let r = run(
+        command,
+        &whole.mark,
+        prompt,
+        within,
+        stop,
+        whole.on,
+        &mut |v| {
+            if v["type"] == "system" && v["subtype"] == "init" {
+                missing(whole, v)?;
+            }
+            if uses_tool(v) {
+                (whole.on)(Sign::Working);
+            }
+            Ok(None)
+        },
+    )?;
     // The service is down for a moment: no fault of the bot's.
     if deck_agent::meter::api_failure(&r) {
         return Err(AskError::Later {
@@ -96,11 +115,13 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
             until_ms: None,
         });
     }
-    let text = text_of(&r)?;
-    match text.trim_start().strip_prefix("[failed]") {
-        Some(why) => Err(AskError::Failed(why.trim().chars().take(300).collect())),
-        None => Ok(text),
-    }
+    text_of(&r)
+}
+
+/// From its first tool on, a session may have changed something.
+fn uses_tool(v: &Value) -> bool {
+    let content = v.pointer("/message/content").and_then(Value::as_array);
+    v["type"] == "assistant" && content.is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"))
 }
 
 /// Starts it, reads what it has at hand and ends it before it works.
@@ -109,9 +130,11 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     let command = whole_command(whole, "plan")?;
     run(
         command,
+        &whole.mark,
         "Answer OK. Call no tool.",
         whole.within.min(Duration::from_secs(120)),
         stop,
+        whole.on,
         &mut |v| {
             if v["type"] != "system" || v["subtype"] != "init" {
                 return Ok(None);
@@ -211,11 +234,14 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
 
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
+/// `mark` finds what of it left its process group.
 fn run(
     mut command: Command,
+    mark: &str,
     prompt: &str,
     within: Duration,
     stop: &AtomicBool,
+    on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
     let until = Instant::now() + within;
@@ -224,6 +250,7 @@ fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .env(deck_constructs::run::MARK_ENV, mark)
         .env_remove(crate::HERDR_ENV_VAR);
     // Subscription only: no API key or other provider to fall back to.
     for var in deck_agent::meter::PROVIDER_ENV {
@@ -241,6 +268,7 @@ fn run(
             return Err(failed(format!("claude: {e}")));
         }
     };
+    on(Sign::Started(child.id()));
     let (mut stdin, stdout, mut stderr) = (
         child.stdin.take().expect("piped"),
         child.stdout.take().expect("piped"),
@@ -304,6 +332,8 @@ fn run(
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
+    // One that made a session of its own is not in that tree.
+    sandbox::sweep(mark);
     if let Some(e) = refused {
         return Err(e);
     }
@@ -440,6 +470,10 @@ mod tests {
             connectors: &names,
             command: Some("review"),
             within: Duration::from_secs(1),
+            run: Default::default(),
+            mark: String::new(),
+            told: None,
+            on: &|_| {},
         };
         let init = |status: &str, command: &str| {
             json!({ "slash_commands": [command],

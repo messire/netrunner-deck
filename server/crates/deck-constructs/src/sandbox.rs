@@ -74,6 +74,45 @@ pub fn sweep(mark: &str) {
     imp::sweep(mark);
 }
 
+/// When `pid` started, where its mark cannot be looked for: a number alone
+/// may be another process's after a while. Linux finds what is left by the
+/// mark, and on Windows it ended with the server (its job object).
+pub fn born(pid: u32) -> Option<u64> {
+    #[cfg(target_os = "macos")]
+    {
+        // SAFETY: a plain struct of numbers, filled up to the size given.
+        let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<libc::proc_bsdinfo>() as i32;
+        // SAFETY: as above; `size` is that of `info`.
+        let got = unsafe {
+            libc::proc_pidinfo(
+                pid as i32,
+                libc::PROC_PIDTBSDINFO,
+                0,
+                std::ptr::from_mut(&mut info).cast(),
+                size,
+            )
+        };
+        (got == size).then_some(info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
+/// Ends the group that `pid` leads if it is still the one that started then.
+pub fn end_left(pid: u32, started: u64) {
+    if pid > 1 && born(pid) == Some(started) {
+        #[cfg(unix)]
+        // SAFETY: the group of a run of this server's own, known by its start.
+        unsafe {
+            libc::kill(-(pid as i32), libc::SIGKILL)
+        };
+    }
+}
+
 /// What this system keeps about the bot in `dir`, which is about to be deleted.
 pub fn forget(dir: &Path) {
     imp::forget(dir);

@@ -140,11 +140,12 @@ fn receive(engine: &Engine, id: &str, params: &Value) -> Answer {
         revision: 1,
         request_id: format!("move:{id}"),
         made_by: None,
+        parent: None,
         arriving: true,
         leaving: None,
     };
     let bot = Bot::create(&engine.root, meta, spec, &files).map_err(|e| ("invalid_params", e))?;
-    engine.adopt(bot);
+    engine.adopt(bot)?;
     engine.get(id)
 }
 

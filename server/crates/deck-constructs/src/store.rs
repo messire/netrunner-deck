@@ -6,6 +6,9 @@
 //! * `history.jsonl`: its runs; bounded;
 //! * `versions/<n>/spec.json`, `versions/<n>/files/`: the package, never
 //!   changed once written;
+//! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`:
+//!   the parts of ADR 0016, each its module's own; an older server leaves
+//!   them alone;
 //! * `data/`: the only folder its programs may write.
 //!
 //! Every file is replaced whole, so a crash leaves the old or the new one.
@@ -17,6 +20,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::runs::RunRef;
 use crate::spec::Spec;
 
 pub const RUNS_KEPT: usize = 200;
@@ -48,9 +52,12 @@ pub struct Meta {
     pub revision: u64,
     /// The request that made it, so a repeated one finds it.
     pub request_id: String,
-    /// The chat that asked for it, to be told there.
+    /// The chat that asked for it, to be told there; `bot:<id>` for a bot.
     #[serde(default)]
     pub made_by: Option<String>,
+    /// The run of another bot that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<RunRef>,
     /// It came from another node and must not start before that one let go.
     #[serde(default)]
     pub arriving: bool,
@@ -107,6 +114,11 @@ fn new_stage() -> Stage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunRecord {
     pub n: u64,
+    /// Its id, as in the ledger, and the task it was for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
     pub at_ms: u64,
     pub ms: u64,
     /// check, live, work or trial.
@@ -127,6 +139,18 @@ pub struct RunRecord {
     #[serde(default = "once")]
     pub times: u32,
     pub version: u32,
+}
+
+impl RunRecord {
+    /// It looked and found nothing: many of them are one line.
+    pub fn empty(&self) -> bool {
+        self.ok
+            && self.kind == "check"
+            && self.events == 0
+            && self.ai == 0
+            && self.log.is_empty()
+            && self.notes.is_empty()
+    }
 }
 
 fn once() -> u32 {
@@ -219,6 +243,51 @@ fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
 
 fn json<T: Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_default()
+}
+
+/// A file of one part of the engine. It is written only when what it holds
+/// changed, so a bot that never uses the part has no such file.
+pub(crate) struct Kept<T> {
+    path: PathBuf,
+    value: T,
+    /// As it is on disk; a missing file reads like the default.
+    on_disk: String,
+}
+
+impl<T: Default + Serialize + for<'a> Deserialize<'a>> Kept<T> {
+    /// One that cannot be read is an error, never "nothing there".
+    pub fn load(path: PathBuf) -> Result<Self, String> {
+        let value = if path.exists() {
+            read(&path)?
+        } else {
+            T::default()
+        };
+        Ok(Kept {
+            on_disk: json(&value),
+            path,
+            value,
+        })
+    }
+    pub fn save(&mut self) -> Result<(), String> {
+        let text = json(&self.value);
+        if text != self.on_disk {
+            write_whole(&self.path, &text)?;
+            self.on_disk = text;
+        }
+        Ok(())
+    }
+}
+
+impl<T> std::ops::Deref for Kept<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+impl<T> std::ops::DerefMut for Kept<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
 }
 
 pub type Files = BTreeMap<String, String>;
@@ -370,16 +439,9 @@ impl Bot {
         run.n = self.state.runs;
         run.version = self.meta.version;
         run.times = 1;
-        let empty = |r: &RunRecord| {
-            r.ok && r.kind == "check"
-                && r.events == 0
-                && r.ai == 0
-                && r.log.is_empty()
-                && r.notes.is_empty()
-        };
         self.state.last_run = Some(run.clone());
         match self.history.back_mut() {
-            Some(last) if empty(last) && empty(&run) && last.version == run.version => {
+            Some(last) if last.empty() && run.empty() && last.version == run.version => {
                 run.times = last.times + 1;
                 *last = run;
             }
