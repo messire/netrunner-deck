@@ -195,7 +195,7 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
   "contract": 1,
   "name": "Review Bot",
   "trigger": { "kind": "interval", "every_s": 60 },
-  "work": { "agent": { "prompt": "/pr-review-bot", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"] } },
+  "work": { "agent": { "prompt": "/review", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"] } },
   "limits": { "timeout_s": 1800, "ai_per_day": 1440 }
 }
 ```
