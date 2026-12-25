@@ -26,9 +26,10 @@ export interface SessionNode {
   status: AgentStatus;
   /** Agent kind (`claude`, `codex`) or null for a plain shell. */
   agentKind: string | null;
+  /** Its own name; `row` is the one its row shows (`labelOf`). */
   label: string;
-  /** Its tab, and whether it is that tab's only pane (the row is then named like the tab). */
-  tab: Tab | null;
+  row: string;
+  /** Its tab's only pane. */
   solo: boolean;
   /** Flagged MAIN on its server; `null` when the server does not know orchestrators (no action for it). */
   main: boolean | null;
@@ -76,6 +77,38 @@ export const rollup = (statuses: AgentStatus[]): AgentStatus =>
 export const sessionLabel = (pane: Pane, agent: Agent | null): string =>
   pane.label || agent?.name || agent?.display_agent || agent?.agent || pane.display_agent || pane.agent || pane.title || "shell";
 
+/** The Claude session in a pane, when its server detected one. */
+export const sessionOf = (p: Pane): string | null => (p.agent_session?.kind === "id" && p.agent_session.value ? p.agent_session.value : null);
+
+/** What a tree is asked by id. It belongs to one snapshot: a new tree gets a new index. */
+export interface TreeIndex {
+  panes: ReadonlyMap<string, Pane>;
+  /** The first pane of each Claude session. */
+  sessions: ReadonlyMap<string, Pane>;
+  tabs: ReadonlyMap<string, Tab>;
+  agents: ReadonlyMap<string, Agent>;
+  /** Panes in each tab. */
+  perTab: ReadonlyMap<string, number>;
+}
+
+/** Built in one pass; of two records with one id the first counts. */
+export function indexTree(t: Tree | undefined): TreeIndex {
+  const first = <T>(xs: readonly T[] = [], id: (x: T) => string | null): Map<string, T> => {
+    const out = new Map<string, T>();
+    for (const x of xs) { const k = id(x); if (k !== null && !out.has(k)) out.set(k, x); }
+    return out;
+  };
+  const perTab = new Map<string, number>();
+  for (const p of t?.panes ?? []) perTab.set(p.tab_id, (perTab.get(p.tab_id) ?? 0) + 1);
+  return { panes: first(t?.panes, (p) => p.pane_id), sessions: first(t?.panes, sessionOf), tabs: first(t?.tabs, (x) => x.tab_id), agents: first(t?.agents, (a) => a.pane_id), perTab };
+}
+
+/** The name a pane goes by everywhere: its tab's when it is the tab's only pane, else its own. */
+export function labelOf(ix: TreeIndex, pane: Pane): string {
+  const tab = ix.perTab.get(pane.tab_id) === 1 ? ix.tabs.get(pane.tab_id) : undefined;
+  return tab ? tab.label : sessionLabel(pane, ix.agents.get(pane.pane_id) ?? null);
+}
+
 /** The tree, and the MAIN sessions taken out of it (each with its workers). */
 export interface Forest { roots: RootNode[]; mains: SessionNode[] }
 
@@ -117,14 +150,11 @@ export const buildTree = (t: Tree | undefined): RootNode[] => buildForest(t).roo
 export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}): Forest {
   const nest = opts.nest !== false;
   if (!t) return { roots: [], mains: [] };
-  const agentByPane = new Map(t.agents.map((a) => [a.pane_id, a] as const));
+  const ix = indexTree(t);
   const roleByPane = new Map<string, Role>((t.roles ?? []).map((r) => [r.pane_id, r] as const));
-  const tabById = new Map(t.tabs.map((x) => [x.tab_id, x] as const));
-  const paneCount = new Map<string, number>();
-  for (const p of t.panes) paneCount.set(p.tab_id, (paneCount.get(p.tab_id) ?? 0) + 1);
   const nodes = new Map<string, SessionNode>();
   for (const pane of t.panes) {
-    const agent = agentByPane.get(pane.pane_id) ?? null;
+    const agent = ix.agents.get(pane.pane_id) ?? null;
     const role = roleByPane.get(pane.pane_id);
     nodes.set(pane.pane_id, {
       kind: "session",
@@ -134,8 +164,8 @@ export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}):
       status: agent?.agent_status ?? (pane.agent ? pane.agent_status : "unknown"),
       agentKind: agent?.display_agent ?? agent?.agent ?? pane.display_agent ?? pane.agent ?? null,
       label: sessionLabel(pane, agent),
-      tab: tabById.get(pane.tab_id) ?? null,
-      solo: paneCount.get(pane.tab_id) === 1,
+      row: labelOf(ix, pane),
+      solo: ix.perTab.get(pane.tab_id) === 1,
       main: role ? role.main : null,
       owner: null,
       workers: [],
@@ -222,9 +252,6 @@ export function firstPane(node: RootNode | TabNode): Pane | null {
 
 export interface Waiting { session: SessionNode; path: string }
 
-/** The name a session's row shows: its tab's when it is the tab's only pane. */
-export const rowLabel = (s: SessionNode): string => (s.solo && s.tab ? s.tab.label : s.label);
-
 /**
  * Blocked sessions with their `repo / space / tab` path, in tree order: the
  * MAIN group first (`mains`), and a worker after the session it is under,
@@ -234,9 +261,9 @@ export function waiting(roots: RootNode[], mains: SessionNode[] = []): Waiting[]
   const out: Waiting[] = [];
   const add = (s: SessionNode, path: string) => {
     if (s.status === "blocked") out.push({ session: s, path });
-    for (const w of s.workers) add(w, [path, rowLabel(w)].filter(Boolean).join(" / "));
+    for (const w of s.workers) add(w, [path, w.row].filter(Boolean).join(" / "));
   };
-  for (const m of mains) add(m, rowLabel(m));
+  for (const m of mains) add(m, m.row);
   const walk = (space: SpaceNode, repo?: RepoNode) => {
     for (const tb of space.tabs) {
       for (const s of tb.sessions) {

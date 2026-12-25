@@ -5,6 +5,7 @@ import solid from "vite-plugin-solid";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { AgentStatus, Tree } from "../api";
 import { follow } from "../nav";
+import { indexTree } from "../tree";
 
 // The tests run without a DOM, so the components are compiled to strings here.
 type Name = "Button" | "IconButton" | "Tag" | "Badge" | "Dialog" | "Notice" | "Switch" | "ServerSection" | "ActionCard" | "CardActions" | "Option" | "NodeSection" | "TaskProgress" | "MenuRow" | "InlineEdit";
@@ -259,7 +260,7 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
   });
   it("a new status shows on the same bookmark, not set again", () => {
     const next = tree("idle", true);
-    expect(follow(list, next.panes)).toBe(list);
+    expect(follow(list, indexTree(next))).toBe(list);
     expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["w", "f"]);
   });
 });

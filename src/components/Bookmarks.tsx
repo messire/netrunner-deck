@@ -1,6 +1,7 @@
 import { For, Show, createMemo } from "solid-js";
 import { serverOf } from "../servers";
 import { chatsOf, stateOf, whereOf } from "../orchestra";
+import { indexTree } from "../tree";
 import { paneName, type Bookmark } from "../nav";
 import type { Pane, Tree } from "../api";
 import { chatState } from "../lexicon";
@@ -18,17 +19,18 @@ export default function Bookmarks(p: {
   onRemove: (pane: string) => void;
   onMenu: (e: MouseEvent, pane: Pane) => void;
 }) {
-  const chats = createMemo(() => chatsOf(p.tree));
-  const open = createMemo(() => p.list.map((b) => b.pane).filter((id) => p.tree?.panes.some((x) => x.pane_id === id)));
+  const index = createMemo(() => indexTree(p.tree));
+  const chats = createMemo(() => chatsOf(p.tree, index()));
+  const open = createMemo(() => p.list.map((b) => b.pane).filter((id) => index().panes.has(id)));
   return (
     <Show when={open().length}>
       <nav class="bm" aria-label={wording.nav.bookmarks}>
         <div class="bm-hd">★ {wording.nav.bookmarks}</div>
         <For each={open()}>{(id) => {
-          const pane = () => p.tree?.panes.find((x) => x.pane_id === id);
+          const pane = () => index().panes.get(id);
           /** As the activity matrix has it; a pane without an agent is no chat there. */
           const state = () => chats().get(id)?.state ?? stateOf(pane()?.agent_status ?? "unknown", false);
-          const name = () => paneName(p.tree, id);
+          const name = () => paneName(index(), id);
           /** Who started it, else where it works. */
           const from = () => {
             const c = chats().get(id);
