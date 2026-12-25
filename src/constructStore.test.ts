@@ -153,6 +153,14 @@ describe("a node that is offline", () => {
     await t.lists("a")[1].ok(answer(1));
     expect(t.node("a")).toMatchObject({ old: false, error: null });
   });
+
+  it("too old before it went down, it is asked at once when it is back", async () => {
+    const t = start();
+    await t.lists("a")[0].fail("unknown variant `deck.construct.list`");
+    t.link(down);
+    t.link([server("a"), server("b")]);
+    expect(t.lists("a")).toHaveLength(2);
+  });
 });
 
 describe("the list", () => {

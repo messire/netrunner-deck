@@ -863,6 +863,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct-note{margin:0;overflow-wrap:anywhere}
 /* Records a node could not load: text to read and copy, no card */
 .ct-broken{padding:0 4px;overflow-wrap:anywhere;user-select:text}
+.ct-broken .ct-note{color:var(--text-default)}
 .ct-broken ul{margin:4px 0 0;padding-left:18px;font:var(--size-caption) var(--font-mono);color:var(--text-default)}
 .ct-text{margin:4px 0 10px;line-height:var(--leading-loose);overflow-wrap:anywhere}
 .ct-body{max-height:min(66vh,640px);overflow:auto;padding-right:6px}
