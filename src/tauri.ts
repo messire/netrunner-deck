@@ -170,6 +170,15 @@ const fake = (() => {
     trial.tabs.push({ tab_id: "w2:t1", workspace_id: "w2", number: 1, label: "feat chat", focused: false, pane_count: 1, agent_status: "idle" });
     trial.panes.push({ pane_id: "w2:p1", terminal_id: "t3", workspace_id: "w2", tab_id: "w2:t1", focused: false, cwd: "C:\\Temp\\atlas-feat", agent: "deck-claude", agent_status: "idle" });
   }
+  // ?tabs=30 (#105): that many tabs with long names in the trial server's space; the tests change
+  // the tree through `__deckTrial` and announce it with `layout_updated`.
+  for (let n = 3; n <= Number(q.get("tabs") ?? 0) + 1; n++) {
+    const agent_status = n % 7 === 0 ? "working" : "idle", at = { workspace_id: "w1", tab_id: `w1:t${n}`, focused: false };
+    trial.tabs.push({ ...at, number: n, label: `long chat name ${n}${n % 5 ? "" : " that goes on and on and on"}`, pane_count: 1, agent_status });
+    trial.panes.push({ ...at, pane_id: `w1:p${n}`, terminal_id: `t${n}`, cwd: "C:\\Temp\\scratch", agent: "deck-claude", agent_status });
+    trial.agents.push({ ...at, pane_id: `w1:p${n}`, terminal_id: `t${n}`, agent: "deck-claude", agent_status });
+  }
+  if (q.has("tabs")) (window as any).__deckTrial = trial;
   // ?orchestra=1: the trial server knows orchestrators (ADR 0011): a MAIN
   // chat, its two workers and a worker of a worker that waits for the user.
   if (q.get("orchestra") === "1") {
@@ -378,6 +387,12 @@ const fake = (() => {
           const w = id("w"); workspaces.push({ workspace_id: w, number: workspaces.length + 1, label: `new-${w}`, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${w}:t1`, agent_status: "unknown" });
           tabs.push({ tab_id: `${w}:t1`, workspace_id: w, number: 1, label: "1", focused: true, pane_count: 1, agent_status: "unknown" });
           panes.push({ pane_id: `${w}:p1`, terminal_id: id("t"), workspace_id: w, tab_id: `${w}:t1`, focused: true, cwd: "C:\\", agent: null, title: "pwsh", agent_status: "unknown" });
+        } else if (action === "tab.create" && target && args.server === "deck-server/try") {
+          const t = `${target}:${id("new")}`, at = { workspace_id: target, tab_id: t, focused: false, agent_status: "idle" };
+          trial.tabs.push({ ...at, number: trial.tabs.length + 1, label: String(trial.tabs.length + 1), pane_count: 1 });
+          trial.panes.push({ ...at, pane_id: `${t}:p1`, terminal_id: id("t"), cwd: "C:\\Temp\\scratch", agent: "deck-claude" });
+          setTimeout(() => emit("herdr://event", { server: args.server, event: "layout_updated" }), 10);
+          return { root_pane: { pane_id: `${t}:p1` } };
         } else if (action === "tab.create" && target) {
           const t = `${target}:${id("t")}`; tabs.push({ tab_id: t, workspace_id: target, number: tabs.length + 1, label: String(tabs.length + 1), focused: false, pane_count: 1, agent_status: "unknown" });
           panes.push({ pane_id: `${t}:p1`, terminal_id: id("t"), workspace_id: target, tab_id: t, focused: false, cwd: "C:\\", agent: null, title: "pwsh", agent_status: "unknown" });

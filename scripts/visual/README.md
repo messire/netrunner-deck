@@ -27,7 +27,8 @@ Files:
   its rows, cursor and focus, an open context menu takes the new words), checks that roles Netrunner paints
   alike reach different consumers under the fixture (`role-split`), and that three rounds of theme, lexicon
   and mode switches leave every listener, observer, timer and theme subscriber count where it started
-  (`switch-cycles`, with a terminal and with a chat):
+  (`switch-cycles`, with a terminal and with a chat). `tab-strip` drives 30 tabs (`?tabs=30`) in real time
+  with the browser's own ResizeObserver, which the other tests replace:
   `node scripts/visual/behaviour.mjs --url http://localhost:PORT [--only name,name]`, exit 1 on a failure.
 
 Only dependency: `playwright-core` (devDependency), driving the system Chrome at `/usr/bin/google-chrome`

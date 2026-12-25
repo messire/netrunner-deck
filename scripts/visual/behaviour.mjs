@@ -14,6 +14,7 @@
  * theme switch with a terminal streaming output keeps its xterm instances, buffer and selection
  * and starts no read, subscription or command of its own (the stand-in counts them:
  * `window.__deckCalls`, src/tauri.ts).
+ * The tab strip (#105) runs in real time with the browser's own ResizeObserver.
  * Prints one line per check and exits 1 if any failed.
  */
 import { FIXED_TIME } from "./scenarios.mjs";
@@ -55,6 +56,12 @@ const check = (name, ok, detail = "") => { const r = { name, ok, detail }; if (h
 const browser = await launchChrome(chrome);
 await warmUp(browser, url);
 
+const lookers = (page) => ({
+  /** Elements that match and are not the dead copy of a closed one (Reveal leaves it inert while it fades). */
+  live: (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => !e.closest("[inert]")).length),
+  focusedIn: (sel) => page.evaluate((s) => !!document.activeElement?.closest(s), sel),
+});
+
 /**
  * One fresh page per test, loaded like a capture scenario, with the listener counter. An attempt
  * whose load had page errors, or under which Vite re-optimised its dependencies, does not count:
@@ -81,11 +88,9 @@ async function runOnce(name, sc, body, last) {
     const t = {
       page,
       settle: (ms = 600) => settle(page, ctx, ms),
-      /** Elements that match and are not the dead copy of a closed one (Reveal leaves it inert while it fades). */
-      live: (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => !e.closest("[inert]")).length),
+      ...lookers(page),
       keys: () => page.evaluate(() => window.__keydownListeners()),
       active: () => page.evaluate(() => { const a = document.activeElement; return { tag: a?.tagName ?? "", text: (a?.textContent ?? "").trim(), cls: a?.className ?? "", sel: a && "selectionStart" in a ? [a.selectionStart, a.selectionEnd, a.value.length] : null }; }),
-      focusedIn: (sel) => page.evaluate((s) => !!document.activeElement?.closest(s), sel),
       /** A press on the veil, outside the box: the top left corner of the window. */
       veil: { x: 6, y: 6 },
     };
@@ -99,6 +104,24 @@ async function runOnce(name, sc, body, last) {
     await context.close();
   }
   return false;
+}
+
+/** One test in real time, on a page without the stand-in's fake clock and observers. */
+async function runReal(name, sc, body) {
+  if (only && !only.has(name)) return;
+  const { context, page, errors } = await newScenarioPage(browser, 1);
+  try {
+    await page.addInitScript((kv) => { for (const [k, v] of Object.entries(kv)) localStorage.setItem(k, v); }, sc.storage);
+    await page.addInitScript(sc.init);
+    await page.goto(`${url}/${sc.query}`, { waitUntil: "load" });
+    await page.waitForTimeout(2500);
+    await body({ page, wait: (ms) => page.waitForTimeout(ms), ...lookers(page) });
+    if (errors.length) check(`${name}: no page errors`, false, errors.join(" | "));
+  } catch (e) {
+    check(`${name}: ran`, false, String(e.message ?? e).split("\n")[0]);
+  } finally {
+    await context.close();
+  }
 }
 
 // NEW TAB: window keys, keyStop all, click on the backdrop, focus now.
@@ -692,6 +715,147 @@ const switchCycles = async (t) => {
 };
 await run("switch-cycles", { storage: TERM, init: countLive }, switchCycles);
 await run("switch-cycles-chat", { storage: CHAT, init: countLive }, switchCycles);
+
+// THE TAB STRIP (#105): 30 tabs with long names. In real time and with the browser's own
+// ResizeObserver (the other tests replace it), so a resize loop would show here.
+const watchResize = () => {
+  window.__ro = { calls: 0, errors: [] };
+  window.addEventListener("error", (e) => window.__ro.errors.push(e.message));
+  const Real = window.ResizeObserver;
+  window.ResizeObserver = class extends Real {
+    constructor(cb) { super((es, o) => { if (es.some((e) => e.target.closest(".tabs"))) window.__ro.calls++; cb(es, o); }); }
+  };
+};
+await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": "deck-server/try|w1:p31", "deck.dock": '{"open":false}' }, init: watchResize }, async (t) => {
+  const p = t.page;
+  const tab = (n) => `.tab-list .tab >> nth=${n}`;
+  const look = () => p.evaluate(() => {
+    const strip = document.querySelector(".tab-list"), on = strip.querySelector(".tab.on"), s = strip.getBoundingClientRect(), a = on.getBoundingClientRect();
+    const tabs = [...strip.children], here = document.activeElement, f = here?.getBoundingClientRect();
+    const hit = (el) => { const r = el.getBoundingClientRect(); return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); };
+    return {
+      on: tabs.indexOf(on), count: tabs.length, scroll: strip.scrollLeft, room: s.width,
+      shown: a.left >= s.left - 1 && (a.right <= s.right + 1 || Math.abs(a.left - s.left) <= 1),
+      at: tabs.indexOf(here), atShown: !!f && f.left >= s.left - 1 && f.right <= s.right + 1, stops: tabs.filter((x) => x.tabIndex === 0).length,
+      // Every control beside the tabs is under the pointer at its middle, and the names left some room.
+      nav: [...document.querySelectorAll(".tabs > .add, .tab-nav button")].map((b) => [b.className, hit(b)]),
+      names: [...document.querySelectorAll(".tab-nav .nm")].map((n) => Math.round(n.getBoundingClientRect().width)),
+      outer: document.querySelector(".tabs").scrollLeft,
+    };
+  });
+  const reach = (l, n) => l.nav.length === n && l.nav.every(([, ok]) => ok) && l.outer === 0;
+  const announce = async () => { await p.evaluate(() => window.__deckEmit("herdr://event", { server: "deck-server/try", event: "layout_updated" })); await t.wait(500); };
+  const status = async (n, s) => { await p.evaluate(([id, st]) => { for (const l of ["tabs", "panes", "agents"]) for (const x of window.__deckTrial[l]) if (x.tab_id === id) x.agent_status = st; }, [`w1:t${n}`, s]); await announce(); };
+  const resize = async (width) => { await p.setViewportSize({ width, height: 900 }); await t.wait(300); };
+  const wheel = async (dy) => { await p.hover(".tab-list"); await p.mouse.wheel(0, dy); await t.wait(200); };
+
+  // The stand-in's other chat asks at the start: that offer is not this test's.
+  await p.click(".nav-offer .x"); await t.wait(300);
+  let l = await look();
+  check("tab strip: the shown session's tab is in view at the start, + and the star beside it", l.count === 30 && l.on === 29 && l.shown && reach(l, 2), JSON.stringify(l));
+
+  // An offer comes while the user types.
+  await p.click(".chat-row textarea"); await p.keyboard.type("draft");
+  await status(5, "working"); await status(5, "idle");
+  const typing = await p.evaluate(() => document.activeElement === document.querySelector(".chat-row textarea"));
+  const wide = l.room;
+  l = await look();
+  check("tab strip: an offer takes room, not the focus or the session, and the tab stays in view", l.room < wide && typing && l.on === 29 && l.shown && reach(l, 4), JSON.stringify({ l, typing }));
+  await p.click(".nav-offer .x"); await t.wait(300);
+  l = await look();
+  check("tab strip: dismissing the offer gives the room back", l.room === wide && l.on === 29 && l.shown && reach(l, 2), JSON.stringify(l));
+
+  // BACK appears with the first change of session.
+  await wheel(-20000);
+  await p.click(tab(0)); await t.wait(400);
+  l = await look();
+  check("tab strip: the wheel reaches the first tab, a click opens it and leaves no focus on it", l.on === 0 && l.shown && l.at === -1 && reach(l, 3), JSON.stringify(l));
+  await p.click(tab(8)); await t.wait(400);
+  await wheel(20000);
+  await p.click(tab(29)); await t.wait(400);
+  await status(5, "working"); await status(5, "blocked");
+  l = await look();
+  check("tab strip: BACK and an offer beside the last tab", l.on === 29 && l.shown && reach(l, 5) && l.names.length === 2, JSON.stringify(l));
+  for (const width of [1100, 900, 760, 1440]) {
+    await resize(width);
+    l = await look();
+    check(`tab strip: ${width} wide, the same tab is in view and everything beside it in reach`, l.on === 29 && l.shown && reach(l, 5) && l.names.every((w) => w >= (width < 900 ? 20 : 80)), JSON.stringify(l));
+  }
+
+  // Looks and words, each alone.
+  const node = await p.locator(tab(29)).elementHandle();
+  for (const [theme, mode] of [["zen", "light"], ["zen", "dark"], ["classic", "light"], ["classic", "dark"], ["netrunner", "dark"]]) {
+    await appearance(t, ["setThemePreference", theme]); await appearance(t, ["setModePreference", mode]); await t.wait(400);
+    l = await look();
+    check(`tab strip: ${theme} ${mode}: in view, in reach`, l.on === 29 && l.shown && reach(l, 5), JSON.stringify(l));
+  }
+  const scroll0 = l.scroll, title0 = await node.getAttribute("title");
+  await appearance(t, ["setLexiconPreference", "standard"]); await t.wait(300);
+  l = await look();
+  const title = await node.getAttribute("title");
+  check("tab strip: another lexicon changes the state's word on the same node, nothing moves", /STANDBY/.test(title0) && /IDLE/.test(title) && title.includes("long chat name 31") && l.scroll === scroll0 && await node.evaluate((n) => n.isConnected), `${title0} → ${title}, ${scroll0} → ${l.scroll}`);
+
+  // A manual scroll stays through refreshes that change no tab; a change of the room ends it.
+  await wheel(-3000);
+  const scrolled = (await look()).scroll;
+  await announce(); await status(9, "working"); await status(31, "working");
+  l = await look();
+  check("tab strip: a manual scroll stays through refreshes and changes of state", scrolled < scroll0 && l.scroll === scrolled && !l.shown, JSON.stringify({ scroll0, scrolled, l }));
+  await resize(1300);
+  check("tab strip: a new width brings the tab back", (await look()).shown);
+  await resize(1440);
+
+  // Keyboard.
+  await p.focus(".tab-list .tab.on");
+  await p.keyboard.press("ArrowRight"); const first = await look();
+  await p.keyboard.press("End"); await p.keyboard.press("ArrowLeft"); await p.keyboard.press("ArrowLeft"); await t.wait(100);
+  l = await look();
+  check("tab strip: the arrows move the focus, in view, and open nothing", first.at === 0 && first.atShown && l.at === 27 && l.atShown && l.on === 29 && l.stops === 1, JSON.stringify([first, l]));
+  await status(10, "working");
+  check("tab strip: the focus stays through a refresh", (await look()).at === 27);
+  await p.keyboard.press("Enter"); await t.wait(300);
+  const entered = await look();
+  await p.keyboard.press("Home"); await p.keyboard.press("Space"); await t.wait(300);
+  l = await look();
+  check("tab strip: Enter and Space open the focused tab", entered.on === 27 && l.on === 0 && l.shown, JSON.stringify([entered.on, l.on]));
+  await p.keyboard.press("ArrowRight"); await p.keyboard.press("Shift+F10"); await t.wait(300);
+  const open = await t.live(".menu");
+  await p.keyboard.press("Space"); await p.keyboard.press("End"); await t.wait(200);
+  l = await look();
+  check("tab strip: the tab's menu opens from the keyboard and has the keys", open === 1 && l.on === 0 && l.at === 1, JSON.stringify([open, l]));
+  await p.keyboard.press("Escape"); await t.wait(300);
+  check("tab strip: closing the menu leaves the focus on the tab", (await t.live(".menu")) === 0 && (await look()).at === 1);
+  await p.evaluate(() => { const T = window.__deckTrial; for (const k of ["tabs", "panes", "agents"]) T[k].splice(0, T[k].length, ...T[k].filter((x) => x.tab_id !== "w1:t3")); });
+  await announce();
+  l = await look();
+  check("tab strip: when the focused tab is closed the one beside it has the focus", l.count === 29 && l.at === 1 && l.on === 0, JSON.stringify(l));
+
+  // + once per press, held or not.
+  await p.keyboard.press("Tab");
+  const plus = await t.focusedIn(".tab.add");
+  await p.keyboard.down("Enter"); for (let i = 0; i < 5; i++) await p.keyboard.down("Enter"); await p.keyboard.up("Enter"); await t.wait(600);
+  l = await look();
+  check("tab strip: a held Enter on + opens one tab, shown and in view", plus && l.count === 30 && l.on === 29 && l.shown, JSON.stringify(l));
+  await p.click(".tab.add"); await t.wait(600);
+  await p.keyboard.press("Space"); await t.wait(400);
+  l = await look();
+  check("tab strip: a click on + opens one tab and leaves no focus to press it again", l.count === 31 && l.on === 30 && l.shown, JSON.stringify(l));
+
+  // Wider than the strip: its start, and the whole name in the title.
+  const long = "a very long name ".repeat(12).trim();
+  await p.evaluate((label) => { window.__deckTrial.tabs[4].label = label; }, long); await announce();
+  await wheel(-20000);
+  await p.click(tab(4), { position: { x: 30, y: 15 } }); await t.wait(400);
+  l = await look();
+  check("tab strip: a tab wider than the strip shows its start; its title and name are whole", l.on === 4 && l.shown && !l.atShown && (await p.getAttribute(tab(4), "title")).includes(long) && (await p.getAttribute(tab(4), "aria-label")).includes(long), JSON.stringify(l));
+
+  const calls = await p.evaluate(() => window.__ro.calls);
+  await resize(1100);
+  const after = await p.evaluate(() => window.__ro.calls);
+  await t.wait(700);
+  const ro = await p.evaluate(() => window.__ro);
+  check("tab strip: one resize settles in a few observer calls, without a loop", after > calls && after - calls <= 6 && ro.calls === after && ro.errors.length === 0, JSON.stringify({ calls, after, ro }));
+});
 
 await browser.close();
 const failed = results.filter((r) => !r.ok);

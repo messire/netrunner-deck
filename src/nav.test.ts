@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Pane, Tree } from "./api";
-import { backTo, follow, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit } from "./nav";
+import { backTo, follow, loadMarks, paneName, revealAt, saveMarks, shownPane, toggleMark, visit } from "./nav";
 
 const pane = (id: string, session?: string, focused = false, tab = `t-${id}`): Pane =>
   ({ pane_id: id, workspace_id: "w1", tab_id: tab, focused, agent: "claude", ...(session ? { agent_session: { kind: "id", value: session } } : {}) }) as unknown as Pane;
@@ -72,5 +72,21 @@ describe("bookmarks", () => {
     expect(loadMarks(store)).toEqual([{ pane: "a", session: null }]);
     kept = "{nope";
     expect(loadMarks(store)).toEqual([]);
+  });
+});
+
+describe("a tab brought into the strip", () => {
+  it("moves by the least: to the nearer edge, or not at all", () => {
+    expect(revealAt(50, 100, 80, 300)).toBe(50);
+    expect(revealAt(350, 100, 80, 300)).toBe(150);
+    expect(revealAt(100, 100, 80, 300)).toBe(80);
+  });
+  it("shows the start of a tab wider than the strip", () => {
+    expect(revealAt(200, 400, 0, 300)).toBe(200);
+    expect(revealAt(200, 400, 350, 300)).toBe(200);
+  });
+  it("leaves a rounding difference alone", () => {
+    expect(revealAt(79.4, 100, 80, 300)).toBe(80);
+    expect(revealAt(280.6, 100, 80, 300)).toBe(80);
   });
 });

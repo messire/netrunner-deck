@@ -1397,7 +1397,7 @@ export default function App() {
       />
 
       <main class="main">
-        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick}
+        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} menuOpen={!!menu()} onNewTab={newTabOrPick}
           marked={isMarked(marks(), currentPane())} onMark={toggleBookmark}
           back={previous() ? paneName(tree(), previous()) : null} onBack={goBack}
           offer={offerShown()} onOffer={selectPane} onDropOffer={() => setOffer(null)} />
