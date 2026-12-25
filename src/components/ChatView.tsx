@@ -312,7 +312,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setReplying((s) => { const n = new Set(s); n.delete(pane); return n; });
       await readReports();
       // The answer stands at the end of the chat now: the user sees it there.
-      if (went && pane === p.paneId && !disposed) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+      if (went && pane === p.paneId && !disposed) queueMicrotask(toEnd);
     }
   };
   createEffect(on(delivered, (d) => {
@@ -417,14 +417,39 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     shownPane = pane;
     cur = id ? foldedChat(id) : newFolded();
     calm = true; known.clear();
+    // A chat opens at its end, wherever the one before it was scrolled to.
+    setAtBottom(true);
+    followEnd();
     setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setError(null);
     if (id) api.transcriptWatch(id, serverOf(p.paneId)).catch((e) => setError(String(e)));
     void pull().then(() => requestAnimationFrame(() => { calm = false; }));
   }));
 
   // Follow new messages unless the user scrolled up to read.
+  // Only a move up stops the following: content that grows under a chat at its
+  // end also leaves a distance to the end, and that is not the user's doing.
+  let lastTop = 0;
+  const toEnd = () => { scroller.scrollTop = scroller.scrollHeight; lastTop = scroller.scrollTop; setAtBottom(true); };
+  let followUntil = 0, following = 0;
+  /** To the end now and for a moment longer: images load and messages slide open after they are added. */
+  const followEnd = () => {
+    if (!atBottom()) return;
+    followUntil = performance.now() + 700;
+    queueMicrotask(() => { if (!disposed && atBottom()) toEnd(); });
+    if (following) return;
+    const step = () => {
+      following = 0;
+      if (disposed || !atBottom()) return;
+      toEnd();
+      if (performance.now() < followUntil) following = requestAnimationFrame(step);
+    };
+    following = requestAnimationFrame(step);
+  };
   const onScroll = () => {
-    setAtBottom(scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 24);
+    const top = scroller.scrollTop;
+    if (scroller.scrollHeight - top - scroller.clientHeight < 24) setAtBottom(true);
+    else if (top < lastTop - 1) setAtBottom(false);
+    lastTop = top;
     if (scroller.scrollTop < 150 && truncated() && !older()) void loadOlder();
   };
 
@@ -457,6 +482,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       // History read from above is already there, it does not slide in: dozens
       // of messages animating at once off screen were left blank (opacity 0).
       calm = true;
+      if (all) setAtBottom(false);
       setChat(f.builder.state());
       requestAnimationFrame(() => { calm = false; });
       setTruncated(f.truncated);
@@ -469,7 +495,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setOlder("");
     }
   };
-  createEffect(on(() => chat().items.length, () => { if (atBottom()) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight })); }));
+  createEffect(on(() => [chat(), streaming(), pend(), live()?.asks, crewAsk(), reports(), error()], () => followEnd()));
 
   const deliver = async (pane: string, id: string, body: { text: string; images: unknown[] }) => {
     try {
@@ -535,7 +561,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
       setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
       input.style.height = "";
-      if (atBottom()) queueMicrotask(() => scroller.scrollTo({ top: scroller.scrollHeight }));
+      followEnd();
       if (edit) {
         setEditing(null);
         setCut(edit.key);
@@ -875,7 +901,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       </Reveal>
       <div class="chat-row">
       <div class="pane-body">
-        <div class={`chat-log${feed() ? " feed" : ""}`} ref={scroller} onScroll={onScroll}>
+        <div class={`chat-log${feed() ? " feed" : ""}`} ref={(el) => { scroller = el; el.addEventListener("load", followEnd, true); }} onScroll={onScroll}>
           <Show when={truncated()}><div class="chat-note chat-older">
             <Show when={!older()} fallback={<span>· loading {older() === "all" ? "the whole history" : "earlier messages"}… ·</span>}>
               <span class="lnk" title="load the messages above (scrolling up does it too)" onClick={() => void loadOlder()}>↑ earlier messages</span>
@@ -960,6 +986,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Show>
           <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
         </div>
+        <Show when={!atBottom()}><button class="chat-down" title={wording.nav.latestHint} onClick={toEnd}>↓ {wording.nav.latest}</button></Show>
         <Reveal when={pasted().length}>
           <div class="chat-pending">
             <For each={pasted()}>{(src, i) => (

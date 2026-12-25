@@ -3,6 +3,10 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Bookmarks: ☆ beside the tabs, or BOOKMARK in a run's menu, keeps a run at the top of the sidebar, a MAIN's worker too. Each shows its state and who started it. They are kept over a restart of Deck and find a run again that was closed and restored.
+- Deck no longer changes the run on screen by itself. Coming back to its window after a notification opened the run that notification was about; now that run is offered beside the tabs, and opens with a click. When the run on screen is closed, Deck goes to the one you looked at before, not to the one the server has in focus.
+- ← BACK beside the tabs goes to the run shown before this one, and on to the ones before that.
+- A chat opens at its last message. It could open in the middle when the chat shown before it was scrolled up, or when something in it loaded late. ↓ LATEST over a chat that is scrolled up goes to the end.
 - MAIN chats: the message that says work was handed on has ↩ REPLY, OPEN RUN and CLOSE RUN at once, not only the run's first report. When it went to several runs, each has its own row with its name. Needs the updated deck-server; work handed on before the update gets them with its report, as before.
 - A construct that is a whole Claude Code has the claude.ai Artifact tools, as chats have. Needs the updated deck-server.
 - `deck-server work result` gives a session's last reply after a deck-server update too; it said "no finished turn yet" until the next one. Needs the updated deck-server.
