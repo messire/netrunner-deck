@@ -458,6 +458,20 @@ A round cannot approve rights, answer for the user or switch ICE, and a bot it m
 A failed bot: `construct history ID` has the reason and the end of its log. Fix the cause, then `retry`.
 An event whose write is unknown is never sent again by `retry`: look at the target, then `resolve`.
 
+## When a server learns more: the bots of before
+
+A server that brings a new kind of bot takes its contract 1 bots along by itself, once (`construct migration` shows it; Deck shows the report in the CONSTRUCTS panel). Nobody has to do anything, and each bot goes on in its old version until its own switch.
+
+* First a copy of everything (`construct backup list`, why `migration`). Without a copy nothing is changed.
+* Claude looks, with tools that only read, what each bot is there for. The server applies only what it can prove. A standing duty becomes `persistent`; a whole Claude Code whose own text names the thing it waits for becomes `until`; a bot whose source says twice, five minutes apart, that its work is over ends into the archive.
+* Of two bots that are the same in source, actions, targets, rights and schedule, the elder goes on and takes over keys, events and questions; only once its last round was good. The same on another node, if that one answers right then.
+* In doubt a bot keeps its version and is looked at again a day later. One that waits for the user's ALLOW or never passed a trial is taken once that is done.
+* Programs, prompt, rights, targets and limits stay the same, so no consent is asked. A paused bot stays paused. Nothing of a bot is run to try the new version.
+* Chats, `/loop` and crontab lines are only named.
+* The user can take each one back in the report: the version, life and schedule of before, with today's cursor, events and keys. It is not taken again.
+
+Going back to an older deck-server (Stable offers an older release) first gives each bot its last contract 1 version, with the state it has now; one that has none stands still until a newer server is back. A binary put back by hand skips that: such bots are `broken` there and go on with the newer server.
+
 ## What holds a program (Linux 5.13 or newer)
 
 | Held by the kernel | |

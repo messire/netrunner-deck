@@ -285,6 +285,21 @@ pub(crate) fn sessions() -> HashSet<String> {
         .collect()
 }
 
+/// The open chats that no bot opened, by pane, with their conversation.
+pub(crate) fn chats_of_people() -> Vec<(String, Option<String>)> {
+    let all: Vec<_> = registry()
+        .iter()
+        .map(|(pane, a)| (pane.clone(), a.tracker.session_id.clone()))
+        .collect();
+    // The store is asked without the registry's lock.
+    let store = crate::api::orchestra::store();
+    let mut all: Vec<_> = (all.into_iter())
+        .filter(|(pane, _)| store.bot_of(pane).is_none())
+        .collect();
+    all.sort();
+    all
+}
+
 /// The chats whose conversation is in `loops` (`deck.construct.list`).
 pub(crate) fn looping(loops: &std::collections::BTreeMap<String, Value>) -> Vec<Value> {
     registry()

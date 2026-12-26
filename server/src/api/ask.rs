@@ -16,6 +16,7 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use deck_constructs::migrate::{Called, Found, Look};
 use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
 use serde_json::{json, Value};
 
@@ -156,6 +157,92 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
         },
     )
     .and_then(|r| text_of(&r))
+}
+
+/// What a bot of before is there for (`deck_constructs::migrate`): it may
+/// read files of the bot's folder and call the named connector tools, which
+/// only read. No setting, rule, hook or plugin of the user allows it more.
+pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskError> {
+    let failed = |e: String| AskError::Failed(e);
+    let program = claude().ok_or_else(|| failed("Claude Code is not on this node".into()))?;
+    let empty = crate::api::socket_path().with_file_name("construct-ask");
+    std::fs::create_dir_all(&empty).map_err(|e| failed(e.to_string()))?;
+    let folder = look.folder.map(Path::new).filter(|f| f.is_dir());
+    let mut command = crate::noninteractive_process::command(program);
+    command
+        .args(["-p", "--permission-mode", "dontAsk"])
+        .args(["--tools", "Read,Grep,Glob"])
+        .args(["--allowedTools", &look.tools.join(",")])
+        .args(["--setting-sources", "", "--disable-slash-commands"])
+        .args(["--no-session-persistence", "--output-format", "stream-json"])
+        .args(["--verbose", "--system-prompt", look.system])
+        .current_dir(folder.unwrap_or(&empty))
+        .env(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            crate::api::socket_path().as_os_str(),
+        )
+        .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR);
+    // ICE looks at every call too.
+    if let Some(ice) = crate::ice_settings_file() {
+        command.args(["--settings", &ice]);
+    }
+    // Where the user's commands say what a prompt such as `/review` does.
+    let own = deck_accounts::home_dir().map(|h| h.join(".claude"));
+    for dir in ["skills", "commands"] {
+        if let Some(dir) = own.as_ref().map(|o| o.join(dir)).filter(|d| d.is_dir()) {
+            command.arg("--add-dir").arg(dir);
+        }
+    }
+    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = deck_constructs::run::canonical(&root).unwrap_or(root);
+    let token = runs::random();
+    let mark = runs::mark(&root, "sort", "-", &token);
+    let mut calls = Vec::new();
+    let r = run(
+        command,
+        &mark,
+        look.prompt,
+        look.within,
+        stop,
+        &|_| {},
+        &mut |v| {
+            note_calls(v, &mut calls);
+            Ok(None)
+        },
+    );
+    crate::api::guard::round_over(&token);
+    let r = r?;
+    if deck_agent::meter::api_failure(&r) {
+        return Err(AskError::Later {
+            reason: "Claude cannot be reached".into(),
+            until_ms: None,
+        });
+    }
+    let calls = calls.into_iter().map(|(_, c)| c).collect();
+    Ok(Found {
+        text: text_of(&r)?,
+        calls,
+    })
+}
+
+/// Every call a line of the stream tells of, and how it ended, by its id.
+fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
+    let content = v.pointer("/message/content").and_then(Value::as_array);
+    for b in content.into_iter().flatten() {
+        if b["type"] == "tool_use" {
+            let called = Called {
+                tool: b["name"].as_str().unwrap_or("").into(),
+                input: b["input"].to_string(),
+                ..Default::default()
+            };
+            calls.push((b["id"].as_str().unwrap_or("").into(), called));
+        } else if b["type"] == "tool_result" {
+            let id = b["tool_use_id"].as_str().unwrap_or("");
+            if let Some((_, c)) = calls.iter_mut().find(|(i, _)| !i.is_empty() && i == id) {
+                c.ok = b["is_error"] != true;
+            }
+        }
+    }
 }
 
 const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
@@ -538,6 +625,22 @@ mod tests {
         assert!(why(&init("needs-auth", "review")).contains("needs-auth"));
         assert!(why(&init("connected", "other")).contains("/review"));
         assert!(why(&json!({ "slash_commands": ["review"] })).contains("connectors"));
+    }
+
+    #[test]
+    fn a_call_counts_as_done_only_when_its_result_is_no_error() {
+        let mut calls = Vec::new();
+        let used = |id: &str| json!({ "type": "tool_use", "id": id, "name": "get", "input": { "task_id": id } });
+        let ended = |id: &str, error: bool| json!({ "type": "tool_result", "tool_use_id": id, "is_error": error });
+        for content in [
+            json!([used("a"), used("b"), used("c")]),
+            json!([ended("a", false), ended("b", true)]),
+        ] {
+            note_calls(&json!({ "message": { "content": content } }), &mut calls);
+        }
+        let ok: Vec<bool> = calls.iter().map(|(_, c)| c.ok).collect();
+        assert_eq!(ok, [true, false, false]);
+        assert!(calls[0].1.input.contains("task_id"));
     }
 
     #[test]

@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_agent::loops::Loops;
-use deck_constructs::{AskError, Child, Engine, Host, Ice, Relay, RunRef, Session, Whole};
+use deck_constructs::{migrate, AskError, Child, Engine, Host, Ice, Relay, RunRef, Session, Whole};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.construct.";
@@ -250,6 +250,35 @@ impl Host for Server {
         }
     }
 
+    #[cfg(debug_assertions)]
+    fn migration(&self) -> u32 {
+        // A debug build can be told that there is something to migrate.
+        let set = std::env::var("DECK_TEST_MIGRATION").ok();
+        set.and_then(|n| n.parse().ok())
+            .unwrap_or(migrate::MIGRATION)
+    }
+
+    fn sort(&self, look: &migrate::Look, stop: &AtomicBool) -> Result<migrate::Found, AskError> {
+        let _slot = Counted::new();
+        on_account(|| crate::api::ask::claude_sorts(look, stop))
+    }
+
+    fn others(&self) -> migrate::Others {
+        others()
+    }
+
+    fn nodes(&self) -> Vec<Value> {
+        let nodes = relay().nodes().ok();
+        nodes
+            .and_then(|n| n.as_array().cloned())
+            .unwrap_or_default()
+    }
+
+    fn ask_node(&self, node: &str, method: &str, params: Value) -> Result<Value, String> {
+        let answer = relay().ask(node, method, params, Duration::from_secs(30));
+        answer.map_err(|(_, why)| why)
+    }
+
     fn settings(&self) -> Option<std::path::PathBuf> {
         Some(settings_file())
     }
@@ -353,6 +382,106 @@ fn chats() -> Vec<Value> {
         return Vec::new();
     }
     crate::api::agent::looping(&live)
+}
+
+/// What works here beside the bots. It is told to the user once the bots are
+/// brought up to date, and never changed.
+fn others() -> migrate::Others {
+    let mut out = migrate::Others::default();
+    let mut unread = |what: String, why: String| {
+        out.unreadable.push(migrate::Unread { what, why });
+    };
+    for (pane, session) in crate::api::agent::chats_of_people() {
+        let mut loops = Loops::default();
+        let read = match &session {
+            Some(id) => crate::api::transcript::follow(id, &mut loops).map_err(|e| e.to_string()),
+            None => Ok(()),
+        };
+        if let Err(why) = read {
+            // One that has said nothing yet has no transcript either.
+            unread(format!("chat {pane}"), why);
+            continue;
+        }
+        let jobs = loops.to_json(deck_accounts::now_ms());
+        let jobs = jobs.and_then(|j| j["jobs"].as_array().cloned());
+        for job in jobs.iter().flatten() {
+            let prompt = job["prompt"].as_str().unwrap_or("");
+            let name: String = prompt.chars().take(80).collect();
+            out.seen.push(migrate::Other {
+                kind: "loop".into(),
+                name: format!("{name} ({pane})"),
+                advice: "It ends with its chat, and by itself after seven days. What has to go on for longer can be a bot.".into(),
+            });
+        }
+        if jobs.is_none() {
+            out.seen.push(migrate::Other {
+                kind: "session".into(),
+                name: format!("chat {pane}"),
+                advice: "An open chat; it repeats nothing by itself. It stays as it is.".into(),
+            });
+        }
+    }
+    match crontab() {
+        Ok(lines) => out.seen.extend(lines.into_iter().map(|name| migrate::Other {
+            kind: "schedule".into(),
+            name,
+            advice: "The system starts it, not Deck. A bot could do the same and be seen here; then take this line out.".into(),
+        })),
+        Err(why) => unread("the system's schedules".into(), why),
+    }
+    #[cfg(unix)]
+    unread(
+        "systemd's timers and launchd".into(),
+        "they are not looked at".into(),
+    );
+    out
+}
+
+/// The user's lines in crontab that start Claude Code or a deck-server; only
+/// which program and when, because a line may hold a secret.
+#[cfg(unix)]
+fn crontab() -> Result<Vec<String>, String> {
+    if !deck_constructs::run::has_program("crontab", std::path::Path::new("")) {
+        return Ok(Vec::new());
+    }
+    let out = crate::noninteractive_process::command("crontab")
+        .arg("-l")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("crontab: {e}"))?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    if !out.status.success() && !said.contains("no crontab") {
+        let last = said.lines().last().unwrap_or("it failed");
+        return Err(format!("crontab: {last}"));
+    }
+    Ok(scheduled(&String::from_utf8_lossy(&out.stdout)))
+}
+
+#[cfg(windows)]
+fn crontab() -> Result<Vec<String>, String> {
+    Err("the tasks of Windows' Task Scheduler are not looked at".into())
+}
+
+#[cfg_attr(windows, allow(dead_code))]
+fn scheduled(table: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in table.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let fields = if line.starts_with('@') { 1 } else { 5 };
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let (when, what) = words.split_at(fields.min(words.len()));
+        let ours = |w: &&str| {
+            let name = w.rsplit('/').next().unwrap_or(w);
+            matches!(name, "claude" | "deck-server")
+        };
+        if let Some(w) = what.iter().find(|w| ours(w)) {
+            let name = w.rsplit('/').next().unwrap_or(w);
+            out.push(format!("{name}, {}", when.join(" ")));
+        }
+    }
+    out
 }
 
 /// Called once when deck-server starts: the bots go on where they were.
@@ -537,4 +666,18 @@ pub(crate) fn handle(line: &str, peer: impl FnOnce() -> Option<String>) -> Optio
         }
         .to_string(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scheduled;
+
+    #[test]
+    fn a_crontab_line_tells_the_program_and_the_time_and_nothing_else() {
+        let table = "# claude\nPATH=/bin\n\n*/5 * * * * KEY=abc /usr/bin/claude -p hi\n@daily deck-server construct list\n0 1 * * * backup claude-notes\n";
+        assert_eq!(
+            scheduled(table),
+            ["claude, */5 * * * *", "deck-server, @daily"]
+        );
+    }
 }

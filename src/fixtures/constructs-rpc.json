@@ -10,6 +10,7 @@
       "ledger",
       "holds",
       "queue",
+      "migration",
       "postmortem",
       "backup"
     ],
@@ -55,6 +56,7 @@
       "ledger",
       "holds",
       "queue",
+      "migration",
       "postmortem",
       "backup"
     ],
@@ -94,7 +96,8 @@
       "version": 0,
       "of": 1,
       "state": "inventory",
-      "bots": 4
+      "done": 1,
+      "total": 4
     },
     "broken": [
       {
@@ -504,10 +507,64 @@
     "more": false
   },
   "migration.get": {
-    "version": 0,
+    "version": 1,
     "of": 1,
-    "state": "inventory",
-    "bots": {}
+    "state": "",
+    "bots": [
+      {
+        "id": "bot-18f",
+        "name": "Atlas",
+        "class": "permanent",
+        "step": "done",
+        "reason": "A standing duty: it lives until you end it.",
+        "evidence": {
+          "purpose": "reviews every change",
+          "seen": [
+            "its prompt"
+          ]
+        },
+        "before": {
+          "contract": 1,
+          "version": 1,
+          "life": null,
+          "trigger": {
+            "kind": "interval",
+            "every_s": 60
+          },
+          "desired": "active"
+        },
+        "after": {
+          "contract": 2,
+          "version": 2,
+          "life": {
+            "kind": "persistent",
+            "end": "stop"
+          },
+          "trigger": {
+            "kind": "interval",
+            "every_s": 60
+          },
+          "desired": "active"
+        },
+        "open": [
+          "event acme/app#1 (unknown)"
+        ],
+        "undo": true
+      }
+    ],
+    "others": [
+      {
+        "kind": "loop",
+        "name": "look at the queue (w1:1)",
+        "advice": "It ends with its chat."
+      }
+    ],
+    "unreadable": [
+      {
+        "what": "bot-0",
+        "why": "bad json"
+      }
+    ]
   },
   "ledger.bots": {
     "bots": [

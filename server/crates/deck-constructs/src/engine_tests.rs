@@ -7,8 +7,11 @@ use std::collections::VecDeque;
 mod hold_tests;
 #[path = "life_tests.rs"]
 mod life_tests;
+#[path = "migrate_tests.rs"]
+mod migrate_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
+type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
 type Script = Box<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>;
 
 #[derive(Default)]
@@ -30,6 +33,13 @@ struct Fake {
     closed: Mutex<Vec<String>>,
     /// What ICE says of every call.
     ice: Mutex<hold::Ice>,
+    /// The migration there is, what Claude finds about a bot, what works
+    /// beside the bots, and another node with whether it answers.
+    of: std::sync::atomic::AtomicU32,
+    sorter: Mutex<Option<Sorter>>,
+    others: Mutex<migrate::Others>,
+    peer: Mutex<Option<Arc<Engine>>>,
+    peer_answers: AtomicBool,
 }
 
 impl Host for Fake {
@@ -83,6 +93,29 @@ impl Host for Fake {
     }
     fn ice(&self, _: &str, _: &Value) -> hold::Ice {
         self.ice.lock().unwrap().clone()
+    }
+    fn migration(&self) -> u32 {
+        self.of.load(Ordering::Relaxed)
+    }
+    fn sort(&self, look: &migrate::Look, _: &AtomicBool) -> Result<migrate::Found, AskError> {
+        let sorter = self.sorter.lock().unwrap().clone();
+        sorter.expect("nobody was to be asked")(look)
+    }
+    fn others(&self) -> migrate::Others {
+        self.others.lock().unwrap().clone()
+    }
+    fn nodes(&self) -> Vec<Value> {
+        let peer = self.peer.lock().unwrap().clone();
+        let peer = peer.map(|p| p.call("node", &json!({})).unwrap());
+        peer.map(|n| json!({ "name": "den", "online": true, "here": false, "node": n }))
+            .into_iter()
+            .collect()
+    }
+    fn ask_node(&self, _: &str, method: &str, params: Value) -> Result<Value, String> {
+        let peer = self.peer.lock().unwrap().clone();
+        let peer = peer.filter(|_| self.peer_answers.load(Ordering::Relaxed));
+        let peer = peer.ok_or("the node does not answer")?;
+        peer.call(method, &params).map_err(|(_, why)| why)
     }
     fn support(&self) -> Result<&'static str, String> {
         if self.unsupported.load(Ordering::Relaxed) {
@@ -145,12 +178,8 @@ fn open(dir: &Path, host: &Arc<Fake>) -> Arc<Engine> {
 }
 
 fn node() -> Node {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "deck-bots-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    // Not by the process id: those come back, and find an old folder.
+    let dir = std::env::temp_dir().join(format!("deck-bots-{}", runs::random()));
     let host = Arc::new(Fake::default());
     host.now.store(T0, Ordering::Relaxed);
     let engine = Some(open(&dir, &host));

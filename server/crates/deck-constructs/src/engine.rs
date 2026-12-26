@@ -168,6 +168,29 @@ pub trait Host: Send + Sync + 'static {
         let _ = (bot, pane);
         Ok(())
     }
+    /// The number up to which the bots are to be brought (`migrate`).
+    fn migration(&self) -> u32 {
+        migrate::MIGRATION
+    }
+    /// Claude looks what a bot is there for and how its work stands: with
+    /// tools that only read, no shell, and nobody asked.
+    fn sort(&self, look: &migrate::Look, stop: &AtomicBool) -> Result<migrate::Found, AskError> {
+        let _ = (look, stop);
+        Err(AskError::Failed("nothing can be sorted here".into()))
+    }
+    /// What works beside the bots: only told, never changed.
+    fn others(&self) -> migrate::Others {
+        migrate::Others::default()
+    }
+    /// The nodes Deck told of (`relay`); none while there is no Deck.
+    fn nodes(&self) -> Vec<Value> {
+        Vec::new()
+    }
+    /// Asks another node, by way of Deck.
+    fn ask_node(&self, node: &str, method: &str, params: Value) -> Result<Value, String> {
+        let _ = (node, method, params);
+        Err("no Deck is connected".into())
+    }
     /// `constructs.json`; `None`: everything as it is by default.
     fn settings(&self) -> Option<PathBuf> {
         None
@@ -222,6 +245,8 @@ pub(crate) struct Live {
     pub(crate) holds: Kept<hold::State>,
     pub(crate) tasks: Kept<queue::State>,
     pub(crate) postmortem: Kept<postmortem::State>,
+    /// It gets another version as soon as nothing of it runs (`migrate`).
+    pub(crate) held_back: bool,
 }
 
 impl Live {
@@ -236,6 +261,7 @@ impl Live {
             holds: Kept::load(dir.join(hold::FILE))?,
             tasks: Kept::load(dir.join(queue::FILE))?,
             postmortem: Kept::load(dir.join(postmortem::FILE))?,
+            held_back: false,
         })
     }
     /// The state after its parts: what it says was done is in the other files
@@ -272,6 +298,7 @@ pub(crate) fn may_run(live: &Live) -> bool {
         && b.state.failed.is_none()
         && !b.meta.arriving
         && b.meta.leaving.is_none()
+        && !live.held_back
         && life::may_start(live)
 }
 
@@ -301,6 +328,7 @@ pub struct Engine {
     /// The copies and the ledger's size; the looks back.
     pub(crate) keeper: backup::Keeper,
     pub(crate) analyst: postmortem::Analyst,
+    pub(crate) migrator: migrate::Migrator,
     /// Counts changes, so a client knows whether its picture is current.
     seq: AtomicU64,
     down: Arc<AtomicBool>,
@@ -530,6 +558,7 @@ impl Engine {
             broken: Mutex::new(broken),
             keeper: Default::default(),
             analyst: Default::default(),
+            migrator: Default::default(),
             down: Arc::default(),
             count: AtomicU64::new(0),
             _lock: lock,
@@ -803,6 +832,7 @@ impl Engine {
         }
         self.keeper.rest(Duration::from_secs(4));
         self.analyst.rest(Duration::from_secs(4));
+        self.migrator.rest(Duration::from_secs(4));
         self.write_notes();
         self.ledger.flush();
     }
@@ -866,6 +896,8 @@ impl Engine {
             self.write_notes();
             return;
         }
+        // Before anything of a bot moves: the copy, and what a crash left half done.
+        migrate::first(self, now);
         // Each with the lock for itself, and only as long as it needs it.
         // First what ends: no round starts in the second its time is over.
         life::tick(self, now);
@@ -2067,6 +2099,21 @@ impl Engine {
         Ok(t)
     }
 
+    /// Is there all that a session of `version` needs? Runs nothing of it.
+    pub(crate) fn look_at(&self, id: &str, version: u32) -> Result<Option<String>, AskError> {
+        let pass = self.read(id, |b| {
+            let spec = b.spec_of(version)?;
+            Ok::<_, String>(self.pass_of(b, spec, version, self.down.clone()))
+        });
+        let mut pass = pass
+            .map_err(|(_, why)| why)
+            .and_then(|p| p)
+            .map_err(AskError::Failed)?;
+        pass.trial = true;
+        let found = whole_of(&pass, &|_| {}).map(|w| self.host.look_in(&w, &pass.stop));
+        found.transpose()
+    }
+
     /// Asks the source by `work.done` whether the bot's life is over: the
     /// evidence it printed. An error: it is not known.
     pub(crate) fn ask_done(&self, p: &Pass) -> Result<Value, String> {
@@ -2116,6 +2163,8 @@ impl Engine {
                 self.go_on();
                 return Ok(json!({}));
             }
+            // An older build comes, which reads contract 1 only.
+            "update.back" => return migrate::back(self),
             _ => {}
         }
         // Each part answers for its own methods.
@@ -2690,7 +2739,7 @@ or give this one a name of its own when it is another duty",
     }
 
     /// Why this node cannot run `spec`; empty: it can.
-    fn problems(&self, spec: &Spec) -> Vec<String> {
+    pub(crate) fn problems(&self, spec: &Spec) -> Vec<String> {
         let mut out = Vec::new();
         // Started without them it would do something else than it was made for.
         for (needs, feature) in [

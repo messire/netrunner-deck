@@ -1081,6 +1081,57 @@ fn what_a_task_asks_is_due_when_the_task_is() {
     assert_eq!(b.hold(0)["due"], 1_801_418_400_000_u64);
 }
 
+#[test]
+fn a_question_from_before_the_migration_is_answered_after_it_and_done_once() {
+    let b = Bot1::new(|s| s["contract"] = json!(1));
+    b.due();
+    one_held(&b);
+    b.n.e()
+        .with(&b.id, |l| l.bot.state.tested = vec![1])
+        .unwrap();
+    *b.n.host.sorter.lock().unwrap() = Some(Arc::new(|_| {
+        Ok(migrate::Found {
+            text: r#"{"class":"permanent","why":"a duty","evidence":["its prompt"]}"#.into(),
+            ..Default::default()
+        })
+    }));
+    b.n.host.of.store(1, Ordering::Relaxed);
+    let old = b.request(0, "allow_once");
+    for _ in 0..3 {
+        b.after(1);
+        b.n.e().migrator.rest(Duration::from_secs(10));
+    }
+    let v = b.n.get(&b.id);
+    assert_eq!(
+        (&v["version"], v["spec"]["contract"].as_u64()),
+        (&json!(2), Some(2))
+    );
+    let m = b.n.call("migration.get", json!({}));
+    assert!(
+        m["bots"][0]["open"].to_string().contains("H-1 waits"),
+        "{m:#}"
+    );
+    assert_eq!(
+        (b.state(0), b.sessions(), b.ran().len()),
+        ("open".into(), 1, 0)
+    );
+    // A card that still shows the version of before says so.
+    assert!(b.n.e().call("hold.answer", &old).is_err());
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.answer(0, "allow_once");
+    b.after(1);
+    for _ in 0..3 {
+        b.after(600);
+    }
+    assert_eq!(
+        (b.ran(), b.state(0)),
+        (vec![MERGE.to_string()], "spent".into())
+    );
+}
+
 /// Did its work once, while an earlier round's call still waits for the user.
 fn once_with_a_hold() -> Bot1 {
     let b = Bot1::new(|s| s["life"] = json!({ "kind": "once" }));
