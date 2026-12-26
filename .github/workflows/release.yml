@@ -153,6 +153,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          bots=$(node scripts/bot-contract.mjs)
           cd deck-server-bin
           node -e '
             const fs = require("node:fs");
@@ -163,8 +164,8 @@ jobs:
               "windows-x86_64": { name: "deck-server-windows-x86_64.exe" },
             };
             for (const a of Object.values(assets)) a.sha256 = sha(a.name);
-            fs.writeFileSync("deck-server.json", JSON.stringify({ commit: process.env.GITHUB_SHA, assets }));
-          '
+            fs.writeFileSync("deck-server.json", JSON.stringify({ commit: process.env.GITHUB_SHA, bot_contract: Number(process.argv[1]), assets }));
+          ' "$bots"
           cat deck-server.json
           node -p 'Object.values(require("./deck-server.json").assets).map((a) => `${a.sha256}  ${a.name}`).join("\n")' > SHA256SUMS
           sha256sum -c SHA256SUMS

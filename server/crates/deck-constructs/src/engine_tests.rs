@@ -239,7 +239,8 @@ impl Node {
         self.settle(id);
     }
     fn settle(&self, id: &str) {
-        for _ in 0..500 {
+        // Long: the machine may be busy with something else.
+        for _ in 0..4000 {
             let busy = self
                 .e()
                 .lock()
@@ -254,7 +255,7 @@ impl Node {
     }
     /// Until `f` says yes: for what another thread does.
     fn until(&self, id: &str, f: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..500 {
+        for _ in 0..4000 {
             let v = self.call("get", json!({ "id": id }));
             if f(&v) {
                 return v;

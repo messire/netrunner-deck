@@ -86,16 +86,18 @@ impl Host for Fake {
         let told = w.told.clone().unwrap_or_default();
         let seen = (key.clone(), w.prompt.to_string(), told);
         self.seen.lock().unwrap().push(seen);
-        {
-            let mut at = self.now_at.lock().unwrap();
-            assert!(!at.contains(&key), "two sessions of {key} at a time");
-            at.push(key.clone());
-            self.most.fetch_max(at.len() as u64, Ordering::Relaxed);
-        }
         (w.on)(Sign::Started(7));
         (w.on)(Sign::Heard);
         if !self.idle.load(Ordering::Relaxed) {
             (w.on)(Sign::Working);
+        }
+        {
+            // Only now: whoever sees it at work may let the time pass, and a
+            // word of it that comes after that would be one of a later time.
+            let mut at = self.now_at.lock().unwrap();
+            assert!(!at.contains(&key), "two sessions of {key} at a time");
+            at.push(key.clone());
+            self.most.fetch_max(at.len() as u64, Ordering::Relaxed);
         }
         let said = loop {
             let next = self.words.lock().unwrap().get_mut(&key).and_then(|w| {
@@ -149,17 +151,15 @@ impl Drop for Node {
             e.shutdown();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(crate::ledger::beside(&self.dir, "ledger"));
+        for part in ["ledger", "backup"] {
+            let _ = std::fs::remove_dir_all(crate::ledger::beside(&self.dir, part));
+        }
     }
 }
 
 fn node() -> Node {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "deck-queue-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    // Not by the process id: those come back, and find an old folder.
+    let dir = std::env::temp_dir().join(format!("deck-queue-{}", crate::runs::random()));
     let host = Arc::new(Fake::default());
     host.now.store(T0, Ordering::Relaxed);
     let mut n = Node {
@@ -228,7 +228,8 @@ impl Node {
             .for_each(|k| self.event(id, json!({ "key": k })));
     }
     fn until(&self, what: &str, f: impl Fn() -> bool) {
-        for _ in 0..2000 {
+        // Long: the machine may be busy with something else.
+        for _ in 0..10_000 {
             if f() {
                 return;
             }
@@ -278,14 +279,24 @@ impl Node {
         while left > 0 {
             let step = left.min(30);
             left -= step;
+            self.settle();
             self.host.now.fetch_add(step * 1000, Ordering::Relaxed);
             self.e().tick(self.host.now_ms());
-            self.until("no check", || {
-                let bots = self.e().lock();
-                let mut runs = bots.values().flat_map(|l| l.runs.values());
-                runs.all(|r| r.who.task.is_some() && !r.stop.load(Ordering::Relaxed))
-            });
+            self.settle();
         }
+    }
+    /// No check, nobody on the way out, and every session is at its work: what
+    /// they do on the way there belongs to the time it is now.
+    fn settle(&self) {
+        self.until("no check, and every session at work", || {
+            let bots = self.e().lock();
+            let at = self.at();
+            let mut runs = bots.values().flat_map(|l| l.runs.values());
+            runs.all(|r| {
+                let at_work = r.who.task.as_ref().is_some_and(|k| at.contains(k));
+                at_work && !r.stop.load(Ordering::Relaxed)
+            })
+        });
     }
     fn task(&self, id: &str, key: &str) -> Value {
         let all = self.call("task.list", json!({ "id": id }));

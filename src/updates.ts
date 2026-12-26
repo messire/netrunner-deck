@@ -12,6 +12,8 @@ import type { RigInfo } from "./rig";
 export type Channel = "stable" | "preview";
 /** A release to install; `older`: it goes back to it. */
 export interface Offer { version: string; older: boolean }
+/** Bots that a release cannot read: they stand still there. `error`: why they could not be made ready for it at all. */
+export interface BotsLeft { stopped: string[]; error?: string | null }
 /** The `update` part of `deck.server.info`. */
 export interface NodeUpdate {
   channel: Channel;
@@ -19,7 +21,10 @@ export interface NodeUpdate {
   off?: string | null;
   /** The release the running build belongs to, when it knows. */
   release?: string | null;
-  available?: (Offer & { commit: string }) | null;
+  /** `stopped`: the bots that would stand still on it, by name; an older deck-server says none. */
+  available?: (Offer & { commit: string; stopped?: string[] }) | null;
+  /** What became of the bots for the release that is being installed. */
+  bots?: BotsLeft | null;
   checked_ms?: number | null;
   installing?: boolean;
   error?: string | null;
@@ -58,3 +63,12 @@ export function nodeNote(online: boolean, i: RigInfo | undefined): string {
 
 /** Pure. Whether this server still has to be told Deck's channel. */
 export const needsChannel = (i: RigInfo | undefined, channel: Channel) => !!i?.update && !i.update.off && !i.update.installing && i.update.channel !== channel;
+
+/** Pure. What a release does to the bots of a server, before (`offered`) or after it came; null when nothing is lost. */
+export function botsNote(b: BotsLeft | null | undefined): string | null {
+  if (b?.error) return wording.updates.botsClosed(b.error);
+  return b?.stopped.length ? wording.updates.botsStop(b.stopped.join(", ")) : null;
+}
+/** Pure. The same for what a server is offered now. */
+export const offerNote = (i: RigInfo | undefined): string | null =>
+  (nodeOffer(i) ? botsNote({ stopped: i?.update?.available?.stopped ?? [] }) : null);

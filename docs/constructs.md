@@ -505,8 +505,10 @@ asked may be closed meanwhile. On Linux and macOS sessions go on; Windows starts
 
 **Back to the release before.**
 
-1. Let the server do it: with Stable, UPDATES offers the older release, and `deck-server update` installs it. Each bot first gets its last contract 1 version, with the cursor, keys and open events it has now; one that has none stands still until a newer server is back.
+1. Let the server do it: with Stable, UPDATES offers the older release, and `deck-server update` installs it. On Preview older code comes as a newer version; the release says itself which contract it reads (`bot_contract` in `deck-server.json`, none: 1), so the same happens there. Each bot first gets its last contract 1 version, with the cursor, keys and open events it has now; one that has none stands still until a newer server is back.
    Updated again, each has its newer version back, and is not looked at anew.
+   UPDATES names the bots that would stand still before you install, and `deck-server update` afterwards. Among them are whole Claude Codes (`work.agent.workspace`) when the release is older than 0.26.0-preview.8, which does not know them.
+   Where the server cannot open its bots at all (a damaged `migration.json`, a full disk), the older release is installed all the same and the result says so: bots of contract 2 stand still there, as in 2.
 2. A binary put back by hand skips that: bots of contract 2 are `broken` there, do nothing, and go on with the newer server. Nothing is lost, but they stand still.
 3. Bots are lost or cannot be read: `construct backup restore NAME`, with the **newer** build, and start the bots with that one first. It looks what was written since the copy; an older server does not, and would write it again. Then go back as in 1.
    If the newer build does not start at all, `restore` works without a server; look at each target before you start a bot on the older one.

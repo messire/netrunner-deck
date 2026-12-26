@@ -123,7 +123,7 @@ try another way, go on with what does not depend on it, end with `[hold H-7]`.
 * Never more rights, a delete, or a chat closed; a bot the user paused stays paused. Switching drains, checks the revision, keeps cursor, keys, events, holds.
 * Undo per bot: version, spec, schedule and `desired` of before; cursor, events, keys, written ids and holds stay current. A merged duplicate gets its own cursor back with the winner's keys added.
 * Across nodes: digests come with `nodes` through Deck as a hint only. The node that would end its copy asks the elder through the relay right before (`get`: active, same digest, a success since); no answer: nothing.
-* `MIGRATION` stays 0 until the acceptance of #122 passed.
+* `MIGRATION` is 1 since the acceptance of #122 passed; a later change of what bots are raises it.
 
 ### Going back to an older server
 
@@ -212,7 +212,7 @@ Where this differs from the text above, this holds.
   A `duplicate` ends only while the elder is active and its last round succeeded; across nodes only without open events, tasks and holds. Going back to an older server marks an entry `rolled_back` (taken again later), the user's undo `undone` (never again for that number). The Deck installer replaces the local deck-server too: it counts as "put back by hand".
   As built: a bot that waits for a consent or never passed a trial is `kept` until that changes; an `unclear` one is looked at daily. `until` is given only to a whole Claude Code whose own text holds the id, with source and condition from word lists of `migrate.rs`: no word of Claude or of a source gets into a spec.
   `try` runs nothing of the bot; it compares rights, files and spec, and looks whether a whole Claude Code starts. A duplicate waits up to an hour for a good round of the elder, counted from when that one is through itself, else both stay; a life the migration gave one of them is no difference. A bot is held back at most a minute at a time for the end of its round, and never while another one is looked at. On another node only bots without `workspace` and `permissions.read` count as the same: a folder there is another one.
-  `update.back` is asked by the updater before an older build is put in place; `DECK_TEST_MIGRATION` sets the number in a debug build.
+  `update.back` is asked by the updater before a build that reads less is put in place (`bot_contract` of its manifest, none: 1); `DECK_TEST_MIGRATION` sets the number in a debug build.
 * **The same bot** is one function, `spec::identity`: SHA-256 over canonical JSON of `life.source`, `life.id`, `permissions.actions`, `effects`, `config`, `workspace`, prompt. The default request key is the lower-case name plus this. `similar`: same source and id, or same action, or same identity. A duplicate also has equal rights, trigger and package. `node` gives `bots: [{id, created_ms, ended, digest, marks}]`.
   `marks` are short hashes of what `similar` goes by: another node sees that two are alike, not what they say. `construct nodes DIR` asks every node for them through the relay (8 s; else as Deck told them last, and `not_checked` says so), names `similar` per node, and `choice` is the node that has the same bot (the eldest) or a similar one; `otherwise` is the choice without it.
 * **Relay** also allows `archive.list`, `archive.restore`, `hold.list`, `task.list`, `task.set`, `ledger.search`, `ledger.bots`, `ledger.context`, `ledger.verify`, `backup.list`, `postmortem`, `migration.get`.

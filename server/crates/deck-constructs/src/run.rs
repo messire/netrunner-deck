@@ -37,6 +37,8 @@ pub const RESERVED_ENV: &[&str] = &[
 /// How much of what a program said is kept with its run.
 pub const LOG_KEPT: usize = 4000;
 const LINE_MAX: usize = 256 * 1024;
+/// So long what an ended program has said is waited for, when the node is busy.
+const LAST_WORDS: Duration = Duration::from_secs(10);
 
 pub struct Job<'a> {
     pub argv: &'a [String],
@@ -265,8 +267,21 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
             break End::Timeout;
         }
         if let Some(code) = tree.try_wait().map_err(|e| e.to_string())? {
-            // What it said last is still in the pipe.
-            while let Ok(line) = rx.recv_timeout(Duration::from_millis(200)) {
+            // What it said last is still in the pipe. A pause is not the end of
+            // it: on a busy node the reader may not have had its turn yet. It is
+            // when nobody is left who could write, so the rest of the tree goes.
+            let (mut wait, mut alone) = (Duration::from_millis(200), false);
+            loop {
+                let line = match rx.recv_timeout(wait) {
+                    Ok(line) => line,
+                    Err(mpsc::RecvTimeoutError::Timeout) if !alone => {
+                        tree.end();
+                        sandbox::sweep(job.mark);
+                        (wait, alone) = (LAST_WORDS, true);
+                        continue;
+                    }
+                    Err(_) => break,
+                };
                 read += line.len() as u64;
                 if read > job.output_max && job.timeout.is_some() {
                     break;
@@ -280,7 +295,7 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
         }
     };
     finish(tree, job.mark, matches!(end, End::Stopped));
-    let log = erx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    let log = erx.recv_timeout(LAST_WORDS).unwrap_or_default();
     let log = tail(
         &redact(&String::from_utf8_lossy(&log), job.secrets),
         LOG_KEPT,

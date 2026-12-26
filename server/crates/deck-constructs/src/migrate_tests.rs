@@ -469,6 +469,45 @@ fn an_older_server_gets_what_it_can_read_and_the_next_one_has_it_back() {
     assert_eq!(n.moved(&born), Value::Null);
 }
 
+/// v0.25.0 has bots, but knows no whole Claude Code: such a bot is broken there, though it is of contract 1.
+#[test]
+fn who_stands_still_on_an_older_server_is_named_before_and_after() {
+    let mut n = home();
+    sorts(&n);
+    n.claude("Reviews", "/review");
+    n.program("Watch", |_| ());
+    let late = n.claude("Late", "/late");
+    n.migrates();
+    n.through(20);
+    // Taken back by the user, it stays in contract 1.
+    n.call("migration.undo", json!({ "id": late }));
+    assert_eq!(n.get(&late)["spec"]["contract"], 1);
+    let none = json!([]);
+    for (to, stopped) in [
+        (json!({ "version": "0.25.0" }), json!(["Late", "Reviews"])),
+        (json!({ "version": "0.26.0-preview.9" }), none.clone()),
+        (json!({}), none.clone()),
+        (json!({ "version": "0.25.0", "bot_contract": 2 }), none),
+    ] {
+        let build = serde_json::from_value(to.clone()).unwrap();
+        let mut v = n.e().stand_still(&build);
+        v.sort();
+        assert_eq!(json!(v), stopped, "{to}");
+    }
+    let v = n.call("update.back", json!({ "version": "0.25.0" }));
+    let mut stopped: Vec<_> = v["stopped"].as_array().unwrap().iter().collect();
+    stopped.sort_by_key(|v| v.as_str());
+    assert_eq!(
+        (stopped, &v["went_back"]),
+        (vec![&json!("Late"), &json!("Reviews")], &json!(["Watch"]))
+    );
+    n.n.restart();
+    n.pass(1);
+    n.pass(1);
+    assert_eq!(n.get(&late)["desired"], "active");
+    assert_eq!(n.get(&late)["spec"]["contract"], 1);
+}
+
 #[test]
 fn the_same_bot_on_another_node_ends_here_only_when_that_one_answers() {
     let (far, n) = (home(), home());
@@ -853,6 +892,9 @@ fn a_long_outage_of_claude_does_not_make_duplicates_two() {
     n.pass(60);
     sorts(&n);
     n.pass(60);
+    // A round of its ran beside that, and the migration waits for the end of one
+    // for a while only: now none is due, and it has its turn.
+    n.pass(1);
     assert_eq!(n.moved(&one)["step"], "done");
     assert_eq!(n.moved(&same)["step"], "switch", "its hour begins only now");
     n.prints("check", vec![], End::Exit(0));

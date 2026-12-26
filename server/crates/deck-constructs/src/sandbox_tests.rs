@@ -4,7 +4,7 @@
 use crate::run::{run, End, Job, Outcome};
 use crate::sandbox::{support, sweep, Walls};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -32,13 +32,8 @@ fn walls() -> Option<Box_> {
         eprintln!("skipped: {e}");
         return None;
     }
-    static N: AtomicU64 = AtomicU64::new(0);
     // Not in /tmp only by name: a folder next to it plays the user's files.
-    let dir = std::env::temp_dir().join(format!(
-        "deck-walls-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = std::env::temp_dir().join(format!("deck-walls-{}", crate::runs::random()));
     for d in ["package", "data", "other"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
