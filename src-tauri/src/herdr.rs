@@ -376,8 +376,13 @@ fn parse_reply(method: &str, line: &str) -> Result<Value> {
         let message = error
             .get("message")
             .and_then(Value::as_str)
-            .unwrap_or("unknown error")
-            .to_string();
+            .unwrap_or("unknown error");
+        // What went wrong with a bot's question is told by the code: the panel goes by it.
+        let code = error.get("code").and_then(Value::as_str);
+        let message = match code {
+            Some(code) if method.starts_with("deck.construct.") => format!("{code}: {message}"),
+            _ => message.to_string(),
+        };
         return Err(HerdrError::Api {
             method: method.into(),
             message,
@@ -702,6 +707,18 @@ mod tests {
             }
             other => panic!("expected Api error, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn parse_reply_keeps_the_code_of_a_bots_error() {
+        let reply = parse_reply(
+            "deck.construct.hold.answer",
+            r#"{"id":"deck:2","error":{"code":"already_answered","message":"H-1 is answered already: declined"}}"#,
+        );
+        assert_eq!(
+            reply.unwrap_err().to_string(),
+            "the server refused deck.construct.hold.answer: already_answered: H-1 is answered already: declined"
+        );
     }
 
     #[test]

@@ -1663,3 +1663,71 @@ fn deck_reads_what_the_server_gives() {
     let r: Record = serde_json::from_value(record.clone()).unwrap();
     kept(record, json!(r));
 }
+
+#[test]
+fn a_token_in_claude_s_words_is_not_kept_with_a_bot() {
+    const TOKEN: &str = "ghp_0123456789abcdefghij";
+    let clean = |n: &Node, id: &str| {
+        let told = [n.get(id), n.call("history", json!({ "id": id }))];
+        for text in told.iter().map(ToString::to_string) {
+            assert!(!text.contains(TOKEN), "{text}");
+        }
+        // No history before the first run.
+        for file in ["state.json", "history.jsonl"] {
+            let text = std::fs::read_to_string(n.dir.join(id).join(file)).unwrap_or_default();
+            assert!(!text.contains(TOKEN), "{file}: {text}");
+        }
+    };
+    // The round of a whole Claude Code; the end of a long one stays, without half a token.
+    let n = node();
+    let id = whole_started(&n);
+    *n.host.session.lock().unwrap() = Some(Arc::new(|w: &Whole, _: &AtomicBool| {
+        let text = format!("{TOKEN} {}{TOKEN}{}", "x ".repeat(9000), " y".repeat(1990));
+        (w.on)(Sign::Said(&text));
+        Ok(text)
+    }));
+    n.after(0, &id);
+    clean(&n, &id);
+    let tail = ledger_of(&n, "result")[0]["data"]["tail"].to_string();
+    assert!(
+        tail.contains(" y") && !tail.contains("ghij"),
+        "{}",
+        &tail[..60]
+    );
+    *n.host.session.lock().unwrap() = Some(Arc::new(|_: &Whole, _: &AtomicBool| {
+        Err(AskError::Failed(format!("{TOKEN} was refused")))
+    }));
+    n.after(3600, &id);
+    assert!(n.get(&id).to_string().contains("was refused"));
+    clean(&n, &id);
+    // Claude without tools: its trial and what it said of an event.
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    for step in ["act", "verify"] {
+        s["work"].as_object_mut().unwrap().remove(step);
+    }
+    n.prints("check", vec![pr("a")], End::Exit(0));
+    let id = n.made(s);
+    let says = || {
+        let mut all = n.host.answers.lock().unwrap();
+        all.clear();
+        all.push_back(Ok(format!("seen with {TOKEN}")));
+    };
+    says();
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    assert!(n.get(&id)["trial"]["result"]
+        .as_str()
+        .unwrap()
+        .contains("seen with"));
+    clean(&n, &id);
+    says();
+    n.call("start", json!({ "id": id }));
+    n.after(0, &id);
+    n.after(60, &id);
+    assert!(n
+        .call("history", json!({ "id": id }))
+        .to_string()
+        .contains("seen with"));
+    clean(&n, &id);
+}

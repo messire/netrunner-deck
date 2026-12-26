@@ -702,7 +702,7 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
                         task: Some(key.clone()),
                         ..Default::default()
                     };
-                    hold::limit(engine, live, &who, &ask, now);
+                    hold::stuck(engine, live, &who, &ask, now);
                     // A no ends it here.
                     if let Some(t) = live.tasks.tasks.get_mut(&key) {
                         t.stuck = true;
@@ -1288,7 +1288,7 @@ fn attempt(
         engine.note(found_out(live, who, "attempt", failed.into(), data, e.now));
     }
     if stuck {
-        hold::limit(engine, live, who, &ask, e.now);
+        hold::stuck(engine, live, who, &ask, e.now);
         rest_on(engine, live, &key, Some(who), &ask, e.now);
     } else {
         engine.note(moved(live, &key, Some(&who.run)));

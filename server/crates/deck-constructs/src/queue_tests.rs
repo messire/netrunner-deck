@@ -988,6 +988,9 @@ fn a_hanging_session_is_ended_and_another_way_is_tried() {
         ask.starts_with("No way left") && ask.contains("use node 20"),
         "{ask}"
     );
+    // It stands still, so it is a question and not a `limit`, which goes on.
+    let holds = n.call("list", json!({}))["holds"].clone();
+    assert_eq!(holds[0]["kind"], "question", "{holds}");
     let sessions = n.sessions("a");
     n.pass(86_400);
     assert_eq!(n.sessions("a"), sessions, "no circles");
@@ -1207,6 +1210,48 @@ fn a_no_to_going_on_without_the_other_task_starts_nothing() {
     n.answer(&id, "b", "decline");
     n.pass(600);
     assert_eq!((n.state(&id, "b").as_str(), n.sessions("b")), ("failed", 0));
+}
+
+#[test]
+fn a_token_in_what_a_session_says_is_in_no_file_and_no_answer() {
+    const TOKEN: &str = "ghp_0123456789abcdefghij";
+    let n = node();
+    let id = n.bot("Atlas", json!({}));
+    n.event(&id, json!({ "key": "a", "claim": "the room" }));
+    n.events(&id, &["b", "c"]);
+    n.runs(&["a", "b", "c"]);
+    n.says("a", &format!("The room is open with {TOKEN}"));
+    n.says("b", &format!("[hold] May I use {TOKEN}?"));
+    n.ends("c", Err(AskError::Failed(format!("{TOKEN} was refused"))));
+    n.until("they are through", || {
+        n.e().lock()[&id]
+            .runs
+            .values()
+            .all(|r| r.who.task.as_deref() == Some("c"))
+    });
+    n.e().write_notes();
+    // One that still holds the claim tells of it, too.
+    assert!(n.task(&id, "a")["result"]
+        .as_str()
+        .unwrap()
+        .contains("The room is open"));
+    for (method, params) in [
+        ("get", json!({ "id": id })),
+        ("task.list", json!({ "id": id })),
+        ("history", json!({ "id": id })),
+        ("hold.list", json!({ "id": id, "state": "all" })),
+    ] {
+        let said = n.call(method, params).to_string();
+        assert!(!said.contains(TOKEN), "{method}: {said}");
+    }
+    let mut files = 0;
+    for e in std::fs::read_dir(n.dir.join(&id)).unwrap().flatten() {
+        if let Ok(text) = std::fs::read_to_string(e.path()) {
+            files += 1;
+            assert!(!text.contains(TOKEN), "{}: {text}", e.path().display());
+        }
+    }
+    assert!(files > 3);
 }
 
 #[test]

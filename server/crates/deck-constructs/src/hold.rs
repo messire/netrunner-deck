@@ -608,9 +608,15 @@ fn wonder(
     i
 }
 
-/// The queue asks: may the task of `run` go on, or: no way is left. The id of
-/// the hold; the same words again are the same hold. The answer (`declined`,
-/// `replied`) is in `live.holds`; its words go to the task's next session.
+/// The task of `run` stands still until the user says how it goes on: no way
+/// is left. A question like any other: `limit` is for work that goes on.
+pub(crate) fn stuck(engine: &Engine, live: &mut Live, run: &RunRef, what: &str, now: u64) {
+    wonder(engine, live, run, None, Kind::Question, what, now);
+}
+
+/// The queue asks: may the task of `run` go on? The id of the hold; the same
+/// words again are the same hold. The answer (`declined`, `replied`) is in
+/// `live.holds`; its words go to the task's next session.
 pub(crate) fn limit(
     engine: &Engine,
     live: &mut Live,

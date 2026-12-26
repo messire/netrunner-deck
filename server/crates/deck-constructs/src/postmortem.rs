@@ -26,6 +26,7 @@ use crate::settings::Settings;
 use crate::store::Kept;
 
 pub(crate) const FILE: &str = "postmortem.json";
+const EVERY: &str = "every/";
 const JOBS: &str = "postmortems.json";
 /// Of the whole node, whatever the bots' own limits say: one that is gone has none.
 const A_DAY: u32 = 20;
@@ -221,9 +222,13 @@ fn causes(engine: &Engine, now: u64) -> Vec<Cause> {
             });
         }
         let last = l.postmortem.last_ms.unwrap_or(l.bot.meta.created_ms);
-        if every.is_some_and(|d| last + d * DAY_MS <= now) {
+        let long = every.map(|d| d.saturating_mul(DAY_MS));
+        if let Some(long) = long.filter(|long| last.saturating_add(*long) <= now) {
+            // Each period has its own name: one without trouble, or one that
+            // was given up, is not the last.
+            let due = now - (now - last) % long;
             out.push(Cause {
-                op: op(id, &format!("every/{}", schedule::day_of(last))),
+                op: op(id, &format!("{EVERY}{}", schedule::day_of(due))),
                 why: "The regular look back.".into(),
                 bot: id.clone(),
                 asked: false,
@@ -259,6 +264,10 @@ pub(crate) fn tick(engine: &Arc<Engine>, now: u64) {
         if j.day != day {
             (j.day, j.used) = (day, 0);
         }
+        // Periods that are over: their names do not come again.
+        let every = format!("/postmortem/{EVERY}");
+        j.tried
+            .retain(|op, _| !op.contains(&every) || all.iter().any(|c| c.op == *op));
         while j.tried.len() > TRIED_KEPT {
             j.tried.pop_first();
         }
@@ -374,6 +383,10 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
                         });
                     }
                 }
+                if t.times >= TRIES {
+                    // Given up: it waits for nothing, and the user may ask again.
+                    j.asked.retain(|b| *b != cause.bot);
+                }
             });
             return;
         }
@@ -429,9 +442,15 @@ fn ask(engine: &Arc<Engine>, params: &Value) -> Answer {
                 j.asked.push(id.into());
             }
         }
+        let queued = j.asked.iter().any(|b| b == id);
+        // While one is asked for, why another cause came to nothing says nothing of it.
+        let mark = if queued {
+            format!("{mark}asked/")
+        } else {
+            mark
+        };
         let of = j.tried.iter().filter(|(op, _)| op.starts_with(&mark));
-        let error = of.filter_map(|(_, t)| t.error.clone()).next_back();
-        (j.asked.iter().any(|b| b == id), error)
+        (queued, of.filter_map(|(_, t)| t.error.clone()).next_back())
     })
     .map_err(failed)?;
     if queued && !look {
