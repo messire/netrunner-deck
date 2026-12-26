@@ -48,7 +48,7 @@ pub(crate) struct Hold {
 }
 
 impl Hold {
-    fn open(&self) -> bool {
+    pub(crate) fn open(&self) -> bool {
         matches!(self.state.as_str(), "open" | "later")
     }
 }
@@ -88,6 +88,13 @@ pub(crate) fn question(
     _now: u64,
 ) {
 }
+
+/// A task takes longer than its bot says (`task_max_s`): the user is asked, and
+/// its session goes on meanwhile.
+pub(crate) fn limit(_live: &mut Live, _run: &RunRef, _question: &str, _now: u64) {}
+
+/// These need no answer any more: their task is through, cancelled or not running.
+pub(crate) fn withdraw(_live: &mut Live, _ids: &[String], _now: u64) {}
 
 /// How many wait for the user.
 pub(crate) fn open(live: &Live) -> usize {

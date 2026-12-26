@@ -105,6 +105,9 @@ pub struct Event {
     /// Not before.
     #[serde(default)]
     pub due_ms: u64,
+    /// Of a bot with a queue: what it says about its task.
+    #[serde(default, skip_serializing_if = "crate::queue::Wish::is_empty")]
+    pub wish: crate::queue::Wish,
 }
 
 fn new_stage() -> Stage {

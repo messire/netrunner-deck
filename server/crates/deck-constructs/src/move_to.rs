@@ -199,7 +199,7 @@ fn handover(engine: &Engine, id: &str) -> Answer {
             });
             match lost {
                 Some(e) => Err(internal(e)),
-                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version })),
+                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version, "tasks": *l.tasks })),
             }
         })
         .map_err(|_| missing(id))?
@@ -221,6 +221,10 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
     {
         data.insert(name.clone(), v.as_str().unwrap_or_default().to_string());
     }
+    // An older node knows none.
+    let tasks: crate::queue::State =
+        serde_json::from_value(params.get("tasks").cloned().unwrap_or(json!({})))
+            .map_err(|e| bad(e.to_string()))?;
     // The names are checked like a package's: none leads out of the folder.
     for name in data.keys() {
         crate::store::check_files(&[(name.clone(), String::new())].into()).map_err(bad)?;
@@ -260,6 +264,10 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
             .collect();
         write_whole(&b.dir.join("history.jsonl"), &lines).map_err(internal)
     })?;
+    // What was paused or waits there does so here, too.
+    engine
+        .with(id, |l| *l.tasks = tasks)
+        .map_err(|_| missing(id))?;
     engine.get(id)
 }
 
