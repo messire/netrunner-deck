@@ -174,6 +174,35 @@ Left as they are, on purpose:
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
 
+## The bots' panel (#121)
+
+`Constructs.tsx` has three views under one `ChoiceGroup`: the list, the decisions with their number, the archive (only when a node's `features` name `life`).
+
+| Part | File |
+| --- | --- |
+| cards, menus, the boxes over the window | `Constructs.tsx` |
+| the list of decisions, one opened | `BotDecisions.tsx`; what is asked, in which order, whether it may be answered: `decisions.ts` |
+| details: about, tasks, records, history | `BotDetails.tsx` |
+| archive, one ended bot, the update report | `BotArchive.tsx` |
+| what a node says, sending an answer | `constructStore.ts`; types and pure rules: `constructs.ts` |
+
+Rules for whoever changes it:
+
+- **A command is for what the user saw.** A menu or box keeps an `Aim` (`aimAt`: node, bot, version, period) or a `snapshot` of the question, never a row of a `kept`
+  list: such a row is changed in place. Before a command goes out, `strayed` or `blockOf` compares it with the list; what changed is said and nothing is sent (#106).
+- `kept(list, key)` needs a key that every item has. The types check it: rows without one are matched by place and turn into their neighbours.
+- **Decisions are answered one at a time.** There is no "allow all". A row opens the box; the box starts at the exact call, not on a button; words written there
+  lock ALLOW ONCE. A second click of a double click does nothing.
+- More rights, unknown writes and a chat's question stand in the same list under their own name and lead to where they are settled. What waits for others is folded apart.
+- A node without contact: its bots are UNKNOWN, its questions stand under NO CONTACT, are not counted and cannot be answered.
+- A node does what its `features` name (`does`). Nothing else is offered there; an older server looks as before.
+- The strip shows how many bots failed (`!1`) and how many decisions wait (`?5`), each with words for screen readers.
+- A new decision raises one alert; several that came together raise one with their number, and none while the panel is in view (`news`). What was there when a node was
+  first heard is not told.
+
+To look at it: `?constructs=life` and the other kinds in `src/standin-life.ts`; every scene: `scripts/visual/scenarios-life.mjs`; what it does: `decision-*` and `bot-menu` in
+`scripts/visual/behaviour.mjs`.
+
 ## QuotaBar
 
 One usage bar of a 5h / 7d window: label, segmented bar, figure and, optionally,
@@ -251,7 +280,7 @@ veil is the root and the box its first child, so mount it through
 | `layer` | `app` (default), `over-panel` | `over-panel` sits above Deck Config |
 | `label` | string | makes it a named modal dialog (`role=dialog`, `aria-modal`) |
 | `busy` | boolean | holds off Esc and the backdrop (work that must not be left half done) |
-| `dismiss` | `click` (default), `press` | `press`: only a mouse press that starts on the veil closes (a selection dragged out of a field does not) |
+| `dismiss` | `click` (default), `press` | `press`: only a mouse press that starts on the veil closes (a selection dragged out of a field does not). Either way the second click of a double click is not one: it was meant for what opened the box |
 | `keys` | `window` (default), `box` | `window`: a capture listener on the window, so Esc works while the terminal has focus; `box`: only while focus is inside |
 | `keyStop` | `handled` (default), `all` | `all`: no key goes past the dialog; `handled`: only the keys it acted on |
 | `onEnter` | `(e) => boolean \| void` | Enter; return `false` to leave it alone (Shift+Enter, a checkbox) |

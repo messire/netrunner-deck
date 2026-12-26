@@ -3,6 +3,10 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- CONSTRUCTS › YOUR CALL: what the bots of every node ask you, in one list, the most urgent first. Opened, it shows the exact call and its folder, what it is for, what the agent advises (marked as its own words) and what your yes covers: ALLOW ONCE, DECLINE with words, ANSWER or LATER. More rights and unknown writes stand there too. A new one raises an alert (#121). Needs the updated deck-server.
+- CONSTRUCTS: a card says when the bot's life ends, what it does next and how its queue stands; the details have its tasks (pause, cancel, priority), what it noted and a postmortem. Ended bots are in the archive with reason and result, and can be brought back. After an update a report says what changed for each bot, with a way back (#121). Needs the updated deck-server.
+- CONSTRUCTS: a menu, an open dialog or a double click acts only on the bot, version and question you saw; what changed meanwhile is said instead (#106).
+- CONSTRUCTS: a node that hangs no longer keeps the others from hearing of each other, and an older telling cannot overtake a newer one (#110).
 - Bookmarks show a run's state as the ACTIVITY MATRIX does: FAILED has its cross, a run that waits for you its exclamation mark, UNKNOWN a dashed frame. The tooltip and what a screen reader says name the same state (#103).
 - Tabs: the tab of the run on screen stays in view when the window gets narrower, when BACK or an offered run appears and when the theme changes; where you scrolled the strip yourself, it stays. Scroll it with the wheel. + is always in reach, and the strip works from the keyboard: arrows, Home and End move, Enter opens (#105).
 - Enter held down no longer confirms the dialog that it has just opened (#105).
