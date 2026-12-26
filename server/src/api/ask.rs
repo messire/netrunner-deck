@@ -92,7 +92,7 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     // The end of the output ends the run, not the first result: what it
     // started in the background may still bring a second one.
     let (prompt, within) = (whole.prompt, whole.within);
-    let r = run(
+    let r = session(
         command,
         &whole.mark,
         prompt,
@@ -112,7 +112,13 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
             }
             Ok(None)
         },
-    )?;
+    );
+    // What a bot of before starts in a session of its own lives on, as it
+    // always did.
+    if !crate::api::construct::as_before(&whole.run.bot, Some(whole.run.version)) {
+        sandbox::sweep(&whole.mark);
+    }
+    let r = r?;
     // The service is down for a moment: no fault of the bot's.
     if deck_agent::meter::api_failure(&r) {
         return Err(AskError::Later {
@@ -336,6 +342,21 @@ pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
 /// the output ends. One that is cut short has none, whatever it said before.
 /// `mark` finds what of it left its process group.
 fn run(
+    command: Command,
+    mark: &str,
+    prompt: &str,
+    within: Duration,
+    stop: &AtomicBool,
+    on: &dyn Fn(Sign),
+    seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
+) -> Result<Value, AskError> {
+    let r = session(command, mark, prompt, within, stop, on, seen);
+    sandbox::sweep(mark);
+    r
+}
+
+/// As [`run`], but what made a session of its own is still there.
+fn session(
     mut command: Command,
     mark: &str,
     prompt: &str,
@@ -378,10 +399,11 @@ fn run(
     std::thread::spawn(move || {
         let _ = stdin.write_all(text.as_bytes());
     });
-    let errors = std::thread::spawn(move || {
+    let (said, errors) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         let _ = stderr.read_to_string(&mut text);
-        text
+        let _ = said.send(text);
     });
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -442,8 +464,6 @@ fn run(
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
-    // One that made a session of its own is not in that tree.
-    sandbox::sweep(mark);
     if let Some(e) = refused {
         return Err(e);
     }
@@ -460,7 +480,10 @@ fn run(
         return Err(failed(why));
     }
     result.ok_or_else(|| {
-        let said = errors.join().unwrap_or_default();
+        // What still lives may hold it open.
+        let said = errors
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_default();
         let last = said.lines().last().unwrap_or("it ended without an answer");
         failed(last.chars().take(300).collect())
     })

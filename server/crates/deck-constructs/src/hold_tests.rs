@@ -549,6 +549,21 @@ fn rights_rule_folder_or_ice_changed_in_between_and_the_answer_is_stale() {
     }
 }
 
+/// Else a call that only a new bot is refused could never be allowed.
+#[test]
+fn the_answer_goes_by_the_rules_the_bot_has() {
+    for old in [false, true] {
+        let b = Bot1::round();
+        one_held(&b);
+        if old {
+            let marked = b.n.e().read(&b.id, |b| b.mark_as_before(1));
+            marked.unwrap().unwrap();
+        }
+        b.answer(0, "allow_once");
+        assert_eq!(b.n.host.old.lock().unwrap().last(), Some(&old));
+    }
+}
+
 #[test]
 fn a_grant_does_not_outlive_a_change_either() {
     let b = Bot1::round();

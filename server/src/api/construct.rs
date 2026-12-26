@@ -54,6 +54,18 @@ pub(crate) fn run_of(token: &str) -> Option<RunRef> {
     ENGINE.get()?.run_of(token)
 }
 
+/// Is it a bot of before, that runs on as it always did? Without `version`:
+/// the one that runs now.
+pub(crate) fn as_before(bot: &str, version: Option<u32>) -> bool {
+    deck_constructs::store::as_before(&root().join(bot), version)
+}
+
+/// Whose calls ICE keeps for the user: as [`run_behind`], until the user
+/// writes there. From then on it is the user's chat, and so are those it opens.
+pub(crate) fn asks_for(pane: &str) -> Option<RunRef> {
+    crate::api::orchestra::store().asks_for(pane).map(run_ref)
+}
+
 /// The bot's run a pane works for: `work start` in that run opened it, or a
 /// session that was opened so did.
 pub(crate) fn run_behind(pane: &str) -> Option<RunRef> {
@@ -205,8 +217,8 @@ impl Host for Server {
         on_account(|| crate::api::ask::claude_looks(whole, stop))
     }
 
-    fn ice(&self, tool: &str, input: &Value) -> Ice {
-        crate::api::guard::of_a_bot(tool, input)
+    fn ice(&self, old: bool, tool: &str, input: &Value) -> Ice {
+        crate::api::guard::of_a_bot(old, tool, input)
     }
 
     fn children(&self, bot: &str) -> Vec<Child> {

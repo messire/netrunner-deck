@@ -183,6 +183,7 @@ impl Store {
                     .insert(worker.to_string(), owner.to_string());
                 self.state.settled.remove(worker);
                 self.state.bots.remove(worker);
+                self.state.taken.remove(worker);
                 self.save();
                 // The pane id of an earlier, closed worker: its results are
                 // not this one's.
@@ -212,6 +213,12 @@ impl Store {
     /// The run this session works for, however many sessions lie between.
     pub fn bot_of(&self, pane: &str) -> Option<rules::BotRun> {
         self.state.bot_of(pane).cloned()
+    }
+
+    /// The run whose user this session's questions are for; `None` once the
+    /// user wrote there.
+    pub fn asks_for(&self, pane: &str) -> Option<rules::BotRun> {
+        self.state.asks_for(pane).cloned()
     }
 
     /// The sessions that work for `bot`, and whether each still owes it
@@ -785,6 +792,38 @@ mod tests {
         s.pane_closed("w1:p2", "e", Some("s1"));
         assert!(s.owners_due().is_empty());
         assert_eq!(s.bot_of("w1:p2"), None);
+    }
+
+    #[test]
+    fn a_bots_session_is_the_users_chat_once_the_user_wrote_there() {
+        let dir = temp("taken");
+        let mut s = open(&dir);
+        let by = rules::BotRun {
+            bot: "bot-1".into(),
+            version: 1,
+            task: None,
+            run: "r1".into(),
+        };
+        s.adopt_bot("w1:p2", by.clone());
+        s.adopt_owner("w1:p3", Some("w1:p2"));
+        // Its bot or another agent writes: nobody sits there for that.
+        let _ = s.cycle("bot:bot-1", "w1:p2");
+        s.asked("w1:p2");
+        assert_eq!(s.asks_for("w1:p2"), Some(by.clone()));
+        s.user_wrote("w1:p3");
+        assert_eq!(s.asks_for("w1:p3"), None);
+        assert_eq!(s.asks_for("w1:p2"), Some(by.clone()), "not the one above");
+        s.user_wrote("w1:p2");
+        s.adopt_owner("w1:p4", Some("w1:p2"));
+        drop(s);
+        let mut s = open(&dir);
+        assert_eq!((s.asks_for("w1:p2"), s.asks_for("w1:p4")), (None, None));
+        // It is the bot's child all the same: its end waits for it.
+        assert_eq!(s.bot_of("w1:p2"), Some(by.clone()));
+        // Pane ids come back.
+        s.pane_closed("w1:p2", "e", Some("s1"));
+        s.adopt_bot("w1:p2", by.clone());
+        assert_eq!(s.asks_for("w1:p2"), Some(by));
     }
 
     #[test]

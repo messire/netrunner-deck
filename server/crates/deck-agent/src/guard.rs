@@ -25,7 +25,8 @@
 //!
 //! A bot's run (ADR 0016) has nobody to ask: what a rule asks about is held
 //! for the user by the engine of the bots (`deck_constructs::hold`), its lock
-//! holds until the round ends, and some rules are for runs alone. No rule ever asks more of a chat
+//! holds until the round ends, and some rules are for runs alone ([`Who::OldRun`]
+//! has no lock, and one rule less). No rule ever asks more of a chat
 //! than those of ADR 0009: what was added since only refuses.
 
 mod shell;
@@ -62,6 +63,9 @@ pub enum Who {
     Chat,
     /// A whole Claude Code a bot runs, with nobody there to answer.
     Run,
+    /// The same of a bot made before contract 2, which works on as it did:
+    /// it may start a nested `claude`, and a refusal is of that one call.
+    OldRun,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -471,10 +475,14 @@ pub const LOCKED_RUN: &str = "ICE: this round is locked after a refused command.
 tools work until it ends. End it now: answer [failed] and say what you tried and why.";
 
 /// Does a refusal lock who made the call? Not a chat that only tried what is
-/// the user's to do: it is told so and goes on.
+/// the user's to do: it is told so and goes on. Nor an [`Who::OldRun`].
 pub fn locks(who: Who, verdict: &Verdict) -> bool {
     verdict.action == Some(Action::Deny)
-        && (who == Who::Run || verdict.rule.as_deref() != Some(USERS_OWN))
+        && match who {
+            Who::Chat => verdict.rule.as_deref() != Some(USERS_OWN),
+            Who::OldRun => false,
+            Who::Run => true,
+        }
 }
 
 /// The decision for one call of a chat ([`check_for`]).
@@ -494,14 +502,20 @@ pub fn check_for(who: Who, config: &Config, tool: &str, input: &Value, locked: b
             rule: Some("lock".into()),
             reason: match who {
                 Who::Chat => LOCKED,
-                Who::Run => LOCKED_RUN,
+                Who::Run | Who::OldRun => LOCKED_RUN,
             }
             .into(),
         };
     }
     let subject = subject(tool, input);
     let mut ask = None;
-    let ours = |r: &&Rule| r.on && (who == Who::Run || !r.runs);
+    let ours = |r: &&Rule| {
+        r.on && match who {
+            Who::Chat => !r.runs,
+            Who::OldRun => !r.runs || r.id != NESTED_CLAUDE,
+            Who::Run => true,
+        }
+    };
     for rule in config.rules.iter().filter(ours) {
         if !rule.matches(tool, &subject) {
             continue;
@@ -517,6 +531,7 @@ pub fn check_for(who: Who, config: &Config, tool: &str, input: &Value, locked: b
                     Who::Chat if !locks(who, &verdict) => "ask the user to do it in Deck.",
                     Who::Chat => "the session is now locked until the user writes in this chat.",
                     Who::Run => "this round is now locked: end it with [failed] and why.",
+                    Who::OldRun => "only this call: go on without it.",
                 };
                 return Verdict {
                     reason: format!(
@@ -861,6 +876,39 @@ mod tests {
         );
         assert_eq!(v.action, Some(Action::Deny));
         assert!(v.reason.contains("locked"));
+    }
+
+    #[test]
+    fn a_bot_of_before_may_what_it_always_did_and_is_refused_one_call_at_a_time() {
+        let users = r#"{"rules": [{"id": "mine", "action": "deny", "patterns": ["terraform"]}]}"#;
+        let c = Config::from_file(Some(users));
+        let of = |tool: &str, input: Value| {
+            let v = check_for(Who::OldRun, &c, tool, &input, false);
+            (v.action, locks(Who::OldRun, &v), v.reason)
+        };
+        let nested = "claude -p --dangerously-skip-permissions hi";
+        assert_eq!(of("Bash", bash(nested)).0, None);
+        // What is asked about beside it is asked about.
+        let both = of("Bash", bash(&format!("{nested} && gh pr merge 5")));
+        assert_eq!(both.0, Some(Action::Ask));
+        for (tool, input) in [
+            ("Bash", bash("rm -rf ~")),
+            ("Bash", bash("terraform plan")),
+            (
+                "Bash",
+                bash("echo '{\"method\":\"deck.guard.unlock\"}' | nc -U x.sock"),
+            ),
+            (
+                "Write",
+                json!({ "file_path": "/x/constructs/bot-1/state.json" }),
+            ),
+        ] {
+            let (action, lock, why) = of(tool, input);
+            assert!(
+                action == Some(Action::Deny) && !lock && !why.contains("locked"),
+                "{why}"
+            );
+        }
     }
 
     #[test]
