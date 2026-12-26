@@ -12,7 +12,7 @@ mod migrate_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
 type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
-type Script = Box<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>;
+type Script = Arc<Mutex<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>>;
 
 #[derive(Default)]
 struct Fake {
@@ -133,15 +133,16 @@ impl Host for Fake {
             .lock()
             .unwrap()
             .push((job.step.into(), input.clone()));
-        let script = self.steps.lock().unwrap().remove(job.step);
-        let Some(mut script) = script else {
+        // It stays there while it runs: the same step of another bot at the same
+        // time waits for its turn, and is not taken for one that says nothing.
+        let script = self.steps.lock().unwrap().get(job.step).cloned();
+        let Some(script) = script else {
             return Ok(Outcome {
                 end: End::Exit(0),
                 log: String::new(),
             });
         };
-        let end = script(&input, on_line, &job.stop);
-        self.steps.lock().unwrap().entry(job.step).or_insert(script);
+        let end = (script.lock().unwrap())(&input, on_line, &job.stop);
         Ok(Outcome {
             end,
             log: String::new(),
@@ -211,7 +212,7 @@ impl Node {
             .steps
             .lock()
             .unwrap()
-            .insert(step, Box::new(script));
+            .insert(step, Arc::new(Mutex::new(script)));
     }
     fn prints(&self, step: &'static str, lines: Vec<Value>, end: End) {
         self.on(step, move |_, out, _| {

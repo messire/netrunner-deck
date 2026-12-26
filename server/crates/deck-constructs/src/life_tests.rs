@@ -26,8 +26,11 @@ impl std::ops::Deref for Home {
 }
 
 pub(super) fn home() -> Home {
-    let at = Folder(std::env::temp_dir().join(format!("deck-life-{}", runs::random())));
-    std::fs::create_dir_all(&at.0).unwrap();
+    let at = std::env::temp_dir().join(format!("deck-life-{}", runs::random()));
+    std::fs::create_dir_all(&at).unwrap();
+    // As the engine names it, or no write is seen: `TEMP` may be a short name
+    // (`RUNNER~1`) on Windows and a link on macOS.
+    let at = Folder(crate::run::canonical(&at).unwrap());
     let host = Arc::new(Fake::default());
     host.now.store(T0, Ordering::Relaxed);
     Home {
@@ -676,8 +679,9 @@ fn copy(from: &Path, to: &Path) {
         let to = to.join(e.file_name());
         if e.path().is_dir() {
             copy(&e.path(), &to);
-        } else {
-            let _ = std::fs::copy(e.path(), to);
+        } else if let Ok(bytes) = std::fs::read(e.path()) {
+            // Not `fs::copy`: on Windows it may keep others from replacing the file.
+            std::fs::write(to, bytes).unwrap();
         }
     }
 }
@@ -783,6 +787,7 @@ fn a_once_bot_that_crashes_anywhere_writes_once_and_ends_once() {
     stop_snapshots(&n.at.0);
     let at_target = at_target.lock().unwrap().clone();
     assert_eq!(at_target.len() as u64, count.load(Ordering::Relaxed));
+    assert!(!at_target.is_empty(), "no write was seen");
     for (k, had) in at_target.into_iter().enumerate() {
         let host = Arc::new(Fake::default());
         host.now.store(n.host.now_ms() + 1000, Ordering::Relaxed);
