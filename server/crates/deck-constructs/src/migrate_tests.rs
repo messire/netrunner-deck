@@ -601,3 +601,61 @@ fn claude_away_or_no_copy_changes_nothing_and_is_tried_again() {
     n.through(5);
     assert_eq!(n.get(&id)["version"], 2);
 }
+
+#[test]
+fn a_duplicate_stays_while_the_elder_does_not_work_and_a_paused_one_ends_nothing() {
+    let n = home();
+    sorts(&n);
+    let one = n.program("Watch", |_| ());
+    let same = n.program("Watch again", |_| ());
+    n.prints("check", vec![], End::Exit(1));
+    n.pass(60);
+    n.migrates();
+    for _ in 0..70 {
+        n.pass(60);
+        assert_eq!(n.get(&same)["life"]["ending"], Value::Null);
+    }
+    // An hour without a good round: both stay, each up to date.
+    for id in [&one, &same] {
+        assert_eq!(n.get(id)["spec"]["contract"], 2, "{:#}", n.moved(id));
+    }
+    assert_eq!(n.moved(&same)["class"], "overlap");
+
+    let n = home();
+    sorts(&n);
+    let one = n.program("Watch", |_| ());
+    let same = n.program("Watch again", |_| ());
+    n.pass(60);
+    n.call("pause", json!({ "id": one }));
+    n.migrates();
+    n.through(20);
+    n.pass(60);
+    assert_eq!(
+        (&n.get(&one)["desired"], &n.get(&same)["state"]),
+        (&json!("paused"), &json!("active"))
+    );
+    assert_eq!(n.moved(&same)["class"], "overlap");
+}
+
+#[test]
+fn a_bot_that_waits_for_the_users_yes_is_taken_after_it_and_a_late_one_too() {
+    let n = home();
+    sorts(&n);
+    let asks = n.made(whole(&n.dir));
+    n.migrates();
+    n.through(5);
+    assert_eq!(n.moved(&asks)["step"], "kept");
+    n.call("approve", json!({ "id": asks, "version": 1 }));
+    n.settle(&asks);
+    let late = n.claude("Late", "/review");
+    n.pass(1);
+    n.pass(700);
+    for id in [&asks, &late] {
+        assert_eq!(
+            (&n.moved(id)["step"], &n.get(id)["version"]),
+            (&json!("done"), &json!(2))
+        );
+    }
+    assert_eq!(n.get(&asks)["desired"], "stopped", "nobody started it");
+    assert_eq!(n.copies(), 2, "one before each time something was taken in");
+}

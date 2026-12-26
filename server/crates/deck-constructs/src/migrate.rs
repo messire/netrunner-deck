@@ -436,6 +436,9 @@ pub(crate) fn tick(engine: &Arc<Engine>, now: u64) {
         let run = std::panic::AssertUnwindSafe(|| work(&engine, of));
         if std::panic::catch_unwind(run).is_err() {
             eprintln!("the migration hit an error of the node");
+            for l in engine.lock().values_mut() {
+                l.held_back = false;
+            }
             // Not in every second again.
             engine.migrator.mind().copy_after = engine.host.now_ms() + 10 * MIN;
         }
@@ -678,8 +681,15 @@ fn advance(engine: &Arc<Engine>, id: &str, of: u32) -> Go {
     }
     if e.step == Step::Kept && e.gate {
         return match gate(engine, id) {
-            Some(_) => Go::Wait,
-            None => set(engine, id, |e| (e.step, e.gate) = (Step::Sort, false)),
+            Some(_) => {
+                if e.not_before <= now {
+                    set(engine, id, |e| e.not_before = now + DAY);
+                }
+                Go::Wait
+            }
+            None => set(engine, id, |e| {
+                (e.step, e.gate, e.not_before) = (Step::Sort, false, 0)
+            }),
         };
     }
     if e.not_before > now {
@@ -838,7 +848,7 @@ fn twin(bots: &BTreeMap<String, Live>, id: &str) -> Option<(String, String, bool
 }
 
 /// Bots that write to the same place, or were told the same: only named.
-fn beside(bots: &BTreeMap<String, Live>, id: &str) -> Vec<String> {
+fn beside(bots: &BTreeMap<String, Live>, id: &str, apart: bool) -> Vec<String> {
     let Some(own) = bots.get(id) else {
         return Vec::new();
     };
@@ -848,8 +858,11 @@ fn beside(bots: &BTreeMap<String, Live>, id: &str) -> Vec<String> {
     };
     let mine = told(&own.bot.spec);
     let files = own.bot.files(own.bot.meta.version);
-    // One that is wholly the same is `twin`'s.
+    // One that is wholly the same is `twin`'s, while both are at work.
     let equal = |l: &Live| {
+        if apart || !at_work(own) || !at_work(l) {
+            return false;
+        }
         let theirs = l.bot.files(l.bot.meta.version);
         let (a, b) = ((&own.bot.spec, &files), (&l.bot.spec, &theirs));
         covers(a, b) || covers(b, a)
@@ -1143,7 +1156,7 @@ fn sort(engine: &Arc<Engine>, id: &str, e: &Entry, now: u64) -> Go {
             return Go::Wait;
         };
         let twin = (!e.apart).then(|| twin(&bots, id)).flatten();
-        (side(l), twin, beside(&bots, id))
+        (side(l), twin, beside(&bots, id, e.apart))
     };
     if is.contract > 1 {
         // Somebody was faster.
@@ -1220,8 +1233,11 @@ fn second(engine: &Arc<Engine>, id: &str, e: &Entry, now: u64) -> Go {
     };
     let lives = |why: &str| {
         set(engine, id, |e| {
-            (e.first, e.class, e.tries) = (None, Class::Active, 0);
-            e.reason = Some(why.into());
+            e.first = None;
+            // Not when the user took it back meanwhile.
+            if e.step == Step::Done {
+                (e.class, e.tries, e.reason) = (Class::Active, 0, Some(why.into()));
+            }
         });
         tell(engine, id);
         Go::Wait
@@ -1527,8 +1543,11 @@ fn hand(
     let mut l = bots.remove(id).ok_or("it is gone")?;
     let done = match bots.get_mut(elder) {
         Some(to) => hand_over(engine, &mut l, to, now),
-        // Gone at this very moment: nothing is thrown away.
-        None => Err(format!("{elder} is gone")),
+        // Deleted after a crash in between: then this one goes on.
+        None => {
+            life::reopen(&mut l);
+            l.save().and(Err(format!("{elder} is gone")))
+        }
     };
     bots.insert(id.into(), l);
     done
@@ -1721,9 +1740,13 @@ fn far_one(engine: &Arc<Engine>, id: &str, node: &str, elder: &str) -> Result<()
     let name = b["name"].as_str().unwrap_or(elder);
     let why = format!("{name} on {node} does the same: source, actions, targets, rights and schedule are equal, and it is the elder one.");
     let _turn = engine.migrator.turn();
+    let to = (entry(engine, id).filter(|e| e.step == Step::Done)).and_then(|e| e.to);
     {
         let mut bots = engine.lock();
         let l = bots.get_mut(id).ok_or("it is gone")?;
+        if to != Some(l.bot.meta.version) {
+            return Err("it was changed meanwhile".into());
+        }
         if !at_work(l) || !l.runs.is_empty() || !life::open(l, None).is_empty() {
             return Err("it works on something itself".into());
         }
