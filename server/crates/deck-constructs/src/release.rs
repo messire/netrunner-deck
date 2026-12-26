@@ -9,9 +9,12 @@ use crate::spec::{Spec, CONTRACT, NEWEST};
 /// The first release that knows `work.agent.workspace`.
 const WHOLE_SINCE: &str = "0.26.0-preview.8";
 
+/// The numbers, whether it is a release, and the parts of its suffix.
+type Key = ([u64; 3], bool, Vec<(bool, u64, String)>);
+
 /// `1.2.3-preview.4` as something that compares the SemVer way: a
 /// pre-release comes before its release, numbers compare as numbers.
-fn version_key(v: &str) -> Option<([u64; 3], bool, Vec<(bool, u64, String)>)> {
+fn version_key(v: &str) -> Option<Key> {
     let v = v.trim().trim_start_matches('v');
     let v = v.split('+').next().unwrap_or(v);
     let (core, pre) = v.split_once('-').unwrap_or((v, ""));
