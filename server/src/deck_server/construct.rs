@@ -52,6 +52,7 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
                                 and --conditions), decision, result, next
   note hold H-N [--advice A] [--consequence C] [--thread T]
                                 in a bot's run: what you advise the user about what is held, and what waits meanwhile
+  migration                     what became of the bots of before when this server learned more: before, after, why
   holds [--bot ID]              what waits for the user (only the user answers, in Deck)";
 
 #[derive(Default)]
@@ -316,6 +317,7 @@ fn answer(a: &Args) -> Result<Value, String> {
             }
             call(node, "ledger.search", Value::Object(params))
         }
+        "migration" => call(node, "migration.get", json!({})),
         "holds" => call(node, "hold.list", json!({ "id": a.more.get("bot") })),
         "note" => {
             let (pane, run) = whose();

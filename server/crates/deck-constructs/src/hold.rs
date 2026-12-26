@@ -1377,6 +1377,49 @@ pub(crate) fn of_a_copy(live: &mut Live, another: bool) {
     }
 }
 
+/// The bot runs another version that does and may the same (`migrate`): what
+/// waits for the user goes on waiting, and what he answered still counts.
+pub(crate) fn of_version(live: &mut Live, from: u32, to: u32) {
+    for h in &mut live.holds.holds {
+        if h.bot_version == from && (h.matters() || h.state == Status::Declined) {
+            h.bot_version = to;
+        }
+    }
+}
+
+/// What the user still has to say, or said, to a bot whose work another takes over.
+pub(crate) fn to_hand_on(live: &Live) -> Vec<Hold> {
+    let all = live.holds.holds.iter();
+    all.filter(|h| h.matters() || h.state == Status::Declined)
+        .cloned()
+        .collect()
+}
+
+/// Those of another bot, under numbers of its own. A grant is not handed on:
+/// that call is asked anew. Said twice, they are here once.
+pub(crate) fn take_over(engine: &Engine, live: &mut Live, holds: Vec<Hold>, now: u64) {
+    for mut h in holds {
+        let same = |own: &Hold| {
+            own.kind == h.kind
+                && own.call == h.call
+                && (own.run == h.run || own.open() && own.digest == h.digest)
+        };
+        if live.holds.holds.iter().any(same) {
+            continue;
+        }
+        let tell = h.goes.tell;
+        h.goes = Goes::default();
+        if h.is(Kind::Call) && matches!(h.state, Status::Allowed | Status::MaybeRan) {
+            h.state = Status::Stale;
+            h.tell();
+        } else if tell {
+            h.tell();
+        }
+        let i = add(live, h);
+        engine.note(live.holds.holds[i].record(&live.bot, now, None));
+    }
+}
+
 /// Would a node that does not know holds lose something of it?
 pub(crate) fn needs_holds(live: &Live) -> bool {
     live.holds.holds.iter().any(|h| h.open() || h.goes.tell)

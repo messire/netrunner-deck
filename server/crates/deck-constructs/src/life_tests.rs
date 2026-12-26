@@ -5,7 +5,7 @@ use crate::store::{OnWrite, WROTE};
 
 const MIN: u64 = 60;
 
-struct Folder(PathBuf);
+pub(super) struct Folder(pub(super) PathBuf);
 impl Drop for Folder {
     fn drop(&mut self) {
         WROTE.lock().unwrap().retain(|(p, _)| *p != self.0);
@@ -14,9 +14,9 @@ impl Drop for Folder {
 }
 
 /// A node with a folder of its own around all it keeps. The node goes first.
-struct Home {
-    n: Node,
-    at: Folder,
+pub(super) struct Home {
+    pub(super) n: Node,
+    pub(super) at: Folder,
 }
 impl std::ops::Deref for Home {
     type Target = Node;
@@ -25,7 +25,7 @@ impl std::ops::Deref for Home {
     }
 }
 
-fn home() -> Home {
+pub(super) fn home() -> Home {
     let at = Folder(std::env::temp_dir().join(format!("deck-life-{}", runs::random())));
     std::fs::create_dir_all(&at.0).unwrap();
     let host = Arc::new(Fake::default());
@@ -36,7 +36,7 @@ fn home() -> Home {
     }
 }
 
-fn node_at(at: &Path, host: Arc<Fake>) -> Node {
+pub(super) fn node_at(at: &Path, host: Arc<Fake>) -> Node {
     let dir = at.join("constructs");
     let engine = Some(open(&dir, &host));
     Node { dir, host, engine }
@@ -103,7 +103,7 @@ impl Node {
         }
     }
     /// Ticks of a second until it has ended; at most 20.
-    fn ends(&self, id: &str) -> Value {
+    pub(super) fn ends(&self, id: &str) -> Value {
         for _ in 0..20 {
             let v = self.get(id);
             if v["life"]["ending"] == "ended" {
@@ -113,11 +113,11 @@ impl Node {
         }
         panic!("it does not end: {}", self.get(id));
     }
-    fn archive(&self) -> Vec<Value> {
+    pub(super) fn archive(&self) -> Vec<Value> {
         let v = self.call("archive.list", json!({}));
         v["bots"].as_array().unwrap().clone()
     }
-    fn listed(&self) -> usize {
+    pub(super) fn listed(&self) -> usize {
         self.call("list", json!({}))["bots"]
             .as_array()
             .unwrap()
@@ -683,7 +683,7 @@ fn copy(from: &Path, to: &Path) {
 }
 
 /// Keeps what is on disk after every single write below `at`.
-fn snapshots(at: &Path) -> (Folder, Arc<AtomicU64>) {
+pub(super) fn snapshots(at: &Path) -> (Folder, Arc<AtomicU64>) {
     let to = Folder(std::env::temp_dir().join(format!("deck-life-snaps-{}", runs::random())));
     std::fs::create_dir_all(&to.0).unwrap();
     let count = Arc::new(AtomicU64::new(0));
@@ -700,7 +700,7 @@ fn snapshots(at: &Path) -> (Folder, Arc<AtomicU64>) {
     (to, count)
 }
 
-fn stop_snapshots(at: &Path) {
+pub(super) fn stop_snapshots(at: &Path) {
     WROTE.lock().unwrap().retain(|(p, _)| p != at);
 }
 

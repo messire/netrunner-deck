@@ -373,6 +373,55 @@ pub enum Outcome {
     Updated { from: String, to: String },
 }
 
+/// `staged` takes the place of the binary that runs.
+fn replace(exe: &Path, staged: &Path) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        // A running program cannot be overwritten, but it can be renamed.
+        let old = exe.with_file_name("deck-server.old.exe");
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(exe, &old).map_err(|e| format!("move {} aside: {e}", exe.display()))?;
+        if let Err(e) = std::fs::rename(staged, exe) {
+            let _ = std::fs::rename(&old, exe);
+            return Err(format!("replace {}: {e}", exe.display()));
+        }
+    }
+    #[cfg(not(windows))]
+    std::fs::rename(staged, exe).map_err(|e| format!("replace {}: {e}", exe.display()))?;
+    Ok(())
+}
+
+/// The bots of the server that runs; `None`: none runs.
+fn ask_bots(method: &str) -> Option<Value> {
+    let method = format!("deck.construct.{method}");
+    let line = json!({ "id": "update", "method": method, "params": {} }).to_string();
+    serde_json::from_str(&crate::send_line(&line)?).ok()
+}
+
+/// An older build may read only what bots were before: each goes back to its
+/// last version of that kind, with the state it has now, or stands still
+/// until a newer build is here again (`deck_constructs::migrate`).
+fn bots_go_back() -> Result<(), String> {
+    let Some(reply) = ask_bots("update.back") else {
+        return Ok(());
+    };
+    let e = &reply["error"];
+    // A server that does not know this never made a bot of the newer kind.
+    if e.is_null()
+        || matches!(
+            e["code"].as_str(),
+            Some("unknown_method" | "invalid_request")
+        )
+    {
+        return Ok(());
+    }
+    let _ = ask_bots("update.cancel");
+    let why = e["message"].as_str().unwrap_or("refused");
+    Err(format!(
+        "the bots could not be made ready for an older build: {why}"
+    ))
+}
+
 /// Install the channel's build at `exe`, if it is another one, and call `handoff(exe)`.
 pub fn install(
     exe: &Path,
@@ -383,16 +432,14 @@ pub fn install(
         .filter(|_| settings.off().is_none())
         .ok_or_else(|| format!("self-update off: {}", settings.off().unwrap_or_default()))?;
     let (manifest, source) = read_manifest(&settings)?;
-    if offer(
+    let Some(offered) = offer(
         &manifest,
         current,
         settings.version_of(current),
         settings.channel,
-    )
-    .is_none()
-    {
+    ) else {
         return Ok(Outcome::UpToDate(short(current)));
-    }
+    };
     let key = asset_key(std::env::consts::OS, std::env::consts::ARCH);
     let asset = manifest
         .assets
@@ -428,19 +475,15 @@ pub fn install(
         let _ = std::fs::remove_file(&staged);
         return Err("new binary failed its --version check".into());
     }
-    #[cfg(windows)]
-    {
-        // A running program cannot be overwritten, but it can be renamed.
-        let old = exe.with_file_name("deck-server.old.exe");
-        let _ = std::fs::remove_file(&old);
-        std::fs::rename(exe, &old).map_err(|e| format!("move {} aside: {e}", exe.display()))?;
-        if let Err(e) = std::fs::rename(&staged, exe) {
-            let _ = std::fs::rename(&old, exe);
-            return Err(format!("replace {}: {e}", exe.display()));
-        }
+    if offered.older {
+        bots_go_back()?;
     }
-    #[cfg(not(windows))]
-    std::fs::rename(&staged, exe).map_err(|e| format!("replace {}: {e}", exe.display()))?;
+    if let Err(e) = replace(exe, &staged) {
+        if offered.older {
+            let _ = ask_bots("update.cancel");
+        }
+        return Err(e);
+    }
     info!(
         from = current,
         to = %manifest.commit,

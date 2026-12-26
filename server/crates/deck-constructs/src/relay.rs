@@ -65,6 +65,7 @@ const ALLOWED: &[&str] = &[
     "ledger.context",
     "ledger.verify",
     "backup.list",
+    "migration.get",
     "postmortem",
     "task.list",
     "task.set",

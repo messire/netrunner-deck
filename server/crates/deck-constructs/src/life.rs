@@ -97,8 +97,7 @@ pub(crate) enum Outcome {
     Cancelled,
     /// Time ended it with something open, or `until` before it was reached.
     Expired,
-    /// Another bot does its work (migration).
-    #[allow(dead_code)] // `migrate` says so.
+    /// Another bot does its work (`migrate`).
     Replaced,
 }
 
@@ -316,7 +315,7 @@ apart, say the same.",
 // ---- what is open ----
 
 /// Everything of the bot's that is not through, but for the task `but`.
-fn open(live: &Live, but: Option<&str>) -> Vec<Value> {
+pub(crate) fn open(live: &Live, but: Option<&str>) -> Vec<Value> {
     let s = &live.bot.state;
     let events = s.events.iter().filter(|e| Some(e.key.as_str()) != but);
     let mut out: Vec<Value> = events
@@ -407,6 +406,30 @@ pub(crate) fn confirm(
         sessions: Vec::new(),
     });
     l.ending = Some(Phase::Confirmed);
+}
+
+/// The same for the migration: what it ends goes to the archive.
+pub(crate) fn put_by(
+    live: &mut Live,
+    outcome: Outcome,
+    reason: String,
+    proof: Value,
+    forced: bool,
+    now: u64,
+) {
+    confirm(live, outcome, reason, proof, forced, now);
+    if let Some(e) = &mut live.life.end {
+        e.end = Ending::Archive;
+    }
+}
+
+/// An ended bot is none any more; whether it runs is not said here.
+pub(crate) fn reopen(live: &mut Live) {
+    let n = live.life.n + 1;
+    *live.life = State {
+        n,
+        ..State::default()
+    };
 }
 
 /// Something came that contradicts it: the bot goes on.
@@ -1219,11 +1242,8 @@ fn restore(engine: &Arc<Engine>, id: &str, params: &Value) -> Answer {
             bots.insert(id.into(), live);
         }
         let live = bots.get_mut(id).ok_or_else(|| missing(id))?;
-        let n = live.life.n + 1;
-        *live.life = State {
-            n,
-            ..State::default()
-        };
+        reopen(live);
+        let n = live.life.n;
         rest(live);
         // This node may have changed since.
         live.bot.state.tested.clear();
