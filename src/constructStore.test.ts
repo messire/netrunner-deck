@@ -13,10 +13,10 @@ vi.mock("./api", () => ({
     }),
   },
 }));
-const { createConstructs } = await import("./constructStore");
+const { createConstructs, Unanswered } = await import("./constructStore");
 
 const server = (id: string, state = "online") => ({ id, name: id.toUpperCase(), kind: "deck-server", status: { state, error: null } }) as unknown as ServerView;
-const bots = (...ids: string[]) => ids.map((id) => ({ id, name: id }));
+const bots = (...ids: string[]) => ids.map((id) => ({ id, name: id, version: 1, attention: 0, asks: [] }));
 const answer = (seq: number, o: object = {}) => ({ seq, now_ms: Date.now(), bots: bots("bot-1"), ...o });
 
 let dispose = () => {};
@@ -235,5 +235,126 @@ describe("records a node could not load", () => {
     t.link([server("b")]);
     t.link([server("a"), server("b")]);
     expect(t.node("a")?.broken).toEqual([]);
+  });
+});
+
+describe("telling the nodes about each other (#110)", () => {
+  const names = (x: Asked) => x.params.nodes.map((n: any) => `${n.name}${n.online ? "" : "?"}`).join();
+  const about = { programs: [] };
+  it("only the newest telling goes out, whatever order the answers come in", async () => {
+    const t = start([server("a")]);
+    t.link([server("a"), server("b")]);
+    // The second one is through first.
+    await t.asked("a", "node")[1].ok(about);
+    await t.asked("b", "node")[0].ok(about);
+    expect(t.asked("a", "nodes").map(names)).toEqual(["A,B"]);
+    await t.asked("a", "node")[0].ok(about);
+    expect(t.asked("a", "nodes")).toHaveLength(1);
+  });
+  it("a newer one waits for the older one on its way to the same node", async () => {
+    const t = start([server("a")]);
+    await t.asked("a", "node")[0].ok(about);
+    expect(t.asked("a", "nodes").map(names)).toEqual(["A"]);
+    t.link([server("a"), server("b")]);
+    await t.asked("a", "node")[1].ok(about);
+    await t.asked("b", "node")[0].ok(about);
+    expect([t.asked("a", "nodes").length, t.asked("b", "nodes").length]).toEqual([1, 1]);
+    await t.asked("a", "nodes")[0].ok({});
+    expect(t.asked("a", "nodes").map(names)).toEqual(["A", "A,B"]);
+  });
+  it("one that hangs holds the others up for five seconds, and counts as it last was", async () => {
+    const t = start();
+    await t.asked("a", "node")[0].ok(about);
+    expect(t.asked("a", "nodes")).toHaveLength(0);
+    await tick(5000);
+    expect(t.asked("a", "nodes").map(names)).toEqual(["A,B?"]);
+    await t.asked("a", "nodes")[0].ok({});
+    await tick(40_000);
+    await t.asked("a", "node")[1].ok(about);
+    await t.asked("b", "node")[1].ok(about);
+    await t.asked("a", "nodes")[1].ok({});
+    await t.asked("b", "nodes")[0].ok({});
+    await tick(45_000);
+    await t.asked("a", "node")[2].ok(about);
+    await tick(5000);
+    expect(names(t.asked("a", "nodes")[2])).toBe("A,B");
+  });
+});
+
+describe("decisions (#121)", () => {
+  const hold = (o: object = {}) => ({ id: "H-1", bot: "bot-1", kind: "call", tool: "Bash", call: { command: "npm publish" }, state: "open", seq: 3, at_ms: 0, due: null, bot_version: 1, ...o });
+  const holds = (seq: number, ...list: object[]) => answer(seq, { features: ["holds"], holds: list });
+  const asked = async (...list: object[]) => { const t = start(); await t.lists("a")[0].ok(holds(1, ...list)); return t; };
+  const why = (p: Promise<unknown>) => p.then(() => null, (e) => (e instanceof Unanswered ? e.why : String(e)));
+
+  it("an answer goes to node, bot, question, seq and version as they were read", async () => {
+    const t = await asked(hold());
+    const done = t.store.answer(t.store.decisions()[0], { answer: "decline", text: "wait for ann" });
+    expect(t.asked("a", "hold.answer")[0].params).toEqual({ id: "bot-1", hold: "H-1", seq: 3, version: 1, answer: "decline", text: "wait for ann" });
+    await t.asked("a", "hold.answer")[0].ok({});
+    await done;
+  });
+  it("pressed twice it goes out once, also before the list knows", async () => {
+    const t = await asked(hold());
+    const d = t.store.decisions()[0];
+    const both = [t.store.answer(d, { answer: "allow_once" }), t.store.answer(d, { answer: "allow_once" })];
+    await t.asked("a", "hold.answer")[0].ok({});
+    await Promise.all(both);
+    await t.store.answer(d, { answer: "allow_once" });
+    expect(t.asked("a", "hold.answer")).toHaveLength(1);
+  });
+  it("refused by the wire it can be sent again", async () => {
+    const t = await asked(hold());
+    const d = t.store.decisions()[0], first = why(t.store.answer(d, { answer: "allow_once" }));
+    await t.asked("a", "hold.answer")[0].fail("the link is closed");
+    expect(await first).toContain("the link is closed");
+    void t.store.answer(d, { answer: "allow_once" }).catch(() => {});
+    expect(t.asked("a", "hold.answer")).toHaveLength(2);
+  });
+  it("one that changed, is gone, or whose node is away is not answered at all", async () => {
+    const t = await asked(hold());
+    const d = t.store.decisions()[0];
+    await tick();
+    await t.lists("a")[1].ok(holds(2, hold({ seq: 4, call: { command: "rm -rf /" } })));
+    expect(await why(t.store.answer(d, { answer: "allow_once" }))).toBe("changed");
+    await tick();
+    await t.lists("a")[2].ok(holds(3));
+    expect(await why(t.store.answer(d, { answer: "allow_once" }))).toBe("gone");
+    t.link([server("a", "offline"), server("b")]);
+    expect(await why(t.store.answer(d, { answer: "allow_once" }))).toBe("lost");
+    expect(t.asked("a", "hold.answer")).toHaveLength(0);
+  });
+  for (const [code, what] of [["already_answered", "gone"], ["not_found", "gone"], ["stale", "changed"]])
+    it(`the node says ${code}: the user hears that it is ${what}`, async () => {
+      const t = await asked(hold());
+      const said = why(t.store.answer(t.store.decisions()[0], { answer: "allow_once" }));
+      await t.asked("a", "hold.answer")[0].fail(`${code}: no`);
+      expect(await said).toBe(what);
+    });
+  it("answered elsewhere, its row says how for a minute; the own answer is known as such", async () => {
+    const t = await asked(hold(), hold({ id: "H-2" }));
+    const own = t.store.answer(t.store.decisions().find((d) => d.hold!.id === "H-2")!, { answer: "allow_once" });
+    await t.asked("a", "hold.answer")[0].ok({});
+    await own;
+    await t.lists("a").at(-1)!.ok(holds(2));
+    expect(t.store.settled().map((s) => [s.d.hold!.id, s.mine, s.state])).toEqual([["H-1", false, null], ["H-2", true, null]]);
+    expect(t.asked("a", "hold.list").map((x) => x.params)).toEqual([{ id: "bot-1", state: "all" }]);
+    await t.asked("a", "hold.list")[0].ok({ holds: [hold({ state: "declined" })] });
+    expect(t.store.settled()[0].state).toBe("declined");
+    await tick(62_000);
+    await t.lists("a").at(-1)!.ok(holds(3));
+    expect(t.store.settled()).toEqual([]);
+  });
+  it("stay over an unchanged answer, wait as unknown while the node is away, and are none on an older server", async () => {
+    const t = await asked(hold());
+    await tick();
+    await t.lists("a")[1].ok({ seq: 1, same: true, now_ms: Date.now() });
+    expect([t.store.decisions()[0].state, t.node("a")?.features]).toEqual(["now", ["holds"]]);
+    t.link([server("a", "offline"), server("b")]);
+    expect([t.store.decisions()[0].state, t.store.settled()]).toEqual(["lost", []]);
+    t.link([server("a"), server("b")]);
+    // Put back to a build that knows none of it; one from between gave only a number.
+    await t.lists("a")[2].ok(answer(1, { holds: 1 }));
+    expect([t.store.decisions(), t.node("a")?.features]).toEqual([[], []]);
   });
 });
