@@ -18,7 +18,7 @@ export const constructCall: Call = (node, method, params) => api.machine<any>(no
 /** An older server says less: no `broken`, no `chats`, nothing of ADR 0016. */
 interface ListReply extends Omit<Partial<ListSays>, "seq" | "now_ms"> { seq: number; now_ms: number; same?: boolean; bots?: Construct[]; broken?: Broken[]; chats?: ChatBot[]; relays?: RelayJob[] }
 /** What only a newer server tells, as an older one has it. */
-const PLAIN = { features: [] as string[], holds: [] as Hold[], archived: 0, migration: null };
+const PLAIN = { features: [] as string[], holds: [] as Hold[], archived: 0, migration: null, ice: true };
 
 /** `null` when `p` is not there after `ms`; its own error counts as such. */
 const within = <T>(p: Promise<T>, ms: number) => new Promise<T | null>((ok, no) => { const t = setTimeout(() => ok(null), ms); p.then((v) => { clearTimeout(t); ok(v); }, (e) => { clearTimeout(t); no(e); }); });
@@ -58,7 +58,7 @@ export function createConstructs(p: { servers: () => ServerView[]; askMove: (id:
       const at = Date.now();
       link.seq = r.seq;
       // An answer that was on its way when the node went down does not bring it back.
-      change(id, (n) => ({ ...n, at, error: offline(id) ? n.error : null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [], broken: r.same ? n.broken : r.broken ?? [], chats: r.chats ?? [],
+      change(id, (n) => ({ ...n, at, error: offline(id) ? n.error : null, old: false, skew: r.now_ms - at, bots: r.same ? n.bots : r.bots ?? [], broken: r.same ? n.broken : r.broken ?? [], chats: r.chats ?? [], ice: r.ice !== false,
         ...(r.same ? {} : { features: r.features ?? [], holds: Array.isArray(r.holds) ? r.holds : [], archived: r.archived ?? 0, migration: r.migration ?? null }) }));
       for (const job of r.relays ?? [])
         void relayed({ call: constructCall, source: id, deck, job, nodes: nodes(), move: async (bot, from, to) => { await p.askMove(bot, from, to); return constructCall(to, "get", { id: bot }); } }).catch(() => { /* its server is gone: the agent hears that there */ });

@@ -2679,8 +2679,10 @@ impl Engine {
 
     fn list(&self, params: &Value) -> Value {
         let seq = self.seq.load(Ordering::Relaxed);
+        // Switched elsewhere, without a change of any bot: told every time.
+        let ice = self.host.ice("", &Value::Null) != hold::Ice::Off;
         if params.get("since").and_then(Value::as_u64) == Some(seq) {
-            return json!({ "contract": crate::CONTRACT, "seq": seq, "same": true, "now_ms": self.host.now_ms() });
+            return json!({ "contract": crate::CONTRACT, "seq": seq, "same": true, "now_ms": self.host.now_ms(), "ice": ice });
         }
         let nexts = self.ledger.nexts();
         let migration = migrate::summary(self);
@@ -2701,7 +2703,7 @@ impl Engine {
             .collect();
         json!({
             "contract": crate::CONTRACT, "seq": seq, "now_ms": self.host.now_ms(), "bots": bots, "broken": broken,
-            "features": FEATURES, "holds": holds, "ice": self.host.ice("", &Value::Null) != hold::Ice::Off, "archived": life::archived(self), "migration": migration,
+            "features": FEATURES, "holds": holds, "ice": ice, "archived": life::archived(self), "migration": migration,
         })
     }
 

@@ -179,6 +179,7 @@ export default function Constructs(p: Props) {
           <Show when={!bots().length && !broken().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
         </Show>
         <Show when={shownView() !== "archive"}>
+          <Show when={names((n) => n.error === null && does(n, "holds") && !n.ice)}>{(t) => <p class="micro ct-note">{wording.ice.toggle(t())}: off</p>}</Show>
           <Show when={names((n) => n.old)}>{(t) => <p class="micro ct-note">{w().oldNodes(t())}</p>}</Show>
           <Show when={names((n) => n.error !== null && !n.broken.length && (shownView() === "decisions" || !n.bots.length))}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
         </Show>

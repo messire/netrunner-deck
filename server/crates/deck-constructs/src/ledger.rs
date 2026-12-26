@@ -161,6 +161,13 @@ pub struct Seen {
     pub version: u32,
 }
 
+#[derive(Clone)]
+struct Next {
+    text: String,
+    task: Option<String>,
+    run: Option<String>,
+}
+
 #[derive(Default)]
 struct Inner {
     /// The last segment, open for writing. `None`: not opened yet, or it failed.
@@ -172,8 +179,9 @@ struct Inner {
     entries: Vec<Entry>,
     ops: HashSet<String>,
     names: HashSet<Arc<str>>,
-    /// The last `next` of each bot: Deck shows it beside its name.
-    nexts: BTreeMap<String, String>,
+    /// The last `next` of each bot and whose it is (task, run): Deck shows it
+    /// beside its name, until a later run of the same work ends without one.
+    nexts: BTreeMap<String, Next>,
     bots: BTreeMap<String, Seen>,
     /// The bytes of the segments before the last.
     sizes: BTreeMap<u32, u64>,
@@ -297,7 +305,20 @@ impl Inner {
         }
         if let Some(bot) = str_of(&h.bot) {
             if let Some(next) = next {
-                self.nexts.insert(bot.into(), next.into());
+                let own = |w| str_of(w).map(str::to_string);
+                let (text, task, run) = (next.to_string(), own(&h.task), own(&h.run));
+                self.nexts.insert(bot.into(), Next { text, task, run });
+            } else if str_of(&h.op).is_some_and(|o| {
+                let run = o.strip_prefix(bot).and_then(|o| o.strip_prefix("/run/"));
+                h.kind == "result" && run.is_some()
+            }) {
+                // A session's last words, and the step an earlier one named: taken or given up.
+                let past = |n: &Next| {
+                    n.task.as_deref() == str_of(&h.task) && n.run.as_deref() != str_of(&h.run)
+                };
+                if self.nexts.get(bot).is_some_and(past) {
+                    self.nexts.remove(bot);
+                }
             }
             if !self.bots.contains_key(bot) {
                 let seen = Seen {
@@ -582,7 +603,10 @@ impl Ledger {
 
     /// Not under the engine's lock either.
     pub fn nexts(&self) -> BTreeMap<String, String> {
-        self.ready().map(|i| i.nexts.clone()).unwrap_or_default()
+        let text = |(id, n): (&String, &Next)| (id.clone(), n.text.clone());
+        self.ready()
+            .map(|i| i.nexts.iter().map(text).collect())
+            .unwrap_or_default()
     }
 
     pub fn has(&self, op: &str) -> bool {

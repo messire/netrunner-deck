@@ -8,8 +8,8 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { tagId } from "../servers";
 import { Badge, Button, Dialog, Notice } from "../ui";
+import { plain } from "./BotDetails";
 
-const plain = (e: unknown) => String(e).replace(/^Error: /, "").replace(/^[a-z_]+: /, "");
 const LATER: readonly LaterChoice[] = ["hour", "morning", "monday", "open"];
 
 /** What a settled one came to, and by whom. */

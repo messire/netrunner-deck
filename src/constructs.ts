@@ -131,7 +131,7 @@ export interface ConstructRun { n: number; run?: string; task?: string; at_ms: n
 export interface Broken { id: string; reason: string }
 /** What Deck knows of one node. `at`: when it last answered; `error`: why it does not now. */
 export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; broken: Broken[]; /** Its clock minus this computer's. */ skew: number;
-  /** The parts of ADR 0016 it does; none on an older server. */ features: string[]; holds: Hold[]; archived: number; migration: MigrationShort | null }
+  /** The parts of ADR 0016 it does; none on an older server. */ features: string[]; holds: Hold[]; archived: number; migration: MigrationShort | null; /** `false`: ICE is off there, so nothing is held. */ ice: boolean }
 /** Pure. May this be offered on that node? An older server knows nothing of it. */
 export const does = (n: Pick<ConstructNode, "features" | "old">, f: Feature) => !n.old && n.features.includes(f);
 /** A bot on its card. `id` is node and bot: ids repeat on two nodes while one is moved, and a list keeps its rows by it (#106). */

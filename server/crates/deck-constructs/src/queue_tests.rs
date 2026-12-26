@@ -988,6 +988,9 @@ fn a_hanging_session_is_ended_and_another_way_is_tried() {
         ask.starts_with("No way left") && ask.contains("use node 20"),
         "{ask}"
     );
+    // It stands still, so it is a question and not a `limit`, which goes on.
+    let holds = n.call("list", json!({}))["holds"].clone();
+    assert_eq!(holds[0]["kind"], "question", "{holds}");
     let sessions = n.sessions("a");
     n.pass(86_400);
     assert_eq!(n.sessions("a"), sessions, "no circles");
