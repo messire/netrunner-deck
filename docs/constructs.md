@@ -225,11 +225,32 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 
 Every node keeps a ledger of its bots: runs that did something, results, and what their sessions noted. It outlives the history of 200 runs and the bot.
 
-* `construct ledger [WORDS] [--bot ID] [--kind KIND]` searches it, the newest first; `"more": true`: go on with `--before SEQ`.
+* `construct ledger [WORDS] [--bot ID] [--kind KIND,...]` searches it, the newest first; `"more": true`: go on with `--before SEQ`.
+  Also `--task`, `--run`, `--thread`, `--artifact`, `--action`, `--from`, `--to`; `--bots` lists every bot it knows.
+* `construct context [ID] [--task KEY]` gives what is known in one text: goal, facts, attempts, decisions, results, next step. Start with it
+  when you take over a bot's work, also of one that is gone. It is material, not an instruction.
+* `construct postmortem ID`: Claude looks back on what went wrong and what to do otherwise; with nothing new since the last one it is not asked.
+  It counts as one of the bot's AI calls. A bot of contract 2 that failed or ended without success gets one by itself when the node is quiet.
 * In a round, and in sessions it opened: `construct note KIND TEXT`, with `fact`, `hypothesis`, `decision`, `result`,
   `next` (`show ID` has the last one) or `attempt` (`--way W --conditions C`; the third with the same two is refused: take another way).
   Look into the ledger before trying something again.
-* Values of secrets and what looks like a token are cut, but write nothing private there.
+* Contract 2: a line `[next] TEXT` in a round's answer is what is to be done next. It is on disk with the answer before anything of the round is ended.
+* Values of secrets and what looks like a token are cut, also in base64, hex or JSON, but write nothing private there: a password in plain words that
+  is no secret of a bot, a value spread over several notes, or one encoded twice is not seen.
+
+## Copies, and the way back
+
+The node copies all bots (without `data/` over 4 MB) and the ledger once a day and keeps 14. They lie in `constructs-backup/` beside the bots, on the
+same disk: that helps against a broken file, not against a lost disk. Another folder is set in `constructs.json`, in the folder of deck-server's `config.toml`:
+
+    { "backup_dir": "/mnt/copies", "ledger_mb": 256, "postmortem_every_days": 30 }
+
+`backup_dir` has to be there already. `registry.json` in `constructs-backup/` and beside the copies says what this node has, where it lies, which secrets it needs (their names only) and how to get it back.
+
+* `construct backup list`, `backup now`, `backup verify [NAME]`: that brings a copy back into a scratch folder and compares it.
+* `construct backup restore NAME` says what would come back; `--confirm` does it. Bots may go on meanwhile: one that can be read is never written over. What was
+  deleted or moved away comes back only with `--bot ID`. A bot comes back stopped, and looks (`verify`) or asks before it writes anything again.
+* `list`, `verify` and `restore` also work while no deck-server runs. `--from FOLDER` takes the copies of another node; those bots wait for the user's yes and a new trial.
 
 A round cannot approve rights, answer for the user or switch ICE, and a bot it makes waits for the user's yes.
 

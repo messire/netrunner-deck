@@ -3,6 +3,7 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- CONSTRUCTS: a node copies its bots and their ledger once a day and keeps 14 copies; `deck-server construct backup list|now|verify|restore` looks at them and brings back what is missing or broken, also while no server runs. `construct context` gives a next session all that is known of a bot or a task, `construct postmortem` looks back on what went wrong. The ledger shrinks above 256 MB and keeps results, decisions and open work. Needs the updated deck-server (#116).
 - Bookmarks show a run's state as the ACTIVITY MATRIX does: FAILED has its cross, a run that waits for you its exclamation mark, UNKNOWN a dashed frame. The tooltip and what a screen reader says name the same state (#103).
 - Tabs: the tab of the run on screen stays in view when the window gets narrower, when BACK or an offered run appears and when the theme changes; where you scrolled the strip yourself, it stays. Scroll it with the wheel. + is always in reach, and the strip works from the keyboard: arrows, Home and End move, Enter opens (#105).
 - Enter held down no longer confirms the dialog that it has just opened (#105).
