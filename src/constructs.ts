@@ -37,7 +37,7 @@ export interface Construct {
 
 // ---- the life of a bot (ADR 0016, "Shapes"): src/fixtures/constructs-rpc.json has one of each ----
 
-export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem";
+export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup";
 export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
 /** What a source says about the end: `work.done`, or a session's `[done]`. */
 export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
@@ -58,8 +58,21 @@ export interface LedgerRecord {
   thread?: string; artifact?: string; action?: string; text?: string; data?: unknown; cost?: Record<string, unknown>;
 }
 /** `ledger.search`, the newest first; the next page is asked for with `before`: the last `seq`. */
-export interface LedgerSearch { query?: string; bot?: string; task?: string; kind?: RecordKind; from_ms?: number; to_ms?: number; before?: number; limit?: number }
+export interface LedgerSearch { query?: string; bot?: string; task?: string; kind?: RecordKind | RecordKind[]; run?: string; thread?: string; artifact?: string; action?: string; from_ms?: number; to_ms?: number; before?: number; after?: number; limit?: number }
 export interface LedgerPage { records: LedgerRecord[]; more: boolean }
+/** `ledger.bots`: every bot the ledger knows, also those that are gone. */
+export interface LedgerBots { bots: { id: string; name: string; records: number; first_ms: number; last_ms: number; /** Not gone from this node. */ here: boolean }[] }
+/** `postmortem`; with `look: true` it asks for none and only says how it stands. `error`: why the last try failed. */
+export interface Postmortem { id: string; state: "queued" | "running" | "nothing_new" | "none"; new_records: number; error: string | null; postmortem: LedgerRecord | null }
+
+/** A copy of all bots and the ledger; `bots` and `archived` by id, with their names. */
+export interface BackupCopy { name: string; why: string; at_ms: number; version: string; node: string; bytes: number; files: number; bots: { id: string; name: string }[]; archived: { id: string; name: string }[]; left_out: string[] }
+/** `ledger.verify`: a copy brought back into a scratch folder and compared. `only_in_copy`: records that are gone here. */
+export interface Verified { ok: boolean; name: string; at_ms: number; files: number; bytes: number; bots: number; records: number; only_in_copy: number | null; left_out: string[]; problems: string[] }
+/** `backup.list`, the newest first. `error`: why there is no new one. */
+export interface BackupList { dir: string; copies: BackupCopy[]; unreadable: string[]; registry: string; error: string | null; verified: Verified | null; ledger_bytes: number }
+/** `backup.restore`; without `confirm` what it would do. `stay`: what does not come back, and why. */
+export interface Restored { name: string; at_ms: number; restored: boolean; bots: { id: string; name: string }[]; stay: { id: string; name: string; why: string }[]; ledger: string; left_out: string[] }
 
 export interface Hold {
   id: string; bot: string; bot_version: number; revision: number; task: string | null; run: string; who: string | null;
@@ -94,7 +107,7 @@ export interface ConstructDetails extends Construct {
   versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
   events: ConstructEvent[];
 }
-export interface ConstructRun { n: number; run?: string; task?: string; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number }
+export interface ConstructRun { n: number; run?: string; task?: string; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number; /** What claude said it cost: `ai`, `in`, `out`, `usd` (list price), ... */ cost?: Record<string, unknown> }
 
 /** A record of a bot that its node could not load: it has no card. */
 export interface Broken { id: string; reason: string }

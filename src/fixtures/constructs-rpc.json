@@ -6,7 +6,9 @@
       2
     ],
     "features": [
-      "ledger"
+      "ledger",
+      "postmortem",
+      "backup"
     ],
     "os": "linux",
     "tz": "Etc/UTC",
@@ -25,7 +27,9 @@
     "seq": 12,
     "now_ms": 1800000000000,
     "features": [
-      "ledger"
+      "ledger",
+      "postmortem",
+      "backup"
     ],
     "holds": 1,
     "archived": 0,
@@ -400,5 +404,117 @@
     "of": 1,
     "state": "inventory",
     "bots": {}
+  },
+  "ledger.bots": {
+    "bots": [
+      {
+        "id": "bot-18f",
+        "name": "Reviewer",
+        "records": 42,
+        "first_ms": 1799991000000,
+        "last_ms": 1800000000000,
+        "here": true
+      }
+    ]
+  },
+  "ledger.context": {
+    "id": "bot-18f",
+    "task": null,
+    "text": "BEGIN LEDGER 5f1c\n...\nEND LEDGER 5f1c"
+  },
+  "ledger.verify": {
+    "ok": true,
+    "name": "20270115T080000Z",
+    "at_ms": 1800000000000,
+    "files": 12,
+    "bytes": 48000,
+    "bots": 1,
+    "records": 42,
+    "only_in_copy": 0,
+    "left_out": [],
+    "problems": []
+  },
+  "backup.list": {
+    "dir": "/srv/copies/constructs-5f1c",
+    "copies": [
+      {
+        "name": "20270115T080000Z",
+        "why": "daily",
+        "at_ms": 1800000000000,
+        "version": "0.9.0",
+        "node": "5f1c",
+        "bytes": 48000,
+        "files": 12,
+        "bots": [
+          {
+            "id": "bot-18f",
+            "name": "Reviewer"
+          }
+        ],
+        "archived": [],
+        "left_out": []
+      }
+    ],
+    "unreadable": [],
+    "registry": "/srv/deck/constructs-backup/registry.json",
+    "error": null,
+    "verified": {
+      "ok": true,
+      "name": "20270115T080000Z",
+      "at_ms": 1800000000000,
+      "files": 12,
+      "bytes": 48000,
+      "bots": 1,
+      "records": 42,
+      "only_in_copy": 0,
+      "left_out": [],
+      "problems": []
+    },
+    "ledger_bytes": 40000
+  },
+  "backup.restore": {
+    "name": "20270115T080000Z",
+    "at_ms": 1800000000000,
+    "restored": false,
+    "bots": [
+      {
+        "id": "bot-17a",
+        "name": "Watcher"
+      }
+    ],
+    "stay": [
+      {
+        "id": "bot-18f",
+        "name": "Reviewer",
+        "why": "it is here: a bot that can be read is never written over"
+      }
+    ],
+    "ledger": "nothing is missing",
+    "left_out": []
+  },
+  "postmortem": {
+    "id": "bot-18f",
+    "state": "none",
+    "new_records": 3,
+    "error": null,
+    "postmortem": {
+      "seq": 40,
+      "op": "bot-18f/postmortem/asked/39",
+      "at_ms": 1800000000000,
+      "kind": "postmortem",
+      "bot": "bot-18f",
+      "bot_name": "Reviewer",
+      "bot_version": 1,
+      "text": "Nobody read the thread. Next time: ask in the room.",
+      "data": {
+        "why": "The user asked for it.",
+        "from_seq": 1,
+        "to_seq": 39,
+        "left_out": 0
+      },
+      "cost": {
+        "ai": 1
+      }
+    }
   }
 }

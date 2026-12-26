@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import said from "./fixtures/constructs-rpc.json";
-import { brokenOf, chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type ArchivePage, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed } from "./constructs";
+import { brokenOf, chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type ArchivePage, type BackupList, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -165,7 +165,12 @@ describe("what a server gives (ADR 0016)", () => {
     const list: Loose<ListSays> = said.list, get: Loose<Omit<ConstructDetails, "trial">> = said.get;
     const node: Loose<NodeSays> = said.node, ledger: Loose<LedgerPage> = said["ledger.search"], tasks: Loose<BotTask>[] = said["task.list"].tasks;
     const holds: Loose<Hold>[] = said["hold.list"].holds, archive: Loose<ArchivePage> = said["archive.list"], migration: Loose<Migration> = said["migration.get"];
-    expect([list.bots[0].id, get.runs?.length, node.features, ledger.records.length, tasks.length, holds[0].id, archive.more, migration.version]).toEqual(["bot-18f", 1, ["ledger"], 2, 1, "H-7", false, 0]);
+    expect([list.bots[0].id, get.runs?.length, node.features, ledger.records.length, tasks.length, holds[0].id, archive.more, migration.version]).toEqual(["bot-18f", 1, ["ledger", "postmortem", "backup"], 2, 1, "H-7", false, 0]);
+  });
+  it("the ledger's bots, copies and postmortems too", () => {
+    const bots: Loose<LedgerBots> = said["ledger.bots"], copies: Loose<BackupList> = said["backup.list"], checked: Loose<Verified> = said["ledger.verify"];
+    const back: Loose<Restored> = said["backup.restore"], look: Loose<Postmortem> = said.postmortem;
+    expect([bots.bots[0].here, copies.copies[0].name, checked.ok, back.restored, look.state]).toEqual([true, checked.name, true, false, "none"]);
   });
   it("a bot with all of it is shown like one without: nothing here reads it yet", () => {
     const b = said.list.bots[0] as Construct;
