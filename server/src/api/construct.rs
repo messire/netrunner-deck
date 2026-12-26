@@ -354,7 +354,7 @@ pub(crate) fn start() {
             };
             let engine = ENGINE.get_or_init(|| engine);
             while !STOPPING.load(Ordering::Relaxed) {
-                engine.tick(deck_accounts::now_ms());
+                engine.tick(Server.now_ms());
                 std::thread::sleep(Duration::from_secs(1));
             }
         });

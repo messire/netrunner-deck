@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use crate::engine::{
     internal, invalid, may_run, missing, text, Answer, Does, Engine, Live, Refusal,
 };
+use crate::hold;
 use crate::ledger::{Query, Record};
 use crate::runs::RunRef;
 use crate::said::End as Said;
@@ -324,7 +325,7 @@ fn open(live: &Live, but: Option<&str>) -> Vec<Value> {
         .collect();
     out.extend(
         (live.holds.holds.iter())
-            .filter(|h| h.open())
+            .filter(|h| h.open() || hold::unheard(live, h))
             .map(|h| json!({ "what": "hold", "id": h.id, "task": h.task, "tool": h.tool })),
     );
     out.extend(

@@ -1078,3 +1078,72 @@ fn what_a_task_asks_is_due_when_the_task_is() {
     b.after(0);
     assert_eq!(b.hold(0)["due"], 1_801_418_400_000_u64);
 }
+
+/// Did its work once, while an earlier round's call still waits for the user.
+fn once_with_a_hold() -> Bot1 {
+    let b = Bot1::new(|s| s["life"] = json!({ "kind": "once" }));
+    b.due();
+    one_held(&b);
+    b.then(|_| Ok("did the rest".into()));
+    b.due();
+    b.after(1);
+    b.after(1);
+    assert_eq!((b.sessions(), b.state(0)), (2, "open".into()));
+    b
+}
+
+#[test]
+fn a_bot_does_not_end_before_the_answer_was_heard() {
+    let b = once_with_a_hold();
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.answer(0, "allow_once");
+    for _ in 0..10 {
+        b.after(1);
+    }
+    assert_eq!((b.ran(), b.state(0)), (vec![MERGE.into()], "spent".into()));
+    assert_eq!(b.n.get(&b.id)["life"]["ending"], "ended");
+}
+
+#[test]
+fn retry_gives_an_answer_nobody_heard_another_chance() {
+    let b = once_with_a_hold();
+    let fails = b.n.get(&b.id)["spec"]["retry"]["attempts"]
+        .as_u64()
+        .unwrap();
+    for _ in 0..fails {
+        b.then(|_| Err(AskError::Failed("no network".into())));
+    }
+    b.answer(0, "allow_once");
+    for _ in 0..fails + 3 {
+        b.after(3600);
+    }
+    assert_eq!(b.sessions() as u64, 2 + fails);
+    assert_eq!(b.n.get(&b.id)["life"]["ending"], Value::Null);
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.n.call("retry", json!({ "id": b.id }));
+    b.after(1);
+    assert_eq!(b.ran().len(), 1);
+}
+
+#[test]
+fn a_session_that_waits_leaves_its_grant_to_the_next_one() {
+    let b = Bot1::round();
+    one_held(&b);
+    b.answer(0, "allow_once");
+    b.then(|_| Ok("[wait] the build".into()));
+    b.after(1);
+    // No round of its own for that: the next one there is.
+    b.after(3600);
+    assert_eq!((b.sessions(), b.state(0)), (2, "allowed".into()));
+    b.then(|_| Ok("somebody else merged it".into()));
+    b.due();
+    b.after(1);
+    assert!(b.told(2).contains(MERGE), "{}", b.told(2));
+    assert_eq!(b.state(0), "withdrawn");
+}

@@ -326,6 +326,19 @@ fn add(live: &mut Live, h: Hold) -> usize {
     s.holds.len() - 1
 }
 
+/// Was it answered, and a session that hears it is still to come? A hold of a
+/// round has none any more once the bot has a queue, and the other way round.
+pub(crate) fn unheard(live: &Live, h: &Hold) -> bool {
+    (h.goes.tell || h.state == Status::Allowed) && h.task.is_some() == live.bot.spec.queue.is_some()
+}
+
+/// The user lets the bot try again: so does what it did not hear yet.
+pub(crate) fn retry(live: &mut Live) {
+    for h in live.holds.holds.iter_mut().filter(|h| h.goes.tell) {
+        (h.goes.tries, h.goes.not_before) = (0, 0);
+    }
+}
+
 /// Does what a hold of this task depends on still exist?
 fn has_task(live: &Live, task: Option<&str>) -> bool {
     task.is_none_or(|t| {
@@ -787,6 +800,9 @@ fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now: u64) -> E
             // It had its chance, and nobody else goes on with that round.
             if h.state == Status::Allowed && who.task.is_none() && !waits_outside {
                 of(h, Status::Withdrawn, &live.bot);
+            } else if h.state == Status::Allowed && waits_outside {
+                // The next one is told again; none starts for that alone.
+                (h.goes.tell, h.goes.not_before) = (true, u64::MAX);
             }
         }
         if h.goes.spent_by.as_ref() == Some(&who.run) {
