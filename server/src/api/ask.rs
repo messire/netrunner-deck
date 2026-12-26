@@ -51,7 +51,7 @@ pub(crate) fn claude_answers(
     model: Option<&str>,
     within: Duration,
     stop: &AtomicBool,
-) -> Result<String, AskError> {
+) -> Result<(String, Value), AskError> {
     let failed = |e: String| AskError::Failed(e);
     // An empty folder: no project's CLAUDE.md, settings or files.
     let dir = crate::api::socket_path().with_file_name("construct-ask");
@@ -75,7 +75,7 @@ pub(crate) fn claude_answers(
     run(command, &mark, prompt, within, stop, &|_| {}, &mut |v| {
         Ok((v["type"] == "result").then(|| v.clone()))
     })
-    .and_then(|r| text_of(&r))
+    .and_then(|r| Ok((text_of(&r)?, cost_of(&r))))
 }
 
 /// A bot's whole Claude Code (`work.agent.workspace`): as a chat in BYPASS in
@@ -329,6 +329,14 @@ fn run(
             break Some(too_long(within));
         }
     };
+    // What it said is written down while all it started is still there: a
+    // server that goes down from here on has lost nothing.
+    if let Some(r) = &result {
+        on(Sign::Cost(&cost_of(r)));
+        if let (Ok(text), None, None) = (text_of(r), &refused, &limited) {
+            on(Sign::Said(&text));
+        }
+    }
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
@@ -351,6 +359,29 @@ fn run(
         let last = said.lines().last().unwrap_or("it ended without an answer");
         failed(last.chars().take(300).collect())
     })
+}
+
+/// What a `result` line says it cost. `usd` is what it would be by the price
+/// list: on a subscription nobody pays that.
+fn cost_of(r: &Value) -> Value {
+    let usage = |name: &str| r["usage"][name].as_u64();
+    let mut out = json!({ "ai": 1 });
+    for (name, v) in [
+        ("in", usage("input_tokens")),
+        ("out", usage("output_tokens")),
+        ("cache_read", usage("cache_read_input_tokens")),
+        ("cache_write", usage("cache_creation_input_tokens")),
+        ("turns", r["num_turns"].as_u64()),
+        ("ms", r["duration_ms"].as_u64()),
+    ] {
+        if let Some(n) = v {
+            out[name] = n.into();
+        }
+    }
+    if let Some(usd) = r["total_cost_usd"].as_f64() {
+        out["usd"] = usd.into();
+    }
+    out
 }
 
 /// The words of a `result` line, or its error.
@@ -408,7 +439,7 @@ fn ask(params: &Value) -> Result<Value, (&'static str, String)> {
     let late = || ("timeout", too_long(within));
     let _turn = Turn::take(within).ok_or_else(late)?;
     let left = until.saturating_duration_since(Instant::now());
-    let text = claude_answers(
+    let (text, _) = claude_answers(
         word("system").unwrap_or(""),
         prompt,
         word("model"),
@@ -488,6 +519,16 @@ mod tests {
         assert!(why(&init("needs-auth", "review")).contains("needs-auth"));
         assert!(why(&init("connected", "other")).contains("/review"));
         assert!(why(&json!({ "slash_commands": ["review"] })).contains("connectors"));
+    }
+
+    #[test]
+    fn a_result_says_what_it_cost_as_far_as_it_does() {
+        let r = json!({ "total_cost_usd": 0.5, "num_turns": 3, "usage": { "input_tokens": 7, "output_tokens": 2 } });
+        assert_eq!(
+            cost_of(&r),
+            json!({ "ai": 1, "usd": 0.5, "turns": 3, "in": 7, "out": 2 })
+        );
+        assert_eq!(cost_of(&json!({})), json!({ "ai": 1 }));
     }
 
     #[test]

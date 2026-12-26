@@ -112,6 +112,17 @@ impl Host for Server {
         model: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<String, AskError> {
+        self.ask_cost(system, prompt, model, stop)
+            .map(|(text, _)| text)
+    }
+
+    fn ask_cost(
+        &self,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
         let _slot = Counted::new();
         crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop)
     }
@@ -130,6 +141,14 @@ impl Host for Server {
 
     fn children(&self, bot: &str) -> Vec<Child> {
         crate::api::agent::children_of(bot)
+    }
+
+    fn settings(&self) -> Option<std::path::PathBuf> {
+        Some(crate::deck_server::construct::settings_file())
+    }
+
+    fn version(&self) -> String {
+        crate::build_info::version().to_string()
     }
 }
 

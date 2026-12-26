@@ -58,6 +58,11 @@ const ALLOWED: &[&str] = &[
     "event",
     "move",
     "ledger.search",
+    "ledger.bots",
+    "ledger.context",
+    "ledger.verify",
+    "backup.list",
+    "postmortem",
 ];
 
 impl Relay {

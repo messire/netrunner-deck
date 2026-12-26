@@ -99,7 +99,9 @@ impl Drop for Node {
             e.shutdown();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(ledger::beside(&self.dir, "ledger"));
+        for part in ["ledger", "backup"] {
+            let _ = std::fs::remove_dir_all(ledger::beside(&self.dir, part));
+        }
     }
 }
 
