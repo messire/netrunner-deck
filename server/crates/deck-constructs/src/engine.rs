@@ -2262,6 +2262,7 @@ impl Engine {
                 (s.next_ms, s.waiting) = (None, None);
             }
             "retry" => {
+                hold::retry(live);
                 let verify = live.bot.spec.work.verify.is_some();
                 let s = &mut live.bot.state;
                 (s.failed, s.failures, s.waiting) = (None, 0, None);

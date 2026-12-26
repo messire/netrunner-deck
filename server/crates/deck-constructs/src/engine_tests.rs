@@ -444,6 +444,20 @@ fn not_written_is_tried_again_with_pauses_and_then_given_to_the_user() {
 }
 
 #[test]
+fn a_half_done_event_keeps_the_data_it_came_with() {
+    let n = node();
+    let id = waiting(&n, End::Exit(75));
+    let mut other = pr("a");
+    other["event"]["data"]["sha"] = json!("changed since");
+    n.prints("check", vec![other], End::Exit(0));
+    n.after(60, &id);
+    let ran = n.host.ran.lock().unwrap();
+    let acts: Vec<_> = ran.iter().filter(|(step, _)| step == "act").collect();
+    assert_eq!(acts.len(), 2);
+    assert!(acts.iter().all(|(_, i)| i["event"]["data"]["sha"] == "a"));
+}
+
+#[test]
 fn a_source_that_stays_away_ends_in_failed_and_retry_starts_anew() {
     let n = node();
     let id = n.started(spec());
