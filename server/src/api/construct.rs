@@ -144,7 +144,7 @@ impl Host for Server {
     }
 
     fn settings(&self) -> Option<std::path::PathBuf> {
-        Some(crate::deck_server::construct::settings_file())
+        Some(settings_file())
     }
 
     fn version(&self) -> String {
@@ -152,7 +152,16 @@ impl Host for Server {
     }
 }
 
-fn owner() -> String {
+/// What the user set for all bots of this node (`deck_constructs::settings`).
+pub(crate) fn settings_file() -> std::path::PathBuf {
+    crate::config::config_dir().join("constructs.json")
+}
+
+pub(crate) fn root() -> std::path::PathBuf {
+    crate::api::socket_path().with_file_name("constructs")
+}
+
+pub(crate) fn owner() -> String {
     ["USER", "USERNAME", "LOGNAME"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
@@ -211,7 +220,7 @@ fn chats() -> Vec<Value> {
 
 /// Called once when deck-server starts: the bots go on where they were.
 pub(crate) fn start() {
-    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = root();
     let followed = std::thread::Builder::new()
         .name("deck-loops".into())
         .spawn(follow_loops);
@@ -307,7 +316,11 @@ fn answer(method: &str, params: &Value) -> Answer {
         ("not_ready".to_string(), why.to_string())
     })?;
     let mut params = params.clone();
-    if matches!(method, "create" | "ledger.note") && params.is_object() {
+    if matches!(
+        method,
+        "create" | "ledger.note" | "ledger.context" | "backup.restore"
+    ) && params.is_object()
+    {
         // Who works for a bot is the server's to say, whatever a client says.
         let pane = params.get("pane").and_then(Value::as_str);
         let by = pane.and_then(run_behind);
