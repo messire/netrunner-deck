@@ -83,6 +83,22 @@ impl Drop for Counted {
     }
 }
 
+/// A call of Claude on the machine's account. Refused at the plan's limit it
+/// asks AUTO-SWITCH, as a session does, and waits for the reset of that
+/// account only if the machine stays on it.
+fn on_account(call: impl FnOnce() -> Result<String, AskError>) -> Result<String, AskError> {
+    use crate::api::ask::{AT_LIMIT, AT_OTHER_LIMIT};
+    let account = crate::api::accounts::login_email();
+    let mut answer = call();
+    if let Err(AskError::Later { reason, until_ms }) = &mut answer {
+        if reason == AT_LIMIT || reason == AT_OTHER_LIMIT {
+            let account_reset = until_ms.filter(|_| reason == AT_LIMIT);
+            *until_ms = crate::api::accounts::call_refused(account, account_reset, *until_ms);
+        }
+    }
+    answer
+}
+
 impl Host for Server {
     fn now_ms(&self) -> u64 {
         deck_accounts::now_ms()
@@ -113,19 +129,19 @@ impl Host for Server {
         stop: &AtomicBool,
     ) -> Result<String, AskError> {
         let _slot = Counted::new();
-        crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop)
+        on_account(|| crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop))
     }
 
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         self.may_ask()?;
         let _slot = Counted::new();
-        let said = crate::api::ask::claude_works(whole, stop);
+        let said = on_account(|| crate::api::ask::claude_works(whole, stop));
         crate::api::guard::round_over(&whole.run.token);
         said
     }
 
     fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
-        crate::api::ask::claude_looks(whole, stop)
+        on_account(|| crate::api::ask::claude_looks(whole, stop))
     }
 
     fn children(&self, bot: &str) -> Vec<Child> {

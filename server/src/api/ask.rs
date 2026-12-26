@@ -232,6 +232,12 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     Ok(command)
 }
 
+/// Why a call has to wait when the plan's limit refused it: the reset said
+/// with it, if any, is that of the account's 5-hour or weekly window.
+pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
+/// The same, but the reset is that of another limit, such as one model's.
+pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
+
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
 /// `mark` finds what of it left its process group.
@@ -294,6 +300,7 @@ fn run(
         }
     });
     let mut limited = None;
+    let mut account_reset = None;
     let mut result = None;
     let mut refused = None;
     let mut last = None;
@@ -302,6 +309,7 @@ fn run(
             Ok(v) => {
                 if let Some(at) = deck_agent::meter::limit_reached(&v) {
                     limited = Some(at.or(limited.flatten()));
+                    account_reset = deck_agent::meter::account_reset(&v).or(account_reset);
                 }
                 match seen(&v) {
                     Ok(None) if v["type"] == "result" => last = Some(v),
@@ -338,8 +346,11 @@ fn run(
         return Err(e);
     }
     if let Some(at) = limited {
+        let at = account_reset.or(at);
+        let other = at.is_some() && account_reset.is_none();
+        let reason = if other { AT_OTHER_LIMIT } else { AT_LIMIT };
         return Err(AskError::Later {
-            reason: "the account's usage limit is reached".into(),
+            reason: reason.into(),
             until_ms: at.map(|s| s.saturating_mul(1000)),
         });
     }

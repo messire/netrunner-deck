@@ -660,7 +660,7 @@ export function buildWording(t: Terms) {
       terminateHint: `shut this ${node} down: its ${runs} and terminals end`,
       terminateConfirmHint: `shut the ${node} down now — every ${run} and terminal in it ends`,
       terminateConfirm: `${actions.node.terminate}?`,
-      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one`,
+      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one; with an order set, go back to the first ${identity} in it that has room · one you pick by hand is kept for two minutes`,
       unmanaged: `${identities} are not managed on this ${node}`,
       autoSwitchLabel: (name: string) => `switch ${identities} on ${name} automatically at the ${quota}`,
       autoSwitchNode: `the ${node} switches by itself, also while Deck is closed`,
@@ -714,6 +714,8 @@ export function buildWording(t: Terms) {
       complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
+      /** AUTO-SWITCH went back up the order: no quota was reached. */
+      quotaRestored: (where: string, from: string, to: string) => `${where}: ${to} has room again · switched back from ${from}`,
       quotaDepleted: (where: string, from: string, until: string | null) => `${where}: ${from} reached its ${quota} and no other ${identity} has room${tail(until && `until ${until}`)}`,
     },
 
