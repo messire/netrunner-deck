@@ -659,3 +659,16 @@ fn a_bot_that_waits_for_the_users_yes_is_taken_after_it_and_a_late_one_too() {
     assert_eq!(n.get(&asks)["desired"], "stopped", "nobody started it");
     assert_eq!(n.copies(), 2, "one before each time something was taken in");
 }
+
+#[test]
+fn a_node_without_bots_is_through_at_once_and_tells_nothing() {
+    let n = home();
+    n.host.others.lock().unwrap().unreadable.push(Unread {
+        what: "timers".into(),
+        why: "not looked at".into(),
+    });
+    n.migrates();
+    n.through(3);
+    assert_eq!(n.call("list", json!({}))["migration"], Value::Null);
+    assert_eq!((n.told().len(), n.copies()), (0, 0));
+}
