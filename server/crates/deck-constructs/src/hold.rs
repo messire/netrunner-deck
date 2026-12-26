@@ -23,6 +23,7 @@ use crate::engine::{
     internal, invalid, may_run, missing, text, Answer, AskError, Does, Engine, Live,
 };
 use crate::ledger::{self, Record};
+use crate::life;
 use crate::queue;
 use crate::runs::RunRef;
 use crate::said::{End, Said};
@@ -151,6 +152,9 @@ pub(crate) struct Goes {
     /// Sessions that were told and came to nothing, and not before when.
     pub tries: u32,
     pub not_before: u64,
+    /// Sessions in a row that were told and ended with `[wait]`: the next
+    /// round there is tells it again, and `not_before` counts without one.
+    pub waits: u32,
     /// The run or pane that used the grant, when, and whether the call began.
     pub spent_by: Option<String>,
     pub by_pane: bool,
@@ -324,6 +328,26 @@ fn add(live: &mut Live, h: Hold) -> usize {
         !goes
     });
     s.holds.len() - 1
+}
+
+/// Was it answered, and a session that hears it is still to come? A hold of a
+/// round has none any more once the bot has a queue, and the other way round.
+pub(crate) fn unheard(live: &Live, h: &Hold) -> bool {
+    (h.goes.tell || h.state == Status::Allowed) && h.task.is_some() == live.bot.spec.queue.is_some()
+}
+
+/// The user lets the bot try again: so does what it did not hear yet.
+pub(crate) fn retry(live: &mut Live) {
+    for h in live.holds.holds.iter_mut().filter(|h| h.goes.tell) {
+        (h.goes.tries, h.goes.not_before, h.goes.waits) = (0, 0, 0);
+    }
+}
+
+/// Does a session start for this answer alone? Not where the last one waits
+/// for something and another comes anyway: the task's, or the next round.
+fn starts_alone(live: &Live, h: &Hold) -> bool {
+    let round = life::may_look(live) && live.bot.state.next_ms.is_some();
+    h.goes.waits == 0 || (h.task.is_none() && !round)
 }
 
 /// Does what a hold of this task depends on still exist?
@@ -774,7 +798,11 @@ pub(crate) fn settle(
 /// that has something held of its own ends its task as held, whatever it says.
 fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now: u64) -> End {
     let contract = live.bot.spec.contract;
-    let waits_outside = matches!(end, End::Wait { .. });
+    // A time that is past is none: it would start again at once, for ever.
+    let outside = match &end {
+        End::Wait { until_ms, .. } => Some(until_ms.filter(|at| *at > now)),
+        _ => None,
+    };
     let whole = matches!(end, End::Hold { .. } | End::Wait { .. });
     let of = |h: &mut Hold, state: Status, live_bot: &Bot| {
         h.goes = Goes::default();
@@ -785,8 +813,13 @@ fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now: u64) -> E
         if h.goes.told_in.as_ref() == Some(&who.run) {
             (h.goes.told_in, h.goes.tell) = (None, false);
             // It had its chance, and nobody else goes on with that round.
-            if h.state == Status::Allowed && who.task.is_none() && !waits_outside {
+            if h.state == Status::Allowed && who.task.is_none() && outside.is_none() {
                 of(h, Status::Withdrawn, &live.bot);
+            } else if let (Status::Allowed, Some(until)) = (h.state, outside) {
+                // The next one is told again; see `starts_alone`.
+                h.goes.tell = true;
+                h.goes.waits = if until.is_some() { 1 } else { h.goes.waits + 1 };
+                h.goes.not_before = until.unwrap_or(queue::look_again(h.goes.waits, now));
             }
         }
         if h.goes.spent_by.as_ref() == Some(&who.run) {
@@ -883,6 +916,7 @@ fn fails(
             }
             // A limit of the plan is no failure; the same would hold for all.
             h.goes.not_before = until_ms.unwrap_or(now + pause(h.goes.tries).max(AGAIN_MS));
+            h.goes.waits = 0;
         }
     }
 }
@@ -1008,8 +1042,9 @@ pub(crate) fn tick(engine: &Arc<Engine>, now: u64) {
                 .iter()
                 .filter(|h| h.goes.tell && h.goes.told_in.is_none())
                 .map(|h| {
-                    let due =
-                        h.goes.not_before <= now && h.goes.tries < live.bot.spec.retry.attempts;
+                    let due = h.goes.not_before <= now
+                        && h.goes.tries < live.bot.spec.retry.attempts
+                        && starts_alone(live, h);
                     (h.task.clone(), due)
                 })
                 .collect();

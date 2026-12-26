@@ -38,6 +38,13 @@ const STEP_MS: u64 = 30 * 60_000;
 /// doubles, up to an hour. What `check` finds new about it wakes it before.
 const LOOK_AGAIN_MS: u64 = 600_000;
 const LOOK_AGAIN_MAX_MS: u64 = 3_600_000;
+
+/// When what waited `looks` times in a row without a time is looked at again.
+pub(crate) fn look_again(looks: u32, now: u64) -> u64 {
+    let pause = LOOK_AGAIN_MS << looks.saturating_sub(1).min(8);
+    now + pause.min(LOOK_AGAIN_MAX_MS)
+}
+
 /// After the account's limit a task is tried again at the latest after this:
 /// another account may have been switched to.
 const LIMIT_AGAIN_MS: u64 = 600_000;
@@ -219,6 +226,8 @@ pub(crate) struct Task {
     pub other_way: bool,
     /// It is held because nobody knows another way.
     pub stuck: bool,
+    /// The source said something new while its session ran.
+    pub news: bool,
     /// The user lets it go on without what it was to come after.
     pub alone: bool,
     pub result: Option<String>,
@@ -345,6 +354,15 @@ fn asks(live: &Live, key: &str) -> Vec<String> {
     };
     let open = live.holds.holds.iter().filter(of);
     open.map(|h| h.id.clone()).collect()
+}
+
+/// Did the user answer something of the task that no session of it was told?
+/// Not whether it may take longer: that is no question once it is through.
+fn unheard(live: &Live, key: &str) -> bool {
+    let long = live.tasks.tasks.get(key).map(|t| &t.long_holds);
+    live.holds.holds.iter().any(|h| {
+        h.goes.tell && h.task.as_deref() == Some(key) && !long.is_some_and(|l| l.contains(&h.id))
+    })
 }
 
 /// For the ledger: where the task is now, by the step that brought it there.
@@ -596,11 +614,21 @@ struct Ready {
     at_ms: u64,
 }
 
+/// Every task that waits for another one, and why.
+fn all_blocked(bots: &BTreeMap<String, Live>) -> Vec<(String, String, String)> {
+    let of = |(id, l): (&String, &Live)| {
+        let why = |(k, t): (&String, &Task)| Some((id.clone(), k.clone(), t.blocked.clone()?));
+        l.tasks.tasks.iter().filter_map(why).collect::<Vec<_>>()
+    };
+    bots.iter().flat_map(of).collect()
+}
+
 /// Starts every task that may start. Under the engine's lock.
 pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now: u64) {
     if engine.goes_down() || engine.rests() {
         return;
     }
+    let had_blocked = all_blocked(bots);
     let mut changed: HashSet<String> = HashSet::new();
     for (id, live) in bots.iter_mut() {
         if live.bot.spec.queue.is_some() && agree(engine, live, now) {
@@ -690,10 +718,7 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
             });
             let is_free = blocked.is_none();
             if let Some(t) = live.tasks.tasks.get_mut(&key) {
-                if t.blocked != blocked {
-                    engine.touched();
-                    t.blocked = blocked;
-                }
+                t.blocked = blocked;
             }
             if is_free && due_ms <= now {
                 ready.push(Ready {
@@ -750,7 +775,6 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
             if let Some(t) = live.tasks.tasks.get_mut(&r.key) {
                 t.blocked = blocked;
             }
-            engine.touched();
             continue;
         }
         let why = over.clone().or_else(|| closed(live, now)).or_else(|| {
@@ -773,6 +797,9 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
         resources.extend(wish.resource.map(|w| (w, mine)));
     }
 
+    if all_blocked(bots) != had_blocked {
+        engine.touched();
+    }
     for (id, live) in bots.iter_mut() {
         let why = whys.remove(id);
         if live.tasks.why != why {
@@ -800,6 +827,7 @@ fn start(engine: &Arc<Engine>, live: &mut Live, key: &str, now: u64) -> Result<(
     let before = t.clone();
     (t.at, t.moved_ms) = (At::Starting, now);
     t.sessions += 1;
+    t.news = false;
     t.started_ms.get_or_insert(now);
     t.blocked = None;
     live.tasks.limit = None;
@@ -832,11 +860,15 @@ pub(crate) fn wake(engine: &Arc<Engine>, now: u64) {
 
 /// The source, or whoever hands in events (`by_hand`), names a task there is.
 pub(crate) fn again(live: &mut Live, new: &Event, by_hand: bool, now: u64) {
+    if live.bot.spec.queue.is_none() {
+        // An event there is stays as it came: it may be half done.
+        return;
+    }
     let runs = live
         .runs
         .values()
         .any(|r| r.who.task.as_ref() == Some(&new.key));
-    let Some(e) = live.bot.event(&new.key).filter(|_| !runs) else {
+    let Some(e) = live.bot.event(&new.key) else {
         return;
     };
     let news = e.data != new.data;
@@ -844,6 +876,8 @@ pub(crate) fn again(live: &mut Live, new: &Event, by_hand: bool, now: u64) {
         e.data = new.data.clone();
     }
     if let Some(t) = live.tasks.tasks.get_mut(&new.key) {
+        // A session that ends with `[wait]` did not see this.
+        t.news |= news && runs;
         if t.at == At::Waiting && (news || by_hand) {
             t.learned();
             t.looks = 0;
@@ -1137,9 +1171,17 @@ pub(crate) fn over(
             run.notes.push(format!("{key}: {}", cut(text, 2000)));
             life::said(live, who, &said.end, now);
             let open = asks(live, &key);
+            // While the session still ran, and not by it: the next one has to
+            // hear it, also when this one says it is through.
+            let answered = open.is_empty()
+                && match said.end {
+                    End::Hold { .. } => true,
+                    // `heard` wakes it.
+                    End::Wait { .. } => false,
+                    _ => unheard(live, &key),
+                };
             match &said.end {
-                // Answered while the session still ran: the next one has to hear it.
-                End::Hold { .. } if open.is_empty() => {
+                _ if answered => {
                     back(live, At::Queued, 0, None);
                     if let Some(t) = live.tasks.tasks.get_mut(&key) {
                         t.learned();
@@ -1155,11 +1197,16 @@ pub(crate) fn over(
                 End::Wait { what, until_ms } => {
                     no_longer(engine, live, &key, now);
                     if let Some(t) = live.tasks.tasks.get_mut(&key) {
+                        // A time that is past is none: it would start again at once, for ever.
+                        let until_ms = until_ms.filter(|at| *at > now);
                         t.rest(At::Waiting, now, what);
                         t.looks = if until_ms.is_some() { 0 } else { t.looks + 1 };
-                        let pause = LOOK_AGAIN_MS << t.looks.saturating_sub(1).min(8);
-                        let look = now + pause.min(LOOK_AGAIN_MAX_MS);
-                        t.until_ms = Some(until_ms.unwrap_or(look));
+                        t.until_ms = Some(until_ms.unwrap_or(look_again(t.looks, now)));
+                        if t.news {
+                            t.learned();
+                            t.looks = 0;
+                            t.queue(now);
+                        }
                     }
                     engine.note(moved(live, &key, Some(&who.run)));
                 }

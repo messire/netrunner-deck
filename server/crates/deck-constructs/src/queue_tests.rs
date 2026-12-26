@@ -1208,3 +1208,60 @@ fn a_no_to_going_on_without_the_other_task_starts_nothing() {
     n.pass(600);
     assert_eq!((n.state(&id, "b").as_str(), n.sessions("b")), ("failed", 0));
 }
+
+#[test]
+fn waiting_for_a_time_that_is_past_is_no_loop() {
+    let n = node();
+    let id = n.bot("Atlas", json!({}));
+    n.event(&id, json!({ "key": "a" }));
+    n.runs(&["a"]);
+    n.says("a", "[wait] the build; until 2020-01-01T00:00:00Z");
+    n.pass(570);
+    assert_eq!((n.sessions("a"), n.state(&id, "a")), (1, "waiting".into()));
+    n.pass(60);
+    n.runs(&["a"]);
+}
+
+#[test]
+fn news_that_came_while_the_session_ran_is_not_waited_for() {
+    let n = node();
+    n.bot(
+        "Atlas",
+        json!({ "work": { "check": ["sh", "c"], "agent": { "prompt": "Do it.", "workspace": n.dir } } }),
+    );
+    let finds = |state: &str| {
+        let e = json!({ "event": { "key": "a", "data": { "state": state } } });
+        *n.host.found.lock().unwrap() = vec![e];
+    };
+    finds("red");
+    n.pass(60);
+    n.runs(&["a"]);
+    finds("green");
+    n.pass(60);
+    n.says("a", "[wait] the build; until 2027-01-16T08:00:00Z");
+    n.until("the next session", || n.sessions("a") == 2);
+    assert!(n.told("a").0.contains("green"));
+    // Once: the next one waits as it says.
+    n.says("a", "[wait] the deploy; until 2027-01-16T08:00:00Z");
+    n.pass(600);
+    assert_eq!(n.sessions("a"), 2);
+}
+
+#[test]
+fn what_stands_still_is_no_change_for_clients() {
+    let n = node();
+    let id = n.bot(
+        "Atlas",
+        json!({ "trigger": { "kind": "interval", "every_s": 3600 } }),
+    );
+    n.event(&id, json!({ "key": "a", "resource": "staging" }));
+    n.event(&id, json!({ "key": "b", "resource": "staging" }));
+    n.runs(&["a"]);
+    n.pass(1);
+    let seq = n.e().changes();
+    (0..5).for_each(|_| n.pass(1));
+    assert_eq!(n.e().changes(), seq);
+    assert_eq!(n.state(&id, "b"), "waiting");
+    n.says("a", "deployed");
+    n.runs(&["b"]);
+}
