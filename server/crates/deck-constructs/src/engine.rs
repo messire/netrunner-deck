@@ -1345,7 +1345,10 @@ impl Engine {
             },
         );
         let now = self.host.now_ms();
-        let mut said = answer.map(|text| said::read(&text));
+        let secrets = self.known_secrets();
+        let mut said = answer
+            .map(|text| said::taken(&text, &secrets))
+            .map_err(|e| said::taken_error(e, &secrets));
         if let Ok(said) = &said {
             // Before the bot's state says it is through; the host did it already.
             let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -1670,7 +1673,12 @@ impl Engine {
                         if answer.trim() == SKIP {
                             return Fate::Nothing("nothing to do".into());
                         }
-                        e.result = Some(answer);
+                        // What `act` writes stays as Claude said it; else it is only kept and shown.
+                        e.result = Some(if acts {
+                            answer
+                        } else {
+                            ledger::clean(&answer, &self.known_secrets())
+                        });
                     }
                     Err(AskError::Later { reason, until_ms }) => {
                         e.due_ms = until_ms.unwrap_or(0).max(self.host.now_ms() + 60_000);
@@ -1840,9 +1848,10 @@ impl Engine {
     ) -> Result<(String, Value), AskError> {
         self.count(p)?;
         let mark = runs::random();
-        let (answer, cost) =
-            self.host
-                .ask_cost(SYSTEM, &prompt_of(instruction, e, &mark), model, &p.stop)?;
+        let (answer, cost) = self
+            .host
+            .ask_cost(SYSTEM, &prompt_of(instruction, e, &mark), model, &p.stop)
+            .map_err(|e| said::taken_error(e, &self.known_secrets()))?;
         if answer.trim().is_empty() || answer.len() > DATA_MAX {
             return Err(AskError::Failed("no usable answer".into()));
         }
@@ -1906,10 +1915,13 @@ impl Engine {
             }));
             let _ = std::fs::remove_dir_all(&p.data);
             let run = run.unwrap_or_else(|_| Err("the node hit an error of its own".into()));
+            let secrets = engine.known_secrets();
+            let run = run.map_err(|why| ledger::clean(&why, &secrets));
             let _ = engine.with(&id, |l| {
                 let t = &mut l.bot.state.trial;
                 match run {
-                    Ok(done) => {
+                    Ok(mut done) => {
+                        done.result = done.result.map(|r| ledger::clean(&r, &secrets));
                         *t = Trial {
                             version,
                             state: "ok".into(),

@@ -1265,7 +1265,8 @@ fn run_op(who: &RunRef) -> String {
 /// The last words of a whole Claude Code, and what comes next, on disk: called
 /// before anything of the run is ended. Again: nothing.
 pub(crate) fn hand_over(engine: &Engine, who: &RunRef, contract: u32, text: &str, cost: &Value) {
-    let said = said::read(text);
+    // Before its length: `tail` could begin in the middle of a token.
+    let said = said::read(&clean(text, &engine.known_secrets()));
     let next = match &said.end {
         said::End::Skip | said::End::Failed(_) => return,
         said::End::Hold { id: Some(id), .. } => {
