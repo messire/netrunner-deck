@@ -30,11 +30,16 @@ The same steps whether the wish came from a chat or from the window of the bots.
    [whole Claude Code](#a-whole-claude-code). Several long tasks at a time: a [queue](#a-queue-of-tasks). Take the simplest
    that does it, and as much checking, criticism and looking back as a mistake in it would cost. Only when the
    user wants to talk with it, it is a chat: `work start --loop --title T "/loop 5m WISH"`; that ends after 7 days.
-3. **Is it here already?** `construct list`, and `similar` in the answer of `check` and `create`: bots with the same source,
-   target, effect, config or name. One that does a part of it is extended (`construct update`, `set`), not joined
+3. **Is it there already, on any node?** `construct nodes DIR` (a `bot.json` alone will do) compares it with the bots of every node Deck reaches: `similar` at
+   a node names those with the same source, target, effect, config or name (`same`: it is that bot), and `choice` has the `bot` when there is one.
+   Read it: `construct show ID --node NAME`. `construct list` and `similar` in the answer of `check` and `create` know one node only.
+   `not_checked` names the nodes that are offline or too old to tell: `construct list --node NAME` asks an old one; one that
+   cannot be asked you name to the user, for such a bot may be there. One that does a part of it is extended (`construct update`, `set`), not joined
    by a second. The same wish again makes no copy: the same bot comes back (`existing`), one that ended is offered for `restore`, and a changed one of
    the same name is refused with the id of the first. Another duty beside a similar one is a new bot: say to the user why.
-4. **Where?** `construct nodes DIR` puts the nodes in order and names its `choice`. The node the user named, else the only one that fits, else the user's
+4. **Where?** `construct nodes DIR` puts the nodes in order and names its `choice`. A node that has the same or a similar bot wins, also over the one
+   the user named and over a lower load: change that bot there (`--node NAME`), and tell the user so. For a duty of its own take `otherwise`:
+   the node the user named, else the only one that fits, else the user's
    order (`construct nodes --prefer A,B` keeps it when the user says it), else the least load. `data` is what
    the user said of the data allowed on a node: a node whose words exclude this bot's data is out. A
    program reaches a service (Slack, say) with a token from that node's KEY VAULT; a Skill is an instruction, what it uses must

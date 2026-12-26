@@ -2747,10 +2747,18 @@ or give this one a name of its own when it is another duty",
             Ok(s) => s.data,
             Err(e) => Some(format!("not known: {e}")),
         };
+        // So that a wish said again on another node makes no second bot.
+        let bots: Vec<Value> = (self.lock().values())
+            .map(|l| {
+                let m = &l.bot.meta;
+                place::tell(&m.id, m.created_ms, life::is_ended(l), &l.bot.spec)
+            })
+            .collect();
         json!({
             "contract": crate::CONTRACT, "contracts": [crate::CONTRACT, crate::NEWEST], "features": FEATURES, "os": std::env::consts::OS, "tz": schedule::local_zone(),
             "programs_allowed": isolation.is_some(), "isolation": isolation, "reason": reason,
             "agent": agent.is_none(), "agent_reason": agent, "programs": programs, "load": self.load.json(), "data": data,
+            "bots": bots,
         })
     }
 

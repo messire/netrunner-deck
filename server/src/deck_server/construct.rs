@@ -12,10 +12,12 @@ use serde_json::{json, Value};
 const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   help                          what a bot is made of: bot.json, the programs' input and output, examples
   nodes [DIR]                   every node Deck knows, what it can run, why not, and which one to take
-                                (DIR: for the bot in it); --prefer A,B: keep this order of the user's
-  list | show ID | history ID | files ID [--version N]
+                                (DIR: for the bot in it, and which nodes have the same or a similar one already);
+                                --prefer A,B: keep this order of the user's
+  list                          the bots of this one node (--node NAME: of that one)
+  show ID | history ID | files ID [--version N]
   check DIR                     is the bot in DIR (bot.json + its files) valid, can the node run it, and which
-                                bots there do some of the same (`similar`)?
+                                bots of that node do some of the same (`similar`)?
   create DIR [--request KEY]    keep it there, stopped. The same again, or the same KEY: the same bot
   update ID DIR                 a new version from DIR, not running yet
   set ID FIELD=JSON...          change fields of its bot.json only, e.g. 'trigger={\"kind\":\"interval\",\"every_s\":300}'

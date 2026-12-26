@@ -195,3 +195,108 @@ fn a_session_is_told_what_its_work_is_measured_by() {
     (bare.goal, bare.accept, bare.effects) = (None, Vec::new(), Vec::new());
     assert_eq!(purpose(&bare), None);
 }
+
+#[test]
+fn a_node_that_has_the_bot_already_wins() {
+    let spec = example("Shop watch");
+    let told = |id: &str, ms: u64, ended: bool, change: &dyn Fn(&mut Spec)| {
+        let mut had = spec.clone();
+        change(&mut had);
+        tell(id, ms, ended, &had)
+    };
+    let with = |name: &str, cpu: f64, bots: Value| {
+        at(
+            name,
+            json!({ "load": { "cpu": cpu, "over": null }, "bots": bots }),
+        )
+    };
+    let pick = |nodes: &[&Value], prefer: &[&str]| {
+        let prefer: Vec<String> = prefer.iter().map(|p| p.to_string()).collect();
+        choose(&json!(nodes), &prefer, Some(&spec))
+    };
+    let renamed = |s: &mut Spec| s.name = "Another".into();
+    let only_target = |s: &mut Spec| {
+        s.name = "Another".into();
+        s.config = json!({ "url": "https://b.example" });
+    };
+    let calm = with("Atlas", 0.0, json!([]));
+    let busy = with("Borea", 0.9, json!([told("bot-1", 5, false, &renamed)]));
+
+    // Against the load and the user's order; what would be without it is said.
+    let v = pick(&[&calm, &busy], &["atlas"]);
+    assert_eq!(
+        (&v["choice"]["node"], &v["choice"]["bot"]),
+        (&json!("Borea"), &json!("bot-1")),
+        "{v}"
+    );
+    assert_eq!(v["otherwise"]["node"], "Atlas");
+    let borea = v["nodes"].as_array().unwrap().iter();
+    let borea = borea.clone().find(|n| n["name"] == "Borea").unwrap();
+    assert_eq!(borea["similar"][0]["same"], true);
+    assert_eq!(borea["similar"][0]["why"][0], "does the same");
+    assert!(borea["node"].get("bots").is_none(), "{borea}");
+    assert_eq!(v["not_checked"], json!([]));
+
+    // One with the same target only is similar; the same one goes before it,
+    // and of two the elder, wherever the bot itself could be made.
+    let near = with("Cora", 0.1, json!([told("bot-2", 1, false, &only_target)]));
+    let v = pick(&[&calm, &near], &[]);
+    assert_eq!(v["choice"]["bot"], "bot-2");
+    assert!(v["choice"]["why"].as_str().unwrap().contains("otherwise"));
+    let mut elder = with("Dune", 0.9, json!([told("bot-3", 2, false, &renamed)]));
+    elder["node"]["programs"] = json!([]);
+    let v = pick(&[&near, &busy, &elder], &[]);
+    assert_eq!(v["choice"]["bot"], "bot-3", "{v}");
+
+    // One that ended is told and holds nobody back.
+    let over = with("Etna", 0.9, json!([told("bot-4", 1, true, &renamed)]));
+    let v = pick(&[&calm, &over], &[]);
+    assert_eq!(v["choice"]["node"], "Atlas");
+    assert_eq!(v["nodes"][1]["similar"][0]["ended"], true);
+}
+
+#[test]
+fn a_node_whose_bots_are_not_known_is_named() {
+    let old = at("Borea", json!({}));
+    let off = json!({ "name": "Cora", "online": false, "reason": "it is off" });
+    let mut slow = at("Dune", json!({ "bots": [] }));
+    slow["bots_old"] = json!("it did not answer in time");
+    let nodes = json!([at("Atlas", json!({ "bots": [] })), old, off, slow]);
+    let v = choose(&nodes, &[], Some(&example("Shop watch")));
+    let mut said: Vec<String> = (v["not_checked"].as_array().unwrap().iter())
+        .map(|n| format!("{}: {}", n["node"], n["why"]))
+        .collect();
+    said.sort();
+    assert_eq!(said.len(), 3, "{said:?}");
+    assert!(said[0].contains("Borea") && said[0].contains("too old"));
+    assert!(said[1].contains("Cora") && said[1].contains("it is off"));
+    assert!(said[2].contains("Dune") && said[2].contains("in time"));
+    // Without a bot there is nothing to compare.
+    assert!(choose(&nodes, &[], None).get("not_checked").is_none());
+}
+
+#[test]
+fn another_node_hears_no_text_of_a_bot() {
+    let spec = example("Support answers");
+    let told = tell("bot-1", 5, false, &spec);
+    assert_eq!(told["digest"], spec.identity());
+    let text = told.to_string().to_lowercase();
+    for word in ["support", "channel", "slack", "answer"] {
+        assert!(!text.contains(word), "{word}: {text}");
+    }
+}
+
+#[test]
+fn the_page_says_that_every_node_is_looked_at_first() {
+    let steps = PAGE.split("\n4. **Where?**").collect::<Vec<_>>();
+    let third = steps[0].split("\n3. ").last().unwrap();
+    for word in [
+        "construct nodes DIR",
+        "every node",
+        "not_checked",
+        "offline",
+    ] {
+        assert!(third.contains(word), "{word}");
+    }
+    assert!(steps[1].contains("A node that has the same or a similar bot wins"));
+}

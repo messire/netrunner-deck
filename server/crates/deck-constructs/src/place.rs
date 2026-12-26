@@ -66,14 +66,21 @@ fn why_not(node: &Value, spec: &Spec) -> Vec<String> {
 /// `fits`, and the one to take: the user's order first, then the least load.
 /// What the user said of the data of a node stands with it (`data`): whether
 /// this bot's data may go there, a program cannot tell.
+/// Before all that a node wins whose bot is the same or alike (`similar`);
+/// `otherwise` is the choice for a duty of its own. `not_checked`: the nodes
+/// whose bots are not known, and why.
 pub fn choose(nodes: &Value, prefer: &[String], spec: Option<&Spec>) -> Value {
     let same = |a: &str, b: &str| a.trim().to_lowercase() == b.trim().to_lowercase();
     let mut all: Vec<(Value, usize, bool, f64)> = Vec::new();
+    let mut not_checked = Vec::new();
     for n in nodes.as_array().into_iter().flatten() {
         let mut n = n.clone();
         let name = n["name"].as_str().unwrap_or("").to_string();
         let id = n["id"].as_str().unwrap_or("").to_string();
         let mut why = Vec::new();
+        // Marks are for programs; whoever reads this gets what follows from them.
+        let bots = n["node"].as_object_mut().and_then(|o| o.remove("bots"));
+        let old = n.as_object_mut().and_then(|o| o.remove("bots_old"));
         if n["online"] != true || !n["node"].is_object() {
             why.push(
                 n["reason"]
@@ -83,6 +90,23 @@ pub fn choose(nodes: &Value, prefer: &[String], spec: Option<&Spec>) -> Value {
             );
         } else if let Some(spec) = spec {
             why = why_not(&n["node"], spec);
+        }
+        if let Some(spec) = spec {
+            let bots = bots.as_ref().and_then(Value::as_array);
+            let similar = alike(bots.map_or(&[], Vec::as_slice), spec);
+            if !similar.is_empty() {
+                n["similar"] = json!(similar);
+            }
+            let unknown = if n["online"] != true || !n["node"].is_object() {
+                why.first().cloned()
+            } else if bots.is_none() {
+                Some("its deck-server is too old to tell its bots".into())
+            } else {
+                old.and_then(|o| Some(o.as_str()?.to_string()))
+            };
+            if let Some(why) = unknown {
+                not_checked.push(json!({ "node": n["name"], "why": why }));
+            }
         }
         let place = (prefer.iter())
             .position(|p| same(p, &name) || same(p, &id))
@@ -113,51 +137,127 @@ pub fn choose(nodes: &Value, prefer: &[String], spec: Option<&Spec>) -> Value {
         };
         json!({ "node": n["name"], "here": n["here"] == true, "why": why, "data": n["node"]["data"] })
     });
-    let nodes: Vec<Value> = all.into_iter().map(|n| n.0).collect();
-    json!({ "nodes": nodes, "choice": choice })
+    // One that ended does nothing: it is told, but no reason to go there. Of
+    // several that are the same the eldest counts, as everywhere.
+    let mut there: Vec<(&Value, &Value)> = (all.iter())
+        .flat_map(|(n, ..)| {
+            let bots = n["similar"].as_array().into_iter().flatten();
+            bots.map(move |b| (n, b))
+        })
+        .filter(|(n, b)| b["ended"] != true && (b["same"] == true || n["fits"] == true))
+        .collect();
+    there.sort_by_key(|(_, b)| match b["same"] == true {
+        true => (0, b["created_ms"].as_u64()),
+        false => (1, None),
+    });
+    let had = there.first().map(|(n, b)| {
+        let why = if b["same"] == true {
+            "this bot is there already: change that one, make no second"
+        } else {
+            "a bot there does some of it: extend that one; only for a duty of its own take `otherwise`"
+        };
+        json!({ "node": n["name"], "here": n["here"] == true, "why": why, "bot": b["id"], "data": n["node"]["data"] })
+    });
+    let mut out = match had {
+        Some(had) => json!({ "choice": had, "otherwise": choice }),
+        None => json!({ "choice": choice }),
+    };
+    if spec.is_some() {
+        out["not_checked"] = json!(not_checked);
+    }
+    out["nodes"] = all.into_iter().map(|n| n.0).collect();
+    out
 }
 
 fn plain(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
-/// How `had` is like the new `spec`, in words; empty: it is not.
-pub fn like(had: &Spec, spec: &Spec) -> Vec<String> {
+/// What a bot is compared by: each as a name, and how it sounds in words when
+/// another has it too. `like`, `similar` and the comparison across nodes all
+/// go by this.
+fn traits(s: &Spec) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    if says_something(spec) && had.identity() == spec.identity() {
-        out.push("does the same".into());
+    if says_something(s) {
+        out.push((format!("{SAME}{}", s.identity()), "does the same".into()));
     }
-    let thing = |s: &Spec| {
-        let life = s.life();
-        Some((plain(life.source.as_deref()?), plain(life.id.as_deref()?)))
-    };
-    if let (Some(a), Some(b)) = (thing(had), thing(spec)) {
-        if a == b {
-            out.push(format!("follows {} of {} too", b.1, b.0));
-        }
+    let life = s.life();
+    if let (Some(source), Some(id)) = (life.source.as_deref(), life.id.as_deref()) {
+        let (source, id) = (plain(source), plain(id));
+        out.push((
+            json!(["thing", source, id]).to_string(),
+            format!("follows {id} of {source} too"),
+        ));
     }
-    for a in &spec.permissions.actions {
-        let same = |b: &crate::spec::Action| {
-            plain(&b.kind) == plain(&a.kind) && plain(&b.target) == plain(&a.target)
-        };
-        if had.permissions.actions.iter().any(same) {
-            out.push(format!("does {} in {} too", a.kind, a.target));
-        }
+    for a in &s.permissions.actions {
+        out.push((
+            json!(["action", plain(&a.kind), plain(&a.target)]).to_string(),
+            format!("does {} in {} too", a.kind, a.target),
+        ));
     }
-    for e in &spec.effects {
-        if had.effects.iter().any(|h| plain(h) == plain(e)) {
-            out.push(format!("has the same effect: {e}"));
-        }
+    for e in &s.effects {
+        out.push((
+            json!(["effect", plain(e)]).to_string(),
+            format!("has the same effect: {e}"),
+        ));
     }
     // One that only looks has no action to go by; what it looks at is here.
-    let reads = |s: &Spec| !matches!(&s.config, Value::Null) && s.config != json!({});
-    if reads(spec) && had.config == spec.config {
-        out.push("works with the same config".into());
+    if !(s.config.is_null() || s.config == json!({})) {
+        out.push((
+            json!(["config", s.config]).to_string(),
+            "works with the same config".into(),
+        ));
     }
-    if plain(&had.name) == plain(&spec.name) {
-        out.push("has the same name".into());
-    }
+    out.push((
+        format!("{NAME}{}", plain(&s.name)),
+        "has the same name".into(),
+    ));
     out
+}
+
+const SAME: &str = "same:";
+const NAME: &str = "name:";
+
+/// How `had` is like the new `spec`, in words; empty: it is not.
+pub fn like(had: &Spec, spec: &Spec) -> Vec<String> {
+    let had = traits(had);
+    let all = traits(spec).into_iter();
+    all.filter(|(t, _)| had.iter().any(|(h, _)| h == t))
+        .map(|(_, why)| why)
+        .collect()
+}
+
+/// A trait as another node hears it: equal ones are seen, what it says is not.
+fn mark(name: &str) -> String {
+    crate::digest(name.as_bytes())[..16].into()
+}
+
+/// A bot as `node` tells it to the user's other nodes: enough to see that a
+/// new one would be the same or alike, and none of its text.
+pub fn tell(id: &str, created_ms: u64, ended: bool, spec: &Spec) -> Value {
+    let marks: Vec<String> = traits(spec).iter().map(|(t, _)| mark(t)).collect();
+    json!({ "id": id, "created_ms": created_ms, "ended": ended, "digest": spec.identity(), "marks": marks })
+}
+
+/// Which of the `bots` a node told do some of what `spec` would. `same`: made
+/// there, `spec` would be no new bot.
+fn alike(bots: &[Value], spec: &Spec) -> Vec<Value> {
+    let mine = traits(spec);
+    let of = |b: &Value| {
+        let marks = b["marks"].as_array()?;
+        let hit: Vec<_> = (mine.iter())
+            .filter(|(t, _)| marks.iter().any(|m| *m == mark(t)))
+            .collect();
+        let same = |t: &str| t.starts_with(SAME) || t.starts_with(NAME);
+        (!hit.is_empty()).then(|| {
+            json!({
+                "id": b["id"], "created_ms": b["created_ms"], "ended": b["ended"] == true,
+                "same": hit.iter().any(|(t, _)| same(t)),
+                "why": hit.iter().map(|(_, why)| why).collect::<Vec<_>>(),
+            })
+        })
+    };
+    bots.iter().filter_map(of).collect()
 }
 
 /// Is there anything in its identity? Two bots of which nothing is said are

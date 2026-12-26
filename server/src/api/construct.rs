@@ -36,6 +36,10 @@ static WHY_NOT: Mutex<String> = Mutex::new(String::new());
 static ASKING: AtomicUsize = AtomicUsize::new(0);
 static STOPPING: AtomicBool = AtomicBool::new(false);
 
+/// So long `nodes` waits for the bots of the others: Deck looks for requests
+/// every 2.5 s.
+const BOTS_WITHIN: Duration = Duration::from_secs(8);
+
 fn relay() -> &'static Relay {
     static RELAY: OnceLock<Relay> = OnceLock::new();
     RELAY.get_or_init(Relay::default)
@@ -438,7 +442,7 @@ fn answer(method: &str, params: &Value, peer: impl FnOnce() -> Option<String>) -
             }
             // Without a Deck there is this node alone.
             let known = relay().nodes();
-            let nodes = match (&known, ENGINE.get()) {
+            let mut nodes = match (&known, ENGINE.get()) {
                 (Ok(n), _) => n.clone(),
                 (Err(_), Some(e)) => {
                     let node = e.call("node", &json!({})).map_err(own)?;
@@ -455,8 +459,23 @@ fn answer(method: &str, params: &Value, peer: impl FnOnce() -> Option<String>) -
                 ),
                 None => None,
             };
+            if spec.is_some() && known.is_ok() {
+                relay().bots_now(&mut nodes, BOTS_WITHIN);
+                if let Some(e) = ENGINE.get() {
+                    let own = e.call("node", &json!({})).map_err(own)?;
+                    for n in nodes.as_array_mut().into_iter().flatten() {
+                        if n["here"] == true && n["node"].is_object() {
+                            n["node"]["bots"] = own["bots"].clone();
+                        }
+                    }
+                }
+            }
             let mut v = deck_constructs::place::choose(&nodes, prefer, spec.as_ref());
-            let notes: Vec<String> = (known.err().map(|(_, why)| why).into_iter())
+            let alone = |(_, why): (String, String)| match spec {
+                Some(_) => format!("{why}; whether another node has such a bot is not checked"),
+                None => why,
+            };
+            let notes: Vec<String> = (known.map_err(own).err().map(alone).into_iter())
                 .chain(settings.err())
                 .collect();
             if !notes.is_empty() {

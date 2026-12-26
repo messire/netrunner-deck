@@ -1341,6 +1341,15 @@ fn a_new_bot_says_how_long_it_lives_and_a_wish_is_made_once() {
     assert_eq!(made["existing"], false);
     assert_eq!(made["similar"][0]["id"], first["id"]);
     assert_eq!(made["similar"][0]["why"], json!(["has the same name"]));
+    // The other nodes hear of each of them.
+    let node = n.call("node", json!({}));
+    let told = node["bots"].as_array().unwrap().iter();
+    let one = told.clone().find(|b| b["id"] == first["id"]).unwrap();
+    assert!(one["created_ms"].is_u64() && one["ended"] == false);
+    assert_eq!(
+        (one["digest"].as_str().unwrap().len(), told.count()),
+        (64, 3)
+    );
     assert_eq!(
         n.call("list", json!({}))["bots"].as_array().unwrap().len(),
         3
