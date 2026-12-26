@@ -326,12 +326,14 @@ fn start(a: &Args) -> Result<Value, String> {
         .and_then(Value::as_str)
         .ok_or("the server did not say which pane it opened")?
         .to_string();
-    // The pane's host connects within a moment of the pane starting.
+    // The pane's host connects within a moment of the pane starting; its first
+    // event, with the session's id (which the title needs), comes just after.
     let until = Instant::now() + Duration::from_secs(60);
     loop {
         let up = agents()?.iter().any(|g| {
             g.get("pane_id").and_then(Value::as_str) == Some(id.as_str())
                 && g.get("connected").and_then(Value::as_bool) == Some(true)
+                && g.get("session_id").is_some_and(Value::is_string)
         });
         if up {
             break;
