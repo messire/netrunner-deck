@@ -33,6 +33,8 @@ struct Fake {
     closed: Mutex<Vec<String>>,
     /// What ICE says of every call.
     ice: Mutex<hold::Ice>,
+    /// Whether it was asked about a bot of before, each time.
+    old: Mutex<Vec<bool>>,
     /// The migration there is, what Claude finds about a bot, what works
     /// beside the bots, and another node with whether it answers.
     of: std::sync::atomic::AtomicU32,
@@ -91,7 +93,8 @@ impl Host for Fake {
         self.closed.lock().unwrap().push(pane.into());
         Ok(())
     }
-    fn ice(&self, _: &str, _: &Value) -> hold::Ice {
+    fn ice(&self, old: bool, _: &str, _: &Value) -> hold::Ice {
+        self.old.lock().unwrap().push(old);
         self.ice.lock().unwrap().clone()
     }
     fn migration(&self) -> u32 {

@@ -145,9 +145,10 @@ pub trait Host: Send + Sync + 'static {
     fn support(&self) -> Result<&'static str, String> {
         sandbox::support()
     }
-    /// What ICE says of this call of a bot now.
-    fn ice(&self, tool: &str, input: &Value) -> hold::Ice {
-        let _ = (tool, input);
+    /// What ICE says of this call of a bot now. `old`: one of before
+    /// (`store::as_before`).
+    fn ice(&self, old: bool, tool: &str, input: &Value) -> hold::Ice {
+        let _ = (old, tool, input);
         hold::Ice::Off
     }
     /// The sessions of `bot` that are not over: its end waits for them.
@@ -2827,7 +2828,7 @@ or give this one a name of its own when it is another duty",
     fn list(&self, params: &Value) -> Value {
         let seq = self.seq.load(Ordering::Relaxed);
         // Switched elsewhere, without a change of any bot: told every time.
-        let ice = self.host.ice("", &Value::Null) != hold::Ice::Off;
+        let ice = self.host.ice(false, "", &Value::Null) != hold::Ice::Off;
         if params.get("since").and_then(Value::as_u64) == Some(seq) {
             return json!({ "contract": crate::CONTRACT, "seq": seq, "same": true, "now_ms": self.host.now_ms(), "ice": ice });
         }
