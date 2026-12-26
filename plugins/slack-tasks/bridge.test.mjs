@@ -470,7 +470,14 @@ describe("the bridge's own phrases", () => {
   const skip = (ms) => {
     ahead += ms;
     writeFileSync(join(dir, "ahead.next"), String(ahead));
-    renameSync(join(dir, "ahead.next"), join(dir, "ahead"));
+    // Windows refuses while a program is just reading the old one.
+    for (let tries = 0; ; tries++) {
+      try { return renameSync(join(dir, "ahead.next"), join(dir, "ahead")); }
+      catch (e) {
+        if (tries === 400 || !["EPERM", "EACCES", "EBUSY"].includes(e.code)) throw e;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
+    }
   };
   const clock = (timeouts = 1) => {
     ahead = 0;
