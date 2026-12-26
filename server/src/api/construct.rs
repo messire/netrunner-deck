@@ -53,14 +53,37 @@ pub(crate) fn run_of(token: &str) -> Option<RunRef> {
 /// The bot's run a pane works for: `work start` in that run opened it, or a
 /// session that was opened so did.
 pub(crate) fn run_behind(pane: &str) -> Option<RunRef> {
-    let by = crate::api::orchestra::store().bot_of(pane)?;
-    Some(RunRef {
+    crate::api::orchestra::store().bot_of(pane).map(run_ref)
+}
+
+pub(crate) fn run_ref(by: deck_agent::orchestra::BotRun) -> RunRef {
+    RunRef {
         bot: by.bot,
         version: by.version,
         task: by.task,
         run: by.run,
         token: String::new(),
-    })
+    }
+}
+
+/// Why no more workers should start on this node now. Asks the system, takes
+/// no lock that anybody holds over a call of ours.
+pub(crate) fn overload() -> Option<String> {
+    ENGINE.get()?.overload()
+}
+
+/// A session a bot's run opened ended with its result. On a thread of its
+/// own: who tells holds the registry, which the engine's lock comes before.
+pub(crate) fn worker_ended(end: deck_constructs::WorkerEnd) {
+    std::thread::spawn(move || {
+        // After a restart the hosts may be back before the bots are.
+        for _ in 0..300 {
+            if let Some(engine) = ENGINE.get() {
+                return engine.worker_ended(&end);
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    });
 }
 
 /// Bots' calls of Claude that run now.
@@ -413,7 +436,33 @@ fn answer(method: &str, params: &Value, peer: impl FnOnce() -> Option<String>) -
                 relay().set_nodes(nodes.clone());
                 return Ok(json!({}));
             }
-            return relay().nodes().map(|n| json!({ "nodes": n })).map_err(own);
+            // Without a Deck there is this node alone.
+            let known = relay().nodes();
+            let nodes = match (&known, ENGINE.get()) {
+                (Ok(n), _) => n.clone(),
+                (Err(_), Some(e)) => {
+                    let node = e.call("node", &json!({})).map_err(own)?;
+                    json!([{ "name": "", "here": true, "online": true, "node": node }])
+                }
+                (Err(e), None) => return Err(own(e.clone())),
+            };
+            let settings = deck_constructs::settings::Settings::load(Some(&settings_file()));
+            let prefer = settings.as_ref().map_or(&[][..], |s| &s.prefer);
+            let spec = match params.get("spec").filter(|s| !s.is_null()) {
+                Some(s) => Some(
+                    deck_constructs::spec::Spec::parse(s.clone())
+                        .map_err(|e| ("invalid_params".to_string(), e))?,
+                ),
+                None => None,
+            };
+            let mut v = deck_constructs::place::choose(&nodes, prefer, spec.as_ref());
+            let notes: Vec<String> = (known.err().map(|(_, why)| why).into_iter())
+                .chain(settings.err())
+                .collect();
+            if !notes.is_empty() {
+                v["note"] = json!(notes.join("; "));
+            }
+            return Ok(v);
         }
         _ => {}
     }

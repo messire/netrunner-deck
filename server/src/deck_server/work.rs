@@ -22,8 +22,11 @@
 //!   context was compacted. Kept in `work/<pane>.json` next to the server's
 //!   socket.
 //! * `work list [--all]`: the sessions the caller started (or all).
-//! * `work wait ID... [--timeout S]`: until none is working; exit 0 idle,
-//!   2 timeout, 3 one waits for the user.
+//! * `work wait ID... [--any] [--timeout S]`: until none is working (`--any`:
+//!   until one of them is not); exit 0 idle, 2 timeout, 3 one waits for the
+//!   user.
+//! * `work heavy [--what NAME] -- CMD ARGS...`: CMD when one of the
+//!   machine's heavy slots is free (`deck_constructs::heavy`); needs no server.
 //! * `work result ID [--turn N]`: its last reply, or its N-th turn's.
 //! * `work send ID TEXT`, `work stop ID`. A send to a session of another
 //!   chat is labelled with the sender; the caller's own rounds with one of
@@ -47,9 +50,9 @@ use std::io::Read;
 use std::time::{Duration, Instant};
 
 use deck_agent::work::{
-    isolation_conflict, limits_text, list_text, loop_problem, meter_text, parse, same_dir,
-    session_with_key, state_of, task_file_name, task_record, task_text, title_of, title_problem,
-    wait_code, worktree_branch, Args,
+    heavy_args, isolation_conflict, limits_text, list_text, loop_problem, meter_text, parse,
+    same_dir, session_with_key, state_of, task_file_name, task_record, task_text, title_of,
+    title_problem, wait_code, wait_over, worktree_branch, Args,
 };
 use serde_json::{json, Value};
 
@@ -854,9 +857,10 @@ fn wait(a: &Args) -> Result<(Value, i32), String> {
             let g = find(&list, id).ok_or_else(|| format!("no session {id}"))?;
             states.push((id.clone(), state_of(g)));
         }
-        let working = states.iter().any(|(_, s)| *s == "working");
-        let timed_out = until.is_some_and(|u| Instant::now() >= u);
-        if !working || timed_out {
+        let only: Vec<&str> = states.iter().map(|(_, s)| *s).collect();
+        let over = wait_over(&only, a.any);
+        let timed_out = !over && until.is_some_and(|u| Instant::now() >= u);
+        if over || timed_out {
             // What the caller sees here needs no signal from the server.
             if let Some(me) = caller() {
                 let stopped: Vec<&String> = states
@@ -869,14 +873,10 @@ fn wait(a: &Args) -> Result<(Value, i32), String> {
                     json!({ "owner": me, "workers": stopped }),
                 );
             }
-            let only: Vec<&str> = states.iter().map(|(_, s)| *s).collect();
-            let code = wait_code(&only, working && timed_out);
+            let code = wait_code(&only, timed_out);
             let map: serde_json::Map<String, Value> =
                 states.into_iter().map(|(id, s)| (id, json!(s))).collect();
-            return Ok((
-                json!({ "states": map, "timed_out": working && timed_out }),
-                code,
-            ));
+            return Ok((json!({ "states": map, "timed_out": timed_out }), code));
         }
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -931,8 +931,64 @@ fn meter() -> Result<Value, String> {
     }))
 }
 
+/// `work heavy`: the command as if it had been called itself, in its turn.
+fn heavy(args: &[String]) -> Result<i32, String> {
+    use deck_constructs::{heavy, settings::Settings};
+    let (what, cmd) = heavy_args(args)?;
+    let what = what.unwrap_or_else(|| cmd[0].clone());
+    let slots = || {
+        let set = Settings::load(Some(&crate::api::construct::settings_file()));
+        heavy::slots(set.ok().and_then(|s| s.heavy))
+    };
+    // Inside another one it has that one's slot.
+    let _slot = match std::env::var_os(heavy::INSIDE_ENV) {
+        Some(_) => None,
+        None => {
+            // One for all the servers of this user on this machine.
+            let dir = crate::config::state_dir().join("heavy");
+            let slot = heavy::wait(&dir, &what, slots, |line| eprintln!("{line}"));
+            Some(slot.map_err(|e| format!("{}: {e}", dir.display()))?)
+        }
+    };
+    let start = |program: &str| {
+        crate::noninteractive_process::command(program)
+            .args(&cmd[1..])
+            .env(heavy::INSIDE_ENV, "1")
+            .status()
+    };
+    let mut ended = start(&cmd[0]);
+    if cfg!(windows) {
+        // `npm` and its like are scripts there, which only a shell finds by that name.
+        for ext in [".cmd", ".bat"] {
+            if matches!(&ended, Err(e) if e.kind() == std::io::ErrorKind::NotFound) {
+                ended = start(&format!("{}{ext}", cmd[0]));
+            }
+        }
+    }
+    let ended = match ended {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("deck-server work heavy: {}: {e}", cmd[0]);
+            // As a shell has it.
+            let missing = e.kind() == std::io::ErrorKind::NotFound;
+            return Ok(if missing { 127 } else { 126 });
+        }
+    };
+    #[cfg(unix)]
+    if let Some(signal) = std::os::unix::process::ExitStatusExt::signal(&ended) {
+        return Ok(128 + signal);
+    }
+    Ok(ended.code().unwrap_or(1))
+}
+
 /// `deck-server work ...`; returns the exit code.
 pub(crate) fn run(args: &[String]) -> i32 {
+    if args.first().map(String::as_str) == Some("heavy") {
+        return heavy(&args[1..]).unwrap_or_else(|err| {
+            eprintln!("deck-server work heavy: {err}");
+            2
+        });
+    }
     let a = match parse(args) {
         Ok(a) => a,
         Err(err) => {

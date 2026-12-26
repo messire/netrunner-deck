@@ -32,8 +32,8 @@ pub fn runtime_prompt(server: &str, main: bool) -> String {
         ""
     } else {
         "Without being asked, when a task splits into independent parts that each take real work, \
-start one session per part, as many as there are parts (five reports are five sessions, not two; over the \
-limit, start the next when one is done), `work wait` for all and give one combined \
+start one session per part, as many as there are parts (five reports are five sessions, not two), take each result \
+as it comes and go on with it, not only when all are done, and give one combined \
 result at the end. Asked to split or delegate, use these sessions, which the user sees, \
 not built-in subagents. Keep small or dependent steps to yourself or your built-in subagents. "
     };
@@ -46,15 +46,16 @@ session (a Claude Code chat) with TASK as its first message and prints its id \
 own git branch and worktree, which you review and merge yourself, then `work clean`); \
 `work task [ID]` prints its \
 task, word for word; `work list` shows your sessions and \
-their state; `work wait ID...` blocks until they stop working; `work result ID [--turn N]` prints \
+their state; `work wait --any ID...` blocks until the next one of them ends (without --any: all); `work result ID [--turn N]` prints \
 the last reply (or turn N's); `work send ID TEXT` sends another message; `work stop ID` interrupts; \
 `work close ID...` (or `--done`) stops and closes the tabs of sessions you started. \
+`work heavy -- CMD` runs a build, a whole test set or the like when the machine has a slot free for it. \
 `work meter` shows the accounts, their 5-hour and weekly use, and your context. \
 `deck-server construct` makes and manages bots that this server runs without a chat: for a wish to watch or repeat \
 something, begin with `construct help` (never /loop, CronCreate). \
 {split}Once you have a session's result \
 and it needs nothing more, close it; leave open a session that waits for the user. The \
-server limits how many workers run, how deep they nest and how many rounds you make with \
+server limits how deep workers nest and how many rounds you make with \
 one without the user (`work limits`); when it refuses, tell the user. Risky \
 commands are checked (ICE): some wait for the user's OK, some are refused; after a \
 refusal only reading tools work until the user writes."
@@ -475,7 +476,7 @@ mod tests {
         let p = runtime_prompt("box", false);
         assert!(p.contains("to yourself or"));
         let words = p.split_whitespace().count();
-        assert!((60..=365).contains(&words), "{words} words");
+        assert!((60..=400).contains(&words), "{words} words");
         assert!(p.contains("machine box."));
         assert!(
             !p.contains('"'),
@@ -485,6 +486,7 @@ mod tests {
             "work start",
             "work list",
             "work wait",
+            "work heavy",
             "work result",
             "work send",
             "work stop",

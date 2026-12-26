@@ -583,8 +583,9 @@ fn working_workers(reg: &HashMap<String, Agent>) -> usize {
 /// that work and the `starting` ones on their way?
 pub(crate) fn worker_slot(starting: usize) -> Result<(), String> {
     let working = working_workers(&registry()) + starting;
+    // The engine asks, under its lock, and looks at the node's load itself.
     crate::api::orchestra::store()
-        .slot_free(working)
+        .slot_free(working, || None)
         .map_err(|(_, why)| why)
 }
 
@@ -683,7 +684,11 @@ fn admit(params: &Value) -> Reply {
         crate::api::orchestra::store().release(parent);
         return Ok(json!({}));
     }
-    crate::api::orchestra::store().admit(parent, working_workers(&reg))
+    crate::api::orchestra::store().admit(
+        parent,
+        working_workers(&reg),
+        crate::api::construct::overload,
+    )
 }
 
 /// `deck.agent.adopt {pane_id, owner}`: that pane's session is `owner`'s
@@ -893,6 +898,24 @@ fn tell_owner(pane_id: &str, agent: &Agent, id: String, turn: u64, kind: Kind, t
     let Some(owner) = agent.started_by.as_deref() else {
         return;
     };
+    // Whoever's worker it is, down from a bot's run: its end is a step there.
+    if matches!(kind, Kind::Completed | Kind::Failed) {
+        // Its own statement: in the `if let` the store would stay locked.
+        let by = crate::api::orchestra::store().bot_of(pane_id);
+        if let Some(by) = by {
+            let session = agent.tracker.session_id.as_deref();
+            let title = session
+                .and_then(|s| Some(crate::api::orchestra::store().reports.run(s)?.title.clone()));
+            crate::api::construct::worker_ended(deck_constructs::WorkerEnd {
+                by: crate::api::construct::run_ref(by),
+                event: id.clone(),
+                pane: pane_id.to_string(),
+                title: title.unwrap_or_default(),
+                failed: kind == Kind::Failed,
+                text: text.unwrap_or_default().to_string(),
+            });
+        }
+    }
     // A bot reads no signals: it looks itself, or its end does (`children_of`).
     if deck_agent::orchestra::is_bot(owner) {
         return;
@@ -1144,7 +1167,8 @@ fn hand_over_op(
             // One more worker would start working: is there a slot?
             if owner.is_some() && !first && agent.tracker.status() == deck_agent::Status::Idle {
                 let working = working_workers(reg);
-                crate::api::orchestra::store().slot_free(working)?;
+                crate::api::orchestra::store()
+                    .slot_free(working, crate::api::construct::overload)?;
             }
             match (sender, owner.as_deref()) {
                 // The owner writes to its own worker: an automatic round,
