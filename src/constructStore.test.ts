@@ -15,6 +15,7 @@ vi.mock("./api", () => ({
 }));
 const { createConstructs, Unanswered } = await import("./constructStore");
 const { plain } = await import("./constructs");
+const { waitingFor } = await import("./decisions");
 
 const server = (id: string, state = "online") => ({ id, name: id.toUpperCase(), kind: "deck-server", status: { state, error: null } }) as unknown as ServerView;
 const bots = (...ids: string[]) => ids.map((id) => ({ id, name: id, version: 1, attention: 0, asks: [] }));
@@ -382,5 +383,15 @@ describe("decisions (#121)", () => {
     // Put back to a build that knows none of it; one from between gave only a number.
     await t.lists("a")[2].ok(answer(1, { holds: 1 }));
     expect([t.store.decisions(), t.node("a")?.features]).toEqual([[], []]);
+  });
+});
+
+describe("what a server says for Decks that know no holds", () => {
+  it("is not shown here, and does not hide what its bot really waits for", async () => {
+    const t = start(), queue = { active: 0, max: 1, queued: 0, held: 1, waiting: 2 };
+    const [a, b, c] = bots("bot-1", "bot-2", "bot-3").map((x) => ({ ...x, state: "active", waiting: "held: needs a newer Deck" }));
+    await t.lists("a")[0].ok(answer(1, { bots: [{ ...a, queue }, b, { ...c, waiting: "the deploy" }] }));
+    expect(t.node("a")!.bots.map((x) => x.waiting)).toEqual([null, null, "the deploy"]);
+    expect(waitingFor(t.store.nodes()).map((e) => [e.x.bot.id, e.what])).toEqual([["bot-1", "2 on others"], ["bot-3", "the deploy"]]);
   });
 });
