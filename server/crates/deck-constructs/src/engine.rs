@@ -39,6 +39,8 @@ const STEADY_MS: u64 = 60_000;
 pub const SKIP: &str = "[skip]";
 /// What a bot made by a bot asks for when it asks for nothing else.
 const MADE_BY_BOT: &str = "to run at all: a bot made it";
+/// For a Deck that does not know holds: `waiting` is what it shows.
+const HELD: &str = "held: needs a newer Deck";
 /// Records that wait for a ledger that cannot be written; then the oldest go.
 const NOTES_MAX: usize = 2000;
 
@@ -53,10 +55,13 @@ pub enum AskError {
 }
 
 /// One run of a whole Claude Code (`work.agent.workspace`).
+#[derive(Clone)]
 pub struct Whole<'a> {
     pub prompt: &'a str,
     pub model: Option<&'a str>,
     pub folder: &'a str,
+    /// Another folder it works in: its workspace, when it starts elsewhere.
+    pub also: Option<&'a str>,
     /// Without one of these the run is a failure, not a quiet one.
     pub connectors: &'a [String],
     /// The command that has to be there.
@@ -105,6 +110,11 @@ pub trait Host: Send + Sync + 'static {
     /// Can this node hold a program to its permissions?
     fn support(&self) -> Result<&'static str, String> {
         sandbox::support()
+    }
+    /// What ICE says of this call of a bot now.
+    fn ice(&self, tool: &str, input: &Value) -> hold::Ice {
+        let _ = (tool, input);
+        hold::Ice::Off
     }
     /// The sessions of `bot` that are not over: its end waits for them.
     /// Never called with the engine's lock held.
@@ -204,6 +214,7 @@ pub struct Engine {
     pub(crate) owner: String,
     pub(crate) host: Arc<dyn Host>,
     pub(crate) ledger: Ledger,
+    pub(crate) hold_key: hold::Key,
     bots: Mutex<BTreeMap<String, Live>>,
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
@@ -336,6 +347,7 @@ fn whole_of<'a>(p: &'a Pass, on: &'a (dyn Fn(Sign) + Sync)) -> Option<Whole<'a>>
         prompt: &a.prompt,
         model: a.model.as_deref(),
         folder,
+        also: None,
         connectors: &a.connectors,
         command: a.command(),
         within: Duration::from_secs(spec.limits.timeout_s),
@@ -409,9 +421,10 @@ impl Engine {
                 Err(reason) => broken.push((name, reason)),
             }
         }
-        Ok(Arc::new(Engine {
+        let engine = Arc::new(Engine {
             owner: owner.into(),
             ledger: Ledger::open(ledger::beside(&root, "ledger")),
+            hold_key: hold::Key::open(&root)?,
             migration: Mutex::new(Kept::load(root.join(migrate::FILE))?),
             notes: Mutex::default(),
             secrets: Mutex::default(),
@@ -425,7 +438,9 @@ impl Engine {
             down: Arc::default(),
             count: AtomicU64::new(0),
             _lock: lock,
-        }))
+        });
+        hold::opened(&engine);
+        Ok(engine)
     }
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Live>> {
@@ -487,6 +502,22 @@ impl Engine {
             known.push((from.into(), v.clone()));
         }
         Ok(v)
+    }
+
+    /// What must not stand in what is kept of a bot: also a secret of its own
+    /// that no step was given yet.
+    pub(crate) fn secrets_of(&self, id: &str) -> Vec<(String, String)> {
+        let from = self.read(id, |b| {
+            b.spec
+                .secrets
+                .iter()
+                .map(|s| s.from.clone())
+                .collect::<Vec<_>>()
+        });
+        for from in from.unwrap_or_default() {
+            let _ = self.secret(&from);
+        }
+        self.known_secrets()
     }
 
     /// A record of `who`. Takes the engine's lock for the bot's name.
@@ -993,7 +1024,7 @@ impl Engine {
         let started = self.host.now_ms();
         let answer = self.count(p).and_then(|()| {
             // On disk before it starts: found there after a crash, it was cut.
-            whole.told = self
+            let (cut, held) = self
                 .with(id, |l| {
                     l.sessions.open.push(runs::Open {
                         who: p.who.clone(),
@@ -1001,13 +1032,38 @@ impl Engine {
                         pid: None,
                         born: None,
                     });
-                    l.sessions.told(task)
+                    (
+                        l.sessions.told(task),
+                        hold::begins(self, l, &p.who, started),
+                    )
                 })
                 .map_err(AskError::Failed)?;
-            self.host.work_in(&whole, &p.stop)
+            whole.told = match (cut, held.told) {
+                (Some(cut), Some(held)) => Some(format!("{cut}\n\n{held}")),
+                (cut, held) => cut.or(held),
+            };
+            let Some(cwd) = &held.cwd else {
+                return self.host.work_in(&whole, &p.stop);
+            };
+            // Its command may be known in the workspace only.
+            let prompt = match whole.command {
+                Some(_) => format!(
+                    "Do this; its command and files are in {}:\n{}",
+                    whole.folder, whole.prompt
+                ),
+                None => whole.prompt.into(),
+            };
+            let there = Whole {
+                prompt: &prompt,
+                folder: cwd,
+                also: Some(whole.folder),
+                command: None,
+                ..whole.clone()
+            };
+            self.host.work_in(&there, &p.stop)
         });
         let now = self.host.now_ms();
-        let said = answer.map(|text| said::read(&text));
+        let mut said = answer.map(|text| said::read(&text));
         if let Ok(said) = &said {
             // Before the bot's state says it is through, and before anything of the run goes.
             if !matches!(said.end, said::End::Skip | said::End::Failed(_)) {
@@ -1029,6 +1085,23 @@ impl Engine {
                     l.sessions.cut(&p.who, started, now, why);
                 }
                 Err(_) => {}
+            }
+            match &mut said {
+                Ok(s) if !matches!(s.end, said::End::Failed(_)) => {
+                    let end = std::mem::replace(&mut s.end, said::End::Result);
+                    s.end = hold::ends(self, l, &p.who, end, now);
+                }
+                Ok(_) => hold::fails(self, l, &p.who, true, None, now),
+                Err(e) => {
+                    let until = match e {
+                        AskError::Later { until_ms, .. } => {
+                            Some(until_ms.unwrap_or(0).max(now + 60_000))
+                        }
+                        // Paused in the middle: not its fault.
+                        _ => p.stop.load(Ordering::Relaxed).then_some(now),
+                    };
+                    hold::fails(self, l, &p.who, false, until, now);
+                }
             }
             let mut run = RunRecord {
                 at_ms: started,
@@ -1066,9 +1139,6 @@ impl Engine {
                     self.keep_run(&mut l.bot, p, run);
                     match (&said.end, task) {
                         (said::End::Done(evidence), _) => life::done(l, &p.who, evidence, now),
-                        (said::End::Hold { id, question }, _) => {
-                            hold::question(l, &p.who, id.as_deref(), question, now)
-                        }
                         (said::End::Wait { what, until_ms }, None) => {
                             queue::wait(l, &p.who, what, *until_ms, now)
                         }
@@ -2170,6 +2240,10 @@ impl Engine {
             l.bot.state.next_ms = None;
         })
         .map_err(internal)?;
+        let _ = self.with(id, |l| {
+            hold::withdraw(self, l, None, "the bot was deleted", self.host.now_ms())
+        });
+        self.write_notes();
         if !self.wait_idle(id, Duration::from_secs(10)) {
             return Err((
                 "busy",
@@ -2276,7 +2350,7 @@ impl Engine {
         let migration = migrate::summary(self);
         let (bots, holds) = {
             let bots = self.lock();
-            let holds: usize = bots.values().map(hold::open).sum();
+            let holds: Vec<Value> = bots.values().flat_map(hold::list).collect();
             let all: Vec<Value> = bots.values().map(|l| summary(l, &nexts)).collect();
             (all, holds)
         };
@@ -2287,7 +2361,7 @@ impl Engine {
             .collect();
         json!({
             "contract": crate::CONTRACT, "seq": seq, "now_ms": self.host.now_ms(), "bots": bots, "broken": broken,
-            "features": FEATURES, "holds": holds, "archived": life::archived(self), "migration": migration,
+            "features": FEATURES, "holds": holds, "ice": self.host.ice("", &Value::Null) != hold::Ice::Off, "archived": life::archived(self), "migration": migration,
         })
     }
 
@@ -2427,11 +2501,11 @@ fn summary(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
     let mut v = json!({
         "id": b.meta.id, "name": b.spec.name, "about": b.spec.about, "owner": b.meta.owner,
         "version": b.meta.version, "last_version": b.meta.last_version, "revision": b.meta.revision,
-        "trigger": b.spec.trigger, "desired": s.desired, "state": state, "reason": s.failed, "waiting": s.waiting,
+        "trigger": b.spec.trigger, "desired": s.desired, "state": state, "reason": s.failed, "waiting": s.waiting.as_deref().or(hold::asks(live).then_some(HELD)),
         "running": live.runs.values().map(|r| r.since_ms).min(), "listening": live.listener.as_ref().map(|r| r.ready),
         "next_ms": s.next_ms, "last_ok_ms": s.last_ok_ms, "failures": s.failures,
         "last_run": s.last_run.as_ref().map(|r| json!({ "at_ms": r.at_ms, "ms": r.ms, "ok": r.ok, "reason": r.reason, "kind": r.kind, "events": r.events })),
-        "pending": s.events.len(), "attention": s.events.iter().filter(|e| needs_user(e)).count(),
+        "pending": s.events.len(), "attention": s.events.iter().filter(|e| needs_user(e)).count() + hold::list(live).count(),
         "asks": s.asks.iter().filter(|(v, _)| **v >= b.meta.version).map(|(v, a)| json!({ "version": v, "wants": a })).collect::<Vec<_>>(),
         "ai_today": s.ai_used, "ai_day": today, "ai_total": s.ai_total, "ai_per_day": b.spec.limits.ai_per_day,
         "trial": s.trial.state, "tested": s.tested.contains(&b.meta.version),

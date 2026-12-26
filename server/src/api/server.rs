@@ -365,7 +365,8 @@ fn handle_connection_with_stop(
     if let Some(response) = crate::api::ask::handle(line) {
         return write_text_line_allow_disconnect(&mut stream, &response);
     }
-    if let Some(response) = crate::api::construct::handle(line) {
+    let peer = || crate::platform::local_stream_peer_description(&stream);
+    if let Some(response) = crate::api::construct::handle(line, peer) {
         return write_text_line_allow_disconnect(&mut stream, &response);
     }
     if let Some(response) = crate::api::transcript::handle(line) {

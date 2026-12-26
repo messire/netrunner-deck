@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_agent::loops::Loops;
-use deck_constructs::{AskError, Child, Engine, Host, Relay, RunRef, Whole};
+use deck_constructs::{AskError, Child, Engine, Host, Ice, Relay, RunRef, Whole};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.construct.";
@@ -128,6 +128,10 @@ impl Host for Server {
         crate::api::ask::claude_looks(whole, stop)
     }
 
+    fn ice(&self, tool: &str, input: &Value) -> Ice {
+        crate::api::guard::of_a_bot(tool, input)
+    }
+
     fn children(&self, bot: &str) -> Vec<Child> {
         crate::api::agent::children_of(bot)
     }
@@ -190,9 +194,14 @@ fn chats() -> Vec<Value> {
     crate::api::agent::looping(&live)
 }
 
+/// Where the bots of this server lie.
+pub(crate) fn root() -> std::path::PathBuf {
+    crate::api::socket_path().with_file_name("constructs")
+}
+
 /// Called once when deck-server starts: the bots go on where they were.
 pub(crate) fn start() {
-    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = root();
     let followed = std::thread::Builder::new()
         .name("deck-loops".into())
         .spawn(follow_loops);
@@ -235,7 +244,8 @@ pub(crate) fn stop() {
 
 type Answer = Result<Value, (String, String)>;
 
-fn answer(method: &str, params: &Value) -> Answer {
+/// `peer`: who is at the other end, for the ledger.
+fn answer(method: &str, params: &Value, peer: impl FnOnce() -> Option<String>) -> Answer {
     let own = |(code, why): deck_constructs::Refusal| (code.to_string(), why);
     let id = params.get("relay_id").and_then(Value::as_u64).unwrap_or(0);
     let word = |name: &str| params.get(name).and_then(Value::as_str).unwrap_or("");
@@ -288,7 +298,10 @@ fn answer(method: &str, params: &Value) -> Answer {
         ("not_ready".to_string(), why.to_string())
     })?;
     let mut params = params.clone();
-    if matches!(method, "create" | "ledger.note") && params.is_object() {
+    if method == "hold.answer" && params.is_object() {
+        params["peer"] = json!(peer());
+    }
+    if matches!(method, "create" | "ledger.note" | "hold.note") && params.is_object() {
         // Who works for a bot is the server's to say, whatever a client says.
         let pane = params.get("pane").and_then(Value::as_str);
         let by = pane.and_then(run_behind);
@@ -306,7 +319,7 @@ fn answer(method: &str, params: &Value) -> Answer {
 }
 
 /// The reply line for a `deck.construct.*` request; `None` for any other line.
-pub(crate) fn handle(line: &str) -> Option<String> {
+pub(crate) fn handle(line: &str, peer: impl FnOnce() -> Option<String>) -> Option<String> {
     if !line.contains(PREFIX) {
         return None;
     }
@@ -315,7 +328,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     let params = request.get("params").cloned().unwrap_or(json!({}));
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     Some(
-        match answer(method, &params) {
+        match answer(method, &params, peer) {
             Ok(r) => json!({ "id": id, "result": r }),
             Err((code, message)) => {
                 json!({ "id": id, "error": { "code": code, "message": message } })

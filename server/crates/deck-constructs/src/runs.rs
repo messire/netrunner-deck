@@ -68,17 +68,29 @@ pub fn mark(root: &Path, who: &str, run: &str, token: &str) -> String {
     format!("{}:{who}:{run}:{token};", root.display())
 }
 
-/// The bot and the token of a mark.
-fn read(mark: &str) -> Option<(&str, &str)> {
+/// The bot, the run and the token of a mark.
+fn read(mark: &str) -> Option<(&str, &str, &str)> {
     let mut parts = mark.strip_suffix(';')?.rsplit(':');
-    let (token, _, bot) = (parts.next()?, parts.next()?, parts.next()?);
-    (token.len() == 32 && bot.starts_with("bot-")).then_some((bot, token))
+    let (token, run, bot) = (parts.next()?, parts.next()?, parts.next()?);
+    (token.len() == 32 && bot.starts_with("bot-")).then_some((bot, run, token))
 }
 
 /// The bot and the token of the run this process belongs to.
 pub fn here() -> Option<(String, String)> {
     let mark = std::env::var(crate::run::MARK_ENV).ok()?;
-    read(&mark).map(|(b, t)| (b.into(), t.into()))
+    read(&mark).map(|(b, _, t)| (b.into(), t.into()))
+}
+
+/// The same with the run's name, for what is written down while no server is
+/// there to ask. Its task and version only the server knows.
+pub fn whose() -> Option<RunRef> {
+    let mark = std::env::var(crate::run::MARK_ENV).ok()?;
+    read(&mark).map(|(bot, run, token)| RunRef {
+        bot: bot.into(),
+        run: run.into(),
+        token: token.into(),
+        ..Default::default()
+    })
 }
 
 /// A whole Claude Code that goes on. Programs are not written down: what they
@@ -178,7 +190,7 @@ mod tests {
         };
         for root in ["/run/user/1/deck/constructs", r"C:\Users\x: y\constructs"] {
             let m = who.mark(Path::new(root));
-            assert_eq!(read(&m), Some(("bot-1a", token.as_str())));
+            assert_eq!(read(&m), Some(("bot-1a", "18f.3", token.as_str())));
         }
         // A question of a plugin, and the marks of a server before this one.
         assert_eq!(read(&mark(Path::new("/x"), "ask", "-", &token)), None);

@@ -225,6 +225,9 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
+    if let Some(also) = whole.also {
+        command.args(["--add-dir", also]);
+    }
     with_artifact_tools(&mut command);
     if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
@@ -467,6 +470,7 @@ mod tests {
             prompt: "/review",
             model: None,
             folder: "/srv",
+            also: None,
             connectors: &names,
             command: Some("review"),
             within: Duration::from_secs(1),

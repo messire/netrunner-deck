@@ -32,7 +32,10 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
                                 what bots did and why, the newest first
   note KIND TEXT [--way W --conditions C] [--data JSON] [--thread T] [--artifact A] [--action A]
                                 in a bot's run: write it down there; KIND: fact, hypothesis, attempt (needs --way
-                                and --conditions), decision, result, next";
+                                and --conditions), decision, result, next
+  note hold H-N [--advice A] [--consequence C] [--thread T]
+                                in a bot's run: what you advise the user about what is held, and what waits meanwhile
+  holds [--bot ID]              what waits for the user (only the user answers, in Deck)";
 
 #[derive(Default)]
 struct Args {
@@ -65,7 +68,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--node" => out.node = Some(value()?),
             "--to" => out.to = Some(value()?),
             "--bot" | "--task" | "--kind" | "--way" | "--conditions" | "--thread"
-            | "--artifact" | "--action" => {
+            | "--artifact" | "--action" | "--advice" | "--consequence" => {
                 out.more.insert(arg[2..].into(), json!(value()?));
             }
             "--from" | "--before" | "--limit" => {
@@ -258,9 +261,16 @@ fn answer(a: &Args) -> Result<Value, String> {
             }
             call(node, "ledger.search", Value::Object(params))
         }
+        "holds" => call(node, "hold.list", json!({ "id": a.more.get("bot") })),
         "note" => {
             let (pane, run) = whose();
             let mut params = a.more.clone();
+            if word(1, "KIND")? == "hold" {
+                params.insert("hold".into(), json!(word(2, "H-N")?));
+                params.insert("run".into(), json!(run.map(|(_, token)| token)));
+                params.insert("pane".into(), json!(pane));
+                return send("hold.note", Value::Object(params));
+            }
             params.insert("kind".into(), json!(word(1, "KIND")?));
             word(2, "TEXT")?;
             params.insert("text".into(), json!(a.words[2..].join(" ")));

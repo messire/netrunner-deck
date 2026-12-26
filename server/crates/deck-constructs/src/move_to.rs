@@ -19,6 +19,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use crate::engine::{files_of, internal, missing, text, Engine, Refusal};
+use crate::hold;
 use crate::spec::Spec;
 use crate::store::{write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
 
@@ -66,7 +67,7 @@ pub(crate) fn call(engine: &Engine, method: &str, params: &Value) -> Option<Answ
         let id = text(params, "id")?;
         match method {
             "receive" => receive(engine, id, params),
-            "leave" => leave(engine, id, text(params, "to")?),
+            "leave" => leave(engine, id, text(params, "to")?, params),
             "handover" => handover(engine, id),
             "accept" => accept(engine, id, params),
             "settle" => settle(engine, id),
@@ -149,9 +150,18 @@ fn receive(engine: &Engine, id: &str, params: &Value) -> Answer {
     engine.get(id)
 }
 
-fn leave(engine: &Engine, id: &str, to: &str) -> Answer {
+fn leave(engine: &Engine, id: &str, to: &str, params: &Value) -> Answer {
     if engine.read(id, |b| b.meta.arriving)? {
         return Err(("moving", "the bot is being moved here".into()));
+    }
+    // `features` are the other node's; an older Deck does not say them.
+    let there = params.get("features").and_then(Value::as_array);
+    let knows = there.is_some_and(|f| f.iter().any(|f| f == "holds"));
+    if !knows && engine.read_live(id, hold::needs_holds)? {
+        return Err((
+            "unsupported",
+            format!("something of the bot is held for the user, and that would be lost on {to}: answer it first, or update Deck and that node"),
+        ));
     }
     let heavy = engine.read(id, |b| size_of(&b.data()))?;
     if heavy > DATA_MAX {
@@ -199,7 +209,7 @@ fn handover(engine: &Engine, id: &str) -> Answer {
             });
             match lost {
                 Some(e) => Err(internal(e)),
-                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version })),
+                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version, "holds": hold::leaving(l) })),
             }
         })
         .map_err(|_| missing(id))?
@@ -225,10 +235,16 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
     for name in data.keys() {
         crate::store::check_files(&[(name.clone(), String::new())].into()).map_err(bad)?;
     }
+    if !engine.read(id, |b| b.meta.arriving)? {
+        return Err(("not_moving", "the bot does not arrive here".into()));
+    }
+    if let Some(held) = params.get("holds").filter(|h| h.is_object()) {
+        engine
+            .with(id, |l| hold::arrives(engine, l, held))
+            .map_err(internal)?
+            .map_err(bad)?;
+    }
     meta(engine, id, |b| {
-        if !b.meta.arriving {
-            return Err(("not_moving", "the bot does not arrive here".into()));
-        }
         let dir = b.data();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| internal(e.to_string()))?;
