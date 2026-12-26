@@ -95,9 +95,9 @@ export function listenWindowKeys(target: Pick<Window, "addEventListener" | "remo
  */
 export type DialogDismiss = "click" | "press";
 
-/** Whether this pointer event on the veil closes the dialog. */
-export function backdropCloses(how: DialogDismiss, e: { type: string; target: unknown; currentTarget: unknown }, busy: boolean): boolean {
-  if (busy) return false;
+/** Whether this pointer event on the veil closes the dialog. Not the second one of a double click: that was meant for what opened the box. */
+export function backdropCloses(how: DialogDismiss, e: { type: string; target: unknown; currentTarget: unknown; detail?: number }, busy: boolean): boolean {
+  if (busy || (e.detail ?? 0) > 1) return false;
   if (how === "press") return e.type === "mousedown" && e.target === e.currentTarget;
   return e.type === "click";
 }

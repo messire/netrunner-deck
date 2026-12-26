@@ -29,7 +29,7 @@ function fakeSlack() {
       const params = Object.fromEntries(new URLSearchParams(body));
       s.calls.push({ method, params, token: req.headers.authorization });
       if (method === "chat.postMessage" && s.post) { s.post(res); return; }
-      const port = s.server.address().port;
+      const port = s.server.address()?.port; // None once the test has closed it.
       const answer = {
         "auth.test": { user_id: "BOT" },
         "apps.connections.open": { url: `ws://127.0.0.1:${port}/socket` },

@@ -864,11 +864,14 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct.is-unknown .ct-n,.ct.is-stopped .ct-n{color:var(--text-default)}
 .ct-w,.ct-s{font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
 .ct-main>.ct-w,.ct-main>.ct-s.bad,.ct-main>.ct-s.ask{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere}
+.ct-more{grid-column:2/-1;display:flex;flex-direction:column;gap:1px;min-width:0;padding-top:2px}
+.ct-more>*{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .ct-s.bad,.ct-err{color:var(--text-danger)}
 .ct-s.ask{color:var(--text-warning)}
 .ct-ops{display:flex;align-items:center;gap:2px}
 .ct-err{grid-column:1/-1;margin:4px 0 0;font:var(--size-caption) var(--font-mono);overflow-wrap:anywhere}
 .ct-note{margin:0;overflow-wrap:anywhere}
+.ct-group .ct-note,.dc.is-lost .dc-a{color:var(--text-default)}
 /* Records a node could not load: text to read and copy, no card */
 .ct-broken{padding:0 4px;overflow-wrap:anywhere;user-select:text}
 .ct-broken .ct-note{color:var(--text-default)}
@@ -889,6 +892,69 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct-runs li.bad b{color:var(--text-danger)}
 .ct-runs pre{margin:4px 0;padding:6px 8px;max-height:200px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--size-caption) var(--font-mono);background:var(--surface-app)}
 .ct-wish{resize:vertical;min-height:110px;font:inherit;line-height:var(--leading-loose)}
+/* Its life (#121): the panel's views, one row a decision, one opened, a queue, an archive, a report */
+.ct-views{flex:none;padding:8px 10px 2px}
+.ct-views .ui-choice{flex-wrap:nowrap}
+.ct-views .ui-btn{flex:1 1 auto;min-width:0}
+.ct-notice,.ct-report{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.ct-report .micro{color:var(--text-default);overflow-wrap:anywhere;min-width:0}
+.ct-notice>:first-child{flex:1;min-width:0}
+.dc{--ct:var(--line-default);display:flex;flex-direction:column;gap:2px;width:100%;min-width:0;padding:7px 9px 7px 11px;border:var(--border-hairline) solid var(--ct);border-left:3px solid var(--ct);background:var(--surface-card);color:var(--text-default);font:inherit;text-align:left;cursor:pointer}
+.dc:hover{--ct:var(--line-frame-hover)}
+.dc:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.dc.is-now{border-left-color:var(--warning)}
+.dc.urgent{border-left-color:var(--danger)}
+.dc.is-lost{border-style:dashed}
+.dc.is-lost,.dc.over{color:var(--text-muted)}
+.dc-h{display:flex;align-items:center;gap:6px;min-width:0}
+.dc-h b{font-weight:var(--weight-heavy);font-size:var(--size-label);letter-spacing:var(--tracking-label);color:var(--text-highlight);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc.is-lost .dc-h b,.dc.over .dc-h b{color:var(--text-muted)}
+.dc-h .ui-badge{flex:none;margin-left:auto}
+.dc-t{flex:none;margin-left:auto;font:var(--size-caption) var(--font-mono);color:var(--text-muted)}
+.dc-h .ui-badge+.dc-t{margin-left:0}
+.dc-a{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;font-size:var(--size-text-small);line-height:var(--leading-body)}
+.dc-a.mono{font:var(--size-code-small)/var(--leading-body) var(--font-mono)}
+.dc-w,.dc-o{font:var(--size-caption) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dc-o{color:var(--text-success);white-space:normal}
+.dc-call{margin:0 0 10px;padding:8px 10px;max-height:180px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;font:var(--size-code)/var(--leading-body) var(--font-mono);color:var(--text-highlight);background:var(--surface-app);border:var(--border-hairline) solid var(--line-default)}
+.dc-call:focus-visible{outline:1px solid var(--focus-ring);outline-offset:1px}
+.dc-own{margin:10px 0;padding:2px 12px 8px;border-left:2px solid var(--line-default)}
+.dc-own h4{margin-top:4px}
+.dc-own .micro{margin:0}
+.dlgbox.wiz.ct-box{width:min(780px,70vw)}
+.dc-go{margin:10px 0 12px;gap:6px}
+.dc-words{display:block}
+.dlgbox.wiz .dc-words textarea.arc-q{font-size:var(--size-text)}
+.ct-body>h4:first-child{margin-top:4px}
+.ct-k{display:block;margin-bottom:4px;color:var(--text-label);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
+.ct-body>.ct-text:first-child{margin-top:8px}
+.ct-lines{margin:0;padding:0;list-style:none}
+.ct-lines li{overflow-wrap:anywhere}
+.ct-lines li+li{margin-top:2px}
+.ct-lines.bad b{color:var(--text-danger)}
+.ct-tasks{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.ct-task,.mg{padding:6px 10px 8px;border:var(--border-hairline) solid var(--line-default);overflow-wrap:anywhere}
+.ct-task.mark{border-color:var(--accent-highlight)}
+.ct-task>p{margin:4px 0}
+.ct-task-h{display:flex;align-items:center;gap:8px;min-width:0}
+.ct-task-h .ui-badge{flex:none}
+.ct-task-h b{min-width:0;overflow-wrap:anywhere;color:var(--text-highlight)}
+.ct-task-h .ui-btn{margin-left:auto;flex:none}
+.ct-task-r.bad{color:var(--text-danger)}
+.ct-task .ct-row{gap:6px;margin-top:6px}
+.ct-prio{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
+.ct-over summary{cursor:pointer;color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
+.mg .ct-facts{margin:6px 0 0}
+.ct-find{flex:none;min-width:0;margin:8px 0}
+.ct-list>.ct-find{margin:0}
+.arc-q.wide.ct-find{font-size:var(--size-text)}
+.ct-now{display:flex;align-items:center;gap:8px}
+.ct-log .micro:first-child{margin-right:4px}
+.ct-tags{display:flex;flex-wrap:wrap;gap:4px;margin:0 0 10px}
+.ct-log{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.ct-log li{padding-left:10px;border-left:2px solid var(--line-default);overflow-wrap:anywhere}
+.ct-log li.is-hold{border-left-color:var(--warning)}
+.ct-log p{margin:2px 0 0}
 .dock-foot{flex:none;display:flex;padding:8px 10px 10px}
 .dock-foot>.ui-btn{flex:1}
 .dock-glyph{flex:none;vertical-align:-3px}

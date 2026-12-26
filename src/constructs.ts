@@ -28,22 +28,21 @@ export interface Construct {
   life?: BotLife;
   /** What the bot does next, in its own words. */
   next?: string | null;
-  /** Calls and questions of it that wait for the user. */
-  holds?: number;
   /** Only a bot whose events are tasks. */
   queue?: { active: number; max: number; queued: number; held: number; waiting: number };
   postmortem_ms?: number;
 }
 
-// ---- the life of a bot (ADR 0016, "Shapes"): src/fixtures/constructs-rpc.json has one of each ----
+// ---- the life of a bot (ADR 0016, "Settled after the second review") ----
 
+/** A part of ADR 0016 a node does. Clients go by this alone: what is not named is not offered. */
 export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup";
 export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
 /** What a source says about the end: `work.done`, or a session's `[done]`. */
 export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
-/** How a life ended. `end`: "stop" stays in the list, the others are in the archive only. */
-export interface Ended { outcome: "succeeded" | "cancelled" | "expired" | "replaced"; at_ms: number; reason: string; proof: unknown; end: Life["end"] }
-export interface BotLife { spec: Life; last_look: { at_ms: number; run: string; evidence: Evidence } | null; proof: Record<string, unknown> | null; ending: "confirmed" | "draining" | "recorded" | "released" | "ended" | null; /** Once `ending` is "ended". */ ended: Ended | null }
+export type Outcome = "succeeded" | "cancelled" | "expired" | "replaced";
+export interface Ended { outcome: Outcome; at_ms: number; reason: string | null; proof: Record<string, unknown> | null; end: Life["end"] }
+export interface BotLife { spec: Life; last_look: { at_ms: number; run: string; evidence: Evidence } | null; proof: Record<string, unknown> | null; ending: "confirmed" | "draining" | "recorded" | "released" | "ended" | null; ended?: Ended | null }
 /** The run of a bot that made something. */
 export interface RunOwner { bot: string; version: number; task: string | null; run: string }
 /** What contract 2 adds to a spec. */
@@ -95,24 +94,25 @@ export interface Hold {
 /** `hold.answer`. `id`: the bot. The answer holds only for this `seq` and this version of the bot. */
 export interface HoldAnswer { id: string; hold: string; seq: number; version: number; answer: "allow_once" | "decline" | "reply" | "later"; text?: string; until_ms?: number }
 
+export type TaskState = "queued" | "starting" | "running" | "held" | "waiting" | "paused" | "interrupted" | "done" | "failed" | "cancelled";
 export interface BotTask {
-  key: string; title: string; state: "queued" | "starting" | "running" | "held" | "waiting" | "paused" | "interrupted" | "done" | "failed" | "cancelled";
-  priority: number; deadline_ms: number | null; after: string[]; resource: string | null; claim: string | null; holds: string[];
-  /** For the user (`held`), or for something outside or another task (`waiting`). */
-  wait: { what: string | null; until_ms: number | null } | null;
-  /** The ways that led nowhere. */
-  attempts: { way: string; conditions: string; run: string; at_ms: number; seen: string }[];
+  key: string; title: string; state: TaskState; priority: number; deadline_ms: number | null; after: string[]; resource: string | null; claim: string | null;
+  holds: string[]; /** For the user (`held`), or for something outside or another task (`waiting`). */ wait: { what: string | null; until_ms: number | null } | null;
+  /** The ways that led nowhere. */ attempts: { way: string; conditions: string; run: string; at_ms: number; seen: string }[];
   started_ms: number | null; progress_ms: number | null; sessions: number; result: string | null; error: string | null;
 }
 export interface TaskSet { id: string; key: string; action: "pause" | "resume" | "cancel" | "priority"; value?: number }
 
-/** Every bot that ended, the newest first; the next page is asked for with `before`: the last `at_ms`. */
-export interface ArchivePage { bots: ({ id: string; name: string } & Ended)[]; more: boolean }
+export interface Archived { id: string; name: string; at_ms: number; outcome: Outcome; proof: Record<string, unknown> | null; reason?: string | null }
+export interface ArchivePage { bots: Archived[]; more: boolean }
 
 export type MigrationState = "" | "backup" | "inventory" | "sort" | "prepare" | "try" | "switch" | "report";
-/** `version`: done up to there; `of`: what this build brings. */
-export interface MigrationShort { version: number; of: number; state: MigrationState; bots: number }
-export interface Migration { version: number; of: number; state: MigrationState; bots: Record<string, unknown> }
+/** `version`: done up to there; `of`: what this build brings; `done` of `total` bots. */
+export interface MigrationShort { version: number; of: number; state: MigrationState; done: number; total: number }
+export type MigrationClass = "active" | "waiting" | "finished" | "permanent" | "duplicate" | "overlap" | "unclear";
+export interface MigrationSide { contract: number; version: number; life: Life | null; trigger: Trigger; desired: string }
+export interface MigratedBot { id: string; name: string; class: MigrationClass; step: string; reason: string | null; evidence: unknown; before: MigrationSide | null; after: MigrationSide | null; open: unknown; undo: boolean }
+export interface Migration { version: number; of: number; state: MigrationState; bots: MigratedBot[]; /** Chats and schedules: never changed, only told. */ others: { kind: string; name: string; advice: string }[]; unreadable: { what: string; why: string }[] }
 
 /** A chat that wakes itself (`/loop`), as its node tells it (server: `deck_agent::loops`). */
 export interface ChatBot { pane_id: string; session_id: string; status: "idle" | "working" | "blocked"; connected: boolean; failed: boolean; last_ms: number | null; jobs: { id: string; cron: string; prompt: string; created_ms: number; ends_ms: number }[] }
@@ -130,9 +130,13 @@ export interface ConstructRun { n: number; run?: string; task?: string; at_ms: n
 /** A record of a bot that its node could not load: it has no card. */
 export interface Broken { id: string; reason: string }
 /** What Deck knows of one node. `at`: when it last answered; `error`: why it does not now. */
-export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; broken: Broken[]; /** Its clock minus this computer's. */ skew: number }
-/** A bot on its card: ids repeat on two nodes while one is moved. */
-export interface Placed { key: string; bot: Construct; node: ConstructNode }
+export interface ConstructNode { id: string; name: string; at: number | null; error: string | null; old: boolean; bots: Construct[]; broken: Broken[]; /** Its clock minus this computer's. */ skew: number;
+  /** The parts of ADR 0016 it does; none on an older server. */ features: string[]; holds: Hold[]; archived: number; migration: MigrationShort | null }
+/** Pure. May this be offered on that node? An older server knows nothing of it. */
+export const does = (n: Pick<ConstructNode, "features" | "old">, f: Feature) => !n.old && n.features.includes(f);
+/** A bot on its card. `id` is node and bot: ids repeat on two nodes while one is moved, and a list keeps its rows by it (#106). */
+export interface Placed { id: string; bot: Construct; node: ConstructNode }
+export const placeId = (node: string, bot: string) => `${node}|${bot}`;
 
 export type Group = "active" | "paused" | "failed" | "unknown" | "stopped";
 export const GROUPS: readonly Group[] = ["active", "paused", "failed", "unknown", "stopped"];
@@ -140,18 +144,34 @@ export const GROUPS: readonly Group[] = ["active", "paused", "failed", "unknown"
 /** Pure. A node that does not answer says nothing about now: neither ACTIVE nor FAILED. */
 export const groupOf = (x: Placed): Group => (x.node.error !== null ? "unknown" : x.bot.state);
 
-/** Pure. Every bot once, in its group; by name, then node. */
-export function grouped(nodes: ConstructNode[]): { id: Group; items: Placed[] }[] {
-  const all = nodes.flatMap((node) => node.bots.map((bot) => ({ key: `${node.id}|${bot.id}`, bot, node })));
-  all.sort((a, b) => a.bot.name.localeCompare(b.bot.name) || a.node.name.localeCompare(b.node.name) || a.bot.id.localeCompare(b.bot.id));
+/** Pure. Every bot of every node once; by name, then node. */
+export function placed(nodes: ConstructNode[]): Placed[] {
+  const all = nodes.flatMap((node) => node.bots.map((bot) => ({ id: placeId(node.id, bot.id), bot, node })));
+  return all.sort((a, b) => a.bot.name.localeCompare(b.bot.name) || a.node.name.localeCompare(b.node.name) || a.bot.id.localeCompare(b.bot.id));
+}
+/** Pure. The same in their groups. */
+export const grouped = (nodes: ConstructNode[]): { id: Group; items: Placed[] }[] => {
+  const all = placed(nodes);
   return GROUPS.map((id) => ({ id, items: all.filter((x) => groupOf(x) === id) })).filter((g) => g.items.length);
+};
+
+// ---- what a command is meant for ----
+
+/** A bot as it was when the user opened its menu or box: plain values, so nothing that happens later turns them into another bot. */
+export interface Aim { id: string; node: string; bot: string; name: string; version: number; trigger: string }
+export const aimAt = (x: Placed): Aim => ({ id: x.id, node: x.node.id, bot: x.bot.id, name: x.bot.name, version: x.bot.version, trigger: JSON.stringify(x.bot.trigger) });
+/**
+ * Pure. Why the command must not go out: what the user saw is not what is there now. Its revision is no such sign, every
+ * event raises it. `period`: the command writes a new one, so the old one counts too.
+ */
+export function strayed(aim: Aim, now: Placed | undefined, period = false): "gone" | "lost" | "changed" | null {
+  if (!now) return "gone";
+  if (now.node.error !== null) return "lost";
+  return now.bot.version !== aim.version || (period && JSON.stringify(now.bot.trigger) !== aim.trigger) ? "changed" : null;
 }
 
 /** Pure. The nodes with records they could not load. `stale`: said before the contact was lost. */
 export const brokenOf = (nodes: ConstructNode[]) => nodes.filter((n) => n.broken.length).map((n) => ({ id: n.id, name: n.name, stale: n.error !== null, records: n.broken }));
-
-/** Pure. Does it wait for the user: a yes to rights, an event only a person can settle. */
-export const needsUser = (b: Construct) => b.attention > 0 || b.asks.length > 0 || !!b.chat?.asks;
 
 /** Pure. `*\/5 * * * *` is every 5 minutes; a line that is no plain period stays as it is. */
 export function triggerOf(cron: string): Trigger {
@@ -176,16 +196,6 @@ export function chatBot(c: ChatBot, pane: string, name: string): Construct {
     pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 0, trial: "ok", tested: true, leaving: null, arriving: false,
     chat: { pane, asks: c.status === "blocked", linked: c.connected, ends_ms: Math.max(...c.jobs.map((j) => j.ends_ms)) },
   };
-}
-
-/** Pure. The strip's note (#74): how many are active; failed before waiting for the user. */
-export function noteOf(nodes: ConstructNode[]): { count: number; alarm: { kind: "failed" | "input"; text: string } | null } {
-  const all = grouped(nodes);
-  const n = (id: Group) => all.find((g) => g.id === id)?.items.length ?? 0;
-  const failed = n("failed");
-  const asking = all.filter((g) => g.id !== "unknown").flatMap((g) => g.items).filter((x) => needsUser(x.bot)).length;
-  const alarm = failed || asking ? { kind: failed ? "failed" as const : "input" as const, text: [failed && wording.constructs.nFailed(failed), asking && wording.constructs.nAsking(asking)].filter(Boolean).join(" · ") } : null;
-  return { count: n("active"), alarm };
 }
 
 /** Pure. `12s`, `5 min`, `3 h`, `2 d`. */
@@ -222,6 +232,62 @@ export function parsePeriod(text: string): Trigger | null {
   return null;
 }
 
+/** Pure. What of it waits for the user's word now. */
+export const holdsOf = (x: Placed) => x.node.holds.filter((h) => h.bot === x.bot.id && h.state === "open");
+
+/** Pure. Its events that only a person can settle. `attention` counts the holds too, for a Deck that does not know them. */
+export const unsettledOf = (x: Placed) => Math.max(0, x.bot.attention - x.node.holds.filter((h) => h.bot === x.bot.id).length);
+/** Pure. Does it wait for the user, with whatever it is. */
+export const needsUser = (x: Placed) => holdsOf(x).length > 0 || unsettledOf(x) > 0 || x.bot.asks.length > 0 || !!x.bot.chat?.asks;
+
+/** Pure. When its life ends, in words; `null`: it has no end, or its node does not say. */
+export function lifeOf(l: Life | undefined): string | null {
+  const w = wording.constructs;
+  if (!l || l.kind === "persistent") return null;
+  if (l.kind === "once") return w.lifeOnce;
+  const by = l.deadline ? w.lifeBy(dateOf(l.deadline)) : null;
+  return l.kind === "until" ? [w.lifeUntil(l.condition ?? l.id ?? ""), by].filter(Boolean).join(" · ") : by;
+}
+/** Pure. An ISO time as this computer writes it; what is none stays as it is. */
+export function dateOf(t: string | number): string {
+  const d = new Date(t);
+  return Number.isNaN(d.getTime()) ? String(t) : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Pure. The slots of a queue and who sits in none: `2 of 3 busy · 4 queued`. */
+export function slotsOf(q: NonNullable<Construct["queue"]>): string {
+  const w = wording.constructs;
+  return [w.slots(q.active, q.max), q.queued && w.queued(q.queued), q.held && w.heldTasks(q.held), q.waiting && w.waitingTasks(q.waiting)].filter(Boolean).join(" · ");
+}
+
+/** Pure. A failed one is not over: it can be tried again. */
+export const taskOver = (t: BotTask) => t.state === "done" || t.state === "cancelled";
+const TASK_ORDER: readonly TaskState[] = ["held", "running", "starting", "interrupted", "queued", "waiting", "paused", "failed"];
+/** Pure. The open tasks, those that need the user first; what is over stands apart, the newest first. */
+export function tasksSorted(all: BotTask[]): { open: BotTask[]; over: BotTask[] } {
+  const rank = (t: BotTask) => { const i = TASK_ORDER.indexOf(t.state); return i < 0 ? TASK_ORDER.length : i; };
+  const over = (t: BotTask) => taskOver(t);
+  return {
+    open: all.filter((t) => !over(t)).sort((a, b) => rank(a) - rank(b) || b.priority - a.priority || (a.deadline_ms ?? Infinity) - (b.deadline_ms ?? Infinity) || a.key.localeCompare(b.key)),
+    over: all.filter(over).sort((a, b) => (b.progress_ms ?? b.started_ms ?? 0) - (a.progress_ms ?? a.started_ms ?? 0)),
+  };
+}
+
+/** Pure. What a source or an agent gave as proof, evidence or a list of open things: any JSON, as lines of plain text. */
+export function linesOf(v: unknown): string[] {
+  if (v === null || v === undefined || v === "" || v === false) return [];
+  if (Array.isArray(v)) return v.flatMap(linesOf);
+  if (typeof v === "object") return Object.entries(v).flatMap(([k, x]) => { const l = linesOf(x); return l.length ? [`${k}: ${l.join(", ")}`] : []; });
+  return [String(v)];
+}
+
+/** Pure. The exact call, as it would run: a command as it is, the rest of its fields under it; other tools field by field. */
+export function callText(h: Pick<Hold, "tool" | "call">): string {
+  const { command, ...rest } = h.call ?? {};
+  const fields = Object.entries(rest).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`);
+  return [typeof command === "string" ? command : null, ...fields].filter((x) => x !== null).join("\n") || h.tool;
+}
+
 /** Pure. A card's second line: what happened last and when, or why nothing does. `now`: this computer's clock. */
 export function lastOf(x: Placed, now: number): string {
   const w = wording.constructs;
@@ -232,10 +298,14 @@ export function lastOf(x: Placed, now: number): string {
   if (b.arriving) return w.arriving;
   if (b.chat?.asks) return w.chatAsks;
   if (b.chat && !b.chat.linked) return w.chatAway;
+  if (b.life?.ended) return w.endedAs(w.outcomes[b.life.ended.outcome] ?? b.life.ended.outcome, ago(b.life.ended.at_ms));
+  if (b.life?.ending) return w.ending;
   if (b.state === "failed") return b.reason ?? w.failed;
   if (b.trial === "running") return w.onTrial;
   if (b.asks.length) return w.asksFor(b.asks[0].wants.join(", "));
-  if (b.attention) return w.unsettled(b.attention);
+  const held = holdsOf(x).length;
+  if (held) return w.held(held);
+  if (unsettledOf(x)) return w.unsettled(unsettledOf(x));
   if (b.state === "active" && b.waiting) return b.waiting;
   if (b.running !== null) return w.runningNow;
   if (b.state === "active" && b.trigger.kind === "live") return b.listening ? w.listening : w.connecting;
@@ -248,7 +318,9 @@ export type Act = "pause" | "start" | "retry" | "details" | "open";
 export function mainAct(x: Placed): Act | null {
   if (x.node.error !== null || x.bot.leaving || x.bot.arriving) return null;
   if (x.bot.chat) return "open";
-  if (x.bot.asks.length || x.bot.attention) return "details";
+  // An ended one starts only by way of `restore`.
+  if (x.bot.life?.ended || x.bot.life?.ending) return "details";
+  if (x.bot.asks.length || unsettledOf(x) || holdsOf(x).length) return "details";
   if (x.bot.state === "failed") return "retry";
   if (x.bot.state === "active") return "pause";
   return x.bot.tested ? "start" : "details";
@@ -320,6 +392,9 @@ export async function moveConstruct(call: Call, id: string, from: string, to: st
   await call(to, "settle", { id });
 }
 
+/** What only the user may do: no agent gets it through Deck, whatever its node lets by. */
+const USERS_OWN = /^(approve|hold\.answer|migration\.undo)$/;
+
 /**
  * Does what an agent of node `source` asked of another one. `move`: asks the user first (an
  * agent's word does not carry a bot with its rights to another machine).
@@ -329,6 +404,7 @@ export async function relayed(p: { call: Call; source: string; deck: string; job
   if (!(await p.call(source, "relay.take", { relay_id: job.id, deck: p.deck })).taken) return;
   const answer: Record<string, unknown> = { relay_id: job.id };
   try {
+    if (USERS_OWN.test(job.method)) throw new Error("only the user can do this, in Deck");
     const node = nodeNamed(p.nodes, job.node, source);
     if (job.method === "move") answer.result = await p.move(String(job.params.id), node, nodeNamed(p.nodes, String(job.params.to ?? ""), source));
     else answer.result = await p.call(node, job.method, { ...job.params, ...(job.method === "create" ? { foreign: node !== source, made_by: null } : {}) });

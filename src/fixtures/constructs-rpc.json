@@ -6,7 +6,10 @@
       2
     ],
     "features": [
+      "life",
       "ledger",
+      "holds",
+      "queue",
       "postmortem",
       "backup"
     ],
@@ -36,7 +39,10 @@
     "seq": 12,
     "now_ms": 1800000000000,
     "features": [
+      "life",
       "ledger",
+      "holds",
+      "queue",
       "postmortem",
       "backup"
     ],

@@ -15,6 +15,7 @@ export const standard: Vocabulary = {
     agent: ["AGENT", "AGENTS"],
     daemon: ["BACKGROUND TASK", "BACKGROUND TASKS"],
     construct: ["BOT", "BOTS"],
+    task: ["TASK", "TASKS"],
     loadout: ["HARNESS", "HARNESSES"],
     /** The network connection to a server; sign-ins to outside services are the SIGN-INS section. */
     link: ["CONNECTION", "CONNECTIONS"],
@@ -56,6 +57,8 @@ export const standard: Vocabulary = {
     cyberware: "PLUGINS",
     persona: "PERSONA",
     appearance: "APPEARANCE",
+    decisions: "DECISIONS",
+    ledger: "RECORDS",
   }),
 
   verbs: {
@@ -89,6 +92,7 @@ export const standard: Vocabulary = {
     /** Alone and after USAGE LIMIT (USAGE LIMIT EXHAUSTED). */
     synced: "SYNCED", depleted: "EXHAUSTED",
     unknown: "UNKNOWN",
+    succeeded: "DONE", calledOff: "CANCELLED", expired: "EXPIRED", replaced: "REPLACED",
   },
 
   phrases: {
@@ -115,6 +119,7 @@ export const standard: Vocabulary = {
     memoryDefrag: "CONTEXT COMPACTION",
     /** Only decoration: Standard shows no sign. */
     afterlife: "",
+    allQuiet: "NOTHING TO DECIDE",
   },
 
   /** Sentences that the shared wording cannot say in these words (docs/lexicon.md). */

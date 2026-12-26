@@ -4,8 +4,8 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { IconButton, listenOutsidePress } from "../ui";
 
-/** What a tab says besides its name: a plain count, and a mark with its words for what needs the user. */
-export interface TabNote { count: number; alarm?: { kind: "failed" | "input"; text: string } | null }
+/** What a tab says besides its name: a plain count, and a mark with its words for each thing that needs the user. */
+export interface TabNote { count: number; alarms?: { kind: "failed" | "input"; count: number; text: string }[] }
 
 /** A press here is not "outside the panel": the strip and its grip, and what opens over the window. */
 const INSIDE = ".dock,.side-grip,.veil,.menu,.ui-tip,[role=dialog],[role=menu]";
@@ -29,7 +29,7 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
     e.stopPropagation();
     close();
   };
-  const label = (t: DockTab) => { const n = p.notes[t]; return `${name(t)} · ${n.count}${n.alarm ? ` · ${n.alarm.text}` : ""}`; };
+  const label = (t: DockTab) => { const n = p.notes[t]; return `${name(t)} · ${[n.count, ...(n.alarms ?? []).map((a) => a.text)].join(" · ")}`; };
   return (
     <aside class="dock" classList={{ over: p.over && !!dock().open }}>
       <Show when={dock().open} keyed>{(t) => (
@@ -43,7 +43,7 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
             <DockGlyph tab={t} />
             <span class="dock-name">{name(t)}</span>
             <b class="dock-n">{p.notes[t].count}</b>
-            <Show when={p.notes[t].alarm}>{(a) => <b class={`dock-alarm ${a().kind}`}>{a().kind === "failed" ? "!" : "?"}</b>}</Show>
+            <For each={p.notes[t].alarms}>{(a) => <b class={`dock-alarm ${a.kind}`}>{a.kind === "failed" ? "!" : "?"}{a.count > 99 ? "99+" : a.count}</b>}</For>
           </button>
         )}</For>
       </nav>

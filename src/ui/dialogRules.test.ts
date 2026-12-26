@@ -140,6 +140,7 @@ describe("dialog backdrop", () => {
   });
   it("`press`: only a press that starts on the veil itself (a selection dragged out of a field does not close)", () => {
     expect(backdropCloses("press", { type: "mousedown", target: veil, currentTarget: veil }, false)).toBe(true);
+    expect((["click", "press"] as const).map((how) => backdropCloses(how, { type: how === "click" ? "click" : "mousedown", target: veil, currentTarget: veil, detail: 2 }, false))).toEqual([false, false]);
     expect(backdropCloses("press", { type: "mousedown", target: box, currentTarget: veil }, false)).toBe(false);
     expect(backdropCloses("press", { type: "click", target: veil, currentTarget: veil }, false)).toBe(false);
     expect(backdropCloses("press", { type: "mousedown", target: veil, currentTarget: veil }, true)).toBe(false);

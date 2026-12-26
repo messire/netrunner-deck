@@ -184,6 +184,93 @@ await run("held-newline", { storage: TERM, query: "?constructs" }, async (t) => 
   check("text area in a dialog: a held Enter writes a newline per repeat", text === "a\n\n\n\n", JSON.stringify(text));
 });
 
+// DECISIONS (#121): an answer is for what was read, goes out once, and never to a neighbour.
+const DOCK = { ...TERM, "deck.dock": '{"open":"constructs","pinned":{"constructs":true}}' };
+const LIFE = { storage: DOCK, query: "?constructs=life" };
+const H7 = '[data-decision="vps|bot-atlas|H-7"]', DBOX = ".dc-box", ALLOW = `${DBOX} .dlga .ui-btn:last-child`;
+const decisionsOpen = async (t) => { await t.page.click(".ct-views [role=radio]:nth-child(2)"); await t.settle(); };
+const answers = (t) => t.page.evaluate(() => window.__deckAnswers ?? []);
+const elsewhere = async (t, change) => { await t.page.evaluate((c) => window.__deckHolds("vps", "bot-atlas", "H-7", c), change); await t.settle(3000); };
+
+await run("decision-keyboard", LIFE, async (t) => {
+  const keys0 = await t.keys();
+  await t.page.focus(".ct-views [aria-checked=true]");
+  await t.page.keyboard.press("ArrowRight"); await t.page.keyboard.press("Tab"); await t.settle();
+  check("decisions: the arrow opens them, Tab goes to the most urgent", await t.focusedIn(H7));
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("decision: Enter opens it and starts at the call, not on a button", (await t.live(DBOX)) === 1 && await t.focusedIn(".dc-call"));
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("decision: a second Enter answers nothing", (await answers(t)).length === 0 && (await t.live(DBOX)) === 1);
+  for (let i = 0; i < 12 && !await t.focusedIn(ALLOW); i++) await t.page.keyboard.press("Tab");
+  check("decision: Tab reaches ALLOW ONCE", await t.focusedIn(ALLOW));
+  await t.page.keyboard.press("Enter"); await t.settle(3000);
+  const a = await answers(t);
+  check("decision: the answer names node, bot, question, seq and version", a.length === 1 && JSON.stringify(a[0]) === JSON.stringify({ node: "vps", id: "bot-atlas", hold: "H-7", seq: 3, version: 1, answer: "allow_once" }), JSON.stringify(a));
+  check("decision: answered it closes, and its row says so", (await t.live(DBOX)) === 0 && (await t.live(`${H7}.over`)) === 1);
+  check("decision: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+});
+
+await run("decision-double", LIFE, async (t) => {
+  await decisionsOpen(t);
+  await t.page.dblclick(H7); await t.settle();
+  check("decision: a double click on its row opens it and answers nothing", (await t.live(DBOX)) === 1 && (await answers(t)).length === 0);
+  await t.page.dblclick(ALLOW); await t.settle(3000);
+  check("decision: a double click on ALLOW ONCE is one answer", (await answers(t)).length === 1, JSON.stringify(await answers(t)));
+});
+
+await run("decision-changed", LIFE, async (t) => {
+  await decisionsOpen(t);
+  await t.page.click(H7); await t.settle();
+  const before = await t.page.textContent(".dc-call");
+  await elsewhere(t, { call: { command: "rm -rf /srv" } });
+  const locked = await t.page.locator(`${DBOX} .dlga .ui-btn:not(:first-of-type)`).evaluateAll((b) => b.every((x) => x.disabled));
+  check("decision: changed under the reader it still shows what was read, says so and takes no answer", (await t.page.textContent(".dc-call")) === before && locked && (await t.live(`${DBOX} [role=alert]`)) === 1);
+  await t.page.click(`${DBOX} .ct-body .xfer-warn .ui-btn`); await t.settle();
+  check("decision: read again it shows the new call and can be answered", (await t.page.textContent(".dc-call")) === "rm -rf /srv" && await t.page.locator(ALLOW).isEnabled() && (await answers(t)).length === 0);
+  await elsewhere(t, { state: "declined" });
+  check("decision: answered elsewhere, it is locked", (await t.live(`${DBOX} [role=alert]`)) === 1 && !await t.page.locator(ALLOW).isEnabled());
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("decision: and its row says so", (await t.live(`${H7}.over`)) === 1);
+});
+
+await run("decision-words", LIFE, async (t) => {
+  await decisionsOpen(t);
+  await t.page.click(H7); await t.settle();
+  await t.page.fill(".dc-words textarea", "ask ann first"); await t.settle();
+  check("decision: with words written it cannot be allowed by mistake", !await t.page.locator(ALLOW).isEnabled());
+  await t.page.click(`${DBOX} .dlga .ui-btn:nth-of-type(3)`); await t.settle(3000);
+  const a = await answers(t);
+  check("decision: DECLINE takes the words along", a.length === 1 && a[0].answer === "decline" && a[0].text === "ask ann first", JSON.stringify(a));
+});
+
+await run("decision-lost", { ...LIFE, query: "?constructs=life,down" }, async (t) => {
+  await t.settle(3000); await decisionsOpen(t);
+  check("decisions: those of a node without contact are marked", (await t.live(`${H7}.is-lost`)) === 1);
+  await t.page.click(H7); await t.settle();
+  check("decision: and take no answer", (await t.live(DBOX)) === 1 && !await t.page.locator(ALLOW).isEnabled());
+});
+
+// #106: a menu is for the bot it was opened on, whatever the list does meanwhile.
+await run("bot-menu", { storage: DOCK, query: "?constructs=equal" }, async (t) => {
+  const states = () => t.page.evaluate(() => Object.fromEntries(Object.entries(window.__deckBots).map(([n, l]) => [n, l.map((b) => `${b.id}:${b.state}`)])));
+  const [target] = await t.page.evaluate(() => window.__deckBots.vps.filter((b) => b.state === "active").map((b) => b.id));
+  const row = ".menu .menu-item";
+  await t.page.click(`[data-bot="vps|${target}"]`, { button: "right" }); await t.settle();
+  // Its neighbours go: the cards move up under the open menu.
+  await t.page.evaluate((id) => { const l = window.__deckBots.vps; for (let i = l.length; i--;) if (l[i].id !== id) l.splice(i, 1); window.__deckBots.local.splice(0, 2); }, target);
+  const before = await states();
+  await t.settle(3000);
+  const items = await t.page.locator(row).allTextContents();
+  await t.page.locator(row).filter({ hasText: /^STOP/ }).first().click(); await t.settle(3000);
+  const after = await states();
+  check("bot menu: it acts on the bot it was opened for", after.vps[0] === `${target}:stopped` && JSON.stringify(after.local) === JSON.stringify(before.local), JSON.stringify({ items, before, after }));
+  await t.page.click(`[data-bot="vps|${target}"]`, { button: "right" }); await t.settle();
+  await t.page.evaluate(() => { window.__deckBots.vps.length = 0; }); await t.settle(3000);
+  const left = await states();
+  if (await t.live(".menu")) { await t.page.locator(row).first().click(); await t.settle(); }
+  check("bot menu: its bot is gone: nothing opens and nobody else is touched", (await t.live(".dlgbox")) === 0 && JSON.stringify(await states()) === JSON.stringify(left));
+});
+
 // RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
 await run("rename", { storage: TERM }, async (t) => {
   const keys0 = await t.keys();
