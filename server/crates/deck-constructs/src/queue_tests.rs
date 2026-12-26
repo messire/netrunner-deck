@@ -537,6 +537,36 @@ fn the_same_work_in_two_bots_is_done_once() {
 }
 
 #[test]
+fn work_of_a_bot_that_was_put_away_is_not_done_again() {
+    let mut n = node();
+    let until = jiff::Timestamp::from_millisecond((T0 + 600_000) as i64).unwrap();
+    let life = json!({ "kind": "deadline", "deadline": until.to_string(), "end": "dispose" });
+    let (one, two) = (
+        n.bot("Atlas", json!({ "life": life })),
+        n.bot("Borea", json!({})),
+    );
+    let work = |key: &str| json!({ "key": key, "claim": "acme/app#12:review" });
+    n.event(&one, work("one"));
+    n.runs(&["one"]);
+    n.says("one", "review 7 is there");
+    n.pass(700);
+    n.until("it is put away", || {
+        n.pass(1);
+        n.call("archive.list", json!({}))["bots"]
+            .as_array()
+            .is_some_and(|b| b.len() == 1)
+    });
+    n.event(&two, work("two"));
+    assert_eq!(n.state(&two, "two"), "done");
+    n.restart();
+    n.event(&two, work("three"));
+    let t = n.task(&two, "three");
+    assert_eq!(t["state"], "done");
+    assert!(t["result"].as_str().unwrap().contains("review 7 is there"));
+    assert_eq!((n.sessions("two"), n.sessions("three")), (0, 0));
+}
+
+#[test]
 fn work_that_failed_is_free_for_the_other_bot() {
     let n = node();
     let (one, two) = (n.bot("Atlas", json!({})), n.bot("Borea", json!({})));

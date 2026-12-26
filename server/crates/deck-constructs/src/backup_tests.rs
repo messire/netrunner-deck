@@ -323,6 +323,45 @@ fn a_deleted_bot_comes_back_only_by_its_name_and_a_moved_one_is_said_to_be() {
     );
 }
 
+#[test]
+fn a_bot_of_the_archive_comes_back_into_it_without_a_restart() {
+    let mut n = Node::new();
+    let mut s = program(true);
+    let until = jiff::Timestamp::from_millisecond((T0 + 30_000) as i64).unwrap();
+    s["contract"] = json!(2);
+    s["life"] = json!({ "kind": "deadline", "deadline": until.to_string(), "end": "dispose" });
+    let id = n.bot(s);
+    let away = |n: &Node| {
+        n.call("archive.list", json!({}))["bots"]
+            .as_array()
+            .unwrap()
+            .len()
+    };
+    for _ in 0..200 {
+        n.after(60);
+        if away(&n) == 1 {
+            break;
+        }
+    }
+    assert_eq!(away(&n), 1);
+    let name = now(&n);
+    n.stop();
+    std::fs::remove_dir_all(ledger::beside(&n.root(), "archive")).unwrap();
+    n.start();
+    assert_eq!(away(&n), 0);
+    let v = n.call(
+        "backup.restore",
+        json!({ "name": name, "bot": id, "confirm": true }),
+    );
+    assert_eq!(v["restored"], true, "{v}");
+    assert_eq!(away(&n), 1);
+    n.call("archive.restore", json!({ "id": id }));
+    assert_eq!(
+        (away(&n), n.call("get", json!({ "id": id }))["id"].clone()),
+        (0, json!(id))
+    );
+}
+
 fn texts(n: &Node) -> Vec<String> {
     let v = n.call("ledger.search", json!({ "kind": "fact", "limit": 500 }));
     let mut all: Vec<String> = v["records"]
