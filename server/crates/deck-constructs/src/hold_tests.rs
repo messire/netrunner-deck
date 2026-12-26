@@ -192,11 +192,11 @@ impl Bot1 {
 /// A check that failed inside a session must not pass for a bot's error.
 impl Drop for Bot1 {
     fn drop(&mut self) {
-        let failed = self.n.engine.as_ref().map(|e| {
-            e.read(&self.id, |b| b.state.failed.clone())
-                .ok()
-                .flatten()
-        });
+        let failed = self
+            .n
+            .engine
+            .as_ref()
+            .map(|e| e.read(&self.id, |b| b.state.failed.clone()).ok().flatten());
         let left = self.scripts.lock().unwrap().len();
         if !std::thread::panicking() {
             assert_eq!(failed.flatten(), None);
