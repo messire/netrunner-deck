@@ -73,7 +73,7 @@ and the user allows such a bot's rights on its card before it is tried.
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
 | `authors` | contract 2: only events of these authors are taken |
 | `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words |
-| `life`, `queue`, `work.done` | contract 2: how long it lives, and its events as tasks. Only on a node whose `features` name `life` and `queue`; elsewhere it does not start |
+| `life`, `queue`, `work.done` | contract 2: how long it lives, and [its events as tasks](#a-queue-of-tasks). Only on a node whose `features` name `life` and `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
 
 ## The programs
@@ -220,6 +220,51 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 * A round that was cut (a pause, `timeout_s`, a crash) may have done something. The next one is told so.
 * All a round started ends with it, also what made a session of its own. Work that takes longer goes to
   `deck-server work start`: that session is the bot's, and the user sees it.
+
+## A queue of tasks
+
+For a bot that has several independent things to do at a time, each longer than a round. A simple check needs none.
+
+```json
+{
+  "contract": 2,
+  "name": "Atlas",
+  "work": { "check": ["python3", "check.py"], "agent": { "prompt": "Fix this issue and open a pull request.", "workspace": "/home/me/project" } },
+  "queue": { "active": 3, "stall_s": 900, "task_max_s": 86400 }
+}
+```
+
+Every event is a task and gets a session of a whole Claude Code to itself; at most `active` run at a time. `check` may stand beside
+`workspace` here; without one, tasks come by `construct event` only. `trigger` is `interval` (60 s when left out) or `cron`: how often
+`check` makes sure that nothing was missed. `construct event ID FILE` starts a task at once. A check that finds nothing calls no model.
+
+Beside `key` and `data` an event may carry
+
+| | |
+|---|---|
+| `title` | for people; else `data.title`, else the key |
+| `priority` | 0 to 9, 9 first, 5 by default. Half an hour of waiting counts as one more, so nothing waits for ever |
+| `due` | `2027-01-31T18:00:00Z`: among equals the earliest first |
+| `after` | keys of the same bot that have to be done before |
+| `resource` | what only one session of this node may work with at a time (`"staging"`) |
+| `claim` | the work itself, by a name that every bot of this node gives it (`"acme/app#12:review"`): one bot does it, for the others it is done, with a pointer to it. Free again when the first fails or is cancelled |
+
+How a session ends decides about its task: what it says is the result, and the task is done · `[skip]`: nothing to do ·
+`[hold] QUESTION`: only the user can decide · `[wait] WHAT; until 2027-01-31T18:00:00Z`: for something outside (without a time it is looked at
+again after 10 minutes, then less often; when `check` prints the same key with other `data`, at once) · `[failed] WHY`. A task
+that is held, waits or is paused takes no place; it comes back through the queue.
+
+* A session is not ended by `timeout_s`. One that says nothing for `stall_s` is looked at: while its processes compute or print, or a
+  session it opened works, it is a long operation and left alone; else it is ended and the next one gets what was seen.
+* The same way under the same conditions is tried twice. Then a session has to name another (`construct note attempt`), and when there
+  is none the task is held with what was tried. An answer is a new fact: everything may be tried again.
+* After `task_max_s` the user is told; the session goes on.
+* A session that was cut (an update, a crash, a pause) is followed by one that knows it, before any other task.
+* Nothing new starts while the node is overloaded, every worker slot is taken, the account's limit is reached or `ai_per_day` is used
+  up; `show ID` says which under `waiting`, and `node` what the system says of its load.
+
+`construct tasks ID` lists them; `construct task ID KEY pause | resume | cancel | priority N` changes one. A pause by hand holds over
+restarts and answers until `resume`.
 
 ## What it did and why
 

@@ -18,7 +18,16 @@
     "programs": [
       "python3",
       "git"
-    ]
+    ],
+    "load": {
+      "cpu": 0.4,
+      "memory": 0.6,
+      "io": null,
+      "over": null,
+      "unread": [
+        "io"
+      ]
+    }
   },
   "list": {
     "contract": 1,
@@ -383,10 +392,22 @@
     "tasks": [
       {
         "key": "acme/app#12",
+        "title": "Fix the login",
         "state": "waiting",
-        "at_ms": 1800000000000,
-        "what": "the deploy",
-        "until_ms": 1800000600000,
+        "priority": 5,
+        "deadline_ms": 1801000000000,
+        "after": ["acme/app#11"],
+        "resource": "staging",
+        "claim": "acme/app#12:review",
+        "holds": ["H-7"],
+        "wait": { "what": "the deploy", "until_ms": 1800000600000 },
+        "attempts": [
+          { "way": "run npm test", "conditions": "version 1, after 0 new facts", "run": "18f.3", "at_ms": 1800000000000, "seen": "it hung and was ended" }
+        ],
+        "started_ms": 1800000000000,
+        "progress_ms": 1800000300000,
+        "sessions": 2,
+        "result": null,
         "error": null
       }
     ]
