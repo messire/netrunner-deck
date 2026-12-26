@@ -40,7 +40,7 @@ import QuickHacks from "./components/QuickHacks";
 import SideDock from "./components/SideDock";
 import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
 import { createConstructs } from "./constructStore";
-import { noteOf } from "./constructs";
+import { news, noteOf } from "./decisions";
 import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
@@ -1184,6 +1184,21 @@ export default function App() {
     if (sound && s.sound) { const a = sounds[sound]; a.currentTime = 0; a.play().catch(() => {}); }
     lastStatus = now;
   });
+  // The bots' questions (#121): each new one once, and one alert for all that came together; none while their panel is in view.
+  let toldBots: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  createEffect(() => {
+    const { told, fresh } = news(toldBots, bots.nodes());
+    toldBots = told;
+    if (!fresh.length) return;
+    untrack(() => {
+      const s = notifySettings();
+      if (!s.request || (document.hasFocus() && view() === "deck" && dock().open === "constructs")) return;
+      const [d] = fresh;
+      const { title, body } = fresh.length === 1 ? wording.alerts.decision(`${d.botName}${connected().length > 1 ? ` @ ${d.nodeName}` : ""}`, wording.decide.kinds[d.kind], d.ask.slice(0, 160)) : wording.alerts.decisions(fresh.length);
+      api.notify(title, body).catch(() => {});
+      if (s.sound) { sounds.request.currentTime = 0; sounds.request.play().catch(() => {}); }
+    });
+  });
   /** The offered session while it is open and in the shown scope. */
   const offerShown = () => { const o = offer(); return o && treeIndex().panes.has(o.pane) ? { ...o, name: paneName(treeIndex(), o.pane) } : null; };
 
@@ -1429,7 +1444,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
