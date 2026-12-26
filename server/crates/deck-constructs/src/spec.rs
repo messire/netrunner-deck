@@ -564,6 +564,28 @@ impl Spec {
         )
     }
 
+    /// The same for two bots that do the same thing, whatever they are called,
+    /// whenever they run and whoever made them. The one notion of "the same
+    /// bot": request keys, `similar` and the migration all go by it.
+    pub fn identity(&self) -> String {
+        let life = self.life();
+        // In which order they were written says nothing.
+        let mut actions: Vec<[&str; 2]> = (self.permissions.actions.iter())
+            .map(|a| [a.kind.trim(), a.target.trim()])
+            .collect();
+        actions.sort_unstable();
+        let mut effects: Vec<&str> = self.effects.iter().map(|e| e.trim()).collect();
+        effects.sort_unstable();
+        let agent = self.work.agent.as_ref();
+        // serde_json keeps an object's keys sorted: the text is canonical.
+        let all = serde_json::json!({
+            "source": life.source, "id": life.id, "actions": actions, "effects": effects,
+            "config": self.config, "workspace": agent.and_then(|a| a.workspace.as_deref()),
+            "prompt": agent.map(|a| a.prompt.trim()),
+        });
+        crate::digest(all.to_string().as_bytes())
+    }
+
     /// The rights no agent gives, not even on its own node: in words.
     pub fn whole_rights(&self, files: &Files) -> Vec<String> {
         let mut out: Vec<String> = self.whole_right().into_iter().collect();
@@ -668,7 +690,10 @@ impl Spec {
                 .filter(|h| h.from == s.from)
                 .flat_map(|h| h.steps.iter().copied())
                 .collect();
-            if s.steps.iter().any(|x| !had.contains(x)) {
+            // `done` only reads, as `check` does.
+            let may =
+                |x: &Step| had.contains(x) || (*x == Step::Done && had.contains(&Step::Check));
+            if !s.steps.iter().all(may) {
                 out.push(format!("secret {}", s.from));
             }
         }
@@ -923,6 +948,59 @@ pub(crate) mod tests {
         });
         assert!(without.unwrap_err().contains("only with queue"));
         assert!(made(&|v| v["work"]["act"] = json!(["x"])).is_err());
+    }
+
+    #[test]
+    fn the_same_bot_is_the_same_whatever_it_is_called() {
+        let made = |change: &dyn Fn(&mut serde_json::Value)| {
+            second(|v| {
+                v["config"] = json!({ "repo": "acme/app", "room": "R1" });
+                v["effects"] = json!(["posts", "merges"]);
+                change(v);
+            })
+            .unwrap()
+            .identity()
+        };
+        let it = made(&|_| ());
+        assert_eq!(it.len(), 64);
+        let same: [&dyn Fn(&mut serde_json::Value); 4] = [
+            &|v| v["name"] = json!("Another"),
+            &|v| v["trigger"]["every_s"] = json!(600),
+            // As a text, so that the keys come in this order.
+            &|v| v["config"] = serde_json::from_str(r#"{"room":"R1","repo":"acme/app"}"#).unwrap(),
+            &|v| v["effects"] = json!(["merges", "posts "]),
+        ];
+        for c in same {
+            assert_eq!(made(c), it);
+        }
+        let others: [&dyn Fn(&mut serde_json::Value); 4] = [
+            &|v| v["config"]["room"] = json!("R2"),
+            &|v| v["work"]["agent"]["prompt"] = json!("Merge it."),
+            &|v| v["permissions"]["actions"][0]["target"] = json!("acme/other"),
+            &|v| v["effects"] = json!(["posts"]),
+        ];
+        for c in others {
+            assert_ne!(made(c), it);
+        }
+    }
+
+    #[test]
+    fn a_secret_of_the_check_may_go_to_done_without_asking() {
+        let made = |steps: serde_json::Value| {
+            second(|v| {
+                v["life"] = json!({ "kind": "until", "source": "s", "id": "1", "condition": "c" });
+                v["work"]["done"] = json!(["x"]);
+                v["secrets"][0]["for"] = steps;
+            })
+            .unwrap()
+        };
+        let had = made(json!(["check"]));
+        assert!(had.grows(&made(json!(["check", "done"]))).is_empty());
+        assert_eq!(had.grows(&made(json!(["check", "act"]))), ["secret github"]);
+        assert_eq!(
+            made(json!(["act"])).grows(&made(json!(["act", "done"]))),
+            ["secret github"]
+        );
     }
 
     #[test]
