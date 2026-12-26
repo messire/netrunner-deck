@@ -641,13 +641,14 @@ fn finish(engine: &Engine, of: u32) {
         return;
     }
     look_around(engine);
+    let broken = engine.broken().len();
     let (changed, kept, unread) = {
         let m = engine.migration();
         let of = |s: Step| m.bots.values().filter(|e| e.step == s).count();
         (of(Step::Done), of(Step::Kept), m.unreadable.len())
     };
     // A node without bots has nothing to tell.
-    if changed + kept + unread > 0 {
+    if changed + kept + broken > 0 {
         engine.note(Record {
             op: Some(format!("migration/{of}")),
             at_ms: engine.host.now_ms(),
@@ -2013,8 +2014,10 @@ fn return_all(engine: &Engine) {
 /// For `list`: where it stands. `null`: there is nothing to tell.
 pub(crate) fn summary(engine: &Engine) -> Value {
     let of = engine.host.migration();
+    let whole = engine.broken().is_empty();
     let m = engine.migration();
-    let quiet = m.bots.is_empty() && m.unreadable.is_empty() && m.state.is_empty();
+    // What is not looked at anywhere is no news of a node without bots.
+    let quiet = m.bots.is_empty() && m.state.is_empty() && whole;
     if of == 0 && m.version == 0 || quiet {
         return Value::Null;
     }

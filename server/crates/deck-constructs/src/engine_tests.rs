@@ -178,12 +178,8 @@ fn open(dir: &Path, host: &Arc<Fake>) -> Arc<Engine> {
 }
 
 fn node() -> Node {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "deck-bots-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    // Not by the process id: those come back, and find an old folder.
+    let dir = std::env::temp_dir().join(format!("deck-bots-{}", runs::random()));
     let host = Arc::new(Fake::default());
     host.now.store(T0, Ordering::Relaxed);
     let engine = Some(open(&dir, &host));

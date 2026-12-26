@@ -402,6 +402,11 @@ fn others() -> migrate::Others {
         })),
         Err(why) => unread("the system's schedules".into(), why),
     }
+    #[cfg(unix)]
+    unread(
+        "systemd's timers and launchd".into(),
+        "they are not looked at".into(),
+    );
     out
 }
 
