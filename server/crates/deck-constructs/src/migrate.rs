@@ -36,9 +36,9 @@ use crate::store::{Desired, Files, Stage};
 use crate::{backup, hold, schedule, secrets};
 
 pub(crate) const FILE: &str = "migration.json";
-/// While this is above the `version` on disk there is something to do. It
-/// stays 0 until the whole of it is accepted: nothing is migrated.
-pub const MIGRATION: u32 = 0;
+/// While this is above the `version` on disk there is something to do. Raise it
+/// only when bots have to be looked at again; 0 would migrate nothing.
+pub const MIGRATION: u32 = 1;
 
 const MIN: u64 = 60_000;
 const DAY: u64 = 24 * 60 * MIN;

@@ -123,7 +123,7 @@ try another way, go on with what does not depend on it, end with `[hold H-7]`.
 * Never more rights, a delete, or a chat closed; a bot the user paused stays paused. Switching drains, checks the revision, keeps cursor, keys, events, holds.
 * Undo per bot: version, spec, schedule and `desired` of before; cursor, events, keys, written ids and holds stay current. A merged duplicate gets its own cursor back with the winner's keys added.
 * Across nodes: digests come with `nodes` through Deck as a hint only. The node that would end its copy asks the elder through the relay right before (`get`: active, same digest, a success since); no answer: nothing.
-* `MIGRATION` stays 0 until the acceptance of #122 passed.
+* `MIGRATION` is 1 since the acceptance of #122 passed; a later change of what bots are raises it.
 
 ### Going back to an older server
 
