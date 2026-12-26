@@ -41,6 +41,8 @@ const STABLE: &str = "https://github.com/messire/netrunner-deck/releases/latest/
 const PREVIEW: &str = "https://github.com/messire/netrunner-deck/releases/download/preview";
 const MANIFEST: &str = "deck-server.json";
 const SETTINGS: &str = "update.json";
+/// Not a failure: what `status` says when there was nothing to install.
+const UP_TO_DATE: &str = "already on the channel's release";
 const FIRST_CHECK: Duration = Duration::from_secs(60);
 const DEFAULT_INTERVAL_MINUTES: u64 = 5;
 /// Seconds for a manifest: a check reads up to two and must answer within Deck's 15 s.
@@ -348,7 +350,7 @@ pub fn start_install(exe: PathBuf, handoff: fn(&Path) -> Result<(), String>) -> 
             Ok(Outcome::Updated { .. }) => {}
             Ok(Outcome::UpToDate(_)) => {
                 state.available = None;
-                state.error = Some("already on the channel's release".into());
+                state.error = Some(UP_TO_DATE.into());
             }
             Err(err) => {
                 warn!(%err, "deck-server update failed");
@@ -365,6 +367,23 @@ pub fn start_install(exe: PathBuf, handoff: fn(&Path) -> Result<(), String>) -> 
             done(Err(err.clone()));
             err
         })
+}
+
+/// What became of an update the server does itself, from its
+/// `deck.server.info` before and now. `None`: it goes on.
+pub fn watched(was: &Value, now: &Value) -> Option<Result<String, String>> {
+    let commit = |v: &Value| -> String { short(v["commit"].as_str().unwrap_or("local")) };
+    if now["started_ms"] != was["started_ms"] {
+        let (from, to) = (commit(was), commit(now));
+        return Some(Ok(format!("deck-server updated {from} -> {to}")));
+    }
+    if now["update"]["installing"] == true {
+        return None;
+    }
+    match now["update"]["error"].as_str()? {
+        UP_TO_DATE => Some(Ok(format!("deck-server is up to date ({})", commit(was)))),
+        err => Some(Err(err.to_string())),
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -604,6 +623,24 @@ mod tests {
             version: version.into(),
             assets: HashMap::new(),
         }
+    }
+
+    #[test]
+    fn who_only_watches_hears_how_it_ended() {
+        let info = |started: u64, commit: &str, installing: bool, error: Value| {
+            json!({ "started_ms": started, "commit": commit,
+                "update": { "installing": installing, "error": error } })
+        };
+        let was = info(1, "aaa", false, json!("an old one"));
+        assert_eq!(watched(&was, &info(1, "aaa", true, Value::Null)), None);
+        // Handed over, and the old one still answers.
+        assert_eq!(watched(&was, &info(1, "aaa", false, Value::Null)), None);
+        let new = watched(&was, &info(2, "bbb", false, Value::Null));
+        assert_eq!(new, Some(Ok("deck-server updated aaa -> bbb".into())));
+        let same = watched(&was, &info(1, "aaa", false, json!(UP_TO_DATE)));
+        assert_eq!(same, Some(Ok("deck-server is up to date (aaa)".into())));
+        let failed = watched(&was, &info(1, "aaa", false, json!("no space")));
+        assert_eq!(failed, Some(Err("no space".into())));
     }
 
     #[test]

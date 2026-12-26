@@ -251,7 +251,7 @@ fn handoff(exe: &std::path::Path) -> Result<(), String> {
 
 /// The bots start nothing new, and what runs has a minute to come to its end:
 /// a write that is cut would have to be looked up afterwards. By the socket,
-/// because `deck-server update` is another process than the server.
+/// because `deck-server update` may do it for a server that cannot itself.
 fn rest_bots() {
     let line = r#"{"id":"deck-server:update","method":"deck.construct.update.drain","params":{"wait_s":60}}"#;
     let left = send_line(line).and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
@@ -312,8 +312,50 @@ fn live_handoff(exe: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// The running server updates itself, and this process only watches: the
+/// session that asked may be gone long before the bots have come to rest.
+/// `None`: no server runs, or none that can.
+fn update_by_server() -> Option<Result<String, String>> {
+    let ask = |method: &str| -> Option<serde_json::Value> {
+        serde_json::from_str(&request(method)?).ok()
+    };
+    let was = ask("deck.server.info")?["result"].take();
+    if was["updates"] != true || !was["started_ms"].is_u64() {
+        return None;
+    }
+    let reply = ask("deck.server.update.install")?;
+    if let Some(why) = reply["error"]["message"].as_str() {
+        return Some(Err(why.to_string()));
+    }
+    let mut silent = 0;
+    // Neither at work nor through for so long: nobody comes any more.
+    while silent < 240 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let now = ask("deck.server.info").map(|mut r| r["result"].take());
+        let Some(now) = now.filter(|n| n["started_ms"].is_u64()) else {
+            silent += 1;
+            continue;
+        };
+        if let Some(done) = self_update::watched(&was, &now) {
+            return Some(done);
+        }
+        silent = if now["update"]["installing"] == true {
+            0
+        } else {
+            silent + 1
+        };
+    }
+    Some(Err(
+        "the new deck-server did not answer within 2 minutes".into()
+    ))
+}
+
 /// `deck-server update`: install what the channel offers and hand off.
 fn update_now() -> io::Result<()> {
+    if let Some(done) = update_by_server() {
+        println!("{}", done.map_err(io::Error::other)?);
+        return Ok(());
+    }
     let exe = std::env::current_exe()?;
     match self_update::install(&exe, &handoff) {
         Ok(self_update::Outcome::UpToDate(c)) => println!("deck-server is up to date ({c})"),
