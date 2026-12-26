@@ -8,12 +8,14 @@
  */
 
 export type EntityKey =
-  | "run" | "identity" | "node" | "agent" | "daemon" | "construct" | "loadout" | "link" | "quickhack" | "archive" | "alert" | "message" | "request" | "quota" | "attachment";
+  | "run" | "identity" | "node" | "agent" | "daemon" | "construct" | "task" | "loadout" | "link" | "quickhack" | "archive" | "alert" | "message" | "request" | "quota" | "attachment";
 
 export type SectionKey =
   | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks" | "constructs"
   | "uplink" | "daemons" | "deckConfig" | "commandInterface" | "keyVault" | "comms" | "connections" | "alerts" | "rigControl" | "updates"
-  | "ice" | "cyberware" | "persona" | "appearance";
+  | "ice" | "cyberware" | "persona" | "appearance"
+  /** In the bots' panel: what waits for the user's word, and what the bots noted. */
+  | "decisions" | "ledger";
 
 export type VerbKey =
   | "new" | "add" | "init" | "execute" | "resume" | "abort" | "terminate" | "establish" | "close" | "switch" | "scan" | "rescan" | "refresh"
@@ -22,7 +24,9 @@ export type VerbKey =
 
 export type StateKey =
   | "initializing" | "executing" | "standby" | "inputRequired" | "active" | "inactive" | "complete" | "failed" | "aborted" | "terminated"
-  | "flatlined" | "archived" | "online" | "offline" | "synced" | "depleted" | "unknown";
+  | "flatlined" | "archived" | "online" | "offline" | "synced" | "depleted" | "unknown"
+  /** How a bot's life ended. */
+  | "succeeded" | "calledOff" | "expired" | "replaced";
 
 /**
  * Participles and small words that join an entity in a message
@@ -45,7 +49,7 @@ export type PhraseKey =
   /** An archived entry without a name. */
   | "unnamed";
 
-export type FlavorKey = "later" | "memoryDefrag" | "afterlife";
+export type FlavorKey = "later" | "memoryDefrag" | "afterlife" | "allQuiet";
 
 export type AppearanceKey = "name" | "theme" | "mode" | "lexicon" | "dark" | "light" | "system";
 

@@ -120,6 +120,7 @@ Lexicon never chooses fonts, colours or effects; the theme never chooses words.
 | agent (Claude in a pane, an agent definition of the harness) | DAEMON | AGENT | SPIRIT | `agent`; orchestrators and workers are named by MAIN, never by this word |
 | what a run started in its background | DAEMON | BACKGROUND TASK | SPIRIT | `daemon` (#75): the panel beside a chat |
 | a bot a node runs by itself | CONSTRUCT | BOT | SHIKIGAMI (the same in both numbers) | `construct` (#75); a daemon ends with its run, a construct lives on its node |
+| one piece of a bot's work, in its queue | GIG | TASK | TASK | `task` (#121), not approved yet; a background task is a `daemon` |
 | harness (Claude Code configuration) | LOADOUT | HARNESS (pl. HARNESSES) | DISCIPLINE | |
 | network connection to a node | LINK | CONNECTION | CONNECTION | sign-ins to outside services: CONNECTIONS / SIGN-INS |
 | usage limit | QUOTA | USAGE LIMIT | USAGE LIMIT | |
@@ -289,6 +290,26 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 | Constructs panel (#76) | ACTIVE, PAUSED, FAILED, STOPPED, UNKNOWN; PAUSE, RESUME, RETRY, DETAILS, ALLOW; the facts in its details (WHEN, MAY, KEYS, LIMITS …) | states and buttons named in the issue; plain words, the same in every lexicon |
 | DECK CONFIG › OPTICS (#22, approved 2026-12-16) | OPTICS; rows CHROME, VISION MODE, SLANG; RESET OPTICS | v1 has no word for the appearance settings. OPTICS: the Kiroshi optics through which a netrunner sees the deck; CHROME: the deck's visible chrome; SLANG: street slang, the words the deck uses. Alternatives considered: INTERFACE (plain), SKIN, HUD. The choices are not lexicon words: DARK / LIGHT / SYSTEM are the same in every set, a theme is its product name (NETRUNNER, PLAIN · TEST FIXTURE) and a lexicon set is named by itself (NETRUNNER, STANDARD) |
 
+### Waiting for the owner's approval: the life of bots (#121)
+
+These Netrunner words are used and **not approved yet**, so they are not in `netrunner-v1.json`, and `lexicon.test.ts` ("every word it has is pinned") fails until
+the owner says yes and they are pinned. The sentences built with them are in `copy.ts`: `constructs`, `decide`, `tasks`, `ledger`, `botArchive`, `migration`,
+`alerts.decision(s)`.
+
+| Slot | Netrunner | Standard | Zen | Why |
+| --- | --- | --- | --- | --- |
+| `entities.task` | GIG, GIGS | TASK, TASKS | TASK, TASKS | what a runner in Night City is hired for |
+| `sections.decisions` | YOUR CALL | DECISIONS | DECISIONS | what waits for the user's word; REQUEST is a chat's |
+| `sections.ledger` | MEMORY | RECORDS | RECORDS | what a construct remembers of its way: decisions, attempts, results |
+| `states.succeeded` | GIG DONE | DONE | DONE | how a life ended |
+| `states.calledOff` | CALLED OFF | CANCELLED | CANCELLED | FLATLINED means that something broke |
+| `states.expired` | OUT OF TIME | EXPIRED | EXPIRED | |
+| `states.replaced` | REPLACED | REPLACED | REPLACED | |
+| `flavor.allQuiet` | ALL QUIET, CHOOM | NOTHING TO DECIDE | NOTHING TO DECIDE | no question is open |
+
+ALLOW ONCE, DECLINE, ANSWER, LATER, BEFORE, AFTER, UNDO and the names of the facts are plain words, the same in every set. What an agent says of its own question
+stands under "own words" with "Not checked by anyone": no set may word it as Deck's advice.
+
 ## Zen set (ZEN-04 #27)
 
 `src/lexicon/sets/zen.ts`: the owner's approved Zen dictionary, and Standard's word for every other
@@ -344,6 +365,7 @@ completeness, grammar, case and search checks.
 | DECK CONFIG: all subsections, ADD NODE | `Prefs.tsx`, `AddHostDialog.tsx`, `Connections.tsx`, `Secrets.tsx`, `RigControl.tsx` | done |
 | DECK CONFIG › OPTICS (#22) | `Appearance.tsx`, `appearanceView.ts` | done; its Netrunner words approved 2026-12-16 |
 | Sign-in, new tab, worktree, repository | `SignInCard.tsx`, `GitHubSignInCard.tsx`, `New*.tsx` | done |
+| Bots: decisions, queue, records, archive, update report (#121) | `BotDecisions.tsx`, `BotDetails.tsx`, `BotArchive.tsx`, `decisions.ts` | done; its Netrunner words wait for approval |
 | System alerts | `notify.ts`, `App.tsx` | done; the native side shows the text it is given |
 | Native errors | `src-tauri` through `native.ts` | Deck's own are reworded, the rest is raw diagnostics |
 | Windows installer | `src-tauri/windows/installer.nsi` | not changed: plain words for people who have not seen Deck yet |
