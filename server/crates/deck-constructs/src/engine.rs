@@ -39,6 +39,10 @@ const STEADY_MS: u64 = 60_000;
 pub const SKIP: &str = "[skip]";
 /// What a bot made by a bot asks for when it asks for nothing else.
 const MADE_BY_BOT: &str = "to run at all: a bot made it";
+/// Bots of a node; more of them would be a mistake of whoever makes them.
+const BOTS: usize = 200;
+/// So long after `drain` the server must be gone, or the bots go on.
+const REPLACED_WITHIN_MS: u64 = 120_000;
 /// Records that wait for a ledger that cannot be written; then the oldest go.
 const NOTES_MAX: usize = 2000;
 
@@ -112,6 +116,18 @@ pub trait Host: Send + Sync + 'static {
         let _ = bot;
         Vec::new()
     }
+    /// Every session `bot` opened whose pane is still there, also one that is
+    /// through, with what its folder holds. Not under the engine's lock either.
+    fn sessions(&self, bot: &str) -> Vec<life::Session> {
+        let _ = bot;
+        Vec::new()
+    }
+    /// Closes the pane of such a session, and nothing else: its conversation
+    /// and its folder stay. A pane that is gone is no error.
+    fn close(&self, bot: &str, pane: &str) -> Result<(), String> {
+        let _ = (bot, pane);
+        Ok(())
+    }
 }
 
 pub(crate) struct Running {
@@ -122,6 +138,12 @@ pub(crate) struct Running {
     stop: Arc<AtomicBool>,
     /// Why the engine ended it, when that is a failure.
     why: Option<String>,
+}
+
+impl Running {
+    pub(crate) fn halt(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What a run is there for.
@@ -135,6 +157,8 @@ pub(crate) enum Does {
     Check,
     /// The event with this key.
     Task(String),
+    /// Asks the source whether the bot's life is over.
+    Done,
 }
 
 pub(crate) struct Live {
@@ -151,7 +175,7 @@ pub(crate) struct Live {
 }
 
 impl Live {
-    fn open(bot: Bot) -> Result<Live, String> {
+    pub(crate) fn open(bot: Bot) -> Result<Live, String> {
         let dir = bot.dir.clone();
         Ok(Live {
             bot,
@@ -212,6 +236,10 @@ pub struct Engine {
     /// so that none gets into the ledger.
     secrets: Mutex<Vec<(String, String)>>,
     ended: Condvar,
+    /// The bots that left (`life`). Taken after `bots`, never before.
+    pub(crate) archive: Mutex<life::Archive>,
+    /// Until then nothing starts: the server is about to be replaced.
+    resting_ms: AtomicU64,
     /// Folders that hold no readable bot, with the reason.
     broken: Vec<(String, String)>,
     /// Counts changes, so a client knows whether its picture is current.
@@ -409,7 +437,11 @@ impl Engine {
                 Err(reason) => broken.push((name, reason)),
             }
         }
+        let (archive, unread) = life::Archive::open(ledger::beside(&root, "archive"), owner);
+        broken.extend(unread);
         Ok(Arc::new(Engine {
+            archive: Mutex::new(archive),
+            resting_ms: AtomicU64::new(0),
             owner: owner.into(),
             ledger: Ledger::open(ledger::beside(&root, "ledger")),
             migration: Mutex::new(Kept::load(root.join(migrate::FILE))?),
@@ -538,6 +570,12 @@ impl Engine {
         }
     }
 
+    /// Records that could not be written yet.
+    pub(crate) fn notes_left(&self) -> bool {
+        let notes = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        !notes.is_empty()
+    }
+
     /// What a run brought about: on disk before the bot's state says it is through.
     fn result(&self, p: &Pass, op: String, text: &str, target: Option<&str>) {
         let mut r = self.record_of(&p.who, "result", text);
@@ -614,8 +652,51 @@ impl Engine {
         self.ledger.flush();
     }
 
+    /// The server is about to be replaced: nothing new starts, and what runs
+    /// has `at_most` to come to its end by itself. The names of those that did
+    /// not: `shutdown` cuts them. Should the server stay after all, `go_on`
+    /// or a few minutes end this.
+    pub fn drain(&self, at_most: Duration) -> Vec<String> {
+        let until = Instant::now() + at_most;
+        let mut bots = self.lock();
+        let ms = at_most.as_millis() as u64 + REPLACED_WITHIN_MS;
+        self.resting_ms
+            .store(self.host.now_ms() + ms, Ordering::Relaxed);
+        loop {
+            // A listener never ends by itself, and nothing is lost with it.
+            let busy: Vec<String> = bots
+                .values()
+                .filter(|l| !l.runs.is_empty())
+                .map(|l| l.bot.spec.name.clone())
+                .collect();
+            let left = until.saturating_duration_since(Instant::now());
+            if busy.is_empty() || left.is_zero() {
+                drop(bots);
+                self.write_notes();
+                self.ledger.flush();
+                return busy;
+            }
+            bots = self
+                .ended
+                .wait_timeout(bots, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    pub fn go_on(&self) {
+        self.resting_ms.store(0, Ordering::Relaxed);
+    }
+
+    fn rests(&self) -> bool {
+        self.host.now_ms() < self.resting_ms.load(Ordering::Relaxed)
+    }
+
     /// Room for so many more runs on this node.
     pub(crate) fn room(&self, bots: &BTreeMap<String, Live>) -> usize {
+        if self.rests() {
+            return 0;
+        }
         PASSES.saturating_sub(bots.values().map(|l| l.runs.len()).sum())
     }
 
@@ -624,9 +705,14 @@ impl Engine {
         if self.down.load(Ordering::Relaxed) {
             return;
         }
-        self.start_due(now);
+        if self.rests() {
+            self.write_notes();
+            return;
+        }
         // Each with the lock for itself, and only as long as it needs it.
+        // First what ends: no round starts in the second its time is over.
         life::tick(self, now);
+        self.start_due(now);
         hold::tick(self, now);
         queue::tick(self, now);
         migrate::tick(self, now);
@@ -669,7 +755,7 @@ impl Engine {
                     _ => {}
                 }
             }
-            let check = due && !live_trigger;
+            let check = due && !live_trigger && life::may_look(live);
             let free = live.runs.values().all(|r| r.who.task.is_some());
             if (check || work) && free && room > 0 {
                 room -= 1;
@@ -714,6 +800,7 @@ impl Engine {
                 Does::Listen => engine.listen(&pass),
                 Does::Round { check } => engine.round(&pass, *check),
                 Does::Check => drop(engine.look(&pass)),
+                Does::Done => life::looked(&engine, &pass.who, engine.ask_done(&pass)),
                 Does::Task(key) if pass.spec.whole().is_some() => engine.whole(&pass, Some(key)),
                 Does::Task(key) => engine.work(&pass, Some(key)),
             }));
@@ -843,7 +930,10 @@ impl Engine {
                             l.bot.note_done(&event.key);
                         } else {
                             match l.bot.take(event) {
-                                Taken::New => *found += 1,
+                                Taken::New => {
+                                    life::news(l);
+                                    *found += 1;
+                                }
                                 Taken::Known => {}
                                 Taken::Full => room = false,
                             }
@@ -1001,7 +1091,9 @@ impl Engine {
                         pid: None,
                         born: None,
                     });
-                    l.sessions.told(task)
+                    let told = [life::tells(&p.spec), l.sessions.told(task)];
+                    let told: Vec<String> = told.into_iter().flatten().collect();
+                    (!told.is_empty()).then(|| told.join("\n\n"))
                 })
                 .map_err(AskError::Failed)?;
             self.host.work_in(&whole, &p.stop)
@@ -1064,8 +1156,8 @@ impl Engine {
                         run.notes.push(said.text.chars().take(2000).collect());
                     }
                     self.keep_run(&mut l.bot, p, run);
+                    life::said(l, &p.who, &said.end, now);
                     match (&said.end, task) {
-                        (said::End::Done(evidence), _) => life::done(l, &p.who, evidence, now),
                         (said::End::Hold { id, question }, _) => {
                             hold::question(l, &p.who, id.as_deref(), question, now)
                         }
@@ -1228,11 +1320,18 @@ impl Engine {
                     );
                 }
             }
+            let did = matches!(fate, Fate::Through(_));
             match fate {
                 Fate::Through(note) | Fate::Nothing(note) => {
                     run.events += 1;
                     run.notes.push(format!("{key}: {note}"));
-                    let _ = self.with(&p.who.bot, |l| l.bot.through(&key));
+                    let now = self.host.now_ms();
+                    let _ = self.with(&p.who.bot, |l| {
+                        if did {
+                            life::worked(l, &p.who, now);
+                        }
+                        l.bot.through(&key);
+                    });
                 }
                 Fate::Waits(reason) => {
                     // The same would hold for every other one.
@@ -1507,7 +1606,7 @@ impl Engine {
 
     /// Tries a version without writing anything outside: the check with its
     /// real secrets, Claude on one event, never `act`. In the background.
-    fn trial(
+    pub(crate) fn trial(
         self: &Arc<Self>,
         id: &str,
         version: u32,
@@ -1521,6 +1620,13 @@ impl Engine {
             .map_err(invalid)?;
         let mut bots = self.lock();
         let live = bots.get_mut(id).ok_or_else(|| missing(id))?;
+        life::may_change(live, "trial", now)?;
+        if self.rests() {
+            return Err((
+                "busy",
+                "the server is being updated: try again in a moment".into(),
+            ));
+        }
         if live.bot.state.trial.state == "running" {
             return if live.bot.state.trial.version == version {
                 Ok(())
@@ -1729,6 +1835,16 @@ impl Engine {
                 return Ok(json!({ "spec": spec, "problems": self.problems(&spec) }));
             }
             "create" => return self.create(params, now),
+            // Asked by whoever replaces the server, another process maybe.
+            "update.drain" => {
+                let s = params.get("wait_s").and_then(Value::as_u64).unwrap_or(60);
+                let left = self.drain(Duration::from_secs(s.min(60)));
+                return Ok(json!({ "running": left }));
+            }
+            "update.cancel" => {
+                self.go_on();
+                return Ok(json!({}));
+            }
             _ => {}
         }
         // Each part answers for its own methods.
@@ -1744,6 +1860,9 @@ impl Engine {
             return answer;
         }
         let id = text(params, "id")?;
+        if !matches!(method, "get" | "history" | "files") && life::holds(self, id) {
+            return Err(life::refusal(self, id));
+        }
         match method {
             "delete" => return self.delete(id, params),
             "trial" => {
@@ -1805,6 +1924,7 @@ impl Engine {
             if live.bot.meta.arriving {
                 return Err(("moving", "the bot is being moved here".into()));
             }
+            life::may_change(live, method, now)?;
             self.change(live, method, params, now)?;
             live.bot.meta.revision += 1;
             live.save().map_err(internal)?;
@@ -1855,6 +1975,18 @@ impl Engine {
             }
             "pause" | "stop" => {
                 live.halt();
+                if method == "stop" && live.bot.state.desired != Desired::Stopped {
+                    // No end: it can be started again.
+                    self.note(Record {
+                        at_ms: now,
+                        kind: "decision".into(),
+                        bot: Some(live.bot.meta.id.clone()),
+                        bot_name: Some(live.bot.spec.name.clone()),
+                        bot_version: Some(live.bot.meta.version),
+                        text: "stopped by hand".into(),
+                        ..Default::default()
+                    });
+                }
                 let s = &mut live.bot.state;
                 s.desired = if method == "pause" {
                     Desired::Paused
@@ -1951,8 +2083,12 @@ impl Engine {
                         "the bot is not running, so the event was not taken".into(),
                     ));
                 }
-                if live.bot.take(e) == Taken::Full {
-                    return Err(("busy", "too many events wait to be worked through".into()));
+                match live.bot.take(e) {
+                    Taken::New => life::news(live),
+                    Taken::Known => {}
+                    Taken::Full => {
+                        return Err(("busy", "too many events wait to be worked through".into()))
+                    }
                 }
             }
             "update" => self.update(live, params)?,
@@ -2072,6 +2208,14 @@ impl Engine {
         Ok(())
     }
 
+    /// One more bot fits; those that ended do not count.
+    pub(crate) fn has_place(&self, bots: &BTreeMap<String, Live>) -> Result<(), Refusal> {
+        if bots.values().filter(|l| !life::is_ended(l)).count() >= BOTS {
+            return Err(("too_many", format!("this node already holds {BOTS} bots")));
+        }
+        Ok(())
+    }
+
     fn create(self: &Arc<Self>, params: &Value, now: u64) -> Answer {
         let request = text(params, "request_id")?;
         let spec = Spec::parse(params.get("spec").cloned().unwrap_or_default()).map_err(invalid)?;
@@ -2083,17 +2227,17 @@ impl Engine {
             let had = bots
                 .values()
                 .find(|l| l.bot.meta.request_id == request)
-                .map(|l| l.bot.meta.id.clone());
+                .map(|l| l.bot.meta.id.clone())
+                .or_else(|| life::made_by(self, request));
             match had {
                 Some(id) => id,
                 None => {
-                    if bots.len() >= 200 {
-                        return Err(("too_many", "this node already holds 200 bots".into()));
-                    }
+                    self.has_place(&bots)?;
                     let mut n = now;
                     let id = loop {
                         let id = format!("bot-{:x}", n);
-                        if !bots.contains_key(&id) && !self.root.join(&id).exists() {
+                        let free = !bots.contains_key(&id) && !life::holds(self, &id);
+                        if free && !self.root.join(&id).exists() {
                             break id;
                         }
                         n += 1;
@@ -2277,7 +2421,11 @@ impl Engine {
         let (bots, holds) = {
             let bots = self.lock();
             let holds: usize = bots.values().map(hold::open).sum();
-            let all: Vec<Value> = bots.values().map(|l| summary(l, &nexts)).collect();
+            let all: Vec<Value> = bots
+                .values()
+                .filter(|l| life::listed(l))
+                .map(|l| summary(l, &nexts))
+                .collect();
             (all, holds)
         };
         let broken: Vec<Value> = self
@@ -2292,30 +2440,39 @@ impl Engine {
     }
 
     pub(crate) fn read<T>(&self, id: &str, f: impl FnOnce(&Bot) -> T) -> Result<T, Refusal> {
-        self.lock()
-            .get(id)
-            .map(|l| f(&l.bot))
-            .ok_or_else(|| missing(id))
+        self.read_live(id, |l| f(&l.bot))
     }
 
+    /// Also one that was put away: that is read from the disk.
     pub(crate) fn read_live<T>(&self, id: &str, f: impl FnOnce(&Live) -> T) -> Result<T, Refusal> {
-        self.lock().get(id).map(f).ok_or_else(|| missing(id))
+        let bots = self.lock();
+        if let Some(live) = bots.get(id) {
+            return Ok(f(live));
+        }
+        drop(bots);
+        life::stored(self, id)
+            .map(|l| f(&l))
+            .ok_or_else(|| missing(id))
     }
 
     pub(crate) fn get(&self, id: &str) -> Answer {
         let nexts = self.ledger.nexts();
-        let bots = self.lock();
-        let live = bots.get(id).ok_or_else(|| missing(id))?;
-        let b = &live.bot;
-        let mut v = summary(live, &nexts);
-        v["spec"] = json!(b.spec);
-        v["versions"] = b
+        self.read_live(id, |live| details(live, &nexts))
+    }
+}
+
+/// All a client is told of one bot.
+fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
+    let b = &live.bot;
+    let mut v = summary(live, nexts);
+    v["spec"] = json!(b.spec);
+    v["versions"] = b
             .versions()
             .into_iter()
             .map(|n| json!({ "version": n, "tested": b.state.tested.contains(&n), "asks": b.state.asks.get(&n), "runs": n == b.meta.version }))
             .collect();
-        v["trial"] = json!(b.state.trial);
-        v["events"] = b
+    v["trial"] = json!(b.state.trial);
+    v["events"] = b
             .state
             .events
             .iter()
@@ -2327,22 +2484,21 @@ impl Engine {
                 })
             })
             .collect();
-        v["runs"] = live
-            .runs
-            .values()
-            .map(|r| json!({ "run": r.who.run, "task": r.who.task, "since_ms": r.since_ms }))
-            .collect();
-        v["parent"] = json!(b.meta.parent);
-        v["request_id"] = json!(b.meta.request_id);
-        v["made_by"] = json!(b.meta.made_by);
-        v["created_ms"] = json!(b.meta.created_ms);
-        Ok(v)
-    }
+    v["runs"] = live
+        .runs
+        .values()
+        .map(|r| json!({ "run": r.who.run, "task": r.who.task, "since_ms": r.since_ms }))
+        .collect();
+    v["parent"] = json!(b.meta.parent);
+    v["request_id"] = json!(b.meta.request_id);
+    v["made_by"] = json!(b.meta.made_by);
+    v["created_ms"] = json!(b.meta.created_ms);
+    v
 }
 
 impl Live {
     /// The listener of the version before ends; the next tick starts the new one.
-    fn restart_listener(&self) {
+    pub(crate) fn restart_listener(&self) {
         if let Some(l) = &self.listener {
             l.stop.store(true, Ordering::Relaxed);
         }

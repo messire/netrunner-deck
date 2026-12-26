@@ -233,8 +233,33 @@ pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(err)?;
     f.sync_all().map_err(err)?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(err)
+    std::fs::rename(&tmp, path).map_err(err)?;
+    wrote(path);
+    Ok(())
 }
+
+/// Something is on disk now. A test looks at every such moment: what if the
+/// node went down here?
+#[cfg(not(test))]
+pub(crate) fn wrote(_: &Path) {}
+
+#[cfg(test)]
+pub(crate) fn wrote(path: &Path) {
+    let on: Vec<_> = {
+        let all = WROTE.lock().unwrap();
+        all.iter()
+            .filter(|(root, _)| path.starts_with(root))
+            .map(|(_, f)| f.clone())
+            .collect()
+    };
+    on.iter().for_each(|f| f());
+}
+
+#[cfg(test)]
+pub(crate) type OnWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
+#[cfg(test)]
+pub(crate) static WROTE: std::sync::Mutex<Vec<(PathBuf, OnWrite)>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;

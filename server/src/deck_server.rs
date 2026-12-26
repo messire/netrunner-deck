@@ -236,10 +236,28 @@ fn start_self_update() {
 /// After the binary was replaced: hand over live (Unix) or restart on it
 /// (Windows).
 fn handoff(exe: &std::path::Path) -> Result<(), String> {
-    if cfg!(windows) {
+    rest_bots();
+    let done = if cfg!(windows) {
         restart_on(exe)
     } else {
         live_handoff(exe)
+    };
+    if done.is_err() {
+        // This server stays.
+        let _ = request("deck.construct.update.cancel");
+    }
+    done
+}
+
+/// The bots start nothing new, and what runs has a minute to come to its end:
+/// a write that is cut would have to be looked up afterwards. By the socket,
+/// because `deck-server update` is another process than the server.
+fn rest_bots() {
+    let line = r#"{"id":"deck-server:update","method":"deck.construct.update.drain","params":{"wait_s":60}}"#;
+    let left = send_line(line).and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
+    let left = left.and_then(|r| r.pointer("/result/running")?.as_array().cloned());
+    if let Some(left) = left.filter(|l| !l.is_empty()) {
+        tracing::info!(?left, "bots that are cut by the update");
     }
 }
 

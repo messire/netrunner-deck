@@ -73,7 +73,8 @@ and the user allows such a bot's rights on its card before it is tried.
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
 | `authors` | contract 2: only events of these authors are taken |
 | `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words |
-| `life`, `queue`, `work.done` | contract 2: how long it lives, and its events as tasks. Only on a node whose `features` name `life` and `queue`; elsewhere it does not start |
+| `life`, `work.done` | contract 2: [how long it lives](#how-long-it-lives). Only on a node whose `features` name `life`; elsewhere it does not start |
+| `queue` | contract 2: its events as tasks. Only on a node whose `features` name `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
 
 ## The programs
@@ -221,6 +222,46 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 * All a round started ends with it, also what made a session of its own. Work that takes longer goes to
   `deck-server work start`: that session is the bot's, and the user sees it.
 
+## How long it lives
+
+`trigger` says when it runs, `life` how long (contract 2). Without `life` it lives until the user stops it.
+
+```json
+"life": { "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged and deployed",
+          "deadline": "2027-01-31T18:00:00Z", "end": "archive" },
+"work": { "check": ["python3", "check.py"], "done": ["python3", "done.py"] }
+```
+
+| `kind` | It ends |
+|---|---|
+| `once` | after the first round that did its work. An empty check, `[skip]`, a question and a failure are none. With `check` it needs `backfill: true` |
+| `until` | when the source says twice that `condition` is true of `id`, or that it was cancelled. Needs `work.done` or a whole Claude Code. A `deadline` beside it ends it without success |
+| `deadline` | at that time: with success when nothing was open |
+| `persistent` | never by itself. That one task is through does not end it |
+
+`end`: `stop` (it stays in the list), `archive` (out of the list), `dispose` (its folder goes to the archive too). Nothing is ever deleted.
+
+**`done`** gets `{life, cursor, config, trial, now_ms}`, asks the source and prints one line; a whole Claude Code ends its last message with the
+same after `[done]` (it is told how):
+
+`{"id": "acme/app#12", "state": "done|open|cancelled|unknown", "version": "9f3c", "proof": {"url": "..."}, "children_open": 0, "undelivered": 0}`
+
+* `version`: which state of it was seen (a revision, the time of its last change). `proof`: what was seen. `children_open`: work that belongs to it and is
+  not through. `undelivered`: results and messages that were promised and not sent.
+* `done` counts only with the `id` of the spec, a proof, and both numbers given and 0. No access, an error, an empty list, silence or
+  another assignee is `unknown`: the bot goes on. Print `unknown` when in doubt.
+* It is asked after a round that worked, at most every 10 minutes; what it said must hold at the second look, 5 minutes later, with the same
+  `version`. An event or work in between, or a thing opened again, and it starts anew.
+* While events (unknown and failed ones too), questions, sessions or a yes of the user are open, only a deadline ends a bot.
+
+The server ends it, without any client: nothing new starts, what runs comes to its end, the result, the proof and what stayed open go into the
+ledger, then its own processes, the panes of its sessions and its schedule go. When the ledger cannot be written, nothing is released. What nobody
+committed in the folder of a session stays there, and the ledger names it.
+
+`construct archive [WORDS]` lists what ended and how; `show`, `history` and `files` work there too. `construct restore ID` brings one back, stopped: its trial
+runs again, then `start`. When the thing is still done, or the deadline past, give it another `life` before that, or it ends again after two looks.
+`stop` is no end: `start` goes on.
+
 ## What it did and why
 
 Every node keeps a ledger of its bots: runs that did something, results, and what their sessions noted. It outlives the history of 200 runs and the bot.
@@ -241,7 +282,8 @@ A round cannot approve rights, answer for the user or switch ICE, and a bot it m
 * More rights than before wait for the user's ALLOW on the card.
 * Back: `construct use ID --version N`. What was written outside stays written. A version of
   another `state_format` is refused.
-* `construct move ID --to NAME`: the copy there is tried first, then the old one stops, hands over its
+* `construct move ID --to NAME`: its life, tasks, open questions and what it knows go along; a yes the user gave to a call does not. A node or a Deck too old for
+  that is refused with the reason. The copy there is tried first, then the old one stops, hands over its
   cursor and the keys of what is done, and only then the new one starts.
 * Before `delete --confirm` tell the user what `delete` says would be lost.
 

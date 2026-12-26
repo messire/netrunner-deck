@@ -317,6 +317,7 @@ impl Ledger {
         let (segment, offset) = (inner.segment, inner.len);
         inner.len += line.len() as u64;
         inner.index(&r, segment, offset, line.len());
+        crate::store::wrote(&self.dir);
         Ok(Some(r.seq))
     }
 
