@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ledger::{self, Ledger, Record};
+use crate::release::Target;
 use crate::run::{has_program, End, Job, Outcome};
 use crate::runs::{self, RunRef, Runs, Sign};
 use crate::said;
@@ -343,6 +344,9 @@ pub(crate) fn invalid(e: impl Into<String>) -> Refusal {
 }
 pub(crate) fn internal(e: impl Into<String>) -> Refusal {
     ("internal_error", e.into())
+}
+fn target(params: &Value) -> Result<Target, Refusal> {
+    serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))
 }
 pub(crate) fn text<'a>(params: &'a Value, name: &str) -> Result<&'a str, Refusal> {
     params
@@ -867,6 +871,11 @@ impl Engine {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// The bots that would stand still on the build `to`, by name.
+    pub fn stand_still(&self, to: &Target) -> Vec<String> {
+        migrate::look_back(self, to)
     }
 
     pub fn go_on(&self) {
@@ -2163,8 +2172,8 @@ impl Engine {
                 self.go_on();
                 return Ok(json!({}));
             }
-            // An older build comes, which reads contract 1 only.
-            "update.back" => return migrate::back(self),
+            // A build comes that reads less of the bots; without parameters: contract 1 only.
+            "update.back" => return migrate::back(self, &target(params)?),
             _ => {}
         }
         // Each part answers for its own methods.

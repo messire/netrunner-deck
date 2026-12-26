@@ -415,6 +415,8 @@ export function buildWording(t: Terms) {
       oldNode: "OLDER BUILD · UPDATES ITSELF, THEN JOINS THE CHANNEL",
       deckEffect: "Deck closes, installs and starts again",
       nodeEffect: `${runs} keep going`,
+      botsStop: (names: string) => `It cannot read these bots; they stand still until a newer release is back: ${names}`,
+      botsClosed: (why: string) => `The bots could not be made ready for it; those it cannot read stand still until a newer release is back: ${why}`,
     },
 
     daemons: {

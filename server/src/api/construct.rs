@@ -527,6 +527,12 @@ pub(crate) fn stop() {
     }
 }
 
+/// The bots that would stand still on `build`, by name.
+pub(crate) fn stand_still(build: &deck_constructs::release::Target) -> Vec<String> {
+    let engine = ENGINE.get();
+    engine.map(|e| e.stand_still(build)).unwrap_or_default()
+}
+
 type Answer = Result<Value, (String, String)>;
 
 /// `peer`: who is at the other end, for the ledger.

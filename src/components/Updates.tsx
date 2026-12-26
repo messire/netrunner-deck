@@ -2,7 +2,7 @@ import { For, Show, onMount, type JSX } from "solid-js";
 import { Warn, type Rigs } from "./RigControl";
 import type { RigPhase } from "../rig";
 import { labelOf, type ServerView } from "../servers";
-import { checkError, nodeBuild, nodeNote, nodeOffer, type Channel, type DeckUpdate, type Offer } from "../updates";
+import { botsNote, checkError, nodeBuild, nodeNote, nodeOffer, offerNote, type Channel, type DeckUpdate, type Offer } from "../updates";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Button, createArmed } from "../ui";
@@ -25,7 +25,7 @@ export interface Updates {
 }
 
 /** One program: what runs, what its channel offers, and the button for it (two clicks). */
-function Row(p: { name: string; build: string; note: string; hint?: string | null; offer: Offer | null; effect: string; block?: string | null; phase?: RigPhase; onInstall: () => void }): JSX.Element {
+function Row(p: { name: string; build: string; note: string; hint?: string | null; offer: Offer | null; effect: string; block?: string | null; warn?: string | null; phase?: RigPhase; onInstall: () => void }): JSX.Element {
   const arming = createArmed<"install">();
   const armed = () => arming.is("install");
   const busy = () => p.phase?.state === "rebooting";
@@ -36,6 +36,7 @@ function Row(p: { name: string; build: string; note: string; hint?: string | nul
       <div class="rig-who">
         <span class="nm">{p.name}</span>
         <span class="micro">{[p.build, p.block, armed() && !busy() && p.effect].filter(Boolean).join(" · ")}</span>
+        <Show when={p.warn}><span class="micro">{p.warn}</span></Show>
       </div>
       <Show when={busy() || failed() || (p.phase?.state === "restored" && !p.offer)} fallback={
         <Show when={p.offer} fallback={<span class="micro" title={p.hint ?? undefined}>{p.note}</span>}>
@@ -58,6 +59,7 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
   const u = p.updates;
   onMount(() => u.check());
   const deckPhase = (): RigPhase | undefined => (u.deck().installing ? { state: "rebooting" } : undefined);
+  const after = (id: string) => { const ph = u.phase(id); return ph?.state === "restored" ? botsNote(ph.bots) : null; };
   return (
     <>
       <div class="chat-defaults">
@@ -79,6 +81,7 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
           const online = () => s.status.state === "online";
           return (
             <Row name={labelOf(s)} build={nodeBuild(info())} offer={online() ? nodeOffer(info()) : null} phase={u.phase(s.id)}
+              warn={after(s.id) ?? (online() ? offerNote(info()) : null)}
               effect={info()?.os === "windows" ? wording.rig.noteWindows : wording.updates.nodeEffect}
               note={nodeNote(online(), info())} hint={info()?.update?.error} onInstall={() => u.installNode(s.id)} />
           );

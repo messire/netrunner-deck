@@ -327,7 +327,7 @@ fn update_by_server() -> Option<Result<String, String>> {
     if let Some(why) = reply["error"]["message"].as_str() {
         return Some(Err(why.to_string()));
     }
-    let mut silent = 0;
+    let (mut silent, mut bots) = (0, None);
     // Neither at work nor through for so long: nobody comes any more.
     while silent < 240 {
         std::thread::sleep(std::time::Duration::from_millis(500));
@@ -336,8 +336,10 @@ fn update_by_server() -> Option<Result<String, String>> {
             silent += 1;
             continue;
         };
+        bots = self_update::bots_said(&now["update"]).or(bots);
         if let Some(done) = self_update::watched(&was, &now) {
-            return Some(done);
+            let more = bots.map(|b| format!("\n{b}")).unwrap_or_default();
+            return Some(done.map(|said| said + &more));
         }
         silent = if now["update"]["installing"] == true {
             0
@@ -360,7 +362,10 @@ fn update_now() -> io::Result<()> {
     match self_update::install(&exe, &handoff) {
         Ok(self_update::Outcome::UpToDate(c)) => println!("deck-server is up to date ({c})"),
         Ok(self_update::Outcome::Updated { from, to }) => {
-            println!("deck-server updated {from} -> {to}")
+            println!("deck-server updated {from} -> {to}");
+            if let Some(bots) = self_update::bots_said(&self_update::status()) {
+                println!("{bots}");
+            }
         }
         Err(err) => return Err(io::Error::other(err)),
     }

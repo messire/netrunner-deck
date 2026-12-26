@@ -18,6 +18,7 @@ pub mod place;
 pub mod postmortem;
 pub mod queue;
 pub mod relay;
+pub mod release;
 pub mod run;
 pub mod runs;
 pub mod said;
