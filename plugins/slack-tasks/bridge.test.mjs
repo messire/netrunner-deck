@@ -635,6 +635,8 @@ describe("the bridge's own phrases", () => {
     rmSync(at(`${ID}.answered`));
     deck.asked = null;
     slack.post = busy;
+    // A look may have seen the answer: then the rest is counted anew.
+    await becomesDue("silent");
     await until("refused again", () => slack.said().length === 2 && !marks("silent").includes(`${ID}.silent-sending`));
     slack.post = null;
     writeFileSync(at(`${ID}.answered`), "");
