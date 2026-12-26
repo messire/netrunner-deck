@@ -3,14 +3,17 @@
 //! keeps the settings file and which sessions are locked.
 //!
 //! * `deck.guard.check {pane_id, tool_name, tool_input, cwd?, session_id?,
-//!   run?}` →
+//!   run?, bot?}` →
 //!   `{decision: allow|deny|ask, rule, reason}`; asked by `deck-server
 //!   guard`, the `PreToolUse` hook of every headless `claude`. A deny locks
 //!   the pane: then only reading tools pass until the user writes in it
 //!   (`deck.agent.send` from Deck, not from another agent) or Deck unlocks it.
 //!   `run` is the token of a bot's run (`DECK_CONSTRUCT_RUN`): a deny locks
-//!   that run until it ends. Where ICE would ask, and the session works for a
-//!   bot (its run, or one that run opened), the engine of the bots holds the
+//!   that run until it ends; `bot` is whose it is. A bot of before contract 2
+//!   (`deck_constructs::store::as_before`) is refused that one call only.
+//!   Where ICE would ask, and the session works for a
+//!   bot (its run, or one that run opened and the
+//!   user has not written in), the engine of the bots holds the
 //!   call for the user or lets through what the user allowed
 //!   (`deck_constructs::hold`). `spool: true` in the answer: there is no
 //!   engine yet, and the hook writes the call down for it.
@@ -65,6 +68,8 @@ struct Caller<'a> {
     pane: Option<&'a str>,
     /// The token of a bot's run.
     run: Option<&'a str>,
+    /// Whose run, as the hook has it.
+    bot: Option<&'a str>,
     cwd: Option<&'a str>,
     session: Option<&'a str>,
 }
@@ -72,10 +77,13 @@ struct Caller<'a> {
 /// The decision for one call; a deny locks its caller.
 fn check(by: &Caller, tool: &str, input: &Value) -> Value {
     // Known by its token alone: also when the engine is not up (an update).
-    let who = if by.run.is_some() {
-        Who::Run
-    } else {
-        Who::Chat
+    let who = match by.run {
+        None => Who::Chat,
+        Some(token) => match (run_of(token), by.bot) {
+            (Some(r), _) => of_run(crate::api::construct::as_before(&r.bot, Some(r.version))),
+            (None, Some(bot)) => of_run(crate::api::construct::as_before(bot, None)),
+            (None, None) => Who::Run,
+        },
     };
     let key = by.run.or(by.pane);
     if tool == guard::QUESTION && by.run.is_none() {
@@ -106,6 +114,14 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
     verdict.to_json()
 }
 
+pub(crate) fn of_run(old: bool) -> Who {
+    if old {
+        Who::OldRun
+    } else {
+        Who::Run
+    }
+}
+
 fn run_of(token: &str) -> Option<RunRef> {
     crate::api::construct::run_of(token)
 }
@@ -115,7 +131,7 @@ fn run_of(token: &str) -> Option<RunRef> {
 fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Value {
     let behind = match by.run {
         Some(_) => None,
-        None => by.pane.and_then(crate::api::construct::run_behind),
+        None => by.pane.and_then(crate::api::construct::asks_for),
     };
     if by.run.is_none() && behind.is_none() {
         return asks.to_json();
@@ -169,9 +185,9 @@ pub(crate) fn away(asks: &Verdict) -> Verdict {
 }
 
 /// A session that a bot opened asks its user: the question is the bot's.
-/// `None`: it works for no bot.
+/// `None`: it works for no bot, or the user writes there.
 fn wonders(pane: &str, input: &Value) -> Option<String> {
-    let run = crate::api::construct::run_behind(pane)?;
+    let run = crate::api::construct::asks_for(pane)?;
     Some(match crate::api::construct::engine() {
         Some(engine) => hold::wonders(engine, &run, pane, input),
         None => {
@@ -181,12 +197,12 @@ fn wonders(pane: &str, input: &Value) -> Option<String> {
 }
 
 /// What ICE says of a bot's call now.
-pub(crate) fn of_a_bot(tool: &str, input: &Value) -> Ice {
+pub(crate) fn of_a_bot(old: bool, tool: &str, input: &Value) -> Ice {
     let config = config();
     if !config.enabled {
         return Ice::Off;
     }
-    let v = guard::check_for(Who::Run, &config, tool, input, false);
+    let v = guard::check_for(of_run(old), &config, tool, input, false);
     match v.action {
         None => Ice::Passes,
         Some(Action::Deny) => Ice::Forbids,
@@ -352,6 +368,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     let by = Caller {
         pane,
         run: word("run"),
+        bot: word("bot"),
         cwd: word("cwd"),
         session: word("session_id"),
     };

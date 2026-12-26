@@ -16,12 +16,12 @@ use deck_agent::guard;
 use deck_constructs::hold::{self, Spooled};
 use serde_json::{json, Value};
 
-fn ask_server(pane: Option<&str>, run: Option<&str>, call: &Value) -> Option<Value> {
+fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) -> Option<Value> {
     let line = json!({
         "id": "deck-guard",
         "method": "deck.guard.check",
         "params": {
-            "pane_id": pane, "run": run, "tool_name": call["tool_name"], "tool_input": call["tool_input"],
+            "pane_id": pane, "bot": run.map(|r| &r.0), "run": run.map(|r| &r.1), "tool_name": call["tool_name"], "tool_input": call["tool_input"],
             "cwd": call["cwd"], "session_id": call["session_id"],
         },
     })
@@ -53,7 +53,7 @@ fn verdict_of(v: &Value) -> guard::Verdict {
 fn spool(pane: Option<String>, call: &Value, input: &Value, asks: &guard::Verdict) -> bool {
     let own = deck_constructs::runs::whose();
     let pane = pane.filter(|_| own.is_none());
-    let behind = || crate::api::construct::run_behind(pane.as_deref()?);
+    let behind = || crate::api::construct::asks_for(pane.as_deref()?);
     let Some(run) = own.or_else(behind) else {
         return false;
     };
@@ -93,13 +93,8 @@ pub(crate) fn run() -> i32 {
     let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .ok()
         .filter(|p| !p.is_empty());
-    let run = deck_constructs::runs::here().map(|(_, token)| token);
-    let who = if run.is_some() {
-        guard::Who::Run
-    } else {
-        guard::Who::Chat
-    };
-    let verdict = match ask_server(pane.as_deref(), run.as_deref(), &call) {
+    let run = deck_constructs::runs::here();
+    let verdict = match ask_server(pane.as_deref(), run.as_ref(), &call) {
         Some(reply) => {
             let verdict = verdict_of(&reply);
             if reply["spool"] == json!(true) {
@@ -108,6 +103,12 @@ pub(crate) fn run() -> i32 {
             verdict
         }
         None => {
+            let who = match &run {
+                Some((bot, _)) => {
+                    crate::api::guard::of_run(crate::api::construct::as_before(bot, None))
+                }
+                None => guard::Who::Chat,
+            };
             let verdict = guard::check_for(who, &crate::api::guard::config(), tool, &input, false);
             let asks = verdict.action == Some(guard::Action::Ask);
             if asks && spool(pane, &call, &input, &verdict) {

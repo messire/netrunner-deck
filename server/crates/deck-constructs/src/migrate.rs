@@ -1398,10 +1398,12 @@ fn write(live: &mut Live, life: Option<Life>) -> Result<u32, String> {
     if last > live.bot.meta.version
         && live.bot.spec_of(last).is_ok_and(|s| s == spec)
         && live.bot.files(last) == files
+        && live.bot.as_before(last)
     {
         return Ok(last);
     }
     live.bot.write_version(last + 1, &spec, &files)?;
+    live.bot.mark_as_before(last + 1)?;
     live.bot.meta.last_version = last + 1;
     if let Err(e) = live.bot.save_meta() {
         live.bot.meta.last_version = last;

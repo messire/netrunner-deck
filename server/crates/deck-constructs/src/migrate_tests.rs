@@ -116,6 +116,10 @@ impl Node {
         self.host.now.fetch_add(1000, Ordering::Relaxed);
         id
     }
+    /// Does ICE take this version for one of before?
+    fn old(&self, id: &str, version: u32) -> bool {
+        self.e().read(id, |b| b.as_before(version)).unwrap()
+    }
     fn told(&self) -> Vec<Value> {
         ledger_of(self, "migration")
     }
@@ -364,6 +368,7 @@ fn a_crash_after_any_write_loses_no_bot_and_moves_none_twice() {
                 "write {k}: {v}"
             );
             assert_eq!(v["versions"].as_array().unwrap().len(), 2, "write {k}");
+            assert!(m.old(id, 2), "write {k}");
         }
         assert_eq!(m.ends(&same)["outcome"], "replaced", "write {k}");
         let s = m.e().read(&one, |b| b.state.clone()).unwrap();
@@ -895,4 +900,57 @@ fn a_long_outage_of_claude_does_not_make_duplicates_two() {
     }
     assert_eq!(n.moved(&same)["class"], "duplicate", "{:#}", n.moved(&same));
     n.ends(&same);
+}
+
+/// What ICE asks at every call of a round: is this a bot of before?
+#[test]
+fn what_the_migration_made_stays_one_of_before_and_what_is_written_later_does_not() {
+    let mut n = home();
+    sorts(&n);
+    let id = n.claude("Reviews", "/review");
+    let mut s = spec();
+    (s["contract"], s["life"]) = (json!(2), json!({ "kind": "persistent", "end": "stop" }));
+    s["name"] = json!("Born new");
+    let born = n.started(s);
+    assert!(n.old(&id, 1) && !n.old(&born, 1));
+    // One that was cut before it had its number is no such version later.
+    let two = n.e().read(&id, |b| (b.mark_as_before(2), b.dir.clone()));
+    let (marked, dir) = two.unwrap();
+    marked.unwrap();
+    n.migrates();
+    n.through(20);
+    n.n.restart();
+    let running = |n: &Node| crate::store::as_before(&n.dir.join(&id), None);
+    assert_eq!(n.get(&id)["version"], 2);
+    assert!(n.old(&id, 2) && running(&n));
+
+    // To another node, in the words Deck carries.
+    let far = home();
+    let pack = n.call("files", json!({ "id": id }));
+    let receive = json!({ "id": id, "spec": pack["spec"], "files": pack["files"] });
+    far.call("receive", receive);
+    let features = json!({ "id": id, "to": "far", "features": FEATURES });
+    n.call("leave", features);
+    let mut state = n.call("handover", json!({ "id": id }));
+    state["id"] = json!(id);
+    far.call("accept", state);
+    assert_eq!(far.get(&id)["spec"]["contract"], 2);
+    assert!(far.old(&id, 1) && running(&far));
+    n.call("stay", json!({ "id": id }));
+
+    n.call("migration.undo", json!({ "id": id }));
+    assert!(running(&n));
+
+    // The user's or an agent's next version is a new bot.
+    std::fs::create_dir_all(dir.join("versions/3")).unwrap();
+    n.e().read(&id, |b| b.mark_as_before(3)).unwrap().unwrap();
+    let revision = n.get(&id)["revision"].clone();
+    let set =
+        json!({ "contract": 2, "life": { "kind": "persistent", "end": "stop" }, "about": "x" });
+    n.call(
+        "update",
+        json!({ "id": id, "revision": revision, "set": set }),
+    );
+    assert_eq!(n.get(&id)["last_version"], 3);
+    assert!(!n.old(&id, 3) && n.old(&id, 2));
 }

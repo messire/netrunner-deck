@@ -1191,8 +1191,12 @@ fn answer(engine: &Engine, params: &Value) -> Answer {
     let no_hold = || ("not_found", format!("the bot has no hold {hold}"));
     let find = |l: &Live| l.holds.holds.iter().position(|h| h.id == hold);
     // ICE's rules and the folder are looked at without the lock.
-    let seen = engine
-        .read_live(id, |l| find(l).map(|i| l.holds.holds[i].clone()))?
+    let (seen, old) = engine
+        .read_live(id, |l| {
+            let h = l.holds.holds[find(l)?].clone();
+            let old = l.bot.as_before(h.bot_version);
+            Some((h, old))
+        })?
         .ok_or_else(no_hold)?;
     let as_asked = || {
         let asks = Ice::Asks {
@@ -1200,7 +1204,7 @@ fn answer(engine: &Engine, params: &Value) -> Answer {
             reason: seen.risk.clone(),
         };
         let cwd = seen.cwd.clone().unwrap_or_default();
-        if engine.host.ice(&seen.tool, &seen.call) != asks {
+        if engine.host.ice(old, &seen.tool, &seen.call) != asks {
             Some("ICE's rule for it is not the one it was held by")
         } else if !Path::new(&cwd).is_dir() || real(Some(&cwd)) != cwd {
             Some("its folder is not there any more")
