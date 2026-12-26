@@ -245,6 +245,7 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
 
     let started = Instant::now();
     let mut read = 0u64;
+    let mut drained = started;
     let end = loop {
         match rx.recv_timeout(Duration::from_millis(50)) {
             Ok(line) => {
@@ -267,21 +268,33 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
             break End::Timeout;
         }
         if let Some(code) = tree.try_wait().map_err(|e| e.to_string())? {
+            drained = Instant::now();
             // What it said last is still in the pipe. A pause is not the end of
             // it: on a busy node the reader may not have had its turn yet. It is
             // when nobody is left who could write, so the rest of the tree goes.
-            let (mut wait, mut alone) = (Duration::from_millis(200), false);
+            // One that got away and goes on writing gets no more than `LAST_WORDS`.
+            let mut until: Option<Instant> = None;
+            let ended = Instant::now();
             loop {
+                let wait = match until {
+                    Some(t) => t.saturating_duration_since(Instant::now()),
+                    None => Duration::from_millis(200),
+                };
                 let line = match rx.recv_timeout(wait) {
-                    Ok(line) => line,
-                    Err(mpsc::RecvTimeoutError::Timeout) if !alone => {
-                        tree.end();
-                        sandbox::sweep(job.mark);
-                        (wait, alone) = (LAST_WORDS, true);
-                        continue;
-                    }
+                    Ok(line) => Some(line),
+                    Err(mpsc::RecvTimeoutError::Timeout) if until.is_none() => None,
                     Err(_) => break,
                 };
+                if until.is_none() && (line.is_none() || ended.elapsed() >= LAST_WORDS) {
+                    tree.end();
+                    sandbox::sweep(job.mark);
+                    until = Some(Instant::now() + LAST_WORDS);
+                }
+                let late = until.is_some_and(|t| Instant::now() >= t);
+                if late || job.stop.load(Ordering::Relaxed) {
+                    break;
+                }
+                let Some(line) = line else { continue };
                 read += line.len() as u64;
                 if read > job.output_max && job.timeout.is_some() {
                     break;
@@ -295,7 +308,10 @@ pub fn run(job: &Job, mut on_line: impl FnMut(&str)) -> Result<Outcome, String> 
         }
     };
     finish(tree, job.mark, matches!(end, End::Stopped));
-    let log = erx.recv_timeout(LAST_WORDS).unwrap_or_default();
+    let left = LAST_WORDS
+        .saturating_sub(drained.elapsed())
+        .max(Duration::from_secs(1));
+    let log = erx.recv_timeout(left).unwrap_or_default();
     let log = tail(
         &redact(&String::from_utf8_lossy(&log), job.secrets),
         LOG_KEPT,

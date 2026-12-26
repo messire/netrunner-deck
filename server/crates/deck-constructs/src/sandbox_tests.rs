@@ -268,6 +268,21 @@ fn nothing_of_it_is_left_even_when_a_child_slips_away() {
     sweep(&format!("{};", b.dir.display()));
 }
 
+#[test]
+fn a_child_that_slips_away_and_goes_on_writing_holds_nothing_up() {
+    let Some(b) = walls() else { return };
+    let since = std::time::Instant::now();
+    // Without the mark nobody finds it, and it writes for longer than the wait is.
+    let (o, t) = b.sh("setsid env -i /bin/sh -c 'for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do echo more; /bin/sleep 2; done' & echo mine");
+    assert_eq!(o.end, End::Exit(0), "{}", o.log);
+    assert!(t.contains("mine"), "{t}");
+    assert!(
+        since.elapsed().as_secs() < 20,
+        "{} s",
+        since.elapsed().as_secs()
+    );
+}
+
 const EMPTIES: &str = "
 import os, sys
 for how in (lambda p: os.close(os.open(p, os.O_RDONLY | os.O_TRUNC)), lambda p: os.truncate(p, 0), lambda p: open(p, 'w')):
