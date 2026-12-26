@@ -1068,13 +1068,21 @@ fn before_an_update_nothing_starts_and_what_writes_may_finish() {
     let mut s = spec();
     s["backfill"] = json!(true);
     let id = n.started(s);
-    n.on("act", |_, _, _| {
-        std::thread::sleep(Duration::from_millis(150));
+    let free = Arc::new(AtomicBool::new(false));
+    let f = free.clone();
+    n.on("act", move |_, _, _| {
+        while !f.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         End::Exit(0)
     });
     n.prints("check", vec![pr("a")], End::Exit(0));
     n.e().tick(T0);
     n.until(&id, |v| v["events"][0]["stage"] == "acting");
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        free.store(true, Ordering::Relaxed);
+    });
     assert!(n.e().drain(Duration::from_secs(20)).is_empty());
     let v = n.get(&id);
     assert_eq!((&v["pending"], &v["running"]), (&json!(0), &Value::Null));
