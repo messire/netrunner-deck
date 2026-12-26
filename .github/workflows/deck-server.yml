@@ -128,6 +128,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           merge-multiple: true
@@ -137,7 +138,8 @@ jobs:
             --arg x "$(cat deck-server-linux-x86_64.sha256)" \
             --arg a "$(cat deck-server-linux-aarch64.sha256)" \
             --arg w "$(cat deck-server-windows-x86_64.exe.sha256)" \
-            '{commit: $commit, assets: {
+            --argjson bots "$(node scripts/bot-contract.mjs)" \
+            '{commit: $commit, bot_contract: $bots, assets: {
                x86_64: {name: "deck-server-linux-x86_64", sha256: $x},
                aarch64: {name: "deck-server-linux-aarch64", sha256: $a},
                "windows-x86_64": {name: "deck-server-windows-x86_64.exe", sha256: $w}}}' > deck-server.json

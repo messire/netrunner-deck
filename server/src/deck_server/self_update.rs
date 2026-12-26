@@ -32,6 +32,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use deck_constructs::release::{self, is_older, Ready, Target};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -145,8 +146,9 @@ impl Settings {
 #[derive(Debug, Deserialize)]
 struct Manifest {
     commit: String,
-    #[serde(default)]
-    version: String,
+    /// Its version, and what it reads of the bots.
+    #[serde(flatten)]
+    build: Target,
     assets: HashMap<String, Asset>,
 }
 
@@ -165,6 +167,8 @@ struct Offer {
     commit: String,
     /// Installing it goes back to an older release.
     older: bool,
+    #[serde(skip)]
+    build: Target,
 }
 
 #[derive(Debug, Default)]
@@ -173,6 +177,8 @@ struct State {
     available: Option<Offer>,
     error: Option<String>,
     installing: bool,
+    /// What became of the bots for the build that is being installed (`release::ready`).
+    bots: Value,
 }
 
 static STATE: Mutex<State> = Mutex::new(State {
@@ -180,6 +186,7 @@ static STATE: Mutex<State> = Mutex::new(State {
     available: None,
     error: None,
     installing: false,
+    bots: Value::Null,
 });
 
 fn state() -> MutexGuard<'static, State> {
@@ -193,32 +200,6 @@ pub fn current_commit() -> Option<&'static str> {
         .filter(|c| !c.is_empty())
 }
 
-/// `1.2.3-preview.4` as something that compares the SemVer way: a
-/// pre-release comes before its release, numbers compare as numbers.
-fn version_key(v: &str) -> Option<([u64; 3], bool, Vec<(bool, u64, String)>)> {
-    let v = v.trim().trim_start_matches('v');
-    let v = v.split('+').next().unwrap_or(v);
-    let (core, pre) = v.split_once('-').unwrap_or((v, ""));
-    let numbers: Vec<u64> = core
-        .split('.')
-        .map(str::parse)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    let parts = pre
-        .split('.')
-        .filter(|p| !p.is_empty())
-        .map(|p| match p.parse::<u64>() {
-            Ok(n) => (false, n, String::new()),
-            Err(_) => (true, 0, p.to_string()),
-        })
-        .collect();
-    Some((numbers.try_into().ok()?, pre.is_empty(), parts))
-}
-
-fn is_older(version: &str, than: &str) -> bool {
-    matches!((version_key(version), version_key(than)), (Some(a), Some(b)) if a < b)
-}
-
 /// What the channel's `manifest` means for a build of `commit` (release
 /// `version`, when known). Only Stable goes back to an older release.
 fn offer(
@@ -230,14 +211,15 @@ fn offer(
     if manifest.commit == commit {
         return None;
     }
-    let older = version.is_some_and(|v| is_older(&manifest.version, v));
+    let older = version.is_some_and(|v| is_older(&manifest.build.version, v));
     if older && channel == Channel::Preview {
         return None;
     }
     Some(Offer {
-        version: manifest.version.clone(),
+        version: manifest.build.version.clone(),
         commit: manifest.commit.clone(),
         older,
+        build: manifest.build.clone(),
     })
 }
 
@@ -263,12 +245,12 @@ fn look() -> Result<(), String> {
     };
     let found = read_manifest(&settings).map(|(manifest, _)| {
         if manifest.commit == commit
-            && !manifest.version.is_empty()
-            && settings.version_of(commit) != Some(&manifest.version)
+            && !manifest.build.version.is_empty()
+            && settings.version_of(commit) != Some(&manifest.build.version)
         {
             settings.release = Some(Release {
                 commit: commit.to_string(),
-                version: manifest.version.clone(),
+                version: manifest.build.version.clone(),
             });
             if let Err(err) = settings.save() {
                 warn!(%err, "could not remember the release of this build");
@@ -316,12 +298,20 @@ pub fn check(channel: Option<Channel>) -> Result<(), String> {
 /// The `update` part of `deck.server.info`.
 pub fn status() -> Value {
     let settings = Settings::load();
+    let offered = state().available.clone();
+    // Not under the lock of the state: this one asks the bots.
+    let available = offered.map(|o| {
+        let mut v = json!(o);
+        v["stopped"] = json!(crate::api::construct::stand_still(&o.build));
+        v
+    });
     let state = state();
     json!({
         "channel": settings.channel,
         "off": settings.off(),
         "release": current_commit().and_then(|c| settings.version_of(c)),
-        "available": state.available,
+        "available": available,
+        "bots": state.bots,
         "checked_ms": state.checked_ms,
         "installing": state.installing,
         "error": state.error,
@@ -342,6 +332,7 @@ pub fn start_install(exe: PathBuf, handoff: fn(&Path) -> Result<(), String>) -> 
         }
         state.installing = true;
         state.error = None;
+        state.bots = Value::Null;
     }
     let done = |result: Result<Outcome, String>| {
         let mut state = state();
@@ -355,6 +346,7 @@ pub fn start_install(exe: PathBuf, handoff: fn(&Path) -> Result<(), String>) -> 
             Err(err) => {
                 warn!(%err, "deck-server update failed");
                 state.error = Some(err);
+                state.bots = Value::Null;
             }
         }
     };
@@ -411,34 +403,49 @@ fn replace(exe: &Path, staged: &Path) -> Result<(), String> {
 }
 
 /// The bots of the server that runs; `None`: none runs.
-fn ask_bots(method: &str) -> Option<Value> {
+fn ask_bots(method: &str, params: Value) -> Option<Value> {
     let method = format!("deck.construct.{method}");
-    let line = json!({ "id": "update", "method": method, "params": {} }).to_string();
+    let line = json!({ "id": "update", "method": method, "params": params }).to_string();
     serde_json::from_str(&crate::send_line(&line)?).ok()
 }
 
-/// An older build may read only what bots were before: each goes back to its
-/// last version of that kind, with the state it has now, or stands still
-/// until a newer build is here again (`deck_constructs::migrate`).
-fn bots_go_back() -> Result<(), String> {
-    let Some(reply) = ask_bots("update.back") else {
+/// A build that reads less of the bots comes: each goes back to its last
+/// version of that kind, with the state it has now, or stands still until a
+/// newer build is here again (`deck_constructs::migrate`). What is to be told
+/// of it stands in [`status`] from here on: the build that comes cannot.
+fn bots_go_back(to: &Target) -> Result<(), String> {
+    let mut tries = 0;
+    let bots = loop {
+        let params = json!({ "version": to.version, "bot_contract": to.contract });
+        match release::ready(ask_bots("update.back", params).as_ref()) {
+            Ready::Yes(bots) => break bots,
+            // The server tries to open them every two seconds.
+            Ready::Closed(_) if tries < 5 => {
+                tries += 1;
+                std::thread::sleep(Duration::from_secs(2));
+            }
+            Ready::Closed(why) => break release::not_opened(&why),
+            Ready::No(why) => {
+                let _ = ask_bots("update.cancel", json!({}));
+                return Err(format!(
+                    "the bots could not be made ready for an older build: {why}"
+                ));
+            }
+        }
+    };
+    let Some(words) = release::words(&bots) else {
         return Ok(());
     };
-    let e = &reply["error"];
-    // A server that does not know this never made a bot of the newer kind.
-    if e.is_null()
-        || matches!(
-            e["code"].as_str(),
-            Some("unknown_method" | "invalid_request")
-        )
-    {
-        return Ok(());
-    }
-    let _ = ask_bots("update.cancel");
-    let why = e["message"].as_str().unwrap_or("refused");
-    Err(format!(
-        "the bots could not be made ready for an older build: {why}"
-    ))
+    warn!("{words}");
+    state().bots = bots;
+    // Whoever waits for the update looks every second and a half.
+    std::thread::sleep(Duration::from_secs(3));
+    Ok(())
+}
+
+/// What was told of the bots, in words (`status` of the server that went).
+pub fn bots_said(update: &Value) -> Option<String> {
+    release::words(&update["bots"])
 }
 
 /// Install the channel's build at `exe`, if it is another one, and call `handoff(exe)`.
@@ -494,25 +501,26 @@ pub fn install(
         let _ = std::fs::remove_file(&staged);
         return Err("new binary failed its --version check".into());
     }
-    if offered.older {
-        bots_go_back()?;
+    let less = offered.build.reads_less();
+    if less {
+        bots_go_back(&offered.build)?;
     }
     if let Err(e) = replace(exe, &staged) {
-        if offered.older {
-            let _ = ask_bots("update.cancel");
+        if less {
+            let _ = ask_bots("update.cancel", json!({}));
         }
         return Err(e);
     }
     info!(
         from = current,
         to = %manifest.commit,
-        version = %manifest.version,
+        version = %manifest.build.version,
         "deck-server binary updated, handing off"
     );
     // The new build cannot tell its release by itself.
-    settings.release = (!manifest.version.is_empty()).then(|| Release {
+    settings.release = (!manifest.build.version.is_empty()).then(|| Release {
         commit: manifest.commit.clone(),
-        version: manifest.version.clone(),
+        version: manifest.build.version.clone(),
     });
     if let Err(err) = settings.save() {
         warn!(%err, "could not remember the release of the new build");
@@ -620,7 +628,10 @@ mod tests {
     fn manifest(version: &str, commit: &str) -> Manifest {
         Manifest {
             commit: commit.into(),
-            version: version.into(),
+            build: Target {
+                version: version.into(),
+                contract: 1,
+            },
             assets: HashMap::new(),
         }
     }
@@ -641,16 +652,6 @@ mod tests {
         assert_eq!(same, Some(Ok("deck-server is up to date (aaa)".into())));
         let failed = watched(&was, &info(1, "aaa", false, json!("no space")));
         assert_eq!(failed, Some(Err("no space".into())));
-    }
-
-    #[test]
-    fn versions_compare_the_semver_way() {
-        assert!(is_older("0.19.0", "0.20.0-preview.1"));
-        assert!(is_older("0.20.0-preview.2", "0.20.0-preview.10"));
-        assert!(is_older("0.20.0-preview.10", "0.20.0"));
-        assert!(is_older("v0.9.0", "0.10.0"));
-        assert!(!is_older("0.20.0", "0.20.0"));
-        assert!(!is_older("", "0.20.0"));
     }
 
     #[test]

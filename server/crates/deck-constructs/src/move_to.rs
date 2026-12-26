@@ -13,7 +13,8 @@
 //!
 //! What contract 2 adds travels too: the bot's life and looks, its tasks, its
 //! holds (to be asked anew, a grant stays behind), sessions that were cut, and
-//! what it knows from the ledger. `leave` is told the target's `features` and
+//! what it knows from the ledger. So does that its version is one of before
+//! (`store::as_before`). `leave` is told the target's `features` and
 //! refuses when something would be lost there; a Deck that names none is too
 //! old to carry it.
 //!
@@ -300,7 +301,7 @@ fn handover(engine: &Engine, id: &str) -> Answer {
             });
             match lost {
                 Some(e) => Err(internal(e)),
-                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version,
+                None => Ok(json!({ "as_before": b.as_before(b.meta.version), "state": b.state, "history": b.history, "data": data, "version": b.meta.version,
                     "life": life::pack(l), "tasks": *l.tasks, "holds": hold::leaving(l), "cut": l.sessions.cut, "ledger": records })),
             }
         })
@@ -360,6 +361,9 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
         })
         .map_err(|_| missing(id))??;
     meta(engine, id, |b| {
+        if part("as_before") == true {
+            b.mark_as_before(b.meta.version).map_err(internal)?;
+        }
         let dir = b.data();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| internal(e.to_string()))?;

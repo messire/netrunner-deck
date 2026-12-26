@@ -464,6 +464,8 @@ pub struct State {
     pub settled: BTreeSet<String>,
     /// worker pane → the bot's run that started it, beside its owner.
     pub bots: BTreeMap<String, BotRun>,
+    /// Sessions that worked for a bot until the user wrote in them.
+    pub taken: BTreeSet<String>,
 }
 
 impl State {
@@ -489,6 +491,10 @@ impl State {
             if let Some(w) = w.as_str() {
                 s.settled.insert(w.to_string());
             }
+        }
+        let taken = v.get("taken").and_then(Value::as_array);
+        for w in taken.into_iter().flatten().filter_map(Value::as_str) {
+            s.taken.insert(w.to_string());
         }
         for (w, o) in v
             .get("owners")
@@ -555,6 +561,7 @@ impl State {
             "events": self.events.iter().map(Event::to_json).collect::<Vec<_>>(),
             "cycles": cycles,
             "settled": self.settled,
+            "taken": self.taken,
             "bots": self.bots.iter().map(|(w, b)| (w.clone(), b.to_json())).collect::<serde_json::Map<_, _>>(),
         })
     }
@@ -563,6 +570,22 @@ impl State {
     pub fn bot_of(&self, pane: &str) -> Option<&BotRun> {
         let mut at = pane;
         for _ in 0..64 {
+            if let Some(b) = self.bots.get(at) {
+                return Some(b);
+            }
+            at = self.owners.get(at)?;
+        }
+        None
+    }
+
+    /// The bot whose user a question of `pane` goes to: as [`Self::bot_of`],
+    /// but not where the user writes, nor in what was opened from there.
+    pub fn asks_for(&self, pane: &str) -> Option<&BotRun> {
+        let mut at = pane;
+        for _ in 0..64 {
+            if self.taken.contains(at) {
+                return None;
+            }
             if let Some(b) = self.bots.get(at) {
                 return Some(b);
             }
@@ -734,6 +757,7 @@ impl State {
         self.owners.remove(pane);
         self.settled.remove(pane);
         self.bots.remove(pane);
+        self.taken.remove(pane);
         self.events.retain(|e| e.owner != pane);
         self.cycles.retain(|k, _| {
             k.split_once('\t')
@@ -767,14 +791,16 @@ impl State {
     }
 
     /// The user wrote in `pane`: its rounds with its own workers start
-    /// again, and so do its owner's rounds with it.
+    /// again, and so do its owner's rounds with it. A bot's session is the
+    /// user's chat from now on ([`Self::asks_for`]).
     pub fn user_wrote(&mut self, pane: &str) -> bool {
         let before = self.cycles.len();
         self.cycles.retain(|k, _| {
             k.split_once('\t')
                 .is_some_and(|(o, w)| o != pane && w != pane)
         });
-        self.cycles.len() != before
+        let taken = self.bot_of(pane).is_some() && self.taken.insert(pane.to_string());
+        taken || self.cycles.len() != before
     }
 
     /// The workers `owner` may not write to until the user does.

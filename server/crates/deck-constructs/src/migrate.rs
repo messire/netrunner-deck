@@ -30,6 +30,7 @@ use serde_json::{json, Value};
 use crate::engine::{files_of, internal, missing, text, Answer, AskError, Engine, Live};
 use crate::ledger::Record;
 use crate::life::{self, Outcome};
+use crate::release::Target;
 use crate::spec::{Ending, Life, LifeKind, Spec, Trigger};
 use crate::store::{Desired, Files, Stage};
 use crate::{backup, hold, schedule, secrets};
@@ -1397,10 +1398,12 @@ fn write(live: &mut Live, life: Option<Life>) -> Result<u32, String> {
     if last > live.bot.meta.version
         && live.bot.spec_of(last).is_ok_and(|s| s == spec)
         && live.bot.files(last) == files
+        && live.bot.as_before(last)
     {
         return Ok(last);
     }
     live.bot.write_version(last + 1, &spec, &files)?;
+    live.bot.mark_as_before(last + 1)?;
     live.bot.meta.last_version = last + 1;
     if let Err(e) = live.bot.save_meta() {
         live.bot.meta.last_version = last;
@@ -1937,10 +1940,42 @@ fn undo(engine: &Arc<Engine>, id: &str) -> Answer {
     engine.get(id)
 }
 
+/// The version a bot goes back to for a build of contract 1.
+fn older_version(l: &Live) -> Option<u32> {
+    let s = &l.bot.state;
+    l.bot.versions().into_iter().rev().find(|v| {
+        let fits = |spec: Spec| spec.contract == 1 && spec.state_format == l.bot.spec.state_format;
+        s.tested.contains(v) && !s.asks.contains_key(v) && l.bot.spec_of(*v).is_ok_and(fits)
+    })
+}
+
+/// Can `to` read the bot, in version `at`?
+fn read_there(l: &Live, at: Option<u32>, to: &Target) -> bool {
+    at.is_some_and(|v| l.bot.spec_of(v).is_ok_and(|s| to.reads(&s)))
+}
+
+/// Before `to` is installed: who would stand still there.
+pub(crate) fn look_back(engine: &Engine, to: &Target) -> Vec<String> {
+    if !to.reads_less() {
+        return Vec::new();
+    }
+    let bots = engine.lock();
+    let stopped = bots.values().filter(|l| !life::is_ended(l)).filter(|l| {
+        let at = if l.bot.spec.contract > 1 {
+            older_version(l)
+        } else {
+            Some(l.bot.meta.version)
+        };
+        !read_there(l, at, to)
+    });
+    stopped.map(|l| l.bot.spec.name.clone()).collect()
+}
+
 /// Before an older build takes over: every bot goes to its last version of
 /// contract 1, with the state it has now. One without such a version stands
-/// still over there, and is named. Nothing starts here any more.
-pub(crate) fn back(engine: &Arc<Engine>) -> Answer {
+/// still over there, and is named; so is one whose version `to` is known not
+/// to read. Nothing starts here any more.
+pub(crate) fn back(engine: &Arc<Engine>, to: &Target) -> Answer {
     let left = engine.drain(Duration::from_secs(60));
     let _turn = engine.migrator.turn();
     let ids: Vec<String> = engine.lock().keys().cloned().collect();
@@ -1949,18 +1984,18 @@ pub(crate) fn back(engine: &Arc<Engine>) -> Answer {
         let had = entry(engine, &id);
         let plan = {
             let bots = engine.lock();
-            let Some(l) = bots
-                .get(&id)
-                .filter(|l| l.bot.spec.contract > 1 && !life::is_ended(l))
-            else {
+            let Some(l) = bots.get(&id).filter(|l| !life::is_ended(l)) else {
                 continue;
             };
             let (m, s) = (&l.bot.meta, &l.bot.state);
-            let old = l.bot.versions().into_iter().rev().find(|v| {
-                let fits =
-                    |spec: Spec| spec.contract == 1 && spec.state_format == l.bot.spec.state_format;
-                s.tested.contains(v) && !s.asks.contains_key(v) && l.bot.spec_of(*v).is_ok_and(fits)
-            });
+            if l.bot.spec.contract == 1 {
+                // Nothing of it changes: the next server that reads it goes on.
+                if !read_there(l, Some(m.version), to) {
+                    stopped.push(l.bot.spec.name.clone());
+                }
+                continue;
+            }
+            let old = older_version(l);
             let back = Back {
                 version: m.version,
                 last: m.last_version,
@@ -1968,9 +2003,10 @@ pub(crate) fn back(engine: &Arc<Engine>) -> Answer {
                 stopped: old.is_none(),
                 step: had.as_ref().map(|e| e.step),
             };
-            (old, back, l.bot.spec.name.clone(), side(l))
+            let read = read_there(l, old, to);
+            (old, read, back, l.bot.spec.name.clone(), side(l))
         };
-        let (old, back, name, is) = plan;
+        let (old, read, back, name, is) = plan;
         // On disk first: whatever breaks, the newer server knows what it was.
         let number = engine.host.migration();
         with(engine, |m| {
@@ -1996,17 +2032,12 @@ pub(crate) fn back(engine: &Arc<Engine>) -> Answer {
             }
         }
         let text = match old {
-            Some(v) => format!("an older server comes: it goes on there in version {v}"),
-            None => "an older server comes, which cannot read it: it stands still until a newer one is back".into(),
+            Some(v) if read => format!("an older server comes: it goes on there in version {v}"),
+            _ => "an older server comes, which cannot read it: it stands still until a newer one is back".into(),
         };
         let op = format!("{id}/migration/back/{}", engine.host.now_ms());
         note(engine, &id, &name, op, text, Value::Null);
-        if old.is_some() {
-            &mut went
-        } else {
-            &mut stopped
-        }
-        .push(name);
+        if read { &mut went } else { &mut stopped }.push(name);
     }
     engine.write_notes();
     engine.ledger.flush();

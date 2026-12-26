@@ -17,7 +17,7 @@ older server drops unknown fields of `state.json` in silence but leaves unknown 
 
 ### Contract 2
 
-`contract: 1` is read and runs as before (one difference: what ICE refused is now also kept as a hold). `contract: 2` adds, all optional:
+`contract: 1` is read and runs as before (one difference: what ICE asked about, and so refused, is now also kept as a hold). So does the version the migration makes of it, though it says `contract: 2`. `contract: 2` adds, all optional:
 
 ```json
 "goal": "what is true when it did its work", "accept": ["how one sees that"], "effects": ["posts a review in acme/app"],
@@ -41,6 +41,8 @@ older server drops unknown fields of `state.json` in silence but leaves unknown 
 * The token *identifies*, it does not protect. The ICE hook sends it with `cwd` and `session_id`; `work start` and `construct create` send it: the server records bot, task and run as the owner,
   depth counts from there, a pane made so is the bot's child, its asks are the bot's holds, and the bot's end waits for it. `construct create` from a bot always needs the user's consent, as `foreign` does. An ICE rule denies a nested
   `claude` that skips permissions inside a bot's run. ICE's lock after a deny holds for the token until the round ends.
+* **Bots of before.** For a run of a contract 1 bot, and of a version the migration wrote, neither holds: it may start such a `claude`, and a denied call fails alone. What it starts in a session of its own also lives on after the round (until the server starts anew), as before.
+  `versions/<n>/as-before`, an empty file, marks such a version (`store::as_before`): older servers do not look at it, copies have it, and a move carries it (`as_before` in `handover`). A version the user or an agent writes later is a new one.
 * **Honest limit.** All clients of the user speak over one socket. An agent that wants to can reach it. So: no command and no relay for the user's own methods; a built-in ICE rule denies
   commands that name them, the socket, or the engine's files; on Linux the server refuses them to a peer (SO_PEERCRED) whose ancestors bear a run token or a pane id. A detached process with a cleaned environment gets past this. Every
   answer is in the ledger with its peer. This is a seat belt like ICE, not a wall.
@@ -157,7 +159,7 @@ What the text above left open, as the foundation has it. One of each answer: `sr
   or `queue` this build does not do is kept and tried but not started (`unsupported`). `life.end` is `stop` when it is not said. `use` of an earlier version may go back to contract 1.
 * **Rights.** A `check` beside a whole Claude Code is one right in words: folder, command, whose texts, and 12 characters of a SHA-256 over command, `config`, files and `authors`. `authors` is held by the engine: others' events are dropped,
   and refused by `event`.
-* **Runs.** Id `<ms in hex>.<n>`, token 128 bits. Mark: `<folder of the bots>:<bot>:<run>:<token>;`, the same for every process of a run; a `deck.ask` has `...:ask:-:<random>;`, and what bears either is ended with the call, in whatever session it is.
+* **Runs.** Id `<ms in hex>.<n>`, token 128 bits. Mark: `<folder of the bots>:<bot>:<run>:<token>;`, the same for every process of a run; a `deck.ask` has `...:ask:-:<random>;`, and what bears either is ended with the call, in whatever session it is (but for a round of a bot of before).
   `runs.json` holds whole Claude Codes only, `{open: [{bot, version, task, run, token, since_ms, pid?, born?}], cut: [{run, task, since_ms, at_ms, why}]}`: what a program did stands with its event. A session counts as cut when it ended without its last words after its first
   tool call (crash, pause, time, limit), in contract 1 too; the next one *of the same work* reads that in its system prompt, until one of them ends.
 * **Files** of the parts (`life`, `holds`, `tasks`, `runs`, `postmortem`) are written when they change, before `state.json`; one that cannot be read makes the bot `broken`, never empty. `migration.json` stands beside the bots.
@@ -166,7 +168,8 @@ What the text above left open, as the foundation has it. One of each answer: `sr
   `deck.agent.admit` and `.adopt` take `run`, the token. A bot sees and closes with `work` only what it opened. Its sessions are open while they work, ask, are away, or owe a result.
   A bot a bot makes has `made_by: "bot:<id>"` and `parent {bot, version, task, run}`; when it wants nothing else, it waits for the user's yes "to run at all".
 * **ICE.** `deck.guard.check` also takes `run`, `cwd`, `session_id`; `deck.guard.get` also gives `runs: [{bot, task, run, since_ms, reason}]`, locked until they end. Three rules more, all `deny`: `user-own` for everyone (a command that *sends* one of the user's methods; naming it, in a document or a `grep`, is nothing;
-  a chat is refused but not locked), `nested-claude` and `bot-files` in a run only. The server's refusal on Linux is `users_own`; it also meets a Deck that was itself started inside a pane.
+  a chat is refused but not locked), `nested-claude` and `bot-files` in a run only. For a bot of before, `nested-claude` does not hold and nothing locks; the hook also sends `bot`, so that this is known when the run is not.
+  A session a bot opened is the user's chat once the user has written there: its questions are cards there, as in any chat, and so in what it opens from then on; a grant of the bot does not count. A message of a bot or an agent is not the user's. It stays the bot's child: the bot's end waits for it. The server's refusal on Linux is `users_own`; it also meets a Deck that was itself started inside a pane.
 * **Ledger.** In `constructs-ledger/`, `000001.jsonl` and on; empty fields are left out, a text is cut at 16 KB, `data` over 64 KB is replaced by its size. `ledger.search` answers `{records, more}`, the newest first; `query`: all of its words, in any text of a record. `ledger.note {run | pane, kind, text, way?, conditions?, data?, thread?, artifact?, action?}` takes `fact`, `hypothesis`,
   `attempt`, `decision`, `result`, `next`; else `not_a_run`, `run_ended`, `same_attempt`. Cut are the values of every secret handed out since the server started. A run's result is on disk before its state says it is through.
 * `hold.list` answers `{holds}` (open ones; `state`: that one, or `all`), `task.list` `{tasks: [{key, state, at_ms, what, until_ms, error}]}`, `archive.list` `{bots, more}`, `migration.get` the file and `of`, the build's number; `migration` in `list` is `{version, of, state, bots}` or null.
@@ -209,7 +212,7 @@ Where this differs from the text above, this holds.
   A `duplicate` ends only while the elder is active and its last round succeeded; across nodes only without open events, tasks and holds. Going back to an older server marks an entry `rolled_back` (taken again later), the user's undo `undone` (never again for that number). The Deck installer replaces the local deck-server too: it counts as "put back by hand".
   As built: a bot that waits for a consent or never passed a trial is `kept` until that changes; an `unclear` one is looked at daily. `until` is given only to a whole Claude Code whose own text holds the id, with source and condition from word lists of `migrate.rs`: no word of Claude or of a source gets into a spec.
   `try` runs nothing of the bot; it compares rights, files and spec, and looks whether a whole Claude Code starts. A duplicate waits up to an hour for a good round of the elder, counted from when that one is through itself, else both stay; a life the migration gave one of them is no difference. A bot is held back at most a minute at a time for the end of its round, and never while another one is looked at. On another node only bots without `workspace` and `permissions.read` count as the same: a folder there is another one.
-  `update.back` is asked by the updater before an older build is put in place; `DECK_TEST_MIGRATION` sets the number in a debug build.
+  `update.back` is asked by the updater before a build that reads less is put in place (`bot_contract` of its manifest, none: 1); `DECK_TEST_MIGRATION` sets the number in a debug build.
 * **The same bot** is one function, `spec::identity`: SHA-256 over canonical JSON of `life.source`, `life.id`, `permissions.actions`, `effects`, `config`, `workspace`, prompt. The default request key is the lower-case name plus this. `similar`: same source and id, or same action, or same identity. A duplicate also has equal rights, trigger and package. `node` gives `bots: [{id, created_ms, ended, digest, marks}]`.
   `marks` are short hashes of what `similar` goes by: another node sees that two are alike, not what they say. `construct nodes DIR` asks every node for them through the relay (8 s; else as Deck told them last, and `not_checked` says so), names `similar` per node, and `choice` is the node that has the same bot (the eldest) or a similar one; `otherwise` is the choice without it.
 * **Relay** also allows `archive.list`, `archive.restore`, `hold.list`, `task.list`, `task.set`, `ledger.search`, `ledger.bots`, `ledger.context`, `ledger.verify`, `backup.list`, `postmortem`, `migration.get`.

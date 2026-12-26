@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ledger::{self, Ledger, Record};
+use crate::release::Target;
 use crate::run::{has_program, End, Job, Outcome};
 use crate::runs::{self, RunRef, Runs, Sign};
 use crate::said;
@@ -145,9 +146,10 @@ pub trait Host: Send + Sync + 'static {
     fn support(&self) -> Result<&'static str, String> {
         sandbox::support()
     }
-    /// What ICE says of this call of a bot now.
-    fn ice(&self, tool: &str, input: &Value) -> hold::Ice {
-        let _ = (tool, input);
+    /// What ICE says of this call of a bot now. `old`: one of before
+    /// (`store::as_before`).
+    fn ice(&self, old: bool, tool: &str, input: &Value) -> hold::Ice {
+        let _ = (old, tool, input);
         hold::Ice::Off
     }
     /// The sessions of `bot` that are not over: its end waits for them.
@@ -343,6 +345,9 @@ pub(crate) fn invalid(e: impl Into<String>) -> Refusal {
 }
 pub(crate) fn internal(e: impl Into<String>) -> Refusal {
     ("internal_error", e.into())
+}
+fn target(params: &Value) -> Result<Target, Refusal> {
+    serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))
 }
 pub(crate) fn text<'a>(params: &'a Value, name: &str) -> Result<&'a str, Refusal> {
     params
@@ -867,6 +872,11 @@ impl Engine {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
+    }
+
+    /// The bots that would stand still on the build `to`, by name.
+    pub fn stand_still(&self, to: &Target) -> Vec<String> {
+        migrate::look_back(self, to)
     }
 
     pub fn go_on(&self) {
@@ -2163,8 +2173,8 @@ impl Engine {
                 self.go_on();
                 return Ok(json!({}));
             }
-            // An older build comes, which reads contract 1 only.
-            "update.back" => return migrate::back(self),
+            // A build comes that reads less of the bots; without parameters: contract 1 only.
+            "update.back" => return migrate::back(self, &target(params)?),
             _ => {}
         }
         // Each part answers for its own methods.
@@ -2827,7 +2837,7 @@ or give this one a name of its own when it is another duty",
     fn list(&self, params: &Value) -> Value {
         let seq = self.seq.load(Ordering::Relaxed);
         // Switched elsewhere, without a change of any bot: told every time.
-        let ice = self.host.ice("", &Value::Null) != hold::Ice::Off;
+        let ice = self.host.ice(false, "", &Value::Null) != hold::Ice::Off;
         if params.get("since").and_then(Value::as_u64) == Some(seq) {
             return json!({ "contract": crate::CONTRACT, "seq": seq, "same": true, "now_ms": self.host.now_ms(), "ice": ice });
         }

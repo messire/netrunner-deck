@@ -13,7 +13,8 @@ Deck and deck-server follow one of two channels, both made of GitHub releases:
   back (`scripts/older-version.mjs`). Until it exists, Preview is Stable.
 
 Each release carries `latest.json` (Deck, signed) and `deck-server.json`
-(commit, version, and URL and SHA-256 per platform).
+(commit, version, the newest bot contract it reads as `bot_contract`, and URL
+and SHA-256 per platform).
 
 Stable offers its release whenever it is not the running one, also an older
 one: that is the way back from Preview, with the normal installer or binary

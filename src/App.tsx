@@ -22,7 +22,7 @@ import SignInCard from "./components/SignInCard";
 import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
 import KeyBar from "./components/KeyBar";
 import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
-import { needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
+import { installOnRig, needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
 import { loadChannel, needsChannel, nodeOffer, saveChannel, type Channel, type DeckUpdate } from "./updates";
 import type { Updates } from "./components/Updates";
 import { buildLine } from "./build";
@@ -1276,9 +1276,9 @@ export default function App() {
     installNode: (id) => {
       if (updPhase()[id]?.state === "rebooting") return;
       setUpd(id, { state: "rebooting" });
-      // The download comes first: up to five minutes of it, then the reboot.
-      rebootRig((m) => api.machine<RigInfo>(id, m), sleep, 280, "deck.server.update.install")
-        .then(async (i) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored" }); await sleep(6000); if (updPhase()[id]?.state === "restored") setUpd(id); })
+      installOnRig((m) => api.machine<RigInfo>(id, m), sleep)
+        // What is to be told of the bots stays until the next look.
+        .then(async ({ bots, ...i }) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored", bots }); await sleep(6000); if (!bots && updPhase()[id]?.state === "restored") setUpd(id); })
         .catch((e) => setUpd(id, { state: "failed", error: String(e).replace(/^Error: /, "") }));
     },
     check: checkAll,

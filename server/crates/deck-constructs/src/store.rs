@@ -6,6 +6,8 @@
 //! * `history.jsonl`: its runs; bounded;
 //! * `versions/<n>/spec.json`, `versions/<n>/files/`: the package, never
 //!   changed once written;
+//! * `versions/<n>/as-before`: the migration wrote that version (`as_before`);
+//!   an older server does not look at it;
 //! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`:
 //!   the parts of ADR 0016, each its module's own; an older server leaves
 //!   them alone;
@@ -327,6 +329,23 @@ impl<T> std::ops::DerefMut for Kept<T> {
 
 pub type Files = BTreeMap<String, String>;
 
+/// Beside the spec of a version that the migration wrote.
+const AS_BEFORE: &str = "as-before";
+
+/// Was this bot made before contract 2, in the version that runs or in
+/// `version`? One of contract 1 was, and what the migration made of it: such a
+/// bot works on as it always did. A version somebody writes later is a new
+/// one. `dir`: the bot's folder. Read from disk, as the ICE hook asks this too.
+pub fn as_before(dir: &Path, version: Option<u32>) -> bool {
+    let running = || read::<Meta>(&dir.join("bot.json")).ok().map(|m| m.version);
+    let Some(version) = version.or_else(running) else {
+        return false;
+    };
+    let of = dir.join(format!("versions/{version}"));
+    let old = |spec: Value| spec["contract"] == 1;
+    of.join(AS_BEFORE).is_file() || read(&of.join("spec.json")).is_ok_and(old)
+}
+
 /// A package's file name: inside the package, plain on every system.
 fn safe_name(name: &str) -> bool {
     !name.is_empty()
@@ -442,6 +461,11 @@ impl Bot {
 
     pub fn write_version(&self, version: u32, spec: &Spec, files: &Files) -> Result<(), String> {
         check_files(files)?;
+        // Left by a migration that was cut before this number was taken.
+        match std::fs::remove_file(self.as_before_mark(version)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
         let package = self.package(version);
         std::fs::create_dir_all(&package).map_err(|e| e.to_string())?;
         for (name, text) in files {
@@ -459,6 +483,17 @@ impl Bot {
             &self.dir.join(format!("versions/{version}/spec.json")),
             &json(spec),
         )
+    }
+
+    fn as_before_mark(&self, version: u32) -> PathBuf {
+        self.dir.join(format!("versions/{version}/{AS_BEFORE}"))
+    }
+    /// That version is an older one in the words of contract 2 ([`as_before`]).
+    pub fn mark_as_before(&self, version: u32) -> Result<(), String> {
+        write_whole(&self.as_before_mark(version), "")
+    }
+    pub fn as_before(&self, version: u32) -> bool {
+        as_before(&self.dir, Some(version))
     }
 
     pub fn save_meta(&self) -> Result<(), String> {
