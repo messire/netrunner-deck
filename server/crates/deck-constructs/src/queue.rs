@@ -38,6 +38,13 @@ const STEP_MS: u64 = 30 * 60_000;
 /// doubles, up to an hour. What `check` finds new about it wakes it before.
 const LOOK_AGAIN_MS: u64 = 600_000;
 const LOOK_AGAIN_MAX_MS: u64 = 3_600_000;
+
+/// When what waited `looks` times in a row without a time is looked at again.
+pub(crate) fn look_again(looks: u32, now: u64) -> u64 {
+    let pause = LOOK_AGAIN_MS << looks.saturating_sub(1).min(8);
+    now + pause.min(LOOK_AGAIN_MAX_MS)
+}
+
 /// After the account's limit a task is tried again at the latest after this:
 /// another account may have been switched to.
 const LIMIT_AGAIN_MS: u64 = 600_000;
@@ -347,6 +354,15 @@ fn asks(live: &Live, key: &str) -> Vec<String> {
     };
     let open = live.holds.holds.iter().filter(of);
     open.map(|h| h.id.clone()).collect()
+}
+
+/// Did the user answer something of the task that no session of it was told?
+/// Not whether it may take longer: that is no question once it is through.
+fn unheard(live: &Live, key: &str) -> bool {
+    let long = live.tasks.tasks.get(key).map(|t| &t.long_holds);
+    live.holds.holds.iter().any(|h| {
+        h.goes.tell && h.task.as_deref() == Some(key) && !long.is_some_and(|l| l.contains(&h.id))
+    })
 }
 
 /// For the ledger: where the task is now, by the step that brought it there.
@@ -1155,9 +1171,17 @@ pub(crate) fn over(
             run.notes.push(format!("{key}: {}", cut(text, 2000)));
             life::said(live, who, &said.end, now);
             let open = asks(live, &key);
+            // While the session still ran, and not by it: the next one has to
+            // hear it, also when this one says it is through.
+            let answered = open.is_empty()
+                && match said.end {
+                    End::Hold { .. } => true,
+                    // `heard` wakes it.
+                    End::Wait { .. } => false,
+                    _ => unheard(live, &key),
+                };
             match &said.end {
-                // Answered while the session still ran: the next one has to hear it.
-                End::Hold { .. } if open.is_empty() => {
+                _ if answered => {
                     back(live, At::Queued, 0, None);
                     if let Some(t) = live.tasks.tasks.get_mut(&key) {
                         t.learned();
@@ -1177,9 +1201,7 @@ pub(crate) fn over(
                         let until_ms = until_ms.filter(|at| *at > now);
                         t.rest(At::Waiting, now, what);
                         t.looks = if until_ms.is_some() { 0 } else { t.looks + 1 };
-                        let pause = LOOK_AGAIN_MS << t.looks.saturating_sub(1).min(8);
-                        let look = now + pause.min(LOOK_AGAIN_MAX_MS);
-                        t.until_ms = Some(until_ms.unwrap_or(look));
+                        t.until_ms = Some(until_ms.unwrap_or(look_again(t.looks, now)));
                         if t.news {
                             t.learned();
                             t.looks = 0;
