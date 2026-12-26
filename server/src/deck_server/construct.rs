@@ -28,6 +28,9 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   event ID FILE                 hand it an event
   move ID --to NAME             to another node; it goes on there where it stopped
   delete ID [--confirm]         without --confirm: only what would be lost
+  archive [WORDS...] [--before MS]
+                                the bots that ended, and how; show, history and files work for them too
+  restore ID                    bring one back: stopped, to be tried and started again
   ledger [WORDS...] [--bot ID] [--task KEY] [--kind KIND] [--from MS] [--to MS] [--before SEQ] [--limit N]
                                 what bots did and why, the newest first
   note KIND TEXT [--way W --conditions C] [--data JSON] [--thread T] [--artifact A] [--action A]
@@ -250,6 +253,16 @@ fn answer(a: &Args) -> Result<Value, String> {
             }
             call(node, "create", params)
         }
+        "archive" => {
+            let mut params = a.more.clone();
+            params.insert("query".into(), json!(a.words[1..].join(" ")));
+            call(node, "archive.list", Value::Object(params))
+        }
+        "restore" => call(
+            node,
+            "archive.restore",
+            json!({ "id": id()?, "revision": revision()? }),
+        ),
         "ledger" => {
             let mut params = a.more.clone();
             params.insert("query".into(), json!(a.words[1..].join(" ")));

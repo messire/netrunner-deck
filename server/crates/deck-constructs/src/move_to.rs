@@ -11,6 +11,12 @@
 //! 5. `gone` on the old one: the copy there is deleted.
 //! 6. `settle` on the new one: it runs again as it did before.
 //!
+//! What contract 2 adds travels too: the bot's life and looks, its tasks, its
+//! holds (to be asked anew, a grant stays behind), sessions that were cut, and
+//! what it knows from the ledger. `leave` is told the target's `features` and
+//! refuses when something would be lost there; a Deck that names none is too
+//! old to carry it.
+//!
 //! Giving up before 5: `refuse` on the new node deletes the copy, then
 //! `stay` on the old one. Secrets never travel, only their names.
 
@@ -18,12 +24,18 @@ use std::path::Path;
 
 use serde_json::{json, Value};
 
-use crate::engine::{files_of, internal, missing, text, Engine, Refusal};
-use crate::spec::Spec;
+use crate::engine::{files_of, internal, missing, text, Engine, Live, Refusal};
+use crate::ledger::{Query, Record};
+use crate::spec::{LifeKind, Spec};
 use crate::store::{write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
+use crate::{hold, life, queue, runs};
 
 /// What the data folder may weigh to travel.
 const DATA_MAX: u64 = 4 * 1024 * 1024;
+
+/// So many records of the ledger go with a bot, and so large all together.
+const RECORDS: usize = 500;
+const RECORDS_MAX: usize = 1024 * 1024;
 
 type Answer = Result<Value, Refusal>;
 
@@ -66,7 +78,7 @@ pub(crate) fn call(engine: &Engine, method: &str, params: &Value) -> Option<Answ
         let id = text(params, "id")?;
         match method {
             "receive" => receive(engine, id, params),
-            "leave" => leave(engine, id, text(params, "to")?),
+            "leave" => leave(engine, id, text(params, "to")?, params),
             "handover" => handover(engine, id),
             "accept" => accept(engine, id, params),
             "settle" => settle(engine, id),
@@ -122,6 +134,12 @@ fn receive(engine: &Engine, id: &str, params: &Value) -> Answer {
     }
     match engine.read(id, |b| b.meta.arriving) {
         Ok(true) => return engine.get(id),
+        Ok(false) if life::holds(engine, id) => {
+            return Err((
+                "exists",
+                "that bot ended on this node: it is in its archive".into(),
+            ))
+        }
         Ok(false) => return Err(("exists", "this node has that bot already".into())),
         Err(_) => {}
     }
@@ -149,9 +167,48 @@ fn receive(engine: &Engine, id: &str, params: &Value) -> Answer {
     engine.get(id)
 }
 
-fn leave(engine: &Engine, id: &str, to: &str) -> Answer {
+/// The parts of contract 2 the bot cannot do without over there.
+fn needs(live: &Live) -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    if live.bot.spec.life().kind != LifeKind::Persistent {
+        out.push(("life", "a life that ends by itself"));
+    }
+    if hold::open(live) > 0 {
+        out.push(("holds", "calls and questions that wait for the user"));
+    }
+    if live.bot.spec.queue.is_some() || !live.tasks.tasks.is_empty() {
+        out.push(("queue", "a queue of tasks"));
+    }
+    out
+}
+
+fn leave(engine: &Engine, id: &str, to: &str, params: &Value) -> Answer {
     if engine.read(id, |b| b.meta.arriving)? {
         return Err(("moving", "the bot is being moved here".into()));
+    }
+    let now = engine.host.now_ms();
+    let needs =
+        engine.read_live(id, |l| life::may_change(l, "leave", now).map(|()| needs(l)))??;
+    let there: Option<Vec<&str>> = params
+        .get("features")
+        .and_then(Value::as_array)
+        .map(|f| f.iter().filter_map(Value::as_str).collect());
+    for (feature, what) in needs {
+        match &there {
+            None => {
+                return Err((
+                    "unsupported",
+                    format!("this bot has {what}, and this Deck is too old to carry that: update Deck, then move it"),
+                ))
+            }
+            Some(f) if !f.contains(&feature) => {
+                return Err((
+                    "unsupported",
+                    format!("this bot has {what}, and {to} does not do `{feature}` yet: update deck-server there, then move it"),
+                ))
+            }
+            _ => {}
+        }
     }
     let heavy = engine.read(id, |b| size_of(&b.data()))?;
     if heavy > DATA_MAX {
@@ -174,10 +231,54 @@ fn leave(engine: &Engine, id: &str, to: &str) -> Answer {
             busy = !l.idle();
         })
         .map_err(|_| missing(id))?;
-    Ok(json!({ "stopped": !busy }))
+    // Its sessions cannot come along: they finish here first.
+    Ok(json!({ "stopped": !busy && engine.host.children(id).is_empty() }))
+}
+
+/// What the bot knows and what is not through, the oldest first.
+fn records(engine: &Engine, id: &str) -> Result<Vec<Record>, Refusal> {
+    let open = engine.read(id, |b| {
+        let keys = b.state.events.iter().map(|e| e.key.clone());
+        keys.collect::<std::collections::HashSet<_>>()
+    })?;
+    let q = Query {
+        bot: Some(id.into()),
+        limit: 20 * RECORDS,
+        ..Default::default()
+    };
+    let (all, _) = engine.ledger.search(&q).map_err(|e| ("unavailable", e))?;
+    let mut size = 0;
+    let known = |k: &str| {
+        matches!(
+            k,
+            "fact" | "hypothesis" | "attempt" | "decision" | "next" | "end"
+        )
+    };
+    let mut out: Vec<Record> = all
+        .into_iter()
+        .filter(|r| known(&r.kind) || r.task.as_ref().is_some_and(|t| open.contains(t)))
+        .take(RECORDS)
+        .take_while(|r| {
+            size += r.text.len() + r.data.to_string().len() + 200;
+            size <= RECORDS_MAX
+        })
+        .map(|mut r| {
+            // Its number is another one there; a step repeated is still one record.
+            let op = format!("{id}/moved/{}/{}", r.at_ms, r.seq);
+            r.op.get_or_insert(op);
+            r
+        })
+        .collect();
+    out.reverse();
+    Ok(out)
 }
 
 fn handover(engine: &Engine, id: &str) -> Answer {
+    if !engine.host.children(id).is_empty() {
+        return Err(("busy", "sessions the bot opened are still at work".into()));
+    }
+    engine.write_notes();
+    let records = records(engine, id)?;
     engine
         .with(id, |l| {
             let b = &l.bot;
@@ -199,7 +300,8 @@ fn handover(engine: &Engine, id: &str) -> Answer {
             });
             match lost {
                 Some(e) => Err(internal(e)),
-                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version })),
+                None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version,
+                    "life": life::pack(l), "tasks": *l.tasks, "holds": *l.holds, "cut": l.sessions.cut, "ledger": records })),
             }
         })
         .map_err(|_| missing(id))?
@@ -225,6 +327,46 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
     for name in data.keys() {
         crate::store::check_files(&[(name.clone(), String::new())].into()).map_err(bad)?;
     }
+    let part = |name: &str| params.get(name).cloned().unwrap_or(Value::Null);
+    let tasks: Option<queue::State> =
+        serde_json::from_value(part("tasks")).map_err(|e| bad(format!("tasks: {e}")))?;
+    let holds: Option<hold::State> =
+        serde_json::from_value(part("holds")).map_err(|e| bad(format!("holds: {e}")))?;
+    let cut: Option<Vec<runs::Cut>> =
+        serde_json::from_value(part("cut")).map_err(|e| bad(format!("cut: {e}")))?;
+    let records: Option<Vec<Record>> =
+        serde_json::from_value(part("ledger")).map_err(|e| bad(format!("ledger: {e}")))?;
+    if !engine.read(id, |b| b.meta.arriving)? {
+        return Err(("not_moving", "the bot does not arrive here".into()));
+    }
+    let secrets = engine.known_secrets();
+    for r in records.into_iter().flatten().take(RECORDS) {
+        // Only what is the bot's own, and once however often this is asked.
+        if r.bot.as_deref() == Some(id) && r.op.is_some() {
+            engine
+                .ledger
+                .append(r, &secrets)
+                .map_err(|e| ("unavailable", e))?;
+        }
+    }
+    engine
+        .with(id, |l| {
+            life::unpack(l, &part("life"))?;
+            *l.tasks = tasks.unwrap_or_default();
+            *l.holds = holds.unwrap_or_default();
+            for h in &mut l.holds.holds {
+                // A yes was given to a call on that node; the user is asked here again.
+                if matches!(h.state.as_str(), "allowed" | "granted") {
+                    h.state = "open".into();
+                    h.seq += 1;
+                }
+                // Made with the key of that node.
+                h.digest.clear();
+            }
+            l.sessions.cut = cut.unwrap_or_default();
+            Ok(())
+        })
+        .map_err(|_| missing(id))??;
     meta(engine, id, |b| {
         if !b.meta.arriving {
             return Err(("not_moving", "the bot does not arrive here".into()));

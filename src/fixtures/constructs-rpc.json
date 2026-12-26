@@ -114,7 +114,8 @@
             }
           },
           "proof": null,
-          "ending": null
+          "ending": null,
+          "ended": null
         },
         "queue": {
           "active": 1,
@@ -206,7 +207,8 @@
         }
       },
       "proof": null,
-      "ending": null
+      "ending": null,
+      "ended": null
     },
     "queue": {
       "active": 1,
@@ -392,7 +394,19 @@
     ]
   },
   "archive.list": {
-    "bots": [],
+    "bots": [
+      {
+        "id": "bot-17c",
+        "name": "Release watch",
+        "outcome": "succeeded",
+        "at_ms": 1800000000000,
+        "reason": "the source says, twice: merged and deployed",
+        "proof": {
+          "url": "https://example.invalid/11"
+        },
+        "end": "dispose"
+      }
+    ],
     "more": false
   },
   "migration.get": {

@@ -94,6 +94,16 @@ describe("a move", () => {
     expect(there(n)).toEqual([null, true, false]);
     expect(n.log.indexOf("b.trial")).toBeLessThan(n.log.indexOf("a.leave"));
   });
+  it("tells the old node what the new one does, so that nothing it has is lost there", async () => {
+    const n = nodes(), asked: unknown[] = [];
+    const call: typeof n.call = async (node, method, ...rest: unknown[]) => {
+      if (method === "leave") asked.push(rest[0]);
+      const r = await n.call(node, method);
+      return method === "node" ? { features: ["life", "ledger"] } : r;
+    };
+    await moveConstruct(call, "bot-1", "a", "b", "B", 0);
+    expect(asked).toEqual([{ id: "bot-1", to: "B", features: ["life", "ledger"] }]);
+  });
   it("a trial that fails there leaves the old one as it was", async () => {
     const n = nodes({ trial: "failed" });
     await expect(n.go()).rejects.toThrow("no gh");

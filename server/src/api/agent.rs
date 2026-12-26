@@ -651,6 +651,28 @@ pub(crate) fn children_of(bot: &str) -> Vec<deck_constructs::Child> {
         .collect()
 }
 
+/// Every session a bot opened that still has its pane, with its last words.
+/// Where it works and what is not committed there is not known here.
+pub(crate) fn sessions_of_bot(bot: &str) -> Vec<deck_constructs::Session> {
+    let reg = registry();
+    let store = crate::api::orchestra::store();
+    store
+        .sessions_of(bot)
+        .into_iter()
+        .filter_map(|(pane, by, _)| {
+            let agent = reg.get(&pane)?;
+            Some(deck_constructs::Session {
+                session: agent.tracker.session_id.clone(),
+                result: agent.tracker.meter.last_result.clone(),
+                task: by.task,
+                run: by.run,
+                pane,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 fn admit(params: &Value) -> Reply {
     let by = bot_run(params)?.map(|b| deck_agent::orchestra::bot_owner(&b.bot));
     let parent = params.get("parent").and_then(Value::as_str);

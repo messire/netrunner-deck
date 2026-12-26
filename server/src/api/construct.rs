@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_agent::loops::Loops;
-use deck_constructs::{AskError, Child, Engine, Host, Relay, RunRef, Whole};
+use deck_constructs::{AskError, Child, Engine, Host, Relay, RunRef, Session, Whole};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.construct.";
@@ -147,6 +147,73 @@ impl Host for Server {
     fn children(&self, bot: &str) -> Vec<Child> {
         crate::api::agent::children_of(bot)
     }
+
+    fn sessions(&self, bot: &str) -> Vec<Session> {
+        let open = crate::api::agent::sessions_of_bot(bot);
+        if open.is_empty() {
+            return open;
+        }
+        let panes = ask_self("pane.list", json!({})).unwrap_or_default();
+        let panes = panes["panes"].as_array().cloned().unwrap_or_default();
+        open.into_iter()
+            .map(|mut s| {
+                if let (None, Some(id)) = (&s.result, &s.session) {
+                    // A host that started again has seen no turn end yet.
+                    s.result = crate::api::transcript::last_reply(id);
+                }
+                let pane = panes.iter().find(|p| p["pane_id"] == s.pane.as_str());
+                s.cwd = pane.and_then(|p| p["cwd"].as_str()).map(str::to_string);
+                if let Some(cwd) = &s.cwd {
+                    s.branch = git(cwd, &["branch", "--show-current"]).filter(|b| !b.is_empty());
+                    s.uncommitted =
+                        git(cwd, &["status", "--porcelain"]).map(|out| out.lines().count());
+                }
+                s
+            })
+            .collect()
+    }
+
+    fn close(&self, bot: &str, pane: &str) -> Result<(), String> {
+        // Pane ids come back: only one that is this bot's right now.
+        let its = crate::api::agent::sessions_of_bot(bot);
+        if !its.iter().any(|s| s.pane == pane) {
+            return Ok(());
+        }
+        match ask_self("pane.close", json!({ "pane_id": pane })) {
+            Err(e) if !e.contains("not_found") => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// A request to this server's own socket, as `work close` makes it: panes are
+/// the main loop's.
+fn ask_self(method: &str, params: Value) -> Result<Value, String> {
+    let line = json!({ "id": "deck-construct", "method": method, "params": params }).to_string();
+    let reply = crate::send_line(&line).ok_or("the server does not answer")?;
+    let reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+    match reply.get("error") {
+        Some(e) => Err(format!(
+            "{}: {}",
+            e["code"].as_str().unwrap_or("error"),
+            e["message"].as_str().unwrap_or("refused")
+        )),
+        None => Ok(reply["result"].clone()),
+    }
+}
+
+/// What git says about `dir`; `None`: it is no repository, or there is no git.
+fn git(dir: &str, args: &[&str]) -> Option<String> {
+    let out = crate::noninteractive_process::command("git")
+        // A look must not write into the user's repository.
+        .env("GIT_OPTIONAL_LOCKS", "0")
+        .args(["-C", dir])
+        .args(args)
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
 fn owner() -> String {

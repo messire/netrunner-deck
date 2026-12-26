@@ -41,7 +41,9 @@ export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "pos
 export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
 /** What a source says about the end: `work.done`, or a session's `[done]`. */
 export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
-export interface BotLife { spec: Life; last_look: { at_ms: number; run: string; evidence: Evidence } | null; proof: Record<string, unknown> | null; ending: "confirmed" | "draining" | "recorded" | "released" | "ended" | null }
+/** How a life ended. `end`: "stop" stays in the list, the others are in the archive only. */
+export interface Ended { outcome: "succeeded" | "cancelled" | "expired" | "replaced"; at_ms: number; reason: string; proof: unknown; end: Life["end"] }
+export interface BotLife { spec: Life; last_look: { at_ms: number; run: string; evidence: Evidence } | null; proof: Record<string, unknown> | null; ending: "confirmed" | "draining" | "recorded" | "released" | "ended" | null; /** Once `ending` is "ended". */ ended: Ended | null }
 /** The run of a bot that made something. */
 export interface RunOwner { bot: string; version: number; task: string | null; run: string }
 /** What contract 2 adds to a spec. */
@@ -76,7 +78,8 @@ export interface BotTask {
 }
 export interface TaskSet { id: string; key: string; action: "pause" | "resume" | "cancel" | "priority"; value?: number }
 
-export interface ArchivePage { bots: { id: string; name: string; at_ms: number; outcome: "succeeded" | "cancelled" | "expired" | "stopped_by_user" | "replaced"; proof: Record<string, unknown> | null }[]; more: boolean }
+/** Every bot that ended, the newest first; the next page is asked for with `before`: the last `at_ms`. */
+export interface ArchivePage { bots: ({ id: string; name: string } & Ended)[]; more: boolean }
 
 export type MigrationState = "" | "backup" | "inventory" | "sort" | "prepare" | "try" | "switch" | "report";
 /** `version`: done up to there; `of`: what this build brings. */
@@ -278,7 +281,9 @@ export async function moveConstruct(call: Call, id: string, from: string, to: st
       await until(async () => (there = await call(to, "get", { id })).trial?.state !== "running", 900_000, pause);
       if (there.trial?.state !== "ok") throw new Error(`it did not pass its trial on ${toName}: ${there.trial?.reason ?? "no answer"}`);
     }
-    if (!(await until(async () => (await call(from, "leave", { id, to: toName })).stopped === true, 180_000, pause))) throw new Error("the old one did not stop in time");
+    // What the bot has and that node does not do would be lost there: the old one refuses then.
+    const features: string[] = (await call(to, "node", {})).features ?? [];
+    if (!(await until(async () => (await call(from, "leave", { id, to: toName, features })).stopped === true, 180_000, pause))) throw new Error("the old one did not stop in time");
     const state = await call(from, "handover", { id });
     await call(to, "accept", { ...state, id });
   } catch (e) { await undo(e); }

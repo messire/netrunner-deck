@@ -3,6 +3,9 @@
 use super::*;
 use std::collections::VecDeque;
 
+#[path = "life_tests.rs"]
+mod life_tests;
+
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
 type Script = Box<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>;
 
@@ -18,6 +21,11 @@ struct Fake {
     unsupported: AtomicBool,
     /// What a whole Claude Code does; missing: it answers like `ask`.
     session: Mutex<Option<Session>>,
+    /// Sessions a bot opened: those at work, all that have a pane, and which
+    /// panes the engine closed.
+    children: Mutex<Vec<Child>>,
+    panes: Mutex<Vec<life::Session>>,
+    closed: Mutex<Vec<String>>,
 }
 
 impl Host for Fake {
@@ -57,6 +65,17 @@ impl Host for Fake {
     }
     fn look_in(&self, whole: &Whole, _: &AtomicBool) -> Result<String, AskError> {
         Ok(format!("looked in {}", whole.folder))
+    }
+    fn children(&self, _: &str) -> Vec<Child> {
+        self.children.lock().unwrap().clone()
+    }
+    fn sessions(&self, _: &str) -> Vec<life::Session> {
+        self.panes.lock().unwrap().clone()
+    }
+    fn close(&self, _: &str, pane: &str) -> Result<(), String> {
+        self.panes.lock().unwrap().retain(|s| s.pane != pane);
+        self.closed.lock().unwrap().push(pane.into());
+        Ok(())
     }
     fn support(&self) -> Result<&'static str, String> {
         if self.unsupported.load(Ordering::Relaxed) {
