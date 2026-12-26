@@ -101,7 +101,7 @@ export function MigrationBox(p: { node: ConstructNode; busy: boolean; error: str
         </Show></div>
       <dl class="ct-facts">
         <dt>{w().before}</dt><dd>{side(q.b.before)}</dd>
-        <dt>{w().after}</dt><dd>{q.b.after || !/^(duplicate|finished)$/.test(q.b.class) ? side(q.b.after) : w().endedOne}</dd>
+        <dt>{w().after}</dt><dd>{q.b.after || q.b.step !== "done" ? side(q.b.after) : w().endedOne}</dd>
         <Show when={q.b.reason}><dt>{w().reason}</dt><dd>{q.b.reason}</dd></Show>
         <Show when={linesOf(q.b.evidence).length}><dt>{w().evidence}</dt><dd><Lines v={q.b.evidence} /></dd></Show>
         <Show when={linesOf(q.b.open).length}><dt>{w().stillOpen}</dt><dd><Lines v={q.b.open} /></dd></Show>

@@ -174,20 +174,18 @@ describe("a chat that wakes itself", () => {
 /** JSON as TypeScript reads it: a word is any string, and a list may be empty. */
 type Loose<T> = T extends string ? string : T extends (infer U)[] ? Loose<U>[] : T extends object ? { [K in keyof T]: Loose<T[K]> } : T;
 
-/** One of each, as the server's file has them; the migration still comes from here. */
+/** One of each, as the server's file has them. */
 const settled = {
   hold: said["hold.list"].holds[0],
   task: said["task.list"].tasks[0],
-  migration: { version: 1, of: 1, state: "", others: [{ kind: "loop", name: "Atlas", advice: "make it a bot" }], unreadable: [{ what: "bot-0", why: "bad json" }],
-    bots: [{ id: "bot-18f", name: "Reviewer", class: "active", step: "done", reason: null, evidence: null, before: { contract: 1, version: 1, life: null, trigger: { kind: "live" }, desired: "active" }, after: null, open: null, undo: true }] },
 };
 
 describe("what a server gives (ADR 0016)", () => {
   it("has the shape of the types: the server's own test holds the same file", () => {
     // `get` says of a trial how it went, `list` only its state.
-    const list: Loose<ListSays> = { ...said.list, migration: { version: 0, of: 1, state: "inventory", done: 1, total: 4 } }, get: Loose<Omit<ConstructDetails, "trial">> = said.get;
+    const list: Loose<ListSays> = said.list, get: Loose<Omit<ConstructDetails, "trial">> = said.get;
     const node: Loose<NodeSays> = said.node, ledger: Loose<LedgerPage> = said["ledger.search"], tasks: Loose<BotTask>[] = said["task.list"].tasks;
-    const holds: Loose<Hold>[] = said["hold.list"].holds, archive: Loose<ArchivePage> = said["archive.list"], migration: Loose<Migration> = settled.migration;
+    const holds: Loose<Hold>[] = said["hold.list"].holds, archive: Loose<ArchivePage> = said["archive.list"], migration: Loose<Migration> = said["migration.get"];
     expect([list.bots[0].id, get.runs?.length, node.features?.includes("life"), ledger.records.length, tasks.length, holds[0].id, archive.more, migration.version]).toEqual(["bot-18f", 1, true, 2, 1, "H-7", false, 1]);
   });
   it("the ledger's bots, copies and postmortems too", () => {

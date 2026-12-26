@@ -10,6 +10,7 @@
       "ledger",
       "holds",
       "queue",
+      "migration",
       "postmortem",
       "backup"
     ],
@@ -32,7 +33,14 @@
       "unread": [
         "io"
       ]
-    }
+    },
+    "bots": [
+      {
+        "id": "bot-18f",
+        "created_ms": 1800000000000,
+        "digest": "9f2c"
+      }
+    ]
   },
   "list": {
     "contract": 1,
@@ -43,6 +51,7 @@
       "ledger",
       "holds",
       "queue",
+      "migration",
       "postmortem",
       "backup"
     ],
@@ -82,7 +91,8 @@
       "version": 0,
       "of": 1,
       "state": "inventory",
-      "bots": 4
+      "done": 1,
+      "total": 4
     },
     "broken": [
       {
@@ -442,13 +452,26 @@
         "state": "waiting",
         "priority": 5,
         "deadline_ms": 1801000000000,
-        "after": ["acme/app#11"],
+        "after": [
+          "acme/app#11"
+        ],
         "resource": "staging",
         "claim": "acme/app#12:review",
-        "holds": ["H-7"],
-        "wait": { "what": "the deploy", "until_ms": 1800000600000 },
+        "holds": [
+          "H-7"
+        ],
+        "wait": {
+          "what": "the deploy",
+          "until_ms": 1800000600000
+        },
         "attempts": [
-          { "way": "run npm test", "conditions": "version 1, after 0 new facts", "run": "18f.3", "at_ms": 1800000000000, "seen": "it hung and was ended" }
+          {
+            "way": "run npm test",
+            "conditions": "version 1, after 0 new facts",
+            "run": "18f.3",
+            "at_ms": 1800000000000,
+            "seen": "it hung and was ended"
+          }
         ],
         "started_ms": 1800000000000,
         "progress_ms": 1800000300000,
@@ -475,10 +498,64 @@
     "more": false
   },
   "migration.get": {
-    "version": 0,
+    "version": 1,
     "of": 1,
-    "state": "inventory",
-    "bots": {}
+    "state": "",
+    "bots": [
+      {
+        "id": "bot-18f",
+        "name": "Atlas",
+        "class": "permanent",
+        "step": "done",
+        "reason": "A standing duty: it lives until you end it.",
+        "evidence": {
+          "purpose": "reviews every change",
+          "seen": [
+            "its prompt"
+          ]
+        },
+        "before": {
+          "contract": 1,
+          "version": 1,
+          "life": null,
+          "trigger": {
+            "kind": "interval",
+            "every_s": 60
+          },
+          "desired": "active"
+        },
+        "after": {
+          "contract": 2,
+          "version": 2,
+          "life": {
+            "kind": "persistent",
+            "end": "stop"
+          },
+          "trigger": {
+            "kind": "interval",
+            "every_s": 60
+          },
+          "desired": "active"
+        },
+        "open": [
+          "event acme/app#1 (unknown)"
+        ],
+        "undo": true
+      }
+    ],
+    "others": [
+      {
+        "kind": "loop",
+        "name": "look at the queue (w1:1)",
+        "advice": "It ends with its chat."
+      }
+    ],
+    "unreadable": [
+      {
+        "what": "bot-0",
+        "why": "bad json"
+      }
+    ]
   },
   "ledger.bots": {
     "bots": [

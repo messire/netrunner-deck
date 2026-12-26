@@ -49,7 +49,7 @@ export interface RunOwner { bot: string; version: number; task: string | null; r
 export interface Contract2 { goal?: string; accept?: string[]; effects?: string[]; life?: Life; queue?: { active: number; stall_s: number; task_max_s: number }; authors?: string[] }
 
 /** `node`. `contract` is what every client may count on, `contracts` all it reads. */
-export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[]; load?: NodeLoad }
+export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[]; load?: NodeLoad; /** By these another node sees that it has the same bot. */ bots?: { id: string; created_ms: number; digest: string }[] }
 /** Shares of 1 (`cpu`: the load average a core); `unread`: what this system does not say. `over`: why no task starts. */
 export interface NodeLoad { cpu: number | null; memory: number | null; io: number | null; over: string | null; unread: string[] }
 /** What `list` says besides the bots. `migration`: null while the node has none. */
