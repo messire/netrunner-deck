@@ -60,6 +60,7 @@ const ALLOWED: &[&str] = &[
     "ledger.search",
     "archive.list",
     "archive.restore",
+    "hold.list",
 ];
 
 impl Relay {

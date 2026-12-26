@@ -9,9 +9,11 @@
 //!   the pane: then only reading tools pass until the user writes in it
 //!   (`deck.agent.send` from Deck, not from another agent) or Deck unlocks it.
 //!   `run` is the token of a bot's run (`DECK_CONSTRUCT_RUN`): a deny locks
-//!   that run until it ends. Where ICE would ask, and nobody is there or the
-//!   session works for a bot, the engine of the bots is asked first
-//!   (`deck_constructs::hold::ask`).
+//!   that run until it ends. Where ICE would ask, and the session works for a
+//!   bot (its run, or one that run opened), the engine of the bots holds the
+//!   call for the user or lets through what the user allowed
+//!   (`deck_constructs::hold`). `spool: true` in the answer: there is no
+//!   engine yet, and the hook writes the call down for it.
 //! * `deck.guard.get` → `{enabled, rules, problems, locked: [{pane_id,
 //!   since_ms, reason}], runs: [{bot, task, run, since_ms, reason}], file}`.
 //! * `deck.guard.set {enabled?, off?: [rule ids]}` → as `get`.
@@ -29,7 +31,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
 use deck_agent::guard::{self, Action, Config, Replacement, Verdict, Who};
-use deck_constructs::hold::{self, Call};
+use deck_constructs::hold::{self, Call, Ice};
 use deck_constructs::RunRef;
 use serde_json::{json, Value};
 
@@ -76,6 +78,11 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
         Who::Chat
     };
     let key = by.run.or(by.pane);
+    if tool == guard::QUESTION && by.run.is_none() {
+        if let Some(why) = by.pane.and_then(|pane| wonders(pane, input)) {
+            return refused(None, why).to_json();
+        }
+    }
     let locked = key.is_some_and(|k| locks().contains_key(k));
     let verdict = guard::check_for(who, &config(), tool, input, locked);
     if let (true, Some(key)) = (guard::locks(who, &verdict), key) {
@@ -94,7 +101,7 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
         }
     }
     if verdict.action == Some(Action::Ask) {
-        return for_a_bot(by, tool, input, verdict).to_json();
+        return for_a_bot(by, tool, input, verdict);
     }
     verdict.to_json()
 }
@@ -105,13 +112,21 @@ fn run_of(token: &str) -> Option<RunRef> {
 
 /// ICE would ask about a call that a bot makes, itself or through a session
 /// it started: the engine may know the answer, or keeps the question.
-fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Verdict {
-    let run = match (by.run, by.pane) {
-        (Some(token), _) => run_of(token),
-        (None, pane) => pane.and_then(crate::api::construct::run_behind),
+fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Value {
+    let behind = match by.run {
+        Some(_) => None,
+        None => by.pane.and_then(crate::api::construct::run_behind),
     };
-    let (Some(run), Some(engine)) = (run, crate::api::construct::engine()) else {
-        return asks;
+    if by.run.is_none() && behind.is_none() {
+        return asks.to_json();
+    }
+    let Some(engine) = crate::api::construct::engine() else {
+        let mut v = away(&asks).to_json();
+        v["spool"] = json!(true);
+        return v;
+    };
+    let Some(run) = behind.or_else(|| run_of(by.run?)) else {
+        return asks.to_json();
     };
     let call = Call {
         tool,
@@ -119,7 +134,7 @@ fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Verdict {
         cwd: by.cwd,
         session: by.session,
         rule: asks.rule.as_deref().unwrap_or_default(),
-        reason: &asks.reason,
+        reason: asks.risk(),
         pane: by.pane.filter(|_| by.run.is_none()),
     };
     match hold::ask(engine, &run, &call) {
@@ -128,12 +143,56 @@ fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Verdict {
             action: None,
             ..asks
         },
-        hold::Verdict::Refuse(why) if why.is_empty() => asks,
-        // Not a wrong thing to try: it locks nothing.
-        hold::Verdict::Refuse(why) => Verdict {
-            action: Some(Action::Deny),
-            reason: why,
-            ..asks
+        hold::Verdict::Refuse(why) => refused(asks.rule, why),
+    }
+    .to_json()
+}
+
+/// Not a wrong thing to try: it locks nothing.
+fn refused(rule: Option<String>, reason: String) -> Verdict {
+    Verdict {
+        action: Some(Action::Deny),
+        rule,
+        reason,
+    }
+}
+
+/// A bot's call that waits for the user, and no engine there to hold it.
+pub(crate) fn away(asks: &Verdict) -> Verdict {
+    let rule = asks.rule.as_deref().unwrap_or_default();
+    let why = format!(
+        "ICE rule {rule} asks the user: {}. But {}",
+        asks.risk(),
+        hold::AWAY
+    );
+    refused(asks.rule.clone(), why)
+}
+
+/// A session that a bot opened asks its user: the question is the bot's.
+/// `None`: it works for no bot.
+fn wonders(pane: &str, input: &Value) -> Option<String> {
+    let run = crate::api::construct::run_behind(pane)?;
+    Some(match crate::api::construct::engine() {
+        Some(engine) => hold::wonders(engine, &run, pane, input),
+        None => {
+            "This machine's deck-server is being started. Ask the same again in a minute.".into()
+        }
+    })
+}
+
+/// What ICE says of a bot's call now.
+pub(crate) fn of_a_bot(tool: &str, input: &Value) -> Ice {
+    let config = config();
+    if !config.enabled {
+        return Ice::Off;
+    }
+    let v = guard::check_for(Who::Run, &config, tool, input, false);
+    match v.action {
+        None => Ice::Passes,
+        Some(Action::Deny) => Ice::Forbids,
+        Some(Action::Ask) => Ice::Asks {
+            reason: v.risk().into(),
+            rule: v.rule.unwrap_or_default(),
         },
     }
 }

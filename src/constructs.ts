@@ -52,7 +52,7 @@ export interface Contract2 { goal?: string; accept?: string[]; effects?: string[
 /** `node`. `contract` is what every client may count on, `contracts` all it reads. */
 export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[] }
 /** What `list` says besides the bots. `migration`: null while the node has none. */
-export interface ListSays { contract?: number; seq: number; now_ms: number; bots: Construct[]; broken: Broken[]; features?: string[]; holds?: number; archived?: number; migration?: MigrationShort | null }
+export interface ListSays { contract?: number; seq: number; now_ms: number; bots: Construct[]; broken: Broken[]; features?: string[]; /** The open ones of every bot. */ holds?: Hold[]; /** `false`: ICE is switched off, so no call is held. */ ice?: boolean; archived?: number; migration?: MigrationShort | null }
 
 export type RecordKind = "run" | "task" | "fact" | "hypothesis" | "attempt" | "decision" | "result" | "next" | "hold" | "end" | "postmortem" | "migration";
 export interface LedgerRecord {
@@ -63,14 +63,22 @@ export interface LedgerRecord {
 export interface LedgerSearch { query?: string; bot?: string; task?: string; kind?: RecordKind; from_ms?: number; to_ms?: number; before?: number; limit?: number }
 export interface LedgerPage { records: LedgerRecord[]; more: boolean }
 
+/** `open` waits for the user; `later`: they put it off. The rest is over. */
+export type HoldState = "open" | "later" | "allowed" | "spent" | "maybe_ran" | "declined" | "replied" | "withdrawn" | "stale";
 export interface Hold {
+  /** `H-<n>`: only the bot's own; the same on another bot is another one. */
   id: string; bot: string; bot_version: number; revision: number; task: string | null; run: string; who: string | null;
+  /** `call`: ICE asks about it; `question`: the bot does; `limit`: a task goes on for too long. The last two have `call.question`. */
+  kind: "call" | "question" | "limit";
   tool: string; call: Record<string, unknown>; cwd: string | null; digest: string; rule: string;
   /** The rule's words; `advice` and `consequence` are the agent's own. */
   risk: string; advice: string | null; consequence: string | null; thread: string | null; due: number | null; at_ms: number;
-  state: "open" | "later" | "granted" | "declined" | "replied" | "used" | "stale" | "withdrawn"; seq: number;
+  state: HoldState; seq: number;
+  /** The same call was held before, as that one. The user's words, and until when they put it off. */
+  before: string | null; text: string | null; until_ms: number | null;
 }
-export interface HoldAnswer { id: string; seq: number; revision: number; answer: "allow_once" | "decline" | "reply" | "later"; text?: string; until_ms?: number }
+/** `hold.answer`. `id`: the bot. The answer holds only for this `seq` and this version of the bot. */
+export interface HoldAnswer { id: string; hold: string; seq: number; version: number; answer: "allow_once" | "decline" | "reply" | "later"; text?: string; until_ms?: number }
 
 export interface BotTask {
   key: string; state: "queued" | "starting" | "running" | "held" | "waiting" | "paused" | "failed"; at_ms: number; what: string | null; until_ms: number | null; error: string | null;

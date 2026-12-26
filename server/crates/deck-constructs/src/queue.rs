@@ -63,6 +63,18 @@ pub(crate) fn rests(live: &mut Live, key: &str, end: &End, now: u64) {
     );
 }
 
+/// What the task waited for is there (the user's answer): it goes back to the
+/// others that are due. `false`: it does not rest, so nothing is to be done.
+pub(crate) fn again(live: &mut Live, key: &str) -> bool {
+    if live.tasks.tasks.remove(key).is_none() {
+        return false;
+    }
+    if let Some(e) = live.bot.event(key) {
+        e.due_ms = 0;
+    }
+    true
+}
+
 /// A bot without a queue ended a session with `[wait] what`.
 pub(crate) fn wait(_live: &mut Live, _run: &RunRef, _what: &str, _until: Option<u64>, _now: u64) {}
 

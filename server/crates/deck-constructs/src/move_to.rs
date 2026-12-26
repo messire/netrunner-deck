@@ -173,7 +173,7 @@ fn needs(live: &Live) -> Vec<(&'static str, &'static str)> {
     if live.bot.spec.life().kind != LifeKind::Persistent {
         out.push(("life", "a life that ends by itself"));
     }
-    if hold::open(live) > 0 {
+    if hold::needs_holds(live) {
         out.push(("holds", "calls and questions that wait for the user"));
     }
     if live.bot.spec.queue.is_some() || !live.tasks.tasks.is_empty() {
@@ -301,7 +301,7 @@ fn handover(engine: &Engine, id: &str) -> Answer {
             match lost {
                 Some(e) => Err(internal(e)),
                 None => Ok(json!({ "state": b.state, "history": b.history, "data": data, "version": b.meta.version,
-                    "life": life::pack(l), "tasks": *l.tasks, "holds": *l.holds, "cut": l.sessions.cut, "ledger": records })),
+                    "life": life::pack(l), "tasks": *l.tasks, "holds": hold::leaving(l), "cut": l.sessions.cut, "ledger": records })),
             }
         })
         .map_err(|_| missing(id))?
@@ -330,8 +330,6 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
     let part = |name: &str| params.get(name).cloned().unwrap_or(Value::Null);
     let tasks: Option<queue::State> =
         serde_json::from_value(part("tasks")).map_err(|e| bad(format!("tasks: {e}")))?;
-    let holds: Option<hold::State> =
-        serde_json::from_value(part("holds")).map_err(|e| bad(format!("holds: {e}")))?;
     let cut: Option<Vec<runs::Cut>> =
         serde_json::from_value(part("cut")).map_err(|e| bad(format!("cut: {e}")))?;
     let records: Option<Vec<Record>> =
@@ -353,24 +351,15 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
         .with(id, |l| {
             life::unpack(l, &part("life"))?;
             *l.tasks = tasks.unwrap_or_default();
-            *l.holds = holds.unwrap_or_default();
-            for h in &mut l.holds.holds {
-                // A yes was given to a call on that node; the user is asked here again.
-                if matches!(h.state.as_str(), "allowed" | "granted") {
-                    h.state = "open".into();
-                    h.seq += 1;
-                }
-                // Made with the key of that node.
-                h.digest.clear();
+            let held = part("holds");
+            if held.is_object() {
+                hold::arrives(engine, l, &held).map_err(bad)?;
             }
             l.sessions.cut = cut.unwrap_or_default();
             Ok(())
         })
         .map_err(|_| missing(id))??;
     meta(engine, id, |b| {
-        if !b.meta.arriving {
-            return Err(("not_moving", "the bot does not arrive here".into()));
-        }
         let dir = b.data();
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).map_err(|e| internal(e.to_string()))?;

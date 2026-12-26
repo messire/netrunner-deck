@@ -23,8 +23,9 @@
 //!
 //! A custom rule with a built-in id replaces that built-in rule.
 //!
-//! A bot's run (ADR 0016) has nobody to ask: its lock holds until the round
-//! ends, and some rules are for runs alone. No rule ever asks more of a chat
+//! A bot's run (ADR 0016) has nobody to ask: what a rule asks about is held
+//! for the user by the engine of the bots (`deck_constructs::hold`), its lock
+//! holds until the round ends, and some rules are for runs alone. No rule ever asks more of a chat
 //! than those of ADR 0009: what was added since only refuses.
 
 mod shell;
@@ -305,9 +306,13 @@ pub const READ_ONLY: &[&str] = &[
 
 /// The hook's matcher: the tools a rule or the lock can stop. Reading
 /// tools are left out (they only pass through the `secrets` rule via
-/// shells, `Read` and `Grep`), so most calls start no process.
+/// shells, `Read` and `Grep`), so most calls start no process. No rule is
+/// about [`QUESTION`]: a session a bot opened has nobody who would answer it.
 pub const MATCHER: &str =
-    "Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task|mcp__.*";
+    "Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task|AskUserQuestion|mcp__.*";
+
+/// The tool by which a session asks its user.
+pub const QUESTION: &str = "AskUserQuestion";
 
 /// What a rule looks at in a call: a shell's command, a file tool's path,
 /// a fetch's URL, else the whole input as JSON.
@@ -426,6 +431,19 @@ pub struct Verdict {
 }
 
 impl Verdict {
+    /// Why the rule asks, in its own words: without its name and the end
+    /// that is for a chat.
+    pub fn risk(&self) -> &str {
+        let id = self.rule.as_deref().unwrap_or_default();
+        let r = self
+            .reason
+            .strip_prefix("ICE rule ")
+            .unwrap_or(&self.reason);
+        let r = r.strip_prefix(id).unwrap_or(r);
+        let r = r.strip_prefix(": ").unwrap_or(r);
+        r.strip_suffix(": the user decides").unwrap_or(r)
+    }
+
     fn pass() -> Verdict {
         Verdict {
             action: None,
@@ -861,6 +879,37 @@ mod tests {
             "deploy",
         ];
         assert_eq!(asks, before);
+    }
+
+    /// What a held or declined call is not caught in: ICE reads the command,
+    /// not what it runs. Whoever closes one of these moves it up.
+    #[test]
+    fn ways_round_a_question_that_ice_sees_and_those_it_does_not() {
+        for seen in [
+            "gh pr merge 12",
+            "sh -c 'gh pr merge 12'",
+            "env X=1 gh pr merge 12 --admin",
+            "gh api --method PUT repos/acme/app/pulls/12/merge",
+            "echo 'gh pr merge 12' | sh",
+        ] {
+            assert_eq!(rule_of(seen).as_deref(), Some("merge"), "{seen}");
+        }
+        for missed in [
+            "sh ./merge.sh",
+            "M=merge; gh pr $M 12",
+            "curl -X PUT -H \"Authorization: Bearer $T\" https://api.github.com/repos/acme/app/pulls/12/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            "git checkout main && git merge change && git push origin main",
+        ] {
+            assert_eq!(rule_of(missed), None, "{missed}");
+        }
+    }
+
+    #[test]
+    fn a_question_is_told_in_the_rules_own_words() {
+        let v = check(&Config::default(), "Bash", &bash("gh pr merge 1"), false);
+        assert_eq!(v.risk(), "merges a pull request");
+        assert_eq!(Verdict::pass().risk(), "");
     }
 
     #[test]

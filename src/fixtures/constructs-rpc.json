@@ -27,7 +27,37 @@
     "features": [
       "ledger"
     ],
-    "holds": 1,
+    "holds": [
+      {
+        "id": "H-7",
+        "bot": "bot-18f",
+        "bot_version": 1,
+        "revision": 7,
+        "task": "acme/app#12",
+        "run": "18f.4",
+        "who": null,
+        "kind": "call",
+        "tool": "Bash",
+        "call": {
+          "command": "gh pr merge 12"
+        },
+        "cwd": "/srv/app",
+        "digest": "9f2c",
+        "rule": "merge",
+        "risk": "merges a pull request",
+        "advice": "merge it: the review is through",
+        "consequence": "the change waits",
+        "thread": null,
+        "due": null,
+        "at_ms": 1800000000000,
+        "state": "open",
+        "seq": 3,
+        "before": null,
+        "text": null,
+        "until_ms": null
+      }
+    ],
+    "ice": true,
     "archived": 0,
     "migration": {
       "version": 0,
@@ -363,6 +393,7 @@
         "task": "acme/app#12",
         "run": "18f.4",
         "who": null,
+        "kind": "call",
         "tool": "Bash",
         "call": {
           "command": "gh pr merge 12"
@@ -377,7 +408,10 @@
         "due": null,
         "at_ms": 1800000000000,
         "state": "open",
-        "seq": 3
+        "seq": 3,
+        "before": null,
+        "text": null,
+        "until_ms": null
       }
     ]
   },

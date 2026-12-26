@@ -23,6 +23,7 @@ pub mod spec;
 pub mod store;
 
 pub use engine::{AskError, Child, Engine, Host, Refusal, Whole};
+pub use hold::Ice;
 pub use life::Session;
 pub use relay::Relay;
 pub use runs::{RunRef, Sign};

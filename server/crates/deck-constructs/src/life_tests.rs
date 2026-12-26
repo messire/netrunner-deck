@@ -325,7 +325,7 @@ fn nothing_ends_while_something_is_open() {
             |n, id| {
                 let hold = hold::Hold {
                     id: "H-1".into(),
-                    state: "open".into(),
+                    state: hold::Status::Open,
                     ..Default::default()
                 };
                 n.e().with(id, |l| l.holds.holds.push(hold)).unwrap();
@@ -1107,6 +1107,7 @@ fn before_an_update_nothing_starts_and_what_writes_may_finish() {
 
 #[test]
 fn a_move_takes_life_holds_tasks_and_what_it_knows_along() {
+    use hold::{Kind, Status};
     let (a, b) = (home(), home());
     a.says(evidence(|_| ()));
     b.says(evidence(|_| ()));
@@ -1115,16 +1116,21 @@ fn a_move_takes_life_holds_tasks_and_what_it_knows_along() {
     let id = a.started(s);
     a.after(0, &id);
     a.after(1, &id);
-    let hold = |k: u32, state: &str| hold::Hold {
+    let hold = |k: u32, kind, state| hold::Hold {
         id: format!("H-{k}"),
-        state: state.into(),
+        kind,
+        state,
         digest: "9f2c".into(),
         seq: 3,
         ..Default::default()
     };
     a.e()
         .with(&id, |l| {
-            l.holds.holds = vec![hold(1, "open"), hold(2, "allowed"), hold(3, "declined")];
+            l.holds.holds = vec![
+                hold(1, Kind::Question, Status::Open),
+                hold(2, Kind::Call, Status::Allowed),
+                hold(3, Kind::Call, Status::Declined),
+            ];
             l.tasks.tasks.insert("T-1".into(), Default::default());
             l.sessions
                 .cut(&RunRef::default(), 1, 2, "the server went down".into());
@@ -1178,7 +1184,7 @@ fn a_move_takes_life_holds_tasks_and_what_it_knows_along() {
     b.call("settle", json!({ "id": id }));
     let v = b.get(&id);
     assert_eq!(v["life"]["last_look"]["evidence"]["version"], "a1");
-    assert_eq!((&v["next"], &v["holds"]), (&json!("ask dev"), &json!(2)));
+    assert_eq!((&v["next"], &v["holds"]), (&json!("ask dev"), &json!(1)));
     assert_eq!(ledger_of(&b, "next").len(), 1);
     b.e()
         .with(&id, |l| {
@@ -1186,11 +1192,15 @@ fn a_move_takes_life_holds_tasks_and_what_it_knows_along() {
                 .holds
                 .holds
                 .iter()
-                .map(|h| (h.state.as_str(), h.digest.as_str()))
+                .map(|h| (h.state, h.digest != "9f2c"))
                 .collect();
             assert_eq!(
                 holds,
-                [("open", ""), ("open", ""), ("declined", "")],
+                [
+                    (Status::Open, false),
+                    (Status::Stale, true),
+                    (Status::Declined, true)
+                ],
                 "no yes travels"
             );
             assert!(l.tasks.tasks.contains_key("T-1"));

@@ -3,6 +3,8 @@
 use super::*;
 use std::collections::VecDeque;
 
+#[path = "hold_tests.rs"]
+mod hold_tests;
 #[path = "life_tests.rs"]
 mod life_tests;
 
@@ -26,6 +28,8 @@ struct Fake {
     children: Mutex<Vec<Child>>,
     panes: Mutex<Vec<life::Session>>,
     closed: Mutex<Vec<String>>,
+    /// What ICE says of every call.
+    ice: Mutex<hold::Ice>,
 }
 
 impl Host for Fake {
@@ -76,6 +80,9 @@ impl Host for Fake {
         self.panes.lock().unwrap().retain(|s| s.pane != pane);
         self.closed.lock().unwrap().push(pane.into());
         Ok(())
+    }
+    fn ice(&self, _: &str, _: &Value) -> hold::Ice {
+        self.ice.lock().unwrap().clone()
     }
     fn support(&self) -> Result<&'static str, String> {
         if self.unsupported.load(Ordering::Relaxed) {

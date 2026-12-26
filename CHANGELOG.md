@@ -3,6 +3,8 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- Bots: what ICE would ask you about during a bot's round, or in a session the bot opened, is no longer refused and forgotten. That one call is held and waits for your answer, however long; the rest of the work goes on. After your answer the bot goes on once, also over a restart, and a call you allowed runs at most once. Needs the updated deck-server (#117).
+- `deck-server work start` no longer fails now and then with "the session has no id yet", which left an empty session behind.
 - Bookmarks show a run's state as the ACTIVITY MATRIX does: FAILED has its cross, a run that waits for you its exclamation mark, UNKNOWN a dashed frame. The tooltip and what a screen reader says name the same state (#103).
 - Tabs: the tab of the run on screen stays in view when the window gets narrower, when BACK or an offered run appears and when the theme changes; where you scrolled the strip yourself, it stays. Scroll it with the wheel. + is always in reach, and the strip works from the keyboard: arrows, Home and End move, Enter opens (#105).
 - Enter held down no longer confirms the dialog that it has just opened (#105).

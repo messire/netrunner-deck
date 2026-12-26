@@ -330,7 +330,7 @@ fn open(live: &Live, but: Option<&str>) -> Vec<Value> {
     );
     out.extend(
         (live.holds.holds.iter())
-            .filter(|h| matches!(h.state.as_str(), "open" | "later"))
+            .filter(|h| h.open())
             .map(|h| json!({ "what": "hold", "id": h.id, "task": h.task, "tool": h.tool })),
     );
     out.extend(
