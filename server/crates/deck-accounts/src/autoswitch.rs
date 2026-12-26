@@ -4,31 +4,33 @@
 //! * The active account is at its 5-hour or weekly limit, or a session said
 //!   so: the login moves to the next account in the order that is not taken
 //!   out and is not known to be full.
-//! * The active account still has room: the login moves only up the order,
-//!   and only to an account that is shown to have room again ([`has_room`]).
-//!   That its reset time has passed shows nothing by itself, nor do old
-//!   figures or an error.
+//! * The active account still has room: the login moves only up the order the
+//!   user set, and only to an account that is shown to have room again
+//!   ([`has_room`]). That its reset time has passed shows nothing by itself,
+//!   nor do old figures or an error. Accounts not in that order are equal
+//!   among each other: no reason to move between them.
 //!
-//! An account a session was refused on is left alone until figures taken
-//! after that show its limit is over ([`Refused`]). After every change of
-//! the login, the user's too, nothing is switched for [`PAUSE_MS`]; then the
-//! order counts again, also against an account the user chose by hand.
+//! An account a session was refused on is left alone for a while
+//! ([`Refused`]). After every change of the login, the user's too, nothing is
+//! switched for [`PAUSE_MS`]; then the order counts again, also against an
+//! account the user chose by hand.
 //!
 //! The settings live next to the accounts store (`<store>/auto-switch.json`),
-//! and so does what a restarted server must still know
-//! (`auto-switch-state.json`: [`Auto`]). [`decide`] is a pure function of
-//! them, `Accounts::list` and the time; [`AutoSwitch`] carries it out, one
-//! decision at a time. All times are the wall clock's, so they hold over a
-//! sleep and a restart.
+//! and so does all that must be known later (`auto-switch-state.json`:
+//! [`Auto`]). Several servers of one user share that store, so nothing of it
+//! is kept in memory: it is read again under a file lock each time.
+//! [`decide`] is a pure function of them, `Accounts::list` and the time;
+//! [`AutoSwitch`] carries it out, one decision at a time on the machine. All
+//! times are the wall clock's, so they hold over a sleep and a restart.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::{format_rfc3339, resets, usage_ttl, Accounts, Changed, Http};
+use crate::{lock_file, reset_due_ms, resets, usage_ttl, Accounts, Changed, Http};
 
 /// At or above this use (percent) an account counts as at its limit.
 pub const LIMIT_PCT: f64 = 99.5;
@@ -36,9 +38,16 @@ pub const LIMIT_PCT: f64 = 99.5;
 pub const PAUSE_MS: u64 = 120_000;
 /// How often the accounts are looked at when nothing else calls for it.
 pub const CHECK_EVERY_MS: u64 = 30_000;
-/// How long a refusal counts when neither the session nor the figures name a
-/// reset: the length of the plan's session window.
-const REFUSED_MS: u64 = 5 * 3_600_000;
+/// How long a refusal counts at first when no reset of the 5-hour or weekly
+/// window came with it (a burst, one model's limit); see [`Refused::wait`].
+const SHORT_MS: u64 = 10 * 60_000;
+/// The longest such wait.
+const LONGEST_MS: u64 = 2 * 3_600_000;
+/// Refusals further apart than this have nothing to do with each other.
+const FORGET_MS: u64 = 5 * 3_600_000;
+/// A time this far ahead is another thread's or server's, a moment newer
+/// than ours, or a clock put right; further ahead the clock was set back.
+const AHEAD_MS: u64 = 5 * 60_000;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
@@ -123,16 +132,23 @@ fn usage(a: &Value) -> &Value {
     }
 }
 
-fn pct(a: &Value, window: &str) -> f64 {
-    usage(a)
-        .pointer(&format!("/{window}/pct"))
-        .and_then(Value::as_f64)
-        .unwrap_or(0.0)
+/// The windows of these figures that are used up.
+fn full_windows(usage: &Value) -> impl Iterator<Item = &Value> {
+    let windows = ["fiveHour", "sevenDay"].into_iter();
+    windows.filter_map(|w| usage.get(w)).filter(|w| {
+        let pct = w.get("pct").and_then(Value::as_f64);
+        pct.is_some_and(|pct| pct >= LIMIT_PCT)
+    })
+}
+
+/// These figures show the 5-hour or the weekly window used up.
+pub(crate) fn full(usage: &Value) -> bool {
+    full_windows(usage).next().is_some()
 }
 
 /// The account (an entry of `Accounts::list`) used up its 5-hour or weekly limit.
 pub fn exhausted(a: &Value) -> bool {
-    pct(a, "fiveHour").max(pct(a, "sevenDay")) >= LIMIT_PCT
+    full(usage(a))
 }
 
 fn is_active(a: &Value) -> bool {
@@ -156,7 +172,7 @@ fn read_at(a: &Value, now: u64) -> Option<u64> {
     let at = a.get("usageAt").and_then(Value::as_u64)?;
     let ok = a.get("usageStatus").and_then(Value::as_str) == Some("ok")
         && a.get("usage").is_some_and(Value::is_object);
-    (ok && at <= now && now - at <= oldest).then_some(at)
+    (ok && at <= now + AHEAD_MS && now.saturating_sub(at) <= oldest).then_some(at)
 }
 
 /// Fresh figures show room in both windows. A window that is not there is
@@ -175,30 +191,50 @@ fn usable(a: &Value) -> bool {
     !(status.contains("relogin") || status.contains("expired"))
 }
 
+/// The account's place in the order the user set; those not in it share the
+/// last one.
+fn rank(a: &Value, order: &[String]) -> usize {
+    let at = order.iter().position(|e| *e == email(a));
+    at.unwrap_or(order.len())
+}
+
 /// The accounts of a list in the user's order (unlisted ones after, as listed).
 pub fn ordered<'a>(accounts: &'a [Value], order: &[String]) -> Vec<&'a Value> {
-    let at = |a: &Value| {
-        order
-            .iter()
-            .position(|e| *e == email(a))
-            .unwrap_or(order.len())
-    };
-    let mut list: Vec<(usize, &Value)> = accounts.iter().enumerate().collect();
-    list.sort_by_key(|(i, a)| (at(a), *i));
-    list.into_iter().map(|(_, a)| a).collect()
+    let mut list: Vec<&Value> = accounts.iter().collect();
+    list.sort_by_key(|a| rank(a, order));
+    list
 }
 
 /// A session was refused on this account.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Refused {
     at_ms: u64,
-    /// When that limit is over: as the session said, else the soonest reset
-    /// the figures name (they may lag behind, or not show the limit at all).
+    /// The reset of the account's 5-hour or weekly window, as the session
+    /// said. It is over then, once figures read after it show room.
     until_ms: Option<u64>,
-    /// Figures taken since then showed the account at its limit: the next
-    /// ones with room mean that it was reset, whatever the time.
+    /// Figures read since then showed the account at its limit: the next ones
+    /// with room mean that it was reset, whatever the time.
     #[serde(default)]
     seen_full: bool,
+    /// How many times it refused again after it had been tried again.
+    #[serde(default)]
+    again: u32,
+    /// It may be used: the wait is over, or it became the login once more.
+    /// Kept to know the next refusal for a repeated one.
+    #[serde(default)]
+    lifted: bool,
+}
+
+impl Refused {
+    /// How long it is left alone at least: twice as long each time, so
+    /// accounts that keep refusing are not gone round.
+    fn wait(&self) -> u64 {
+        (SHORT_MS << self.again.min(8)).min(LONGEST_MS)
+    }
+
+    fn until(&self) -> u64 {
+        self.until_ms.unwrap_or(self.at_ms + self.wait())
+    }
 }
 
 /// What AUTO-SWITCH remembers between its checks.
@@ -209,94 +245,93 @@ pub struct Auto {
     active: Option<String>,
     /// When the login last changed.
     changed_ms: Option<u64>,
+    /// AUTO-SWITCH changed it, not the user.
+    by_auto: bool,
     /// Emails of the accounts sessions were refused on.
     refused: BTreeMap<String, Refused>,
-    /// The next reset an account is waiting for.
-    #[serde(skip)]
-    reset_ms: Option<u64>,
 }
 
 impl Auto {
-    /// A session on the active account was refused; `until_ms`: its reset,
-    /// if said.
-    pub fn limit(&mut self, now: u64, until_ms: Option<u64>) {
-        // Before the first look at the accounts there is none to blame; that
-        // look comes at the server's start.
-        let Some(email) = self.active.clone() else {
-            return;
-        };
-        let before = self.refused.get(&email).and_then(|r| r.until_ms);
+    /// A session that runs on the account `email` was refused; `until_ms`:
+    /// the reset of its 5-hour or weekly window, if said.
+    fn limit(&mut self, email: &str, now: u64, until_ms: Option<u64>) {
+        let before = self.refused.get(email);
+        let named = before.filter(|r| !r.lifted).and_then(|r| r.until_ms);
         let refused = Refused {
             at_ms: now,
-            until_ms: until_ms.or(before).filter(|at| *at > now),
+            until_ms: until_ms.or(named).filter(|at| *at > now),
             seen_full: false,
+            again: before.map_or(0, |r| r.again + u32::from(r.lifted)),
+            lifted: false,
         };
-        self.refused.insert(email, refused);
+        self.refused.insert(email.to_string(), refused);
     }
 
-    /// Takes in a new list: a login somebody else changed (the user, in Deck
-    /// or with `claude`), refusals that are over, resets to come.
-    pub fn observe(&mut self, list: &Value, now: u64) {
-        if let Some(email) = active_email(list) {
-            if self.active.as_ref().is_some_and(|a| *a != email) {
-                self.changed(&email, now);
-            }
-            self.active = Some(email);
+    /// The login is `email`; if that is new, somebody else changed it (the
+    /// user, in Deck or with `claude`).
+    fn login(&mut self, email: Option<String>, now: u64) {
+        let Some(email) = email else { return };
+        if self.active.as_ref().is_some_and(|a| *a != email) {
+            self.changed(&email, now, false);
         }
-        let accounts = accounts_of(list);
+        self.active = Some(email);
+    }
+
+    /// Takes in a new list: refusals that are over.
+    fn observe(&mut self, list: &Value, now: u64) {
         self.refused.retain(|email, r| {
+            let accounts = accounts_of(list);
             let Some(a) = accounts.iter().find(|a| self::email(a) == *email) else {
                 return false;
             };
-            if r.at_ms > now {
+            if r.at_ms > now + AHEAD_MS {
                 // The clock was set back.
                 (r.at_ms, r.until_ms) = (now, None);
             }
-            let until = *r.until_ms.get_or_insert_with(|| {
-                let named = resets(usage(a)).into_iter().filter(|at| *at > now).min();
-                named.unwrap_or(now + REFUSED_MS)
-            });
-            if read_at(a, now).is_none_or(|at| at <= r.at_ms) {
-                return true;
+            if r.lifted {
+                return now.saturating_sub(r.at_ms) < FORGET_MS;
             }
-            if exhausted(a) {
-                r.seen_full = true;
-                return true;
+            if let Some(at) = read_at(a, now).filter(|at| *at > r.at_ms) {
+                if exhausted(a) {
+                    r.seen_full = true;
+                } else if r.seen_full || r.until_ms.is_some_and(|until| at >= until) {
+                    return false;
+                }
             }
-            !r.seen_full && now < until
+            // Nothing says when it ends: try again after the wait.
+            r.lifted = r.until_ms.is_none() && !r.seen_full && now >= r.until();
+            true
         });
-        self.reset_ms = accounts
-            .iter()
-            .flat_map(|a| resets(usage(a)))
-            .filter(|at| *at > now)
-            .min();
     }
 
-    /// The login is `email` now. Whoever chose it: an old refusal of that
-    /// account no longer counts.
-    fn changed(&mut self, email: &str, now: u64) {
+    /// The login is `email` now. An old refusal of that account no longer
+    /// counts, whoever chose it.
+    fn changed(&mut self, email: &str, now: u64, by_auto: bool) {
         self.active = Some(email.to_string());
         self.changed_ms = Some(now);
-        self.refused.remove(email);
+        self.by_auto = by_auto;
+        if let Some(r) = self.refused.get_mut(email) {
+            r.lifted = true;
+        }
     }
 
     /// When the pause after the last change ends, while it lasts.
-    pub fn paused_until(&self, now: u64) -> Option<u64> {
-        // A change "in the future": the clock was set back, no pause.
-        let at = self.changed_ms.filter(|at| *at <= now)?;
+    fn paused_until(&self, now: u64) -> Option<u64> {
+        let at = self.changed_ms.filter(|at| *at <= now + AHEAD_MS)?;
         Some(at + PAUSE_MS).filter(|end| *end > now)
     }
 
-    /// How long until the next check: at an account's reset and at the end of
-    /// the pause, and never longer than [`CHECK_EVERY_MS`]. A machine that
-    /// slept checks at most that long after it woke.
-    pub fn next_check_in(&self, now: u64) -> u64 {
-        [self.reset_ms, self.paused_until(now)]
-            .into_iter()
-            .flatten()
-            .filter(|at| *at > now)
-            .map(|at| at - now)
-            .fold(CHECK_EVERY_MS, u64::min)
+    /// The refusal that keeps this account out, if there is one.
+    fn barred(&self, a: &Value) -> Option<&Refused> {
+        self.refused.get(&email(a)).filter(|r| !r.lifted)
+    }
+
+    /// Barred, but figures read after [`Refused::wait`] show room: better than
+    /// to wait when nothing else is left.
+    fn worth_a_try(&self, a: &Value, now: u64) -> bool {
+        self.barred(a).is_some_and(|r| {
+            has_room(a, now) && read_at(a, now).is_some_and(|at| at >= r.at_ms + r.wait())
+        })
     }
 }
 
@@ -344,8 +379,7 @@ pub enum Decision {
     },
 }
 
-/// Which account the machine should work under. The order is the one Deck
-/// shows: accounts not listed in the settings come after, as in the list.
+/// Which account the machine should work under.
 pub fn decide(list: &Value, s: &Settings, auto: &Auto, now: u64) -> Decision {
     let signed_out = list.get("signedIn").and_then(Value::as_bool) == Some(false);
     let accounts = accounts_of(list);
@@ -355,24 +389,27 @@ pub fn decide(list: &Value, s: &Settings, auto: &Auto, now: u64) -> Decision {
     if !s.enabled || signed_out || auto.paused_until(now).is_some() {
         return Decision::Stay;
     }
-    let refused = |a: &Value| auto.refused.contains_key(&email(a));
-    let allowed = |a: &Value| !is_active(a) && !s.excluded.contains(&email(a)) && !refused(a);
+    let barred = |a: &Value| auto.barred(a).is_some();
     let order = ordered(accounts, &s.order);
-    let (reason, to) = if refused(active) || exhausted(active) {
-        let reason = if refused(active) {
+    let others = || {
+        let others = order.iter().copied().filter(|a| !is_active(a));
+        others.filter(|a| !s.excluded.contains(&email(a)))
+    };
+    let (reason, to) = if barred(active) || exhausted(active) {
+        let reason = if barred(active) {
             Reason::Reported
         } else {
             Reason::Exhausted
         };
         // Figures that are not there do not speak against an account here:
         // the active one cannot go on, and trying is better than waiting.
-        let next = order
-            .into_iter()
-            .find(|a| allowed(a) && !exhausted(a) && usable(a));
-        (reason, next)
+        let next = others().find(|a| !barred(a) && !exhausted(a) && usable(a));
+        let last_resort = || others().find(|a| auto.worth_a_try(a, now));
+        (reason, next.or_else(last_resort))
     } else {
-        let higher = order.into_iter().take_while(|a| !is_active(a));
-        let back = { higher }.find(|a| allowed(a) && has_room(a, now));
+        let mine = rank(active, &s.order);
+        let mut higher = others().filter(|a| rank(a, &s.order) < mine);
+        let back = higher.find(|a| !barred(a) && has_room(a, now));
         if back.is_none() {
             return Decision::Stay;
         }
@@ -404,19 +441,17 @@ fn earliest_reset(list: &Value, s: &Settings, auto: &Auto) -> Option<u64> {
         .iter()
         .filter(|a| is_active(a) || !s.excluded.contains(&email(a)))
         .filter_map(|a| {
-            let full = ["fiveHour", "sevenDay"]
-                .iter()
-                .filter(|w| pct(a, w) >= LIMIT_PCT)
-                .filter_map(|w| resets(&json!({ *w: usage(a).get(w) })).pop());
-            let refused = auto.refused.get(&email(a)).and_then(|r| r.until_ms);
-            full.chain(refused).max()
+            let full = full_windows(usage(a))
+                .filter_map(|w| w.get("resetsAt")?.as_str().and_then(reset_due_ms));
+            full.chain(auto.barred(a).map(Refused::until)).max()
         })
         .min()
 }
 
 impl Decision {
     /// The list's `switched`; `None` when there is nothing to tell. `returned`
-    /// marks a move back up the order, where no limit was reached.
+    /// marks a move back up the order, where no limit was reached;
+    /// `wait_until` is in ms.
     pub fn event(&self, now: u64, continued: usize) -> Option<Value> {
         match self {
             Decision::Stay => None,
@@ -431,34 +466,28 @@ impl Decision {
             } => Some(json!({
                 "at_ms": now, "from": from_email, "to": null, "reason": reason.text(),
                 "returned": false, "continued": 0,
-                "wait_until": until_ms.map(|at| format_rfc3339((at / 1000) as i64)),
+                "wait_until": until_ms,
             })),
         }
     }
 }
 
-/// The one AUTO-SWITCH of a machine.
+/// AUTO-SWITCH of a machine. Each server of a user has one, over the same
+/// store.
 pub struct AutoSwitch {
     /// The accounts store.
     store: PathBuf,
-    state: Mutex<Auto>,
-    /// Held for a whole check: they run one after the other.
-    checking: Mutex<()>,
+    /// The next reset an account waits for, as of the last check (ms; 0: none).
+    reset_ms: AtomicU64,
 }
 
 impl AutoSwitch {
-    /// With what the last run left in `store`.
+    /// With what the last run, or another server, left in `store`.
     pub fn new(store: &Path) -> AutoSwitch {
-        let auto = AutoSwitch {
+        AutoSwitch {
             store: store.to_path_buf(),
-            state: Mutex::default(),
-            checking: Mutex::default(),
-        };
-        let saved = crate::read_json(&auto.state_path()).ok().flatten();
-        *auto.state() = saved
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default();
-        auto
+            reset_ms: AtomicU64::new(0),
+        }
     }
 
     pub fn settings_path(&self) -> PathBuf {
@@ -469,69 +498,105 @@ impl AutoSwitch {
         self.store.join("auto-switch-state.json")
     }
 
-    fn state(&self) -> MutexGuard<'_, Auto> {
-        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    /// The state as it is now; one that cannot be read is a new one.
+    fn state(&self) -> Auto {
+        let saved = crate::read_json(&self.state_path()).ok().flatten();
+        saved
+            .and_then(|v| serde_json::from_value(v).ok())
+            .unwrap_or_default()
     }
 
-    /// Changes the state and keeps it for the next run.
-    fn change(&self, f: impl FnOnce(&mut Auto)) -> Auto {
+    /// Changes the state, for every server of this store.
+    fn change(&self, f: impl FnOnce(&mut Auto)) -> Result<Auto, String> {
+        let _lock = lock_file(&self.store.join("auto-switch-state.lock"))?;
         let mut state = self.state();
         let before = state.clone();
         f(&mut state);
-        let mut saved = state.clone();
-        saved.reset_ms = before.reset_ms;
-        if saved != before {
-            // A state that cannot be saved is only forgotten by a restart.
-            if let Ok(value) = serde_json::to_value(&*state) {
-                let _ = crate::write_json(&self.state_path(), &value, false);
-            }
+        if state != before {
+            let value = serde_json::to_value(&state).map_err(|e| e.to_string())?;
+            crate::write_json(&self.state_path(), &value, false)?;
         }
-        state.clone()
+        Ok(state)
     }
 
-    /// The account last known to be the login.
-    pub fn active(&self) -> Option<String> {
-        self.state().active.clone()
+    /// The account last known to be the login, and whether AUTO-SWITCH made
+    /// it so.
+    pub fn login(&self) -> Option<(String, bool)> {
+        let state = self.state();
+        Some((state.active?, state.by_auto))
     }
 
     pub fn paused_until(&self, now: u64) -> Option<u64> {
         self.state().paused_until(now)
     }
 
+    /// How long until the next check: at an account's reset and at the end of
+    /// the pause, and never longer than [`CHECK_EVERY_MS`]. A machine that
+    /// slept checks at most that long after it woke.
     pub fn next_check_in(&self, now: u64) -> u64 {
-        self.state().next_check_in(now)
+        [
+            Some(self.reset_ms.load(Ordering::Relaxed)),
+            self.paused_until(now),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|at| *at > now)
+        .map(|at| at - now)
+        .fold(CHECK_EVERY_MS, u64::min)
     }
 
-    /// See [`Auto::limit`]; the next check acts on it.
-    pub fn limit(&self, now: u64, until_ms: Option<u64>) {
-        self.change(|a| a.limit(now, until_ms));
+    /// The login may have been changed by the user: takes note.
+    pub fn changed_by_user<H: Http>(&self, accounts: &Accounts<H>, now: u64) -> Result<(), String> {
+        self.change(|a| a.login(accounts.login_email(), now))?;
+        Ok(())
     }
 
-    /// A list somebody else asked for gives a reason to switch: worth a check
-    /// now. Changes nothing: that list may be older than the last switch.
-    pub fn due(&self, list: &Value, now: u64) -> bool {
-        let mut auto = self.state().clone();
-        auto.observe(list, now);
-        let (s, _) = load(&self.settings_path());
-        matches!(decide(list, &s, &auto, now), Decision::Move(_))
+    /// A session was refused: `email` is the account its `claude` started on,
+    /// `until_ms` the reset of that account's 5-hour or weekly window, if
+    /// said. The next check acts on it.
+    pub fn limit<H: Http>(
+        &self,
+        accounts: &Accounts<H>,
+        email: &str,
+        now: u64,
+        until_ms: Option<u64>,
+    ) -> Result<(), String> {
+        self.change(|a| {
+            // A new login no check has seen yet came before this refusal.
+            a.login(accounts.login_email(), now);
+            a.limit(&email.to_lowercase(), now, until_ms);
+        })?;
+        Ok(())
     }
 
     /// One decision, carried out; with a move also what it changed. The facts
     /// are asked again under the lock of the login right before it changes:
     /// is the account it was made for still the active one, do the settings
     /// still say the same, was nothing reported meanwhile that speaks
-    /// against it.
+    /// against it. `clock` is read when it is needed: this waits for other
+    /// checks and for the network.
     pub fn check<H: Http>(
         &self,
         accounts: &Accounts<H>,
-        now: u64,
+        clock: impl Fn() -> u64,
     ) -> Result<(Decision, Option<Changed>), String> {
-        let _one = self.checking.lock().unwrap_or_else(PoisonError::into_inner);
+        let _one = lock_file(&self.store.join("auto-switch.lock"))?;
         if !load(&self.settings_path()).0.enabled {
+            // Nothing is asked, but a refusal still counts for whom it hit.
+            self.changed_by_user(accounts, clock())?;
             return Ok((Decision::Stay, None));
         }
-        let list = accounts.list_at(now)?;
-        let auto = self.change(|a| a.observe(&list, now));
+        let list = accounts.list_at(clock())?;
+        let now = clock();
+        let auto = self.change(|a| {
+            // Read anew: if the login changed while the figures came, that is
+            // a change with its pause, and the list's word on it is old.
+            a.login(accounts.login_email(), now);
+            a.observe(&list, now);
+        })?;
+        let reset = accounts_of(&list).iter().flat_map(|a| resets(usage(a)));
+        let next = reset.filter(|at| *at > now).min();
+        self.reset_ms.store(next.unwrap_or(0), Ordering::Relaxed);
         let decide = |auto: &Auto| decide(&list, &load(&self.settings_path()).0, auto, now);
         let decision = decide(&auto);
         let Decision::Move(m) = &decision else {
@@ -541,7 +606,9 @@ impl AutoSwitch {
         let Some(changed) = accounts.switch_if(m.to, now, still)? else {
             return Ok((Decision::Stay, None));
         };
-        self.change(|a| a.changed(&m.to_email, now));
+        // Not said to have failed: the login did change. The next check would
+        // take it for the user's choice, with the same pause.
+        let _ = self.change(|a| a.changed(&m.to_email, clock(), true));
         Ok((decision, Some(changed)))
     }
 }

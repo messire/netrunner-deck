@@ -3,7 +3,8 @@ use crate::{HttpRequest, HttpResponse, Paths, USAGE_URL};
 use serde_json::json;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 const T0: u64 = 1_800_000_000_000;
 const MIN: u64 = 60_000;
@@ -34,8 +35,17 @@ struct Net {
     now: AtomicU64,
     /// By access token.
     plans: Mutex<HashMap<String, Plan>>,
-    /// Happens while the next usage answer is on its way.
-    meanwhile: Mutex<Option<Hook>>,
+    /// Happens while the next answer from this address, or to this token, is
+    /// on its way.
+    meanwhile: Mutex<HashMap<&'static str, Hook>>,
+    /// Requests on their way at this moment, and the most there ever were.
+    open: AtomicU64,
+    most: AtomicU64,
+}
+
+/// A time as the endpoint might say it, near enough for our parser.
+fn at(ms: u64) -> String {
+    format!("1970-01-01T00:00:{}+00:00", ms / 1000)
 }
 
 /// The usage endpoint of invented accounts.
@@ -44,24 +54,29 @@ struct Fake(Arc<Net>);
 
 impl Http for Fake {
     fn request(&self, r: HttpRequest) -> Result<HttpResponse, String> {
-        if r.url != USAGE_URL {
-            return Err("offline".into());
-        }
-        let hook = self.0.meanwhile.lock().unwrap().take();
-        if let Some(hook) = hook {
-            hook();
-        }
-        let now = self.0.now.load(Ordering::SeqCst);
+        let open = self.0.open.fetch_add(1, Ordering::SeqCst) + 1;
+        self.0.most.fetch_max(open, Ordering::SeqCst);
         let token = r
             .headers
             .iter()
             .find_map(|(_, v)| v.strip_prefix("Bearer "));
+        for key in [r.url.as_str(), token.unwrap()] {
+            let hook = self.0.meanwhile.lock().unwrap().remove(key);
+            if let Some(hook) = hook {
+                hook();
+            }
+        }
+        self.0.open.fetch_sub(1, Ordering::SeqCst);
+        if r.url != USAGE_URL {
+            return Err("offline".into());
+        }
+        let now = self.0.now.load(Ordering::SeqCst);
         let mut plans = self.0.plans.lock().unwrap();
         let plan = plans.get_mut(token.unwrap()).unwrap();
         plan.asked.push(now);
         let window = |w: Window| match now < w.reset {
             true => {
-                json!({ "utilization": w.pct, "resets_at": format_rfc3339((w.reset / 1000) as i64) })
+                json!({ "utilization": w.pct, "resets_at": at(w.reset) })
             }
             false => json!({ "utilization": 0.0, "resets_at": null }),
         };
@@ -82,6 +97,8 @@ struct World {
     paths: Paths,
     accounts: Accounts<Fake>,
     auto: AutoSwitch,
+    /// Removed at the end, by the first server.
+    root: Option<std::path::PathBuf>,
     /// Every login since the start: `a`, then where AUTO-SWITCH went.
     path: String,
     events: Vec<Value>,
@@ -124,6 +141,7 @@ impl World {
             net,
             paths,
             accounts,
+            root: Some(root),
             path: "a".into(),
             events: Vec::new(),
         };
@@ -164,7 +182,7 @@ impl World {
     }
 
     fn check(&mut self) -> Decision {
-        let (decision, changed) = self.auto.check(&self.accounts, self.now()).unwrap();
+        let (decision, changed) = self.auto.check(&self.accounts, || self.now()).unwrap();
         if let Decision::Move(m) = &decision {
             assert!(changed.unwrap().live_changed);
             self.path.push_str(m.to_email.trim_end_matches("@x"));
@@ -181,6 +199,43 @@ impl World {
             assert!((1..=CHECK_EVERY_MS).contains(&wait));
             self.sleep(wait.min(end - self.now()));
         }
+    }
+
+    fn limit(&self, name: &str, until_ms: Option<u64>) {
+        let email = format!("{name}@x");
+        (self
+            .auto
+            .limit(&self.accounts, &email, self.now(), until_ms))
+        .unwrap();
+    }
+
+    /// Happens while the next answer from (or to) `key` is on its way.
+    fn meanwhile(&self, key: &'static str, hook: impl FnOnce() + Send + 'static) {
+        let mut hooks = self.net.0.meanwhile.lock().unwrap();
+        hooks.insert(key, Box::new(hook));
+    }
+
+    /// The other server of the same user (`--session`): its own memory, the
+    /// same files.
+    fn other_server(&self) -> World {
+        World {
+            net: self.net.clone(),
+            paths: self.paths.clone(),
+            accounts: Accounts::new(self.paths.clone(), self.net.clone()),
+            auto: AutoSwitch::new(&self.paths.store),
+            root: None,
+            path: self.path.clone(),
+            events: Vec::new(),
+        }
+    }
+
+    fn refused(&self, name: &str) -> Option<Refused> {
+        self.auto.state().refused.get(&format!("{name}@x")).cloned()
+    }
+
+    fn login(&self) -> String {
+        let email = self.accounts.login_email().unwrap();
+        email.trim_end_matches("@x").to_string()
     }
 
     fn restart(&mut self) {
@@ -203,7 +258,9 @@ impl World {
 
 impl Drop for World {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(self.paths.store.parent().unwrap());
+        if let Some(root) = &self.root {
+            let _ = std::fs::remove_dir_all(root);
+        }
     }
 }
 
@@ -288,8 +345,7 @@ fn with_no_account_left_it_waits_for_the_first_reset() {
         (&event["to"], &event["from"]),
         (&Value::Null, &json!("c@x"))
     );
-    let until = event["wait_until"].as_str().and_then(crate::parse_rfc3339);
-    assert_eq!(until, Some(((T0 + 2 * HOUR) / 1000) as i64 + 1));
+    assert_eq!(event["wait_until"], T0 + 2 * HOUR + 1_000);
     w.run_to(T0 + 12 * HOUR);
     assert_eq!(w.path, "abcba");
 }
@@ -311,9 +367,15 @@ fn switched_off_nothing_moves_and_nothing_is_asked() {
     let mut w = World::on_c(T0 + 2 * HOUR, T0 + 3 * HOUR);
     w.settings(|s| s.enabled = false);
     let asked = w.asked("a").len();
-    w.auto.limit(w.now(), None);
     w.run_to(T0 + 6 * HOUR);
     assert_eq!((w.path.as_str(), w.asked("a").len()), ("abc", asked));
+    // A login changed meanwhile is noted all the same: no pause is left when
+    // it is switched on again.
+    login(&w.paths, "b");
+    w.run_to(T0 + 7 * HOUR);
+    w.settings(|_| {});
+    w.check();
+    assert_eq!(w.path, "abca");
 }
 
 #[test]
@@ -330,56 +392,87 @@ fn a_new_order_counts_from_the_next_check() {
 }
 
 #[test]
-fn without_a_set_order_the_list_is_the_order() {
-    let mut w = World::on_c(T0 + 2 * HOUR, T0 + 4 * HOUR);
-    w.settings(|s| s.order.clear());
+fn without_a_set_order_no_account_is_higher() {
+    let mut w = World::new();
+    std::fs::remove_file(w.auto.settings_path()).unwrap();
+    // At the limit it goes on, to the next one of the list.
+    w.full("a", T0 + 2 * HOUR);
+    w.run_to(T0 + HOUR);
+    assert_eq!(w.path, "ab");
+    // A has room again: no reason to leave B.
     w.run_to(T0 + 12 * HOUR);
-    assert_eq!(w.path, "abca");
+    assert_eq!(w.path, "ab");
+    // The same with settings that name no order.
+    w.settings(|s| s.order.clear());
+    w.run_to(T0 + 13 * HOUR);
+    assert_eq!(w.path, "ab");
 }
 
 #[test]
-fn a_refusal_moves_the_machine_whatever_the_figures_say() {
+fn accounts_not_in_the_order_come_last_and_are_equal() {
     let mut w = World::new();
-    let five = Window {
-        pct: 60.0,
-        reset: T0 + 2 * HOUR,
-    };
-    w.plan("a", |p| p.five = five);
-    w.run_to(T0 + 5 * MIN);
-    w.auto.limit(w.now(), None);
-    w.check();
-    assert_eq!(w.path, "ab");
-    assert_eq!(w.events.last().unwrap()["reason"], Reason::Reported.text());
-    // Fresh figures still show room, as they did when it refused: no proof.
+    w.settings(|s| s.order = vec!["c@x".into()]);
+    w.plan("c", |p| p.fails = Some((500, None)));
+    w.accounts.switch_if(2, w.now(), |_| true).unwrap();
+    w.run_to(T0 + HOUR);
+    assert_eq!(w.path, "a", "B stays, though A is above it in the list");
+    w.plan("c", |p| p.fails = None);
     w.run_to(T0 + 2 * HOUR);
+    assert_eq!(w.path, "ac", "a listed one is above both");
+}
+
+#[test]
+fn a_refusal_without_its_reset_counts_for_a_short_time() {
+    let mut w = World::new();
+    w.run_to(T0 + 5 * MIN);
+    let at = w.now();
+    w.limit("a", None);
+    w.check();
+    assert_eq!(w.path, "ab", "whatever the figures say");
+    assert_eq!(w.events.last().unwrap()["reason"], Reason::Reported.text());
+    w.run_to(at + SHORT_MS - 1);
     assert_eq!(w.path, "ab");
-    w.run_to(T0 + 12 * HOUR);
-    assert_eq!(w.path, "aba", "after the reset they are");
+    w.run_to(at + SHORT_MS + MIN);
+    assert_eq!(w.path, "aba", "too many requests at once, or one model");
+    // It refuses again: left alone for twice as long.
+    let again = w.now();
+    w.limit("a", None);
+    w.limit("a", None);
+    w.run_to(again + 2 * SHORT_MS - 1);
+    assert_eq!(w.path, "abab");
+    w.run_to(again + 2 * SHORT_MS + MIN);
+    assert_eq!(w.path, "ababa");
+    // Much later it is a new one.
+    w.run_to(w.now() + FORGET_MS);
+    w.limit("a", None);
+    assert_eq!(w.refused("a").unwrap().wait(), SHORT_MS);
 }
 
 #[test]
 fn a_refusal_holds_until_the_reset_the_session_named() {
     let mut w = World::new();
     w.check();
-    w.auto.limit(w.now(), Some(T0 + 3 * HOUR));
+    w.limit("a", Some(T0 + 3 * HOUR));
     // The same refusal, said again without the time.
-    w.auto.limit(w.now(), None);
+    w.limit("a", None);
     w.run_to(T0 + 3 * HOUR);
     assert_eq!(w.path, "ab");
-    w.run_to(T0 + 3 * HOUR + MIN);
-    assert_eq!(w.path, "aba");
+    w.run_to(T0 + 3 * HOUR + 4 * MIN);
+    assert_eq!(w.path, "aba", "with the first figures read after it");
 }
 
 #[test]
 fn a_refusal_ends_when_the_figures_were_full_and_are_not_any_more() {
-    let mut w = World::new();
-    w.check();
-    w.auto.limit(w.now(), Some(T0 + 6 * DAY));
-    w.full("a", T0 + HOUR);
-    w.run_to(T0 + HOUR);
-    assert_eq!(w.path, "ab");
-    w.run_to(T0 + 2 * HOUR);
-    assert_eq!(w.path, "aba");
+    for named in [Some(T0 + 6 * DAY), None] {
+        let mut w = World::new();
+        w.check();
+        w.limit("a", named);
+        w.full("a", T0 + HOUR);
+        w.run_to(T0 + HOUR);
+        assert_eq!(w.path, "ab");
+        w.run_to(T0 + 2 * HOUR);
+        assert_eq!(w.path, "aba");
+    }
 }
 
 #[test]
@@ -388,41 +481,238 @@ fn accounts_that_all_refuse_are_not_gone_round() {
     for name in ["a", "b", "c"] {
         let five = Window {
             pct: 50.0,
-            reset: T0 + 4 * HOUR,
+            reset: T0 + 9 * HOUR,
         };
         w.plan(name, |p| p.five = five);
     }
     w.check();
+    // Each of them names a reset far off, while its figures show room.
     while w.now() < T0 + 4 * HOUR {
-        w.auto.limit(w.now(), None);
+        w.limit(&w.login(), Some(T0 + 6 * DAY));
         w.run_to(w.now() + 3 * MIN);
     }
-    assert_eq!(w.path, "abc");
-    let until = &w.events.last().unwrap()["wait_until"];
+    assert!(w.path.starts_with("abc"));
+    // Better tried than waited for, but ever more seldom.
+    let tries = w.path.len() - 3;
+    assert!((3..=15).contains(&tries), "{}", w.path);
+    let stuck = w.events.iter().rfind(|e| e["to"].is_null()).unwrap();
+    assert_eq!(stuck["wait_until"], T0 + 6 * DAY);
+}
+
+#[test]
+fn with_nothing_else_left_a_barred_account_that_shows_room_is_tried() {
+    let mut w = World::new();
+    w.full("c", T0 + 9 * HOUR);
+    w.check();
+    w.limit("a", Some(T0 + 6 * DAY));
+    w.run_to(T0 + 5 * MIN);
+    assert_eq!(w.path, "ab");
+    w.full("b", T0 + 9 * HOUR);
+    w.run_to(T0 + SHORT_MS - 1);
+    assert_eq!(w.path, "ab", "its figures may still lag behind");
+    w.run_to(T0 + SHORT_MS + 4 * MIN);
+    assert_eq!(w.path, "aba");
+    // Not if they show none.
+    let mut w = World::new();
+    w.check();
+    w.limit("a", Some(T0 + 6 * DAY));
+    for name in ["a", "b", "c"] {
+        w.full(name, T0 + 9 * HOUR);
+    }
+    w.run_to(T0 + 8 * HOUR);
+    assert!(w.path == "ab" || w.path == "abc", "{}", w.path);
+}
+
+#[test]
+fn a_refusal_counts_for_the_account_it_came_from() {
+    let mut w = World::new();
+    w.check();
+    // The user signs in as B outside Deck; nothing has looked since.
+    login(&w.paths, "b");
+    // A turn that began on A ends on A's limit.
+    w.limit("a", Some(T0 + 3 * HOUR));
+    assert!(w.refused("a").is_some() && w.refused("b").is_none());
+    assert_eq!(w.check(), Decision::Stay);
+    w.run_to(T0 + HOUR);
     assert_eq!(
-        crate::parse_rfc3339(until.as_str().unwrap()),
-        Some(((T0 + 4 * HOUR) / 1000) as i64 + 1)
+        (w.path.as_str(), w.login()),
+        ("a", "b".into()),
+        "B has room"
     );
+    // And one that began on B on B's, before any check saw the new login.
+    login(&w.paths, "c");
+    w.limit("c", Some(T0 + 9 * HOUR));
+    w.run_to(T0 + 2 * HOUR);
+    assert_eq!(w.path, "ab", "after the pause it leaves C");
+}
+
+#[test]
+fn a_refusal_while_switched_off_counts_when_it_is_on_again() {
+    let mut w = World::new();
+    w.check();
+    w.settings(|s| s.enabled = false);
+    w.accounts.switch_if(2, w.now(), |_| true).unwrap();
+    w.limit("b", Some(T0 + 6 * DAY));
+    w.run_to(T0 + 5 * MIN);
+    assert_eq!((w.path.as_str(), w.login()), ("a", "b".into()));
+    assert!(w.refused("a").is_none());
+    w.settings(|_| {});
+    w.check();
+    assert_eq!(w.path, "aa");
+    assert_eq!(w.events.last().unwrap()["reason"], Reason::Reported.text());
+    assert!(!w.refused("b").unwrap().lifted);
 }
 
 #[test]
 fn one_switch_for_reports_that_come_together() {
-    let mut w = World::new();
-    w.check();
-    let now = w.now();
+    let w = World::new();
+    w.auto.check(&w.accounts, || w.now()).unwrap();
+    let other = w.other_server();
     let moves = std::thread::scope(|s| {
-        let one = || {
-            w.auto.limit(now, None);
-            w.auto.check(&w.accounts, now).unwrap().1.is_some()
+        let one = |w: &World| {
+            w.limit("a", None);
+            w.auto.check(&w.accounts, || w.now()).unwrap().1.is_some()
         };
-        let threads: Vec<_> = (0..8).map(|_| s.spawn(one)).collect();
+        let (w, other) = (&w, &other);
+        let threads: Vec<_> = (0..8)
+            .map(|i| s.spawn(move || one(if i % 2 == 0 { w } else { other })))
+            .collect();
         let done = threads.into_iter().map(|t| t.join().unwrap());
         done.filter(|moved| *moved).count()
     });
     assert_eq!(moves, 1);
-    // One said after the switch counts for B, but only after the pause.
-    let list = w.accounts.list_at(now).unwrap();
-    assert_eq!(active_email(&list).as_deref(), Some("b@x"));
+    assert_eq!(w.login(), "b");
+}
+
+/// Waits (at most a second) for something another thread does.
+fn soon(done: impl Fn() -> bool) -> bool {
+    let end = Instant::now() + Duration::from_secs(1);
+    while !done() {
+        if Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    true
+}
+
+/// One check waits for the network while a second one starts, in the same
+/// server or in another one; meanwhile `then` happens. Returns the most
+/// requests that were on their way at once.
+fn overlapping(w: &World, second: &World, then: impl FnOnce() + Send + 'static) -> u64 {
+    let begun = Arc::new(AtomicU64::new(0));
+    let (net, seen) = (w.net.clone(), begun.clone());
+    w.net.0.most.store(0, Ordering::SeqCst);
+    w.meanwhile(USAGE_URL, move || {
+        assert!(soon(|| seen.load(Ordering::SeqCst) == 1));
+        // Were it not held off, it would ask now.
+        let end = Instant::now() + Duration::from_millis(200);
+        while Instant::now() < end && net.0.most.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        then();
+    });
+    std::thread::scope(|s| {
+        s.spawn(|| w.auto.check(&w.accounts, || w.now()).unwrap());
+        assert!(soon(|| w.net.0.open.load(Ordering::SeqCst) == 1));
+        s.spawn(|| {
+            let clock = || {
+                let now = second.now();
+                begun.store(1, Ordering::SeqCst);
+                now
+            };
+            // It has begun, whether it reads the clock first or waits first.
+            begun.store(1, Ordering::SeqCst);
+            second.auto.check(&second.accounts, clock).unwrap()
+        });
+    });
+    w.net.0.most.load(Ordering::SeqCst)
+}
+
+#[test]
+fn checks_run_one_after_the_other_on_the_whole_machine() {
+    let w = World::new();
+    w.sleep(HOUR);
+    assert_eq!(overlapping(&w, &w, || {}), 1);
+    let other = w.other_server();
+    w.sleep(HOUR);
+    assert_eq!(overlapping(&w, &other, || {}), 1);
+}
+
+#[test]
+fn what_another_process_locked_is_left_alone() {
+    let w = World::new();
+    for name in [
+        "auto-switch.lock",
+        "auto-switch-state.lock",
+        "accounts.lock",
+    ] {
+        w.sleep(HOUR);
+        let held = lock_file(&w.paths.store.join(name)).unwrap();
+        std::thread::scope(|s| {
+            let check = s.spawn(|| w.auto.check(&w.accounts, || w.now()).unwrap());
+            std::thread::sleep(Duration::from_millis(100));
+            assert!(!check.is_finished(), "{name}");
+            drop(held);
+        });
+    }
+}
+
+#[test]
+fn a_check_that_waited_long_does_not_take_what_is_new_for_a_clock_set_back() {
+    let mut w = World::new();
+    w.check();
+    w.sleep(HOUR);
+    let reset = w.now() + 6 * DAY;
+    // The first check waits 20 minutes for its answer; in them A refuses.
+    let (net, paths, store) = (w.net.clone(), w.paths.clone(), w.paths.store.clone());
+    let then = move || {
+        let now = net.0.now.fetch_add(20 * MIN, Ordering::SeqCst) + 20 * MIN;
+        let accounts = Accounts::new(paths, net.clone());
+        let auto = AutoSwitch::new(&store);
+        auto.limit(&accounts, "a@x", now, Some(reset)).unwrap();
+    };
+    overlapping(&w, &w, then);
+    assert_eq!(w.refused("a").unwrap().until_ms, Some(reset));
+    assert_eq!(w.login(), "b");
+    assert!(w.auto.paused_until(w.now()).is_some());
+}
+
+#[test]
+fn a_time_a_little_ahead_is_no_clock_set_back() {
+    let mut w = World::new();
+    w.check();
+    w.limit("a", Some(T0 + 6 * DAY));
+    w.check();
+    assert_eq!(w.path, "ab");
+    // Put right by 4 minutes, or another server's clock reading.
+    w.net.0.now.store(T0 - 4 * MIN, Ordering::SeqCst);
+    w.check();
+    assert_eq!(w.refused("a").unwrap().until_ms, Some(T0 + 6 * DAY));
+    assert_eq!(w.auto.paused_until(w.now()), Some(T0 + PAUSE_MS));
+}
+
+#[test]
+fn two_servers_of_one_user_know_the_same() {
+    let mut w = World::new();
+    w.check();
+    let mut other = w.other_server();
+    other.check();
+    // One of them hears of the limit and switches.
+    w.limit("a", Some(T0 + 3 * HOUR));
+    w.check();
+    assert_eq!(w.path, "ab");
+    // The other knows of the pause, of the refusal and whose move it was.
+    assert_eq!(other.auto.paused_until(w.now()), Some(T0 + PAUSE_MS));
+    assert_eq!(other.auto.login(), Some(("b@x".into(), true)));
+    while w.now() < T0 + 3 * HOUR {
+        assert_eq!((w.check(), other.check()), (Decision::Stay, Decision::Stay));
+        w.sleep(CHECK_EVERY_MS);
+    }
+    w.sleep(4 * MIN);
+    assert!(matches!(other.check(), Decision::Move(_)));
+    assert_eq!(w.check(), Decision::Stay);
+    assert_eq!(w.auto.login(), Some(("a@x".into(), true)));
 }
 
 #[test]
@@ -433,26 +723,73 @@ fn a_login_changed_meanwhile_is_not_undone() {
     w.sleep(1_000);
     // The user signs in as B while the figures for the move to A come.
     let paths = w.paths.clone();
-    *w.net.0.meanwhile.lock().unwrap() = Some(Box::new(move || login(&paths, "b")));
+    w.meanwhile(USAGE_URL, move || login(&paths, "b"));
     assert_eq!(w.check(), Decision::Stay);
-    let list = w.accounts.list_at(w.now()).unwrap();
-    assert_eq!(active_email(&list).as_deref(), Some("b@x"));
+    assert_eq!(w.login(), "b");
+    assert!(w.auto.paused_until(w.now()).is_some());
 }
 
-#[test]
-fn settings_changed_meanwhile_are_heeded() {
+/// The next check decides for C -> A; `then` happens after that decision and
+/// before the login changes: `claude` has just refreshed its tokens, so the
+/// store asks whose they are when it is about to switch.
+fn between_decision_and_switch(then: impl FnOnce(&World) -> Hook) -> World {
     let reset = T0 + 2 * HOUR;
     let mut w = World::on_c(reset, T0 + 4 * HOUR);
     w.run_to(reset);
     w.sleep(1_000);
-    let path = w.auto.settings_path();
-    let off = Settings {
-        enabled: false,
-        ..Settings::default()
-    };
-    *w.net.0.meanwhile.lock().unwrap() = Some(Box::new(move || save(&path, &off).unwrap()));
-    assert_eq!(w.check(), Decision::Stay);
-    assert_eq!(w.path, "abc");
+    let (paths, net) = (w.paths.clone(), w.net.clone());
+    w.meanwhile(USAGE_URL, move || {
+        let mut plans = net.0.plans.lock().unwrap();
+        let plan = plans["secret-c"].clone();
+        plans.insert("secret-c2".into(), plan);
+        let mut creds = crate::read_json(&paths.credentials()).unwrap().unwrap();
+        creds["claudeAiOauth"]["accessToken"] = json!("secret-c2");
+        crate::write_json(&paths.credentials(), &creds, true).unwrap();
+    });
+    let happened = Arc::new(AtomicU64::new(0));
+    let (then, seen) = (then(&w), happened.clone());
+    w.meanwhile("secret-c2", move || {
+        then();
+        seen.store(1, Ordering::SeqCst);
+    });
+    w.check();
+    assert_eq!(happened.load(Ordering::SeqCst), 1);
+    w
+}
+
+#[test]
+fn what_changes_between_the_decision_and_the_switch_is_heeded() {
+    // Nothing does: it goes to A.
+    let w = between_decision_and_switch(|_| Box::new(|| {}));
+    assert_eq!((w.path.as_str(), w.login()), ("abca", "a".into()));
+    // The user switches it off.
+    let w = between_decision_and_switch(|w| {
+        let path = w.auto.settings_path();
+        let off = Settings {
+            enabled: false,
+            ..Settings::default()
+        };
+        Box::new(move || save(&path, &off).unwrap())
+    });
+    assert_eq!((w.path.as_str(), w.login()), ("abc", "c".into()));
+    // Or puts C first.
+    let w = between_decision_and_switch(|w| {
+        let path = w.auto.settings_path();
+        let order = Settings {
+            order: vec!["c@x".into(), "a@x".into()],
+            ..Settings::default()
+        };
+        Box::new(move || save(&path, &order).unwrap())
+    });
+    assert_eq!((w.path.as_str(), w.login()), ("abc", "c".into()));
+    // Or a turn that still ran on A is refused, in another server at that.
+    let w = between_decision_and_switch(|w| {
+        let other = w.other_server();
+        Box::new(move || {
+            other.limit("a", Some(T0 + 6 * DAY));
+        })
+    });
+    assert_eq!((w.path.as_str(), w.login()), ("abc", "c".into()));
 }
 
 #[test]
@@ -464,7 +801,7 @@ fn a_choice_of_the_user_holds_for_the_pause() {
     w.check();
     assert_eq!(w.auto.paused_until(chosen), Some(chosen + PAUSE_MS));
     // Not even a refusal moves it before that.
-    w.auto.limit(w.now(), Some(chosen + HOUR));
+    w.limit("c", Some(chosen + HOUR));
     w.run_to(chosen + PAUSE_MS);
     assert_eq!(w.path, "a");
     w.check();
@@ -475,7 +812,7 @@ fn a_choice_of_the_user_holds_for_the_pause() {
 fn the_user_may_go_back_to_an_account_that_refused() {
     let mut w = World::new();
     w.check();
-    w.auto.limit(w.now(), Some(T0 + 6 * DAY));
+    w.limit("a", Some(T0 + 6 * DAY));
     w.check();
     assert_eq!(w.path, "ab");
     w.accounts.switch_if(1, w.now(), |_| true).unwrap();
@@ -539,6 +876,44 @@ fn the_reset_is_asked_about_once_and_not_against_a_refusal() {
 }
 
 #[test]
+fn an_account_not_free_at_its_reset_is_asked_about_once_more() {
+    // Not when its figures are due anyway.
+    let reset = T0 + 2 * HOUR + MIN;
+    type Late = fn(&mut Plan);
+    // What the endpoint says at the reset: still full, or nothing useful.
+    let cases: [Late; 3] = [
+        |p| p.five.reset += 10_000,
+        |p| p.fails = Some((500, None)),
+        |p| p.fails = Some((404, None)),
+    ];
+    for late in cases {
+        let mut w = World::on_c(reset, T0 + 30 * DAY);
+        w.run_to(reset);
+        // The reset it had named passes with this answer.
+        w.plan("a", late);
+        w.run_to(reset + 5_000);
+        assert_eq!(w.path, "abc");
+        w.plan("a", |p| (p.fails, p.five.reset) = (None, reset));
+        w.run_to(reset + 40_000);
+        assert_eq!(w.path, "abca");
+    }
+    // Once: a window that stays full is then asked about as ever.
+    let mut w = World::on_c(reset, T0 + 30 * DAY);
+    w.run_to(reset);
+    w.plan("a", |p| p.fails = Some((404, None)));
+    w.run_to(reset + 9 * MIN);
+    let after = |at: &u64| at.checked_sub(reset).map(|ms| ms / 1000);
+    let asked: Vec<_> = w.asked("a").iter().filter_map(after).collect();
+    assert_eq!(asked, [1, 31, 211, 391], "s after the reset");
+    // "Too many requests" is never asked against.
+    let mut w = World::on_c(reset, T0 + 30 * DAY);
+    w.run_to(reset);
+    w.plan("a", |p| p.fails = Some((429, None)));
+    w.run_to(reset + 3 * MIN);
+    assert_eq!(w.asked("a").iter().filter_map(after).count(), 1);
+}
+
+#[test]
 fn after_a_sleep_the_first_check_asks_again() {
     let mut w = World::on_c(T0 + 2 * HOUR, T0 + 4 * HOUR);
     w.check();
@@ -552,7 +927,7 @@ fn after_a_sleep_the_first_check_asks_again() {
 fn a_restarted_server_goes_on_where_it_was() {
     let mut w = World::new();
     w.check();
-    w.auto.limit(w.now(), Some(T0 + 3 * HOUR));
+    w.limit("a", Some(T0 + 3 * HOUR));
     w.check();
     let pause = w.auto.paused_until(w.now());
     assert!(pause.is_some());
@@ -571,28 +946,12 @@ fn a_restarted_server_goes_on_where_it_was() {
 fn a_clock_set_back_blocks_nothing() {
     let mut w = World::new();
     w.check();
-    w.auto.limit(w.now(), Some(T0 + 3 * HOUR));
+    w.limit("a", Some(T0 + 3 * HOUR));
     w.check();
     w.net.0.now.store(T0 - 30 * DAY, Ordering::SeqCst);
     assert_eq!(w.auto.paused_until(w.now()), None);
     w.run_to(T0 - 30 * DAY + 6 * HOUR);
     assert_eq!(w.path, "aba");
-}
-
-#[test]
-fn a_list_somebody_asked_for_calls_for_a_check() {
-    let mut w = World::on_c(T0 + 2 * HOUR, T0 + 4 * HOUR);
-    w.run_to(T0 + 2 * HOUR - MIN);
-    let before = w.accounts.list_at(w.now()).unwrap();
-    assert!(!w.auto.due(&before, w.now()));
-    w.sleep(MIN + 1_000);
-    let list = w.accounts.list_at(w.now()).unwrap();
-    assert!(w.auto.due(&list, w.now()));
-    assert_eq!(w.path, "abc", "it only calls for it");
-    w.check();
-    // A list from before the switch does not undo what is known since.
-    assert!(!w.auto.due(&before, w.now()));
-    assert_eq!(w.auto.active().as_deref(), Some("a@x"));
 }
 
 /// One entry of `Accounts::list`, figures read at T0.
@@ -613,13 +972,17 @@ fn only_fresh_and_whole_figures_lead_back() {
     let to = |change: &dyn Fn(&mut Value)| {
         let mut a = acc(1, "a@x", false, 10.0, 10.0);
         change(&mut a);
-        target(vec![a, acc(2, "b@x", true, 5.0, 5.0)], &Settings::default())
+        let order = Settings {
+            order: vec!["a@x".into()],
+            ..Settings::default()
+        };
+        target(vec![a, acc(2, "b@x", true, 5.0, 5.0)], &order)
     };
     let oldest = 210_000;
     assert_eq!(to(&|_| {}), Some(1));
     assert_eq!(to(&|a| a["usageAt"] = json!(T0 - oldest)), Some(1));
     assert_eq!(to(&|a| a["usageAt"] = json!(T0 - oldest - 1)), None);
-    assert_eq!(to(&|a| a["usageAt"] = json!(T0 + 1)), None);
+    assert_eq!(to(&|a| a["usageAt"] = json!(T0 + AHEAD_MS + 1)), None);
     assert_eq!(to(&|a| a["usageAt"] = Value::Null), None);
     for status in ["stale", "error", "relogin", "expired", "http-403"] {
         assert_eq!(to(&|a| a["usageStatus"] = json!(status)), None, "{status}");

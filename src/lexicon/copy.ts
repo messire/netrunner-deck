@@ -654,7 +654,7 @@ export function buildWording(t: Terms) {
       terminateHint: `shut this ${node} down: its ${runs} and terminals end`,
       terminateConfirmHint: `shut the ${node} down now — every ${run} and terminal in it ends`,
       terminateConfirm: `${actions.node.terminate}?`,
-      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one`,
+      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one; with an order set, go back to the first ${identity} in it that has room · one you pick by hand is kept for two minutes`,
       unmanaged: `${identities} are not managed on this ${node}`,
       autoSwitchLabel: (name: string) => `switch ${identities} on ${name} automatically at the ${quota}`,
       autoSwitchNode: `the ${node} switches by itself, also while Deck is closed`,

@@ -95,7 +95,8 @@ open. It moves into deck-server:
   `deck.accounts.autoswitch.get` / `.set`. Deck's Preferences → ACCOUNTS
   lists every connected server in its own section and edits each one's
   settings.
-  Accounts not in `order` come after the listed ones, as the list has them.
+  Accounts not in `order` come after the listed ones and are equal among
+  each other; so are all of them while no order is set.
 * Trigger: a session's stream reports the limit (rate-limit error or
   `rate_limit_event` with the limit reached), or the periodic usage check
   (every 30 s, as Deck did; the active account's usage is cached at most
@@ -132,46 +133,77 @@ been free again. Now the order holds all the time:
   to have room. Never down or sideways, so it does not go round. At its
   limit, or when a session was refused, it takes the next allowed account
   from the top, as before.
+* Only an order the user set makes one account higher than another. On a
+  machine where none was set (never configured, or `order` empty) nothing
+  moves while the active account has room; at the limit the list's order
+  picks the next one, as before. (The first version took the list's order for
+  the user's: a machine nobody had configured then left the account its user
+  was on after 2 minutes.)
 * Shown to have room means: the usage endpoint answered (not an error, not
   last known figures), no longer ago than an inactive account's figures are
   kept (3 minutes, and 30 s for a check), and both the 5-hour and the weekly
   window are there and below 99.5%. That the reset time has passed is no
   proof, only the reason to ask.
 * Asking: figures whose reset has passed since they were read are not
-  reused, so an account is asked about right at its reset, once; otherwise
+  reused, so an account is asked about right at its reset, and once more
+  30 s later if it still shows a full window or the answer fails; otherwise
   every 3 minutes (30 s for the active one). While the endpoint refuses
   (429, 5xx) its `Retry-After` or our growing wait goes first, at a reset
   too. The check runs every 30 s, at the next reset, at the end of the
-  pause, at the server's start, and when a list a Deck asked for shows that
-  there is something to do.
+  pause and at the server's start.
+* A refusal counts against the account that chat's `claude` started on: its
+  host reads it from Claude Code's files at the start and says so in its
+  `running` event; for a construct the server reads it before the call. The
+  machine's login may be another one by then, or changed outside Deck, or
+  AUTO-SWITCH may be off. A host that does not know it blames nobody.
+* A refusal is news when the host had not sent it to any server before
+  (`sent_seq`, said when it connects), however soon after connecting it
+  comes: at a limit a new chat is refused at its first message.
 * An account a session was refused on is left alone, whatever its figures
-  say: they lag behind and do not show every limit. It counts again when
-  figures read after the refusal showed it full and then with room, or show
-  room after the limit's reset (as the session said, else the soonest reset
-  the figures name, else 5 hours). If all accounts have refused, sessions
-  wait; the login does not go round.
+  say: they lag behind and do not show every limit. How long depends on what
+  was refused:
+  * the 5-hour or the weekly window, with its reset: until figures read
+    after that reset show room;
+  * anything else (one model's limit, too many requests at once, no time
+    said): 10 minutes, twice as long each time it refuses again after that,
+    2 hours at most.
+
+  Either ends early when figures read after the refusal showed the account
+  full and then with room. When no other account is left, one whose fresh
+  figures show room is tried again after that same growing wait, even before
+  the reset it named; so the login does not go round quickly.
 * The 2-minute pause follows every change of the login, a choice of the
   user's (Deck, or signing in with `claude`) included. Then the order counts
   again: **a lower account chosen by hand is left after 2 minutes if a
   higher one has room.** Who wants to stay on it moves it up, takes the
   higher ones out, or switches AUTO-SWITCH off.
 * Times are the wall clock's. After a sleep the first check, within 30 s,
-  asks anew. The pause and the refusals are kept over a restart in
-  `accounts/auto-switch-state.json` (emails and times, no tokens).
-* One switch at a time: checks run one after the other, and every change of
-  the login (a switch by hand, a sign-in, AUTO-SWITCH) takes the same lock.
-  Under it AUTO-SWITCH asks again whether the login is still the one it
-  decided for and the settings and refusals still say the same; else it
-  does nothing until the next check.
+  asks anew. The clock is read after every wait, and a time up to 5 minutes
+  ahead is not taken for a clock that was set back. The pause and the
+  refusals are kept in `accounts/auto-switch-state.json` (emails and times,
+  no tokens).
+* Several servers of one user (`--session`) share that store: the state is
+  read anew each time under a file lock, not kept in memory, and each server
+  restarts its own agents when it sees, within 30 s, that the login changed
+  elsewhere (in another server, or with `claude`). Only the server that
+  switched reports it in `switched`.
+* One switch at a time: checks run one after the other on the whole machine
+  (`auto-switch.lock`), and every change of the login (a switch by hand, a
+  sign-in, AUTO-SWITCH) takes the same lock (`accounts.lock`). Under it
+  AUTO-SWITCH asks again whether the login is still the one it decided for
+  and the settings and refusals still say the same; else it does nothing
+  until the next check.
 * Turns under way end on the login they started with, and their limit does
-  not count against the new one. A move back sends no "continue": no turn
-  was cut.
+  not count against the new one. Every move of AUTO-SWITCH, also one back up
+  the order, sends its "continue" to the turns a limit had cut: they waited
+  while no account had room. A login the user changes sends none.
 * Constructs have no switch of their own. Their calls run on the machine's
   login of the moment. One refused at the limit reports it as a session
   does, and is tried again in a minute if the machine moved, not at the old
   account's reset.
 * `switched` says `returned: true` and the reason; Deck's notification says
-  which account has room again.
+  which account has room again. An older Deck does not know `returned` and
+  says that the account it left reached its quota. `wait_until` is in unix ms.
 
 ### Subscription only
 

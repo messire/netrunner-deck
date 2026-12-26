@@ -33,6 +33,10 @@ describe("auto-switch on the server", () => {
     expect(switchNotice("box", s, 5, name)).toBeNull();
     expect(switchNotice("box", undefined, 0, name)).toBeNull();
     expect(switchNotice("box", { ...s, at_ms: 9, to: null, continued: 0 }, 5, name)).toMatch(/^box: A@X reached its quota and no other identity has room/);
+    // The time as this server says it, and as an older one does.
+    const until = (wait_until: number | string) => switchNotice("box", { ...s, at_ms: 9, to: null, wait_until }, 5, name);
+    expect(until(1_800_000_000_000)).toMatch(/ · until .*\d/);
+    expect(until(1_800_000_000_000)).toBe(until("2027-01-15T08:00:00+00:00"));
   });
   it("says why it went back, in every lexicon", () => {
     const s = { at_ms: 5, from: "c@x", to: "a@x", reason: "an account higher in the order has room again", returned: true, continued: 0, wait_until: null };

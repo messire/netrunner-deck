@@ -64,11 +64,13 @@ impl Drop for Counted {
 /// asks AUTO-SWITCH, as a session does, and waits for the reset of that
 /// account only if the machine stays on it.
 fn on_account(call: impl FnOnce() -> Result<String, AskError>) -> Result<String, AskError> {
-    let account = crate::api::accounts::active();
+    use crate::api::ask::{AT_LIMIT, AT_OTHER_LIMIT};
+    let account = crate::api::accounts::login_email();
     let mut answer = call();
     if let Err(AskError::Later { reason, until_ms }) = &mut answer {
-        if reason == crate::api::ask::AT_LIMIT {
-            *until_ms = crate::api::accounts::call_refused(account, *until_ms);
+        if reason == AT_LIMIT || reason == AT_OTHER_LIMIT {
+            let account_reset = until_ms.filter(|_| reason == AT_LIMIT);
+            *until_ms = crate::api::accounts::call_refused(account, account_reset, *until_ms);
         }
     }
     answer

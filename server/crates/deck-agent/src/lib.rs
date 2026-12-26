@@ -22,6 +22,7 @@ pub mod loops;
 pub mod meter;
 pub mod orchestra;
 pub mod orchestra_store;
+pub mod refusal;
 pub mod reports;
 pub mod work;
 
@@ -242,9 +243,11 @@ pub mod proto {
     }
 
     /// `claude` started on this conversation: clients know the session id
-    /// (and can show its transcript) before `claude` says anything.
-    pub fn running(session_id: &str) -> Value {
-        json!({ "type": "deck_host", "state": "running", "detail": null, "session_id": session_id })
+    /// (and can show its transcript) before `claude` says anything. `account`:
+    /// the email of the login it started on.
+    pub fn running(session_id: &str, account: Option<&str>) -> Value {
+        json!({ "type": "deck_host", "state": "running", "detail": null, "session_id": session_id,
+            "account": account })
     }
 }
 

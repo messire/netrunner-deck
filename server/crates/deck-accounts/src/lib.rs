@@ -24,7 +24,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
@@ -128,6 +128,10 @@ fn resets(usage: &Value) -> Vec<u64> {
         .filter_map(|w| str_of(w, "resetsAt").and_then(reset_due_ms))
         .collect()
 }
+
+/// An account whose reset has come but that shows no room yet is asked about
+/// once more after this.
+const RESET_RETRY_MS: u64 = 30_000;
 
 /// A sign-in that was started but not finished is forgotten after this.
 const LOGIN_TTL: Duration = Duration::from_secs(30 * 60);
@@ -288,6 +292,25 @@ pub(crate) fn write_json(path: &Path, value: &Value, private: bool) -> Result<()
     })
 }
 
+/// Holds `path` locked until dropped, against other threads and against the
+/// other servers of this user (`--session`), which share the store.
+pub(crate) fn lock_file(path: &Path) -> Result<std::fs::File> {
+    let failed = |e: std::io::Error| format!("cannot lock {}: {e}", path.display());
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(failed)?;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let file = options.create(true).truncate(false).write(true).open(path);
+    let file = file.map_err(failed)?;
+    loop {
+        match file.lock() {
+            Ok(()) => return Ok(file),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(failed(e)),
+        }
+    }
+}
+
 fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
 }
@@ -327,23 +350,6 @@ pub fn parse_rfc3339(s: &str) -> Option<i64> {
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146097 + doe - 719468;
     Some(days * 86400 + h * 3600 + mi * 60 + sec as i64 - offset)
-}
-
-/// Seconds since the epoch as an RFC 3339 time (UTC).
-pub fn format_rfc3339(s: i64) -> String {
-    let (days, t) = (s.div_euclid(86400), s.rem_euclid(86400));
-    // The civil date from days (Howard Hinnant's algorithm).
-    let z = days + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    let y = yoe + era * 400 + i64::from(m <= 2);
-    let (h, mi, sec) = (t / 3600, t % 3600 / 60, t % 60);
-    format!("{y:04}-{m:02}-{day:02}T{h:02}:{mi:02}:{sec:02}+00:00")
 }
 
 /// "6d 4h", "12h 26m", "40m": the time left until `resets_at`.
@@ -572,13 +578,19 @@ struct UsageCache {
     retry_ms: Option<u64>,
     /// Refusals in a row.
     fails: u32,
+    /// Asked at a reset, the endpoint still showed a full window or failed:
+    /// asked once more at this time.
+    again_ms: Option<u64>,
 }
 
 /// Why no fresh usage came.
 enum NoUsage {
-    /// Too many requests, or the endpoint failed on its side: back off
+    /// Too many requests (429), or the endpoint failed on its side: back off
     /// (`Retry-After` seconds when given) and show the last known figures.
-    Busy(Option<u64>),
+    Busy {
+        status: u16,
+        retry_after: Option<u64>,
+    },
     /// Not asked: the stored token of an inactive account has expired and
     /// could not be refreshed now (no answer, or the account became the
     /// active one meanwhile): the last known figures are shown.
@@ -627,6 +639,30 @@ impl<H: Http> Accounts<H> {
 
     pub fn paths(&self) -> &Paths {
         &self.paths
+    }
+
+    /// The store and the live files are ours, also against another server of
+    /// this user. Where files cannot be locked, only against our own threads.
+    fn locked(&self) -> (MutexGuard<'_, ()>, Option<std::fs::File>) {
+        let own = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        (own, lock_file(&self.paths.store.join("accounts.lock")).ok())
+    }
+
+    /// The email of the account a `claude` that starts now runs on, from the
+    /// files alone.
+    pub fn login_email(&self) -> Option<String> {
+        let (oauth, account) = self.live().ok()?;
+        oauth?;
+        let email = match &account {
+            Some(account) => str_of(account, "emailAddress")?.to_string(),
+            // Credentials with no identity: they are the active slot's.
+            None => {
+                let (active, slots) = self.load().ok()?;
+                let slot = slots.iter().find(|s| Some(s.number) == active)?;
+                slot.email().to_string()
+            }
+        };
+        Some(email.to_lowercase())
     }
 
     fn index_path(&self) -> PathBuf {
@@ -846,7 +882,7 @@ impl<H: Http> Accounts<H> {
     /// [`Self::list`] at a given time.
     pub fn list_at(&self, now: u64) -> Result<Value> {
         let (active, slots, signed_in) = {
-            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.locked();
             self.reconcile()?
         };
         let now_s = (now / 1000) as i64;
@@ -878,8 +914,9 @@ impl<H: Http> Accounts<H> {
     /// Usage of one account, from the cache or the endpoint. While the
     /// endpoint refuses, or the inactive account's token has expired, the
     /// last known figures are served with status `stale`. Figures whose
-    /// window was reset since are asked for anew, whatever their age; not
-    /// while the endpoint refuses.
+    /// window was reset since are asked for anew, whatever their age, and
+    /// once more [`RESET_RETRY_MS`] later if they show no room yet; not while
+    /// the endpoint refuses.
     fn usage_of(
         &self,
         slot: &Slot,
@@ -890,14 +927,19 @@ impl<H: Http> Accounts<H> {
             let (usage, last_good) = (c.usage.clone(), c.last_good.clone());
             (usage, last_good, c.status.clone(), c.taken_ms)
         };
+        let mut at_reset = false;
         {
             let cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(c) = cache.get(&slot.number) {
                 let ttl = usage_ttl(is_active).as_millis() as u64;
-                let fresh = c.asked_ms.is_some_and(|at| {
+                at_reset = c.asked_ms.is_some_and(|at| {
                     let reset = |u| resets(u).iter().any(|r| at < *r && *r <= now);
-                    at <= now && now - at < ttl && !c.usage.as_ref().is_some_and(reset)
+                    c.last_good.as_ref().is_some_and(reset)
                 });
+                let again = c.again_ms.is_some_and(|at| at <= now);
+                // Another thread's time may be a little ahead of ours.
+                let new = c.asked_ms.is_some_and(|at| now.abs_diff(at) < ttl);
+                let fresh = new && !at_reset && !again;
                 // Longer than any wait there is: the clock was set back.
                 let longest = MAX_RETRY_AFTER.as_millis() as u64;
                 let waiting = c.retry_ms.is_some_and(|at| now < at && at - now <= longest);
@@ -911,6 +953,7 @@ impl<H: Http> Accounts<H> {
         let mut cache = self.usage.lock().unwrap_or_else(PoisonError::into_inner);
         let c = cache.entry(slot.number).or_default();
         c.asked_ms = Some(now);
+        c.again_ms = at_reset.then_some(now + RESET_RETRY_MS);
         if c.last_good.is_none() {
             c.last_good = self.saved_usage(email);
         }
@@ -920,6 +963,9 @@ impl<H: Http> Accounts<H> {
                 c.fails = 0;
                 c.retry_ms = None;
                 c.taken_ms = Some(now);
+                if !usage.as_ref().is_some_and(autoswitch::full) {
+                    c.again_ms = None;
+                }
                 if let Some(u) = &usage {
                     if c.last_good.as_ref() != Some(u) {
                         self.save_usage(email, u);
@@ -928,10 +974,16 @@ impl<H: Http> Accounts<H> {
                 }
                 c.usage = usage;
             }
-            Err(NoUsage::Busy(retry_after)) => {
+            Err(NoUsage::Busy {
+                status,
+                retry_after,
+            }) => {
                 c.fails = c.fails.saturating_add(1);
                 let wait = usage_backoff(c.fails, retry_after, is_active);
-                c.retry_ms = Some(now + wait.as_millis() as u64);
+                // What it says about its own limits goes first.
+                let asked_to_wait = status == 429 || retry_after.is_some();
+                let again = c.again_ms.filter(|_| !asked_to_wait);
+                c.retry_ms = Some(again.unwrap_or(now + wait.as_millis() as u64));
                 c.status = "stale".into();
                 c.usage = c.last_good.clone();
             }
@@ -986,7 +1038,10 @@ impl<H: Http> Accounts<H> {
                     .map_err(|_| NoUsage::Failed("error".into()))?;
                 Ok(normalize_usage(&data, (now / 1000) as i64))
             }
-            429 | 500..=599 => Err(NoUsage::Busy(answer.retry_after)),
+            status @ (429 | 500..=599) => Err(NoUsage::Busy {
+                status,
+                retry_after: answer.retry_after,
+            }),
             // The active login is Claude Code's to refresh; a stored
             // token that is refused before its expiry was revoked.
             401 if is_active => Err(NoUsage::Failed("expired".into())),
@@ -1003,7 +1058,7 @@ impl<H: Http> Accounts<H> {
     /// an inactive account froze at its last active figures once its
     /// access token expired (about 8 h after the switch away).
     fn refresh_inactive(&self, number: u32, now: u64) -> std::result::Result<Value, NoUsage> {
-        let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+        let _guard = self.locked();
         let (active, slots) = self.load().map_err(|_| NoUsage::Stale)?;
         if active == Some(number) {
             return Err(NoUsage::Stale);
@@ -1045,7 +1100,12 @@ impl<H: Http> Accounts<H> {
             200 => {}
             // The refresh token was revoked or already used: sign in again.
             400 | 401 => return Err(NoUsage::Failed("relogin".into())),
-            429 | 500..=599 => return Err(NoUsage::Busy(answer.retry_after)),
+            status @ (429 | 500..=599) => {
+                return Err(NoUsage::Busy {
+                    status,
+                    retry_after: answer.retry_after,
+                })
+            }
             _ => return Err(NoUsage::Stale),
         }
         let token: Value = serde_json::from_str(&answer.body).map_err(|_| NoUsage::Stale)?;
@@ -1081,7 +1141,7 @@ impl<H: Http> Accounts<H> {
         still: impl FnOnce(Option<u32>) -> bool,
     ) -> Result<Option<Changed>> {
         let changed = {
-            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.locked();
             let (active, slots, _) = self.reconcile()?;
             if !still(active) {
                 return Ok(None);
@@ -1118,7 +1178,7 @@ impl<H: Http> Accounts<H> {
     /// Drops an account from the store (not the active one: switch first).
     pub fn remove(&self, number: u32) -> Result<Value> {
         {
-            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.locked();
             let (active, mut slots, _) = self.reconcile()?;
             if active == Some(number) {
                 return Err(
@@ -1221,7 +1281,7 @@ impl<H: Http> Accounts<H> {
         let number;
         let live_changed;
         {
-            let _guard = self.lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let _guard = self.locked();
             let (active, mut slots, signed_in) = self.reconcile()?;
             let uuid = str_of(&account, "accountUuid").map(str::to_string);
             let data = json!({ "claudeAiOauth": oauth, "oauthAccount": account });

@@ -104,6 +104,8 @@ fn new_session_id() -> String {
 /// What the event stream and the pane report have to agree on.
 struct Stream {
     seq: u64,
+    /// The last event a server was sent, this one or one before.
+    sent: u64,
     backlog: Backlog,
     tracker: Tracker,
     /// The server's event connection, when there is one.
@@ -159,7 +161,9 @@ impl Host {
         }
         let line = deck_agent::event_line(seq, &msg);
         if let Some(out) = s.out.as_mut() {
-            if write_line(out, &line).is_err() {
+            if write_line(out, &line).is_ok() {
+                s.sent = seq;
+            } else {
                 s.out = None;
             }
         }
@@ -413,7 +417,7 @@ impl Host {
             "id": format!("deck-agent:{method}"),
             "method": method,
             "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
-                "started_by": started_by },
+                "started_by": started_by, "sent_seq": self.lock().sent },
         })
         .to_string()
     }
@@ -475,6 +479,7 @@ fn keep_events_linked(host: Arc<Host>) {
                     });
                     if ok {
                         s.out = Some(stream);
+                        s.sent = s.seq;
                     }
                 }
                 Err(err) => note_link_error(&err),
@@ -656,6 +661,9 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
 
 /// Runs `claude` once, relaying its output until it exits.
 fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> {
+    // Read before it starts: a login changed in between makes the server
+    // start it again anyway.
+    let account = crate::api::accounts::login_email();
     let mut child = spawn_claude(host, session)?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
@@ -663,7 +671,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
     let (proto::Session::New(id) | proto::Session::Resume(id) | proto::Session::ResumeAt(id, _)) =
         session;
-    host.emit(proto::running(id));
+    host.emit(proto::running(id, account.as_deref()));
     let _ = host.write_stdin(&[proto::initialize()]);
     let pending = std::mem::take(
         &mut *host
@@ -755,6 +763,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         epoch: format!("{}-{}", std::process::id(), now_ns() / 1_000_000),
         stream: Mutex::new(Stream {
             seq: 0,
+            sent: 0,
             backlog: Backlog::default(),
             tracker: Tracker::default(),
             out: None,
@@ -856,6 +865,7 @@ mod tests {
             epoch: "e".into(),
             stream: Mutex::new(Stream {
                 seq: 0,
+                sent: 0,
                 backlog: Backlog::default(),
                 tracker: Tracker::default(),
                 out: None,

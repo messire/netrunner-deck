@@ -301,11 +301,11 @@ fn settings_are_confirmed_by_claude() {
 fn the_running_note_names_the_session_and_stays_for_new_clients() {
     let mut tracker = Tracker::default();
     let mut backlog = Backlog::default();
-    backlog.push(1, &proto::running("s-1"));
-    tracker.observe(&proto::running("s-1"));
+    backlog.push(1, &proto::running("s-1", None));
+    tracker.observe(&proto::running("s-1", None));
     assert_eq!(tracker.session_id.as_deref(), Some("s-1"));
     backlog.push(2, &json!({"type":"result","subtype":"success"}));
-    backlog.push(3, &proto::running("s-2"));
+    backlog.push(3, &proto::running("s-2", None));
     let kept: Vec<u64> = backlog.since(None).iter().map(|e| e.seq).collect();
     assert_eq!(kept, vec![2, 3], "only the latest running note is pinned");
 }

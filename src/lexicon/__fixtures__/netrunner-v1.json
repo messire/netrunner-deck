@@ -983,7 +983,7 @@
  "wording.config.terminateHint": "shut this node down: its runs and terminals end",
  "wording.config.terminateConfirmHint": "shut the node down now — every run and terminal in it ends",
  "wording.config.terminateConfirm": "TERMINATE NODE?",
- "wording.config.identitiesAbout": "auto-switch: when the active identity reaches its 5h or 7d quota, switch to the next one",
+ "wording.config.identitiesAbout": "auto-switch: when the active identity reaches its 5h or 7d quota, switch to the next one; with an order set, go back to the first identity in it that has room · one you pick by hand is kept for two minutes",
  "wording.config.unmanaged": "identities are not managed on this node",
  "wording.config.autoSwitchLabel#0": "switch identities on 2 automatically at the quota",
  "wording.config.autoSwitchLabel#1": "switch identities on 1 automatically at the quota",

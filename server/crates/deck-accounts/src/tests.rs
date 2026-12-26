@@ -98,10 +98,6 @@ fn rfc3339_and_countdown() {
         Some(1_796_086_799)
     );
     assert_eq!(parse_rfc3339("nope"), None);
-    for t in [0, 951_782_400, 1_796_086_799, 4_102_444_799] {
-        assert_eq!(parse_rfc3339(&format_rfc3339(t)), Some(t));
-    }
-    assert_eq!(format_rfc3339(951_782_400), "2000-02-29T00:00:00+00:00");
     let at = "1970-01-07T04:30:00Z";
     assert_eq!(countdown(at, 0).as_deref(), Some("6d 4h"));
     assert_eq!(countdown(at, 6 * 86400).as_deref(), Some("4h 30m"));

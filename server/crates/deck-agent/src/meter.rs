@@ -78,6 +78,8 @@ pub struct Meter {
     pub limit_hit: bool,
     /// When the limit resets (unix seconds), if said.
     pub limit_resets_at: Option<u64>,
+    /// The same, if it is the whole account's limit ([`account_reset`]).
+    pub account_resets_at: Option<u64>,
     /// Turns finished so far (results seen).
     pub turns: u64,
     /// The last turn ended on a passing API or network failure.
@@ -132,6 +134,17 @@ pub fn limit_reached(msg: &Value) -> Option<Option<u64>> {
     }
 }
 
+/// The reset (unix seconds) of the account's own 5-hour or weekly window, if
+/// one event says that it is used up. Other limits (one model's, too many
+/// requests at once) say nothing about how long the account is of no use.
+pub fn account_reset(msg: &Value) -> Option<u64> {
+    let resets = limit_reached(msg)??;
+    let kind = msg
+        .pointer("/rate_limit_info/rateLimitType")
+        .and_then(Value::as_str);
+    matches!(kind, None | Some("five_hour" | "seven_day")).then_some(resets)
+}
+
 /// A turn that ended on a passing failure of the API or the network
 /// (overloaded, a 5xx, a timeout, a lost connection): worth one more try.
 /// Not the plan's limit (an account switch handles that) and not a request
@@ -180,6 +193,7 @@ impl Meter {
         if let Some(resets) = limit_reached(msg) {
             self.limit_hit = true;
             self.limit_resets_at = resets.or(self.limit_resets_at);
+            self.account_resets_at = account_reset(msg).or(self.account_resets_at);
         }
         match kind {
             "assistant" => {
@@ -229,6 +243,7 @@ impl Meter {
         self.turn_failed = false;
         self.limit_hit = false;
         self.limit_resets_at = None;
+        self.account_resets_at = None;
     }
 
     /// The window, or a guess from the model name when no result named it.

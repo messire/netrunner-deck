@@ -28,27 +28,28 @@
 //!
 //! A switch or a sign-in that changed the machine's login asks every
 //! headless agent to start `claude` again at its next idle moment, so it
-//! runs under the new account.
+//! runs under the new account; one made outside this server (another server
+//! of this user, `claude` itself) is seen by the next check.
 //!
-//! AUTO-SWITCH runs here, not in Deck, and once per machine, constructs
-//! included (`deck_accounts::autoswitch` decides and switches): every 30 s,
-//! at an account's reset, when a list Deck asked for calls for it, and at
-//! once when a session's stream reports the plan's limit
+//! AUTO-SWITCH runs here, not in Deck, for the whole machine, constructs
+//! included (`deck_accounts::autoswitch` decides and switches; several
+//! servers of one user share its state): every 30 s, at an account's reset,
+//! and at once when a session's stream reports the plan's limit
 //! ([`limit_reached`]). At the limit it goes to the next allowed account
 //! with room; while the active account has room, only back to one higher in
-//! the order that is shown to have room again. After every change of the
-//! login, the user's too, nothing is switched for 2 minutes. The last
-//! decision is the list's `switched` (`{at_ms, from, to, reason, returned,
-//! continued, wait_until}`; `returned` = back up the order, no limit was
-//! reached; `to: null` = no account had room, sessions wait until
-//! `wait_until`): the `deck.accounts.switched` event connected Decks pick up
-//! with the list.
+//! the order the user set that is shown to have room again. After every
+//! change of the login, the user's too, nothing is switched for 2 minutes.
+//! The last decision is the list's `switched` (`{at_ms, from, to, reason,
+//! returned, continued, wait_until}`; `returned` = back up the order, no
+//! limit was reached; `to: null` = no account had room, sessions wait until
+//! `wait_until`, in ms): the `deck.accounts.switched` event connected Decks
+//! pick up with the list.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
-use deck_accounts::autoswitch::{self, AutoSwitch, Decision, Reason};
+use deck_accounts::autoswitch::{self, AutoSwitch};
 use deck_accounts::{now_ms, Accounts, Curl};
 use serde_json::{json, Value};
 
@@ -122,16 +123,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     };
     let failed = |e: String| ("accounts_error", e);
     let result: Result<Value, (&str, String)> = match method {
-        "list" => accounts()
-            .list()
-            .inspect(|list| {
-                // Fresh figures: no need to wait for the next check.
-                if auto().due(list, now_ms()) {
-                    wake();
-                }
-            })
-            .map(with_switched)
-            .map_err(failed),
+        "list" => accounts().list().map(with_switched).map_err(failed),
         "switch" => number().and_then(|n| {
             accounts()
                 .switch(n)
@@ -221,28 +213,37 @@ fn wake() {
     }
 }
 
-/// A session's stream reported the plan's limit (`until_ms`: its reset, if
+/// The email of the account a `claude` that starts now runs on.
+pub(crate) fn login_email() -> Option<String> {
+    accounts().login_email()
+}
+
+/// A session whose `claude` started on `account` was refused at the plan's
+/// limit (`until_ms`: the reset of that account's 5-hour or weekly window, if
 /// said): check now (or after the pause), even if the usage figures do not
 /// show it yet.
-pub(crate) fn limit_reached(until_ms: Option<u64>) {
-    auto().limit(now_ms(), until_ms);
+pub(crate) fn limit_reached(account: &str, until_ms: Option<u64>) {
+    if let Err(err) = auto().limit(accounts(), account, now_ms(), until_ms) {
+        tracing::warn!(%err, "auto-switch cannot note a limit");
+    }
     wake();
 }
 
-/// The account new calls of Claude run on.
-pub(crate) fn active() -> Option<String> {
-    auto().active()
-}
-
-/// A construct's call that started on account `on` was refused at the plan's
+/// A construct's call that started on `account` was refused at the plan's
 /// limit: the same switch as for a session, awaited, since the bot must know
-/// when to try again. `None`: soon, on another account.
-pub(crate) fn call_refused(on: Option<String>, until_ms: Option<u64>) -> Option<u64> {
-    if active() == on {
-        auto().limit(now_ms(), until_ms);
+/// when to try again: `None` = soon, on another account; else after the pause
+/// or at `until_ms`, that limit's reset (`account_reset`: the same, if it is
+/// the whole account's).
+pub(crate) fn call_refused(
+    account: Option<String>,
+    account_reset: Option<u64>,
+    until_ms: Option<u64>,
+) -> Option<u64> {
+    if let Some(account) = &account {
+        limit_reached(account, account_reset);
         check();
     }
-    if active() != on {
+    if login_email() != account {
         return None;
     }
     // In the pause the switch may still come right after it.
@@ -268,24 +269,14 @@ pub(crate) fn start_auto_switch() {
 
 /// One AUTO-SWITCH decision.
 fn check() {
-    let (decision, changed) = match auto().check(accounts(), now_ms()) {
+    let (decision, _) = match auto().check(accounts(), now_ms) {
         Ok(done) => done,
         Err(err) => {
             tracing::warn!(%err, "auto-switch failed");
             return;
         }
     };
-    let mut continued = 0;
-    if let Some(changed) = changed {
-        // Back up the order no limit was reached: no turn was cut.
-        let returned = matches!(&decision, Decision::Move(m) if m.reason == Reason::Return);
-        if !returned {
-            continued = crate::api::agent::continue_cut_turns();
-        }
-        if changed.live_changed {
-            crate::api::agent::login_changed(true);
-        }
-    }
+    let continued = tell_agents();
     let Some(event) = decision.event(now_ms(), continued) else {
         return;
     };
@@ -299,11 +290,37 @@ fn check() {
     *last = event;
 }
 
+/// The login this server's agents were last told of.
+static TOLD: Mutex<Option<String>> = Mutex::new(None);
+
+/// Tells the agents of a login that is new since the last time: AUTO-SWITCH
+/// changed it here or in another server of this user, or somebody did with
+/// `claude`. Returns how many cut turns go on.
+fn tell_agents() -> usize {
+    let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+    let Some((login, by_auto_switch)) = auto().login() else {
+        return 0;
+    };
+    let before = told.replace(login.clone());
+    if before.is_none_or(|before| before == login) {
+        return 0;
+    }
+    crate::api::agent::login_changed(by_auto_switch)
+}
+
 /// The user changed the login: agents start again under it, and AUTO-SWITCH
 /// takes note at once, so its pause counts from now.
 fn chosen_by_user(changed: deck_accounts::Changed) -> Value {
     if changed.live_changed {
+        // Told here, not by the next check: a new sign-in to the same account
+        // counts too.
+        let mut told = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
+        *told = autoswitch::active_email(&changed.result);
+        if let Err(err) = auto().changed_by_user(accounts(), now_ms()) {
+            tracing::warn!(%err, "auto-switch cannot note the new login");
+        }
         crate::api::agent::login_changed(false);
+        drop(told);
         wake();
     }
     changed.result
