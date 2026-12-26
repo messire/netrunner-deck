@@ -44,6 +44,8 @@ impl RunRef {
 pub enum Sign<'a> {
     /// The process that leads its group.
     Started(u32),
+    /// It said something, whatever it was.
+    Heard,
     /// It has all it needs and works: from now on it may have done something.
     Working,
     /// What it cost (`{ai, usd, in, out, ...}`), also when it ended on an error.

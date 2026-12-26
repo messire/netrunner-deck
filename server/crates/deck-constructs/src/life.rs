@@ -322,12 +322,6 @@ fn open(live: &Live, but: Option<&str>) -> Vec<Value> {
     let mut out: Vec<Value> = events
         .map(|e| json!({ "what": "event", "key": e.key, "stage": e.stage, "error": e.error }))
         .collect();
-    let key = |k: &str| s.events.iter().any(|e| e.key == k) || Some(k) == but;
-    out.extend(
-        (live.tasks.tasks.iter())
-            .filter(|(k, t)| !t.rests.is_empty() && !key(k))
-            .map(|(k, t)| json!({ "what": "task", "key": k, "state": t.rests, "for": t.what })),
-    );
     out.extend(
         (live.holds.holds.iter())
             .filter(|h| h.open())

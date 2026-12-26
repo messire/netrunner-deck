@@ -579,9 +579,10 @@ fn working_workers(reg: &HashMap<String, Agent>) -> usize {
         + crate::api::construct::asking()
 }
 
-/// Can one more worker, or a bot's call of Claude, start working?
-pub(crate) fn worker_slot() -> Result<(), String> {
-    let working = working_workers(&registry());
+/// Can one more worker, or a bot's call of Claude, start working beside those
+/// that work and the `starting` ones on their way?
+pub(crate) fn worker_slot(starting: usize) -> Result<(), String> {
+    let working = working_workers(&registry()) + starting;
     crate::api::orchestra::store()
         .slot_free(working)
         .map_err(|(_, why)| why)

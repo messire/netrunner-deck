@@ -44,7 +44,7 @@ pub const KINDS: [&str; 12] = [
 /// On disk before the append returns; the rest within a second (`flush`).
 const AT_ONCE: [&str; 4] = ["hold", "end", "result", "next"];
 /// What a session may write by itself.
-const NOTES: [&str; 6] = [
+pub(crate) const NOTES: [&str; 6] = [
     "fact",
     "hypothesis",
     "attempt",
@@ -1111,7 +1111,7 @@ fn told(engine: &Engine, params: &Value) -> Answer {
 }
 
 /// One text for the same way in other spaces or capitals.
-fn plain(v: &str) -> String {
+pub(crate) fn plain(v: &str) -> String {
     v.split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")

@@ -22,7 +22,7 @@ use crate::sandbox::{self, Walls};
 use crate::schedule;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
-use crate::{backup, hold, life, migrate, postmortem, queue};
+use crate::{backup, hold, life, load, migrate, postmortem, queue};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -96,6 +96,23 @@ pub trait Host: Send + Sync + 'static {
     fn secret(&self, from: &str) -> Result<String, String>;
     /// Can Claude be asked now?
     fn may_ask(&self) -> Result<(), AskError>;
+    /// The same, with `starting` sessions on their way that do not count yet.
+    fn may_ask_beside(&self, starting: usize) -> Result<(), AskError> {
+        let _ = starting;
+        self.may_ask()
+    }
+    /// How busy this node is.
+    fn load(&self) -> load::Load {
+        // What a test finds does not depend on what else this machine does.
+        if cfg!(test) {
+            return load::Load::default();
+        }
+        load::read()
+    }
+    /// The processes of these runs (`load::trees`).
+    fn trees(&self, runs: &[(Option<u32>, String)]) -> Vec<Option<load::Tree>> {
+        load::trees(runs)
+    }
     /// One answer of Claude, without tools, on the subscription.
     fn ask(
         &self,
@@ -165,9 +182,11 @@ pub(crate) struct Running {
     pub(crate) since_ms: u64,
     ready: bool,
     /// Ends it, but never in the middle of a write.
-    stop: Arc<AtomicBool>,
+    pub(crate) stop: Arc<AtomicBool>,
     /// Why the engine ended it, when that is a failure.
-    why: Option<String>,
+    pub(crate) why: Option<String>,
+    /// Of a task's session: when it last did something.
+    pub(crate) watch: queue::Watch,
 }
 
 impl Running {
@@ -261,6 +280,7 @@ pub struct Engine {
     pub(crate) host: Arc<dyn Host>,
     pub(crate) ledger: Ledger,
     pub(crate) hold_key: hold::Key,
+    pub(crate) load: load::Gate,
     bots: Mutex<BTreeMap<String, Live>>,
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
@@ -357,8 +377,11 @@ impl Told {
     }
 }
 
-fn event_of(v: &Value, now: u64) -> Result<Event, String> {
-    let e: Event = serde_json::from_value(v.clone()).map_err(|e| format!("not an event: {e}"))?;
+pub(crate) fn event_of(v: &Value, now: u64) -> Result<Event, String> {
+    let mut v = v.clone();
+    // Not the source's to write: `queue::event` reads what it says of its task.
+    v.as_object_mut().map(|o| o.remove("wish"));
+    let e: Event = serde_json::from_value(v).map_err(|e| format!("not an event: {e}"))?;
     if e.key.is_empty() || e.key.len() > 500 {
         return Err("an event needs a key of 1 to 500 bytes".into());
     }
@@ -378,6 +401,7 @@ fn event_of(v: &Value, now: u64) -> Result<Event, String> {
         attempts: 0,
         error: None,
         due_ms: 0,
+        wish: Default::default(),
     })
 }
 
@@ -467,13 +491,14 @@ impl Engine {
             }
             match Bot::load(&e.path()).and_then(Live::open) {
                 Ok(mut live) if live.bot.meta.owner == owner => {
+                    queue::found(&mut live, now);
                     for who in live.sessions.left(now, |who| ledger.handed(who)) {
                         let record = ledger::cut_record(&who, now, "the server went down");
                         if let Err(e) = ledger.append(record, &[]) {
                             eprintln!("{e}");
                         }
                     }
-                    if let Err(e) = live.sessions.save() {
+                    if let Err(e) = live.sessions.save().and_then(|()| live.tasks.save()) {
                         eprintln!("{name}: {e}");
                     }
                     bots.insert(name, live);
@@ -487,6 +512,7 @@ impl Engine {
         let engine = Arc::new(Engine {
             archive: Mutex::new(archive),
             resting_ms: AtomicU64::new(0),
+            load: load::Gate::default(),
             owner: owner.into(),
             ledger,
             hold_key: hold::Key::open(&root)?,
@@ -509,6 +535,7 @@ impl Engine {
         });
         engine.finish();
         hold::opened(&engine);
+        queue::loaded(&engine);
         Ok(engine)
     }
 
@@ -566,6 +593,9 @@ impl Engine {
 
     pub(crate) fn lock(&self) -> MutexGuard<'_, BTreeMap<String, Live>> {
         self.bots.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub(crate) fn goes_down(&self) -> bool {
+        self.down.load(Ordering::Relaxed)
     }
     pub(crate) fn touched(&self) {
         self.seq.fetch_add(1, Ordering::Relaxed);
@@ -812,16 +842,18 @@ impl Engine {
         self.resting_ms.store(0, Ordering::Relaxed);
     }
 
-    fn rests(&self) -> bool {
+    pub(crate) fn rests(&self) -> bool {
         self.host.now_ms() < self.resting_ms.load(Ordering::Relaxed)
     }
 
-    /// Room for so many more runs on this node.
+    /// Room for so many more runs on this node. The sessions of tasks have
+    /// limits of their own: they last for hours, and the others wait for none.
     pub(crate) fn room(&self, bots: &BTreeMap<String, Live>) -> usize {
         if self.rests() {
             return 0;
         }
-        PASSES.saturating_sub(bots.values().map(|l| l.runs.len()).sum())
+        let short = bots.values().flat_map(|l| l.runs.values());
+        PASSES.saturating_sub(short.filter(|r| r.who.task.is_none()).count())
     }
 
     /// Starts what is due at `now`.
@@ -917,6 +949,7 @@ impl Engine {
             ready: false,
             stop,
             why: None,
+            watch: queue::Watch::new(now),
         };
         if matches!(does, Does::Listen) {
             live.listener = Some(running);
@@ -945,12 +978,16 @@ impl Engine {
         });
     }
 
-    fn end(&self, who: &RunRef) {
-        if let Some(live) = self.lock().get_mut(&who.bot) {
+    fn end(self: &Arc<Self>, who: &RunRef) {
+        let mut bots = self.lock();
+        if let Some(live) = bots.get_mut(&who.bot) {
             if live.runs.remove(&who.run).is_none() {
                 live.listener = None;
             }
         }
+        // The place is taken again at once.
+        queue::fill(self, &mut bots, self.host.now_ms());
+        drop(bots);
         self.write_notes();
         self.touched();
         self.ended.notify_all();
@@ -1055,7 +1092,7 @@ impl Engine {
         let now = self.host.now_ms();
         let mut room = true;
         if let Some(e) = v.get("event") {
-            match event_of(e, now) {
+            match queue::event(&p.spec, e, now) {
                 Err(e) => *bad = Some(e),
                 // Written by one the bot does not listen to.
                 Ok(event) if !p.spec.hears(event.author.as_deref()) => {}
@@ -1067,6 +1104,7 @@ impl Engine {
                             l.bot.note_done(&event.key);
                         } else {
                             let event = backup::first_look(&l.bot, event);
+                            queue::again(l, &event, false, now);
                             match l.bot.take(event) {
                                 Taken::New => {
                                     life::news(l);
@@ -1169,13 +1207,14 @@ impl Engine {
             return self.check(p);
         }
         let now = self.host.now_ms();
-        // The time itself is the event.
+        // The time itself is the event; but not a task, which comes from outside.
+        let queue = p.spec.queue.is_some();
         let e = event_of(
             &json!({ "key": format!("run:{now}"), "data": { "now_ms": now } }),
             now,
         );
         self.with(&p.who.bot, |l| {
-            if let Ok(e) = e {
+            if let (Ok(e), false) = (e, queue) {
                 l.bot.take(e);
             }
             l.bot.state.next_ms = schedule::next_ms(&p.spec.trigger, now);
@@ -1201,14 +1240,16 @@ impl Engine {
                     pid: None,
                     born: None,
                 });
-                (
-                    l.sessions.told(task),
-                    hold::begins(self, l, &p.who, started),
-                )
+                let before = match task {
+                    Some(key) => Some(queue::told(l, key)),
+                    None => l.sessions.told(None),
+                };
+                (before, hold::begins(self, l, &p.who, started))
             })
             .map_err(AskError::Failed)?;
         // Work that was begun before: the session gets what is known of it.
-        let begun = cut.is_some() || held.goes_on;
+        // A task's prompt has it already.
+        let begun = task.is_none() && (cut.is_some() || held.goes_on);
         let told = [life::tells(&p.spec), cut, held.told];
         let told: Vec<String> = told.into_iter().flatten().collect();
         let mut prompt = whole.prompt.to_string();
@@ -1251,7 +1292,19 @@ impl Engine {
                 let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 ledger::hand_over(self, &p.who, p.spec.contract, text, &cost);
             }
+            Sign::Heard => {
+                if let Some(r) = self
+                    .lock()
+                    .get_mut(id)
+                    .and_then(|l| l.runs.get_mut(&p.who.run))
+                {
+                    r.watch.heard(self.host.now_ms());
+                }
+            }
             Sign::Started(pid) => {
+                if task.is_some() {
+                    let _ = self.with(id, |l| queue::begun(l, &p.who, pid));
+                }
                 if let Some(born) = sandbox::born(pid) {
                     let _ = self.with(id, |l| {
                         let open = &mut l.sessions.open;
@@ -1272,7 +1325,8 @@ impl Engine {
                 .get_mut(id)
                 .and_then(|l| l.bot.event(key).cloned());
             let Some(e) = event else { return };
-            of_task = prompt_of(whole.prompt, &e, &runs::random()[..12]);
+            of_task = queue::prompt(self, whole.prompt, &e, &p.who);
+            whole.within = queue::NO_END;
         }
         if task.is_some() {
             whole.prompt = &of_task;
@@ -1297,10 +1351,26 @@ impl Engine {
             let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
             ledger::hand_over(self, &p.who, p.spec.contract, &said.text, &cost);
         }
+        if task.is_some() {
+            let ended = queue::Ended {
+                started,
+                now,
+                worked: worked.load(Ordering::Relaxed),
+                stopped: p.stop.load(Ordering::Relaxed),
+                down: self.goes_down(),
+                noted: queue::noted(self, &p.who),
+            };
+            let _ = self.with(id, |l| {
+                let mut run = queue::over(self, l, &p.who, said, ended);
+                run.cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                self.keep_run(&mut l.bot, p, run);
+            });
+            return;
+        }
         let _ = self.with(id, |l| {
             l.sessions.open.retain(|o| o.who.run != p.who.run);
             match &said {
-                Ok(_) => l.sessions.told_and_done(task),
+                Ok(_) => l.sessions.told_and_done(None),
                 Err(AskError::Later { reason: why, .. } | AskError::Failed(why))
                     if worked.load(Ordering::Relaxed) =>
                 {
@@ -1314,23 +1384,8 @@ impl Engine {
                 }
                 Err(_) => {}
             }
-            match &mut said {
-                Ok(s) if !matches!(s.end, said::End::Failed(_)) => {
-                    let end = std::mem::replace(&mut s.end, said::End::Result);
-                    s.end = hold::ends(self, l, &p.who, end, now);
-                }
-                Ok(_) => hold::fails(self, l, &p.who, true, None, now),
-                Err(e) => {
-                    let until = match e {
-                        AskError::Later { until_ms, .. } => {
-                            Some(until_ms.unwrap_or(0).max(now + 60_000))
-                        }
-                        // Paused in the middle: not its fault.
-                        _ => p.stop.load(Ordering::Relaxed).then_some(now),
-                    };
-                    hold::fails(self, l, &p.who, false, until, now);
-                }
-            }
+            let stopped = p.stop.load(Ordering::Relaxed);
+            hold::settle(self, l, &p.who, &mut said, stopped, now);
             let mut run = RunRecord {
                 at_ms: started,
                 ms: now.saturating_sub(started),
@@ -1348,13 +1403,8 @@ impl Engine {
                 | Err(AskError::Failed(why)) => why,
                 Err(AskError::Later { reason, until_ms }) => {
                     let until = until_ms.unwrap_or(0).max(now + 60_000);
-                    match task.and_then(|key| l.bot.event(key)) {
-                        Some(e) => (e.due_ms, e.error) = (until, Some(reason)),
-                        None => {
-                            l.bot.state.waiting = Some(reason);
-                            l.bot.state.next_ms = Some(until);
-                        }
-                    }
+                    l.bot.state.waiting = Some(reason);
+                    l.bot.state.next_ms = Some(until);
                     return;
                 }
                 Ok(said) => {
@@ -1367,27 +1417,17 @@ impl Engine {
                     }
                     self.keep_run(&mut l.bot, p, run);
                     life::said(l, &p.who, &said.end, now);
-                    match (&said.end, task) {
-                        (said::End::Wait { what, until_ms }, None) => {
-                            queue::wait(l, &p.who, what, *until_ms, now)
-                        }
+                    queue::wait(l, None, None);
+                    match &said.end {
+                        said::End::Wait { what, until_ms } => queue::wait(l, Some(what), *until_ms),
                         _ => {}
-                    }
-                    if let Some(key) = task {
-                        if matches!(said.end, said::End::Hold { .. } | said::End::Wait { .. }) {
-                            queue::rests(l, key, &said.end, now);
-                        } else {
-                            l.bot.through(key);
-                        }
                     }
                     let s = &mut l.bot.state;
                     s.begun = true;
                     s.last_ok_ms = Some(now);
-                    if task.is_none() {
-                        s.failures = 0;
-                        s.waiting = None;
-                        s.next_ms = schedule::next_ms(&p.spec.trigger, now);
-                    }
+                    s.failures = 0;
+                    s.waiting = None;
+                    s.next_ms = schedule::next_ms(&p.spec.trigger, now);
                     return;
                 }
             };
@@ -1399,17 +1439,8 @@ impl Engine {
             run.ok = false;
             run.reason = Some(why.clone());
             self.keep_run(&mut l.bot, p, run);
-            match task {
-                Some(key) => {
-                    if let Some(e) = l.bot.event(key) {
-                        put_off(e, &p.spec, why, now);
-                    }
-                }
-                None => {
-                    l.bot.state.waiting = None;
-                    fail(&mut l.bot, now, why, &Told::default());
-                }
-            }
+            l.bot.state.waiting = None;
+            fail(&mut l.bot, now, why, &Told::default());
         });
     }
 
@@ -1931,7 +1962,10 @@ impl Engine {
                     format!("Claude: {reason}")
                 }
             })?);
-            return Ok(t);
+            // What feeds a queue is a program like any other: that is tried.
+            if w.check.is_none() {
+                return Ok(t);
+            }
         }
         let mut events: Vec<Event> = sample.into_iter().collect();
         if w.check.is_some() {
@@ -1951,7 +1985,7 @@ impl Engine {
             let (out, told) =
                 self.step(&own, Step::Check, self.check_input(p), false, &mut |v| {
                     if let Some(e) = v.get("event") {
-                        match event_of(e, now) {
+                        match queue::event(&p.spec, e, now) {
                             Ok(e) if events.len() < 20 => events.push(e),
                             Ok(_) => {}
                             Err(e) => bad = Some(e),
@@ -1989,7 +2023,7 @@ impl Engine {
                 e.target.as_deref().unwrap_or("")
             ));
         }
-        if let Some(a) = &w.agent {
+        if let Some(a) = w.agent.as_ref().filter(|a| a.workspace.is_none()) {
             let time = Event {
                 key: "trial".into(),
                 ..event_of(&json!({ "key": "trial" }), 0)?
@@ -2148,6 +2182,9 @@ impl Engine {
             live.bot.save_meta().map_err(internal)?;
             self.touched();
         }
+        if method == "event" {
+            queue::wake(self, now);
+        }
         if method == "approve" {
             // What waited for the user's yes goes on by itself.
             let v = params["version"].as_u64().unwrap_or(0) as u32;
@@ -2286,8 +2323,12 @@ impl Engine {
                         "this bot looks for its work itself: it takes no events",
                     ));
                 }
-                let e =
-                    event_of(params.get("event").unwrap_or(&Value::Null), now).map_err(invalid)?;
+                let e = queue::event(
+                    &live.bot.spec,
+                    params.get("event").unwrap_or(&Value::Null),
+                    now,
+                )
+                .map_err(invalid)?;
                 if !live.bot.spec.hears(e.author.as_deref()) {
                     return Err(invalid(format!(
                         "this bot takes events of {} only",
@@ -2300,6 +2341,7 @@ impl Engine {
                         "the bot is not running, so the event was not taken".into(),
                     ));
                 }
+                queue::again(live, &e, true, now);
                 match live.bot.take(e) {
                     Taken::New => life::news(live),
                     Taken::Known => {}
@@ -2610,6 +2652,7 @@ impl Engine {
     }
 
     fn node(&self) -> Value {
+        self.load.look(self.host.now_ms(), || self.host.load());
         let programs: Vec<&str> = [
             "python3", "node", "bash", "sh", "git", "gh", "curl", "jq", "deno", "bun", "ruby",
             "perl",
@@ -2630,7 +2673,7 @@ impl Engine {
         json!({
             "contract": crate::CONTRACT, "contracts": [crate::CONTRACT, crate::NEWEST], "features": FEATURES, "os": std::env::consts::OS, "tz": schedule::local_zone(),
             "programs_allowed": isolation.is_some(), "isolation": isolation, "reason": reason,
-            "agent": agent.is_none(), "agent_reason": agent, "programs": programs,
+            "agent": agent.is_none(), "agent_reason": agent, "programs": programs, "load": self.load.json(),
         })
     }
 

@@ -119,10 +119,7 @@ impl Bot1 {
         b
     }
     fn queue() -> Bot1 {
-        Bot1::new(|s| {
-            s["queue"] = json!({ "active": 2 });
-            s["trigger"] = json!({ "kind": "event" });
-        })
+        Bot1::new(|s| s["queue"] = json!({ "active": 2 }))
     }
     /// The first round comes now.
     fn due(&self) {
@@ -577,14 +574,14 @@ fn a_grant_that_was_not_used_goes_with_its_round() {
 #[test]
 fn a_cancelled_task_takes_its_holds_along() {
     let b = Bot1::queue();
-    b.event("a");
-    b.event("b");
     for _ in 0..2 {
         b.then(|s| {
             s.refused(MERGE);
             Ok("done what I could".into())
         });
     }
+    b.event("a");
+    b.event("b");
     b.after(0);
     // Whatever it said, its task is held; each task has a hold of its own.
     assert_eq!(b.n.get(&b.id)["queue"]["held"], 2);
@@ -594,11 +591,11 @@ fn a_cancelled_task_takes_its_holds_along() {
     b.n.call("drop", json!({ "id": b.id, "key": dropped }));
     // Faster than the next tick.
     assert_eq!(b.n.refused("hold.answer", late), "stale");
-    b.answer(1, "allow_once");
     b.then(|s| {
         assert_eq!(s.call(MERGE), Verdict::Allow);
         Ok("merged".into())
     });
+    b.answer(1, "allow_once");
     b.after(1);
     b.after(1);
     b.after(600);
@@ -630,12 +627,12 @@ fn a_cancelled_task_takes_its_holds_along() {
 #[test]
 fn only_the_branch_that_asks_stands_still() {
     let b = Bot1::queue();
-    b.event("a");
-    b.event("b");
     b.then(|s| {
         s.refused(MERGE);
         Ok("[hold H-1]".into())
     });
+    b.event("a");
+    b.event("b");
     b.after(0);
     b.after(600);
     let q = b.n.get(&b.id)["queue"].clone();
@@ -656,8 +653,8 @@ fn only_the_branch_that_asks_stands_still() {
 #[test]
 fn a_question_is_answered_in_words_and_the_task_goes_on_once() {
     let mut b = Bot1::queue();
-    b.event("a");
     b.then(|_| Ok("So far so good.\n[hold] Which room?\nadvice: the big one\nConsequence: the meeting waits".into()));
+    b.event("a");
     b.after(0);
     let h = b.hold(0);
     assert_eq!(
@@ -701,8 +698,8 @@ fn a_question_is_answered_in_words_and_the_task_goes_on_once() {
 #[test]
 fn waiting_for_something_outside_is_no_decision() {
     let b = Bot1::queue();
-    b.event("a");
     b.then(|_| Ok("[wait] the deploy; until 2027-01-15T08:01:00Z".into()));
+    b.event("a");
     b.after(0);
     assert_eq!(
         (b.count(), &b.n.get(&b.id)["queue"]["waiting"]),
@@ -947,7 +944,6 @@ fn a_bot_in_contract_1_knows_only_what_ice_held() {
 #[test]
 fn the_queue_asks_whether_a_task_may_go_on() {
     let b = Bot1::queue();
-    b.event("a");
     b.then(|s| {
         let now = s.engine.host.now_ms();
         for _ in 0..2 {
@@ -961,6 +957,7 @@ fn the_queue_asks_whether_a_task_may_go_on() {
         }
         Ok("through at last".into())
     });
+    b.event("a");
     b.after(0);
     // It came to its end by itself: nobody has to decide any more.
     assert_eq!(
@@ -1032,4 +1029,52 @@ fn a_grant_does_not_travel_to_another_node() {
     let h = there.call("hold.list", json!({ "state": "all" }))["holds"][0].clone();
     assert_eq!((&h["state"], &h["id"]), (&json!("stale"), &json!("H-1")));
     assert_ne!(h["digest"], a.hold(0)["digest"]);
+}
+
+#[test]
+fn one_answer_wakes_the_task_though_another_question_is_open() {
+    let b = Bot1::queue();
+    b.then(|s| {
+        s.refused(MERGE);
+        s.refused("gh pr merge 13");
+        Ok("[hold H-1]".into())
+    });
+    b.event("a");
+    b.after(0);
+    assert_eq!(b.n.get(&b.id)["queue"]["held"], 1);
+    b.then(|s| {
+        let told = s.whole.told.clone().unwrap();
+        assert!(told.contains("exactly this call") && told.contains("H-2: gh pr merge 13"));
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("one of two\n[hold H-2]".into())
+    });
+    b.answer(0, "allow_once");
+    b.after(1);
+    b.after(1);
+    b.after(600);
+    assert_eq!((b.sessions(), b.ran().len()), (2, 1));
+    assert_eq!((b.state(0), b.state(1)), ("spent".into(), "open".into()));
+    // The last answer: it goes on once more and is through.
+    b.then(|s| {
+        assert!(s.whole.told.as_ref().unwrap().contains("declined"));
+        Ok("done without it".into())
+    });
+    b.answer(1, "decline");
+    b.after(1);
+    b.after(600);
+    let v = b.n.get(&b.id);
+    assert_eq!((b.sessions(), &v["pending"]), (3, &json!(0)));
+}
+
+#[test]
+fn what_a_task_asks_is_due_when_the_task_is() {
+    let b = Bot1::queue();
+    b.then(|s| {
+        s.refused(MERGE);
+        Ok("[hold H-1]".into())
+    });
+    let event = json!({ "key": "a", "due": "2027-01-31T18:00:00Z" });
+    b.n.call("event", json!({ "id": b.id, "event": event }));
+    b.after(0);
+    assert_eq!(b.hold(0)["due"], 1_801_418_400_000_u64);
 }

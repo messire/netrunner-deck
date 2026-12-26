@@ -66,6 +66,8 @@ const ALLOWED: &[&str] = &[
     "ledger.verify",
     "backup.list",
     "postmortem",
+    "task.list",
+    "task.set",
 ];
 
 impl Relay {

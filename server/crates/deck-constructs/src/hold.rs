@@ -11,7 +11,7 @@
 //! * `limit`: the queue asks whether a task may go on for so long;
 //! * `withdraw`: a task was cancelled, a bot ended (`tick` also does it by
 //!   itself once the task's event is gone or `life` says `ended`);
-//! * `queue::again` is how a held task goes back to the queue.
+//! * `queue::heard` is how a task goes back to the queue once it was answered.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -19,11 +19,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::engine::{internal, invalid, may_run, missing, text, Answer, Does, Engine, Live};
+use crate::engine::{
+    internal, invalid, may_run, missing, text, Answer, AskError, Does, Engine, Live,
+};
 use crate::ledger::{self, Record};
 use crate::queue;
 use crate::runs::RunRef;
-use crate::said::End;
+use crate::said::{End, Said};
 use crate::store::Bot;
 
 mod call;
@@ -292,6 +294,8 @@ fn cut(text: &str, secrets: &[(String, String)]) -> String {
 
 /// Adds a hold; its place in the list.
 fn add(live: &mut Live, h: Hold) -> usize {
+    let of_task = h.task.as_ref().and_then(|t| live.tasks.tasks.get(t));
+    let due = h.due.or(of_task.and_then(|t| t.wish.deadline_ms));
     let s = &mut *live.holds;
     s.last += 1;
     s.holds.push(Hold {
@@ -300,6 +304,7 @@ fn add(live: &mut Live, h: Hold) -> usize {
         bot_version: live.bot.meta.version,
         revision: live.bot.meta.revision,
         seq: 1,
+        due,
         ..h
     });
     // The oldest that nothing depends on any more. What was declined holds
@@ -582,7 +587,6 @@ fn wonder(
 /// The queue asks: may the task of `run` go on, or: no way is left. The id of
 /// the hold; the same words again are the same hold. The answer (`declined`,
 /// `replied`) is in `live.holds`; its words go to the task's next session.
-#[allow(dead_code)] // The queue calls it.
 pub(crate) fn limit(
     engine: &Engine,
     live: &mut Live,
@@ -740,9 +744,35 @@ rule, or its folder). If the work still needs it, make it again, and the user is
     }
 }
 
+/// A session of `who` is over, in whatever way; its end becomes what it really is.
+pub(crate) fn settle(
+    engine: &Engine,
+    live: &mut Live,
+    who: &RunRef,
+    said: &mut Result<Said, AskError>,
+    stopped: bool,
+    now: u64,
+) {
+    match said {
+        Ok(s) if !matches!(s.end, End::Failed(_)) => {
+            let end = std::mem::replace(&mut s.end, End::Result);
+            s.end = ends(engine, live, who, end, now);
+        }
+        Ok(_) => fails(engine, live, who, true, None, now),
+        Err(e) => {
+            let until = match e {
+                AskError::Later { until_ms, .. } => Some(until_ms.unwrap_or(0).max(now + 60_000)),
+                // Paused in the middle: not its fault.
+                _ => stopped.then_some(now),
+            };
+            fails(engine, live, who, false, until, now);
+        }
+    }
+}
+
 /// A session of `who` came to its end in order: what its end really is. One
 /// that has something held of its own ends its task as held, whatever it says.
-pub(crate) fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now: u64) -> End {
+fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now: u64) -> End {
     let contract = live.bot.spec.contract;
     let waits_outside = matches!(end, End::Wait { .. });
     let whole = matches!(end, End::Hold { .. } | End::Wait { .. });
@@ -828,7 +858,7 @@ pub(crate) fn ends(engine: &Engine, live: &mut Live, who: &RunRef, end: End, now
 
 /// A session of `who` did not come to its end, or could not start. `over`:
 /// it said itself that it failed, so what it called had its answer.
-pub(crate) fn fails(
+fn fails(
     engine: &Engine,
     live: &mut Live,
     who: &RunRef,
@@ -900,6 +930,17 @@ pub(crate) fn withdraw(engine: &Engine, live: &mut Live, task: Option<&str>, why
                 r.text = format!("{} ({why})", r.text);
                 engine.note(r);
             }
+        }
+    }
+}
+
+/// These questions need no answer any more; the rest of the task goes on.
+pub(crate) fn withdraw_these(engine: &Engine, live: &mut Live, ids: &[String], now: u64) {
+    for h in &mut live.holds.holds {
+        if h.open() && ids.contains(&h.id) {
+            h.goes = Goes::default();
+            h.turn(Status::Withdrawn);
+            engine.note(h.record(&live.bot, now, None));
         }
     }
 }
@@ -977,7 +1018,7 @@ pub(crate) fn tick(engine: &Arc<Engine>, now: u64) {
                 match task {
                     _ if at_work || !due => {}
                     // The queue starts it, in its turn.
-                    Some(key) => changed |= queue::again(live, &key),
+                    Some(key) => changed |= queue::heard(live, &key, now),
                     None if room > 0 && live.bot.spec.queue.is_none() => {
                         room -= 1;
                         engine.start(id, live, now, Does::Round { check: true });

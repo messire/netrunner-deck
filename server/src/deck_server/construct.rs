@@ -26,6 +26,9 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
                                 an event whose write is unknown: only after someone looked at the target
   drop ID KEY                   give up an event
   event ID FILE                 hand it an event
+  tasks ID                      the tasks of a bot with a queue: state, attempts, what they wait for
+  task ID KEY pause | resume | cancel | priority N
+                                one of them; a pause holds until resume, priority is 0 to 9 (9 first)
   move ID --to NAME             to another node; it goes on there where it stopped
   delete ID [--confirm]         without --confirm: only what would be lost
   archive [WORDS...] [--before MS]
@@ -397,6 +400,18 @@ fn answer(a: &Args) -> Result<Value, String> {
             "event",
             json!({ "id": id()?, "event": read_json(&word(2, "FILE")?)? }),
         ),
+        "tasks" => call(node, "task.list", json!({ "id": id()? })),
+        "task" => {
+            let action = word(3, "pause, resume, cancel or priority")?;
+            let value = (action == "priority")
+                .then(|| number("priority", word(4, "0 to 9")?))
+                .transpose()?;
+            call(
+                node,
+                "task.set",
+                json!({ "id": id()?, "key": word(2, "KEY")?, "action": action, "value": value }),
+            )
+        }
         "move" => {
             let to = a.to.clone().ok_or("--to NAME is missing")?;
             // Deck carries it, also from here.

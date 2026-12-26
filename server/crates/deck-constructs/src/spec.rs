@@ -14,7 +14,7 @@ pub const NEWEST: u32 = 2;
 /// The parts of contract 2 this build does, and all that clients go by. A
 /// part is named here once its module works, not before: until then a bot
 /// that needs it does not start (`Engine::problems`).
-pub const FEATURES: &[&str] = &["life", "ledger", "holds", "postmortem", "backup"];
+pub const FEATURES: &[&str] = &["life", "ledger", "holds", "queue", "postmortem", "backup"];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
 
@@ -508,6 +508,18 @@ impl Spec {
             );
         }
         if let Some(q) = &self.queue {
+            if self.whole().is_none() {
+                return Err(
+                    "queue gives each task a session of its own: it needs work.agent.workspace"
+                        .into(),
+                );
+            }
+            if !matches!(
+                self.trigger,
+                Trigger::Interval { .. } | Trigger::Cron { .. }
+            ) {
+                return Err("queue is looked after by interval or cron; events can be handed to it all the same".into());
+            }
             between("queue.active", q.active.into(), 1, 64)?;
             between("queue.stall_s", q.stall_s, 60, 86400)?;
             between("queue.task_max_s", q.task_max_s, 60, 30 * 86400)?;
@@ -886,13 +898,23 @@ pub(crate) mod tests {
 
     #[test]
     fn a_queue_looks_every_minute_and_has_its_limits() {
-        let s =
-            second(|v| (v["queue"], v["trigger"]) = (json!({}), serde_json::Value::Null)).unwrap();
+        let dir = std::env::temp_dir();
+        let queue = |v: &mut serde_json::Value| {
+            (v["queue"], v["trigger"]) = (json!({}), serde_json::Value::Null);
+            v["work"] = json!({ "agent": { "prompt": "x", "workspace": dir } });
+        };
+        let s = second(queue).unwrap();
         assert_eq!(s.queue, Some(Queue::default()));
         assert_eq!(s.trigger, Trigger::Interval { every_s: 60 });
-        assert!(second(|v| v["queue"] = json!({ "active": 0 }))
+        assert!(second(|v| v["queue"] = json!({}))
             .unwrap_err()
-            .contains("queue.active"));
+            .contains("workspace"));
+        assert!(second(|v| {
+            queue(v);
+            v["queue"] = json!({ "active": 0 });
+        })
+        .unwrap_err()
+        .contains("queue.active"));
         assert!(second(|v| v["trigger"] = json!({ "kind": "interval" })).is_err());
     }
 

@@ -1165,7 +1165,7 @@ fn whole_started(n: &Node) -> String {
     id
 }
 
-/// A queue on. It cannot be started by hand yet, so the test does.
+/// A queue on, without the trial and the user's yes.
 fn queue_started(n: &Node, spec: Value) -> String {
     let id = n.made(spec);
     n.e()
@@ -1188,11 +1188,11 @@ fn a_node_says_which_parts_it_does_and_starts_no_bot_that_needs_another() {
     }
     let mut s = spec();
     s["contract"] = json!(2);
-    s["queue"] = json!({});
+    s["life"] = json!({ "kind": "deadline", "deadline": "2027-01-31T18:00:00Z" });
     let id = n.made(s);
     n.call("trial", json!({ "id": id }));
     n.settle(&id);
-    if !FEATURES.contains(&"queue") {
+    if !FEATURES.contains(&"life") {
         assert_eq!(n.refused("start", json!({ "id": id })), "unsupported");
     }
 }
@@ -1291,7 +1291,6 @@ fn a_bot_with_a_queue_runs_several_and_each_run_has_a_name() {
     let mut s = whole(&n.dir);
     s["contract"] = json!(2);
     s["queue"] = json!({ "active": 2 });
-    s["trigger"] = json!({ "kind": "event" });
     let id = queue_started(&n, s);
     let go = Arc::new(AtomicBool::new(false));
     let seen: Arc<Mutex<Vec<RunRef>>> = Arc::default();
@@ -1340,7 +1339,6 @@ fn a_task_that_asks_or_waits_gives_its_place_free() {
     let mut s = whole(&n.dir);
     s["contract"] = json!(2);
     s["queue"] = json!({ "active": 1 });
-    s["trigger"] = json!({ "kind": "event" });
     let id = queue_started(&n, s);
     let answers = [
         "[hold] Which room?",
@@ -1359,7 +1357,7 @@ fn a_task_that_asks_or_waits_gives_its_place_free() {
     let q = |held, waiting| json!({ "active": 0, "max": 1, "queued": 0, "held": held, "waiting": waiting });
     assert_eq!(n.get(&id)["queue"], q(1, 1));
     assert_eq!(
-        n.call("task.list", json!({ "id": id }))["tasks"][0]["what"],
+        n.call("task.list", json!({ "id": id }))["tasks"][0]["wait"]["what"],
         "Which room?"
     );
     // Its time came: it goes on, the question does not.

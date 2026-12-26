@@ -115,7 +115,15 @@ impl Host for Server {
         if crate::api::ask::claude().is_none() {
             return Err(AskError::Failed("Claude Code is not on this node".into()));
         }
-        crate::api::agent::worker_slot().map_err(|_| AskError::Later {
+        crate::api::agent::worker_slot(0).map_err(|_| AskError::Later {
+            reason: "every worker slot of this server is taken".into(),
+            until_ms: None,
+        })
+    }
+
+    fn may_ask_beside(&self, starting: usize) -> Result<(), AskError> {
+        self.may_ask()?;
+        crate::api::agent::worker_slot(starting).map_err(|_| AskError::Later {
             reason: "every worker slot of this server is taken".into(),
             until_ms: None,
         })

@@ -102,6 +102,10 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
             if v["type"] == "system" && v["subtype"] == "init" {
                 missing(whole, v)?;
             }
+            // A service that is asked again and again says nothing new.
+            if v["subtype"] != "api_retry" {
+                (whole.on)(Sign::Heard);
+            }
             if uses_tool(v) {
                 (whole.on)(Sign::Working);
             }
