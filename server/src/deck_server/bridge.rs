@@ -121,11 +121,13 @@ fn connect(path: &str) -> io::Result<Conn> {
     })
 }
 
+/// The server's pipe, opened. Another client may have just taken the last
+/// instance of it: then the next one comes in a moment.
 #[cfg(windows)]
-fn connect(path: &str) -> io::Result<Conn> {
+pub(crate) fn open_pipe(path: &str) -> io::Result<std::fs::File> {
     let name = format!(r"\\.\pipe\{path}");
     let mut tries = 0;
-    let pipe = loop {
+    loop {
         match std::fs::OpenOptions::new()
             .read(true)
             .write(true)
@@ -136,9 +138,14 @@ fn connect(path: &str) -> io::Result<Conn> {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
-            other => break other?,
+            other => break other,
         }
-    };
+    }
+}
+
+#[cfg(windows)]
+fn connect(path: &str) -> io::Result<Conn> {
+    let pipe = open_pipe(path)?;
     let reader = pipe.try_clone()?;
     Ok(Conn {
         writer: Box::new(pipe),

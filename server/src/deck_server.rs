@@ -161,11 +161,7 @@ fn send_line(line: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
     let path = api::socket_path();
     #[cfg(windows)]
-    let stream = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(format!(r"\\.\pipe\{}", path.display()))
-        .ok()?;
+    let stream = bridge::open_pipe(&path.display().to_string()).ok()?;
     #[cfg(not(windows))]
     let stream = std::os::unix::net::UnixStream::connect(&path).ok()?;
     let mut writer = stream.try_clone().ok()?;
