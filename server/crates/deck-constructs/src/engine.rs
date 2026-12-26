@@ -230,6 +230,8 @@ pub struct Engine {
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
     notes: Mutex<Vec<Record>>,
+    /// Held while they are written: in their order, and all when it is back.
+    writing: Mutex<()>,
     /// Every secret handed out in this life of the server (where from, value),
     /// so that none gets into the ledger.
     secrets: Mutex<Vec<(String, String)>>,
@@ -445,6 +447,7 @@ impl Engine {
             ledger,
             migration: Mutex::new(Kept::load(root.join(migrate::FILE))?),
             notes: Mutex::default(),
+            writing: Mutex::default(),
             secrets: Mutex::default(),
             root,
             // A client that knew the numbers of an earlier life reads anew.
@@ -607,6 +610,7 @@ impl Engine {
 
     /// Writes what `note` was given. Never with the engine's lock held.
     pub(crate) fn write_notes(&self) {
+        let _one = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         let held = || self.notes.lock().unwrap_or_else(PoisonError::into_inner);
         // Not under `notes` either: `note` waits for it with the engine's lock.
         let mut notes = std::mem::take(&mut *held()).into_iter();
@@ -1070,7 +1074,10 @@ impl Engine {
         let on = |sign: Sign<'_>| match sign {
             Sign::Working => worked.store(true, Ordering::Relaxed),
             Sign::Cost(c) => *cost.lock().unwrap_or_else(PoisonError::into_inner) = c.clone(),
-            Sign::Said(text) => ledger::hand_over(self, &p.who, p.spec.contract, text),
+            Sign::Said(text) => {
+                let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                ledger::hand_over(self, &p.who, p.spec.contract, text, &cost);
+            }
             Sign::Started(pid) => {
                 if let Some(born) = sandbox::born(pid) {
                     let _ = self.with(id, |l| {
@@ -1133,13 +1140,17 @@ impl Engine {
                     self.host.work_in(&whole, &p.stop)
                 })
             },
-            Ok,
+            |(text, of_it)| {
+                *cost.lock().unwrap_or_else(PoisonError::into_inner) = of_it;
+                Ok(text)
+            },
         );
         let now = self.host.now_ms();
         let said = answer.map(|text| said::read(&text));
         if let Ok(said) = &said {
             // Before the bot's state says it is through; the host did it already.
-            ledger::hand_over(self, &p.who, p.spec.contract, &said.text);
+            let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            ledger::hand_over(self, &p.who, p.spec.contract, &said.text, &cost);
         }
         let _ = self.with(id, |l| {
             l.sessions.open.retain(|o| o.who.run != p.who.run);
@@ -2316,6 +2327,7 @@ impl Engine {
             ));
         }
         self.remove(id)?;
+        self.write_notes();
         Ok(json!({ "deleted": true, "would_delete": would }))
     }
 

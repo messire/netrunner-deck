@@ -1239,7 +1239,7 @@ fn run_op(who: &RunRef) -> String {
 
 /// The last words of a whole Claude Code, and what comes next, on disk: called
 /// before anything of the run is ended. Again: nothing.
-pub(crate) fn hand_over(engine: &Engine, who: &RunRef, contract: u32, text: &str) {
+pub(crate) fn hand_over(engine: &Engine, who: &RunRef, contract: u32, text: &str, cost: &Value) {
     let said = said::read(text);
     let next = match &said.end {
         said::End::Skip | said::End::Failed(_) => return,
@@ -1271,6 +1271,10 @@ pub(crate) fn hand_over(engine: &Engine, who: &RunRef, contract: u32, text: &str
         }
         r.data = json!({ "tail": said.text[from..] });
     }
+    if !cost.is_null() {
+        // Not its `cost`: the record of the run has that, and none is summed twice.
+        r.data["cost"] = cost.clone();
+    }
     let mut all = vec![r];
     if let Some(next) = next {
         let mut r = engine.record_of(who, "next", &next);
@@ -1292,8 +1296,8 @@ impl Ledger {
         self.has(&run_op(who))
     }
 
-    /// What it said, for a server that went down before its bot knew.
-    pub(crate) fn last_words(&self, who: &RunRef) -> Option<String> {
+    /// What it said and what it cost, for a server that went down before its bot knew.
+    pub(crate) fn last_words(&self, who: &RunRef) -> Option<(String, Value)> {
         if !self.handed(who) {
             return None;
         }
@@ -1306,10 +1310,11 @@ impl Ledger {
         };
         let (all, _) = self.search(&q).ok()?;
         let r = all.into_iter().find(|r| r.op == Some(run_op(who)))?;
-        Some(match r.data["tail"].as_str() {
+        let text = match r.data["tail"].as_str() {
             Some(tail) => format!("{}\n{tail}", r.text),
             None => r.text,
-        })
+        };
+        Some((text, r.data["cost"].clone()))
     }
 }
 

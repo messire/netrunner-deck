@@ -305,6 +305,9 @@ fn make(engine: &Engine, places: &Places, why: &str) -> Result<Manifest, String>
             let _ = std::fs::remove_dir_all(e.path());
         }
     }
+    // Beside every copy, also in a folder set since the last one.
+    lock(&engine.keeper.state).registry.clear();
+    write_registry(engine, places);
     let dir = places.copies.join(format!(".new-{name}"));
     make_dir(&dir)?;
     let mut copy = Copy {
@@ -1309,9 +1312,11 @@ pub(crate) fn tick(engine: &Arc<Engine>, now: u64) {
 /// Written when it changed, on this disk and beside the copies.
 fn write_registry(engine: &Engine, places: &Places) {
     let changes = engine.changes();
-    if lock(&engine.keeper.state).changes == changes {
+    let t = lock(&engine.keeper.state);
+    if t.changes == changes && !t.registry.is_empty() {
         return;
     }
+    drop(t);
     let Ok(text) = registry(engine, places) else {
         return;
     };
@@ -1392,14 +1397,22 @@ pub(crate) fn call(engine: &Arc<Engine>, method: &str, params: &Value) -> Option
             .filter(|s| !s.is_empty())
     };
     Some(match method {
-        "backup.list" => here(engine).map(|p| {
-            let mut v = list(&p, word("from"));
+        "backup.list" => (|| {
+            // Where the copies should be is away: what is here, and why.
+            let (places, away) = match here(engine) {
+                Ok(p) => (p, None),
+                Err((_, why)) => {
+                    let local = Places::new(&engine.root, &Settings::default());
+                    (local.map_err(internal)?, Some(why))
+                }
+            };
+            let mut v = list(&places, word("from"));
             let t = lock(&engine.keeper.state);
-            v["error"] = json!(t.error);
+            v["error"] = json!(away.as_ref().or(t.error.as_ref()));
             v["verified"] = t.verified.clone();
             v["ledger_bytes"] = engine.ledger.bytes().into();
-            v
-        }),
+            Ok(v)
+        })(),
         "backup.now" => take(engine, "hand").map(|m| told_of(&m)),
         "ledger.verify" => (|| {
             let _alone = engine.keeper.turn(Duration::from_secs(300))?;
