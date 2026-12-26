@@ -44,15 +44,16 @@ const DAY: u64 = 24 * 60 * MIN;
 /// A look or a copy that failed is tried again; after so many the bot stays
 /// as it is until the next day.
 const TRIES: u32 = 3;
-/// A duplicate waits so long for the other one to do a good round.
+/// A duplicate waits so long for the other one to do a good round, from when
+/// that one is through itself.
 const PROOF_WITHIN: u64 = 60 * MIN;
 /// Between the two looks that end a finished bot.
 const SECOND_AFTER: u64 = 5 * MIN;
 /// The same bot on another node is looked for so often, and for so long.
 const FAR_EVERY: u64 = 10 * MIN;
 const FAR_FOR: u64 = 7 * DAY;
-/// So long the end of a round is waited for before another node is asked.
-const REST_WITHIN: Duration = Duration::from_secs(60);
+/// So long the end of a round is waited for at a time.
+const REST_WITHIN: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
 const SORT_WITHIN: Duration = Duration::from_secs(300);
 const WORDS_MAX: usize = 600;
 
@@ -229,6 +230,7 @@ pub(crate) struct Entry {
     moved: Vec<String>,
     tries: u32,
     not_before: u64,
+    /// Since when the other one is through and could prove itself; 0: it is not.
     since_ms: u64,
     /// `Kept`: with what the next look begins.
     again: Step,
@@ -302,6 +304,8 @@ impl Migrator {
 enum Go {
     On,
     Wait,
+    /// A round of it goes on, and no new one begins: only within `between`.
+    Busy,
 }
 
 /// Changes the file; what could not be written did not happen.
@@ -332,6 +336,32 @@ fn set(engine: &Engine, id: &str, f: impl FnOnce(&mut Entry)) -> Go {
 
 fn entry(engine: &Engine, id: &str) -> Option<Entry> {
     engine.migration().bots.get(id).cloned()
+}
+
+/// Does `step` between two rounds of the bot: waits a while for the end of the
+/// one that runs, without the turn, so that the user's undo need not wait.
+/// Afterwards the bot is let go, whatever came of it: it never stands still
+/// while the migration is at something else. When its rounds last longer than
+/// that, the next pass waits again.
+fn between(engine: &Engine, id: &str, mut step: impl FnMut() -> Go) -> Go {
+    let until = Instant::now() + REST_WITHIN;
+    let go = loop {
+        {
+            let _turn = engine.migrator.turn();
+            let go = if stops(engine) { Go::Wait } else { step() };
+            if go != Go::Busy {
+                break go;
+            }
+        }
+        if Instant::now() > until {
+            break Go::Wait;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    if let Some(l) = engine.lock().get_mut(id) {
+        l.held_back = false;
+    }
+    go
 }
 
 /// The server goes down or is being replaced: no next step.
@@ -700,8 +730,14 @@ fn advance(engine: &Arc<Engine>, id: &str, of: u32) -> Go {
         Step::Sort => sort(engine, id, &e, now),
         Step::Prepare => prepare(engine, id, &e),
         Step::Try => try_it(engine, id, &e, now),
-        Step::Switch => {
-            let _turn = engine.migrator.turn();
+        Step::Switch => between(engine, id, || {
+            // The user may have done something with it while it was waited for.
+            let moves = engine.lock().get(id).is_none_or(moves);
+            let e = entry(engine, id).filter(|e| e.step == Step::Switch && !moves);
+            let Some(e) = e else {
+                return Go::Wait;
+            };
+            let now = engine.host.now_ms();
             let go = match &e.elder {
                 Some(elder) => merge(engine, id, elder, &e, now),
                 None => switch(engine, id, &e, now),
@@ -710,7 +746,7 @@ fn advance(engine: &Arc<Engine>, id: &str, of: u32) -> Go {
                 tell(engine, id);
             }
             go
-        }
+        }),
         Step::Kept => set(engine, id, |e| e.step = e.again),
         Step::Done if e.first.is_some() => second(engine, id, &e, now),
         _ => Go::Wait,
@@ -770,6 +806,26 @@ fn gate(engine: &Engine, id: &str) -> Option<(Class, &'static str)> {
 
 // ---- the same bot twice ----
 
+/// The versions the migration wrote. Not under the engine's lock.
+fn made_here(engine: &Engine) -> BTreeMap<String, u32> {
+    let m = engine.migration();
+    let made = m
+        .bots
+        .iter()
+        .filter_map(|(id, e)| Some((id.clone(), e.to?)));
+    made.collect()
+}
+
+/// Its spec without the life the migration gave it: the same bot may not have
+/// got its own yet, and is no other one for that.
+fn as_before(id: &str, live: &Live, made: &BTreeMap<String, u32>) -> Spec {
+    let mut spec = live.bot.spec.clone();
+    if made.get(id) == Some(&live.bot.meta.version) {
+        spec.life = None;
+    }
+    spec
+}
+
 /// All that decides what a bot does; not how it is called.
 fn plain(spec: &Spec) -> Spec {
     let life = spec.life.clone().filter(|l| l.kind != LifeKind::Persistent);
@@ -827,19 +883,22 @@ fn proven(live: &Live) -> bool {
 
 /// The bot of this node that does all of what `id` does: the more frequent
 /// one, else the elder.
-fn twin(bots: &BTreeMap<String, Live>, id: &str) -> Option<(String, String, bool)> {
+fn twin(
+    bots: &BTreeMap<String, Live>,
+    id: &str,
+    made: &BTreeMap<String, u32>,
+) -> Option<(String, String, bool)> {
     let own = bots.get(id).filter(|l| at_work(l))?;
     let files = own.bot.files(own.bot.meta.version);
+    let spec = as_before(id, own, made);
     let rank = |id: &str, l: &Live| (period(&l.bot.spec), l.bot.meta.created_ms, id.to_string());
     let mine = rank(id, own);
     let mut all: Vec<_> = bots
         .iter()
         .filter(|(i, l)| *i != id && at_work(l) && rank(i, l) < mine)
-        .filter(|(_, l)| {
-            covers(
-                (&l.bot.spec, &l.bot.files(l.bot.meta.version)),
-                (&own.bot.spec, &files),
-            )
+        .filter(|(i, l)| {
+            let theirs = l.bot.files(l.bot.meta.version);
+            covers((&as_before(i, l, made), &theirs), (&spec, &files))
         })
         .collect();
     all.sort_by_key(|(i, l)| rank(i, l));
@@ -849,7 +908,12 @@ fn twin(bots: &BTreeMap<String, Live>, id: &str) -> Option<(String, String, bool
 }
 
 /// Bots that write to the same place, or were told the same: only named.
-fn beside(bots: &BTreeMap<String, Live>, id: &str, apart: bool) -> Vec<String> {
+fn beside(
+    bots: &BTreeMap<String, Live>,
+    id: &str,
+    apart: bool,
+    made: &BTreeMap<String, u32>,
+) -> Vec<String> {
     let Some(own) = bots.get(id) else {
         return Vec::new();
     };
@@ -860,12 +924,14 @@ fn beside(bots: &BTreeMap<String, Live>, id: &str, apart: bool) -> Vec<String> {
     let mine = told(&own.bot.spec);
     let files = own.bot.files(own.bot.meta.version);
     // One that is wholly the same is `twin`'s, while both are at work.
-    let equal = |l: &Live| {
+    let spec = as_before(id, own, made);
+    let equal = |i: &str, l: &Live| {
         if apart || !at_work(own) || !at_work(l) {
             return false;
         }
         let theirs = l.bot.files(l.bot.meta.version);
-        let (a, b) = ((&own.bot.spec, &files), (&l.bot.spec, &theirs));
+        let other = as_before(i, l, made);
+        let (a, b) = ((&spec, &files), (&other, &theirs));
         covers(a, b) || covers(b, a)
     };
     let same = |s: &Spec| {
@@ -874,7 +940,7 @@ fn beside(bots: &BTreeMap<String, Live>, id: &str, apart: bool) -> Vec<String> {
             || mine.is_some() && told(s) == mine
     };
     bots.iter()
-        .filter(|(i, l)| *i != id && l.life.ending.is_none() && same(&l.bot.spec) && !equal(l))
+        .filter(|(i, l)| *i != id && l.life.ending.is_none() && same(&l.bot.spec) && !equal(i, l))
         .map(|(_, l)| l.bot.spec.name.clone())
         .collect()
 }
@@ -1151,13 +1217,14 @@ fn ask(engine: &Engine, id: &str, e: &Entry, now: u64) -> Result<Judged, Go> {
 }
 
 fn sort(engine: &Arc<Engine>, id: &str, e: &Entry, now: u64) -> Go {
+    let made = made_here(engine);
     let (is, twin, partners) = {
         let bots = engine.lock();
         let Some(l) = bots.get(id) else {
             return Go::Wait;
         };
-        let twin = (!e.apart).then(|| twin(&bots, id)).flatten();
-        (side(l), twin, beside(&bots, id, e.apart))
+        let twin = (!e.apart).then(|| twin(&bots, id, &made)).flatten();
+        (side(l), twin, beside(&bots, id, e.apart, &made))
     };
     if is.contract > 1 {
         // Somebody was faster.
@@ -1178,7 +1245,7 @@ fn sort(engine: &Arc<Engine>, id: &str, e: &Entry, now: u64) -> Go {
         return set(engine, id, |e| {
             (e.class, e.step, e.reason) = (class, Step::Switch, Some(why));
             e.evidence = json!({ "goes on": name, "id": elder });
-            (e.elder, e.since_ms, e.before) = (Some(elder), now, Some(is));
+            (e.elder, e.since_ms, e.before) = (Some(elder), 0, Some(is));
         });
     }
     let judged = match ask(engine, id, e, now) {
@@ -1399,7 +1466,7 @@ fn try_it(engine: &Engine, id: &str, e: &Entry, now: u64) -> Go {
     }
 }
 
-/// Nothing of it runs, and nothing new starts until this is given up.
+/// Nothing of it runs, and nothing new starts until this is given up (`between`).
 fn at_rest(live: &mut Live) -> bool {
     live.held_back = true;
     live.runs.is_empty() && live.bot.state.trial.state != "running"
@@ -1440,10 +1507,9 @@ fn switch(engine: &Engine, id: &str, e: &Entry, now: u64) -> Go {
         let m = &l.bot.meta;
         if m.version != to && (m.version != from || m.last_version != to) {
             // Another version came between: it is looked at from the start.
-            l.held_back = false;
             Ok(None)
         } else if !at_rest(l) {
-            return Go::Wait;
+            return Go::Busy;
         } else {
             let mut done = Ok(());
             if l.bot.meta.version != to {
@@ -1453,7 +1519,6 @@ fn switch(engine: &Engine, id: &str, e: &Entry, now: u64) -> Go {
                 }
                 done = set_version(l, to);
             }
-            l.held_back = false;
             done.map(|()| Some(side(l)))
         }
     };
@@ -1484,21 +1549,22 @@ fn switch(engine: &Engine, id: &str, e: &Entry, now: u64) -> Go {
 /// `id` ends, and `elder` has all it knew.
 fn merge(engine: &Engine, id: &str, elder: &str, e: &Entry, now: u64) -> Go {
     let first = entry(engine, elder).is_none_or(|e| !e.step.pending());
+    let made = made_here(engine);
     {
         let mut bots = engine.lock();
         let Some(l) = bots.get(id) else {
             return Go::Wait;
         };
         if l.life.ending.is_none() {
-            let still = twin(&bots, id).is_some_and(|(i, ..)| i == elder);
+            let still = twin(&bots, id, &made).is_some_and(|(i, ..)| i == elder);
             let proven = first && bots.get(elder).is_some_and(proven);
-            let Some(l) = bots.get_mut(id) else {
-                return Go::Wait;
-            };
             if !still || !proven {
-                l.held_back = false;
                 drop(bots);
-                if still && now < e.since_ms + PROOF_WITHIN {
+                if still && first != (e.since_ms > 0) {
+                    set(engine, id, |e| e.since_ms = if first { now } else { 0 });
+                    return Go::Wait;
+                }
+                if still && (!first || now < e.since_ms + PROOF_WITHIN) {
                     return Go::Wait;
                 }
                 // The other one was changed, stopped or does not work: they stay two.
@@ -1506,10 +1572,12 @@ fn merge(engine: &Engine, id: &str, elder: &str, e: &Entry, now: u64) -> Go {
                     (e.step, e.elder, e.apart) = (Step::Sort, None, still);
                 });
             }
-            if !at_rest(l) {
+            let Some(l) = bots.get_mut(id) else {
                 return Go::Wait;
+            };
+            if !at_rest(l) {
+                return Go::Busy;
             }
-            l.held_back = false;
             // On disk first that it ends: from here on it starts nothing, so
             // what the other one gets is never worked on by both.
             let had = life::pack(l);
@@ -1947,66 +2015,70 @@ pub(crate) fn back(engine: &Arc<Engine>) -> Answer {
 /// A server that reads contract 2 is there again: what ran, runs again. A bot
 /// that was changed meanwhile is looked at from the start.
 fn return_all(engine: &Engine) {
-    let all: Vec<(String, Entry)> = {
+    let all: Vec<String> = {
         let m = engine.migration();
         let back = m.bots.iter().filter(|(_, e)| e.step == Step::RolledBack);
-        back.map(|(id, e)| (id.clone(), e.clone())).collect()
+        back.map(|(id, _)| id.clone()).collect()
     };
-    let _turn = engine.migrator.turn();
-    for (id, e) in all {
-        let Some(back) = e.back.clone() else {
-            set(engine, &id, |e| e.step = Step::Sort);
-            continue;
-        };
-        let done = {
-            let mut bots = engine.lock();
-            let Some(l) = bots.get_mut(&id) else {
-                drop(bots);
-                let _ = with(engine, |m| m.bots.remove(&id));
-                continue;
-            };
-            let m = &l.bot.meta;
-            let same = m.last_version == back.last;
-            if back.stopped {
-                // Nobody could do anything to it over there.
-                let s = &mut l.bot.state;
-                if same && s.desired == Desired::Stopped && back.desired != Desired::Stopped {
-                    s.desired = back.desired;
-                    let trigger = &l.bot.spec.trigger;
-                    s.next_ms = (back.desired == Desired::Active && *trigger != Trigger::Event)
-                        .then(|| engine.host.now_ms());
-                }
-                l.save().map(|()| true)
-            } else if !same {
-                Ok(false)
-            } else if m.version == back.version {
-                Ok(true)
-            } else if !at_rest(l) {
-                continue;
-            } else {
-                let done = set_version(l, back.version);
-                l.held_back = false;
-                done.map(|()| true)
-            }
-        };
-        engine.touched();
-        let _ = match done {
-            Ok(true) => match back.step.filter(|s| *s != Step::RolledBack) {
-                Some(step) => with(engine, |m| {
-                    if let Some(e) = m.bots.get_mut(&id) {
-                        (e.step, e.back) = (step, None);
-                    }
-                }),
-                // It was never migrated: it was made so.
-                None => with(engine, |m| drop(m.bots.remove(&id))),
-            },
-            Ok(false) => with(engine, |m| drop(m.bots.remove(&id))),
-            Err(why) => {
-                eprintln!("{id}: {why}");
-                continue;
-            }
-        };
+    for id in all {
+        between(engine, &id, || return_one(engine, &id));
     }
+}
+
+fn return_one(engine: &Engine, id: &str) -> Go {
+    let Some(e) = entry(engine, id).filter(|e| e.step == Step::RolledBack) else {
+        return Go::Wait;
+    };
+    let Some(back) = e.back else {
+        return set(engine, id, |e| e.step = Step::Sort);
+    };
+    let done = {
+        let mut bots = engine.lock();
+        let Some(l) = bots.get_mut(id) else {
+            drop(bots);
+            let _ = with(engine, |m| m.bots.remove(id));
+            return Go::Wait;
+        };
+        let m = &l.bot.meta;
+        let same = m.last_version == back.last;
+        if back.stopped {
+            // Nobody could do anything to it over there.
+            let s = &mut l.bot.state;
+            if same && s.desired == Desired::Stopped && back.desired != Desired::Stopped {
+                s.desired = back.desired;
+                let trigger = &l.bot.spec.trigger;
+                s.next_ms = (back.desired == Desired::Active && *trigger != Trigger::Event)
+                    .then(|| engine.host.now_ms());
+            }
+            l.save().map(|()| true)
+        } else if !same {
+            Ok(false)
+        } else if m.version == back.version {
+            Ok(true)
+        } else if !at_rest(l) {
+            return Go::Busy;
+        } else {
+            set_version(l, back.version).map(|()| true)
+        }
+    };
+    engine.touched();
+    let _ = match done {
+        Ok(true) => match back.step.filter(|s| *s != Step::RolledBack) {
+            Some(step) => with(engine, |m| {
+                if let Some(e) = m.bots.get_mut(id) {
+                    (e.step, e.back) = (step, None);
+                }
+            }),
+            // It was never migrated: it was made so.
+            None => with(engine, |m| drop(m.bots.remove(id))),
+        },
+        Ok(false) => with(engine, |m| drop(m.bots.remove(id))),
+        Err(why) => {
+            eprintln!("{id}: {why}");
+            return Go::Wait;
+        }
+    };
+    Go::On
 }
 
 // ---- what a client asks ----

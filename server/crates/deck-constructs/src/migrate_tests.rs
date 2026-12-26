@@ -95,7 +95,10 @@ impl Node {
     }
     /// A bot of before that is a whole Claude Code, approved and at work.
     fn claude(&self, name: &str, prompt: &str) -> String {
-        let folder = self.dir.parent().unwrap().join(format!("w-{name}"));
+        self.claude_in(name, name, prompt)
+    }
+    fn claude_in(&self, folder: &str, name: &str, prompt: &str) -> String {
+        let folder = self.dir.parent().unwrap().join(format!("w-{folder}"));
         std::fs::create_dir_all(&folder).unwrap();
         let mut s = whole(&folder);
         (s["name"], s["work"]["agent"]["prompt"]) = (json!(name), json!(prompt));
@@ -671,4 +674,186 @@ fn a_node_without_bots_is_through_at_once_and_tells_nothing() {
     n.through(3);
     assert_eq!(n.call("list", json!({}))["migration"], Value::Null);
     assert_eq!((n.told().len(), n.copies()), (0, 0));
+}
+
+fn soon(what: &str, mut is: impl FnMut() -> bool) {
+    for _ in 0..1000 {
+        if is() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("never: {what}");
+}
+
+/// A round of `slow` runs as the migration comes to it, and Claude takes long
+/// over the bot after it (`Other`): meanwhile `slow` goes on. Then its rounds
+/// nearly touch, and it still gets its turn.
+fn goes_on_while_another_is_sorted(n: &Node, slow: &str) {
+    n.claude("Other", "something else");
+    let (runs, long) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(true)));
+    let (sorting, sorted) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let (r, l) = (runs.clone(), long.clone());
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |whole, stop| {
+        if whole.prompt.contains("something else") {
+            return Ok("fine".into());
+        }
+        r.fetch_add(1, Ordering::Relaxed);
+        std::thread::sleep(Duration::from_millis(200));
+        while l.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Ok("fine".into())
+    }));
+    let (at, go) = (sorting.clone(), sorted.clone());
+    *n.host.sorter.lock().unwrap() = Some(Arc::new(move |look| {
+        if look.prompt.contains("something else") {
+            at.store(true, Ordering::Relaxed);
+            soon("the end of the test", || go.load(Ordering::Relaxed));
+        }
+        standing()
+    }));
+    let due = |id: &str| {
+        let now = n.host.now_ms();
+        n.e().with(id, |l| l.bot.state.next_ms = Some(now)).unwrap();
+        n.e().tick(now);
+    };
+    // Not at a time it has had a round for.
+    n.host.now.fetch_add(60_000, Ordering::Relaxed);
+    n.migrates();
+    due(slow);
+    soon("a round", || runs.load(Ordering::Relaxed) == 1);
+    soon("the look at the other one", || {
+        n.host.now.fetch_add(1000, Ordering::Relaxed);
+        n.e().tick(n.host.now_ms());
+        sorting.load(Ordering::Relaxed)
+    });
+    assert_eq!(n.get(slow)["version"], 1);
+    long.store(false, Ordering::Relaxed);
+    n.settle(slow);
+    due(slow);
+    soon("its next round, while the other one is sorted", || {
+        runs.load(Ordering::Relaxed) == 2
+    });
+    sorted.store(true, Ordering::Relaxed);
+    soon("its turn", || {
+        let over = !n.get(slow)["life"]["ended"].is_null() || n.get(slow)["version"] == 2;
+        if !over {
+            due(slow);
+        }
+        over
+    });
+    soon("nobody is held", || {
+        n.e().lock().values().all(|l| !l.held_back)
+    });
+}
+
+#[test]
+fn no_bot_stands_still_while_another_one_is_sorted() {
+    let n = home();
+    let slow = n.claude("Slow", "/review");
+    goes_on_while_another_is_sorted(&n, &slow);
+}
+
+#[test]
+fn a_duplicate_does_not_stand_still_while_another_one_is_sorted() {
+    let n = home();
+    let one = n.claude_in("both", "Slow", "/review");
+    n.pass(1);
+    let same = n.claude_in("both", "Slow again", "/review");
+    n.pass(60);
+    // Only the younger one is at work as the migration comes.
+    n.e()
+        .with(&one, |l| l.bot.state.next_ms = Some(u64::MAX))
+        .unwrap();
+    goes_on_while_another_is_sorted(&n, &same);
+    assert_eq!(n.moved(&same)["class"], "duplicate");
+}
+
+#[test]
+fn one_back_from_an_older_server_does_not_stand_still_either() {
+    let mut n = home();
+    sorts(&n);
+    let slow = n.claude("Slow", "/review");
+    n.migrates();
+    n.through(20);
+    n.call("update.back", json!({}));
+    n.n.restart();
+    goes_on_while_another_is_sorted(&n, &slow);
+    assert_eq!(n.moved(&slow)["step"], "done");
+}
+
+#[test]
+fn two_that_wait_for_the_same_thing_become_one() {
+    let n = home();
+    sorts(&n);
+    let prompt = "Look whether ACME-12 is done and answer there.";
+    let one = n.claude_in("both", "Rollout", prompt);
+    n.pass(1);
+    let same = n.claude_in("both", "Rollout again", prompt);
+    n.pass(60);
+    n.migrates();
+    n.through(20);
+    n.pass(1);
+    assert_eq!(n.get(&one)["spec"]["life"]["kind"], "until");
+    assert_eq!(n.moved(&same)["class"], "duplicate", "{:#}", n.moved(&same));
+    n.ends(&same);
+    assert_eq!(n.get(&one)["state"], "active");
+
+    // A life the user gave is a difference.
+    let n = home();
+    sorts(&n);
+    let one = n.claude_in("both", "Rollout", prompt);
+    let mut s = n.get(&one)["spec"].clone();
+    (s["contract"], s["life"]) = (
+        json!(2),
+        json!({ "kind": "deadline", "deadline": "2030-01-01T00:00:00Z", "end": "stop" }),
+    );
+    n.e()
+        .with(&one, |l| {
+            l.bot.spec = Spec::parse(s).unwrap();
+        })
+        .unwrap();
+    let same = n.claude_in("both", "Rollout again", prompt);
+    n.pass(60);
+    n.migrates();
+    n.through(20);
+    n.pass(1);
+    assert_ne!(n.moved(&same)["class"], "duplicate");
+    assert_eq!(n.get(&same)["state"], "active");
+}
+
+#[test]
+fn a_long_outage_of_claude_does_not_make_duplicates_two() {
+    let n = home();
+    let one = n.program("Watch", |_| ());
+    let same = n.program("Watch again", |_| ());
+    n.pass(60);
+    *n.host.sorter.lock().unwrap() = Some(Arc::new(|_| {
+        Err(AskError::Later {
+            reason: "the limit".into(),
+            until_ms: None,
+        })
+    }));
+    n.migrates();
+    for _ in 0..120 {
+        n.pass(60);
+    }
+    assert_eq!(n.moved(&same)["step"], "switch", "{:#}", n.moved(&same));
+    // It is there again, but the elder one does not work just then.
+    n.prints("check", vec![], End::Exit(1));
+    n.pass(60);
+    sorts(&n);
+    n.pass(60);
+    assert_eq!(n.moved(&one)["step"], "done");
+    assert_eq!(n.moved(&same)["step"], "switch", "its hour begins only now");
+    n.prints("check", vec![], End::Exit(0));
+    for _ in 0..15 {
+        n.pass(60);
+    }
+    assert_eq!(n.moved(&same)["class"], "duplicate", "{:#}", n.moved(&same));
+    n.ends(&same);
 }
