@@ -244,7 +244,14 @@ impl Node {
         at
     }
     fn runs(&self, keys: &[&str]) {
-        self.until(&format!("{keys:?} at work"), || self.at() == keys);
+        // The engine knows it too: a session that is through may not be read yet.
+        self.until(&format!("{keys:?} at work"), || {
+            let mut known: Vec<String> = (self.e().lock().values())
+                .flat_map(|l| l.runs.values().filter_map(|r| r.who.task.clone()))
+                .collect();
+            known.sort();
+            self.at() == keys && known == keys
+        });
     }
     /// The session of `key` ends with `said`, and the engine knows it.
     fn says(&self, key: &str, said: &str) {
