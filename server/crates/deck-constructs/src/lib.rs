@@ -5,6 +5,7 @@
 //! own share of the methods (`life`, `hold`, `queue`, `postmortem`,
 //! `migrate`), and one ledger for all of them.
 
+pub mod backup;
 pub mod engine;
 pub mod hold;
 pub mod ledger;
@@ -19,6 +20,8 @@ pub mod runs;
 pub mod said;
 pub mod sandbox;
 pub mod schedule;
+pub mod secrets;
+pub mod settings;
 pub mod spec;
 pub mod store;
 

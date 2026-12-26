@@ -86,7 +86,7 @@ impl Drop for Counted {
 /// A call of Claude on the machine's account. Refused at the plan's limit it
 /// asks AUTO-SWITCH, as a session does, and waits for the reset of that
 /// account only if the machine stays on it.
-fn on_account(call: impl FnOnce() -> Result<String, AskError>) -> Result<String, AskError> {
+fn on_account<T>(call: impl FnOnce() -> Result<T, AskError>) -> Result<T, AskError> {
     use crate::api::ask::{AT_LIMIT, AT_OTHER_LIMIT};
     let account = crate::api::accounts::login_email();
     let mut answer = call();
@@ -128,6 +128,17 @@ impl Host for Server {
         model: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<String, AskError> {
+        self.ask_cost(system, prompt, model, stop)
+            .map(|(text, _)| text)
+    }
+
+    fn ask_cost(
+        &self,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
         let _slot = Counted::new();
         on_account(|| crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop))
     }
@@ -188,6 +199,14 @@ impl Host for Server {
             _ => Ok(()),
         }
     }
+
+    fn settings(&self) -> Option<std::path::PathBuf> {
+        Some(settings_file())
+    }
+
+    fn version(&self) -> String {
+        crate::build_info::version().to_string()
+    }
 }
 
 /// A request to this server's own socket, as `work close` makes it: panes are
@@ -220,7 +239,16 @@ fn git(dir: &str, args: &[&str]) -> Option<String> {
         .then(|| String::from_utf8_lossy(&out.stdout).trim_end().to_string())
 }
 
-fn owner() -> String {
+/// What the user set for all bots of this node (`deck_constructs::settings`).
+pub(crate) fn settings_file() -> std::path::PathBuf {
+    crate::config::config_dir().join("constructs.json")
+}
+
+pub(crate) fn root() -> std::path::PathBuf {
+    crate::api::socket_path().with_file_name("constructs")
+}
+
+pub(crate) fn owner() -> String {
     ["USER", "USERNAME", "LOGNAME"]
         .iter()
         .find_map(|v| std::env::var(v).ok().filter(|s| !s.is_empty()))
@@ -275,11 +303,6 @@ fn chats() -> Vec<Value> {
         return Vec::new();
     }
     crate::api::agent::looping(&live)
-}
-
-/// Where the bots of this server lie.
-pub(crate) fn root() -> std::path::PathBuf {
-    crate::api::socket_path().with_file_name("constructs")
 }
 
 /// Called once when deck-server starts: the bots go on where they were.
@@ -384,7 +407,11 @@ fn answer(method: &str, params: &Value, peer: impl FnOnce() -> Option<String>) -
     if method == "hold.answer" && params.is_object() {
         params["peer"] = json!(peer());
     }
-    if matches!(method, "create" | "ledger.note" | "hold.note") && params.is_object() {
+    if matches!(
+        method,
+        "create" | "ledger.note" | "hold.note" | "ledger.context" | "backup.restore"
+    ) && params.is_object()
+    {
         // Who works for a bot is the server's to say, whatever a client says.
         let pane = params.get("pane").and_then(Value::as_str);
         let by = pane.and_then(run_behind);

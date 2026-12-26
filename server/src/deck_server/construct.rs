@@ -33,6 +33,17 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   restore ID                    bring one back: stopped, to be tried and started again
   ledger [WORDS...] [--bot ID] [--task KEY] [--kind KIND] [--from MS] [--to MS] [--before SEQ] [--limit N]
                                 what bots did and why, the newest first
+  ledger [WORDS...] [--bot ID] [--task KEY] [--run RUN] [--kind KIND,...] [--thread T] [--artifact A]
+         [--from MS] [--to MS] [--before SEQ] [--limit N]
+                                what bots did and why, the newest first; --bots: every bot it knows, also those gone
+  context [ID] [--task KEY]     what is known of a bot or one of its tasks: goal, facts, attempts, results, next step.
+                                Without ID, in a bot's run: of that run. The bot need not be there any more
+  postmortem ID                 Claude looks back on what went wrong and what to do otherwise; waits for it
+  backup list | now             the copies of all bots and the ledger; make one
+  backup verify [NAME]          can it be read back, and is it like what is here?
+  backup restore NAME [--bot ID] [--confirm]
+                                bring back what is missing or broken here, stopped; without --confirm: only what it would do.
+                                backup also works while no server runs; --from FOLDER: the copies of another node
   note KIND TEXT [--way W --conditions C] [--data JSON] [--thread T] [--artifact A] [--action A]
                                 in a bot's run: write it down there; KIND: fact, hypothesis, attempt (needs --way
                                 and --conditions), decision, result, next
@@ -45,6 +56,8 @@ struct Args {
     words: Vec<String>,
     node: Option<String>,
     to: Option<String>,
+    from: Option<String>,
+    bots: bool,
     request: Option<String>,
     event: Option<String>,
     version: Option<u64>,
@@ -70,18 +83,15 @@ fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--node" => out.node = Some(value()?),
             "--to" => out.to = Some(value()?),
-            "--bot" | "--task" | "--kind" | "--way" | "--conditions" | "--thread"
+            "--from" => out.from = Some(value()?),
+            "--bots" => out.bots = true,
+            "--bot" | "--task" | "--run" | "--kind" | "--way" | "--conditions" | "--thread"
             | "--artifact" | "--action" | "--advice" | "--consequence" => {
                 out.more.insert(arg[2..].into(), json!(value()?));
             }
-            "--from" | "--before" | "--limit" => {
+            "--before" | "--limit" => {
                 let n: u64 = number(arg, value()?)?;
-                let name = if arg == "--from" {
-                    "from_ms"
-                } else {
-                    &arg[2..]
-                };
-                out.more.insert(name.into(), json!(n));
+                out.more.insert(arg[2..].into(), json!(n));
             }
             "--data" => {
                 let data: Value =
@@ -266,8 +276,37 @@ fn answer(a: &Args) -> Result<Value, String> {
             "archive.restore",
             json!({ "id": id()?, "revision": revision()? }),
         ),
+        "ledger" if a.bots => call(node, "ledger.bots", json!({})),
+        "context" => {
+            let (pane, run) = whose();
+            let v = call(
+                node,
+                "ledger.context",
+                json!({ "id": a.words.get(1), "task": a.more.get("task"), "pane": pane,
+                    "run": run.filter(|_| a.words.len() < 2).map(|(_, token)| token) }),
+            )?;
+            // For a reader: as it is, not as JSON.
+            println!("{}", v["text"].as_str().unwrap_or(""));
+            Ok(Value::Null)
+        }
+        "postmortem" => {
+            let mut v = call(node, "postmortem", json!({ "id": id()? }))?;
+            let until = Instant::now() + Duration::from_secs(900);
+            while matches!(v["state"].as_str(), Some("queued" | "running"))
+                && v["error"].is_null()
+                && Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_secs(1));
+                v = call(node, "postmortem", json!({ "id": id()?, "look": true }))?;
+            }
+            Ok(v)
+        }
+        "backup" => backup(a, node),
         "ledger" => {
             let mut params = a.more.clone();
+            if let Some(from) = &a.from {
+                params.insert("from_ms".into(), json!(number("--from", from.clone())?));
+            }
             params.insert("query".into(), json!(a.words[1..].join(" ")));
             if let Some(to) = &a.to {
                 params.insert("to_ms".into(), json!(number("--to", to.clone())?));
@@ -372,6 +411,42 @@ fn answer(a: &Args) -> Result<Value, String> {
     }
 }
 
+fn backup(a: &Args, node: Option<&str>) -> Result<Value, String> {
+    let name = a.words.get(2);
+    let (method, params) = match a.words.get(1).map(String::as_str) {
+        Some("list") | None => ("backup.list", json!({ "from": a.from })),
+        Some("now") => ("backup.now", json!({})),
+        Some("verify") => ("ledger.verify", json!({ "name": name, "from": a.from })),
+        Some("restore") => {
+            let name = name.ok_or("NAME is missing: `backup list` has them")?;
+            let (pane, run) = whose();
+            (
+                "backup.restore",
+                json!({ "name": name, "from": a.from, "id": a.more.get("bot"), "confirm": a.confirm,
+                    "pane": pane, "run": run.map(|(_, token)| token) }),
+            )
+        }
+        Some(other) => return Err(format!("backup {other} is not known\n{USAGE}")),
+    };
+    if node.is_some() || crate::running() {
+        return call(node, method, params);
+    }
+    use crate::api::construct::{owner, root, settings_file};
+    if whose().1.is_some() {
+        return Err("a bot's run does this only through its server".into());
+    }
+    let now = deck_accounts::now_ms();
+    deck_constructs::backup::offline(
+        &root(),
+        Some(&settings_file()),
+        &owner(),
+        method,
+        &params,
+        now,
+    )?
+    .map_err(|(code, why)| format!("{code}: {why}"))
+}
+
 /// `deck-server construct ...`; returns the exit code.
 pub(crate) fn run(args: &[String]) -> i32 {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" {
@@ -379,10 +454,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
         return 0;
     }
     match parse(args).and_then(|a| answer(&a)) {
+        Ok(Value::Null) => 0,
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             // A trial that failed is an answer, but not a success.
-            i32::from(v["trial"]["state"] == "failed" && args[0] == "trial")
+            i32::from(
+                (v["trial"]["state"] == "failed" && args[0] == "trial")
+                    || (v["ok"] == false && args[0] == "backup"),
+            )
         }
         Err(e) => {
             eprintln!("{e}");

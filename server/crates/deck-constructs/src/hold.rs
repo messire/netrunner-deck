@@ -166,6 +166,10 @@ impl Hold {
     pub fn open(&self) -> bool {
         matches!(self.state, Status::Open | Status::Later)
     }
+    /// Not over yet: something of it is still to come.
+    pub fn matters(&self) -> bool {
+        self.open() || self.goes.tell || matches!(self.state, Status::Allowed | Status::MaybeRan)
+    }
     fn is(&self, kind: Kind) -> bool {
         self.kind == kind
     }
@@ -635,6 +639,8 @@ pub(crate) struct Begins {
     pub told: Option<String>,
     /// Another folder than its workspace: a call it may make now belongs there.
     pub cwd: Option<String>,
+    /// It goes on with something: an answer, or what is still held.
+    pub goes_on: bool,
 }
 
 /// A whole Claude Code starts for `who`. The caller writes the bot down right
@@ -680,6 +686,7 @@ what does not depend on it. If nothing else is left, end with [hold ID] for the 
             open.join("\n")
         ));
     }
+    out.goes_on = !said.is_empty();
     if live.bot.spec.contract >= 2 {
         said.push(
             "When you cannot go on without a decision that is the user's, end your last message with a line \
@@ -1315,6 +1322,18 @@ pub(crate) fn arrives(engine: &Engine, live: &mut Live, held: &Value) -> Result<
     }
     *live.holds = state;
     Ok(())
+}
+
+/// A bot brought back from a copy: a yes that may have been used since is
+/// none, and one made with `another` node's key is not known here.
+pub(crate) fn of_a_copy(live: &mut Live, another: bool) {
+    for h in &mut live.holds.holds {
+        h.goes.told_in = None;
+        if h.state == Status::Allowed || (another && h.is(Kind::Call) && h.open()) {
+            h.turn(Status::Stale);
+            h.tell();
+        }
+    }
 }
 
 /// Would a node that does not know holds lose something of it?

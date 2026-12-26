@@ -14,7 +14,7 @@ pub const NEWEST: u32 = 2;
 /// The parts of contract 2 this build does, and all that clients go by. A
 /// part is named here once its module works, not before: until then a bot
 /// that needs it does not start (`Engine::problems`).
-pub const FEATURES: &[&str] = &["life", "ledger", "holds"];
+pub const FEATURES: &[&str] = &["life", "ledger", "holds", "postmortem", "backup"];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
 

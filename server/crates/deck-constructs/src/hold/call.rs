@@ -151,13 +151,21 @@ pub(crate) fn effective(tool: &str, input: &Value) -> Value {
 
 /// Would a value of `secrets`, or what looks like a token, stand in the hold?
 pub(crate) fn has_secret(input: &Value, secrets: &[(String, String)]) -> bool {
-    // `https://x:$TOKEN@host` is the very way it should be done.
-    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+    // `https://x:$TOKEN@host` and `Bearer $TOKEN` are the very way it should be done.
+    static IN_URL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r":(\$\{?[A-Za-z_][A-Za-z0-9_:]*\}?|\$\([^)]*\))@").expect("a fixed pattern")
+    });
+    static VARIABLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\$\{[^}]*\}|\$[A-Za-z_][A-Za-z0-9_]*|\$\([^)]*\)").expect("a fixed pattern")
     });
     match input {
         Value::String(s) => {
-            let s = VARIABLE.replace_all(s, "@");
+            // A known value may have a `$` of its own.
+            if crate::run::redact(s, secrets) != *s {
+                return true;
+            }
+            let s = IN_URL.replace_all(s, "@");
+            let s = VARIABLE.replace_all(&s, "x");
             crate::ledger::clean(&s, secrets) != s
         }
         Value::Array(all) => all.iter().any(|v| has_secret(v, secrets)),
@@ -392,6 +400,7 @@ mod tests {
             "curl -H \"Authorization: Bearer $TOKEN\"",
             "git push --force https://x:$GH_TOKEN@github.com/a/b",
             "git push --force https://x:${GH_TOKEN}@github.com/a/b",
+            "TOKEN=\"$(cat /run/token-of-acme-1)\" gh pr merge 12",
             "gh pr merge 12",
         ] {
             assert!(!has(c), "{c}");

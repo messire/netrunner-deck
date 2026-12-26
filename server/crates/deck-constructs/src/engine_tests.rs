@@ -125,7 +125,9 @@ impl Drop for Node {
             e.shutdown();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
-        let _ = std::fs::remove_dir_all(ledger::beside(&self.dir, "ledger"));
+        for part in ["ledger", "backup"] {
+            let _ = std::fs::remove_dir_all(ledger::beside(&self.dir, part));
+        }
     }
 }
 
@@ -1626,6 +1628,17 @@ fn deck_reads_what_the_server_gives() {
         ("task.list", json!({ "id": id })),
         ("archive.list", json!({})),
         ("migration.get", json!({})),
+    ] {
+        same_shape(&n.call(method, params), &said[method], method);
+    }
+    let copy = n.call("ledger.verify", json!({}));
+    same_shape(&copy, &said["ledger.verify"], "ledger.verify");
+    for (method, params) in [
+        ("ledger.bots", json!({})),
+        ("ledger.context", json!({ "id": id })),
+        ("backup.list", json!({})),
+        ("backup.restore", json!({ "name": copy["name"] })),
+        ("postmortem", json!({ "id": id, "look": true })),
     ] {
         same_shape(&n.call(method, params), &said[method], method);
     }

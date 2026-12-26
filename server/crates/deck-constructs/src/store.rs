@@ -130,6 +130,9 @@ pub struct RunRecord {
     pub events: u32,
     #[serde(default)]
     pub ai: u32,
+    /// What Claude said it cost.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub cost: Value,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
     /// What came out, one line an event.
@@ -203,6 +206,10 @@ pub struct State {
     pub tested: Vec<u32>,
     /// A version that wants more than the running one, until the user says yes.
     pub asks: BTreeMap<u32, Vec<String>>,
+    /// It came back from a copy (`backup`): what it takes from its source now
+    /// may have been written since that copy was made, so it is looked up first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub look_first: bool,
 }
 
 pub struct Bot {

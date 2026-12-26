@@ -41,11 +41,16 @@ impl RunRef {
 
 /// What a session of Claude Code says about itself while it runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sign {
+pub enum Sign<'a> {
     /// The process that leads its group.
     Started(u32),
     /// It has all it needs and works: from now on it may have done something.
     Working,
+    /// What it cost (`{ai, usd, in, out, ...}`), also when it ended on an error.
+    Cost(&'a serde_json::Value),
+    /// Its last words. All it started is still there, and goes once this
+    /// call is back.
+    Said(&'a str),
 }
 
 /// A name nobody guesses (128 bits). The seed of the standard library's maps
@@ -127,14 +132,23 @@ pub(crate) struct Runs {
 }
 
 impl Runs {
-    /// What an earlier life of the server left: none of it goes on.
-    pub fn left(&mut self, now: u64) {
+    /// What an earlier life of the server left: none of it goes on. One that
+    /// `handed` its last words over stays open until its bot knows them too
+    /// (`Engine::finish`). Those that were cut.
+    pub fn left(&mut self, now: u64, handed: impl Fn(&RunRef) -> bool) -> Vec<RunRef> {
+        let mut cut = Vec::new();
         for o in std::mem::take(&mut self.open) {
             if let (Some(pid), Some(born)) = (o.pid, o.born) {
                 crate::sandbox::end_left(pid, born);
             }
+            if handed(&o.who) {
+                self.open.push(o);
+                continue;
+            }
             self.cut(&o.who, o.since_ms, now, "the server went down".into());
+            cut.push(o.who);
         }
+        cut
     }
 
     pub fn cut(&mut self, who: &RunRef, since_ms: u64, at_ms: u64, why: String) {

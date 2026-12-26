@@ -61,6 +61,11 @@ const ALLOWED: &[&str] = &[
     "archive.list",
     "archive.restore",
     "hold.list",
+    "ledger.bots",
+    "ledger.context",
+    "ledger.verify",
+    "backup.list",
+    "postmortem",
 ];
 
 impl Relay {
