@@ -221,11 +221,14 @@ await run("decision-double", LIFE, async (t) => {
 await run("decision-changed", LIFE, async (t) => {
   await decisionsOpen(t);
   await t.page.click(H7); await t.settle();
-  const before = await t.page.textContent(".dc-call");
+  const before = await t.page.textContent(".dc-call"), words = ".dc-words textarea";
+  await t.page.fill(words, "ask ann first"); await t.settle();
   await elsewhere(t, { call: { command: "rm -rf /srv" } });
   const locked = await t.page.locator(`${DBOX} .dlga .ui-btn:not(:first-of-type)`).evaluateAll((b) => b.every((x) => x.disabled));
   check("decision: changed under the reader it still shows what was read, says so and takes no answer", (await t.page.textContent(".dc-call")) === before && locked && (await t.live(`${DBOX} [role=alert]`)) === 1);
   await t.page.click(`${DBOX} .ct-body .xfer-warn .ui-btn`); await t.settle();
+  check("decision: read again the words written are still there, and nothing went out", await t.page.inputValue(words) === "ask ann first" && (await answers(t)).length === 0);
+  await t.page.fill(words, ""); await t.settle();
   check("decision: read again it shows the new call and can be answered", (await t.page.textContent(".dc-call")) === "rm -rf /srv" && await t.page.locator(ALLOW).isEnabled() && (await answers(t)).length === 0);
   await elsewhere(t, { state: "declined" });
   check("decision: answered elsewhere, it is locked", (await t.live(`${DBOX} [role=alert]`)) === 1 && !await t.page.locator(ALLOW).isEnabled());
