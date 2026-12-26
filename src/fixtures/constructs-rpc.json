@@ -1,0 +1,404 @@
+{
+  "node": {
+    "contract": 1,
+    "contracts": [
+      1,
+      2
+    ],
+    "features": [
+      "ledger"
+    ],
+    "os": "linux",
+    "tz": "Etc/UTC",
+    "programs_allowed": true,
+    "isolation": "landlock",
+    "reason": null,
+    "agent": true,
+    "agent_reason": null,
+    "programs": [
+      "python3",
+      "git"
+    ]
+  },
+  "list": {
+    "contract": 1,
+    "seq": 12,
+    "now_ms": 1800000000000,
+    "features": [
+      "ledger"
+    ],
+    "holds": 1,
+    "archived": 0,
+    "migration": {
+      "version": 0,
+      "of": 1,
+      "state": "inventory",
+      "bots": 4
+    },
+    "broken": [
+      {
+        "id": "bot-0",
+        "reason": "bot.json: it cannot be read"
+      }
+    ],
+    "bots": [
+      {
+        "id": "bot-18f",
+        "name": "Reviewer",
+        "about": "Reviews each change of acme/app.",
+        "owner": "dev",
+        "version": 1,
+        "last_version": 2,
+        "revision": 7,
+        "trigger": {
+          "kind": "interval",
+          "every_s": 60
+        },
+        "desired": "active",
+        "state": "active",
+        "reason": null,
+        "waiting": null,
+        "running": 1800000000000,
+        "listening": null,
+        "next_ms": 1800000060000,
+        "last_ok_ms": 1800000000000,
+        "failures": 0,
+        "last_run": {
+          "at_ms": 1800000000000,
+          "ms": 5200,
+          "ok": true,
+          "reason": null,
+          "kind": "work",
+          "events": 1
+        },
+        "pending": 3,
+        "attention": 0,
+        "asks": [
+          {
+            "version": 2,
+            "wants": [
+              "network"
+            ]
+          }
+        ],
+        "ai_today": 4,
+        "ai_day": "2027-01-15",
+        "ai_total": 40,
+        "ai_per_day": 50,
+        "trial": "ok",
+        "tested": true,
+        "leaving": null,
+        "arriving": false,
+        "next": "Ask dev which room the meeting is in.",
+        "holds": 1,
+        "life": {
+          "spec": {
+            "kind": "until",
+            "source": "github",
+            "id": "acme/app#12",
+            "condition": "merged and deployed",
+            "end": "archive"
+          },
+          "last_look": {
+            "at_ms": 1800000000000,
+            "run": "18f.4",
+            "evidence": {
+              "id": "acme/app#12",
+              "state": "open",
+              "version": "a1b2c3",
+              "proof": {
+                "url": "https://example.invalid/12"
+              },
+              "children_open": 0,
+              "undelivered": 0
+            }
+          },
+          "proof": null,
+          "ending": null
+        },
+        "queue": {
+          "active": 1,
+          "max": 3,
+          "queued": 1,
+          "held": 1,
+          "waiting": 0
+        }
+      }
+    ]
+  },
+  "get": {
+    "id": "bot-18f",
+    "name": "Reviewer",
+    "about": "Reviews each change of acme/app.",
+    "owner": "dev",
+    "version": 1,
+    "last_version": 2,
+    "revision": 7,
+    "trigger": {
+      "kind": "interval",
+      "every_s": 60
+    },
+    "desired": "active",
+    "state": "active",
+    "reason": null,
+    "waiting": null,
+    "running": 1800000000000,
+    "listening": null,
+    "next_ms": 1800000060000,
+    "last_ok_ms": 1800000000000,
+    "failures": 0,
+    "last_run": {
+      "at_ms": 1800000000000,
+      "ms": 5200,
+      "ok": true,
+      "reason": null,
+      "kind": "work",
+      "events": 1
+    },
+    "pending": 3,
+    "attention": 0,
+    "asks": [
+      {
+        "version": 2,
+        "wants": [
+          "network"
+        ]
+      }
+    ],
+    "ai_today": 4,
+    "ai_day": "2027-01-15",
+    "ai_total": 40,
+    "ai_per_day": 50,
+    "trial": {
+      "version": 1,
+      "state": "ok",
+      "reason": null,
+      "log": "",
+      "events": [],
+      "result": "looked",
+      "at_ms": 1800000000000
+    },
+    "tested": true,
+    "leaving": null,
+    "arriving": false,
+    "next": "Ask dev which room the meeting is in.",
+    "holds": 1,
+    "life": {
+      "spec": {
+        "kind": "until",
+        "source": "github",
+        "id": "acme/app#12",
+        "condition": "merged and deployed",
+        "end": "archive"
+      },
+      "last_look": {
+        "at_ms": 1800000000000,
+        "run": "18f.4",
+        "evidence": {
+          "id": "acme/app#12",
+          "state": "open",
+          "version": "a1b2c3",
+          "proof": {
+            "url": "https://example.invalid/12"
+          },
+          "children_open": 0,
+          "undelivered": 0
+        }
+      },
+      "proof": null,
+      "ending": null
+    },
+    "queue": {
+      "active": 1,
+      "max": 3,
+      "queued": 1,
+      "held": 1,
+      "waiting": 0
+    },
+    "spec": {
+      "contract": 2,
+      "name": "Reviewer",
+      "about": "Reviews each change of acme/app.",
+      "trigger": {
+        "kind": "interval",
+        "every_s": 60
+      },
+      "work": {
+        "agent": {
+          "prompt": "/review",
+          "workspace": "/srv/app"
+        }
+      },
+      "permissions": {
+        "network": false,
+        "read": [],
+        "actions": []
+      },
+      "secrets": [],
+      "limits": {
+        "timeout_s": 1800,
+        "processes": 32,
+        "memory_mb": 1024,
+        "output_kb": 512,
+        "ai_per_day": 50
+      },
+      "retry": {
+        "attempts": 5,
+        "backoff_s": 30
+      },
+      "config": null,
+      "backfill": true,
+      "ignore_authors": [],
+      "state_format": 1,
+      "goal": "every change of acme/app has a review",
+      "accept": [
+        "the review stands in the pull request"
+      ],
+      "effects": [
+        "posts a review in acme/app"
+      ],
+      "life": {
+        "kind": "until",
+        "source": "github",
+        "id": "acme/app#12",
+        "condition": "merged and deployed",
+        "end": "archive"
+      },
+      "queue": {
+        "active": 3,
+        "stall_s": 900,
+        "task_max_s": 86400
+      },
+      "authors": [
+        "dev"
+      ]
+    },
+    "versions": [
+      {
+        "version": 1,
+        "tested": true,
+        "asks": null,
+        "runs": true
+      }
+    ],
+    "events": [
+      {
+        "key": "acme/app#12",
+        "target": "acme/app",
+        "at_ms": 1800000000000,
+        "stage": "new",
+        "attempts": 0,
+        "error": null,
+        "due_ms": null,
+        "yours": false
+      }
+    ],
+    "runs": [
+      {
+        "run": "18f.5",
+        "task": "acme/app#12",
+        "since_ms": 1800000000000
+      }
+    ],
+    "request_id": "Reviewer:github:review",
+    "made_by": "bot:bot-17a",
+    "parent": {
+      "bot": "bot-17a",
+      "version": 1,
+      "task": null,
+      "run": "17a.2"
+    },
+    "created_ms": 1799913600000
+  },
+  "ledger.search": {
+    "more": true,
+    "records": [
+      {
+        "seq": 42,
+        "op": "bot-18f/run/18f.4",
+        "at_ms": 1800000000000,
+        "kind": "result",
+        "bot": "bot-18f",
+        "bot_name": "Reviewer",
+        "bot_version": 1,
+        "task": "acme/app#12",
+        "run": "18f.4",
+        "text": "The review is posted."
+      },
+      {
+        "seq": 41,
+        "op": "bot-18f/step/3",
+        "at_ms": 1799999999000,
+        "kind": "attempt",
+        "bot": "bot-18f",
+        "bot_name": "Reviewer",
+        "bot_version": 1,
+        "task": "acme/app#12",
+        "run": "18f.4",
+        "worker": "w1:p2",
+        "parent": "bot-17a",
+        "thread": "C1/1700000000.1",
+        "artifact": "https://example.invalid/12",
+        "action": "ask",
+        "text": "dev did not answer",
+        "data": {
+          "way": "ask in the thread",
+          "conditions": "dev is away"
+        },
+        "cost": {
+          "ai": 1
+        }
+      }
+    ]
+  },
+  "hold.list": {
+    "holds": [
+      {
+        "id": "H-7",
+        "bot": "bot-18f",
+        "bot_version": 1,
+        "revision": 7,
+        "task": "acme/app#12",
+        "run": "18f.4",
+        "who": null,
+        "tool": "Bash",
+        "call": {
+          "command": "gh pr merge 12"
+        },
+        "cwd": "/srv/app",
+        "digest": "9f2c",
+        "rule": "merge",
+        "risk": "merges a pull request",
+        "advice": "merge it: the review is through",
+        "consequence": "the change waits",
+        "thread": null,
+        "due": null,
+        "at_ms": 1800000000000,
+        "state": "open",
+        "seq": 3
+      }
+    ]
+  },
+  "task.list": {
+    "tasks": [
+      {
+        "key": "acme/app#12",
+        "state": "waiting",
+        "at_ms": 1800000000000,
+        "what": "the deploy",
+        "until_ms": 1800000600000,
+        "error": null
+      }
+    ]
+  },
+  "archive.list": {
+    "bots": [],
+    "more": false
+  },
+  "migration.get": {
+    "version": 0,
+    "of": 1,
+    "state": "inventory",
+    "bots": {}
+  }
+}

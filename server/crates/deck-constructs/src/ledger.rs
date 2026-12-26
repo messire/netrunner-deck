@@ -200,7 +200,8 @@ impl Inner {
         let path = path_of(dir, segment);
         let mut file = std::fs::OpenOptions::new()
             .create(true)
-            .append(true)
+            .truncate(false)
+            .write(true)
             .open(&path)?;
         private(&path, 0o600)?;
         // The name of a new file is on disk only once its folder is.
@@ -256,7 +257,13 @@ impl Inner {
             .and_then(|()| if at_once { file.sync_data() } else { Ok(()) });
         if done.is_err() {
             // Half a line, or one nobody was told is there.
-            let _ = file.set_len(self.len);
+            let back = file
+                .set_len(self.len)
+                .and_then(|()| file.seek(SeekFrom::Start(self.len)));
+            if back.is_err() {
+                // Read anew by the next append, which cuts it.
+                self.file = None;
+            }
         }
         done
     }

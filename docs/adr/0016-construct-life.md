@@ -141,3 +141,25 @@ For released Decks: open holds count in `attention` and stand in `waiting` as "h
 `archive.list {query, before}`, `archive.restore {id, revision}`, `hold.list {state}`, `hold.answer {id, seq, revision, answer, text?, until_ms?}`, `task.list {id}`, `task.set {id, key, action: pause|resume|cancel|priority, value?}`,
 `ledger.search {query, bot, task, kind, from_ms, to_ms, before, limit}`, `ledger.note`, `ledger.verify`, `postmortem {id}`, `migration.get`, `migration.undo {id}`.
 The user's own, neither in the relay nor in the command line: `approve`, `hold.answer`, `migration.undo`.
+
+## Shapes
+
+What the text above left open, as the foundation has it. One of each answer: `src/fixtures/constructs-rpc.json`, held by a test on both sides.
+
+* **Contract.** `node` and `list` go on saying `contract: 1`, which every node speaks, beside `contracts: [1, 2]` and `features`. A feature is named once its module works (`spec::FEATURES`); a bot whose `life`
+  or `queue` this build does not do is kept and tried but not started (`unsupported`). `life.end` is `stop` when it is not said. `use` of an earlier version may go back to contract 1.
+* **Rights.** A `check` beside a whole Claude Code is one right in words: folder, command, whose texts, and 12 characters of a SHA-256 over command, `config`, files and `authors`. `authors` is held by the engine: others' events are dropped,
+  and refused by `event`.
+* **Runs.** Id `<ms in hex>.<n>`, token 128 bits. Mark: `<folder of the bots>:<bot>:<run>:<token>;`, the same for every process of a run; a `deck.ask` has `...:ask:-:<random>;`, and what bears either is ended with the call, in whatever session it is.
+  `runs.json` holds whole Claude Codes only, `{open: [{bot, version, task, run, token, since_ms, pid?, born?}], cut: [{run, task, since_ms, at_ms, why}]}`: what a program did stands with its event. A session counts as cut when it ended without its last words after its first
+  tool call (crash, pause, time, limit), in contract 1 too; the next one *of the same work* reads that in its system prompt, until one of them ends.
+* **Files** of the parts (`life`, `holds`, `tasks`, `runs`, `postmortem`) are written when they change, before `state.json`; one that cannot be read makes the bot `broken`, never empty. `migration.json` stands beside the bots.
+* **Last words.** A marker counts at the start of the message or of any line; the last one wins. `[skip]` is the whole message, `[failed]` its start, as before. `[done]` without JSON is `{"state": "unknown", "error"}`.
+* **Owner.** A session of a run has the owner `bot:<id>` in the journal of ADR 0011 and is one deep; no signal goes to it. `deck.agent.list` gives `started_by_bot: {bot, version, task, run}` and leaves `started_by` empty.
+  `deck.agent.admit` and `.adopt` take `run`, the token. A bot sees and closes with `work` only what it opened. Its sessions are open while they work, ask, are away, or owe a result.
+  A bot a bot makes has `made_by: "bot:<id>"` and `parent {bot, version, task, run}`; when it wants nothing else, it waits for the user's yes "to run at all".
+* **ICE.** `deck.guard.check` also takes `run`, `cwd`, `session_id`; `deck.guard.get` also gives `runs: [{bot, task, run, since_ms, reason}]`, locked until they end. Three rules more, all `deny`: `user-own` for everyone (a command that *sends* one of the user's methods; naming it, in a document or a `grep`, is nothing;
+  a chat is refused but not locked), `nested-claude` and `bot-files` in a run only. The server's refusal on Linux is `users_own`; it also meets a Deck that was itself started inside a pane.
+* **Ledger.** In `constructs-ledger/`, `000001.jsonl` and on; empty fields are left out, a text is cut at 16 KB, `data` over 64 KB is replaced by its size. `ledger.search` answers `{records, more}`, the newest first; `query`: all of its words, in any text of a record. `ledger.note {run | pane, kind, text, way?, conditions?, data?, thread?, artifact?, action?}` takes `fact`, `hypothesis`,
+  `attempt`, `decision`, `result`, `next`; else `not_a_run`, `run_ended`, `same_attempt`. Cut are the values of every secret handed out since the server started. A run's result is on disk before its state says it is through.
+* `hold.list` answers `{holds}` (open ones; `state`: that one, or `all`), `task.list` `{tasks: [{key, state, at_ms, what, until_ms, error}]}`, `archive.list` `{bots, more}`, `migration.get` the file and `of`, the build's number; `migration` in `list` is `{version, of, state, bots}` or null.

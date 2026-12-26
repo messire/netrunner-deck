@@ -1529,3 +1529,86 @@ fn a_bot_made_by_a_run_waits_for_the_user_whatever_it_wants() {
     assert_eq!(v["versions"][1]["asks"], json!([MADE_BY_BOT]));
     n.call("approve", json!({ "id": plain["id"], "version": 1 }));
 }
+
+/// The same keys, and a value of the same kind where both have one.
+fn same_shape(given: &Value, said: &Value, at: &str) {
+    match (given, said) {
+        (Value::Null, _) | (_, Value::Null) => {}
+        (Value::Object(a), Value::Object(b)) => {
+            let keys = |o: &serde_json::Map<String, Value>| o.keys().cloned().collect::<Vec<_>>();
+            assert_eq!(
+                keys(a),
+                keys(b),
+                "{at}: what the server gives, and the fixture"
+            );
+            for (k, v) in a {
+                same_shape(v, &b[k], &format!("{at}.{k}"));
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for v in a {
+                b.iter()
+                    .take(1)
+                    .for_each(|s| same_shape(v, s, &format!("{at}[]")));
+            }
+        }
+        _ => assert_eq!(
+            std::mem::discriminant(given),
+            std::mem::discriminant(said),
+            "{at}: {given} and {said}"
+        ),
+    }
+}
+
+/// `src/fixtures/constructs-rpc.json` is what Deck's types are checked with
+/// (`constructs.test.ts`): here, that it is what this server gives.
+#[test]
+fn deck_reads_what_the_server_gives() {
+    let said: Value =
+        serde_json::from_str(include_str!("../../../../src/fixtures/constructs-rpc.json")).unwrap();
+    let n = node();
+    let mut s = whole(&n.dir);
+    s["contract"] = json!(2);
+    s["queue"] = json!({ "active": 2 });
+    s["life"] =
+        json!({ "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged" });
+    s["goal"] = json!("every change has a review");
+    for words in ["accept", "effects", "authors"] {
+        s[words] = json!(["dev"]);
+    }
+    let id = queue_started(&n, s);
+    let done = r#"[done] {"id": "acme/app#12", "state": "open", "version": "a1", "proof": {"url": "x"}, "children_open": 0, "undelivered": 0}"#;
+    n.host
+        .answers
+        .lock()
+        .unwrap()
+        .extend([Ok(done.into()), Ok("[wait] the review".into())]);
+    for key in ["a", "b"] {
+        n.call(
+            "event",
+            json!({ "id": id, "event": { "key": key, "author": "dev" } }),
+        );
+    }
+    n.after(0, &id);
+    n.after(0, &id);
+    for (method, params) in [
+        ("node", json!({})),
+        ("list", json!({})),
+        ("get", json!({ "id": id })),
+        ("ledger.search", json!({ "kind": "result" })),
+        ("hold.list", json!({})),
+        ("task.list", json!({ "id": id })),
+        ("archive.list", json!({})),
+        ("migration.get", json!({})),
+    ] {
+        same_shape(&n.call(method, params), &said[method], method);
+    }
+    // What no bot has yet, by the types it will be kept in.
+    let kept = |v: &Value, back: Value| assert_eq!(*v, back);
+    let hold = &said["hold.list"]["holds"][0];
+    let h: hold::Hold = serde_json::from_value(hold.clone()).unwrap();
+    kept(hold, json!(h));
+    let record = &said["ledger.search"]["records"][1];
+    let r: Record = serde_json::from_value(record.clone()).unwrap();
+    kept(record, json!(r));
+}

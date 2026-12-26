@@ -71,6 +71,9 @@ and the user allows such a bot's rights on its card before it is tried.
 | `retry` | `attempts` 5, `backoff_s` 30 (doubles, at most an hour) |
 | `backfill` | `true`: work through what is already there too. Otherwise the first check only notes where it starts |
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
+| `authors` | contract 2: only events of these authors are taken |
+| `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words |
+| `life`, `queue`, `work.done` | contract 2: how long it lives, and its events as tasks. Only on a node whose `features` name `life` and `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
 
 ## The programs
@@ -213,6 +216,22 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
   `timeout_s`, PAUSE and STOP end it where it is. It counts as one AI call, however much it does.
 * It answers `[skip]` when there was nothing to do and `[failed] WHY` when something it needs is away. A round that
   failed is not repeated; the next one looks afresh.
+
+* A round that was cut (a pause, `timeout_s`, a crash) may have done something. The next one is told so.
+* All a round started ends with it, also what made a session of its own. Work that takes longer goes to
+  `deck-server work start`: that session is the bot's, and the user sees it.
+
+## What it did and why
+
+Every node keeps a ledger of its bots: runs that did something, results, and what their sessions noted. It outlives the history of 200 runs and the bot.
+
+* `construct ledger [WORDS] [--bot ID] [--kind KIND]` searches it, the newest first; `"more": true`: go on with `--before SEQ`.
+* In a round, and in sessions it opened: `construct note KIND TEXT`, with `fact`, `hypothesis`, `decision`, `result`,
+  `next` (`show ID` has the last one) or `attempt` (`--way W --conditions C`; the third with the same two is refused: take another way).
+  Look into the ledger before trying something again.
+* Values of secrets and what looks like a token are cut, but write nothing private there.
+
+A round cannot approve rights, answer for the user or switch ICE, and a bot it makes waits for the user's yes.
 
 ## Changing, moving, deleting
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { brokenOf, chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type Construct, type ConstructNode, type Placed } from "./constructs";
+import said from "./fixtures/constructs-rpc.json";
+import { brokenOf, chatBot, triggerOf, grouped, lastOf, mainAct, moveConstruct, nodeNamed, noteOf, parsePeriod, periodOf, relayed, span, type ArchivePage, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -152,5 +153,22 @@ describe("a chat that wakes itself", () => {
   it("reads a cron line as a period only when it is one", () => {
     expect(["* * * * *", "*/2 * * * *", "7 */3 * * *", "*/7 * * * *", "0 9 * * 1-5", "0 9 * * *"].map(triggerOf)).toEqual([
       { kind: "interval", every_s: 60 }, { kind: "interval", every_s: 120 }, { kind: "interval", every_s: 10_800 }, { kind: "cron", cron: "*/7 * * * *" }, { kind: "cron", cron: "0 9 * * 1-5" }, { kind: "cron", cron: "0 9 * * *" }]);
+  });
+});
+
+/** JSON as TypeScript reads it: a word is any string, and a list may be empty. */
+type Loose<T> = T extends string ? string : T extends (infer U)[] ? Loose<U>[] : T extends object ? { [K in keyof T]: Loose<T[K]> } : T;
+
+describe("what a server gives (ADR 0016)", () => {
+  it("has the shape of the types: the server's own test holds the same file", () => {
+    // `get` says of a trial how it went, `list` only its state.
+    const list: Loose<ListSays> = said.list, get: Loose<Omit<ConstructDetails, "trial">> = said.get;
+    const node: Loose<NodeSays> = said.node, ledger: Loose<LedgerPage> = said["ledger.search"], tasks: Loose<BotTask>[] = said["task.list"].tasks;
+    const holds: Loose<Hold>[] = said["hold.list"].holds, archive: Loose<ArchivePage> = said["archive.list"], migration: Loose<Migration> = said["migration.get"];
+    expect([list.bots[0].id, get.runs?.length, node.features, ledger.records.length, tasks.length, holds[0].id, archive.more, migration.version]).toEqual(["bot-18f", 1, ["ledger"], 2, 1, "H-7", false, 0]);
+  });
+  it("a bot with all of it is shown like one without: nothing here reads it yet", () => {
+    const b = said.list.bots[0] as Construct;
+    expect(lastOf(at({ ...b, asks: [] }), 100_000)).toBe(lastOf(at({ running: b.running, last_run: b.last_run }), 100_000));
   });
 });

@@ -24,16 +24,77 @@ export interface Construct {
   trial: string; tested: boolean; leaving: string | null; arriving: boolean;
   /** Set when it is no construct but a chat that wakes itself: the run to open, and until when it repeats. */
   chat?: { pane: string; asks: boolean; linked: boolean; ends_ms: number };
+  /** From here on ADR 0016; an older server says none of it (`features` of its node tells). */
+  life?: BotLife;
+  /** What the bot does next, in its own words. */
+  next?: string | null;
+  /** Calls and questions of it that wait for the user. */
+  holds?: number;
+  /** Only a bot whose events are tasks. */
+  queue?: { active: number; max: number; queued: number; held: number; waiting: number };
+  postmortem_ms?: number;
 }
+
+// ---- the life of a bot (ADR 0016, "Shapes"): src/fixtures/constructs-rpc.json has one of each ----
+
+export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem";
+export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
+/** What a source says about the end: `work.done`, or a session's `[done]`. */
+export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
+export interface BotLife { spec: Life; last_look: { at_ms: number; run: string; evidence: Evidence } | null; proof: Record<string, unknown> | null; ending: "confirmed" | "draining" | "recorded" | "released" | "ended" | null }
+/** The run of a bot that made something. */
+export interface RunOwner { bot: string; version: number; task: string | null; run: string }
+/** What contract 2 adds to a spec. */
+export interface Contract2 { goal?: string; accept?: string[]; effects?: string[]; life?: Life; queue?: { active: number; stall_s: number; task_max_s: number }; authors?: string[] }
+
+/** `node`. `contract` is what every client may count on, `contracts` all it reads. */
+export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[] }
+/** What `list` says besides the bots. `migration`: null while the node has none. */
+export interface ListSays { contract?: number; seq: number; now_ms: number; bots: Construct[]; broken: Broken[]; features?: string[]; holds?: number; archived?: number; migration?: MigrationShort | null }
+
+export type RecordKind = "run" | "task" | "fact" | "hypothesis" | "attempt" | "decision" | "result" | "next" | "hold" | "end" | "postmortem" | "migration";
+export interface LedgerRecord {
+  seq: number; op?: string; at_ms: number; kind: RecordKind; bot?: string; bot_name?: string; bot_version?: number; task?: string; run?: string; worker?: string; parent?: string;
+  thread?: string; artifact?: string; action?: string; text?: string; data?: unknown; cost?: Record<string, unknown>;
+}
+/** `ledger.search`, the newest first; the next page is asked for with `before`: the last `seq`. */
+export interface LedgerSearch { query?: string; bot?: string; task?: string; kind?: RecordKind; from_ms?: number; to_ms?: number; before?: number; limit?: number }
+export interface LedgerPage { records: LedgerRecord[]; more: boolean }
+
+export interface Hold {
+  id: string; bot: string; bot_version: number; revision: number; task: string | null; run: string; who: string | null;
+  tool: string; call: Record<string, unknown>; cwd: string | null; digest: string; rule: string;
+  /** The rule's words; `advice` and `consequence` are the agent's own. */
+  risk: string; advice: string | null; consequence: string | null; thread: string | null; due: number | null; at_ms: number;
+  state: "open" | "later" | "granted" | "declined" | "replied" | "used" | "stale" | "withdrawn"; seq: number;
+}
+export interface HoldAnswer { id: string; seq: number; revision: number; answer: "allow_once" | "decline" | "reply" | "later"; text?: string; until_ms?: number }
+
+export interface BotTask {
+  key: string; state: "queued" | "starting" | "running" | "held" | "waiting" | "paused" | "failed"; at_ms: number; what: string | null; until_ms: number | null; error: string | null;
+  priority?: number; due?: number | null; after?: string[]; resource?: string | null; claim?: string | null;
+}
+export interface TaskSet { id: string; key: string; action: "pause" | "resume" | "cancel" | "priority"; value?: number }
+
+export interface ArchivePage { bots: { id: string; name: string; at_ms: number; outcome: "succeeded" | "cancelled" | "expired" | "stopped_by_user" | "replaced"; proof: Record<string, unknown> | null }[]; more: boolean }
+
+export type MigrationState = "" | "backup" | "inventory" | "sort" | "prepare" | "try" | "switch" | "report";
+/** `version`: done up to there; `of`: what this build brings. */
+export interface MigrationShort { version: number; of: number; state: MigrationState; bots: number }
+export interface Migration { version: number; of: number; state: MigrationState; bots: Record<string, unknown> }
+
 /** A chat that wakes itself (`/loop`), as its node tells it (server: `deck_agent::loops`). */
 export interface ChatBot { pane_id: string; session_id: string; status: "idle" | "working" | "blocked"; connected: boolean; failed: boolean; last_ms: number | null; jobs: { id: string; cron: string; prompt: string; created_ms: number; ends_ms: number }[] }
 export interface ConstructEvent { key: string; target: string | null; at_ms: number; stage: "new" | "ready" | "acting" | "unknown" | "failed"; attempts: number; error: string | null; due_ms: number | null; yours: boolean }
 export interface ConstructDetails extends Construct {
-  spec: { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: { agent?: { workspace?: string } } & Record<string, unknown> };
+  /** Its runs now; who made it, when that was a bot. */
+  runs?: { run: string; task: string | null; since_ms: number }[];
+  parent?: RunOwner | null;
+  spec: Contract2 & { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: { agent?: { workspace?: string } } & Record<string, unknown> };
   versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
   events: ConstructEvent[];
 }
-export interface ConstructRun { n: number; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number }
+export interface ConstructRun { n: number; run?: string; task?: string; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number }
 
 /** A record of a bot that its node could not load: it has no card. */
 export interface Broken { id: string; reason: string }
