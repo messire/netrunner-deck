@@ -1,10 +1,10 @@
 import { For, Show, createResource, createSignal } from "solid-js";
 import { constructCall } from "../constructStore";
-import { dateOf, does, lifeOf, linesOf, periodOf, type Archived, type ArchivePage, type ConstructDetails, type ConstructNode, type ConstructRun, type Migration, type MigratedBot, type MigrationSide } from "../constructs";
+import { dateOf, does, lifeOf, linesOf, periodOf, plain, type Archived, type ArchivePage, type ConstructDetails, type ConstructNode, type ConstructRun, type Migration, type MigratedBot, type MigrationSide } from "../constructs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, ChoiceGroup, Dialog, Notice, createArmed, type BadgeTone } from "../ui";
-import { Ledger, LifeFacts, Lines, Pages, Runs, createPages, plain } from "./BotDetails";
+import { Ledger, LifeFacts, Lines, Pages, Runs, createPages } from "./BotDetails";
 
 /** An ended bot and the node that keeps it. Plain values: nothing in the list moves it to another one. */
 export interface Kept { id: string; node: string; nodeName: string; skew: number; bot: Archived }

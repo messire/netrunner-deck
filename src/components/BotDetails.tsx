@@ -1,13 +1,12 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { constructCall } from "../constructStore";
-import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, slotsOf, span, taskOver, tasksSorted, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind } from "../constructs";
+import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind } from "../constructs";
 import type { Decision } from "../decisions";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, ChoiceGroup, Dialog, IconButton, Notice, Tag, createArmed, type BadgeTone } from "../ui";
 
-export const plain = (e: unknown) => String(e).replace(/^Error: /, "").replace(/^[a-z_]+: /, "");
 const Fact = (q: { k: string; v: string | null | undefined }) => <Show when={q.v}><dt>{q.k}</dt><dd>{q.v}</dd></Show>;
 /** Lines of any JSON a source or an agent gave: text only, an address stays text to copy. */
 export const Lines = (q: { v: unknown }) => <ul class="ct-lines"><For each={linesOf(q.v)}>{(l) => <li>{l}</li>}</For></ul>;

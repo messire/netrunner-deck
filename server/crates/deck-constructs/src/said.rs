@@ -10,7 +10,8 @@
 
 use serde_json::{json, Value};
 
-use crate::engine::SKIP;
+use crate::engine::{AskError, SKIP};
+use crate::secrets::{clean, clean_value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum End {
@@ -108,6 +109,29 @@ pub fn read(text: &str) -> Said {
     }
 }
 
+/// `read` without what looks like a secret: whatever is kept or shown of a
+/// session is taken from this, never from its words as they came.
+pub fn taken(text: &str, secrets: &[(String, String)]) -> Said {
+    let mut said = read(&clean(text, secrets));
+    // As it came, or a cut could leave no JSON.
+    if let End::Done(mut evidence) = read(text).end {
+        clean_value(&mut evidence, secrets);
+        said.end = End::Done(evidence);
+    }
+    said
+}
+
+/// The same for how one ended without words.
+pub fn taken_error(e: AskError, secrets: &[(String, String)]) -> AskError {
+    match e {
+        AskError::Failed(why) => AskError::Failed(clean(&why, secrets)),
+        AskError::Later { reason, until_ms } => AskError::Later {
+            reason: clean(&reason, secrets),
+            until_ms,
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -171,5 +195,34 @@ mod tests {
     #[test]
     fn a_marker_inside_a_line_is_only_text() {
         assert_eq!(read("I would write [done] {} but no").end, End::Result);
+    }
+
+    #[test]
+    fn what_is_taken_has_no_secret_and_its_evidence_is_still_json() {
+        let token = "ghp_0123456789abcdefghij";
+        let known = [("ROOM".to_string(), "correct horse".to_string())];
+        let of = |text: &str| taken(&text.replace("TOKEN", token), &known);
+        for text in [
+            "use TOKEN or correct horse",
+            "[failed] TOKEN was refused",
+            "[hold] may I use TOKEN?",
+            "[wait] TOKEN to work; until 2027-01-15T08:00:00Z",
+            "[done] {\"state\": \"over\", \"proof\": \"Bearer TOKEN\", \"password\": \"x\"}",
+        ] {
+            let said = format!("{:?}", of(text));
+            assert!(
+                !said.contains(token) && !said.contains("correct horse"),
+                "{said}"
+            );
+        }
+        let End::Done(evidence) =
+            of("[done] {\"state\": \"over\", \"url\": \"https://a:TOKEN@x.invalid/\"}").end
+        else {
+            panic!("no evidence");
+        };
+        assert_eq!(evidence["state"], "over");
+        assert_eq!(of("[hold H-7]").end, read("[hold H-7]").end);
+        let long = format!("[failed] {}TOKEN", "x ".repeat(142));
+        assert!(!format!("{:?}", of(&long)).contains("ghp_"), "cut in half");
     }
 }

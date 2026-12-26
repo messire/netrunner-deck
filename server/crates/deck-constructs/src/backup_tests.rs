@@ -565,3 +565,45 @@ fn a_manifest_does_not_lead_out_of_its_folder() {
     std::fs::write(dir.join("manifest.json"), text).unwrap();
     assert!(read_manifest(&dir).is_err());
 }
+
+#[test]
+fn a_ledger_written_shorter_keeps_all_of_a_bot_that_cannot_be_read() {
+    let mut n = Node::new();
+    let id = n.bot(whole(&n.dir, true));
+    n.stop();
+    std::fs::write(n.root().join(&id).join("tasks.json"), "{\"tasks\": ").unwrap();
+    n.start();
+    assert_eq!(
+        n.call("list", json!({}))["broken"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let l = &n.e().ledger;
+    let long = "x ".repeat(8000);
+    for i in 0..320 {
+        let bot = if i % 2 == 0 { id.as_str() } else { "bot-gone" };
+        let r = Record {
+            kind: "fact".into(),
+            bot: Some(bot.into()),
+            task: Some("T-1".into()),
+            text: format!("fact{i}. {long}"),
+            ..Default::default()
+        };
+        l.append(r, &[]).unwrap();
+    }
+    let facts = |bot: &str| {
+        let q = Query {
+            bot: Some(bot.into()),
+            kind: Some("fact".into()),
+            limit: 1000,
+            ..Default::default()
+        };
+        l.search(&q).unwrap().0.len()
+    };
+    l.shrink(1, &open_work(n.e()), &AtomicBool::new(false))
+        .unwrap();
+    assert!(facts("bot-gone") < 100, "it was written shorter");
+    assert_eq!(facts(&id), 160);
+}

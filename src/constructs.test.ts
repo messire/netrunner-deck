@@ -12,7 +12,7 @@ const bot = (o: Partial<Construct> = {}): Construct => ({
   reason: null, waiting: null, running: null, listening: null, next_ms: null, last_ok_ms: null, failures: 0, last_run: { at_ms: 88_000, ms: 5, ok: true, reason: null, kind: "check", events: 0 },
   pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 50, trial: "ok", tested: true, leaving: null, arriving: false, ...o,
 });
-const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Remote", at: 90_000, error: null, old: false, bots: [bot()], broken: [], skew: 0, features: [], holds: [], archived: 0, migration: null, ...o });
+const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Remote", at: 90_000, error: null, old: false, bots: [bot()], broken: [], skew: 0, features: [], holds: [], archived: 0, migration: null, ice: true, ...o });
 const at = (b: Partial<Construct>, n: Partial<ConstructNode> = {}): Placed => ({ id: "k", bot: bot(b), node: node(n) });
 
 describe("groups", () => {

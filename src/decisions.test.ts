@@ -11,7 +11,7 @@ const hold = (id: string, o: Partial<Hold> = {}): Hold => ({
   id, bot: "bot-1", bot_version: 1, revision: 1, task: null, run: "1.1", who: null, kind: "call", tool: "Bash", call: { command: "npm publish" }, cwd: "/srv/app", digest: "d", rule: "publish", risk: "publishes", advice: null, consequence: null, thread: null,
   due: null, at_ms: NOW - HOUR, state: "open", seq: 1, before: null, text: null, until_ms: null, ...o,
 });
-const node = (holds: Hold[], o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Local", at: NOW, error: null, old: false, bots: [bot({ attention: holds.length })], broken: [], skew: 0, features: ["holds"], holds, archived: 0, migration: null, ...o });
+const node = (holds: Hold[], o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Local", at: NOW, error: null, old: false, bots: [bot({ attention: holds.length })], broken: [], skew: 0, features: ["holds"], holds, archived: 0, migration: null, ice: true, ...o });
 const ids = (l: Decision[]) => l.map((d) => d.hold?.id ?? d.kind);
 
 describe("what waits for the user", () => {

@@ -481,6 +481,8 @@ const fake = (() => {
         const gh = (window as any).__deckGitHub ??= { signedIn: false, polls: 0 };
         const job = (kind: string, extra: Record<string, unknown> = {}) => { const id = `${kind}-${jobs.size + 1}`; jobs.set(id, { kind, at: Date.now(), extra }); return id; };
         const age = (id: string) => Date.now() - (jobs.get(id)?.at ?? 0);
+        // Test hook: a script's own way to a real server, for `deck.construct.*` alone.
+        if (m.startsWith("deck.construct.") && (window as any).__deckFeed) return (window as any).__deckFeed(String(args.server), m, p);
         if (m.startsWith("deck.construct.")) {
           if (!botScene) throw new Error("invalid request: unknown variant");
           return botScene(String(args.server), m, p);

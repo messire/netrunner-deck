@@ -1178,6 +1178,11 @@ impl Keeper {
 /// Everything that is not over, for `Ledger::shrink`.
 fn open_work(engine: &Engine) -> ledger::Open {
     let mut open = ledger::Open::default();
+    // Nobody knows what is open of one that cannot be read: all of it stays.
+    for (id, _) in engine.broken().iter() {
+        open.bots.insert(id.clone());
+        open.lives.insert(id.clone());
+    }
     for (id, l) in engine.lock().iter() {
         open.bots.insert(id.clone());
         let ended = crate::life::is_ended(l);
