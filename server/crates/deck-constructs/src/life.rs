@@ -994,6 +994,8 @@ struct Entry {
     version: u32,
     n: u64,
     end: Option<End>,
+    /// The work it did for the whole node: nobody does it again.
+    claimed: Vec<crate::queue::Claimed>,
 }
 
 impl Entry {
@@ -1020,6 +1022,7 @@ impl Entry {
             version: m.version,
             n: live.life.n,
             end,
+            claimed: live.tasks.claimed.clone(),
         }
     }
     fn at(&self) -> u64 {
@@ -1074,6 +1077,22 @@ impl Archive {
 impl Engine {
     pub(crate) fn archive(&self) -> MutexGuard<'_, Archive> {
         self.archive.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Archive {
+    /// One that a copy brought back to where the others are.
+    pub(crate) fn adopt(&mut self, live: &Live) {
+        let id = live.bot.meta.id.clone();
+        self.bots.insert(id, Entry::of(live));
+    }
+    /// Work done under a claim by bots that were put away: id, name, what.
+    pub(crate) fn claimed(&self) -> impl Iterator<Item = (&str, &str, &crate::queue::Claimed)> {
+        self.bots.iter().flat_map(|(id, k)| {
+            k.claimed
+                .iter()
+                .map(move |c| (id.as_str(), k.name.as_str(), c))
+        })
     }
 }
 

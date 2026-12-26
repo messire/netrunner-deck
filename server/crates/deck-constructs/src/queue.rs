@@ -650,11 +650,13 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
     let mut claims: HashMap<String, (String, String)> = HashMap::new();
     let mut resources: HashMap<String, (String, String)> = HashMap::new();
     let mut starting = 0;
+    let said = |name: &str, id: &str, c: &Claimed| {
+        format!("done by {name} ({id}) as {}: {}", c.key, c.result)
+    };
     for (id, live) in bots.iter() {
-        let name = &live.bot.spec.name;
         for c in &live.tasks.claimed {
-            let said = format!("done by {name} ({id}) as {}: {}", c.key, c.result);
-            done.entry(c.claim.clone()).or_insert(said);
+            done.entry(c.claim.clone())
+                .or_insert_with(|| said(&live.bot.spec.name, id, c));
         }
         for (key, t) in &live.tasks.tasks {
             if let Some(c) = t.wish.claim.as_ref().filter(|_| t.has_begun()) {
@@ -669,6 +671,11 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
                 resources.insert(what.clone(), (id.clone(), key.clone()));
             }
         }
+    }
+
+    for (id, name, c) in engine.archive().claimed() {
+        done.entry(c.claim.clone())
+            .or_insert_with(|| said(name, id, c));
     }
 
     let mut ready = Vec::new();

@@ -1035,8 +1035,14 @@ pub fn restore(
             }
             std::fs::rename(&from, &to).map_err(|e| internal(at(&to)(e)))?;
             let _ = ledger::sync_dir(to.parent().unwrap_or(&to));
-            if let (Some(engine), false) = (engine, archived) {
-                engine.adopt(Bot::load(&to).map_err(internal)?)?;
+            if let Some(engine) = engine {
+                let bot = Bot::load(&to).map_err(internal)?;
+                if *archived {
+                    let live = Live::open(bot).map_err(internal)?;
+                    engine.archive().adopt(&live);
+                } else {
+                    engine.adopt(bot)?;
+                }
                 engine.broken().retain(|(b, _)| b != *id);
             }
             let r = Record {
