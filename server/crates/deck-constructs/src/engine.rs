@@ -20,9 +20,10 @@ use crate::runs::{self, RunRef, Runs, Sign};
 use crate::said;
 use crate::sandbox::{self, Walls};
 use crate::schedule;
+use crate::settings::Settings;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
-use crate::{backup, hold, life, load, migrate, postmortem, queue};
+use crate::{backup, hold, life, load, migrate, place, postmortem, queue};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -1250,7 +1251,12 @@ impl Engine {
         // Work that was begun before: the session gets what is known of it.
         // A task's prompt has it already.
         let begun = task.is_none() && (cut.is_some() || held.goes_on);
-        let told = [life::tells(&p.spec), cut, held.told];
+        let told = [
+            place::purpose(&p.spec),
+            life::tells(&p.spec),
+            cut,
+            held.told,
+        ];
         let told: Vec<String> = told.into_iter().flatten().collect();
         let mut prompt = whole.prompt.to_string();
         if let (Some(_), Some(_)) = (&held.cwd, whole.command) {
@@ -1418,9 +1424,8 @@ impl Engine {
                     self.keep_run(&mut l.bot, p, run);
                     life::said(l, &p.who, &said.end, now);
                     queue::wait(l, None, None);
-                    match &said.end {
-                        said::End::Wait { what, until_ms } => queue::wait(l, Some(what), *until_ms),
-                        _ => {}
+                    if let said::End::Wait { what, until_ms } = &said.end {
+                        queue::wait(l, Some(what), *until_ms);
                     }
                     let s = &mut l.bot.state;
                     s.begun = true;
@@ -2082,7 +2087,11 @@ impl Engine {
             "check" => {
                 let spec = Spec::parse(params.get("spec").cloned().unwrap_or_default())
                     .map_err(invalid)?;
-                return Ok(json!({ "spec": spec, "problems": self.problems(&spec) }));
+                let mut problems = self.problems(&spec);
+                problems.extend(place::no_life(&spec).map(str::to_string));
+                return Ok(json!({
+                    "spec": spec, "problems": problems, "similar": self.similar(&spec, None), "unsaid": place::unsaid(&spec),
+                }));
             }
             "create" => return self.create(params, now),
             // Asked by whoever replaces the server, another process maybe.
@@ -2476,10 +2485,15 @@ impl Engine {
     }
 
     fn create(self: &Arc<Self>, params: &Value, now: u64) -> Answer {
-        let request = text(params, "request_id")?;
         let spec = Spec::parse(params.get("spec").cloned().unwrap_or_default()).map_err(invalid)?;
         let files = files_of(params.get("files"))?;
+        let named = params.get("request_id").and_then(Value::as_str);
+        // Nobody named the wish: then it goes by the bot itself.
+        let by_itself = named.is_none() || params["by_itself"] == true;
+        let own = place::request_key(&spec);
+        let request = named.unwrap_or(&own);
         let parent = self.author(params)?.map(|r| r.owner());
+        let mut existing = true;
         let id = {
             let mut bots = self.lock();
             // The answer got lost and it is asked again: the same bot.
@@ -2491,6 +2505,26 @@ impl Engine {
             match had {
                 Some(id) => id,
                 None => {
+                    if let Some(why) = place::no_life(&spec) {
+                        return Err(invalid(why));
+                    }
+                    // The same wish in other words, or the same bot after a correction: no copy.
+                    let name = spec.name.trim().to_lowercase();
+                    let same = |l: &&Live| {
+                        !life::is_ended(l) && l.bot.spec.name.trim().to_lowercase() == name
+                    };
+                    if let Some(l) = bots.values().find(same).filter(|_| by_itself) {
+                        let id = &l.bot.meta.id;
+                        return Err((
+                            "exists",
+                            format!(
+                                "{id} is called {} already, and nothing was made. Read it (`show {id}`): change it with `update {id} DIR`, \
+or give this one a name of its own when it is another duty",
+                                l.bot.spec.name
+                            ),
+                        ));
+                    }
+                    existing = false;
                     self.has_place(&bots)?;
                     let mut n = now;
                     let id = loop {
@@ -2534,7 +2568,8 @@ impl Engine {
                     if by_bot && asks.is_empty() {
                         asks.push(MADE_BY_BOT.into());
                     }
-                    let mut bot = Bot::create(&self.root, meta, spec, &files).map_err(invalid)?;
+                    let mut bot =
+                        Bot::create(&self.root, meta, spec.clone(), &files).map_err(invalid)?;
                     if !asks.is_empty() {
                         bot.state.asks.insert(1, asks);
                         bot.save_state().map_err(internal)?;
@@ -2545,7 +2580,44 @@ impl Engine {
                 }
             }
         };
-        self.get(&id)
+        let mut v = self.get(&id)?;
+        v["existing"] = json!(existing);
+        v["similar"] = json!(self.similar(&spec, Some(&id)));
+        if existing {
+            v["note"] = json!(if v["life"]["ended"].is_object() {
+                format!("this bot was here and has ended: `restore {id}` brings it back")
+            } else {
+                format!(
+                    "this bot was here already and stays as it is: `update {id} DIR` changes it"
+                )
+            });
+        }
+        Ok(v)
+    }
+
+    /// The bots here that already do some of what `spec` would.
+    fn similar(&self, spec: &Spec, but: Option<&str>) -> Vec<Value> {
+        let bots = self.lock();
+        let others = bots
+            .values()
+            .filter(|l| Some(l.bot.meta.id.as_str()) != but);
+        others
+            .filter_map(|l| {
+                let why = place::like(&l.bot.spec, spec);
+                (!why.is_empty()).then(|| {
+                    json!({
+                        "id": l.bot.meta.id, "name": l.bot.spec.name, "about": l.bot.spec.about, "why": why,
+                        "desired": l.bot.state.desired, "ended": life::is_ended(l),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// Why nothing more should start on this node now; `None`: it may.
+    pub fn overload(&self) -> Option<String> {
+        self.load.look(self.host.now_ms(), || self.host.load());
+        self.load.over()
     }
 
     /// Takes a bot over that another node made (`move_to`).
@@ -2670,10 +2742,15 @@ impl Engine {
             Err(AskError::Failed(e)) => Some(e),
             _ => None,
         };
+        // One that cannot be read says so: no bounds would be the wrong guess.
+        let data = match Settings::load(self.host.settings().as_deref()) {
+            Ok(s) => s.data,
+            Err(e) => Some(format!("not known: {e}")),
+        };
         json!({
             "contract": crate::CONTRACT, "contracts": [crate::CONTRACT, crate::NEWEST], "features": FEATURES, "os": std::env::consts::OS, "tz": schedule::local_zone(),
             "programs_allowed": isolation.is_some(), "isolation": isolation, "reason": reason,
-            "agent": agent.is_none(), "agent_reason": agent, "programs": programs, "load": self.load.json(),
+            "agent": agent.is_none(), "agent_reason": agent, "programs": programs, "load": self.load.json(), "data": data,
         })
     }
 
@@ -2755,6 +2832,13 @@ fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
         .values()
         .map(|r| json!({ "run": r.who.run, "task": r.who.task, "since_ms": r.since_ms }))
         .collect();
+    // The trial of a whole Claude Code runs nothing. Until a round of this
+    // version did something, nobody has seen it do its work.
+    let did =
+        |r: &RunRecord| r.version == b.meta.version && r.ok && r.kind == "work" && r.events > 0;
+    if b.spec.whole().is_some() && !b.history.iter().any(did) {
+        v["unproven"] = json!("its trial only looked whether all is there: look at its first round (`history`) and at what it did");
+    }
     v["parent"] = json!(b.meta.parent);
     v["request_id"] = json!(b.meta.request_id);
     v["made_by"] = json!(b.meta.made_by);

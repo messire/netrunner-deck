@@ -623,6 +623,7 @@ impl Node {
         self.engine = Some(started_in(&self.root(), &self.host));
     }
     pub fn call(&self, method: &str, params: Value) -> Value {
+        let params = crate::place::tests::alive(method, params);
         self.e()
             .call(method, &params)
             .unwrap_or_else(|e| panic!("{method}: {e:?}"))
