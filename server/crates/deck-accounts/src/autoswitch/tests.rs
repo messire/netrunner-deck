@@ -729,6 +729,38 @@ fn a_login_changed_meanwhile_is_not_undone() {
     assert!(w.auto.paused_until(w.now()).is_some());
 }
 
+#[test]
+fn a_login_changed_after_the_decision_is_not_undone() {
+    let reset = T0 + 2 * HOUR;
+    let mut w = World::on_c(reset, T0 + 4 * HOUR);
+    w.run_to(reset);
+    w.sleep(1_000);
+    // Another server has the login's lock when this one wants to switch, and
+    // meanwhile the user signs in as B with `claude`.
+    let paths = w.paths.clone();
+    let (tell, held) = std::sync::mpsc::channel();
+    let other = std::thread::spawn(move || {
+        held.recv().unwrap();
+        // The decision is made by now; if not, it already sees B.
+        std::thread::sleep(Duration::from_millis(200));
+        login(&paths, "b");
+    });
+    let path = w.paths.store.join("accounts.lock");
+    let lock = Arc::new(Mutex::new(None));
+    let keep = lock.clone();
+    w.meanwhile(USAGE_URL, move || {
+        *keep.lock().unwrap() = Some(lock_file(&path).unwrap());
+        tell.send(()).unwrap();
+    });
+    let release = std::thread::spawn(move || {
+        other.join().unwrap();
+        lock.lock().unwrap().take();
+    });
+    assert_eq!(w.check(), Decision::Stay);
+    release.join().unwrap();
+    assert_eq!(w.login(), "b");
+}
+
 /// The next check decides for C -> A; `then` happens after that decision and
 /// before the login changes: `claude` has just refreshed its tokens, so the
 /// store asks whose they are when it is about to switch.
