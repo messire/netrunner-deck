@@ -130,6 +130,9 @@ impl Places {
 
 /// Tells this folder of bots from any other whose copies lie in the same place.
 fn node_id(local: &Path) -> Result<String, String> {
+    // The daily copy and the migration's may both be the first to ask.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE);
     let path = local.join("node");
     if let Ok(id) = std::fs::read_to_string(&path) {
         let id = id.trim();
