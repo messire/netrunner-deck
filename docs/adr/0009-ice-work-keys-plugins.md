@@ -20,11 +20,13 @@ server's rules. Hooks run in every permission mode, BYPASS included.
   from Deck; `work send` says `from: agent` and does not count) or Deck
   unlocks it. The lock is in memory.
 * `ask`: the call waits for ALLOW in Deck, whatever the mode.
+  In a bot's run nobody is there to ask: it becomes a hold (ADR 0016).
 * No rule: the hook prints nothing and Claude Code decides as before.
 
 Built-in rules: recursive delete of a disk root or home (deny); secrets and
 credential files, ICE's own settings, GitHub sign-in, PR merge, force push,
-remote delete, release, deploy and infrastructure commands (ask). Each can
+remote delete, release, deploy and infrastructure commands (ask). For bots
+three more that only refuse (ADR 0016, "Shapes"). Each can
 be switched off; own rules go in `<config>/guards.json` (format in
 `deck_agent::guard`). Server unreachable: the hook applies the same file
 without the lock.

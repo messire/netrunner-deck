@@ -5,7 +5,7 @@
  * started again; Deck only shows that.
  */
 import { wording } from "./lexicon/copy";
-import type { NodeUpdate } from "./updates";
+import type { BotsLeft, NodeUpdate } from "./updates";
 
 export interface RigInfo {
   version: string;
@@ -20,7 +20,7 @@ export interface RigInfo {
   update?: NodeUpdate;
 }
 
-export type RigPhase = { state: "rebooting" } | { state: "restored" } | { state: "failed"; error: string };
+export type RigPhase = { state: "rebooting" } | { state: "restored"; bots?: BotsLeft | null } | { state: "failed"; error: string };
 
 /** Pure. The harness on that machine is newer than what its sessions run. */
 export const needsReboot = (i: RigInfo | undefined) => !!i?.can_restart && !!i.restart_pending;
@@ -41,17 +41,27 @@ export const rebootNote = (os: string | undefined) => (os === "windows"
 /**
  * Asks the server to reboot (or to install its update, which ends with a
  * reboot) and waits until another start answers. A gap in the link meanwhile
- * is the reboot itself; the server's own error ends it.
+ * is the reboot itself; the server's own error ends it. `bots`: what the
+ * server that went said of them.
  */
-export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>, tries = 80, method = "deck.server.restart"): Promise<RigInfo> {
+export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>, tries = 80, method = "deck.server.restart"): Promise<RigInfo & { bots?: BotsLeft | null }> {
   const { started_ms: before } = await call(method);
+  let bots: BotsLeft | null = null;
   for (let i = 0; i < tries; i++) {
     await wait(1500);
     const now = await call("deck.server.info").catch(() => null);
     if (!now) continue;
-    if (now.started_ms && now.started_ms !== before) return now;
+    if (now.started_ms && now.started_ms !== before) return { ...now, bots };
+    bots = now.update?.bots ?? bots;
     const error = method === "deck.server.restart" ? now.restart_error : now.update?.error;
     if (error) throw new Error(error);
   }
   throw new Error(wording.rig.noAnswer);
 }
+
+/**
+ * The same for its update. Ten minutes: the download may take five, on the way
+ * back running rounds of bots get a minute twice, and the handover a minute.
+ */
+export const installOnRig = (call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>) =>
+  rebootRig(call, wait, 400, "deck.server.update.install");

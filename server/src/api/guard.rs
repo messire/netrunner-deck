@@ -2,13 +2,23 @@
 //! (ADR 0009). The rules and the decision are `deck_agent::guard`; this
 //! keeps the settings file and which sessions are locked.
 //!
-//! * `deck.guard.check {pane_id, tool_name, tool_input}` →
+//! * `deck.guard.check {pane_id, tool_name, tool_input, cwd?, session_id?,
+//!   run?, bot?}` →
 //!   `{decision: allow|deny|ask, rule, reason}`; asked by `deck-server
 //!   guard`, the `PreToolUse` hook of every headless `claude`. A deny locks
 //!   the pane: then only reading tools pass until the user writes in it
 //!   (`deck.agent.send` from Deck, not from another agent) or Deck unlocks it.
+//!   `run` is the token of a bot's run (`DECK_CONSTRUCT_RUN`): a deny locks
+//!   that run until it ends; `bot` is whose it is. A bot of before contract 2
+//!   (`deck_constructs::store::as_before`) is refused that one call only.
+//!   Where ICE would ask, and the session works for a
+//!   bot (its run, or one that run opened and the
+//!   user has not written in), the engine of the bots holds the
+//!   call for the user or lets through what the user allowed
+//!   (`deck_constructs::hold`). `spool: true` in the answer: there is no
+//!   engine yet, and the hook writes the call down for it.
 //! * `deck.guard.get` → `{enabled, rules, problems, locked: [{pane_id,
-//!   since_ms, reason}], file}`.
+//!   since_ms, reason}], runs: [{bot, task, run, since_ms, reason}], file}`.
 //! * `deck.guard.set {enabled?, off?: [rule ids]}` → as `get`.
 //! * `deck.guard.unlock {pane_id}` → `{unlocked}`.
 //!
@@ -23,7 +33,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use deck_agent::guard::{self, Action, Config, Replacement};
+use deck_agent::guard::{self, Action, Config, Replacement, Verdict, Who};
+use deck_constructs::hold::{self, Call, Ice};
+use deck_constructs::RunRef;
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.guard.";
@@ -31,6 +43,8 @@ const PREFIX: &str = "deck.guard.";
 struct Lock {
     since_ms: u64,
     reason: String,
+    /// A bot's run, locked by its token; else a pane, by its id.
+    run: Option<RunRef>,
 }
 
 fn locks() -> std::sync::MutexGuard<'static, HashMap<String, Lock>> {
@@ -49,14 +63,42 @@ pub(crate) fn config() -> Config {
     Config::from_file(std::fs::read_to_string(file()).ok().as_deref())
 }
 
-/// The decision for one call of the agent in `pane_id`; a deny locks it.
-pub(crate) fn check(pane_id: Option<&str>, tool: &str, input: &Value) -> Value {
-    let locked = pane_id.is_some_and(|p| locks().contains_key(p));
-    let verdict = guard::check(&config(), tool, input, locked);
-    if let (Some(Action::Deny), Some(pane)) = (verdict.action, pane_id) {
-        locks().entry(pane.to_string()).or_insert_with(|| Lock {
+/// Who makes a call, as its hook says.
+struct Caller<'a> {
+    pane: Option<&'a str>,
+    /// The token of a bot's run.
+    run: Option<&'a str>,
+    /// Whose run, as the hook has it.
+    bot: Option<&'a str>,
+    cwd: Option<&'a str>,
+    session: Option<&'a str>,
+}
+
+/// The decision for one call; a deny locks its caller.
+fn check(by: &Caller, tool: &str, input: &Value) -> Value {
+    // Known by its token alone: also when the engine is not up (an update).
+    let who = match by.run {
+        None => Who::Chat,
+        Some(token) => match (run_of(token), by.bot) {
+            (Some(r), _) => of_run(crate::api::construct::as_before(&r.bot, Some(r.version))),
+            (None, Some(bot)) => of_run(crate::api::construct::as_before(bot, None)),
+            (None, None) => Who::Run,
+        },
+    };
+    let key = by.run.or(by.pane);
+    if tool == guard::QUESTION && by.run.is_none() {
+        if let Some(why) = by.pane.and_then(|pane| wonders(pane, input)) {
+            return refused(None, why).to_json();
+        }
+    }
+    let locked = key.is_some_and(|k| locks().contains_key(k));
+    let verdict = guard::check_for(who, &config(), tool, input, locked);
+    if let (true, Some(key)) = (guard::locks(who, &verdict), key) {
+        let run = by.run.map(|token| run_of(token).unwrap_or_default());
+        locks().entry(key.to_string()).or_insert_with(|| Lock {
             since_ms: deck_accounts::now_ms(),
             reason: verdict.reason.clone(),
+            run,
         });
     }
     // A refusal of ICE stands; a question to the user is not needed for a
@@ -66,7 +108,114 @@ pub(crate) fn check(pane_id: Option<&str>, tool: &str, input: &Value) -> Value {
             return replaced.to_json();
         }
     }
+    if verdict.action == Some(Action::Ask) {
+        return for_a_bot(by, tool, input, verdict);
+    }
     verdict.to_json()
+}
+
+pub(crate) fn of_run(old: bool) -> Who {
+    if old {
+        Who::OldRun
+    } else {
+        Who::Run
+    }
+}
+
+fn run_of(token: &str) -> Option<RunRef> {
+    crate::api::construct::run_of(token)
+}
+
+/// ICE would ask about a call that a bot makes, itself or through a session
+/// it started: the engine may know the answer, or keeps the question.
+fn for_a_bot(by: &Caller, tool: &str, input: &Value, asks: Verdict) -> Value {
+    let behind = match by.run {
+        Some(_) => None,
+        None => by.pane.and_then(crate::api::construct::asks_for),
+    };
+    if by.run.is_none() && behind.is_none() {
+        return asks.to_json();
+    }
+    let Some(engine) = crate::api::construct::engine() else {
+        let mut v = away(&asks).to_json();
+        v["spool"] = json!(true);
+        return v;
+    };
+    let Some(run) = behind.or_else(|| run_of(by.run?)) else {
+        return asks.to_json();
+    };
+    let call = Call {
+        tool,
+        input,
+        cwd: by.cwd,
+        session: by.session,
+        rule: asks.rule.as_deref().unwrap_or_default(),
+        reason: asks.risk(),
+        pane: by.pane.filter(|_| by.run.is_none()),
+    };
+    match hold::ask(engine, &run, &call) {
+        // Nothing said: Claude Code decides, and in BYPASS that is yes.
+        hold::Verdict::Allow => Verdict {
+            action: None,
+            ..asks
+        },
+        hold::Verdict::Refuse(why) => refused(asks.rule, why),
+    }
+    .to_json()
+}
+
+/// Not a wrong thing to try: it locks nothing.
+fn refused(rule: Option<String>, reason: String) -> Verdict {
+    Verdict {
+        action: Some(Action::Deny),
+        rule,
+        reason,
+    }
+}
+
+/// A bot's call that waits for the user, and no engine there to hold it.
+pub(crate) fn away(asks: &Verdict) -> Verdict {
+    let rule = asks.rule.as_deref().unwrap_or_default();
+    let why = format!(
+        "ICE rule {rule} asks the user: {}. But {}",
+        asks.risk(),
+        hold::AWAY
+    );
+    refused(asks.rule.clone(), why)
+}
+
+/// A session that a bot opened asks its user: the question is the bot's.
+/// `None`: it works for no bot, or the user writes there.
+fn wonders(pane: &str, input: &Value) -> Option<String> {
+    let run = crate::api::construct::asks_for(pane)?;
+    Some(match crate::api::construct::engine() {
+        Some(engine) => hold::wonders(engine, &run, pane, input),
+        None => {
+            "This machine's deck-server is being started. Ask the same again in a minute.".into()
+        }
+    })
+}
+
+/// What ICE says of a bot's call now.
+pub(crate) fn of_a_bot(old: bool, tool: &str, input: &Value) -> Ice {
+    let config = config();
+    if !config.enabled {
+        return Ice::Off;
+    }
+    let v = guard::check_for(of_run(old), &config, tool, input, false);
+    match v.action {
+        None => Ice::Passes,
+        Some(Action::Deny) => Ice::Forbids,
+        Some(Action::Ask) => Ice::Asks {
+            reason: v.risk().into(),
+            rule: v.rule.unwrap_or_default(),
+        },
+    }
+}
+
+/// A bot's run ended, and its lock with it.
+pub(crate) fn round_over(token: &str) {
+    locks().remove(token);
 }
 
 /// `[[deck.replaces]]` of the plugins that are on now: read for each call,
@@ -159,12 +308,25 @@ pub(crate) fn unlock(pane_id: &str) -> bool {
 
 fn state() -> Value {
     let mut v = config().to_json();
-    let mut locked: Vec<Value> = locks()
-        .iter()
-        .map(|(pane, l)| json!({ "pane_id": pane, "since_ms": l.since_ms, "reason": l.reason }))
-        .collect();
-    locked.sort_by_key(|l| l["since_ms"].as_u64());
-    v["locked"] = Value::Array(locked);
+    let (mut panes, mut runs) = (Vec::new(), Vec::new());
+    for (key, l) in locks().iter() {
+        let mut lock = json!({ "since_ms": l.since_ms, "reason": l.reason });
+        match &l.run {
+            None => {
+                lock["pane_id"] = json!(key);
+                panes.push(lock);
+            }
+            Some(r) => {
+                (lock["bot"], lock["task"], lock["run"]) =
+                    (json!(r.bot), json!(r.task), json!(r.run));
+                runs.push(lock);
+            }
+        }
+    }
+    for (name, mut list) in [("locked", panes), ("runs", runs)] {
+        list.sort_by_key(|l| l["since_ms"].as_u64());
+        v[name] = Value::Array(list);
+    }
     v["file"] = json!(file().to_string_lossy());
     v
 }
@@ -196,14 +358,24 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     let method = request.get("method")?.as_str()?.strip_prefix(PREFIX)?;
     let id = request.get("id").cloned().unwrap_or(Value::Null);
     let params = request.get("params").cloned().unwrap_or(Value::Null);
-    let pane = params
-        .get("pane_id")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty());
+    let word = |name: &str| {
+        params
+            .get(name)
+            .and_then(Value::as_str)
+            .filter(|p| !p.is_empty())
+    };
+    let pane = word("pane_id");
+    let by = Caller {
+        pane,
+        run: word("run"),
+        bot: word("bot"),
+        cwd: word("cwd"),
+        session: word("session_id"),
+    };
     let result = match method {
         "check" => match params.get("tool_name").and_then(Value::as_str) {
             Some(tool) => Ok(check(
-                pane,
+                &by,
                 tool,
                 params.get("tool_input").unwrap_or(&Value::Null),
             )),

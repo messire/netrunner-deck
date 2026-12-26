@@ -6,7 +6,7 @@ import { focusNow, nextTick, type Focusable, type Later } from "./focus";
  */
 
 /** The part of a key event the rules read and act on. */
-export type KeyLike = Pick<KeyboardEvent, "key" | "preventDefault" | "stopPropagation"> & Partial<Pick<KeyboardEvent, "shiftKey" | "target" | "isComposing" | "keyCode">>;
+export type KeyLike = Pick<KeyboardEvent, "key" | "preventDefault" | "stopPropagation"> & Partial<Pick<KeyboardEvent, "shiftKey" | "ctrlKey" | "target" | "isComposing" | "keyCode" | "repeat">>;
 
 /**
  * The key belongs to an input method (IME) that is composing text: its Enter commits the
@@ -14,6 +14,14 @@ export type KeyLike = Pick<KeyboardEvent, "key" | "preventDefault" | "stopPropag
  * report a key that the IME takes with `keyCode` 229, also on the keydown that ends it.
  */
 export const composing = (e: KeyLike) => !!e.isComposing || e.keyCode === 229;
+
+/**
+ * The auto-repeat of a held Enter. It often began before the dialog opened (on the button
+ * that opened it), so it must not confirm it or press its focused button. Newlines in a
+ * text area go on repeating: Enter where the dialog has no Enter of its own, else Shift+Enter.
+ */
+const heldEnter = (e: KeyLike, r: DialogKeyRules) =>
+  e.key === "Enter" && !!e.repeat && !((e.target as Element | null | undefined)?.tagName === "TEXTAREA" && !e.ctrlKey && (!r.enter || !!e.shiftKey));
 
 /**
  * Where a dialog listens for keys.
@@ -44,13 +52,15 @@ export interface DialogKeyRules {
 
 /**
  * One key press against a dialog's rules: at most one action, Esc first; none while an
- * input method composes.
+ * input method composes, none for the repeats of a held Enter.
  * An acted-on key has its default prevented (a declined Enter keeps it). Returns whether it was acted on.
  */
 export function dialogKey(e: KeyLike, r: DialogKeyRules): boolean {
   let acted = false;
   if (composing(e)) {
     // Not ours: the IME acts on it.
+  } else if (heldEnter(e, r)) {
+    e.preventDefault(); acted = true;
   } else if (e.key === "Escape") {
     if (!r.busy?.()) { e.preventDefault(); acted = true; r.close(); }
   } else if (e.key === "Enter" && r.enter) {
@@ -85,9 +95,9 @@ export function listenWindowKeys(target: Pick<Window, "addEventListener" | "remo
  */
 export type DialogDismiss = "click" | "press";
 
-/** Whether this pointer event on the veil closes the dialog. */
-export function backdropCloses(how: DialogDismiss, e: { type: string; target: unknown; currentTarget: unknown }, busy: boolean): boolean {
-  if (busy) return false;
+/** Whether this pointer event on the veil closes the dialog. Not the second one of a double click: that was meant for what opened the box. */
+export function backdropCloses(how: DialogDismiss, e: { type: string; target: unknown; currentTarget: unknown; detail?: number }, busy: boolean): boolean {
+  if (busy || (e.detail ?? 0) > 1) return false;
   if (how === "press") return e.type === "mousedown" && e.target === e.currentTarget;
   return e.type === "click";
 }

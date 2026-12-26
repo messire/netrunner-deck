@@ -7,7 +7,7 @@ import { notifyText } from "../notify";
 import fixture from "./__fixtures__/netrunner-v1.json";
 import { CANONICAL, LEGACY, STANDARD, shownText, staticReads } from "./audit";
 import { buildWording, withExceptions, wording, wordingFor } from "./copy";
-import { LEXICON_IDS, LEXICON_SETS, activeLexicon, count, daemonState, lexicon, lexiconFor, noun, plural, runState } from "./index";
+import { LEXICON_IDS, LEXICON_SETS, activeLexicon, chatState, count, daemonState, lexicon, lexiconFor, noun, plural, runState } from "./index";
 import { nativeError, nativeErrorFor } from "./native";
 import { countIn, daemonStateIn, nounIn, runStateIn } from "./terms";
 
@@ -50,7 +50,7 @@ const shape = (v: unknown): unknown =>
 describe("canonical names", () => {
   it("entities in both numbers", () => {
     expect(Object.values(lexicon.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "RUN/RUNS", "IDENTITY/IDENTITIES", "NODE/NODES", "DAEMON/DAEMONS", "DAEMON/DAEMONS", "CONSTRUCT/CONSTRUCTS", "LOADOUT/LOADOUTS", "LINK/LINKS", "QUICKHACK/QUICKHACKS",
+      "RUN/RUNS", "IDENTITY/IDENTITIES", "NODE/NODES", "DAEMON/DAEMONS", "DAEMON/DAEMONS", "CONSTRUCT/CONSTRUCTS", "GIG/GIGS", "LOADOUT/LOADOUTS", "LINK/LINKS", "QUICKHACK/QUICKHACKS",
       "ARCHIVE/ARCHIVES", "ALERT/ALERTS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "QUOTA/QUOTAS", "ATTACHMENT/ATTACHMENTS",
     ]);
   });
@@ -61,13 +61,16 @@ describe("canonical names", () => {
       loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
-      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS",
+      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY",
     });
     expect(Object.values(lexicon.sections).join("|")).not.toMatch(/RUN (MAP|MATRIX)/);
   });
 
   it("one-off wording the owner approved", () => {
-    expect(lexicon.flavor).toEqual({ later: "LATER, CHOOM", memoryDefrag: "MEMORY DEFRAG", afterlife: "AFTERLIFE" });
+    // Still to be approved (docs/lexicon.md, #121).
+    const { allQuiet, ...approved } = lexicon.flavor;
+    expect(allQuiet).toBe("ALL QUIET, CHOOM");
+    expect(approved).toEqual({ later: "LATER, CHOOM", memoryDefrag: "MEMORY DEFRAG", afterlife: "AFTERLIFE" });
     expect(lexicon.states.flatlined).toBe("FLATLINED");
     expect(lexicon.messages.loadout.mismatch).toBe("LOADOUT MISMATCH");
   });
@@ -117,6 +120,9 @@ describe("states keep their meaning", () => {
   it("a run", () => {
     expect(["working", "blocked", "idle", "done", "unknown"].map(runState)).toEqual(["EXECUTING", "INPUT REQUIRED", "STANDBY", "COMPLETE", "UNKNOWN"]);
     expect(runState("compacting")).toBe("COMPACTING"); // not guessed
+  });
+  it("a chat in the matrix, its legend and the bookmarks", () => {
+    expect((["run", "input", "failed", "idle", "unknown"] as const).map(chatState)).toEqual(["EXECUTING", "INPUT REQUIRED", "FAILED", "STANDBY", "UNKNOWN"]);
   });
   it("a daemon: failed and stopped are not complete", () => {
     expect(["running", "done", "failed", "stopped"].map(daemonState)).toEqual(["EXECUTING", "COMPLETE", "FAILED", "TERMINATED"]);
@@ -245,7 +251,7 @@ describe("two sets, one contract", () => {
   it("Standard speaks ordinary technical words", () => {
     const t = lexiconFor("standard");
     expect(Object.values(t.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "SESSION/SESSIONS", "ACCOUNT/ACCOUNTS", "SERVER/SERVERS", "AGENT/AGENTS", "BACKGROUND TASK/BACKGROUND TASKS", "BOT/BOTS", "HARNESS/HARNESSES", "CONNECTION/CONNECTIONS", "QUICK ACTION/QUICK ACTIONS",
+      "SESSION/SESSIONS", "ACCOUNT/ACCOUNTS", "SERVER/SERVERS", "AGENT/AGENTS", "BACKGROUND TASK/BACKGROUND TASKS", "BOT/BOTS", "TASK/TASKS", "HARNESS/HARNESSES", "CONNECTION/CONNECTIONS", "QUICK ACTION/QUICK ACTIONS",
       "ARCHIVE/ARCHIVES", "NOTIFICATION/NOTIFICATIONS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "USAGE LIMIT/USAGE LIMITS", "ATTACHMENT/ATTACHMENTS",
     ]);
     expect(t.sections).toEqual({
@@ -253,9 +259,9 @@ describe("two sets, one contract", () => {
       loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS",
       uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
-      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE",
+      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS",
     });
-    expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "" });
+    expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "", allQuiet: "NOTHING TO DECIDE" });
     expect(t.appearance).toEqual({ name: "STANDARD", theme: "THEME", mode: "COLOR MODE", lexicon: "TERMINOLOGY", dark: "DARK", light: "LIGHT", system: "SYSTEM" });
     expect(wordingFor("standard").appearance.reset).toBe("RESET APPEARANCE");
     expect([t.actions.run.resume, t.actions.identity.switch, t.actions.link.establish, t.actions.nodes.rescan, t.actions.node.reboot, t.actions.quickhack.unslot])
@@ -298,7 +304,7 @@ describe("two sets, one contract", () => {
   it("Zen speaks the approved Zen terms and Standard's words for the rest", () => {
     const t = lexiconFor("zen"), s = lexiconFor("standard");
     expect(Object.values(t.entities).map((e) => `${e.one}/${e.many}`)).toEqual([
-      "PATH/PATHS", "AVATAR/AVATARS", "TEMPLE/TEMPLES", "SPIRIT/SPIRITS", "SPIRIT/SPIRITS", "SHIKIGAMI/SHIKIGAMI", "DISCIPLINE/DISCIPLINES", "CONNECTION/CONNECTIONS", "TALISMAN/TALISMANS",
+      "PATH/PATHS", "AVATAR/AVATARS", "TEMPLE/TEMPLES", "SPIRIT/SPIRITS", "SPIRIT/SPIRITS", "SHIKIGAMI/SHIKIGAMI", "TASK/TASKS", "DISCIPLINE/DISCIPLINES", "CONNECTION/CONNECTIONS", "TALISMAN/TALISMANS",
       "ARCHIVE/ARCHIVES", "NOTIFICATION/NOTIFICATIONS", "MESSAGE/MESSAGES", "REQUEST/REQUESTS", "USAGE LIMIT/USAGE LIMITS", "ATTACHMENT/ATTACHMENTS",
     ]);
     expect(t.sections).toEqual({

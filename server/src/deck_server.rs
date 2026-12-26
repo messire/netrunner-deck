@@ -236,10 +236,28 @@ fn start_self_update() {
 /// After the binary was replaced: hand over live (Unix) or restart on it
 /// (Windows).
 fn handoff(exe: &std::path::Path) -> Result<(), String> {
-    if cfg!(windows) {
+    rest_bots();
+    let done = if cfg!(windows) {
         restart_on(exe)
     } else {
         live_handoff(exe)
+    };
+    if done.is_err() {
+        // This server stays.
+        let _ = request("deck.construct.update.cancel");
+    }
+    done
+}
+
+/// The bots start nothing new, and what runs has a minute to come to its end:
+/// a write that is cut would have to be looked up afterwards. By the socket,
+/// because `deck-server update` may do it for a server that cannot itself.
+fn rest_bots() {
+    let line = r#"{"id":"deck-server:update","method":"deck.construct.update.drain","params":{"wait_s":60}}"#;
+    let left = send_line(line).and_then(|r| serde_json::from_str::<serde_json::Value>(&r).ok());
+    let left = left.and_then(|r| r.pointer("/result/running")?.as_array().cloned());
+    if let Some(left) = left.filter(|l| !l.is_empty()) {
+        tracing::info!(?left, "bots that are cut by the update");
     }
 }
 
@@ -294,13 +312,60 @@ fn live_handoff(exe: &std::path::Path) -> Result<(), String> {
     }
 }
 
+/// The running server updates itself, and this process only watches: the
+/// session that asked may be gone long before the bots have come to rest.
+/// `None`: no server runs, or none that can.
+fn update_by_server() -> Option<Result<String, String>> {
+    let ask = |method: &str| -> Option<serde_json::Value> {
+        serde_json::from_str(&request(method)?).ok()
+    };
+    let was = ask("deck.server.info")?["result"].take();
+    if was["updates"] != true || !was["started_ms"].is_u64() {
+        return None;
+    }
+    let reply = ask("deck.server.update.install")?;
+    if let Some(why) = reply["error"]["message"].as_str() {
+        return Some(Err(why.to_string()));
+    }
+    let (mut silent, mut bots) = (0, None);
+    // Neither at work nor through for so long: nobody comes any more.
+    while silent < 240 {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        let now = ask("deck.server.info").map(|mut r| r["result"].take());
+        let Some(now) = now.filter(|n| n["started_ms"].is_u64()) else {
+            silent += 1;
+            continue;
+        };
+        bots = self_update::bots_said(&now["update"]).or(bots);
+        if let Some(done) = self_update::watched(&was, &now) {
+            let more = bots.map(|b| format!("\n{b}")).unwrap_or_default();
+            return Some(done.map(|said| said + &more));
+        }
+        silent = if now["update"]["installing"] == true {
+            0
+        } else {
+            silent + 1
+        };
+    }
+    Some(Err(
+        "the new deck-server did not answer within 2 minutes".into()
+    ))
+}
+
 /// `deck-server update`: install what the channel offers and hand off.
 fn update_now() -> io::Result<()> {
+    if let Some(done) = update_by_server() {
+        println!("{}", done.map_err(io::Error::other)?);
+        return Ok(());
+    }
     let exe = std::env::current_exe()?;
     match self_update::install(&exe, &handoff) {
         Ok(self_update::Outcome::UpToDate(c)) => println!("deck-server is up to date ({c})"),
         Ok(self_update::Outcome::Updated { from, to }) => {
-            println!("deck-server updated {from} -> {to}")
+            println!("deck-server updated {from} -> {to}");
+            if let Some(bots) = self_update::bots_said(&self_update::status()) {
+                println!("{bots}");
+            }
         }
         Err(err) => return Err(io::Error::other(err)),
     }

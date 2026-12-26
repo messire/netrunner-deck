@@ -6,6 +6,11 @@
 //! * `history.jsonl`: its runs; bounded;
 //! * `versions/<n>/spec.json`, `versions/<n>/files/`: the package, never
 //!   changed once written;
+//! * `versions/<n>/as-before`: the migration wrote that version (`as_before`);
+//!   an older server does not look at it;
+//! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`:
+//!   the parts of ADR 0016, each its module's own; an older server leaves
+//!   them alone;
 //! * `data/`: the only folder its programs may write.
 //!
 //! Every file is replaced whole, so a crash leaves the old or the new one.
@@ -17,6 +22,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::runs::RunRef;
 use crate::spec::Spec;
 
 pub const RUNS_KEPT: usize = 200;
@@ -48,9 +54,12 @@ pub struct Meta {
     pub revision: u64,
     /// The request that made it, so a repeated one finds it.
     pub request_id: String,
-    /// The chat that asked for it, to be told there.
+    /// The chat that asked for it, to be told there; `bot:<id>` for a bot.
     #[serde(default)]
     pub made_by: Option<String>,
+    /// The run of another bot that made it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<RunRef>,
     /// It came from another node and must not start before that one let go.
     #[serde(default)]
     pub arriving: bool,
@@ -98,6 +107,9 @@ pub struct Event {
     /// Not before.
     #[serde(default)]
     pub due_ms: u64,
+    /// Of a bot with a queue: what it says about its task.
+    #[serde(default, skip_serializing_if = "crate::queue::Wish::is_empty")]
+    pub wish: crate::queue::Wish,
 }
 
 fn new_stage() -> Stage {
@@ -107,6 +119,11 @@ fn new_stage() -> Stage {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct RunRecord {
     pub n: u64,
+    /// Its id, as in the ledger, and the task it was for.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub run: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task: Option<String>,
     pub at_ms: u64,
     pub ms: u64,
     /// check, live, work or trial.
@@ -118,6 +135,9 @@ pub struct RunRecord {
     pub events: u32,
     #[serde(default)]
     pub ai: u32,
+    /// What Claude said it cost.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub cost: Value,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub log: String,
     /// What came out, one line an event.
@@ -127,6 +147,18 @@ pub struct RunRecord {
     #[serde(default = "once")]
     pub times: u32,
     pub version: u32,
+}
+
+impl RunRecord {
+    /// It looked and found nothing: many of them are one line.
+    pub fn empty(&self) -> bool {
+        self.ok
+            && self.kind == "check"
+            && self.events == 0
+            && self.ai == 0
+            && self.log.is_empty()
+            && self.notes.is_empty()
+    }
 }
 
 fn once() -> u32 {
@@ -179,6 +211,10 @@ pub struct State {
     pub tested: Vec<u32>,
     /// A version that wants more than the running one, until the user says yes.
     pub asks: BTreeMap<u32, Vec<String>>,
+    /// It came back from a copy (`backup`): what it takes from its source now
+    /// may have been written since that copy was made, so it is looked up first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub look_first: bool,
 }
 
 pub struct Bot {
@@ -209,8 +245,33 @@ pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     f.write_all(text.as_bytes()).map_err(err)?;
     f.sync_all().map_err(err)?;
     drop(f);
-    std::fs::rename(&tmp, path).map_err(err)
+    std::fs::rename(&tmp, path).map_err(err)?;
+    wrote(path);
+    Ok(())
 }
+
+/// Something is on disk now. A test looks at every such moment: what if the
+/// node went down here?
+#[cfg(not(test))]
+pub(crate) fn wrote(_: &Path) {}
+
+#[cfg(test)]
+pub(crate) fn wrote(path: &Path) {
+    let on: Vec<_> = {
+        let all = WROTE.lock().unwrap();
+        all.iter()
+            .filter(|(root, _)| path.starts_with(root))
+            .map(|(_, f)| f.clone())
+            .collect()
+    };
+    on.iter().for_each(|f| f());
+}
+
+#[cfg(test)]
+pub(crate) type OnWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
+#[cfg(test)]
+pub(crate) static WROTE: std::sync::Mutex<Vec<(PathBuf, OnWrite)>> =
+    std::sync::Mutex::new(Vec::new());
 
 fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -221,7 +282,69 @@ fn json<T: Serialize>(v: &T) -> String {
     serde_json::to_string(v).unwrap_or_default()
 }
 
+/// A file of one part of the engine. It is written only when what it holds
+/// changed, so a bot that never uses the part has no such file.
+pub(crate) struct Kept<T> {
+    path: PathBuf,
+    value: T,
+    /// As it is on disk; a missing file reads like the default.
+    on_disk: String,
+}
+
+impl<T: Default + Serialize + for<'a> Deserialize<'a>> Kept<T> {
+    /// One that cannot be read is an error, never "nothing there".
+    pub fn load(path: PathBuf) -> Result<Self, String> {
+        let value = if path.exists() {
+            read(&path)?
+        } else {
+            T::default()
+        };
+        Ok(Kept {
+            on_disk: json(&value),
+            path,
+            value,
+        })
+    }
+    pub fn save(&mut self) -> Result<(), String> {
+        let text = json(&self.value);
+        if text != self.on_disk {
+            write_whole(&self.path, &text)?;
+            self.on_disk = text;
+        }
+        Ok(())
+    }
+}
+
+impl<T> std::ops::Deref for Kept<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+impl<T> std::ops::DerefMut for Kept<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        &mut self.value
+    }
+}
+
 pub type Files = BTreeMap<String, String>;
+
+/// Beside the spec of a version that the migration wrote.
+const AS_BEFORE: &str = "as-before";
+
+/// Was this bot made before contract 2, in the version that runs or in
+/// `version`? One of contract 1 was, and what the migration made of it: such a
+/// bot works on as it always did. A version somebody writes later is a new
+/// one. `dir`: the bot's folder. Read from disk, as the ICE hook asks this too.
+pub fn as_before(dir: &Path, version: Option<u32>) -> bool {
+    let running = || read::<Meta>(&dir.join("bot.json")).ok().map(|m| m.version);
+    let Some(version) = version.or_else(running) else {
+        return false;
+    };
+    let of = dir.join(format!("versions/{version}"));
+    let old = |spec: Value| spec["contract"] == 1;
+    of.join(AS_BEFORE).is_file() || read(&of.join("spec.json")).is_ok_and(old)
+}
 
 /// A package's file name: inside the package, plain on every system.
 fn safe_name(name: &str) -> bool {
@@ -338,6 +461,11 @@ impl Bot {
 
     pub fn write_version(&self, version: u32, spec: &Spec, files: &Files) -> Result<(), String> {
         check_files(files)?;
+        // Left by a migration that was cut before this number was taken.
+        match std::fs::remove_file(self.as_before_mark(version)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+            _ => {}
+        }
         let package = self.package(version);
         std::fs::create_dir_all(&package).map_err(|e| e.to_string())?;
         for (name, text) in files {
@@ -357,6 +485,17 @@ impl Bot {
         )
     }
 
+    fn as_before_mark(&self, version: u32) -> PathBuf {
+        self.dir.join(format!("versions/{version}/{AS_BEFORE}"))
+    }
+    /// That version is an older one in the words of contract 2 ([`as_before`]).
+    pub fn mark_as_before(&self, version: u32) -> Result<(), String> {
+        write_whole(&self.as_before_mark(version), "")
+    }
+    pub fn as_before(&self, version: u32) -> bool {
+        as_before(&self.dir, Some(version))
+    }
+
     pub fn save_meta(&self) -> Result<(), String> {
         write_whole(&self.dir.join("bot.json"), &json(&self.meta))
     }
@@ -370,16 +509,9 @@ impl Bot {
         run.n = self.state.runs;
         run.version = self.meta.version;
         run.times = 1;
-        let empty = |r: &RunRecord| {
-            r.ok && r.kind == "check"
-                && r.events == 0
-                && r.ai == 0
-                && r.log.is_empty()
-                && r.notes.is_empty()
-        };
         self.state.last_run = Some(run.clone());
         match self.history.back_mut() {
-            Some(last) if empty(last) && empty(&run) && last.version == run.version => {
+            Some(last) if last.empty() && run.empty() && last.version == run.version => {
                 run.times = last.times + 1;
                 *last = run;
             }

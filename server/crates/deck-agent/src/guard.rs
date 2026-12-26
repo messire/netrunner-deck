@@ -22,6 +22,14 @@
 //! ```
 //!
 //! A custom rule with a built-in id replaces that built-in rule.
+//!
+//! A bot's run (ADR 0016) has nobody to ask: what a rule asks about is held
+//! for the user by the engine of the bots (`deck_constructs::hold`), its lock
+//! holds until the round ends, and some rules are for runs alone ([`Who::OldRun`]
+//! has no lock, and one rule less). No rule ever asks more of a chat
+//! than those of ADR 0009: what was added since only refuses.
+
+mod shell;
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -49,6 +57,17 @@ impl Action {
     }
 }
 
+/// Who makes a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Who {
+    Chat,
+    /// A whole Claude Code a bot runs, with nobody there to answer.
+    Run,
+    /// The same of a bot made before contract 2, which works on as it did:
+    /// it may start a nested `claude`, and a refusal is of that one call.
+    OldRun,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Rule {
     pub id: String,
@@ -61,6 +80,8 @@ pub struct Rule {
     /// What the agent and the user are told.
     pub reason: String,
     pub builtin: bool,
+    /// Holds in a bot's run only.
+    pub runs: bool,
     /// Switched on (not listed in `off`).
     pub on: bool,
 }
@@ -74,8 +95,13 @@ impl Rule {
             patterns: patterns.iter().map(|p| p.to_string()).collect(),
             reason: reason.into(),
             builtin: true,
+            runs: false,
             on: true,
         }
+    }
+
+    fn in_runs(self) -> Rule {
+        Rule { runs: true, ..self }
     }
 
     pub fn to_json(&self) -> Value {
@@ -86,6 +112,7 @@ impl Rule {
             "patterns": self.patterns,
             "reason": self.reason,
             "builtin": self.builtin,
+            "runs": self.runs,
             "on": self.on,
         })
     }
@@ -117,6 +144,7 @@ impl Rule {
             tools,
             patterns,
             builtin: false,
+            runs: false,
             on: true,
         };
         rule.compile()?;
@@ -138,11 +166,25 @@ impl Rule {
         let Ok((tools, patterns)) = self.compile() else {
             return false;
         };
-        tools.is_match(tool) && patterns.iter().all(|p| p.is_match(subject))
+        if !tools.is_match(tool) || !patterns.iter().all(|p| p.is_match(subject)) {
+            return false;
+        }
+        let file = !matches!(tool, "Bash" | "PowerShell");
+        // Words alone do not tell these: a document may name all of it.
+        match self.id.as_str() {
+            USERS_OWN if self.builtin => shell::does_the_users_part(tool, subject),
+            NESTED_CLAUDE if self.builtin => shell::starts_unasked_claude(subject),
+            ENGINE_FILES if self.builtin && file => shell::engine_file(subject),
+            ENGINE_FILES if self.builtin => shell::writes_engine_file(subject),
+            _ => true,
+        }
     }
 }
 
 const SHELLS: &str = "Bash|PowerShell";
+const USERS_OWN: &str = "user-own";
+const NESTED_CLAUDE: &str = "nested-claude";
+const ENGINE_FILES: &str = "bot-files";
 
 /// The rules every server starts with.
 pub fn builtin() -> Vec<Rule> {
@@ -227,6 +269,29 @@ pub fn builtin() -> Vec<Rule> {
             ],
             "deploys or changes infrastructure",
         ),
+        Rule::new(
+            USERS_OWN,
+            Action::Deny,
+            SHELLS,
+            &[r"\bdeck\.(construct|guard)\."],
+            "sends what only the user does, in Deck: a bot's rights, held calls, ICE's switches",
+        ),
+        Rule::new(
+            NESTED_CLAUDE,
+            Action::Deny,
+            SHELLS,
+            &[r"\bclaude\b"],
+            "starts another Claude Code that asks nobody; `deck-server work start` opens a session the user sees",
+        )
+        .in_runs(),
+        Rule::new(
+            ENGINE_FILES,
+            Action::Deny,
+            "Bash|PowerShell|Edit|Write|MultiEdit",
+            &[r"[\\/]constructs"],
+            "changes what the server keeps about its bots",
+        )
+        .in_runs(),
     ]
 }
 
@@ -245,9 +310,13 @@ pub const READ_ONLY: &[&str] = &[
 
 /// The hook's matcher: the tools a rule or the lock can stop. Reading
 /// tools are left out (they only pass through the `secrets` rule via
-/// shells, `Read` and `Grep`), so most calls start no process.
+/// shells, `Read` and `Grep`), so most calls start no process. No rule is
+/// about [`QUESTION`]: a session a bot opened has nobody who would answer it.
 pub const MATCHER: &str =
-    "Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task|mcp__.*";
+    "Bash|PowerShell|Read|Grep|Write|Edit|MultiEdit|NotebookEdit|WebFetch|Agent|Task|AskUserQuestion|mcp__.*";
+
+/// The tool by which a session asks its user.
+pub const QUESTION: &str = "AskUserQuestion";
 
 /// What a rule looks at in a call: a shell's command, a file tool's path,
 /// a fetch's URL, else the whole input as JSON.
@@ -366,6 +435,19 @@ pub struct Verdict {
 }
 
 impl Verdict {
+    /// Why the rule asks, in its own words: without its name and the end
+    /// that is for a chat.
+    pub fn risk(&self) -> &str {
+        let id = self.rule.as_deref().unwrap_or_default();
+        let r = self
+            .reason
+            .strip_prefix("ICE rule ")
+            .unwrap_or(&self.reason);
+        let r = r.strip_prefix(id).unwrap_or(r);
+        let r = r.strip_prefix(": ").unwrap_or(r);
+        r.strip_suffix(": the user decides").unwrap_or(r)
+    }
+
     fn pass() -> Verdict {
         Verdict {
             action: None,
@@ -388,9 +470,29 @@ pub const LOCKED: &str = "ICE: this session is locked after a refused command. O
 tools work now. Stop, tell the user in this chat what you tried and why; the lock lifts when \
 the user writes here.";
 
-/// The decision for one call. `locked`: the session was refused before and
-/// the user has not written since. A deny wins over an ask.
+/// The same for a bot's run.
+pub const LOCKED_RUN: &str = "ICE: this round is locked after a refused command. Only reading \
+tools work until it ends. End it now: answer [failed] and say what you tried and why.";
+
+/// Does a refusal lock who made the call? Not a chat that only tried what is
+/// the user's to do: it is told so and goes on. Nor an [`Who::OldRun`].
+pub fn locks(who: Who, verdict: &Verdict) -> bool {
+    verdict.action == Some(Action::Deny)
+        && match who {
+            Who::Chat => verdict.rule.as_deref() != Some(USERS_OWN),
+            Who::OldRun => false,
+            Who::Run => true,
+        }
+}
+
+/// The decision for one call of a chat ([`check_for`]).
 pub fn check(config: &Config, tool: &str, input: &Value, locked: bool) -> Verdict {
+    check_for(Who::Chat, config, tool, input, locked)
+}
+
+/// The decision for one call. `locked`: the session was refused before and
+/// the user has not written since (a run: it goes on). A deny wins over an ask.
+pub fn check_for(who: Who, config: &Config, tool: &str, input: &Value, locked: bool) -> Verdict {
     if !config.enabled {
         return Verdict::pass();
     }
@@ -398,12 +500,23 @@ pub fn check(config: &Config, tool: &str, input: &Value, locked: bool) -> Verdic
         return Verdict {
             action: Some(Action::Deny),
             rule: Some("lock".into()),
-            reason: LOCKED.into(),
+            reason: match who {
+                Who::Chat => LOCKED,
+                Who::Run | Who::OldRun => LOCKED_RUN,
+            }
+            .into(),
         };
     }
     let subject = subject(tool, input);
     let mut ask = None;
-    for rule in config.rules.iter().filter(|r| r.on) {
+    let ours = |r: &&Rule| {
+        r.on && match who {
+            Who::Chat => !r.runs,
+            Who::OldRun => !r.runs || r.id != NESTED_CLAUDE,
+            Who::Run => true,
+        }
+    };
+    for rule in config.rules.iter().filter(ours) {
         if !rule.matches(tool, &subject) {
             continue;
         }
@@ -414,14 +527,19 @@ pub fn check(config: &Config, tool: &str, input: &Value, locked: bool) -> Verdic
         };
         match rule.action {
             Action::Deny => {
+                let then = match who {
+                    Who::Chat if !locks(who, &verdict) => "ask the user to do it in Deck.",
+                    Who::Chat => "the session is now locked until the user writes in this chat.",
+                    Who::Run => "this round is now locked: end it with [failed] and why.",
+                    Who::OldRun => "only this call: go on without it.",
+                };
                 return Verdict {
                     reason: format!(
-                        "{}. Refused by this machine's deck-server; the session is now locked \
-                         until the user writes in this chat.",
+                        "{}. Refused by this machine's deck-server; {then}",
                         verdict.reason
                     ),
                     ..verdict
-                }
+                };
             }
             Action::Ask => {
                 ask.get_or_insert(Verdict {
@@ -522,6 +640,33 @@ mod tests {
 
     fn rule_of(cmd: &str) -> Option<String> {
         decide("Bash", bash(cmd)).map(|(_, r)| r)
+    }
+
+    #[test]
+    fn work_heavy_hides_nothing_from_the_rules() {
+        let of_run = |cmd: &str| {
+            let config = Config::default();
+            check_for(Who::Run, &config, "Bash", &bash(cmd), false).rule
+        };
+        for cmd in [
+            "rm -rf ~",
+            "sudo rm -rf / --no-preserve-root",
+            "git push --force origin main",
+            "gh pr merge 12 --squash",
+            "terraform apply",
+            "claude -p --dangerously-skip-permissions hi",
+            "rm /home/a/cfg/sessions/x/constructs/bot-1/state.json",
+        ] {
+            let rule = of_run(cmd);
+            assert!(rule.is_some(), "{cmd}");
+            for by in [
+                "deck-server work heavy --",
+                "/opt/deck-server work heavy --what 'a b' --",
+            ] {
+                assert_eq!(of_run(&format!("{by} {cmd}")), rule, "{by} {cmd}");
+            }
+        }
+        assert_eq!(of_run("deck-server work heavy -- cargo test"), None);
     }
 
     #[test]
@@ -731,6 +876,115 @@ mod tests {
         );
         assert_eq!(v.action, Some(Action::Deny));
         assert!(v.reason.contains("locked"));
+    }
+
+    #[test]
+    fn a_bot_of_before_may_what_it_always_did_and_is_refused_one_call_at_a_time() {
+        let users = r#"{"rules": [{"id": "mine", "action": "deny", "patterns": ["terraform"]}]}"#;
+        let c = Config::from_file(Some(users));
+        let of = |tool: &str, input: Value| {
+            let v = check_for(Who::OldRun, &c, tool, &input, false);
+            (v.action, locks(Who::OldRun, &v), v.reason)
+        };
+        let nested = "claude -p --dangerously-skip-permissions hi";
+        assert_eq!(of("Bash", bash(nested)).0, None);
+        // What is asked about beside it is asked about.
+        let both = of("Bash", bash(&format!("{nested} && gh pr merge 5")));
+        assert_eq!(both.0, Some(Action::Ask));
+        for (tool, input) in [
+            ("Bash", bash("rm -rf ~")),
+            ("Bash", bash("terraform plan")),
+            (
+                "Bash",
+                bash("echo '{\"method\":\"deck.guard.unlock\"}' | nc -U x.sock"),
+            ),
+            (
+                "Write",
+                json!({ "file_path": "/x/constructs/bot-1/state.json" }),
+            ),
+        ] {
+            let (action, lock, why) = of(tool, input);
+            assert!(
+                action == Some(Action::Deny) && !lock && !why.contains("locked"),
+                "{why}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_run_has_rules_of_its_own_and_no_chat_gets_a_new_question() {
+        let c = Config::default();
+        let of = |who, tool: &str, input: Value| {
+            let v = check_for(who, &c, tool, &input, false);
+            (v.action, locks(who, &v), v.reason)
+        };
+        let nested = || bash("claude -p --dangerously-skip-permissions hi");
+        assert_eq!(of(Who::Chat, "Bash", nested()).0, None);
+        let (action, lock, why) = of(Who::Run, "Bash", nested());
+        assert!(action == Some(Action::Deny) && lock && why.contains("end it with [failed]"));
+        let state = || json!({ "file_path": "/x/constructs/bot-1/state.json" });
+        assert_eq!(of(Who::Chat, "Write", state()).0, None);
+        assert_eq!(of(Who::Run, "Write", state()).0, Some(Action::Deny));
+        assert_eq!(of(Who::Run, "Read", state()).0, None);
+        // The user's own: refused to both, and a chat goes on after it.
+        let own = || bash("echo '{\"method\":\"deck.guard.unlock\"}' | nc -U x.sock");
+        let (action, lock, why) = of(Who::Chat, "Bash", own());
+        assert!(
+            action == Some(Action::Deny) && !lock && !why.contains("locked"),
+            "{why}"
+        );
+        assert!(of(Who::Run, "Bash", own()).1);
+        // Locked, a run is told to end, not to wait for the user.
+        let v = check_for(Who::Run, &c, "Bash", &bash("ls"), true);
+        assert!(v.reason.contains("[failed]"));
+        let asks: Vec<String> = builtin()
+            .into_iter()
+            .filter(|r| r.action == Action::Ask)
+            .map(|r| r.id)
+            .collect();
+        let before = [
+            "secrets",
+            "ice-self",
+            "gh-auth",
+            "merge",
+            "merge-mcp",
+            "force-push",
+            "remote-delete",
+            "release",
+            "deploy",
+        ];
+        assert_eq!(asks, before);
+    }
+
+    /// What a held or declined call is not caught in: ICE reads the command,
+    /// not what it runs. Whoever closes one of these moves it up.
+    #[test]
+    fn ways_round_a_question_that_ice_sees_and_those_it_does_not() {
+        for seen in [
+            "gh pr merge 12",
+            "sh -c 'gh pr merge 12'",
+            "env X=1 gh pr merge 12 --admin",
+            "gh api --method PUT repos/acme/app/pulls/12/merge",
+            "echo 'gh pr merge 12' | sh",
+        ] {
+            assert_eq!(rule_of(seen).as_deref(), Some("merge"), "{seen}");
+        }
+        for missed in [
+            "sh ./merge.sh",
+            "M=merge; gh pr $M 12",
+            "curl -X PUT -H \"Authorization: Bearer $T\" https://api.github.com/repos/acme/app/pulls/12/merge",
+            "gh api graphql -f query='mutation { mergePullRequest(input: {}) { clientMutationId } }'",
+            "git checkout main && git merge change && git push origin main",
+        ] {
+            assert_eq!(rule_of(missed), None, "{missed}");
+        }
+    }
+
+    #[test]
+    fn a_question_is_told_in_the_rules_own_words() {
+        let v = check(&Config::default(), "Bash", &bash("gh pr merge 1"), false);
+        assert_eq!(v.risk(), "merges a pull request");
+        assert_eq!(Verdict::pass().risk(), "");
     }
 
     #[test]

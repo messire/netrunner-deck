@@ -315,7 +315,7 @@ describe("contrast", () => {
       check("text-on-brand-accent", "accent-brand");
       check("line-field", "surface-field", 3);
       // Non-text marks against the panels they sit on (WCAG 1.4.11).
-      for (const st of ["status-run-working", "status-run-blocked-emphasis", "status-run-recent", "status-run-shell", "status-run-idle-faint", "danger", "success", "warning", "focus-ring"] as TokenName[])
+      for (const st of ["status-run-working", "status-run-blocked-emphasis", "status-run-recent", "status-run-shell", "status-run-idle-faint", "status-run-idle-soft", "danger", "success", "warning", "focus-ring"] as TokenName[])
         for (const g of ["surface-app", "surface-panel"] as TokenName[]) check(st, g, 3);
       expect(out).toEqual([]);
     }

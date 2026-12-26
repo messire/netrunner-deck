@@ -21,7 +21,7 @@ const cap = (s: string) => s.replace(/^./, (c) => c.toUpperCase());
 
 /** Pure. The sentences of one set. */
 export function buildWording(t: Terms) {
-  const { actions, empty, entities, linkStates, messages, sections, states, verbs, phrases } = t;
+  const { actions, empty, entities, flavor, linkStates, messages, sections, states, verbs, phrases } = t;
   const count = (n: number, key: EntityKey) => countIn(t, n, key);
   const { word: run, words: runs } = entities.run;
   const { word: identity, words: identities } = entities.identity;
@@ -29,6 +29,7 @@ export function buildWording(t: Terms) {
   const { word: agent, words: agents } = entities.agent;
   const { word: daemon, words: daemons } = entities.daemon;
   const { word: loadout } = entities.loadout;
+  const { word: task, words: tasks } = entities.task;
   const { word: link } = entities.link;
   const { word: quota } = entities.quota;
   const { word: attachment } = entities.attachment;
@@ -175,6 +176,10 @@ export function buildWording(t: Terms) {
       markHint: `keep this ${run} at the top of the sidebar`,
       offerHint: (name: string) => `${verbs.open.toLowerCase()} ${name}`,
       dropOffer: "dismiss",
+      tabs: "tabs of this space",
+      tabHint: "right-click: tab actions",
+      newTab: "new tab",
+      newTabHint: "new tab in this space (tab.create)",
       latest: "LATEST",
       latestHint: "go to the last message",
     },
@@ -410,6 +415,8 @@ export function buildWording(t: Terms) {
       oldNode: "OLDER BUILD · UPDATES ITSELF, THEN JOINS THE CHANNEL",
       deckEffect: "Deck closes, installs and starts again",
       nodeEffect: `${runs} keep going`,
+      botsStop: (names: string) => `It cannot read these bots; they stand still until a newer release is back: ${names}`,
+      botsClosed: (why: string) => `The bots could not be made ready for it; those it cannot read stand still until a newer release is back: ${why}`,
     },
 
     daemons: {
@@ -510,6 +517,18 @@ export function buildWording(t: Terms) {
       failed: "It failed",
       onTrial: "On trial",
       asksFor: (what: string) => `Asks you to allow: ${what}`,
+      held: (n: number) => (n === 1 ? "One question waits for you" : `${n} questions wait for you`),
+      endedAs: (how: string, ago: string) => `${how} · ${ago} ago`,
+      ending: "Its work is done: it winds up",
+      outcomes: { succeeded: states.succeeded, cancelled: states.calledOff, expired: states.expired, replaced: states.replaced } as Record<string, string>,
+      lifeOnce: "Runs once",
+      lifeUntil: (what: string) => `Until: ${what}`,
+      lifeBy: (when: string) => `ends ${when}`,
+      looked: (what: string, ago: string) => `Last look: ${what} · ${ago}`, upNext: (what: string) => `Next: ${what}`,
+      slots: (busy: number, max: number) => `${busy} of ${max} busy`,
+      queued: (n: number) => `${n} queued`,
+      heldTasks: (n: number) => `${n} on your word`,
+      waitingTasks: (n: number) => `${n} on others`,
       unsettled: (n: number) => (n === 1 ? "One event needs your look" : `${n} events need your look`),
       runningNow: "Running now",
       listening: "Listening",
@@ -527,6 +546,8 @@ export function buildWording(t: Terms) {
       noneHint: `+ ${actions.construct.new}: say what to watch, what to do and how often`,
       oldNodes: (names: string) => `${names}: its deck-server is too old for ${entities.construct.words}`,
       lostNodes: (names: string) => `no contact: ${names}`,
+      broken: (name: string) => `${name}: ${entities.construct.words} that could not be loaded`,
+      brokenStale: `Out of date: no contact with this ${node}, it said this last.`,
       periodTitle: "CHANGE PERIOD",
       periodHint: "5 min · 2 h · 1 d · or a cron line: 0 9 * * 1-5 Europe/Berlin",
       periodBad: "Not a period: 5 min, 2 h, or five cron fields (10 s at least).",
@@ -562,6 +583,122 @@ export function buildWording(t: Terms) {
       noMain: "There is no MAIN yet. Start one; your text is kept until then.",
       startMain: `${verbs.new} MAIN`,
       send: "HAND IT OVER",
+      /** The panel's views (#121). */
+      views: { label: "what is shown", list: "LIST", decisions: (n: number) => `${sections.decisions}${n ? ` ${n}` : ""}`, archive: sections.archives },
+      /** What the user saw is not what is there: nothing was sent. */
+      strayed: {
+        gone: (name: string) => `${name} is not there any more. Nothing was done.`,
+        lost: (name: string) => `No contact with the ${node} of ${name}. Nothing was done.`,
+        changed: (name: string) => `${name} changed since you opened this. Nothing was done: look at it again.`,
+      },
+      dismiss: "dismiss",
+      // Its life, in the details.
+      parts: { label: "what is shown of it", about: "ABOUT", tasks: (n: number) => `${entities.task.many}${n ? ` ${n}` : ""}`, ledger: sections.ledger, runs: "HISTORY" },
+      goal: "GOAL", accept: "DONE WHEN", life: "LIFE", lastLook: "LAST LOOK", proof: "PROOF", nextStep: "NEXT STEP", effects: "ACTS ON", authors: "HEARS ONLY", madeBy: "MADE BY", nowRuns: "AT WORK",
+      lifeForever: "no end: it stays on duty",
+      ends: { stop: "then it stops and stays listed", archive: `then it goes to ${sections.archives}`, dispose: "then its files are put away" } as Record<string, string>,
+      looks: { done: "done", open: "still open", cancelled: "called off", unknown: "could not tell" } as Record<string, string>,
+      noLook: "not looked yet",
+      effectsHint: "in its own words: not checked",
+      madeByBot: (id: string) => `${entities.construct.word} ${id}`,
+      runSince: (what: string, ago: string) => `${what} · ${ago}`,
+      question: "WAITS FOR YOU",
+      postmortem: "WRITE A POSTMORTEM", postmortemHint: `reads what it noted and says what went wrong; it runs when the ${node} is quiet`, postmortemNothing: "There is nothing new since the last one.", postmortemAsked: "Asked for. It is written when nothing else needs doing.",
+      restore: `${verbs.restore} ${entities.construct.one}`,
+      restoreHint: "It comes back stopped. Its rights and its trial are checked again.",
+    },
+
+    /** Decisions over every node (#121). */
+    decide: {
+      kinds: { call: "WANTS TO RUN", question: "ASKS YOU", limit: "TAKES LONG", rights: "WANTS MORE RIGHTS", writes: "NEEDS YOUR LOOK", chat: "ASKS YOU" } as Record<"call" | "question" | "limit" | "rights" | "writes" | "chat", string>,
+      quietHint: `What your ${entities.construct.words} may not do on their own comes here.`,
+      waits: (ago: string) => `for ${ago}`,
+      due: (left: string) => `DUE IN ${String(left).toUpperCase()}`,
+      overdue: "OVERDUE",
+      putOff: (n: number) => `PUT OFF ${n}`,
+      lost: (n: number) => `NO CONTACT ${n}`,
+      lostHint: `Their ${node} does not answer. They may be settled by now and cannot be answered here.`,
+      settled: "JUST SETTLED",
+      others: (n: number) => `WAITS FOR OTHERS ${n}`,
+      othersHint: "Someone else's turn. Nothing to answer.",
+      states: { open: "open", later: "put off", allowed: "allowed once", spent: "allowed once, and it ran", maybe_ran: "allowed once; it may have run", declined: "declined", replied: "answered", withdrawn: "taken back", stale: "out of date" } as Record<string, string>,
+      byYou: (how: string | null) => (how ? `You: ${how}` : "Settled by you"),
+      elsewhere: (how: string | null) => `Settled elsewhere${tail(how)}`,
+      // One of them, opened.
+      why: "WHY IT ASKS", theQuestion: "THE QUESTION", exact: "EXACTLY THIS", folder: "FOLDER", tool: "TOOL", rule: "RULE", taskOf: entities.task.one, asked: "ASKED", askedBefore: "BEFORE", putOffTo: "PUT OFF TO", by: "BY", thread: "THREAD", dueAt: "DUE",
+      ownWords: `THE ${entities.agent.one}'S OWN WORDS`, ownWordsHint: "Not checked by anyone.",
+      advice: "ADVICE", consequence: "IF NOT",
+      scope: "WHAT YOUR YES COVERS", scopeAnswer: "WHAT YOUR ANSWER DOES",
+      scopes: {
+        call: `This call once, letter for letter, in this folder and for this ${task}. Any other asks again. A file it names may change before it runs.`,
+        question: "Your answer is handed over as words. It allows nothing.",
+        limit: "It goes on meanwhile and keeps its place. Your answer is handed over as words.",
+      } as Record<"call" | "question" | "limit", string>,
+      oldVersion: (then: number, now: number) => `Asked by version ${then}; version ${now} runs now. The ${node} checks again whether it still holds.`,
+      words: "YOUR WORDS",
+      wordsCall: "What to do instead, or an answer (optional when you decline)",
+      wordsQuestion: "Your answer",
+      allowOnce: `${verbs.allow} ONCE`, decline: "DECLINE", answer: "ANSWER", later: flavor.later,
+      allowHasWords: "You wrote something: send it with ANSWER or DECLINE, or clear it.",
+      needsWords: "Write your answer first.",
+      laterTitle: "ASK ME AGAIN",
+      laterIn: { hour: "IN 1 HOUR", morning: "TOMORROW 9:00", monday: "MONDAY 9:00", open: "NO TIME SET" },
+      again: "READ IT AGAIN",
+      blocks: {
+        lost: `No contact with its ${node}: this may be out of date. It can be answered when the ${node} is back.`,
+        changed: "This changed since you opened it. Read it again before you answer.",
+        gone: "This is settled or taken back. There is nothing to answer any more.",
+      } as Record<"lost" | "changed" | "gone", string>,
+      openTask: `${verbs.open} ${entities.task.one}`, openBot: `${verbs.open} ${entities.construct.one}`, openRun: `${verbs.open} ${entities.run.one}`, openThread: `${verbs.open} THREAD`,
+    },
+
+    /** The queue of a bot (#121). */
+    tasks: {
+      none: `no ${tasks} now`,
+      states: { queued: "QUEUED", starting: states.initializing, running: states.executing, held: "ON YOUR WORD", waiting: "ON OTHERS", paused: "PAUSED", interrupted: "CUT OFF", done: states.complete, failed: states.failed, cancelled: states.calledOff } as Record<string, string>,
+      waits: (what: string, until: string | null) => `for ${what}${tail(until && `until ${until}`)}`,
+      since: (ago: string) => `for ${ago}`, sign: (ago: string) => `last sign of work ${ago} ago`,
+      due: (when: string) => `due ${when}`, after: (keys: string) => `after ${keys}`, tries: (n: number) => `${plural(n, "way", "ways")} led nowhere`, something: "someone else",
+      priority: (n: number) => `PRIORITY ${n}`, sooner: "sooner", laterThan: "after the others",
+      pause: "PAUSE", resume: verbs.resume, cancel: verbs.cancel,
+      over: (n: number) => `OVER ${n}`,
+    },
+
+    /** What the bots noted (#121). */
+    ledger: {
+      search: "search what was done and why",
+      kinds: { run: "ROUND", task: entities.task.one, fact: "FACT", hypothesis: "GUESS", attempt: "ATTEMPT", decision: "DECISION", result: "RESULT", next: "NEXT", hold: "QUESTION", end: "END", postmortem: "POSTMORTEM", migration: "MIGRATION" } as Record<string, string>,
+      none: "nothing noted", nothing: "nothing matches",
+      more: "OLDER", version: (n: number) => `version ${n}`,
+      way: (way: string, conditions: string) => `${way}${tail(conditions)}`,
+    },
+
+    /** Bots whose life ended (#121). */
+    botArchive: {
+      search: "name, goal or reason",
+      none: "NOTHING ENDED YET", nothing: "nothing matches", more: "OLDER",
+      noneHint: `${cap(entities.construct.words)} whose work is done come here with their result.`,
+      unseen: (names: string) => `no contact, so not shown: ${names}`,
+      tooOld: (names: string) => `${names}: its deck-server keeps no archive of them yet`,
+      ended: "ENDED", reason: "WHY", result: "RESULT",
+      noReason: "not said",
+    },
+
+    /** The report of the one-time rewrite after an update (#120, #121). */
+    migration: {
+      title: "UPDATE REPORT",
+      line: (name: string, done: number, total: number) => `${name}: ${done} of ${total} brought up to date`,
+      open: "REPORT",
+      intro: `After an update the ${node} brings its ${entities.construct.words} up to date by itself. None is deleted and none gets more rights.`,
+      steps: { "": "finished", backup: "making a backup", inventory: "looking what there is", sort: "sorting", prepare: "preparing", try: "trying the new versions", switch: "switching", report: "writing the report" } as Record<string, string>,
+      classes: { active: states.active, waiting: "WAITS", finished: "FINISHED", permanent: "ON DUTY", duplicate: "DUPLICATE", overlap: "OVERLAPS", unclear: "UNCLEAR" } as Record<string, string>,
+      before: "BEFORE", after: "AFTER", reason: "WHY", evidence: "SEEN", stillOpen: "STILL OPEN",
+      asBefore: "as it was", endedOne: `ended, and kept in ${sections.archives}`,
+      side: (version: number, period: string, life: string) => `version ${version} · ${period} · ${life}`,
+      undo: "UNDO", undoHint: "Its version and period of before come back. What it did since stays.", undone: "UNDONE",
+      unreadable: "COULD NOT BE READ", unreadableHint: "Nothing is said about these: they are not empty.",
+      others: "NOT TOUCHED", othersHint: "Only you can close these.",
+      none: `no ${entities.construct.words} to bring up to date`,
     },
 
     quickhacks: {
@@ -654,7 +791,7 @@ export function buildWording(t: Terms) {
       terminateHint: `shut this ${node} down: its ${runs} and terminals end`,
       terminateConfirmHint: `shut the ${node} down now — every ${run} and terminal in it ends`,
       terminateConfirm: `${actions.node.terminate}?`,
-      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one`,
+      identitiesAbout: `auto-switch: when the active ${identity} reaches its 5h or 7d ${quota}, switch to the next one; with an order set, go back to the first ${identity} in it that has room · one you pick by hand is kept for two minutes`,
       unmanaged: `${identities} are not managed on this ${node}`,
       autoSwitchLabel: (name: string) => `switch ${identities} on ${name} automatically at the ${quota}`,
       autoSwitchNode: `the ${node} switches by itself, also while Deck is closed`,
@@ -704,10 +841,15 @@ export function buildWording(t: Terms) {
     },
 
     alerts: {
+      /** New ones of the bots: one alert for all that came at once. */
+      decision: (where: string, kind: string, ask: string) => ({ title: states.inputRequired, body: `${where} — ${kind.toLowerCase()}: ${ask}` }),
+      decisions: (n: number) => ({ title: states.inputRequired, body: `${entities.construct.words}: ${n} questions wait for you` }),
       input: (where: string) => ({ title: states.inputRequired, body: `${where} — waiting for an answer` }),
       complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
+      /** AUTO-SWITCH went back up the order: no quota was reached. */
+      quotaRestored: (where: string, from: string, to: string) => `${where}: ${to} has room again · switched back from ${from}`,
       quotaDepleted: (where: string, from: string, until: string | null) => `${where}: ${from} reached its ${quota} and no other ${identity} has room${tail(until && `until ${until}`)}`,
     },
 

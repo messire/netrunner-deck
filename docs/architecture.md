@@ -58,7 +58,9 @@ Deck (Tauri: Rust + Solid)
   раз в несколько минут сервер читает `deck-server.json` своего канала (Stable или Preview) и
   сообщает находку в `deck.server.info`; ставит её только по `deck.server.update.install`:
   скачивает, проверяет SHA-256 и передаёт панели новому процессу без остановки
-  (`server.live_handoff`; на Windows — перезапуск). Локальные сборки не обновляются.
+  (`server.live_handoff`; на Windows — перезапуск). `deck-server update` просит о том же работающий
+  сервер, поэтому сессия, из которой его вызвали, может закрыться раньше. Локальные сборки не
+  обновляются. Порядок обновления узлов, проверка и откат: [constructs.md](constructs.md#updating-a-node-and-going-back).
 - Каждая панель — `deck-server agent` (хост, `server/src/deck_server/agent_host.rs`): запускает
   `claude -p` на stream-json control protocol и ретранслирует его на сервер. Хост добавляет
   `--append-system-prompt` с коротким описанием среды и убирает из окружения `claude`
@@ -98,7 +100,7 @@ Deck (Tauri: Rust + Solid)
 закрыт (журнал событий `orchestra/journal.json` рядом с сокетом, доставка без потерь и повторов,
 в том числе после рестарта), даёт воркеру свой git worktree (`work start --worktree`,
 `work clean`) и ограничивает автоматическую работу (`work limits`: циклы, глубина, число
-воркеров). Правила — `server/crates/deck-agent/src/orchestra.rs` и `orchestra_store.rs` (с
+воркеров, если его задал пользователь; иначе только перегрузка узла). Правила — `server/crates/deck-agent/src/orchestra.rs` и `orchestra_store.rs` (с
 тестами), привязка к серверу — `server/src/api/agent.rs`. Deck только показывает: группа MAIN
 наверху сервера, воркеры вложены под владельца (`src/tree.ts`, `buildForest`).
 
@@ -117,7 +119,14 @@ Deck (Tauri: Rust + Solid)
 - AUTO-SWITCH живёт на сервере (`server/src/api/accounts.rs`, `deck-accounts/src/autoswitch.rs`):
   проверка раз в 30 с и сразу по сигналу лимита из потока агента; следующая свободная учётка по
   порядку пользователя, исключённые пропускаются; после переключения — одно «continue» каждому
-  обрезанному ходу и пауза 2 мин. Настройки — `<config>/accounts/auto-switch.json`,
+  обрезанному ходу и пауза 2 мин. Заданный порядок — это приоритет: пока активная учётка пригодна,
+  переход только на вышестоящую, и только когда свежий usage (оба окна) подтвердил, что лимит
+  восстановлен; в момент сброса usage запрашивается заново и, если места ещё нет, один раз через 30 с.
+  Без заданного порядка все учётки равны: переход только у лимита. Ручной выбор держится 2 мин,
+  дальше снова действует порядок. Отказ записывается на ту учётку, на которой запущен этот `claude`
+  (её называет хост в `deck_host running`). Пауза и отказы — в `accounts/auto-switch-state.json`:
+  переживают рестарт и общие для всех серверов пользователя (`--session`), решения — под файловой
+  блокировкой `auto-switch.lock`. Настройки — `<config>/accounts/auto-switch.json`,
   `deck.accounts.autoswitch.get/set`; последнее решение — поле `switched` в `deck.accounts.list`.
 - Deck (DECK CONFIG › IDENTITIES): секция на каждый подключённый сервер. Сервер без
   `autoswitch.*` (старый deck-server) Deck переключает сам по локальным настройкам, пока тот не

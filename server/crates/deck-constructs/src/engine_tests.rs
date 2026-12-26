@@ -3,7 +3,16 @@
 use super::*;
 use std::collections::VecDeque;
 
-type Script = Box<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>;
+#[path = "hold_tests.rs"]
+mod hold_tests;
+#[path = "life_tests.rs"]
+mod life_tests;
+#[path = "migrate_tests.rs"]
+mod migrate_tests;
+
+type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
+type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
+type Script = Arc<Mutex<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>>;
 
 #[derive(Default)]
 struct Fake {
@@ -15,6 +24,24 @@ struct Fake {
     prompts: Mutex<Vec<String>>,
     answers: Mutex<VecDeque<Result<String, AskError>>>,
     unsupported: AtomicBool,
+    /// What a whole Claude Code does; missing: it answers like `ask`.
+    session: Mutex<Option<Session>>,
+    /// Sessions a bot opened: those at work, all that have a pane, and which
+    /// panes the engine closed.
+    children: Mutex<Vec<Child>>,
+    panes: Mutex<Vec<life::Session>>,
+    closed: Mutex<Vec<String>>,
+    /// What ICE says of every call.
+    ice: Mutex<hold::Ice>,
+    /// Whether it was asked about a bot of before, each time.
+    old: Mutex<Vec<bool>>,
+    /// The migration there is, what Claude finds about a bot, what works
+    /// beside the bots, and another node with whether it answers.
+    of: std::sync::atomic::AtomicU32,
+    sorter: Mutex<Option<Sorter>>,
+    others: Mutex<migrate::Others>,
+    peer: Mutex<Option<Arc<Engine>>>,
+    peer_answers: AtomicBool,
 }
 
 impl Host for Fake {
@@ -46,10 +73,52 @@ impl Host for Fake {
             .unwrap_or(Ok("looks fine".into()))
     }
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
-        self.ask("", whole.prompt, whole.model, stop)
+        let session = self.session.lock().unwrap().clone();
+        match session {
+            Some(f) => f(whole, stop),
+            None => self.ask("", whole.prompt, whole.model, stop),
+        }
     }
     fn look_in(&self, whole: &Whole, _: &AtomicBool) -> Result<String, AskError> {
         Ok(format!("looked in {}", whole.folder))
+    }
+    fn children(&self, _: &str) -> Vec<Child> {
+        self.children.lock().unwrap().clone()
+    }
+    fn sessions(&self, _: &str) -> Vec<life::Session> {
+        self.panes.lock().unwrap().clone()
+    }
+    fn close(&self, _: &str, pane: &str) -> Result<(), String> {
+        self.panes.lock().unwrap().retain(|s| s.pane != pane);
+        self.closed.lock().unwrap().push(pane.into());
+        Ok(())
+    }
+    fn ice(&self, old: bool, _: &str, _: &Value) -> hold::Ice {
+        self.old.lock().unwrap().push(old);
+        self.ice.lock().unwrap().clone()
+    }
+    fn migration(&self) -> u32 {
+        self.of.load(Ordering::Relaxed)
+    }
+    fn sort(&self, look: &migrate::Look, _: &AtomicBool) -> Result<migrate::Found, AskError> {
+        let sorter = self.sorter.lock().unwrap().clone();
+        sorter.expect("nobody was to be asked")(look)
+    }
+    fn others(&self) -> migrate::Others {
+        self.others.lock().unwrap().clone()
+    }
+    fn nodes(&self) -> Vec<Value> {
+        let peer = self.peer.lock().unwrap().clone();
+        let peer = peer.map(|p| p.call("node", &json!({})).unwrap());
+        peer.map(|n| json!({ "name": "den", "online": true, "here": false, "node": n }))
+            .into_iter()
+            .collect()
+    }
+    fn ask_node(&self, _: &str, method: &str, params: Value) -> Result<Value, String> {
+        let peer = self.peer.lock().unwrap().clone();
+        let peer = peer.filter(|_| self.peer_answers.load(Ordering::Relaxed));
+        let peer = peer.ok_or("the node does not answer")?;
+        peer.call(method, &params).map_err(|(_, why)| why)
     }
     fn support(&self) -> Result<&'static str, String> {
         if self.unsupported.load(Ordering::Relaxed) {
@@ -64,15 +133,16 @@ impl Host for Fake {
             .lock()
             .unwrap()
             .push((job.step.into(), input.clone()));
-        let script = self.steps.lock().unwrap().remove(job.step);
-        let Some(mut script) = script else {
+        // It stays there while it runs: the same step of another bot at the same
+        // time waits for its turn, and is not taken for one that says nothing.
+        let script = self.steps.lock().unwrap().get(job.step).cloned();
+        let Some(script) = script else {
             return Ok(Outcome {
                 end: End::Exit(0),
                 log: String::new(),
             });
         };
-        let end = script(&input, on_line, &job.stop);
-        self.steps.lock().unwrap().entry(job.step).or_insert(script);
+        let end = (script.lock().unwrap())(&input, on_line, &job.stop);
         Ok(Outcome {
             end,
             log: String::new(),
@@ -92,6 +162,9 @@ impl Drop for Node {
             e.shutdown();
         }
         let _ = std::fs::remove_dir_all(&self.dir);
+        for part in ["ledger", "backup"] {
+            let _ = std::fs::remove_dir_all(ledger::beside(&self.dir, part));
+        }
     }
 }
 
@@ -109,12 +182,8 @@ fn open(dir: &Path, host: &Arc<Fake>) -> Arc<Engine> {
 }
 
 fn node() -> Node {
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "deck-bots-{}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    // Not by the process id: those come back, and find an old folder.
+    let dir = std::env::temp_dir().join(format!("deck-bots-{}", runs::random()));
     let host = Arc::new(Fake::default());
     host.now.store(T0, Ordering::Relaxed);
     let engine = Some(open(&dir, &host));
@@ -126,6 +195,7 @@ impl Node {
         self.engine.as_ref().unwrap()
     }
     fn call(&self, method: &str, params: Value) -> Value {
+        let params = crate::place::tests::alive(method, params);
         self.e()
             .call(method, &params)
             .unwrap_or_else(|e| panic!("{method}: {e:?}"))
@@ -142,7 +212,7 @@ impl Node {
             .steps
             .lock()
             .unwrap()
-            .insert(step, Box::new(script));
+            .insert(step, Arc::new(Mutex::new(script)));
     }
     fn prints(&self, step: &'static str, lines: Vec<Value>, end: End) {
         self.on(step, move |_, out, _| {
@@ -169,12 +239,13 @@ impl Node {
         self.settle(id);
     }
     fn settle(&self, id: &str) {
-        for _ in 0..500 {
+        // Long: the machine may be busy with something else.
+        for _ in 0..4000 {
             let busy = self
                 .e()
                 .lock()
                 .get(id)
-                .is_some_and(|l| l.pass.is_some() || l.bot.state.trial.state == "running");
+                .is_some_and(|l| !l.runs.is_empty() || l.bot.state.trial.state == "running");
             if !busy {
                 return;
             }
@@ -184,7 +255,7 @@ impl Node {
     }
     /// Until `f` says yes: for what another thread does.
     fn until(&self, id: &str, f: impl Fn(&Value) -> bool) -> Value {
-        for _ in 0..500 {
+        for _ in 0..4000 {
             let v = self.call("get", json!({ "id": id }));
             if f(&v) {
                 return v;
@@ -405,6 +476,20 @@ fn not_written_is_tried_again_with_pauses_and_then_given_to_the_user() {
         v["state"], "active",
         "one event it cannot write does not stop the watch"
     );
+}
+
+#[test]
+fn a_half_done_event_keeps_the_data_it_came_with() {
+    let n = node();
+    let id = waiting(&n, End::Exit(75));
+    let mut other = pr("a");
+    other["event"]["data"]["sha"] = json!("changed since");
+    n.prints("check", vec![other], End::Exit(0));
+    n.after(60, &id);
+    let ran = n.host.ran.lock().unwrap();
+    let acts: Vec<_> = ran.iter().filter(|(step, _)| step == "act").collect();
+    assert_eq!(acts.len(), 2);
+    assert!(acts.iter().all(|(_, i)| i["event"]["data"]["sha"] == "a"));
 }
 
 #[test]
@@ -1104,4 +1189,580 @@ fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
         n.refused("event", json!({ "id": id, "event": { "key": "x" } })),
         "invalid_params"
     );
+}
+
+// ---- contract 2 and what came with it ----
+
+fn waits_for(stop: &AtomicBool) -> Result<String, AskError> {
+    while !stop.load(Ordering::Relaxed) {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Err(AskError::Failed("stopped".into()))
+}
+
+/// Records of a kind, the newest first.
+fn ledger_of(n: &Node, kind: &str) -> Vec<Value> {
+    let v = n.call("ledger.search", json!({ "kind": kind }));
+    v["records"].as_array().unwrap().clone()
+}
+
+fn whole_started(n: &Node) -> String {
+    let id = n.made(whole(&n.dir));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    n.call("start", json!({ "id": id }));
+    id
+}
+
+/// A queue on, without the trial and the user's yes.
+fn queue_started(n: &Node, spec: Value) -> String {
+    let id = n.made(spec);
+    n.e()
+        .with(&id, |l| {
+            l.bot.state.asks.clear();
+            l.bot.state.desired = Desired::Active;
+        })
+        .unwrap();
+    id
+}
+
+#[test]
+fn a_node_says_which_parts_it_does_and_starts_no_bot_that_needs_another() {
+    let n = node();
+    for v in [n.call("node", json!({})), n.call("list", json!({}))] {
+        assert_eq!(
+            (&v["contract"], &v["features"]),
+            (&json!(1), &json!(FEATURES))
+        );
+    }
+    let mut s = spec();
+    s["contract"] = json!(2);
+    s["life"] = json!({ "kind": "deadline", "deadline": "2027-01-31T18:00:00Z" });
+    let id = n.made(s);
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    if !FEATURES.contains(&"life") {
+        assert_eq!(n.refused("start", json!({ "id": id })), "unsupported");
+    }
+}
+
+#[test]
+fn an_update_does_not_go_back_to_contract_1_but_use_does() {
+    let n = node();
+    let id = n.started(spec());
+    let set = |v: Value| {
+        let revision = n.get(&id)["revision"].clone();
+        n.e().call(
+            "update",
+            &json!({ "id": id, "revision": revision, "set": v }),
+        )
+    };
+    let v = set(json!({ "contract": 2, "goal": "every change has a review" })).unwrap();
+    assert_eq!(
+        (&v["version"], &v["spec"]["contract"]),
+        (&json!(2), &json!(2)),
+        "words need no trial"
+    );
+    let mut old = spec();
+    old["name"] = json!("Other");
+    let revision = n.get(&id)["revision"].clone();
+    let e = n
+        .e()
+        .call(
+            "update",
+            &json!({ "id": id, "revision": revision, "spec": old }),
+        )
+        .unwrap_err();
+    assert!(e.1.contains("does not go back"), "{e:?}");
+    let v = n.call(
+        "use",
+        json!({ "id": id, "revision": revision, "version": 1 }),
+    );
+    assert_eq!(v["spec"]["contract"], 1);
+}
+
+#[test]
+fn done_is_a_step_of_its_own_and_the_trial_tries_it() {
+    let n = node();
+    let mut s = spec();
+    s["contract"] = json!(2);
+    s["life"] =
+        json!({ "kind": "until", "source": "github", "id": "acme/app#1", "condition": "merged" });
+    s["work"]["done"] = json!(["sh", "d"]);
+    s["secrets"][0]["for"] = json!(["act", "done"]);
+    let id = n.made(s);
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    let t = n.get(&id)["trial"].clone();
+    assert!(
+        t["reason"]
+            .as_str()
+            .unwrap()
+            .contains("no line with a state"),
+        "{t}"
+    );
+    n.prints(
+        "done",
+        vec![json!({ "id": "acme/app#1", "state": "open" })],
+        End::Exit(0),
+    );
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["trial"]["state"], "ok");
+    let ran = n.host.ran.lock().unwrap();
+    let (_, input) = ran.iter().find(|(s, _)| s == "done").unwrap();
+    assert_eq!(input["life"]["id"], "acme/app#1");
+}
+
+#[test]
+fn only_what_the_named_authors_wrote_is_taken() {
+    let n = node();
+    let mut s = spec();
+    s["contract"] = json!(2);
+    s["authors"] = json!(["dev"]);
+    s["backfill"] = json!(true);
+    let mut other = pr("b");
+    other["event"]["author"] = json!("stranger");
+    n.prints("check", vec![pr("a"), other], End::Exit(0));
+    let id = n.started(s);
+    n.after(0, &id);
+    assert_eq!(n.ran("act"), 1);
+    let e = n.e().call(
+        "event",
+        &json!({ "id": id, "event": { "key": "x", "author": "stranger" } }),
+    );
+    assert_eq!(e.unwrap_err().0, "invalid_params");
+}
+
+#[test]
+fn a_bot_with_a_queue_runs_several_and_each_run_has_a_name() {
+    let n = node();
+    let mut s = whole(&n.dir);
+    s["contract"] = json!(2);
+    s["queue"] = json!({ "active": 2 });
+    let id = queue_started(&n, s);
+    let go = Arc::new(AtomicBool::new(false));
+    let seen: Arc<Mutex<Vec<RunRef>>> = Arc::default();
+    let (g, r) = (go.clone(), seen.clone());
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, stop: &AtomicBool| {
+        r.lock().unwrap().push(w.run.clone());
+        assert!(w.prompt.contains("BEGIN EVENT") && w.mark.contains(&w.run.token));
+        while !g.load(Ordering::Relaxed) && !stop.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok("done with it".into())
+    }));
+    for key in ["a", "b", "c"] {
+        n.call("event", json!({ "id": id, "event": { "key": key } }));
+    }
+    n.e().tick(T0);
+    let v = n.until(&id, |_| seen.lock().unwrap().len() == 2);
+    assert_eq!(
+        v["queue"],
+        json!({ "active": 2, "max": 2, "queued": 1, "held": 0, "waiting": 0 })
+    );
+    assert_eq!(v["runs"].as_array().unwrap().len(), 2);
+    let who = seen.lock().unwrap()[0].clone();
+    assert_eq!(n.e().run_of(&who.token), Some(who.clone()));
+    // A decision about an event is refused only while a run is at that one.
+    let key = who.task.clone().unwrap();
+    assert_eq!(n.refused("drop", json!({ "id": id, "key": key })), "busy");
+    n.call("drop", json!({ "id": id, "key": "c" }));
+    go.store(true, Ordering::Relaxed);
+    n.settle(&id);
+    assert_eq!(n.get(&id)["pending"], 0);
+    assert_eq!(n.e().run_of(&who.token), None, "its token went with it");
+    let tasks: Vec<_> = ledger_of(&n, "result")
+        .iter()
+        .map(|r| r["task"].clone())
+        .collect();
+    assert!(
+        tasks.contains(&json!("a")) && tasks.contains(&json!("b")),
+        "{tasks:?}"
+    );
+}
+
+#[test]
+fn a_task_that_asks_or_waits_gives_its_place_free() {
+    let n = node();
+    let mut s = whole(&n.dir);
+    s["contract"] = json!(2);
+    s["queue"] = json!({ "active": 1 });
+    let id = queue_started(&n, s);
+    let answers = [
+        "[hold] Which room?",
+        "[wait] the review; until 2027-01-15T08:01:00Z",
+    ];
+    n.host
+        .answers
+        .lock()
+        .unwrap()
+        .extend(answers.map(|a| Ok(a.to_string())));
+    for key in ["a", "b"] {
+        n.call("event", json!({ "id": id, "event": { "key": key } }));
+    }
+    n.after(0, &id);
+    n.after(0, &id);
+    let q = |held, waiting| json!({ "active": 0, "max": 1, "queued": 0, "held": held, "waiting": waiting });
+    assert_eq!(n.get(&id)["queue"], q(1, 1));
+    assert_eq!(
+        n.call("task.list", json!({ "id": id }))["tasks"][0]["wait"]["what"],
+        "Which room?"
+    );
+    // Its time came: it goes on, the question does not.
+    n.after(61, &id);
+    assert_eq!((n.asked(), n.get(&id)["queue"].clone()), (3, q(1, 0)));
+}
+
+#[test]
+fn a_session_that_was_cut_is_told_to_the_next_one() {
+    let mut n = node();
+    let id = whole_started(&n);
+    let told: Arc<Mutex<Vec<Option<String>>>> = Arc::default();
+    let t = told.clone();
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, stop: &AtomicBool| {
+        let first = t.lock().unwrap().is_empty();
+        t.lock().unwrap().push(w.told.clone());
+        (w.on)(Sign::Working);
+        if first {
+            waits_for(stop)
+        } else {
+            Ok("looked first".into())
+        }
+    }));
+    n.e().tick(T0);
+    n.until(&id, |_| told.lock().unwrap().len() == 1);
+    n.restart();
+    n.after(60, &id);
+    n.after(3600, &id);
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 3);
+    assert!(told[0].is_none() && told[2].is_none(), "{told:?}");
+    assert!(
+        told[1].as_ref().unwrap().contains("the server went down"),
+        "{told:?}"
+    );
+}
+
+#[test]
+fn a_session_found_on_disk_after_a_crash_was_cut() {
+    let mut n = node();
+    let id = whole_started(&n);
+    n.e().shutdown();
+    let file = n.dir.join(&id).join("runs.json");
+    let open =
+        json!({ "open": [{ "bot": id, "version": 1, "run": "r9", "token": "t", "since_ms": T0 }] });
+    std::fs::write(&file, open.to_string()).unwrap();
+    n.restart();
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(
+        (&kept["open"], &kept["cut"][0]["run"]),
+        (&json!([]), &json!("r9"))
+    );
+}
+
+#[test]
+fn a_part_that_cannot_be_read_is_not_taken_for_empty() {
+    let mut n = node();
+    let id = n.started(spec());
+    n.e().shutdown();
+    std::fs::write(n.dir.join(&id).join("holds.json"), "{").unwrap();
+    n.restart();
+    let v = n.call("list", json!({}));
+    assert_eq!(
+        (v["bots"].clone(), &v["broken"][0]["id"]),
+        (json!([]), &json!(id))
+    );
+}
+
+#[test]
+fn a_run_writes_into_the_ledger_and_the_third_same_attempt_is_refused() {
+    let n = node();
+    let id = whole_started(&n);
+    let engine = Arc::downgrade(n.e());
+    let refused = Arc::new(Mutex::new(Vec::new()));
+    let r = refused.clone();
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        let e = engine.upgrade().unwrap();
+        let note = |v: Value| {
+            let mut v = v;
+            v["run"] = json!(w.run.token);
+            e.call("ledger.note", &v)
+                .map_err(|e| r.lock().unwrap().push(e.0))
+        };
+        let _ = note(json!({ "kind": "next", "text": "ask dev about the room" }));
+        for way in ["ask  again", "Ask again", "ask again"] {
+            let _ = note(
+                json!({ "kind": "attempt", "text": "no answer", "way": way, "conditions": "dev is away" }),
+            );
+        }
+        let _ = note(json!({ "kind": "attempt", "text": "x" }));
+        let _ = note(json!({ "kind": "end", "text": "x" }));
+        Ok("s3cret-value and ghp_0123456789abcdefghij are gone".into())
+    }));
+    n.after(0, &id);
+    assert_eq!(
+        *refused.lock().unwrap(),
+        ["same_attempt", "invalid_params", "invalid_params"]
+    );
+    assert_eq!(n.get(&id)["next"], "ask dev about the room");
+    assert_eq!(ledger_of(&n, "attempt").len(), 2);
+    let run = &ledger_of(&n, "run")[0];
+    let result = &ledger_of(&n, "result")[0];
+    assert_eq!(
+        (&run["run"], &run["data"]["ok"]),
+        (&result["run"], &json!(true))
+    );
+    assert!(!result["text"].as_str().unwrap().contains("ghp_"));
+    // Nobody else writes: no token, or one of a run that is over.
+    let note = |v| n.refused("ledger.note", v);
+    assert_eq!(note(json!({ "kind": "fact", "text": "x" })), "not_a_run");
+    assert_eq!(
+        note(json!({ "kind": "fact", "text": "x", "run": "gone" })),
+        "run_ended"
+    );
+}
+
+#[test]
+fn what_a_bot_wrote_is_in_the_ledger_once_and_without_its_secrets() {
+    let n = node();
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    n.prints("check", vec![pr("a")], End::Exit(0));
+    n.host.answers.lock().unwrap().push_back(Ok("fine".into()));
+    let id = n.made(s);
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    n.call("start", json!({ "id": id }));
+    n.host
+        .answers
+        .lock()
+        .unwrap()
+        .push_back(Ok("use s3cret-value".into()));
+    n.after(0, &id);
+    n.after(60, &id);
+    let r = ledger_of(&n, "result");
+    assert_eq!(r.len(), 1);
+    assert_eq!(
+        (&r[0]["artifact"], &r[0]["bot_name"]),
+        (&json!("acme/app"), &json!("PR Reviewer"))
+    );
+    assert_eq!(r[0]["text"], "written to acme/app: use [github]");
+    n.after(60, &id);
+    let runs = ledger_of(&n, "run").len();
+    n.prints("check", vec![], End::Exit(0));
+    n.after(60, &id);
+    assert_eq!(
+        ledger_of(&n, "run").len(),
+        runs,
+        "an empty check is no record"
+    );
+}
+
+#[test]
+fn a_bot_made_by_a_run_waits_for_the_user_whatever_it_wants() {
+    let n = node();
+    let id = whole_started(&n);
+    let engine = Arc::downgrade(n.e());
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        let e = engine.upgrade().unwrap();
+        for (name, network) in [("Plain", false), ("Reader", true)] {
+            let spec = json!({
+                "contract": 1, "name": name, "trigger": { "kind": "event" },
+                "work": { "agent": { "prompt": "Sum it up." } }, "limits": { "ai_per_day": 0 },
+                "permissions": { "network": network },
+            });
+            let made = json!({ "request_id": name, "spec": spec, "run": w.run.token, "made_by": "pane-1" });
+            e.call("create", &made).unwrap();
+        }
+        Ok("made two".into())
+    }));
+    n.after(0, &id);
+    let list = n.call("list", json!({}));
+    let of = |name: &str| {
+        let b = list["bots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|b| b["name"] == name)
+            .unwrap();
+        n.get(b["id"].as_str().unwrap())
+    };
+    let plain = of("Plain");
+    assert_eq!(plain["made_by"], json!(format!("bot:{id}")));
+    assert_eq!(
+        (&plain["parent"]["bot"], &plain["parent"]["token"]),
+        (&json!(id), &Value::Null)
+    );
+    assert_eq!(plain["versions"][0]["asks"], json!([MADE_BY_BOT]));
+    assert_eq!(of("Reader")["versions"][0]["asks"], json!(["network"]));
+    // Another version does not shed it.
+    let v = n.call(
+        "update",
+        json!({ "id": plain["id"], "revision": plain["revision"], "set": { "about": "x" } }),
+    );
+    assert_eq!(v["versions"][1]["asks"], json!([MADE_BY_BOT]));
+    n.call("approve", json!({ "id": plain["id"], "version": 1 }));
+}
+
+/// The same keys, and a value of the same kind where both have one.
+fn same_shape(given: &Value, said: &Value, at: &str) {
+    match (given, said) {
+        (Value::Null, _) | (_, Value::Null) => {}
+        (Value::Object(a), Value::Object(b)) => {
+            let keys = |o: &serde_json::Map<String, Value>| o.keys().cloned().collect::<Vec<_>>();
+            assert_eq!(
+                keys(a),
+                keys(b),
+                "{at}: what the server gives, and the fixture"
+            );
+            for (k, v) in a {
+                same_shape(v, &b[k], &format!("{at}.{k}"));
+            }
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            for v in a {
+                b.iter()
+                    .take(1)
+                    .for_each(|s| same_shape(v, s, &format!("{at}[]")));
+            }
+        }
+        _ => assert_eq!(
+            std::mem::discriminant(given),
+            std::mem::discriminant(said),
+            "{at}: {given} and {said}"
+        ),
+    }
+}
+
+/// `src/fixtures/constructs-rpc.json` is what Deck's types are checked with
+/// (`constructs.test.ts`): here, that it is what this server gives.
+#[test]
+fn deck_reads_what_the_server_gives() {
+    let said: Value =
+        serde_json::from_str(include_str!("../../../../src/fixtures/constructs-rpc.json")).unwrap();
+    let n = node();
+    let mut s = whole(&n.dir);
+    s["contract"] = json!(2);
+    s["queue"] = json!({ "active": 2 });
+    s["life"] =
+        json!({ "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged" });
+    s["goal"] = json!("every change has a review");
+    for words in ["accept", "effects", "authors"] {
+        s[words] = json!(["dev"]);
+    }
+    let id = queue_started(&n, s);
+    let done = r#"[done] {"id": "acme/app#12", "state": "open", "version": "a1", "proof": {"url": "x"}, "children_open": 0, "undelivered": 0}"#;
+    n.host
+        .answers
+        .lock()
+        .unwrap()
+        .extend([Ok(done.into()), Ok("[wait] the review".into())]);
+    for key in ["a", "b"] {
+        n.call(
+            "event",
+            json!({ "id": id, "event": { "key": key, "author": "dev" } }),
+        );
+    }
+    n.after(0, &id);
+    n.after(0, &id);
+    for (method, params) in [
+        ("node", json!({})),
+        ("list", json!({})),
+        ("get", json!({ "id": id })),
+        ("ledger.search", json!({ "kind": "result" })),
+        ("hold.list", json!({})),
+        ("task.list", json!({ "id": id })),
+        ("archive.list", json!({})),
+        ("migration.get", json!({})),
+    ] {
+        same_shape(&n.call(method, params), &said[method], method);
+    }
+    let copy = n.call("ledger.verify", json!({}));
+    same_shape(&copy, &said["ledger.verify"], "ledger.verify");
+    for (method, params) in [
+        ("ledger.bots", json!({})),
+        ("ledger.context", json!({ "id": id })),
+        ("backup.list", json!({})),
+        ("backup.restore", json!({ "name": copy["name"] })),
+        ("postmortem", json!({ "id": id, "look": true })),
+    ] {
+        same_shape(&n.call(method, params), &said[method], method);
+    }
+    // What no bot has yet, by the types it will be kept in.
+    let kept = |v: &Value, back: Value| assert_eq!(*v, back);
+    let hold = &said["hold.list"]["holds"][0];
+    let h: hold::Hold = serde_json::from_value(hold.clone()).unwrap();
+    kept(hold, json!(h));
+    let record = &said["ledger.search"]["records"][1];
+    let r: Record = serde_json::from_value(record.clone()).unwrap();
+    kept(record, json!(r));
+}
+
+#[test]
+fn a_token_in_claude_s_words_is_not_kept_with_a_bot() {
+    const TOKEN: &str = "ghp_0123456789abcdefghij";
+    let clean = |n: &Node, id: &str| {
+        let told = [n.get(id), n.call("history", json!({ "id": id }))];
+        for text in told.iter().map(ToString::to_string) {
+            assert!(!text.contains(TOKEN), "{text}");
+        }
+        // No history before the first run.
+        for file in ["state.json", "history.jsonl"] {
+            let text = std::fs::read_to_string(n.dir.join(id).join(file)).unwrap_or_default();
+            assert!(!text.contains(TOKEN), "{file}: {text}");
+        }
+    };
+    // The round of a whole Claude Code; the end of a long one stays, without half a token.
+    let n = node();
+    let id = whole_started(&n);
+    *n.host.session.lock().unwrap() = Some(Arc::new(|w: &Whole, _: &AtomicBool| {
+        let text = format!("{TOKEN} {}{TOKEN}{}", "x ".repeat(9000), " y".repeat(1990));
+        (w.on)(Sign::Said(&text));
+        Ok(text)
+    }));
+    n.after(0, &id);
+    clean(&n, &id);
+    let tail = ledger_of(&n, "result")[0]["data"]["tail"].to_string();
+    assert!(
+        tail.contains(" y") && !tail.contains("ghij"),
+        "{}",
+        &tail[..60]
+    );
+    *n.host.session.lock().unwrap() = Some(Arc::new(|_: &Whole, _: &AtomicBool| {
+        Err(AskError::Failed(format!("{TOKEN} was refused")))
+    }));
+    n.after(3600, &id);
+    assert!(n.get(&id).to_string().contains("was refused"));
+    clean(&n, &id);
+    // Claude without tools: its trial and what it said of an event.
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    for step in ["act", "verify"] {
+        s["work"].as_object_mut().unwrap().remove(step);
+    }
+    n.prints("check", vec![pr("a")], End::Exit(0));
+    let id = n.made(s);
+    let says = || {
+        let mut all = n.host.answers.lock().unwrap();
+        all.clear();
+        all.push_back(Ok(format!("seen with {TOKEN}")));
+    };
+    says();
+    n.call("trial", json!({ "id": id }));
+    n.settle(&id);
+    assert!(n.get(&id)["trial"]["result"]
+        .as_str()
+        .unwrap()
+        .contains("seen with"));
+    clean(&n, &id);
+    says();
+    n.call("start", json!({ "id": id }));
+    n.after(0, &id);
+    n.after(60, &id);
+    assert!(n
+        .call("history", json!({ "id": id }))
+        .to_string()
+        .contains("seen with"));
+    clean(&n, &id);
 }

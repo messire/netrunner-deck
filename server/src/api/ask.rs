@@ -16,7 +16,8 @@ use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use deck_constructs::{AskError, Whole};
+use deck_constructs::migrate::{Called, Found, Look};
+use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
 use serde_json::{json, Value};
 
 const METHOD: &str = "deck.ask";
@@ -51,7 +52,7 @@ pub(crate) fn claude_answers(
     model: Option<&str>,
     within: Duration,
     stop: &AtomicBool,
-) -> Result<String, AskError> {
+) -> Result<(String, Value), AskError> {
     let failed = |e: String| AskError::Failed(e);
     // An empty folder: no project's CLAUDE.md, settings or files.
     let dir = crate::api::socket_path().with_file_name("construct-ask");
@@ -69,10 +70,13 @@ pub(crate) fn claude_answers(
         command.args(["--model", m]);
     }
     // With the answer here there is nothing left to wait for.
-    run(command, prompt, within, stop, &mut |v| {
+    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = deck_constructs::run::canonical(&root).unwrap_or(root);
+    let mark = runs::mark(&root, "ask", "-", &runs::random());
+    run(command, &mark, prompt, within, stop, &|_| {}, &mut |v| {
         Ok((v["type"] == "result").then(|| v.clone()))
     })
-    .and_then(|r| text_of(&r))
+    .and_then(|r| Ok((text_of(&r)?, cost_of(&r))))
 }
 
 /// A bot's whole Claude Code (`work.agent.workspace`): as a chat in BYPASS in
@@ -80,15 +84,41 @@ pub(crate) fn claude_answers(
 /// in every chat. One run, no session kept: what lasts, its skill writes down.
 pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
     let mut command = whole_command(whole, "bypassPermissions")?;
-    command.args(["--append-system-prompt", WHOLE_SYSTEM]);
+    let system = match &whole.told {
+        Some(more) => format!("{WHOLE_SYSTEM}\n\n{more}"),
+        None => WHOLE_SYSTEM.into(),
+    };
+    command.args(["--append-system-prompt", &system]);
     // The end of the output ends the run, not the first result: what it
     // started in the background may still bring a second one.
-    let r = run(command, whole.prompt, whole.within, stop, &mut |v| {
-        if v["type"] == "system" && v["subtype"] == "init" {
-            missing(whole, v)?;
-        }
-        Ok(None)
-    })?;
+    let (prompt, within) = (whole.prompt, whole.within);
+    let r = session(
+        command,
+        &whole.mark,
+        prompt,
+        within,
+        stop,
+        whole.on,
+        &mut |v| {
+            if v["type"] == "system" && v["subtype"] == "init" {
+                missing(whole, v)?;
+            }
+            // A service that is asked again and again says nothing new.
+            if v["subtype"] != "api_retry" {
+                (whole.on)(Sign::Heard);
+            }
+            if uses_tool(v) {
+                (whole.on)(Sign::Working);
+            }
+            Ok(None)
+        },
+    );
+    // What a bot of before starts in a session of its own lives on, as it
+    // always did.
+    if !crate::api::construct::as_before(&whole.run.bot, Some(whole.run.version)) {
+        sandbox::sweep(&whole.mark);
+    }
+    let r = r?;
     // The service is down for a moment: no fault of the bot's.
     if deck_agent::meter::api_failure(&r) {
         return Err(AskError::Later {
@@ -96,11 +126,13 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
             until_ms: None,
         });
     }
-    let text = text_of(&r)?;
-    match text.trim_start().strip_prefix("[failed]") {
-        Some(why) => Err(AskError::Failed(why.trim().chars().take(300).collect())),
-        None => Ok(text),
-    }
+    text_of(&r)
+}
+
+/// From its first tool on, a session may have changed something.
+fn uses_tool(v: &Value) -> bool {
+    let content = v.pointer("/message/content").and_then(Value::as_array);
+    v["type"] == "assistant" && content.is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"))
 }
 
 /// Starts it, reads what it has at hand and ends it before it works.
@@ -109,9 +141,11 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     let command = whole_command(whole, "plan")?;
     run(
         command,
+        &whole.mark,
         "Answer OK. Call no tool.",
         whole.within.min(Duration::from_secs(120)),
         stop,
+        whole.on,
         &mut |v| {
             if v["type"] != "system" || v["subtype"] != "init" {
                 return Ok(None);
@@ -129,6 +163,92 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
         },
     )
     .and_then(|r| text_of(&r))
+}
+
+/// What a bot of before is there for (`deck_constructs::migrate`): it may
+/// read files of the bot's folder and call the named connector tools, which
+/// only read. No setting, rule, hook or plugin of the user allows it more.
+pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskError> {
+    let failed = |e: String| AskError::Failed(e);
+    let program = claude().ok_or_else(|| failed("Claude Code is not on this node".into()))?;
+    let empty = crate::api::socket_path().with_file_name("construct-ask");
+    std::fs::create_dir_all(&empty).map_err(|e| failed(e.to_string()))?;
+    let folder = look.folder.map(Path::new).filter(|f| f.is_dir());
+    let mut command = crate::noninteractive_process::command(program);
+    command
+        .args(["-p", "--permission-mode", "dontAsk"])
+        .args(["--tools", "Read,Grep,Glob"])
+        .args(["--allowedTools", &look.tools.join(",")])
+        .args(["--setting-sources", "", "--disable-slash-commands"])
+        .args(["--no-session-persistence", "--output-format", "stream-json"])
+        .args(["--verbose", "--system-prompt", look.system])
+        .current_dir(folder.unwrap_or(&empty))
+        .env(
+            crate::api::SOCKET_PATH_ENV_VAR,
+            crate::api::socket_path().as_os_str(),
+        )
+        .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR);
+    // ICE looks at every call too.
+    if let Some(ice) = crate::ice_settings_file() {
+        command.args(["--settings", &ice]);
+    }
+    // Where the user's commands say what a prompt such as `/review` does.
+    let own = deck_accounts::home_dir().map(|h| h.join(".claude"));
+    for dir in ["skills", "commands"] {
+        if let Some(dir) = own.as_ref().map(|o| o.join(dir)).filter(|d| d.is_dir()) {
+            command.arg("--add-dir").arg(dir);
+        }
+    }
+    let root = crate::api::socket_path().with_file_name("constructs");
+    let root = deck_constructs::run::canonical(&root).unwrap_or(root);
+    let token = runs::random();
+    let mark = runs::mark(&root, "sort", "-", &token);
+    let mut calls = Vec::new();
+    let r = run(
+        command,
+        &mark,
+        look.prompt,
+        look.within,
+        stop,
+        &|_| {},
+        &mut |v| {
+            note_calls(v, &mut calls);
+            Ok(None)
+        },
+    );
+    crate::api::guard::round_over(&token);
+    let r = r?;
+    if deck_agent::meter::api_failure(&r) {
+        return Err(AskError::Later {
+            reason: "Claude cannot be reached".into(),
+            until_ms: None,
+        });
+    }
+    let calls = calls.into_iter().map(|(_, c)| c).collect();
+    Ok(Found {
+        text: text_of(&r)?,
+        calls,
+    })
+}
+
+/// Every call a line of the stream tells of, and how it ended, by its id.
+fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
+    let content = v.pointer("/message/content").and_then(Value::as_array);
+    for b in content.into_iter().flatten() {
+        if b["type"] == "tool_use" {
+            let called = Called {
+                tool: b["name"].as_str().unwrap_or("").into(),
+                input: b["input"].to_string(),
+                ..Default::default()
+            };
+            calls.push((b["id"].as_str().unwrap_or("").into(), called));
+        } else if b["type"] == "tool_result" {
+            let id = b["tool_use_id"].as_str().unwrap_or("");
+            if let Some((_, c)) = calls.iter_mut().find(|(i, _)| !i.is_empty() && i == id) {
+                c.ok = b["is_error"] != true;
+            }
+        }
+    }
 }
 
 const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
@@ -202,6 +322,9 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .env("GIT_TERMINAL_PROMPT", "0")
         .env("GCM_INTERACTIVE", "never");
+    if let Some(also) = whole.also {
+        command.args(["--add-dir", also]);
+    }
     with_artifact_tools(&mut command);
     if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
@@ -209,13 +332,37 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     Ok(command)
 }
 
+/// Why a call has to wait when the plan's limit refused it: the reset said
+/// with it, if any, is that of the account's 5-hour or weekly window.
+pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
+/// The same, but the reset is that of another limit, such as one model's.
+pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
+
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
+/// `mark` finds what of it left its process group.
 fn run(
-    mut command: Command,
+    command: Command,
+    mark: &str,
     prompt: &str,
     within: Duration,
     stop: &AtomicBool,
+    on: &dyn Fn(Sign),
+    seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
+) -> Result<Value, AskError> {
+    let r = session(command, mark, prompt, within, stop, on, seen);
+    sandbox::sweep(mark);
+    r
+}
+
+/// As [`run`], but what made a session of its own is still there.
+fn session(
+    mut command: Command,
+    mark: &str,
+    prompt: &str,
+    within: Duration,
+    stop: &AtomicBool,
+    on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
     let until = Instant::now() + within;
@@ -224,6 +371,7 @@ fn run(
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .env(deck_constructs::run::MARK_ENV, mark)
         .env_remove(crate::HERDR_ENV_VAR);
     // Subscription only: no API key or other provider to fall back to.
     for var in deck_agent::meter::PROVIDER_ENV {
@@ -241,6 +389,7 @@ fn run(
             return Err(failed(format!("claude: {e}")));
         }
     };
+    on(Sign::Started(child.id()));
     let (mut stdin, stdout, mut stderr) = (
         child.stdin.take().expect("piped"),
         child.stdout.take().expect("piped"),
@@ -250,10 +399,11 @@ fn run(
     std::thread::spawn(move || {
         let _ = stdin.write_all(text.as_bytes());
     });
-    let errors = std::thread::spawn(move || {
+    let (said, errors) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut text = String::new();
         let _ = stderr.read_to_string(&mut text);
-        text
+        let _ = said.send(text);
     });
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -266,6 +416,7 @@ fn run(
         }
     });
     let mut limited = None;
+    let mut account_reset = None;
     let mut result = None;
     let mut refused = None;
     let mut last = None;
@@ -274,6 +425,7 @@ fn run(
             Ok(v) => {
                 if let Some(at) = deck_agent::meter::limit_reached(&v) {
                     limited = Some(at.or(limited.flatten()));
+                    account_reset = deck_agent::meter::account_reset(&v).or(account_reset);
                 }
                 match seen(&v) {
                     Ok(None) if v["type"] == "result" => last = Some(v),
@@ -301,6 +453,14 @@ fn run(
             break Some(too_long(within));
         }
     };
+    // What it said is written down while all it started is still there: a
+    // server that goes down from here on has lost nothing.
+    if let Some(r) = &result {
+        on(Sign::Cost(&cost_of(r)));
+        if let (Ok(text), None, None) = (text_of(r), &refused, &limited) {
+            on(Sign::Said(&text));
+        }
+    }
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
@@ -308,8 +468,11 @@ fn run(
         return Err(e);
     }
     if let Some(at) = limited {
+        let at = account_reset.or(at);
+        let other = at.is_some() && account_reset.is_none();
+        let reason = if other { AT_OTHER_LIMIT } else { AT_LIMIT };
         return Err(AskError::Later {
-            reason: "the account's usage limit is reached".into(),
+            reason: reason.into(),
             until_ms: at.map(|s| s.saturating_mul(1000)),
         });
     }
@@ -317,10 +480,36 @@ fn run(
         return Err(failed(why));
     }
     result.ok_or_else(|| {
-        let said = errors.join().unwrap_or_default();
+        // What still lives may hold it open.
+        let said = errors
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_or_default();
         let last = said.lines().last().unwrap_or("it ended without an answer");
         failed(last.chars().take(300).collect())
     })
+}
+
+/// What a `result` line says it cost. `usd` is what it would be by the price
+/// list: on a subscription nobody pays that.
+fn cost_of(r: &Value) -> Value {
+    let usage = |name: &str| r["usage"][name].as_u64();
+    let mut out = json!({ "ai": 1 });
+    for (name, v) in [
+        ("in", usage("input_tokens")),
+        ("out", usage("output_tokens")),
+        ("cache_read", usage("cache_read_input_tokens")),
+        ("cache_write", usage("cache_creation_input_tokens")),
+        ("turns", r["num_turns"].as_u64()),
+        ("ms", r["duration_ms"].as_u64()),
+    ] {
+        if let Some(n) = v {
+            out[name] = n.into();
+        }
+    }
+    if let Some(usd) = r["total_cost_usd"].as_f64() {
+        out["usd"] = usd.into();
+    }
+    out
 }
 
 /// The words of a `result` line, or its error.
@@ -378,7 +567,7 @@ fn ask(params: &Value) -> Result<Value, (&'static str, String)> {
     let late = || ("timeout", too_long(within));
     let _turn = Turn::take(within).ok_or_else(late)?;
     let left = until.saturating_duration_since(Instant::now());
-    let text = claude_answers(
+    let (text, _) = claude_answers(
         word("system").unwrap_or(""),
         prompt,
         word("model"),
@@ -437,9 +626,14 @@ mod tests {
             prompt: "/review",
             model: None,
             folder: "/srv",
+            also: None,
             connectors: &names,
             command: Some("review"),
             within: Duration::from_secs(1),
+            run: Default::default(),
+            mark: String::new(),
+            told: None,
+            on: &|_| {},
         };
         let init = |status: &str, command: &str| {
             json!({ "slash_commands": [command],
@@ -454,6 +648,32 @@ mod tests {
         assert!(why(&init("needs-auth", "review")).contains("needs-auth"));
         assert!(why(&init("connected", "other")).contains("/review"));
         assert!(why(&json!({ "slash_commands": ["review"] })).contains("connectors"));
+    }
+
+    #[test]
+    fn a_call_counts_as_done_only_when_its_result_is_no_error() {
+        let mut calls = Vec::new();
+        let used = |id: &str| json!({ "type": "tool_use", "id": id, "name": "get", "input": { "task_id": id } });
+        let ended = |id: &str, error: bool| json!({ "type": "tool_result", "tool_use_id": id, "is_error": error });
+        for content in [
+            json!([used("a"), used("b"), used("c")]),
+            json!([ended("a", false), ended("b", true)]),
+        ] {
+            note_calls(&json!({ "message": { "content": content } }), &mut calls);
+        }
+        let ok: Vec<bool> = calls.iter().map(|(_, c)| c.ok).collect();
+        assert_eq!(ok, [true, false, false]);
+        assert!(calls[0].1.input.contains("task_id"));
+    }
+
+    #[test]
+    fn a_result_says_what_it_cost_as_far_as_it_does() {
+        let r = json!({ "total_cost_usd": 0.5, "num_turns": 3, "usage": { "input_tokens": 7, "output_tokens": 2 } });
+        assert_eq!(
+            cost_of(&r),
+            json!({ "ai": 1, "usd": 0.5, "turns": 3, "in": 7, "out": 2 })
+        );
+        assert_eq!(cost_of(&json!({})), json!({ "ai": 1 }));
     }
 
     #[test]

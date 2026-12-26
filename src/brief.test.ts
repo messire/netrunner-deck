@@ -103,6 +103,6 @@ describe("one task in a MAIN's chat", () => {
     expect(kinds(buildChat([...told_(1, 1, "waits for the user"), ...told_(2, 0, "closed")]).items)).toHaveLength(1);
     const hidden = (command: string) => seen(buildChat([...user("x"), ...bash(command)]).items).length === 1;
     expect(["deck-server work list | jq .", "cd /w && deck-server work result a", 'T="текст; rm"; deck-server work start --title A "$T"'].map(hidden)).toEqual([true, true, true]);
-    expect(["git push", "deck-server work list > /tmp/x", "deck-server work list; rm x", 'deck-server work send a "$(rm x)"', "deck-server construct delete x"].map(hidden)).toEqual([false, false, false, false, false]);
+    expect(["git push", "deck-server work list > /tmp/x", "deck-server work list; rm x", 'deck-server work send a "$(rm x)"', "deck-server construct delete x", "deck-server work heavy -- npm test"].map(hidden)).toEqual([false, false, false, false, false, false]);
   });
 });

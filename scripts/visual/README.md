@@ -17,6 +17,8 @@ Files:
   into Standard's words taken from `src/lexicon` (loaded through Vite; the one script that reads src/), and a
   text that keeps a Netrunner-only word stops it. For looking at, not for comparing with the baselines:
   `node capture.mjs --scenarios scenarios-standard.mjs --appearance '{"lexicon":"standard"}' --url … --out …`.
+- `scenarios-life.mjs` — the life of bots (#121): decisions, queue, archive, update report, long texts, a node without contact, an
+  older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scan.mjs` — reads captures taken under another family (`--appearance`) and lists every computed colour
   that is one of Netrunner Dark's palette colours (pure black and white aside), every `url()` picture and
   every declared animation: `node scripts/visual/scan.mjs DIR [DIR…]`, exit 1 if any. Reads Netrunner's
@@ -27,7 +29,8 @@ Files:
   its rows, cursor and focus, an open context menu takes the new words), checks that roles Netrunner paints
   alike reach different consumers under the fixture (`role-split`), and that three rounds of theme, lexicon
   and mode switches leave every listener, observer, timer and theme subscriber count where it started
-  (`switch-cycles`, with a terminal and with a chat):
+  (`switch-cycles`, with a terminal and with a chat). `tab-strip` drives 30 tabs (`?tabs=30`) in real time
+  with the browser's own ResizeObserver, which the other tests replace:
   `node scripts/visual/behaviour.mjs --url http://localhost:PORT [--only name,name]`, exit 1 on a failure.
 
 Only dependency: `playwright-core` (devDependency), driving the system Chrome at `/usr/bin/google-chrome`
@@ -60,7 +63,7 @@ contexts), `--list` (print the scenario names), `--scenarios FILE` (another scen
 first load: e.g. `--appearance '{"theme":"plain-fixture","mode":"light","lexicon":"standard"}'` to see the
 test fixture or another lexicon; such captures are for looking at, not for comparing with the Netrunner
 baselines). It exits 1 if a scenario failed (after 3 attempts).
-A full capture (119 scenarios × 2 DPRs = 238 captures; the four `prefs-appearance*` of #22 have no
+A full capture (121 scenarios × 2 DPRs = 242 captures; the four `prefs-appearance*` of #22 have no
 v0.21.1 baseline, compare lists them as "only in NEW") takes about 3½ minutes with `--jobs 4` and
 writes about 290 MB (PNGs 0.35–1 MB, styles.json ~0.85 MB on average, 1.5 MB at most).
 

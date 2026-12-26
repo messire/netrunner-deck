@@ -22,7 +22,7 @@ import SignInCard from "./components/SignInCard";
 import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
 import KeyBar from "./components/KeyBar";
 import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
-import { needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
+import { installOnRig, needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
 import { loadChannel, needsChannel, nodeOffer, saveChannel, type Channel, type DeckUpdate } from "./updates";
 import type { Updates } from "./components/Updates";
 import { buildLine } from "./build";
@@ -31,7 +31,7 @@ import TransferDialog, { type TransferState } from "./components/TransferDialog"
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
 import { ended, runTransfer, sleep, waitJob } from "./jobs";
-import { buildForest, buildTree, crewOf, leadOf, ownersOf, rowLabel, type RepoNode } from "./tree";
+import { buildForest, buildTree, crewOf, indexTree, leadOf, ownersOf, type RepoNode } from "./tree";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
@@ -40,7 +40,7 @@ import QuickHacks from "./components/QuickHacks";
 import SideDock from "./components/SideDock";
 import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
 import { createConstructs } from "./constructStore";
-import { noteOf } from "./constructs";
+import { news, noteOf } from "./decisions";
 import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
@@ -206,6 +206,9 @@ export default function App() {
   });
   /** What the deck shows: ALL servers or the one picked on the tab. */
   const tree = createMemo(() => filterTree(fullTree(), shown() === "all" ? null : shown()));
+  // Two trees, two indexes; one while everything is shown (the same tree then).
+  const fullIndex = createMemo(() => indexTree(fullTree()));
+  const treeIndex = createMemo(() => (tree() === fullTree() ? fullIndex() : indexTree(tree())));
   const panesOf = (id: string) => fullTree()?.panes.filter((x) => serverOf(x.pane_id) === id).length ?? 0;
   const sections = createMemo((): SidebarSection[] =>
     shown() === "all" && connected().length > 1
@@ -241,15 +244,15 @@ export default function App() {
   const markStore = typeof localStorage === "undefined" ? undefined : localStorage;
   const [marks, setMarksRaw] = createSignal<Bookmark[]>(loadMarks(markStore));
   const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
-  const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullTree()?.panes ?? []));
-  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), t.panes)); }));
+  const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
+  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), fullIndex())); }));
   const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
   // Orchestrators (ADR 0011): who started whom, over every connected server.
   const forestAll = createMemo(() => buildForest(fullTree()));
   const owners = createMemo(() => ownersOf(forestAll()));
   /** What the sessions started by `pane` wait on: shown and answered in its chat. */
   const crewAsks = (pane: string) => crewOf(forestAll(), pane)
-    .map((w) => ({ paneId: w.id, name: rowLabel(w), asks: agentOf(w.id)?.asks ?? [] }))
+    .map((w) => ({ paneId: w.id, name: w.row, asks: agentOf(w.id)?.asks ?? [] }))
     .filter((w) => w.asks.length > 0);
 
   // ---- ACCOUNTS: the Claude accounts of the machine that owns the selected
@@ -1181,8 +1184,23 @@ export default function App() {
     if (sound && s.sound) { const a = sounds[sound]; a.currentTime = 0; a.play().catch(() => {}); }
     lastStatus = now;
   });
+  // The bots' questions (#121): each new one once, and one alert for all that came together; none while their panel is in view.
+  let toldBots: ReadonlyMap<string, ReadonlySet<string>> = new Map();
+  createEffect(() => {
+    const { told, fresh } = news(toldBots, bots.nodes());
+    toldBots = told;
+    if (!fresh.length) return;
+    untrack(() => {
+      const s = notifySettings();
+      if (!s.request || (document.hasFocus() && view() === "deck" && dock().open === "constructs")) return;
+      const [d] = fresh;
+      const { title, body } = fresh.length === 1 ? wording.alerts.decision(`${d.botName}${connected().length > 1 ? ` @ ${d.nodeName}` : ""}`, wording.decide.kinds[d.kind], d.ask.slice(0, 160)) : wording.alerts.decisions(fresh.length);
+      api.notify(title, body).catch(() => {});
+      if (s.sound) { sounds.request.currentTime = 0; sounds.request.play().catch(() => {}); }
+    });
+  });
   /** The offered session while it is open and in the shown scope. */
-  const offerShown = () => { const o = offer(); return o && tree()?.panes.some((x) => x.pane_id === o.pane) ? { ...o, name: paneName(tree(), o.pane) } : null; };
+  const offerShown = () => { const o = offer(); return o && treeIndex().panes.has(o.pane) ? { ...o, name: paneName(treeIndex(), o.pane) } : null; };
 
   const activeAccount = () => accounts()?.accounts.find((a) => a.active);
   let deckTab: HTMLButtonElement | undefined;
@@ -1258,9 +1276,9 @@ export default function App() {
     installNode: (id) => {
       if (updPhase()[id]?.state === "rebooting") return;
       setUpd(id, { state: "rebooting" });
-      // The download comes first: up to five minutes of it, then the reboot.
-      rebootRig((m) => api.machine<RigInfo>(id, m), sleep, 280, "deck.server.update.install")
-        .then(async (i) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored" }); await sleep(6000); if (updPhase()[id]?.state === "restored") setUpd(id); })
+      installOnRig((m) => api.machine<RigInfo>(id, m), sleep)
+        // What is to be told of the bots stays until the next look.
+        .then(async ({ bots, ...i }) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored", bots }); await sleep(6000); if (!bots && updPhase()[id]?.state === "restored") setUpd(id); })
         .catch((e) => setUpd(id, { state: "failed", error: String(e).replace(/^Error: /, "") }));
     },
     check: checkAll,
@@ -1397,9 +1415,9 @@ export default function App() {
       />
 
       <main class="main">
-        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} onNewTab={newTabOrPick}
+        <TabBar tree={tree()} selectedPane={currentPane()} onSelectPane={setSelectedPane} onTabMenu={tabMenu} menuOpen={!!menu()} onNewTab={newTabOrPick}
           marked={isMarked(marks(), currentPane())} onMark={toggleBookmark}
-          back={previous() ? paneName(tree(), previous()) : null} onBack={goBack}
+          back={previous() ? paneName(treeIndex(), previous()!) : null} onBack={goBack}
           offer={offerShown()} onOffer={selectPane} onDropOffer={() => setOffer(null)} />
         <Show when={currentPane()} fallback={<div class="empty">{wording.firstRun.noPane}</div>}>
           {(id) => (
@@ -1426,7 +1444,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
@@ -1467,7 +1485,7 @@ export default function App() {
           models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
           onClose={closePrefs} />
       </Reveal>
-      <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(); return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => setNewTabFor(null)} />; }}</Reveal>
+      <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(), opener = document.activeElement as HTMLElement | null; return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => { setNewTabFor(null); focusSoon(() => opener); }} />; }}</Reveal>
       <Reveal as="window" when={repoBox()}><NewRepoBox known={knownRepos()} onPick={openRepo} onClose={() => { setRepoBox(false); setMainIntent(false); }} check={checkFolder} create={createFolder}
         where={repoServerName()} remote={isRemote(repoTarget())} loading={isRemote(repoTarget()) && remoteFolders() === null}
         server={repoTarget()} cloneable={onDeckServer(repoTarget())} /></Reveal>

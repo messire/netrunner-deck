@@ -392,8 +392,10 @@ version = "0.1.0"
 dependencies = [
  "jiff",
  "libc",
+ "regex",
  "serde",
  "serde_json",
+ "sha2",
  "windows-sys",
 ]
 

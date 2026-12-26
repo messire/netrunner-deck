@@ -148,6 +148,16 @@ button is `role=radio` with `aria-checked`.
 - `color` keeps the colour a domain table gives its state (session and sync states).
 - The data's letter case is not changed, and a long name is cut with an ellipsis.
 
+## RunMark
+
+The state of a chat as a 12px mark: `RunMark` (`state`: a `CellState`, from `stateOf` in
+`src/orchestra.ts`) in the matrix's legend and in a bookmark. Its class is `RUN_MARK`, which the
+matrix's cells (buttons themselves) and the tree's state boxes take too; its word is `chatState` of
+the lexicon. States differ by shape as well as colour: executing filled, input required `!`, failed a
+cross, standby hollow, unknown dashed. The mark is `aria-hidden`; the control it stands in names the
+state. In a bookmark standby is drawn in `status-run-idle-soft`, which stands out on the panel by
+itself.
+
 ## Where they are used
 
 Archives, Loadout (catalogue and sync), Uplink, all Deck Config sections, the run
@@ -163,6 +173,35 @@ Left as they are, on purpose:
 - the QuickHacks card itself, the construct cards (`.ct`), the Daemons panel's tabs;
 - plain words that only look like marks: kinds in waiting rows, question headers,
   account plan, the chat's `summary`.
+
+## The bots' panel (#121)
+
+`Constructs.tsx` has three views under one `ChoiceGroup`: the list, the decisions with their number, the archive (only when a node's `features` name `life`).
+
+| Part | File |
+| --- | --- |
+| cards, menus, the boxes over the window | `Constructs.tsx` |
+| the list of decisions, one opened | `BotDecisions.tsx`; what is asked, in which order, whether it may be answered: `decisions.ts` |
+| details: about, tasks, records, history | `BotDetails.tsx` |
+| archive, one ended bot, the update report | `BotArchive.tsx` |
+| what a node says, sending an answer | `constructStore.ts`; types and pure rules: `constructs.ts` |
+
+Rules for whoever changes it:
+
+- **A command is for what the user saw.** A menu or box keeps an `Aim` (`aimAt`: node, bot, version, period) or a `snapshot` of the question, never a row of a `kept`
+  list: such a row is changed in place. Before a command goes out, `strayed` or `blockOf` compares it with the list; what changed is said and nothing is sent (#106).
+- `kept(list, key)` needs a key that every item has. The types check it: rows without one are matched by place and turn into their neighbours.
+- **Decisions are answered one at a time.** There is no "allow all". A row opens the box; the box starts at the exact call, not on a button; words written there
+  lock ALLOW ONCE. A second click of a double click does nothing.
+- More rights, unknown writes and a chat's question stand in the same list under their own name and lead to where they are settled. What waits for others is folded apart.
+- A node without contact: its bots are UNKNOWN, its questions stand under NO CONTACT, are not counted and cannot be answered.
+- A node does what its `features` name (`does`). Nothing else is offered there; an older server looks as before.
+- The strip shows how many bots failed (`!1`) and how many decisions wait (`?5`), each with words for screen readers.
+- A new decision raises one alert; several that came together raise one with their number, and none while the panel is in view (`news`). What was there when a node was
+  first heard is not told.
+
+To look at it: `?constructs=life` and the other kinds in `src/standin-life.ts`; every scene: `scripts/visual/scenarios-life.mjs`; what it does: `decision-*` and `bot-menu` in
+`scripts/visual/behaviour.mjs`.
 
 ## QuotaBar
 
@@ -241,7 +280,7 @@ veil is the root and the box its first child, so mount it through
 | `layer` | `app` (default), `over-panel` | `over-panel` sits above Deck Config |
 | `label` | string | makes it a named modal dialog (`role=dialog`, `aria-modal`) |
 | `busy` | boolean | holds off Esc and the backdrop (work that must not be left half done) |
-| `dismiss` | `click` (default), `press` | `press`: only a mouse press that starts on the veil closes (a selection dragged out of a field does not) |
+| `dismiss` | `click` (default), `press` | `press`: only a mouse press that starts on the veil closes (a selection dragged out of a field does not). Either way the second click of a double click is not one: it was meant for what opened the box |
 | `keys` | `window` (default), `box` | `window`: a capture listener on the window, so Esc works while the terminal has focus; `box`: only while focus is inside |
 | `keyStop` | `handled` (default), `all` | `all`: no key goes past the dialog; `handled`: only the keys it acted on |
 | `onEnter` | `(e) => boolean \| void` | Enter; return `false` to leave it alone (Shift+Enter, a checkbox) |
@@ -328,7 +367,7 @@ changed.
 | Popup outside press | ContextMenu, ServerMenu, Palette | what counts as inside | `listenOutsidePress` | all 3. The three menus stay apart: context menu with armed items and a submenu, the node menu (`role=menu`, focus moves), the filtering palette |
 | Node fold in Deck Config | Identities, ICE, Cyberware | error line on services | `NodeSection` `kind` | all 3. Connections' machine cards stay apart: a list of linked services with actions, not a fold |
 | Job progress | NewRepoBox clone, transfer dialogs | class name only (`.clone-progress` / `.xfer-progress`, the same rules) | `TaskProgress`, one class `.task-progress` | both. `QuotaBar` stays apart: a level with tiers and effects, not a task meter |
-| Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. Terminal tabs are documents (close, drag, status), not tab panels |
+| Tabs | TabBar, the view rail, Deck Config nav, Key Vault machines, CATALOGUE / SYNC, Daemons tabs | semantics from none to full ARIA, counts, look per place | — | apart: the shapes differ, and giving them one markup changes roles and attributes. The terminal tab strip is a `tablist` of buttons with one Tab stop (`choiceAfter`; the arrows move the focus, Enter or Space opens), without `tabpanel`: its tabs are open documents (close, status) shown in one pane view that is not theirs, so there is no panel to name with `aria-controls` |
 | Status pips and labels | tree, session map, chat header, daemons, links, sync pills | the same state has different colours per surface | — | apart; #18 names the paints by kind, not surface (`status-run-*`, `-soft`, `-emphasis`, `-faint`) |
 | Creation buttons | NEW RUN, NEW WORKTREE, OPEN REPOSITORY, `+` | glyph, shape, hover sweep per entity | — | apart on purpose (per-entity iconography); their tints are `create-*` tokens, the sweep lights `fx-scan-accent-soft` and the entity glows |
 | Pane headers | TerminalView, ChatView | status colours inline, popovers | — | apart: two places with different content; the inline colours go with #18 |

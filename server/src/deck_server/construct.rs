@@ -11,10 +11,14 @@ use serde_json::{json, Value};
 
 const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   help                          what a bot is made of: bot.json, the programs' input and output, examples
-  nodes                         every node Deck knows, what it can run, why not
-  list | show ID | history ID | files ID [--version N]
-  check DIR                     is the bot in DIR (bot.json + its files) valid, and can the node run it?
-  create DIR [--request KEY]    keep it there, stopped (the same KEY again: the same bot)
+  nodes [DIR]                   every node Deck knows, what it can run, why not, and which one to take
+                                (DIR: for the bot in it, and which nodes have the same or a similar one already);
+                                --prefer A,B: keep this order of the user's
+  list                          the bots of this one node (--node NAME: of that one)
+  show ID | history ID | files ID [--version N]
+  check DIR                     is the bot in DIR (bot.json + its files) valid, can the node run it, and which
+                                bots of that node do some of the same (`similar`)?
+  create DIR [--request KEY]    keep it there, stopped. The same again, or the same KEY: the same bot
   update ID DIR                 a new version from DIR, not running yet
   set ID FIELD=JSON...          change fields of its bot.json only, e.g. 'trigger={\"kind\":\"interval\",\"every_s\":300}'
   trial ID [--version N] [--event FILE] [--apply]
@@ -26,19 +30,54 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
                                 an event whose write is unknown: only after someone looked at the target
   drop ID KEY                   give up an event
   event ID FILE                 hand it an event
+  tasks ID                      the tasks of a bot with a queue: state, attempts, what they wait for
+  task ID KEY pause | resume | cancel | priority N
+                                one of them; a pause holds until resume, priority is 0 to 9 (9 first)
   move ID --to NAME             to another node; it goes on there where it stopped
-  delete ID [--confirm]         without --confirm: only what would be lost";
+  delete ID [--confirm]         without --confirm: only what would be lost
+  archive [WORDS...] [--before MS]
+                                the bots that ended, and how; show, history and files work for them too
+  restore ID                    bring one back: stopped, to be tried and started again
+  ledger [WORDS...] [--bot ID] [--task KEY] [--kind KIND] [--from MS] [--to MS] [--before SEQ] [--limit N]
+                                what bots did and why, the newest first
+  ledger [WORDS...] [--bot ID] [--task KEY] [--run RUN] [--kind KIND,...] [--thread T] [--artifact A]
+         [--from MS] [--to MS] [--before SEQ] [--limit N]
+                                what bots did and why, the newest first; --bots: every bot it knows, also those gone
+  context [ID] [--task KEY]     what is known of a bot or one of its tasks: goal, facts, attempts, results, next step.
+                                Without ID, in a bot's run: of that run. The bot need not be there any more
+  postmortem ID                 Claude looks back on what went wrong and what to do otherwise; waits for it
+  backup list | now             the copies of all bots and the ledger; make one
+  backup verify [NAME]          can it be read back, and is it like what is here?
+  backup restore NAME [--bot ID] [--confirm]
+                                bring back what is missing or broken here, stopped; without --confirm: only what it would do.
+                                backup also works while no server runs; --from FOLDER: the copies of another node
+  note KIND TEXT [--way W --conditions C] [--data JSON] [--thread T] [--artifact A] [--action A]
+                                in a bot's run: write it down there; KIND: fact, hypothesis, attempt (needs --way
+                                and --conditions), decision, result, next
+  note hold H-N [--advice A] [--consequence C] [--thread T]
+                                in a bot's run: what you advise the user about what is held, and what waits meanwhile
+  migration                     what became of the bots of before when this server learned more: before, after, why
+  holds [--bot ID]              what waits for the user (only the user answers, in Deck)";
 
 #[derive(Default)]
 struct Args {
     words: Vec<String>,
     node: Option<String>,
     to: Option<String>,
+    from: Option<String>,
+    bots: bool,
     request: Option<String>,
+    prefer: Option<String>,
     event: Option<String>,
     version: Option<u64>,
     apply: bool,
     confirm: bool,
+    /// What `ledger` and `note` hand on as it is, by the name of the parameter.
+    more: serde_json::Map<String, Value>,
+}
+
+fn number(name: &str, text: String) -> Result<u64, String> {
+    text.parse().map_err(|_| format!("{name} needs a number"))
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -53,7 +92,23 @@ fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--node" => out.node = Some(value()?),
             "--to" => out.to = Some(value()?),
+            "--from" => out.from = Some(value()?),
+            "--bots" => out.bots = true,
+            "--bot" | "--task" | "--run" | "--kind" | "--way" | "--conditions" | "--thread"
+            | "--artifact" | "--action" | "--advice" | "--consequence" => {
+                out.more.insert(arg[2..].into(), json!(value()?));
+            }
+            "--before" | "--limit" => {
+                let n: u64 = number(arg, value()?)?;
+                out.more.insert(arg[2..].into(), json!(n));
+            }
+            "--data" => {
+                let data: Value =
+                    serde_json::from_str(&value()?).map_err(|e| format!("--data: {e}"))?;
+                out.more.insert("data".into(), data);
+            }
             "--request" => out.request = Some(value()?),
+            "--prefer" => out.prefer = Some(value()?),
             "--event" => out.event = Some(value()?),
             "--version" => {
                 out.version = Some(value()?.parse().map_err(|_| "--version needs a number")?)
@@ -88,15 +143,26 @@ fn send(method: &str, params: Value) -> Result<Value, String> {
     Ok(reply["result"].clone())
 }
 
+/// Who asks: the pane, else the bot whose run this is, with its token.
+fn whose() -> (Option<String>, Option<(String, String)>) {
+    let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
+        .ok()
+        .filter(|p| !p.is_empty());
+    let run = deck_constructs::runs::here().filter(|_| pane.is_none());
+    (pane, run)
+}
+
 /// On this server, or on `node` through Deck.
 fn call(node: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
     match node {
         None => send(method, params),
         Some(n) => {
             let wait_s = if method == "move" { 300 } else { 60 };
+            let (pane, run) = whose();
             send(
                 "relay.ask",
-                json!({ "node": n, "method": method, "params": params, "wait_s": wait_s }),
+                json!({ "node": n, "method": method, "params": params, "wait_s": wait_s,
+                    "pane": pane, "run": run.map(|(_, token)| token) }),
             )
         }
     }
@@ -171,13 +237,26 @@ fn answer(a: &Args) -> Result<Value, String> {
     };
     let command = word(0, "a command")?;
     match command.as_str() {
-        "nodes" => match send("nodes", json!({})) {
-            // No Deck: still this node.
-            Err(e) if e.starts_with("no_deck") => Ok(
-                json!({ "nodes": [{ "here": true, "online": true, "node": send("node", json!({}))? }], "note": e }),
-            ),
-            r => r,
-        },
+        "nodes" => {
+            if let Some(order) = &a.prefer {
+                if whose().1.is_some() {
+                    return Err("the order of the nodes is the user's to say, not a bot's".into());
+                }
+                let nodes: Vec<String> = (order.split(','))
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                deck_constructs::settings::Settings::prefer(
+                    &crate::api::construct::settings_file(),
+                    &nodes,
+                )?;
+            }
+            let spec = match a.words.get(1) {
+                Some(dir) => Some(package(dir)?.0),
+                None => None,
+            };
+            send("nodes", json!({ "spec": spec }))
+        }
         "list" => call(node, "list", json!({})),
         "show" => call(node, "get", json!({ "id": id()? })),
         "history" => call(node, "history", json!({ "id": id()? })),
@@ -188,20 +267,100 @@ fn answer(a: &Args) -> Result<Value, String> {
         }
         "create" => {
             let (spec, files) = package(&word(1, "DIR")?)?;
-            let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR).ok();
-            // Without a key of its own: this chat and this name are the request.
-            let request = a.request.clone().unwrap_or_else(|| {
-                format!(
+            let (pane, run) = whose();
+            let maker = match &run {
+                Some((bot, _)) => Some(format!("bot:{bot}")),
+                None => pane.clone(),
+            };
+            // Without a key of its own the bot itself is the request, whoever
+            // asks. Contract 1 goes on as it was: this chat (or bot) and the name.
+            let by_itself = a.request.is_none() && spec["contract"] != 1;
+            let request = match &a.request {
+                Some(key) => key.clone(),
+                None if by_itself => {
+                    let spec = deck_constructs::spec::Spec::parse(spec.clone())
+                        .map_err(|e| format!("invalid_params: {e}"))?;
+                    deck_constructs::place::request_key(&spec)
+                }
+                None => format!(
                     "{}:{}",
-                    pane.as_deref().unwrap_or("shell"),
+                    maker.as_deref().unwrap_or("shell"),
                     spec["name"].as_str().unwrap_or("")
-                )
-            });
-            call(
+                ),
+            };
+            let mut params = json!({ "request_id": request, "by_itself": by_itself,
+                "made_by": maker, "spec": spec, "files": files });
+            // On another node there is no such run: see `relay.ask`.
+            if node.is_none() {
+                params["run"] = json!(run.map(|(_, token)| token));
+                params["pane"] = json!(pane);
+            }
+            call(node, "create", params)
+        }
+        "archive" => {
+            let mut params = a.more.clone();
+            params.insert("query".into(), json!(a.words[1..].join(" ")));
+            call(node, "archive.list", Value::Object(params))
+        }
+        "restore" => call(
+            node,
+            "archive.restore",
+            json!({ "id": id()?, "revision": revision()? }),
+        ),
+        "ledger" if a.bots => call(node, "ledger.bots", json!({})),
+        "context" => {
+            let (pane, run) = whose();
+            let v = call(
                 node,
-                "create",
-                json!({ "request_id": request, "made_by": pane, "spec": spec, "files": files }),
-            )
+                "ledger.context",
+                json!({ "id": a.words.get(1), "task": a.more.get("task"), "pane": pane,
+                    "run": run.filter(|_| a.words.len() < 2).map(|(_, token)| token) }),
+            )?;
+            // For a reader: as it is, not as JSON.
+            println!("{}", v["text"].as_str().unwrap_or(""));
+            Ok(Value::Null)
+        }
+        "postmortem" => {
+            let mut v = call(node, "postmortem", json!({ "id": id()? }))?;
+            let until = Instant::now() + Duration::from_secs(900);
+            while matches!(v["state"].as_str(), Some("queued" | "running"))
+                && v["error"].is_null()
+                && Instant::now() < until
+            {
+                std::thread::sleep(Duration::from_secs(1));
+                v = call(node, "postmortem", json!({ "id": id()?, "look": true }))?;
+            }
+            Ok(v)
+        }
+        "backup" => backup(a, node),
+        "ledger" => {
+            let mut params = a.more.clone();
+            if let Some(from) = &a.from {
+                params.insert("from_ms".into(), json!(number("--from", from.clone())?));
+            }
+            params.insert("query".into(), json!(a.words[1..].join(" ")));
+            if let Some(to) = &a.to {
+                params.insert("to_ms".into(), json!(number("--to", to.clone())?));
+            }
+            call(node, "ledger.search", Value::Object(params))
+        }
+        "migration" => call(node, "migration.get", json!({})),
+        "holds" => call(node, "hold.list", json!({ "id": a.more.get("bot") })),
+        "note" => {
+            let (pane, run) = whose();
+            let mut params = a.more.clone();
+            if word(1, "KIND")? == "hold" {
+                params.insert("hold".into(), json!(word(2, "H-N")?));
+                params.insert("run".into(), json!(run.map(|(_, token)| token)));
+                params.insert("pane".into(), json!(pane));
+                return send("hold.note", Value::Object(params));
+            }
+            params.insert("kind".into(), json!(word(1, "KIND")?));
+            word(2, "TEXT")?;
+            params.insert("text".into(), json!(a.words[2..].join(" ")));
+            params.insert("run".into(), json!(run.map(|(_, token)| token)));
+            params.insert("pane".into(), json!(pane));
+            send("ledger.note", Value::Object(params))
         }
         "update" => {
             let (spec, files) = package(&word(2, "DIR")?)?;
@@ -270,6 +429,18 @@ fn answer(a: &Args) -> Result<Value, String> {
             "event",
             json!({ "id": id()?, "event": read_json(&word(2, "FILE")?)? }),
         ),
+        "tasks" => call(node, "task.list", json!({ "id": id()? })),
+        "task" => {
+            let action = word(3, "pause, resume, cancel or priority")?;
+            let value = (action == "priority")
+                .then(|| number("priority", word(4, "0 to 9")?))
+                .transpose()?;
+            call(
+                node,
+                "task.set",
+                json!({ "id": id()?, "key": word(2, "KEY")?, "action": action, "value": value }),
+            )
+        }
         "move" => {
             let to = a.to.clone().ok_or("--to NAME is missing")?;
             // Deck carries it, also from here.
@@ -284,6 +455,42 @@ fn answer(a: &Args) -> Result<Value, String> {
     }
 }
 
+fn backup(a: &Args, node: Option<&str>) -> Result<Value, String> {
+    let name = a.words.get(2);
+    let (method, params) = match a.words.get(1).map(String::as_str) {
+        Some("list") | None => ("backup.list", json!({ "from": a.from })),
+        Some("now") => ("backup.now", json!({})),
+        Some("verify") => ("ledger.verify", json!({ "name": name, "from": a.from })),
+        Some("restore") => {
+            let name = name.ok_or("NAME is missing: `backup list` has them")?;
+            let (pane, run) = whose();
+            (
+                "backup.restore",
+                json!({ "name": name, "from": a.from, "id": a.more.get("bot"), "confirm": a.confirm,
+                    "pane": pane, "run": run.map(|(_, token)| token) }),
+            )
+        }
+        Some(other) => return Err(format!("backup {other} is not known\n{USAGE}")),
+    };
+    if node.is_some() || crate::running() {
+        return call(node, method, params);
+    }
+    use crate::api::construct::{owner, root, settings_file};
+    if whose().1.is_some() {
+        return Err("a bot's run does this only through its server".into());
+    }
+    let now = deck_accounts::now_ms();
+    deck_constructs::backup::offline(
+        &root(),
+        Some(&settings_file()),
+        &owner(),
+        method,
+        &params,
+        now,
+    )?
+    .map_err(|(code, why)| format!("{code}: {why}"))
+}
+
 /// `deck-server construct ...`; returns the exit code.
 pub(crate) fn run(args: &[String]) -> i32 {
     if args.is_empty() || args[0] == "help" || args[0] == "--help" {
@@ -291,10 +498,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
         return 0;
     }
     match parse(args).and_then(|a| answer(&a)) {
+        Ok(Value::Null) => 0,
         Ok(v) => {
             println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default());
             // A trial that failed is an answer, but not a success.
-            i32::from(v["trial"]["state"] == "failed" && args[0] == "trial")
+            i32::from(
+                (v["trial"]["state"] == "failed" && args[0] == "trial")
+                    || (v["ok"] == false && args[0] == "backup"),
+            )
         }
         Err(e) => {
             eprintln!("{e}");

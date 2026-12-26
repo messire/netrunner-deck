@@ -1,6 +1,6 @@
 import type { Agent, AgentStatus, Pane, Role, Tab, Tree, Workspace } from "./api";
 import { serverOf } from "./servers";
-import { sessionLabel } from "./tree";
+import { indexTree, labelOf, type TreeIndex } from "./tree";
 
 /**
  * RUNS › ORCHESTRATORS (#50–#52): the model behind the MAIN cards, their
@@ -77,26 +77,21 @@ export function countOf(chats: Chat[]): Counts {
   return n;
 }
 
-/** The chats of a tree: panes with an agent (a plain shell is not a chat; DAEMONS are not panes). */
-export function chatsOf(t: Tree | undefined): Map<string, Chat> {
+/** The chats of a tree: panes with an agent (a plain shell is not a chat; DAEMONS are not panes). `ix`: the index of `t`, when the caller has it. */
+export function chatsOf(t: Tree | undefined, ix: TreeIndex = indexTree(t)): Map<string, Chat> {
   const out = new Map<string, Chat>();
   if (!t) return out;
-  const agents = new Map(t.agents.map((a) => [a.pane_id, a] as const));
   const roles = new Map<string, Role>((t.roles ?? []).map((r) => [r.pane_id, r] as const));
-  const tabs = new Map(t.tabs.map((x) => [x.tab_id, x] as const));
   const spaces = new Map(t.workspaces.map((w) => [w.workspace_id, w] as const));
-  const perTab = new Map<string, number>();
-  for (const p of t.panes) perTab.set(p.tab_id, (perTab.get(p.tab_id) ?? 0) + 1);
   for (const pane of t.panes) {
-    const agent = agents.get(pane.pane_id) ?? null;
+    const agent = ix.agents.get(pane.pane_id) ?? null;
     if (!agent && !pane.agent) continue;
     const role = roles.get(pane.pane_id);
     const status: AgentStatus = agent?.agent_status ?? pane.agent_status ?? "unknown";
-    const tab = tabs.get(pane.tab_id) ?? null;
     out.set(pane.pane_id, {
-      id: pane.pane_id, pane, agent, tab, workspace: spaces.get(pane.workspace_id) ?? null, status,
+      id: pane.pane_id, pane, agent, tab: ix.tabs.get(pane.tab_id) ?? null, workspace: spaces.get(pane.workspace_id) ?? null, status,
       state: stateOf(status, role?.failed === true),
-      label: perTab.get(pane.tab_id) === 1 && tab ? tab.label : sessionLabel(pane, agent),
+      label: labelOf(ix, pane),
       main: role?.main === true,
       owner: null,
       orphan: false,

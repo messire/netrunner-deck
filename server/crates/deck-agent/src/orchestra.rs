@@ -54,14 +54,19 @@ that goes on with what an open worker of yours did: `work send ID` to that worke
 at once, without looking into it first, with all the worker needs to know, then tell the user \
 in one sentence of at most 15 words what was handed on and end your turn (one task is two messages in this chat: this one \
 and the worker's result): not what the task is about, \
-what the worker will check or what comes next. A wish for something watched or repeated without the \
-user (every minute, each new message, whenever X) is a construct (bot): one worker builds, tries and starts it, \
-or repairs or rewrites it, and begins with `deck-server construct help`. The bots that exist you \
+what the worker will check or what comes next. One look now is a task like any other. A wish for something watched or \
+repeated without the user (every minute, each new message, whenever X, until X happened, for a week) is a construct (bot): \
+hand it to one worker, the wish word for word; it begins with `deck-server construct help` and decides by that alone, \
+also whether a bot that exists is extended, on which node and for how long it lives. So does a wish that comes from the \
+window of the bots. A worker also repairs or rewrites one. The bots that exist you \
 manage yourself with `deck-server construct`: list, why one failed, period, pause, move, delete; ask which one \
 when a name fits several nodes, and before a delete say what is lost. Yourself you otherwise only run `deck-server work`, plan, answer \
 from what is already in this conversation, and put workers' results together. Do not use your \
 built-in subagents instead of workers. Only when the user asks you to do something yourself, \
-do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
+do it. That you did the last tasks yourself is no reason to do the next one. Start as many workers as there are \
+independent parts, and go on with each result as it comes: never wait for all of them when one lets you go on. When a \
+result needs a critic, one worker checks it against what the task asked and nothing else; after the fixes it checks exactly \
+its findings, with no new ones, and then it is over. You need not block in `work wait`: when \
 a worker is done with what you gave it, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
 The user \
@@ -323,16 +328,22 @@ pub struct Limits {
     pub cycles: u32,
     /// How deep workers may start workers (a chat nobody started is 0).
     pub depth: u32,
-    /// Workers that work at the same time on this server.
-    pub workers: u32,
+    /// Workers that work at the same time on this server, when the user set a
+    /// number. Without one nothing counts them: from [`FREELY`] on, one more
+    /// starts only while the node is not overloaded.
+    pub workers: Option<u32>,
 }
+
+/// So many workers may work whatever the node's load is: a user who builds
+/// something can still hand on a task.
+pub const FREELY: usize = 8;
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             cycles: 10,
             depth: 3,
-            workers: 8,
+            workers: None,
         }
     }
 }
@@ -343,17 +354,16 @@ impl Limits {
         let v: Value = text
             .and_then(|t| serde_json::from_str(t).ok())
             .unwrap_or(Value::Null);
-        let n = |k: &str, min: u64, default: u32| {
+        let n = |k: &str, min: u64| {
             v.get(k)
                 .and_then(Value::as_u64)
                 .filter(|n| *n >= min)
                 .map(|n| n.min(10_000) as u32)
-                .unwrap_or(default)
         };
         Limits {
-            cycles: n("cycles", 1, d.cycles),
-            depth: n("depth", 0, d.depth),
-            workers: n("workers", 1, d.workers),
+            cycles: n("cycles", 1).unwrap_or(d.cycles),
+            depth: n("depth", 0).unwrap_or(d.depth),
+            workers: n("workers", 1),
         }
     }
 
@@ -373,12 +383,12 @@ impl Limits {
             }
         }
         let now = Limits::from_file(Some(&v.to_string()));
-        for (key, n) in [
-            ("cycles", now.cycles),
-            ("depth", now.depth),
-            ("workers", now.workers),
-        ] {
-            v[key] = json!(n);
+        v["cycles"] = json!(now.cycles);
+        v["depth"] = json!(now.depth);
+        // A number nobody set must not become one by writing another.
+        match now.workers {
+            Some(n) => v["workers"] = json!(n),
+            None => v["workers"] = Value::Null,
         }
         serde_json::to_string_pretty(&v).unwrap_or_default()
     }
@@ -403,6 +413,43 @@ fn pair_key(owner: &str, worker: &str) -> String {
     format!("{owner}\t{worker}")
 }
 
+/// How the owner of a worker is written when a bot's run started it
+/// (ADR 0016): no pane, so it gets no signals and shows in no chat.
+const BOT_OWNER: &str = "bot:";
+
+pub fn bot_owner(bot: &str) -> String {
+    format!("{BOT_OWNER}{bot}")
+}
+
+pub fn is_bot(owner: &str) -> bool {
+    owner.starts_with(BOT_OWNER)
+}
+
+/// The run of a bot that started a session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BotRun {
+    pub bot: String,
+    pub version: u32,
+    pub task: Option<String>,
+    pub run: String,
+}
+
+impl BotRun {
+    pub fn to_json(&self) -> Value {
+        json!({ "bot": self.bot, "version": self.version, "task": self.task, "run": self.run })
+    }
+
+    fn from_json(v: &Value) -> Option<BotRun> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(BotRun {
+            bot: s("bot")?,
+            version: v.get("version").and_then(Value::as_u64).unwrap_or(0) as u32,
+            task: s("task"),
+            run: s("run")?,
+        })
+    }
+}
+
 /// Everything the server keeps about orchestration, as one journal file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
@@ -415,6 +462,10 @@ pub struct State {
     /// worker does next, the user asked of it in its own chat: the owner
     /// hears nothing of that.
     pub settled: BTreeSet<String>,
+    /// worker pane → the bot's run that started it, beside its owner.
+    pub bots: BTreeMap<String, BotRun>,
+    /// Sessions that worked for a bot until the user wrote in them.
+    pub taken: BTreeSet<String>,
 }
 
 impl State {
@@ -441,6 +492,10 @@ impl State {
                 s.settled.insert(w.to_string());
             }
         }
+        let taken = v.get("taken").and_then(Value::as_array);
+        for w in taken.into_iter().flatten().filter_map(Value::as_str) {
+            s.taken.insert(w.to_string());
+        }
         for (w, o) in v
             .get("owners")
             .and_then(Value::as_object)
@@ -449,6 +504,16 @@ impl State {
         {
             if let Some(o) = o.as_str() {
                 s.owners.insert(w.clone(), o.to_string());
+            }
+        }
+        for (w, b) in v
+            .get("bots")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(b) = BotRun::from_json(b) {
+                s.bots.insert(w.clone(), b);
             }
         }
         for e in v
@@ -496,7 +561,46 @@ impl State {
             "events": self.events.iter().map(Event::to_json).collect::<Vec<_>>(),
             "cycles": cycles,
             "settled": self.settled,
+            "taken": self.taken,
+            "bots": self.bots.iter().map(|(w, b)| (w.clone(), b.to_json())).collect::<serde_json::Map<_, _>>(),
         })
+    }
+
+    /// The bot's run `pane` works for: it, or whoever started its starter.
+    pub fn bot_of(&self, pane: &str) -> Option<&BotRun> {
+        let mut at = pane;
+        for _ in 0..64 {
+            if let Some(b) = self.bots.get(at) {
+                return Some(b);
+            }
+            at = self.owners.get(at)?;
+        }
+        None
+    }
+
+    /// The bot whose user a question of `pane` goes to: as [`Self::bot_of`],
+    /// but not where the user writes, nor in what was opened from there.
+    pub fn asks_for(&self, pane: &str) -> Option<&BotRun> {
+        let mut at = pane;
+        for _ in 0..64 {
+            if self.taken.contains(at) {
+                return None;
+            }
+            if let Some(b) = self.bots.get(at) {
+                return Some(b);
+            }
+            at = self.owners.get(at)?;
+        }
+        None
+    }
+
+    /// Every session that works for `bot`.
+    pub fn panes_of(&self, bot: &str) -> Vec<String> {
+        self.owners
+            .keys()
+            .filter(|w| self.bot_of(w).is_some_and(|b| b.bot == bot))
+            .cloned()
+            .collect()
     }
 
     /// Whether the worker's owner waits for a result of it.
@@ -652,6 +756,8 @@ impl State {
         self.mains.remove(pane);
         self.owners.remove(pane);
         self.settled.remove(pane);
+        self.bots.remove(pane);
+        self.taken.remove(pane);
         self.events.retain(|e| e.owner != pane);
         self.cycles.retain(|k, _| {
             k.split_once('\t')
@@ -685,14 +791,16 @@ impl State {
     }
 
     /// The user wrote in `pane`: its rounds with its own workers start
-    /// again, and so do its owner's rounds with it.
+    /// again, and so do its owner's rounds with it. A bot's session is the
+    /// user's chat from now on ([`Self::asks_for`]).
     pub fn user_wrote(&mut self, pane: &str) -> bool {
         let before = self.cycles.len();
         self.cycles.retain(|k, _| {
             k.split_once('\t')
                 .is_some_and(|(o, w)| o != pane && w != pane)
         });
-        self.cycles.len() != before
+        let taken = self.bot_of(pane).is_some() && self.taken.insert(pane.to_string());
+        taken || self.cycles.len() != before
     }
 
     /// The workers `owner` may not write to until the user does.
@@ -916,7 +1024,7 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=560).contains(&words), "{words} words");
+        assert!((60..=720).contains(&words), "{words} words");
         assert!(
             p.contains(SIGNAL_TAG)
                 && p.contains(SILENT_TAG)
@@ -1289,7 +1397,7 @@ mod tests {
             Limits {
                 cycles: 10,
                 depth: 3,
-                workers: 8
+                workers: None
             }
         );
         let l = Limits::from_file(Some(r#"{"cycles":3,"depth":0,"workers":0}"#));
@@ -1298,7 +1406,7 @@ mod tests {
             Limits {
                 cycles: 3,
                 depth: 0,
-                workers: 8
+                workers: None
             }
         );
         let out = Limits::updated_file(Some(r#"{"cycles":3,"note":"x"}"#), &json!({"workers": 2}));
@@ -1311,6 +1419,9 @@ mod tests {
             ),
             (Some(3), Some(2), Some("x"))
         );
+        // 0 takes the number away again.
+        let out = Limits::updated_file(Some(&out), &json!({"workers": 0}));
+        assert_eq!(Limits::from_file(Some(&out)).workers, None);
     }
 
     #[test]

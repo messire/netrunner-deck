@@ -1,23 +1,29 @@
 //! `deck-server guard`: the `PreToolUse` hook every headless `claude` gets
 //! (ADR 0009). Claude Code writes the call as JSON on stdin; this asks the
 //! server of the pane (`deck.guard.check`, `HERDR_SOCKET_PATH`, the caller
-//! in `HERDR_PANE_ID`) and prints its decision as hook output. No rule
+//! in `HERDR_PANE_ID`, or the bot's run in `DECK_CONSTRUCT_RUN`) and prints its decision as hook output. No rule
 //! matched: nothing is printed, so Claude Code decides as it would anyway.
 //!
 //! If the server cannot be reached the same rules are read from this
 //! machine's `guards.json` and applied without the lock. The hook never
-//! fails the call by itself: a broken input lets it pass.
+//! fails the call by itself: a broken input lets it pass. A bot's call that
+//! needs the user is refused then, and written down for the engine of the
+//! bots (`deck_constructs::hold::spool`).
 
 use std::io::Read;
 
 use deck_agent::guard;
+use deck_constructs::hold::{self, Spooled};
 use serde_json::{json, Value};
 
-fn ask_server(pane: Option<&str>, tool: &str, input: &Value) -> Option<Value> {
+fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) -> Option<Value> {
     let line = json!({
         "id": "deck-guard",
         "method": "deck.guard.check",
-        "params": { "pane_id": pane, "tool_name": tool, "tool_input": input },
+        "params": {
+            "pane_id": pane, "bot": run.map(|r| &r.0), "run": run.map(|r| &r.1), "tool_name": call["tool_name"], "tool_input": call["tool_input"],
+            "cwd": call["cwd"], "session_id": call["session_id"],
+        },
     })
     .to_string();
     let reply: Value = serde_json::from_str(&crate::send_line(&line)?).ok()?;
@@ -42,6 +48,35 @@ fn verdict_of(v: &Value) -> guard::Verdict {
     }
 }
 
+/// Writes a bot's call down for the engine that is not there. `false`: the
+/// call is no bot's. The journal of ADR 0011 tells that of a pane.
+fn spool(pane: Option<String>, call: &Value, input: &Value, asks: &guard::Verdict) -> bool {
+    let own = deck_constructs::runs::whose();
+    let pane = pane.filter(|_| own.is_none());
+    let behind = || crate::api::construct::asks_for(pane.as_deref()?);
+    let Some(run) = own.or_else(behind) else {
+        return false;
+    };
+    let text = |name: &str| call[name].as_str().unwrap_or_default().to_string();
+    let kept = hold::spool(
+        &crate::api::construct::root(),
+        &Spooled {
+            run,
+            pane,
+            tool: text("tool_name"),
+            input: input.clone(),
+            cwd: call["cwd"].as_str().map(str::to_string),
+            rule: asks.rule.clone().unwrap_or_default(),
+            reason: asks.risk().into(),
+        },
+    );
+    if let Err(e) = kept {
+        // The same call in a minute is held all the same.
+        eprintln!("{e}");
+    }
+    true
+}
+
 /// `deck-server guard`; returns the exit code (always 0).
 pub(crate) fn run() -> i32 {
     let mut raw = String::new();
@@ -58,9 +93,30 @@ pub(crate) fn run() -> i32 {
     let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .ok()
         .filter(|p| !p.is_empty());
-    let verdict = match ask_server(pane.as_deref(), tool, &input) {
-        Some(reply) => verdict_of(&reply),
-        None => guard::check(&crate::api::guard::config(), tool, &input, false),
+    let run = deck_constructs::runs::here();
+    let verdict = match ask_server(pane.as_deref(), run.as_ref(), &call) {
+        Some(reply) => {
+            let verdict = verdict_of(&reply);
+            if reply["spool"] == json!(true) {
+                spool(pane, &call, &input, &verdict);
+            }
+            verdict
+        }
+        None => {
+            let who = match &run {
+                Some((bot, _)) => {
+                    crate::api::guard::of_run(crate::api::construct::as_before(bot, None))
+                }
+                None => guard::Who::Chat,
+            };
+            let verdict = guard::check_for(who, &crate::api::guard::config(), tool, &input, false);
+            let asks = verdict.action == Some(guard::Action::Ask);
+            if asks && spool(pane, &call, &input, &verdict) {
+                crate::api::guard::away(&verdict)
+            } else {
+                verdict
+            }
+        }
     };
     if let Some(out) = guard::hook_output(&verdict) {
         println!("{out}");

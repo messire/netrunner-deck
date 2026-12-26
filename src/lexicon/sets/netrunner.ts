@@ -16,6 +16,8 @@ export const netrunner: Vocabulary = {
     daemon: ["DAEMON", "DAEMONS"],
     /** A bot a node runs by itself (#67). */
     construct: ["CONSTRUCT", "CONSTRUCTS"],
+    /** One piece of a bot's work, in its queue (#121). */
+    task: ["GIG", "GIGS"],
     loadout: ["LOADOUT", "LOADOUTS"],
     link: ["LINK", "LINKS"],
     quickhack: ["QUICKHACK", "QUICKHACKS"],
@@ -58,6 +60,10 @@ export const netrunner: Vocabulary = {
     persona: "PERSONA",
     /** Theme, colour mode and lexicon: how the deck looks and speaks (Kiroshi optics). Approved by the owner 2026-12-16. */
     appearance: "OPTICS",
+    /** What waits for the user's word (#121). */
+    decisions: "YOUR CALL",
+    /** What the bots did and why, kept by their node. */
+    ledger: "MEMORY",
   }),
 
   verbs: {
@@ -92,6 +98,8 @@ export const netrunner: Vocabulary = {
     synced: "SYNCED", depleted: "DEPLETED",
     /** Not a state anyone reported: shown as it is. */
     unknown: "UNKNOWN",
+    /** How a construct's life ended (#121). */
+    succeeded: "GIG DONE", calledOff: "CALLED OFF", expired: "OUT OF TIME", replaced: "REPLACED",
   },
 
   phrases: {
@@ -123,5 +131,7 @@ export const netrunner: Vocabulary = {
     memoryDefrag: "MEMORY DEFRAG",
     /** Decorative sign in the tab bar. */
     afterlife: "AFTERLIFE",
+    /** No bot waits for the user. */
+    allQuiet: "ALL QUIET, CHOOM",
   },
 };

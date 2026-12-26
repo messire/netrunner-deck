@@ -44,6 +44,30 @@ describe("dialog keys", () => {
     dialogKey(own, { ...r, stop: "all" });
     expect([own.prevented, own.stopped]).toEqual([0, 1]);
   });
+  it("the repeats of a held Enter are swallowed: no action, no press of the focused button", () => {
+    let n = 0;
+    const enter = () => { n++; }, ctrlEnter = () => { n++; return true; };
+    const area = { tagName: "TEXTAREA" } as unknown as EventTarget, button = { tagName: "BUTTON" } as unknown as EventTarget;
+    const held: [KeyLike & { prevented: number; stopped: number }, Partial<DialogKeyRules>][] = [
+      [key("Enter", { repeat: true }), { enter }],
+      [key("Enter", { repeat: true, target: area }), { enter }],
+      [key("Enter", { repeat: true, target: button }), {}],
+      [key("Enter", { repeat: true, target: area, ctrlKey: true }), { other: ctrlEnter }],
+    ];
+    for (const [e, over] of held) {
+      dialogKey(e, rules(over).r);
+      expect([n, e.prevented, e.stopped]).toEqual([0, 1, 1]);
+    }
+    dialogKey(key("Enter", { repeat: false }), rules({ enter }).r);
+    expect(n).toBe(1);
+  });
+  it("a held Enter that writes newlines in a text area goes on repeating", () => {
+    const target = { tagName: "TEXTAREA" } as unknown as EventTarget;
+    const plain = key("Enter", { repeat: true, target }), shift = key("Enter", { repeat: true, shiftKey: true, target });
+    expect(dialogKey(plain, rules().r)).toBe(false);
+    expect(dialogKey(shift, rules({ enter: (e) => (e.shiftKey ? false : undefined) }).r)).toBe(false);
+    expect([plain.prevented, shift.prevented]).toEqual([0, 0]);
+  });
   it("without an Enter action, Enter is not acted on", () => {
     const { r } = rules();
     const e = key("Enter");
@@ -116,6 +140,7 @@ describe("dialog backdrop", () => {
   });
   it("`press`: only a press that starts on the veil itself (a selection dragged out of a field does not close)", () => {
     expect(backdropCloses("press", { type: "mousedown", target: veil, currentTarget: veil }, false)).toBe(true);
+    expect((["click", "press"] as const).map((how) => backdropCloses(how, { type: how === "click" ? "click" : "mousedown", target: veil, currentTarget: veil, detail: 2 }, false))).toEqual([false, false]);
     expect(backdropCloses("press", { type: "mousedown", target: box, currentTarget: veil }, false)).toBe(false);
     expect(backdropCloses("press", { type: "click", target: veil, currentTarget: veil }, false)).toBe(false);
     expect(backdropCloses("press", { type: "mousedown", target: veil, currentTarget: veil }, true)).toBe(false);

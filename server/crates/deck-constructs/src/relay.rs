@@ -38,8 +38,37 @@ pub struct Relay {
 /// A Deck may do these for an agent on another node. The user's own word
 /// (`approve`) never comes from an agent.
 const ALLOWED: &[&str] = &[
-    "node", "list", "get", "history", "files", "check", "create", "update", "trial", "start",
-    "pause", "stop", "retry", "resolve", "drop", "use", "delete", "event", "move",
+    "node",
+    "list",
+    "get",
+    "history",
+    "files",
+    "check",
+    "create",
+    "update",
+    "trial",
+    "start",
+    "pause",
+    "stop",
+    "retry",
+    "resolve",
+    "drop",
+    "use",
+    "delete",
+    "event",
+    "move",
+    "ledger.search",
+    "archive.list",
+    "archive.restore",
+    "hold.list",
+    "ledger.bots",
+    "ledger.context",
+    "ledger.verify",
+    "backup.list",
+    "migration.get",
+    "postmortem",
+    "task.list",
+    "task.set",
 ];
 
 impl Relay {
@@ -152,6 +181,35 @@ impl Relay {
             )),
         }
     }
+
+    /// Puts the bots that each other node has now into `nodes`: what Deck told
+    /// may be most of a minute old. A node that does not answer keeps those,
+    /// and `bots_old` says why.
+    pub fn bots_now(&self, nodes: &mut Value, at_most: Duration) {
+        let ask = |n: &mut Value| {
+            let name = n["name"].as_str().unwrap_or("").to_string();
+            match self.ask(&name, "node", json!({}), at_most) {
+                Ok(now) => n["node"]["bots"] = now["bots"].clone(),
+                Err((code, why)) => {
+                    let why = if code == "timeout" {
+                        "it did not answer in time"
+                    } else {
+                        &why
+                    };
+                    n["bots_old"] = json!(format!(
+                        "{why}; its bots are compared as it told them before"
+                    ));
+                }
+            }
+        };
+        std::thread::scope(|s| {
+            for n in nodes.as_array_mut().into_iter().flatten() {
+                if n["here"] != true && n["online"] == true && n["node"].is_object() {
+                    s.spawn(|| ask(n));
+                }
+            }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -188,5 +246,42 @@ mod tests {
         assert!(r.answer(id, Ok(json!("paused"))));
         assert_eq!(t.join().unwrap(), Ok(json!("paused")));
         assert!(!r.answer(id, Ok(json!("late"))));
+    }
+
+    #[test]
+    fn the_bots_of_the_others_are_asked_for_now() {
+        let r = Relay::default();
+        let told =
+            |name: &str| json!({ "name": name, "online": true, "node": { "bots": ["old"] } });
+        let mut nodes = json!([told("Atlas"), told("Borea"), told("Cora"), told("Dune"), { "name": "Etna", "online": false }]);
+        nodes[0]["here"] = json!(true);
+        r.set_nodes(nodes.clone());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut left = 2;
+                while left > 0 {
+                    for job in r.waiting() {
+                        let id = job["id"].as_u64().unwrap();
+                        let answer = match job["node"].as_str().unwrap() {
+                            "Borea" => json!({ "bots": ["new"] }),
+                            // An older server knows nothing of `bots`.
+                            "Cora" => json!({}),
+                            _ => continue,
+                        };
+                        assert!(r.take(id, "a") && r.answer(id, Ok(answer)));
+                        left -= 1;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            });
+            r.bots_now(&mut nodes, Duration::from_millis(500));
+        });
+        let bots = |i: usize| nodes[i]["node"]["bots"].clone();
+        assert_eq!(bots(0), json!(["old"]), "its own server knows that better");
+        assert_eq!((bots(1), bots(2)), (json!(["new"]), Value::Null));
+        assert_eq!(bots(3), json!(["old"]));
+        let old = nodes[3]["bots_old"].as_str().unwrap();
+        assert!(old.contains("did not answer in time"), "{old}");
+        assert!(nodes[1]["bots_old"].is_null() && nodes[4]["node"].is_null());
     }
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { needsReboot, rebootBlock, rebootNote, rebootRig, type RigInfo } from "./rig";
+import { installOnRig, needsReboot, rebootBlock, rebootNote, rebootRig, type RigInfo } from "./rig";
 
 const info = (x: Partial<RigInfo> = {}): RigInfo => ({ version: "1", updates: true, can_restart: true, started_ms: 1, ...x });
 
@@ -32,6 +32,15 @@ describe("rig control", () => {
     const update = { channel: "stable" as const, error: "checksum mismatch" };
     await expect(rebootRig(async (m) => { asked.push(m); return info({ update }); }, async () => {}, 3, "deck.server.update.install")).rejects.toThrow("checksum mismatch");
     expect(asked).toEqual(["deck.server.update.install", "deck.server.info"]);
+  });
+
+  it("waits for a way back that takes its time, and keeps what the old server said of the bots", async () => {
+    // A slow download (300 s), five looks for the bots, twice a minute for their rounds, the handover.
+    let s = 0;
+    const bots = { stopped: ["Atlas"] };
+    const update = () => ({ channel: "stable" as const, installing: true, bots: s > 370 ? bots : null });
+    const now = await installOnRig(async () => (s < 500 ? info({ update: update() }) : info({ started_ms: 2, update: { channel: "stable" } })), async (ms) => { s += ms / 1000; });
+    expect([now.started_ms, now.bots]).toEqual([2, bots]);
   });
 
   it("ends with the server's own error, or when nothing comes back", async () => {

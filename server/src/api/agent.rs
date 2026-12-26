@@ -13,8 +13,9 @@
 //!
 //! Host side (only `deck-server agent` uses these):
 //!
-//! * `deck.agent.host {pane_id, epoch}`: after the reply the host only
-//!   writes, one `{"seq":N,"msg":{..}}` per event.
+//! * `deck.agent.host {pane_id, epoch, sent_seq}`: after the reply the host
+//!   only writes, one `{"seq":N,"msg":{..}}` per event, first those it still
+//!   has; `sent_seq` is the last one it had sent to any server before.
 //! * `deck.agent.inbox {pane_id, epoch}`: after the reply the server only
 //!   writes, one operation per line (see `deck_agent::Op`).
 //!
@@ -65,6 +66,10 @@
 //!   anything; a yes holds a slot until the new session connects.
 //! * `deck.agent.adopt {pane_id, owner}`: that session is `owner`'s worker
 //!   (a worktree's pane, which `work start` did not open itself).
+//! * `run` in both, instead of `parent` and `owner`: the token of a bot's run
+//!   (`DECK_CONSTRUCT_RUN`, ADR 0016). The session is that bot's; `list` says
+//!   so in `started_by_bot: {bot, version, task, run}`, and `started_by` stays
+//!   empty, as no chat is told of it. A run that is over: `run_ended`.
 //! * `deck.agent.seen {owner, workers, closing?}`: the owner read these
 //!   workers itself (`work wait`, `work close`): no signal for that.
 //! * `deck.agent.limits {cycles?, depth?, workers?}` → the limits (set
@@ -117,6 +122,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_agent::orchestra::{Kind, Verdict};
+use deck_agent::refusal::Login;
 use deck_agent::{Backlog, Op, Tracker};
 use serde_json::{json, Value};
 
@@ -155,6 +161,8 @@ struct Agent {
     last_activity_ms: u64,
     /// After an account switch: send "continue" when `claude` runs again.
     continue_pending: bool,
+    /// The account its `claude` runs on, for the limits it reports.
+    login: Login,
     /// "continue"s sent in a row after turns that ended on an API or
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
@@ -196,6 +204,7 @@ impl Agent {
         self.last_seq = None;
         self.held = None;
         self.not_yet = None;
+        self.login = Login::default();
         self.answered.clear();
         let reset =
             json!({ "event": "deck.agent.reset", "data": { "pane_id": pane_id, "epoch": epoch } })
@@ -233,7 +242,10 @@ impl Agent {
     }
 
     fn summary(&self, pane_id: &str) -> Value {
-        let info = crate::api::orchestra::store().info(pane_id);
+        let store = crate::api::orchestra::store();
+        let (info, by_bot) = (store.info(pane_id), store.started_by_bot(pane_id));
+        drop(store);
+        let owner = self.started_by.as_deref();
         json!({
             "pane_id": pane_id,
             "epoch": self.epoch,
@@ -243,7 +255,9 @@ impl Agent {
             "model": self.tracker.model,
             "permission_mode": self.tracker.permission_mode,
             "open_requests": self.tracker.open_requests(),
-            "started_by": self.started_by,
+            // A pane, for whoever shows it beside the chat that started it.
+            "started_by": owner.filter(|o| !deck_agent::orchestra::is_bot(o)),
+            "started_by_bot": by_bot.map(|b| b.to_json()),
             "helpers": self.helpers(now_ms()),
             "main": info.main,
             "depth": info.depth,
@@ -269,6 +283,21 @@ pub(crate) fn sessions() -> HashSet<String> {
         .values()
         .filter_map(|a| a.tracker.session_id.clone())
         .collect()
+}
+
+/// The open chats that no bot opened, by pane, with their conversation.
+pub(crate) fn chats_of_people() -> Vec<(String, Option<String>)> {
+    let all: Vec<_> = registry()
+        .iter()
+        .map(|(pane, a)| (pane.clone(), a.tracker.session_id.clone()))
+        .collect();
+    // The store is asked without the registry's lock.
+    let store = crate::api::orchestra::store();
+    let mut all: Vec<_> = (all.into_iter())
+        .filter(|(pane, _)| store.bot_of(pane).is_none())
+        .collect();
+    all.sort();
+    all
 }
 
 /// The chats whose conversation is in `loops` (`deck.construct.list`).
@@ -377,7 +406,9 @@ pub(crate) fn handle(
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
-                return Some(host(&id, &pane, &epoch, started_by, stream, running));
+                let sent = params.get("sent_seq").and_then(Value::as_u64);
+                let link = (started_by, sent.unwrap_or(0));
+                return Some(host(&id, &pane, &epoch, link, stream, running));
             }
             None => missing("epoch"),
         },
@@ -563,31 +594,130 @@ fn working_workers(reg: &HashMap<String, Agent>) -> usize {
         + crate::api::construct::asking()
 }
 
-/// Can one more worker, or a bot's call of Claude, start working?
-pub(crate) fn worker_slot() -> Result<(), String> {
-    let working = working_workers(&registry());
+/// Can one more worker, or a bot's call of Claude, start working beside those
+/// that work and the `starting` ones on their way?
+pub(crate) fn worker_slot(starting: usize) -> Result<(), String> {
+    let working = working_workers(&registry()) + starting;
+    // The engine asks, under its lock, and looks at the node's load itself.
     crate::api::orchestra::store()
-        .slot_free(working)
+        .slot_free(working, || None)
         .map_err(|(_, why)| why)
 }
 
+/// The bot's run a request speaks for (`run`, its token). Asks the engine, so
+/// never with the registry held: the engine asks the registry under its lock.
+fn bot_run(
+    params: &Value,
+) -> Result<Option<deck_agent::orchestra::BotRun>, (&'static str, String)> {
+    let Some(token) = params.get("run").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let run = crate::api::construct::run_of(token).ok_or((
+        "run_ended",
+        "the bot's run this session belongs to is over".to_string(),
+    ))?;
+    Ok(Some(deck_agent::orchestra::BotRun {
+        bot: run.bot,
+        version: run.version,
+        task: run.task,
+        run: run.run,
+    }))
+}
+
+/// The sessions that work for a bot and are not over: not up yet, working,
+/// waiting for the user, or idle with a result still to come.
+pub(crate) fn children_of(bot: &str) -> Vec<deck_constructs::Child> {
+    /// So long after its start a server still waits for the hosts of before.
+    const RETURN_WITHIN: Duration = Duration::from_secs(300);
+    static UP: OnceLock<std::time::Instant> = OnceLock::new();
+    let returning = UP.get_or_init(std::time::Instant::now).elapsed() < RETURN_WITHIN;
+    let reg = registry();
+    let sessions = crate::api::orchestra::store().sessions_of(bot);
+    sessions
+        .into_iter()
+        .filter_map(|(pane, by, owes)| {
+            let state = match reg.get(&pane).filter(|a| !a.epoch.is_empty()) {
+                // Its host comes back within moments, or its pane is gone.
+                None if returning => "away",
+                None => return None,
+                Some(a) if !a.host_connected => "away",
+                Some(a) => match a.tracker.status() {
+                    deck_agent::Status::Blocked => "blocked",
+                    deck_agent::Status::Working => "working",
+                    deck_agent::Status::Idle => {
+                        let more = a.held.is_some()
+                            || a.retry_scheduled
+                            || a.continue_pending
+                            || a.helpers(now_ms()) > 0;
+                        // `owes`: its result has not been seen to be the last
+                        // word. A turn that failed for good is one, too.
+                        if !more && (!owes || a.tracker.meter.turn_failed) {
+                            return None;
+                        }
+                        "working"
+                    }
+                },
+            };
+            Some(deck_constructs::Child {
+                pane,
+                task: by.task,
+                run: by.run,
+                state: state.into(),
+            })
+        })
+        .collect()
+}
+
+/// Every session a bot opened that still has its pane, with its last words.
+/// Where it works and what is not committed there is not known here.
+pub(crate) fn sessions_of_bot(bot: &str) -> Vec<deck_constructs::Session> {
+    let reg = registry();
+    let store = crate::api::orchestra::store();
+    store
+        .sessions_of(bot)
+        .into_iter()
+        .filter_map(|(pane, by, _)| {
+            let agent = reg.get(&pane)?;
+            Some(deck_constructs::Session {
+                session: agent.tracker.session_id.clone(),
+                result: agent.tracker.meter.last_result.clone(),
+                task: by.task,
+                run: by.run,
+                pane,
+                ..Default::default()
+            })
+        })
+        .collect()
+}
+
 fn admit(params: &Value) -> Reply {
-    let parent = params
-        .get("parent")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty());
+    let by = bot_run(params)?.map(|b| deck_agent::orchestra::bot_owner(&b.bot));
+    let parent = params.get("parent").and_then(Value::as_str);
+    let parent = by.as_deref().or(parent).filter(|p| !p.is_empty());
     let reg = registry();
     if params.get("release").and_then(Value::as_bool) == Some(true) {
         crate::api::orchestra::store().release(parent);
         return Ok(json!({}));
     }
-    crate::api::orchestra::store().admit(parent, working_workers(&reg))
+    crate::api::orchestra::store().admit(
+        parent,
+        working_workers(&reg),
+        crate::api::construct::overload,
+    )
 }
 
 /// `deck.agent.adopt {pane_id, owner}`: that pane's session is `owner`'s
 /// worker (said by `work start` for a pane it did not open itself with the
 /// owner in its environment: a worktree's).
 fn adopt(pane_id: &str, params: &Value) -> Reply {
+    if let Some(by) = bot_run(params)? {
+        let mut reg = registry();
+        let owner = crate::api::orchestra::store().adopt_bot(pane_id, by.clone());
+        if let Some(agent) = reg.get_mut(pane_id) {
+            agent.started_by = Some(owner);
+        }
+        return Ok(json!({ "pane_id": pane_id, "started_by_bot": by.to_json() }));
+    }
     let owner = params
         .get("owner")
         .and_then(Value::as_str)
@@ -783,6 +913,28 @@ fn tell_owner(pane_id: &str, agent: &Agent, id: String, turn: u64, kind: Kind, t
     let Some(owner) = agent.started_by.as_deref() else {
         return;
     };
+    // Whoever's worker it is, down from a bot's run: its end is a step there.
+    if matches!(kind, Kind::Completed | Kind::Failed) {
+        // Its own statement: in the `if let` the store would stay locked.
+        let by = crate::api::orchestra::store().bot_of(pane_id);
+        if let Some(by) = by {
+            let session = agent.tracker.session_id.as_deref();
+            let title = session
+                .and_then(|s| Some(crate::api::orchestra::store().reports.run(s)?.title.clone()));
+            crate::api::construct::worker_ended(deck_constructs::WorkerEnd {
+                by: crate::api::construct::run_ref(by),
+                event: id.clone(),
+                pane: pane_id.to_string(),
+                title: title.unwrap_or_default(),
+                failed: kind == Kind::Failed,
+                text: text.unwrap_or_default().to_string(),
+            });
+        }
+    }
+    // A bot reads no signals: it looks itself, or its end does (`children_of`).
+    if deck_agent::orchestra::is_bot(owner) {
+        return;
+    }
     // First whose words they are, then the signal that names the event.
     if let Some(session) = agent.tracker.session_id.as_deref() {
         let seen = deck_agent::reports::Seen {
@@ -861,26 +1013,6 @@ fn release_results(reg: &mut HashMap<String, Agent>) {
     }
 }
 
-/// After an account switch: every agent whose last turn the limit cut gets
-/// one "continue" once its `claude` runs again. Returns how many.
-pub(crate) fn continue_cut_turns() -> usize {
-    let mut n = 0;
-    for agent in registry().values_mut() {
-        if !agent.epoch.is_empty() && agent.tracker.meter.limit_hit && !agent.continue_pending {
-            agent.continue_pending = true;
-            n += 1;
-        }
-    }
-    n
-}
-
-/// The switch did not happen: no "continue" is owed.
-pub(crate) fn forget_continues() {
-    for agent in registry().values_mut() {
-        agent.continue_pending = false;
-    }
-}
-
 /// At most this many "continue"s in a row after API or network failures.
 const MAX_API_RETRIES: u32 = 3;
 /// The wait before the n-th of them (n from 1): 30 s, 60 s, 90 s.
@@ -948,6 +1080,27 @@ pub(crate) fn restart_all() {
     for agent in reg.values_mut().filter(|a| !a.epoch.is_empty()) {
         deliver(agent, line.clone());
     }
+}
+
+/// The machine's login changed: every agent starts `claude` again on it once
+/// it is idle; a turn under way ends on the login it started with. If
+/// AUTO-SWITCH changed it, each agent whose last turn the limit cut gets one
+/// "continue" then, whether the machine went down the order or back up.
+/// Returns how many.
+pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
+    let line = Op::Restart.to_line();
+    let mut continued = 0;
+    // One look at them all: a limit reported meanwhile comes before it (its
+    // turn is among the cut ones) or after it (`Login::left_behind`).
+    for agent in registry().values_mut().filter(|a| !a.epoch.is_empty()) {
+        agent.login.changed(by_auto_switch);
+        if by_auto_switch && agent.tracker.meter.limit_hit && !agent.continue_pending {
+            agent.continue_pending = true;
+            continued += 1;
+        }
+        deliver(agent, line.clone());
+    }
+    continued
 }
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
@@ -1029,7 +1182,8 @@ fn hand_over_op(
             // One more worker would start working: is there a slot?
             if owner.is_some() && !first && agent.tracker.status() == deck_agent::Status::Idle {
                 let working = working_workers(reg);
-                crate::api::orchestra::store().slot_free(working)?;
+                crate::api::orchestra::store()
+                    .slot_free(working, crate::api::construct::overload)?;
             }
             match (sender, owner.as_deref()) {
                 // The owner writes to its own worker: an automatic round,
@@ -1121,11 +1275,12 @@ fn superseded(pane_id: &str, epoch: &str) -> bool {
 }
 
 /// The host's event connection: read `{"seq","msg"}` lines until it closes.
+/// `link`: the pane that started it, and the last event it had sent before.
 fn host(
     id: &str,
     pane_id: &str,
     epoch: &str,
-    started_by: Option<String>,
+    (started_by, sent_seq): (Option<String>, u64),
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
@@ -1135,6 +1290,7 @@ fn host(
         agent.adopt(pane_id, epoch);
         agent.host_connected = true;
         agent.linked_ms = now_ms();
+        agent.login.linked(sent_seq);
         // Who started it: said by a new worker's host, else known from the
         // journal (a restarted server, a host that came back).
         let owner = crate::api::orchestra::store().adopt_owner(pane_id, started_by.as_deref());
@@ -1239,7 +1395,11 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
             deliver(agent, op.to_line());
         }
     }
-    let limit = deck_agent::meter::limit_reached(&msg).is_some();
+    let refusal = agent.login.observe(seq, &msg, &agent.tracker.meter);
+    // AUTO-SWITCH has already moved the machine: this turn goes on there.
+    if deck_agent::meter::limit_reached(&msg).is_some() && agent.login.left_behind() {
+        agent.continue_pending = true;
+    }
     if msg.get("type").and_then(Value::as_str) == Some("result") {
         if agent.tracker.meter.api_failed {
             schedule_api_retry(pane_id, agent);
@@ -1252,8 +1412,8 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         pump_signals(&mut reg);
     }
     drop(reg);
-    if limit {
-        crate::api::accounts::limit_reached();
+    if let Some(refusal) = refusal {
+        crate::api::accounts::limit_reached(&refusal.account, refusal.until_ms);
     }
 }
 
