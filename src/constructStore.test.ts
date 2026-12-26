@@ -14,7 +14,7 @@ vi.mock("./api", () => ({
   },
 }));
 const { createConstructs, Unanswered } = await import("./constructStore");
-const { plain } = await import("./components/BotDetails");
+const { plain } = await import("./constructs");
 
 const server = (id: string, state = "online") => ({ id, name: id.toUpperCase(), kind: "deck-server", status: { state, error: null } }) as unknown as ServerView;
 const bots = (...ids: string[]) => ids.map((id) => ({ id, name: id, version: 1, attention: 0, asks: [] }));

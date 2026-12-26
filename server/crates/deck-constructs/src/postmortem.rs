@@ -374,6 +374,10 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
                         });
                     }
                 }
+                if t.times >= TRIES {
+                    // Given up: it waits for nothing, and the user may ask again.
+                    j.asked.retain(|b| *b != cause.bot);
+                }
             });
             return;
         }
@@ -429,9 +433,15 @@ fn ask(engine: &Arc<Engine>, params: &Value) -> Answer {
                 j.asked.push(id.into());
             }
         }
+        let queued = j.asked.iter().any(|b| b == id);
+        // While one is asked for, why another cause came to nothing says nothing of it.
+        let mark = if queued {
+            format!("{mark}asked/")
+        } else {
+            mark
+        };
         let of = j.tried.iter().filter(|(op, _)| op.starts_with(&mark));
-        let error = of.filter_map(|(_, t)| t.error.clone()).next_back();
-        (j.asked.iter().any(|b| b == id), error)
+        (queued, of.filter_map(|(_, t)| t.error.clone()).next_back())
     })
     .map_err(failed)?;
     if queued && !look {

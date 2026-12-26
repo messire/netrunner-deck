@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import { api } from "../api";
-import { callText, dateOf, span, type ConstructNode, type Hold } from "../constructs";
+import { callText, dateOf, plain, span, type ConstructNode, type Hold } from "../constructs";
 import { Unanswered, type Constructs as Store } from "../constructStore";
 import { blockOf, laterAt, sorted, waitingFor, type Decision, type LaterChoice, type Settled } from "../decisions";
 import { kept } from "../kept";
@@ -8,7 +8,6 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { tagId } from "../servers";
 import { Badge, Button, Dialog, Notice } from "../ui";
-import { plain } from "./BotDetails";
 
 const LATER: readonly LaterChoice[] = ["hour", "morning", "monday", "open"];
 

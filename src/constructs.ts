@@ -273,6 +273,9 @@ export function tasksSorted(all: BotTask[]): { open: BotTask[]; over: BotTask[] 
   };
 }
 
+/** Pure. The server's sentence, without what Deck and the wire put before it. */
+export const plain = (e: unknown) => String(e).replace(/^Error: /, "").replace(/^the server refused [\w.]+: /, "").replace(/^[a-z_]+: /, "");
+
 /** Pure. What a source or an agent gave as proof, evidence or a list of open things: any JSON, as lines of plain text. */
 export function linesOf(v: unknown): string[] {
   if (v === null || v === undefined || v === "" || v === false) return [];
