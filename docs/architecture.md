@@ -58,7 +58,9 @@ Deck (Tauri: Rust + Solid)
   раз в несколько минут сервер читает `deck-server.json` своего канала (Stable или Preview) и
   сообщает находку в `deck.server.info`; ставит её только по `deck.server.update.install`:
   скачивает, проверяет SHA-256 и передаёт панели новому процессу без остановки
-  (`server.live_handoff`; на Windows — перезапуск). Локальные сборки не обновляются.
+  (`server.live_handoff`; на Windows — перезапуск). `deck-server update` просит о том же работающий
+  сервер, поэтому сессия, из которой его вызвали, может закрыться раньше. Локальные сборки не
+  обновляются. Порядок обновления узлов, проверка и откат: [constructs.md](constructs.md#updating-a-node-and-going-back).
 - Каждая панель — `deck-server agent` (хост, `server/src/deck_server/agent_host.rs`): запускает
   `claude -p` на stream-json control protocol и ретранслирует его на сервер. Хост добавляет
   `--append-system-prompt` с коротким описанием среды и убирает из окружения `claude`

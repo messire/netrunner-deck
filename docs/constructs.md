@@ -470,7 +470,37 @@ A server that brings a new kind of bot takes its contract 1 bots along by itself
 * Chats, `/loop` and crontab lines are only named.
 * The user can take each one back in the report: the version, life and schedule of before, with today's cursor, events and keys. It is not taken again.
 
-Going back to an older deck-server (Stable offers an older release) first gives each bot its last contract 1 version, with the state it has now; one that has none stands still until a newer server is back. A binary put back by hand skips that: such bots are `broken` there and go on with the newer server.
+## Updating a node, and going back
+
+Deck and the nodes need not be updated together, nor all nodes at once. What a node can do it says itself: `deck-server construct nodes` shows for each its `contracts` and `features`.
+
+| | |
+|---|---|
+| old and new nodes | bots of contract 1 run on both and move both ways. One of contract 2 is refused by an old node, with the reason, and stays where it is |
+| an old Deck, a new node | shows and steers the bots; one with an open question says "held: needs a newer Deck". A bot with a queue, questions or a life that ends cannot be moved with it |
+| a new Deck, an old node | shows what that node has; the rest is missing there |
+| the same bot on two nodes | both go on until the one on the other node can be compared: that node is new enough and answers. Until then both write, as before |
+
+**Before.** `deck-server construct backup now`, then `backup verify`: it must say `"ok": true`. The copies lie on the same disk unless `backup_dir` is set, and leave out `data/` over 4 MB.
+
+**Install.** DECK CONFIG › UPDATES, or `deck-server update` on the node. Both only ask: the running server loads the build, checks its SHA-256, lets running rounds finish (a minute at most), changes the binary and hands over. The session, chat or Deck that
+asked may be closed meanwhile. On Linux and macOS sessions go on; Windows starts the server again, and what ran is `interrupted`. A build of your own (`cargo build`) never updates itself.
+
+**Check.** DECK CONFIG › UPDATES has the version of each node, `deck-server --version` that of the binary; until the two agree the old server still runs. `construct list` names no bot under `broken`, and `construct migration` shows what became of each.
+
+**When it fails.**
+
+* The download, the checksum or the first start of the new build: nothing was changed, the reason stands in UPDATES.
+* The handover: the old server goes on, but the new binary is in place already and is what the next start takes.
+* The server is killed on the way, also in the middle of the migration: `deck-server start`. It goes on at the step it had reached.
+
+**Back to the release before.**
+
+1. Let the server do it: with Stable, UPDATES offers the older release, and `deck-server update` installs it. Each bot first gets its last contract 1 version, with the cursor, keys and open events it has now; one that has none stands still until a newer server is back.
+   Updated again, each has its newer version back, and is not looked at anew.
+2. A binary put back by hand skips that: bots of contract 2 are `broken` there, do nothing, and go on with the newer server. Nothing is lost, but they stand still.
+3. Bots are lost or cannot be read: `construct backup restore NAME`, with the **newer** build, and start the bots with that one first. It looks what was written since the copy; an older server does not, and would write it again. Then go back as in 1.
+   If the newer build does not start at all, `restore` works without a server; look at each target before you start a bot on the older one.
 
 ## What holds a program (Linux 5.13 or newer)
 
