@@ -17,10 +17,16 @@ fn lf(text: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// Every whole `bot.json` the page shows.
+/// Every whole `bot.json` the page shows, with the folders this system has.
 fn examples() -> Vec<Value> {
     let blocks = PAGE.split("```json\n").skip(1);
+    let here = if cfg!(windows) {
+        "\"C:/home/me/"
+    } else {
+        "\"/home/me/"
+    };
     blocks
+        .map(|b| b.replace("\"/home/me/", here))
         .filter_map(|b| serde_json::from_str::<Value>(b.split("```").next()?).ok())
         .filter(|v| v.get("contract").is_some())
         .collect()
