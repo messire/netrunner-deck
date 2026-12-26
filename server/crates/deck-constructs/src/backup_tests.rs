@@ -81,7 +81,11 @@ fn every_day_a_copy_that_was_read_back_and_fourteen_of_them() {
         (14, &Value::Null, &json!(true)),
         "{v}"
     );
-    assert!(all[0]["bots"][&id] == "Atlas" && all[0]["why"] == "daily");
+    assert!(
+        all[0]["bots"][0]["id"] == *id
+            && all[0]["bots"][0]["name"] == "Atlas"
+            && all[0]["why"] == "daily"
+    );
     // What did not change is there once, however many copies there are.
     #[cfg(unix)]
     {

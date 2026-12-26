@@ -231,10 +231,15 @@ pub fn copies_in(dir: &Path) -> (Vec<(PathBuf, Manifest)>, Vec<String>) {
 }
 
 fn told_of(m: &Manifest) -> Value {
+    let named = |of: &BTreeMap<String, String>| {
+        of.iter()
+            .map(|(id, name)| json!({ "id": id, "name": name }))
+            .collect::<Vec<_>>()
+    };
     json!({
         "name": m.name, "why": m.why, "at_ms": m.at_ms, "version": m.version, "node": m.node,
         "bytes": m.files.values().map(|f| f.size).sum::<u64>(), "files": m.files.len(),
-        "bots": m.bots, "archived": m.archived, "left_out": m.left_out,
+        "bots": named(&m.bots), "archived": named(&m.archived), "left_out": m.left_out,
     })
 }
 

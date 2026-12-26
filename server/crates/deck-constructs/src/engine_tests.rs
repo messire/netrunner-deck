@@ -1605,6 +1605,17 @@ fn deck_reads_what_the_server_gives() {
     ] {
         same_shape(&n.call(method, params), &said[method], method);
     }
+    let copy = n.call("ledger.verify", json!({}));
+    same_shape(&copy, &said["ledger.verify"], "ledger.verify");
+    for (method, params) in [
+        ("ledger.bots", json!({})),
+        ("ledger.context", json!({ "id": id })),
+        ("backup.list", json!({})),
+        ("backup.restore", json!({ "name": copy["name"] })),
+        ("postmortem", json!({ "id": id, "look": true })),
+    ] {
+        same_shape(&n.call(method, params), &said[method], method);
+    }
     // What no bot has yet, by the types it will be kept in.
     let kept = |v: &Value, back: Value| assert_eq!(*v, back);
     let hold = &said["hold.list"]["holds"][0];
