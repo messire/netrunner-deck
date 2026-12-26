@@ -1,0 +1,73 @@
+//! Who may do what is the user's alone: approve a bot's rights, answer a held
+//! call, undo a migration, switch ICE or lift its lock (ADR 0016). No command
+//! and no relay has these methods; here, on Linux, the server also refuses
+//! them to a process that an agent started. A seat belt like ICE, not a wall:
+//! a detached process with a clean environment is not seen.
+
+use serde_json::{json, Value};
+
+use crate::ipc::LocalStream;
+
+const USERS_OWN: [&str; 5] = [
+    "deck.construct.approve",
+    "deck.construct.hold.answer",
+    "deck.construct.migration.undo",
+    "deck.guard.set",
+    "deck.guard.unlock",
+];
+
+/// The method of `line` when it is one of the user's own.
+fn users_own(line: &str) -> Option<(&'static str, Value)> {
+    // Most lines are none, and some are megabytes.
+    USERS_OWN.iter().find(|m| line.contains(*m))?;
+    let request: Value = serde_json::from_str(line).ok()?;
+    let method = request.get("method")?.as_str()?;
+    let own = USERS_OWN.iter().find(|m| **m == method)?;
+    Some((own, request.get("id").cloned().unwrap_or(Value::Null)))
+}
+
+#[cfg(target_os = "linux")]
+fn agent_at(stream: &LocalStream) -> Option<&'static str> {
+    const PANE: &str = crate::integration::HERDR_PANE_ID_ENV_VAR;
+    const RUN: &str = deck_constructs::run::MARK_ENV;
+    let found = crate::platform::local_stream_peer_bears(stream, &[RUN, PANE])?;
+    Some(if found == RUN {
+        "a bot's run"
+    } else {
+        "a session or terminal of Deck"
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn agent_at(_: &LocalStream) -> Option<&'static str> {
+    None
+}
+
+/// The refusal for a line that is not this client's to send; `None`: go on.
+pub(crate) fn refuses(line: &str, stream: &LocalStream) -> Option<String> {
+    let (method, id) = users_own(line)?;
+    let agent = agent_at(stream)?;
+    tracing::warn!(method, agent, "refused: only the user does that");
+    let message = format!(
+        "{method} is the user's own to do, in Deck: it does not go from {agent}. Ask the user."
+    );
+    Some(json!({ "id": id, "error": { "code": "users_own", "message": message } }).to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_request_for_it_counts() {
+        let own = |line: &str| users_own(line).map(|(m, _)| m);
+        assert_eq!(
+            own(r#"{"id":1,"method":"deck.guard.set","params":{}}"#),
+            Some("deck.guard.set")
+        );
+        assert_eq!(
+            own(r#"{"id":1,"method":"deck.guard.check","params":{"tool_input":"deck.guard.set"}}"#),
+            None
+        );
+    }
+}

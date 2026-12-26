@@ -1,7 +1,8 @@
 //! `deck-server work ...`: an agent's means to open other sessions on its
 //! own server and work with them (ADR 0007). It speaks to the server of the
 //! pane it runs in (`HERDR_SOCKET_PATH`), over the same API Deck uses; the
-//! caller is the pane in `HERDR_PANE_ID`. A worker is an ordinary chat tab:
+//! caller is the pane in `HERDR_PANE_ID`, or the bot whose run it is
+//! (`DECK_CONSTRUCT_RUN`, ADR 0016: its sessions are the bot's). A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
 //! * `work start --title T [--key K] [--worktree] [--cwd DIR] [--model M]
@@ -75,6 +76,23 @@ fn caller() -> Option<String> {
     std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .ok()
         .filter(|s| !s.is_empty())
+}
+
+/// Who the sessions opened here belong to: this pane, or the bot whose run
+/// this is, with that run's token.
+fn me() -> (Option<String>, Option<String>) {
+    match (caller(), deck_constructs::runs::here()) {
+        (Some(pane), _) => (Some(pane), None),
+        (None, Some((bot, token))) => (Some(deck_agent::orchestra::bot_owner(&bot)), Some(token)),
+        (None, None) => (None, None),
+    }
+}
+
+/// The owner of a session of `deck.agent.list`, written like [`me`].
+fn owner_of(g: &Value) -> Option<String> {
+    let bot = g.pointer("/started_by_bot/bot").and_then(Value::as_str);
+    bot.map(deck_agent::orchestra::bot_owner)
+        .or_else(|| Some(g.get("started_by")?.as_str()?.to_string()))
 }
 
 fn now_ms() -> u64 {
@@ -238,8 +256,8 @@ fn start(a: &Args) -> Result<Value, String> {
     if task.trim().is_empty() {
         return Err("the task is empty".into());
     }
-    let me = caller();
-    if let Some(why) = me.as_ref().and_then(|_| loop_problem(&task, a.looped)) {
+    let (me, run) = me();
+    if let Some(why) = caller().and_then(|_| loop_problem(&task, a.looped)) {
         return Err(why);
     }
     drop_stale_records();
@@ -249,7 +267,7 @@ fn start(a: &Args) -> Result<Value, String> {
     if let Some(key) = &a.key {
         let mine: Vec<Value> = agents()?
             .into_iter()
-            .filter(|g| g.get("started_by").and_then(Value::as_str) == me.as_deref())
+            .filter(|g| owner_of(g) == me)
             .collect();
         if let Some(found) = session_with_key(&mine, key, key_of) {
             let id = found["pane_id"].as_str().unwrap_or_default().to_string();
@@ -274,7 +292,7 @@ fn start(a: &Args) -> Result<Value, String> {
     });
     // The user tells the tasks apart by name: the agent that splits the
     // work names each part, once. (The user's own shell may leave it out.)
-    if let Some(me) = &me {
+    if let Some(me) = caller() {
         let open: Vec<String> = call("deck.agent.titles", json!({ "owner": me }))?["titles"]
             .as_array()
             .into_iter()
@@ -287,16 +305,19 @@ fn start(a: &Args) -> Result<Value, String> {
     }
     let title = a.title.clone().unwrap_or_else(|| title_of(&task));
     // Before anything is opened: the server's depth and worker limits.
-    call("deck.agent.admit", json!({ "parent": me }))?;
+    call("deck.agent.admit", json!({ "parent": me, "run": run }))?;
     let opened = if a.worktree {
-        open_isolated(a, &me, &cwd, &title)
+        open_isolated(a, &me, run.as_deref(), &cwd, &title)
     } else {
-        open_shared(a, &me, &cwd, &title).map(|created| (created, None))
+        open_shared(a, &me, run.as_deref(), &cwd, &title).map(|created| (created, None))
     };
     let (created, worktree) = match opened {
         Ok(opened) => opened,
         Err(err) => {
-            let _ = call("deck.agent.admit", json!({ "parent": me, "release": true }));
+            let _ = call(
+                "deck.agent.admit",
+                json!({ "parent": me, "run": run, "release": true }),
+            );
             return Err(err);
         }
     };
@@ -384,6 +405,7 @@ fn git(dir: &str, args: &[&str]) -> Result<String, String> {
 fn open_isolated(
     a: &Args,
     me: &Option<String>,
+    run: Option<&str>,
     cwd: &str,
     title: &str,
 ) -> Result<(Value, Option<Value>), String> {
@@ -428,7 +450,10 @@ fn open_isolated(
             .pointer("/root_pane/pane_id")
             .and_then(Value::as_str),
     ) {
-        if let Err(err) = call("deck.agent.adopt", json!({ "pane_id": id, "owner": me })) {
+        if let Err(err) = call(
+            "deck.agent.adopt",
+            json!({ "pane_id": id, "owner": me, "run": run }),
+        ) {
             let _ = remove_worktree(&worktree);
             return Err(format!("{err}. {nothing}"));
         }
@@ -574,7 +599,7 @@ fn remove_worktree(w: &Value) -> Result<(), String> {
 
 /// `work clean ID|BRANCH... | --done`.
 fn clean(a: &Args) -> Result<Value, String> {
-    let me = caller();
+    let (me, _) = me();
     let live = agents()?;
     let mut removed = Vec::new();
     let mut refused = serde_json::Map::new();
@@ -641,11 +666,18 @@ fn clean(a: &Args) -> Result<Value, String> {
 
 /// A tab in the workspace of DIR (default: the caller's), in the shared
 /// folder.
-fn open_shared(a: &Args, me: &Option<String>, cwd: &str, title: &str) -> Result<Value, String> {
+fn open_shared(
+    a: &Args,
+    me: &Option<String>,
+    run: Option<&str>,
+    cwd: &str,
+    title: &str,
+) -> Result<Value, String> {
     let cwd = cwd.to_string();
     let title = title.to_string();
     let mut env = serde_json::Map::new();
-    if let Some(me) = &me {
+    // A pane says so itself when it is up; for a bot the token has to (below).
+    if let (Some(me), None) = (me, run) {
         env.insert(crate::agent_host::STARTED_BY_ENV.into(), json!(me));
     }
     // The workspace: the caller's (no --cwd), else one showing DIR.
@@ -657,7 +689,7 @@ fn open_shared(a: &Args, me: &Option<String>, cwd: &str, title: &str) -> Result<
             .map(str::to_string)
     };
     let workspace = match (&a.cwd, me) {
-        (None, Some(me)) => {
+        (None, Some(me)) if run.is_none() => {
             pane_ws(&|p| p.get("pane_id").and_then(Value::as_str) == Some(me.as_str()))
         }
         _ => pane_ws(&|p| {
@@ -686,11 +718,21 @@ fn open_shared(a: &Args, me: &Option<String>, cwd: &str, title: &str) -> Result<
             r
         }
     };
+    let pane = created
+        .pointer("/root_pane/pane_id")
+        .and_then(Value::as_str);
+    if let (Some(run), Some(id)) = (run, pane) {
+        // Nobody's session must not stay behind.
+        if let Err(err) = call("deck.agent.adopt", json!({ "pane_id": id, "run": run })) {
+            let _ = call("pane.close", json!({ "pane_id": id }));
+            return Err(format!("{err}. Nothing was started."));
+        }
+    }
     Ok(created)
 }
 
 fn list(a: &Args) -> Result<Value, String> {
-    let me = caller();
+    let (me, _) = me();
     if !a.all && me.is_none() {
         return Err("not run in a Deck session (HERDR_PANE_ID is not set): use --all".into());
     }
@@ -716,7 +758,7 @@ fn list(a: &Args) -> Result<Value, String> {
     };
     let sessions: Vec<Value> = agents()?
         .iter()
-        .filter(|g| a.all || g.get("started_by").and_then(Value::as_str) == me.as_deref())
+        .filter(|g| a.all || owner_of(g) == me)
         .map(|g| {
             let id = g.get("pane_id").and_then(Value::as_str).unwrap_or("");
             json!({
@@ -724,7 +766,7 @@ fn list(a: &Args) -> Result<Value, String> {
                 "title": label(id),
                 "state": state_of(g),
                 "last_activity_ms": g.get("last_activity_ms"),
-                "started_by": g.get("started_by"),
+                "started_by": owner_of(g),
                 "key": key_of(id),
             })
         })
@@ -734,10 +776,10 @@ fn list(a: &Args) -> Result<Value, String> {
 
 /// `work close ID...` / `work close --done`.
 fn close(a: &Args) -> Result<Value, String> {
-    let me = caller();
+    let (me, _) = me();
     let list = agents()?;
     let mine = |g: &Value| match &me {
-        Some(me) => g.get("started_by").and_then(Value::as_str) == Some(me.as_str()),
+        Some(_) => owner_of(g) == me,
         // Run outside a session (the user's own shell): any session.
         None => true,
     };
@@ -957,7 +999,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 let turns = turns_of(&id());
                 let v = call(
                     "deck.agent.send",
-                    json!({ "pane_id": id(), "text": text, "from": "agent", "sender": caller() }),
+                    json!({ "pane_id": id(), "text": text, "from": "agent", "sender": me().0 }),
                 )?;
                 await_pickup(&id(), turns);
                 (v, "sent".into(), 0)

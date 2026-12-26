@@ -182,6 +182,7 @@ impl Store {
                     .owners
                     .insert(worker.to_string(), owner.to_string());
                 self.state.settled.remove(worker);
+                self.state.bots.remove(worker);
                 self.save();
                 // The pane id of an earlier, closed worker: its results are
                 // not this one's.
@@ -191,6 +192,37 @@ impl Store {
             }
         }
         self.state.owners.get(worker).cloned()
+    }
+
+    /// The run `by` of a bot started `worker`: known from now on, also after
+    /// a restart and when that run is long over.
+    pub fn adopt_bot(&mut self, worker: &str, by: rules::BotRun) -> String {
+        let owner = rules::bot_owner(&by.bot);
+        self.adopt_owner(worker, Some(&owner));
+        self.state.bots.insert(worker.to_string(), by);
+        self.save();
+        owner
+    }
+
+    /// The run that started this session itself.
+    pub fn started_by_bot(&self, worker: &str) -> Option<rules::BotRun> {
+        self.state.bots.get(worker).cloned()
+    }
+
+    /// The run this session works for, however many sessions lie between.
+    pub fn bot_of(&self, pane: &str) -> Option<rules::BotRun> {
+        self.state.bot_of(pane).cloned()
+    }
+
+    /// The sessions that work for `bot`, and whether each still owes it
+    /// something.
+    pub fn sessions_of(&self, bot: &str) -> Vec<(String, rules::BotRun, bool)> {
+        self.state
+            .panes_of(bot)
+            .into_iter()
+            .filter_map(|p| Some((self.bot_of(&p)?, self.state.owes(&p), p)))
+            .map(|(by, owes, pane)| (pane, by, owes))
+            .collect()
     }
 
     /// What a worker's label says beyond its id: the key `work start` got,
@@ -578,8 +610,10 @@ start again.",
     /// it closed the worker itself); what the pane owned is forgotten.
     pub fn pane_closed(&mut self, pane: &str, epoch: &str, session: Option<&str>) {
         // Its owner has the result already: that the tab is gone is no news.
-        let quiet = self.state.settled.contains(pane);
         let owner = self.state.owners.get(pane).cloned();
+        // And a bot reads no signals.
+        let quiet =
+            self.state.settled.contains(pane) || owner.as_deref().is_some_and(rules::is_bot);
         if let (Some(session), Some(owner)) = (session, owner.as_deref()) {
             if !quiet && !self.closing.contains(pane) {
                 let seen = Seen {
@@ -703,6 +737,33 @@ mod tests {
             dir.join("config").join("orchestra.json"),
             dir.join("work"),
         )
+    }
+
+    #[test]
+    fn a_bots_worker_is_known_after_a_restart_and_its_end_signals_nobody() {
+        let dir = temp("bot");
+        let mut s = open(&dir);
+        let by = rules::BotRun {
+            bot: "bot-1".into(),
+            version: 2,
+            task: Some("T-1".into()),
+            run: "r1".into(),
+        };
+        assert!(s.admit(Some("bot:bot-1"), 0).is_ok());
+        s.adopt_bot("w1:p2", by.clone());
+        s.adopt_owner("w1:p3", Some("w1:p2"));
+        assert_eq!((s.info("w1:p2").depth, s.info("w1:p3").depth), (1, 2));
+        drop(s);
+        let mut s = open(&dir);
+        assert_eq!(s.bot_of("w1:p3"), Some(by.clone()));
+        assert_eq!(
+            (s.started_by_bot("w1:p3"), s.started_by_bot("w1:p2")),
+            (None, Some(by))
+        );
+        assert_eq!(s.sessions_of("bot-1").len(), 2);
+        s.pane_closed("w1:p2", "e", Some("s1"));
+        assert!(s.owners_due().is_empty());
+        assert_eq!(s.bot_of("w1:p2"), None);
     }
 
     #[test]

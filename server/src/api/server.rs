@@ -348,6 +348,9 @@ fn handle_connection_with_stop(
         return Ok(());
     }
 
+    if let Some(refusal) = crate::api::peer::refuses(line, &stream) {
+        return write_text_line_allow_disconnect(&mut stream, &refusal);
+    }
     // Deck's headless agents and transcripts are answered here, before Herdr's typed parse.
     if let Some(result) = crate::api::agent::handle(line, &mut stream, running) {
         return result;

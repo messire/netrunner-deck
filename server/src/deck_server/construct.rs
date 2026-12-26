@@ -27,7 +27,12 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   drop ID KEY                   give up an event
   event ID FILE                 hand it an event
   move ID --to NAME             to another node; it goes on there where it stopped
-  delete ID [--confirm]         without --confirm: only what would be lost";
+  delete ID [--confirm]         without --confirm: only what would be lost
+  ledger [WORDS...] [--bot ID] [--task KEY] [--kind KIND] [--from MS] [--to MS] [--before SEQ] [--limit N]
+                                what bots did and why, the newest first
+  note KIND TEXT [--way W --conditions C] [--data JSON] [--thread T] [--artifact A] [--action A]
+                                in a bot's run: write it down there; KIND: fact, hypothesis, attempt (needs --way
+                                and --conditions), decision, result, next";
 
 #[derive(Default)]
 struct Args {
@@ -39,6 +44,12 @@ struct Args {
     version: Option<u64>,
     apply: bool,
     confirm: bool,
+    /// What `ledger` and `note` hand on as it is, by the name of the parameter.
+    more: serde_json::Map<String, Value>,
+}
+
+fn number(name: &str, text: String) -> Result<u64, String> {
+    text.parse().map_err(|_| format!("{name} needs a number"))
 }
 
 fn parse(args: &[String]) -> Result<Args, String> {
@@ -53,6 +64,24 @@ fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--node" => out.node = Some(value()?),
             "--to" => out.to = Some(value()?),
+            "--bot" | "--task" | "--kind" | "--way" | "--conditions" | "--thread"
+            | "--artifact" | "--action" => {
+                out.more.insert(arg[2..].into(), json!(value()?));
+            }
+            "--from" | "--before" | "--limit" => {
+                let n: u64 = number(arg, value()?)?;
+                let name = if arg == "--from" {
+                    "from_ms"
+                } else {
+                    &arg[2..]
+                };
+                out.more.insert(name.into(), json!(n));
+            }
+            "--data" => {
+                let data: Value =
+                    serde_json::from_str(&value()?).map_err(|e| format!("--data: {e}"))?;
+                out.more.insert("data".into(), data);
+            }
             "--request" => out.request = Some(value()?),
             "--event" => out.event = Some(value()?),
             "--version" => {
@@ -88,15 +117,26 @@ fn send(method: &str, params: Value) -> Result<Value, String> {
     Ok(reply["result"].clone())
 }
 
+/// Who asks: the pane, else the bot whose run this is, with its token.
+fn whose() -> (Option<String>, Option<(String, String)>) {
+    let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
+        .ok()
+        .filter(|p| !p.is_empty());
+    let run = deck_constructs::runs::here().filter(|_| pane.is_none());
+    (pane, run)
+}
+
 /// On this server, or on `node` through Deck.
 fn call(node: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
     match node {
         None => send(method, params),
         Some(n) => {
             let wait_s = if method == "move" { 300 } else { 60 };
+            let (pane, run) = whose();
             send(
                 "relay.ask",
-                json!({ "node": n, "method": method, "params": params, "wait_s": wait_s }),
+                json!({ "node": n, "method": method, "params": params, "wait_s": wait_s,
+                    "pane": pane, "run": run.map(|(_, token)| token) }),
             )
         }
     }
@@ -188,20 +228,45 @@ fn answer(a: &Args) -> Result<Value, String> {
         }
         "create" => {
             let (spec, files) = package(&word(1, "DIR")?)?;
-            let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR).ok();
-            // Without a key of its own: this chat and this name are the request.
+            let (pane, run) = whose();
+            let maker = match &run {
+                Some((bot, _)) => Some(format!("bot:{bot}")),
+                None => pane.clone(),
+            };
+            // Without a key of its own: this chat (or bot) and this name are the request.
             let request = a.request.clone().unwrap_or_else(|| {
                 format!(
                     "{}:{}",
-                    pane.as_deref().unwrap_or("shell"),
+                    maker.as_deref().unwrap_or("shell"),
                     spec["name"].as_str().unwrap_or("")
                 )
             });
-            call(
-                node,
-                "create",
-                json!({ "request_id": request, "made_by": pane, "spec": spec, "files": files }),
-            )
+            let mut params =
+                json!({ "request_id": request, "made_by": maker, "spec": spec, "files": files });
+            // On another node there is no such run: see `relay.ask`.
+            if node.is_none() {
+                params["run"] = json!(run.map(|(_, token)| token));
+                params["pane"] = json!(pane);
+            }
+            call(node, "create", params)
+        }
+        "ledger" => {
+            let mut params = a.more.clone();
+            params.insert("query".into(), json!(a.words[1..].join(" ")));
+            if let Some(to) = &a.to {
+                params.insert("to_ms".into(), json!(number("--to", to.clone())?));
+            }
+            call(node, "ledger.search", Value::Object(params))
+        }
+        "note" => {
+            let (pane, run) = whose();
+            let mut params = a.more.clone();
+            params.insert("kind".into(), json!(word(1, "KIND")?));
+            word(2, "TEXT")?;
+            params.insert("text".into(), json!(a.words[2..].join(" ")));
+            params.insert("run".into(), json!(run.map(|(_, token)| token)));
+            params.insert("pane".into(), json!(pane));
+            send("ledger.note", Value::Object(params))
         }
         "update" => {
             let (spec, files) = package(&word(2, "DIR")?)?;

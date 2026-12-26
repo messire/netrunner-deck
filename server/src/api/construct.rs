@@ -9,7 +9,8 @@
 //!   agents here want of other nodes;
 //! * `deck.construct.relay.take {relay_id, deck}`, `.relay.answer {relay_id,
 //!   result | error}`: Deck did it;
-//! * `deck.construct.relay.ask {node, method, params, wait_s}`: an agent asks;
+//! * `deck.construct.relay.ask {node, method, params, wait_s, pane, run}`: an
+//!   agent asks; `create` for a bot goes on with `by_bot: true`;
 //! * `list` also gives `chats`: chats of this server that wake themselves
 //!   (`/loop`), `{pane_id, session_id, status, connected, failed, jobs, last_ms}`
 //!   (`deck_agent::loops`); Deck shows them among the bots;
@@ -22,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_agent::loops::Loops;
-use deck_constructs::{AskError, Engine, Host, Relay, Whole};
+use deck_constructs::{AskError, Child, Engine, Host, Relay, RunRef, Whole};
 use serde_json::{json, Value};
 
 const PREFIX: &str = "deck.construct.";
@@ -38,6 +39,28 @@ static STOPPING: AtomicBool = AtomicBool::new(false);
 fn relay() -> &'static Relay {
     static RELAY: OnceLock<Relay> = OnceLock::new();
     RELAY.get_or_init(Relay::default)
+}
+
+pub(crate) fn engine() -> Option<&'static Arc<Engine>> {
+    ENGINE.get()
+}
+
+/// The run a token (`DECK_CONSTRUCT_RUN`) belongs to, while it goes on.
+pub(crate) fn run_of(token: &str) -> Option<RunRef> {
+    ENGINE.get()?.run_of(token)
+}
+
+/// The bot's run a pane works for: `work start` in that run opened it, or a
+/// session that was opened so did.
+pub(crate) fn run_behind(pane: &str) -> Option<RunRef> {
+    let by = crate::api::orchestra::store().bot_of(pane)?;
+    Some(RunRef {
+        bot: by.bot,
+        version: by.version,
+        task: by.task,
+        run: by.run,
+        token: String::new(),
+    })
 }
 
 /// Bots' calls of Claude that run now.
@@ -96,11 +119,17 @@ impl Host for Server {
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         self.may_ask()?;
         let _slot = Counted::new();
-        crate::api::ask::claude_works(whole, stop)
+        let said = crate::api::ask::claude_works(whole, stop);
+        crate::api::guard::round_over(&whole.run.token);
+        said
     }
 
     fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         crate::api::ask::claude_looks(whole, stop)
+    }
+
+    fn children(&self, bot: &str) -> Vec<Child> {
+        crate::api::agent::children_of(bot)
     }
 }
 
@@ -213,10 +242,16 @@ fn answer(method: &str, params: &Value) -> Answer {
     match method {
         "relay.ask" => {
             let wait = params.get("wait_s").and_then(Value::as_u64).unwrap_or(60);
+            let mut asked = params.get("params").cloned().unwrap_or(json!({}));
+            // By way of Deck, also back to this node, a bot has no more say.
+            let bot = !word("run").is_empty() || run_behind(word("pane")).is_some();
+            if word("method") == "create" && asked.is_object() {
+                asked["by_bot"] = json!(bot);
+            }
             return relay().ask(
                 word("node"),
                 word("method"),
-                params.get("params").cloned().unwrap_or(json!({})),
+                asked,
                 Duration::from_secs(wait.min(600)),
             );
         }
@@ -252,7 +287,15 @@ fn answer(method: &str, params: &Value) -> Answer {
         };
         ("not_ready".to_string(), why.to_string())
     })?;
-    let mut result = engine.call(method, params).map_err(own)?;
+    let mut params = params.clone();
+    if matches!(method, "create" | "ledger.note") && params.is_object() {
+        // Who works for a bot is the server's to say, whatever a client says.
+        let pane = params.get("pane").and_then(Value::as_str);
+        let by = pane.and_then(run_behind);
+        params["worker"] = json!(pane.filter(|_| by.is_some()));
+        params["by"] = json!(by);
+    }
+    let mut result = engine.call(method, &params).map_err(own)?;
     if method == "list" {
         result["chats"] = json!(chats());
     }

@@ -1,7 +1,7 @@
 //! `deck-server guard`: the `PreToolUse` hook every headless `claude` gets
 //! (ADR 0009). Claude Code writes the call as JSON on stdin; this asks the
 //! server of the pane (`deck.guard.check`, `HERDR_SOCKET_PATH`, the caller
-//! in `HERDR_PANE_ID`) and prints its decision as hook output. No rule
+//! in `HERDR_PANE_ID`, or the bot's run in `DECK_CONSTRUCT_RUN`) and prints its decision as hook output. No rule
 //! matched: nothing is printed, so Claude Code decides as it would anyway.
 //!
 //! If the server cannot be reached the same rules are read from this
@@ -13,11 +13,14 @@ use std::io::Read;
 use deck_agent::guard;
 use serde_json::{json, Value};
 
-fn ask_server(pane: Option<&str>, tool: &str, input: &Value) -> Option<Value> {
+fn ask_server(pane: Option<&str>, run: Option<&str>, call: &Value) -> Option<Value> {
     let line = json!({
         "id": "deck-guard",
         "method": "deck.guard.check",
-        "params": { "pane_id": pane, "tool_name": tool, "tool_input": input },
+        "params": {
+            "pane_id": pane, "run": run, "tool_name": call["tool_name"], "tool_input": call["tool_input"],
+            "cwd": call["cwd"], "session_id": call["session_id"],
+        },
     })
     .to_string();
     let reply: Value = serde_json::from_str(&crate::send_line(&line)?).ok()?;
@@ -58,9 +61,15 @@ pub(crate) fn run() -> i32 {
     let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .ok()
         .filter(|p| !p.is_empty());
-    let verdict = match ask_server(pane.as_deref(), tool, &input) {
+    let run = deck_constructs::runs::here().map(|(_, token)| token);
+    let who = if run.is_some() {
+        guard::Who::Run
+    } else {
+        guard::Who::Chat
+    };
+    let verdict = match ask_server(pane.as_deref(), run.as_deref(), &call) {
         Some(reply) => verdict_of(&reply),
-        None => guard::check(&crate::api::guard::config(), tool, &input, false),
+        None => guard::check_for(who, &crate::api::guard::config(), tool, &input, false),
     };
     if let Some(out) = guard::hook_output(&verdict) {
         println!("{out}");

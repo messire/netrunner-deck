@@ -7,6 +7,7 @@ mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod machine;
 pub(crate) mod orchestra;
+mod peer;
 pub(crate) mod persona;
 pub mod schema;
 mod server;

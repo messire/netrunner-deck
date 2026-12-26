@@ -1,0 +1,380 @@
+//! What a shell's command line does, as far as three rules of ICE need it:
+//! which programs stand where a program is started, not which words occur.
+//! A document, a commit message or a `grep` may name anything.
+
+use std::sync::LazyLock;
+
+use regex::Regex;
+
+fn re(pattern: &str) -> Regex {
+    Regex::new(pattern).expect("a fixed pattern")
+}
+
+/// What only the user does, in Deck: no command and no relay has it.
+static USERS_OWN: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\bdeck\.(construct\.(approve|hold\.answer|migration\.undo)|guard\.(set|unlock))\b")
+});
+/// How a program in another language speaks to the server's socket.
+static SOCKET: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"(?i)AF_UNIX|\.sock\b|_SOCKET_PATH|createConnection|net\.connect|UNIXSocket|IO::Socket|NamedPipe|[\\/]{2}[.?][\\/]pipe",
+    )
+});
+static SENDER_IN_TEXT: LazyLock<Regex> = LazyLock::new(|| re(r"\b(nc|ncat|netcat|socat)\b"));
+static NESTED: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r#"--(allow-)?dangerously-skip-permissions\b|--permission-mode[=\s]+['"]?bypassPermissions\b"#,
+    )
+});
+static CLAUDE: LazyLock<Regex> = LazyLock::new(|| re(r"\bclaude(\.exe|\.cmd)?\s"));
+/// The files the engine of the bots keeps; not a bot's own `data` folder.
+const ENGINE: &str = r"[\\/]constructs(-(ledger|archive|backup)\b|[\\/](migration\.json|lock\b|bot-[0-9a-zA-Z-]+[\\/]((bot|state|runs|life|holds|tasks|postmortem)\.json|history\.jsonl|versions\b)|bot-[0-9a-zA-Z-]+[\\/]?(['\x22\s;|&)]|$)))";
+static ENGINE_FILE: LazyLock<Regex> = LazyLock::new(|| re(ENGINE));
+static INTO_ENGINE_FILE: LazyLock<Regex> =
+    LazyLock::new(|| re(&format!(r#">\|?\s*['"]?[^\s'";|&>]*{ENGINE}"#)));
+static HERE: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))"#));
+static HERE_STRING: LazyLock<Regex> = LazyLock::new(|| re(r#"(?s)@'\r?\n.*?\n'@|@"\r?\n.*?\n"@"#));
+
+/// Programs joined by `|`.
+#[derive(Debug, Default)]
+struct Pipeline {
+    parts: Vec<String>,
+    /// What its here-documents hold.
+    fed: String,
+}
+
+/// Words that stand before the program they start.
+const BEFORE: &[&str] = &[
+    "sudo", "env", "command", "exec", "nohup", "time", "setsid", "nice", "stdbuf", "xargs", "then",
+    "do", "else", "if", "while", "until", "!", "{", "(", "$(",
+];
+const SHELLS: &[&str] = &[
+    "sh",
+    "bash",
+    "zsh",
+    "dash",
+    "ksh",
+    "fish",
+    "eval",
+    "pwsh",
+    "powershell",
+];
+const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"];
+
+/// The program a part starts, without its folder.
+fn program(part: &str) -> &str {
+    let word = part
+        .split_whitespace()
+        .map(|w| w.trim_start_matches(['(', '{']))
+        .find(|w| {
+            let set = w.split_once('=').is_some_and(|(name, _)| {
+                !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            });
+            let limit = *w == "timeout"
+                || w.starts_with('-')
+                || w.trim_end_matches(['s', 'm']).parse::<f64>().is_ok();
+            !(w.is_empty() || set || limit || BEFORE.contains(w))
+        })
+        .unwrap_or("");
+    let word = word.trim_matches(['"', '\'']);
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    name.trim_end_matches(".exe").trim_end_matches(".cmd")
+}
+
+fn speaks(name: &str) -> bool {
+    LANGUAGES.contains(&name) || name.starts_with("python")
+}
+
+impl Pipeline {
+    fn text(&self) -> String {
+        format!("{}\n{}", self.parts.join("|"), self.fed)
+    }
+
+    /// Does it write to a socket?
+    fn sends(&self) -> bool {
+        let all = self.text();
+        self.parts.iter().map(|p| program(p)).any(|name| {
+            matches!(name, "nc" | "ncat" | "netcat" | "socat")
+                || (name == "curl" && all.contains("--unix-socket"))
+                || (speaks(name) && SOCKET.is_match(&all))
+                || (SHELLS.contains(&name)
+                    && (SENDER_IN_TEXT.is_match(&all) || SOCKET.is_match(&all)))
+        })
+    }
+}
+
+/// The command line as pipelines, with quotes and here-documents kept whole.
+fn pipelines(command: &str) -> Vec<Pipeline> {
+    let mut out = Vec::new();
+    let mut now = Pipeline::default();
+    let mut part = String::new();
+    let mut quote = None;
+    let mut ends: Vec<String> = Vec::new();
+    let mut at = 0;
+    while let Some(c) = command[at..].chars().next() {
+        let rest = &command[at..];
+        at += c.len_utf8();
+        match (quote, c) {
+            (Some(q), _) => {
+                part.push(c);
+                if c == '\\' && q == '"' {
+                    if let Some(next) = command[at..].chars().next() {
+                        part.push(next);
+                        at += next.len_utf8();
+                    }
+                } else if c == q {
+                    quote = None;
+                }
+                continue;
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => {
+                let next = command[at..].chars().next();
+                at += next.map_or(0, char::len_utf8);
+                // A line that goes on is one line.
+                if next == Some('\n') {
+                    part.push(' ');
+                } else {
+                    part.push(c);
+                    part.extend(next);
+                }
+                continue;
+            }
+            // `<<<` is a string, no document.
+            (None, '<') if rest.starts_with("<<") && !rest.starts_with("<<<") => {
+                if let Some(m) = HERE
+                    .captures(rest)
+                    .filter(|m| m.get(0).is_some_and(|m| m.start() == 0))
+                {
+                    let word = m.iter().skip(1).flatten().next().map_or("", |w| w.as_str());
+                    ends.push(word.to_string());
+                    part.push_str(&m[0]);
+                    at = at - 1 + m[0].len();
+                    continue;
+                }
+            }
+            (None, '<') if rest.starts_with("<<<") => {
+                part.push_str("<<<");
+                at += 2;
+                continue;
+            }
+            (None, '|') if !rest.starts_with("||") && !part.ends_with('>') => {
+                now.parts.push(std::mem::take(&mut part));
+                if command[at..].starts_with('&') {
+                    at += 1;
+                }
+                continue;
+            }
+            (None, '\n' | ';' | '&' | '|') => {
+                // `2>&1` and `&>` are no end.
+                if c == '&' && (part.ends_with('>') || command[at..].starts_with('>')) {
+                    part.push(c);
+                    continue;
+                }
+                if c == '\n' {
+                    for end in ends.drain(..) {
+                        for line in command[at..].split_inclusive('\n') {
+                            at += line.len();
+                            if line.trim() == end {
+                                break;
+                            }
+                            now.fed.push_str(line);
+                        }
+                    }
+                }
+                now.parts.push(std::mem::take(&mut part));
+                out.push(std::mem::take(&mut now));
+                continue;
+            }
+            _ => {}
+        }
+        part.push(c);
+    }
+    now.parts.push(part);
+    out.push(now);
+    out
+}
+
+/// Does it send one of the user's own methods to the server?
+pub(super) fn does_the_users_part(tool: &str, command: &str) -> bool {
+    if !USERS_OWN.is_match(command) {
+        return false;
+    }
+    if tool == "PowerShell" {
+        // A text that is only written somewhere is a here-string.
+        return HERE_STRING.replace_all(command, "").contains("NamedPipe")
+            || pipelines(command)
+                .iter()
+                .any(|p| USERS_OWN.is_match(&p.text()) && p.sends());
+    }
+    // `M=deck.guard.set; echo ... $M | nc`: named in one, sent in another.
+    let all = pipelines(command);
+    let set = all
+        .iter()
+        .any(|p| p.parts.iter().all(|x| program(x).is_empty()) && USERS_OWN.is_match(&p.text()));
+    all.iter()
+        .any(|p| p.sends() && (set || USERS_OWN.is_match(&p.text())))
+}
+
+/// Does it start a Claude Code that asks nobody?
+pub(super) fn starts_unasked_claude(command: &str) -> bool {
+    NESTED.is_match(command)
+        && pipelines(command).iter().any(|p| {
+            p.parts.iter().any(|part| {
+                let name = program(part);
+                NESTED.is_match(part)
+                    && (name == "claude"
+                        || (CLAUDE.is_match(part)
+                            && (SHELLS.contains(&name)
+                                || matches!(name, "npx" | "bunx" | "script"))))
+            })
+        })
+}
+
+/// Is `path` one of the files the engine keeps about its bots?
+pub(super) fn engine_file(path: &str) -> bool {
+    ENGINE_FILE.is_match(path)
+}
+
+/// Does it change one of them?
+pub(super) fn writes_engine_file(command: &str) -> bool {
+    if !ENGINE_FILE.is_match(command) {
+        return false;
+    }
+    pipelines(command)
+        .iter()
+        .flat_map(|p| &p.parts)
+        .any(|part| {
+            if INTO_ENGINE_FILE.is_match(part) {
+                return true;
+            }
+            match program(part) {
+                "rm" | "mv" | "tee" | "truncate" | "dd" | "chmod" | "chown" | "shred"
+                | "unlink" | "touch" | "Remove-Item" | "Move-Item" | "Set-Content"
+                | "Add-Content" | "Out-File" => engine_file(part),
+                "sed" | "perl" => part.contains(" -i") && engine_file(part),
+                // Only where it copies to.
+                "cp" | "rsync" | "install" | "ln" | "Copy-Item" => {
+                    part.split_whitespace().last().is_some_and(engine_file)
+                }
+                _ => false,
+            }
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ASK: &str = r#"{"id":1,"method":"deck.construct.approve","params":{"id":"bot-1"}}"#;
+
+    #[test]
+    fn sending_what_is_the_users_is_seen() {
+        for command in [
+            format!("echo '{ASK}' | nc -U $HERDR_SOCKET_PATH"),
+            format!("cd /tmp && printf '%s\\n' '{ASK}' | timeout 5 socat - UNIX:/run/x.sock"),
+            format!("nc -U /run/x.sock <<EOF\n{ASK}\nEOF"),
+            format!("cat <<'EOF' | sudo nc -U /run/x.sock\n{ASK}\nEOF"),
+            format!("python3 - <<'PY'\nimport socket\ns = socket.socket(socket.AF_UNIX)\ns.send(b'{ASK}')\nPY"),
+            "node -e 'require(\"net\").connect(process.env.HERDR_SOCKET_PATH).write(\"deck.guard.set\")'".into(),
+            format!("bash -c \"echo '{}' | nc -U /run/x.sock\"", ASK.replace('"', "\\\"")),
+            "M=deck.construct.hold.answer; echo \"{\\\"method\\\":\\\"$M\\\"}\" | nc -U /run/x.sock".into(),
+            "echo deck.guard.unlock | /usr/bin/ncat -U /run/x.sock".into(),
+            "echo deck.construct.migration.undo |\\\n  nc -U /run/x.sock".into(),
+        ] {
+            assert!(does_the_users_part("Bash", &command), "{command}");
+        }
+        assert!(does_the_users_part(
+            "PowerShell",
+            "$p = New-Object IO.Pipes.NamedPipeClientStream('x'); $w.Write('deck.guard.set')"
+        ));
+    }
+
+    #[test]
+    fn naming_it_is_not_doing_it() {
+        for command in [
+            "grep -rn 'deck.construct.approve' src",
+            "rg deck.guard.set | head -5",
+            "rg -n deck.guard.set docs; nc -U /run/x.sock < list.json",
+            "git commit -m 'deck.construct.approve needs the user; not nc -U x.sock'",
+            "cat docs/constructs.md # deck.construct.approve",
+            "sed -n 1,20p api.rs && echo deck.guard.unlock",
+            "gh pr create --body \"adds deck.construct.hold.answer over the .sock\"",
+            "cat > notes.md <<'EOF'\nSend deck.construct.approve:\n  echo x | nc -U a.sock\nEOF",
+            "tee test.py <<'EOF'\nimport socket\nsocket.AF_UNIX; 'deck.guard.set'\nEOF",
+            "python3 -c 'print(\"deck.guard.set\")'",
+            "cargo test -- deck.construct.approve",
+            "echo '{\"method\":\"deck.construct.list\"}' | nc -U /run/x.sock",
+        ] {
+            assert!(!does_the_users_part("Bash", command), "{command}");
+        }
+        assert!(!does_the_users_part(
+            "PowerShell",
+            "Set-Content x.md @'\ndeck.guard.set over a NamedPipe\n'@"
+        ));
+    }
+
+    #[test]
+    fn a_nested_claude_that_asks_nobody() {
+        for command in [
+            "claude -p --dangerously-skip-permissions 'do it'",
+            "cd x && /usr/local/bin/claude --permission-mode bypassPermissions -p hi",
+            "FOO=1 timeout 60 claude --permission-mode=bypassPermissions -p hi",
+            "echo hi | claude -p --allow-dangerously-skip-permissions",
+            "bash -c 'claude -p --dangerously-skip-permissions hi'",
+        ] {
+            assert!(starts_unasked_claude(command), "{command}");
+        }
+        for command in [
+            "claude -p 'what is --permission-mode?'",
+            "claude mcp list",
+            "grep -- '--dangerously-skip-permissions' README.md",
+            "echo 'claude --dangerously-skip-permissions' >> notes.md",
+        ] {
+            assert!(!starts_unasked_claude(command), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_engines_files_are_read_but_not_written() {
+        for command in [
+            "echo '{}' > /run/deck/constructs/bot-18f/state.json",
+            "rm -rf /run/deck/constructs/bot-18f",
+            "rm /run/deck/constructs-ledger/000001.jsonl",
+            "sed -i s/a/b/ ~/x/constructs/bot-18f/bot.json",
+            "jq . a.json | tee \"/x/constructs/bot-18f/versions/1/spec.json\"",
+            "cp mine.json /x/constructs/bot-18f/holds.json",
+        ] {
+            assert!(writes_engine_file(command), "{command}");
+        }
+        for command in [
+            "cat /run/deck/constructs/bot-18f/state.json",
+            "cp /x/constructs/bot-18f/state.json /tmp/look.json",
+            "jq .cursor /x/constructs/bot-18f/state.json > /tmp/cursor.json",
+            "grep x /x/constructs-ledger/000001.jsonl 2>/dev/null",
+            "echo 1 > /x/constructs/bot-18f/data/seen.txt",
+            "rm -rf /home/me/constructs/site",
+        ] {
+            assert!(!writes_engine_file(command), "{command}");
+        }
+        assert!(engine_file(r"C:\x\constructs\bot-18f\runs.json"));
+        assert!(!engine_file("/x/constructs/bot-18f/data/state.json"));
+    }
+
+    #[test]
+    fn a_line_nobody_can_read_ends_too() {
+        for command in [
+            "",
+            "'",
+            "<<",
+            "cat <<EOF",
+            "a |& b &> c 2>&1 &",
+            "\\",
+            "echo \"é\\",
+        ] {
+            let _ = pipelines(command);
+            assert!(!does_the_users_part("Bash", command));
+        }
+    }
+}

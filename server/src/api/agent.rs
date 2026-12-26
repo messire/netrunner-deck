@@ -65,6 +65,10 @@
 //!   anything; a yes holds a slot until the new session connects.
 //! * `deck.agent.adopt {pane_id, owner}`: that session is `owner`'s worker
 //!   (a worktree's pane, which `work start` did not open itself).
+//! * `run` in both, instead of `parent` and `owner`: the token of a bot's run
+//!   (`DECK_CONSTRUCT_RUN`, ADR 0016). The session is that bot's; `list` says
+//!   so in `started_by_bot: {bot, version, task, run}`, and `started_by` stays
+//!   empty, as no chat is told of it. A run that is over: `run_ended`.
 //! * `deck.agent.seen {owner, workers, closing?}`: the owner read these
 //!   workers itself (`work wait`, `work close`): no signal for that.
 //! * `deck.agent.limits {cycles?, depth?, workers?}` → the limits (set
@@ -233,7 +237,10 @@ impl Agent {
     }
 
     fn summary(&self, pane_id: &str) -> Value {
-        let info = crate::api::orchestra::store().info(pane_id);
+        let store = crate::api::orchestra::store();
+        let (info, by_bot) = (store.info(pane_id), store.started_by_bot(pane_id));
+        drop(store);
+        let owner = self.started_by.as_deref();
         json!({
             "pane_id": pane_id,
             "epoch": self.epoch,
@@ -243,7 +250,9 @@ impl Agent {
             "model": self.tracker.model,
             "permission_mode": self.tracker.permission_mode,
             "open_requests": self.tracker.open_requests(),
-            "started_by": self.started_by,
+            // A pane, for whoever shows it beside the chat that started it.
+            "started_by": owner.filter(|o| !deck_agent::orchestra::is_bot(o)),
+            "started_by_bot": by_bot.map(|b| b.to_json()),
             "helpers": self.helpers(now_ms()),
             "main": info.main,
             "depth": info.depth,
@@ -571,11 +580,74 @@ pub(crate) fn worker_slot() -> Result<(), String> {
         .map_err(|(_, why)| why)
 }
 
+/// The bot's run a request speaks for (`run`, its token). Asks the engine, so
+/// never with the registry held: the engine asks the registry under its lock.
+fn bot_run(
+    params: &Value,
+) -> Result<Option<deck_agent::orchestra::BotRun>, (&'static str, String)> {
+    let Some(token) = params.get("run").and_then(Value::as_str) else {
+        return Ok(None);
+    };
+    let run = crate::api::construct::run_of(token).ok_or((
+        "run_ended",
+        "the bot's run this session belongs to is over".to_string(),
+    ))?;
+    Ok(Some(deck_agent::orchestra::BotRun {
+        bot: run.bot,
+        version: run.version,
+        task: run.task,
+        run: run.run,
+    }))
+}
+
+/// The sessions that work for a bot and are not over: not up yet, working,
+/// waiting for the user, or idle with a result still to come.
+pub(crate) fn children_of(bot: &str) -> Vec<deck_constructs::Child> {
+    /// So long after its start a server still waits for the hosts of before.
+    const RETURN_WITHIN: Duration = Duration::from_secs(300);
+    static UP: OnceLock<std::time::Instant> = OnceLock::new();
+    let returning = UP.get_or_init(std::time::Instant::now).elapsed() < RETURN_WITHIN;
+    let reg = registry();
+    let sessions = crate::api::orchestra::store().sessions_of(bot);
+    sessions
+        .into_iter()
+        .filter_map(|(pane, by, owes)| {
+            let state = match reg.get(&pane).filter(|a| !a.epoch.is_empty()) {
+                // Its host comes back within moments, or its pane is gone.
+                None if returning => "away",
+                None => return None,
+                Some(a) if !a.host_connected => "away",
+                Some(a) => match a.tracker.status() {
+                    deck_agent::Status::Blocked => "blocked",
+                    deck_agent::Status::Working => "working",
+                    deck_agent::Status::Idle => {
+                        let more = a.held.is_some()
+                            || a.retry_scheduled
+                            || a.continue_pending
+                            || a.helpers(now_ms()) > 0;
+                        // `owes`: its result has not been seen to be the last
+                        // word. A turn that failed for good is one, too.
+                        if !more && (!owes || a.tracker.meter.turn_failed) {
+                            return None;
+                        }
+                        "working"
+                    }
+                },
+            };
+            Some(deck_constructs::Child {
+                pane,
+                task: by.task,
+                run: by.run,
+                state: state.into(),
+            })
+        })
+        .collect()
+}
+
 fn admit(params: &Value) -> Reply {
-    let parent = params
-        .get("parent")
-        .and_then(Value::as_str)
-        .filter(|p| !p.is_empty());
+    let by = bot_run(params)?.map(|b| deck_agent::orchestra::bot_owner(&b.bot));
+    let parent = params.get("parent").and_then(Value::as_str);
+    let parent = by.as_deref().or(parent).filter(|p| !p.is_empty());
     let reg = registry();
     if params.get("release").and_then(Value::as_bool) == Some(true) {
         crate::api::orchestra::store().release(parent);
@@ -588,6 +660,14 @@ fn admit(params: &Value) -> Reply {
 /// worker (said by `work start` for a pane it did not open itself with the
 /// owner in its environment: a worktree's).
 fn adopt(pane_id: &str, params: &Value) -> Reply {
+    if let Some(by) = bot_run(params)? {
+        let mut reg = registry();
+        let owner = crate::api::orchestra::store().adopt_bot(pane_id, by.clone());
+        if let Some(agent) = reg.get_mut(pane_id) {
+            agent.started_by = Some(owner);
+        }
+        return Ok(json!({ "pane_id": pane_id, "started_by_bot": by.to_json() }));
+    }
     let owner = params
         .get("owner")
         .and_then(Value::as_str)
@@ -783,6 +863,10 @@ fn tell_owner(pane_id: &str, agent: &Agent, id: String, turn: u64, kind: Kind, t
     let Some(owner) = agent.started_by.as_deref() else {
         return;
     };
+    // A bot reads no signals: it looks itself, or its end does (`children_of`).
+    if deck_agent::orchestra::is_bot(owner) {
+        return;
+    }
     // First whose words they are, then the signal that names the event.
     if let Some(session) = agent.tracker.session_id.as_deref() {
         let seen = deck_agent::reports::Seen {

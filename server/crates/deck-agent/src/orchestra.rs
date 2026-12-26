@@ -403,6 +403,43 @@ fn pair_key(owner: &str, worker: &str) -> String {
     format!("{owner}\t{worker}")
 }
 
+/// How the owner of a worker is written when a bot's run started it
+/// (ADR 0016): no pane, so it gets no signals and shows in no chat.
+const BOT_OWNER: &str = "bot:";
+
+pub fn bot_owner(bot: &str) -> String {
+    format!("{BOT_OWNER}{bot}")
+}
+
+pub fn is_bot(owner: &str) -> bool {
+    owner.starts_with(BOT_OWNER)
+}
+
+/// The run of a bot that started a session.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BotRun {
+    pub bot: String,
+    pub version: u32,
+    pub task: Option<String>,
+    pub run: String,
+}
+
+impl BotRun {
+    pub fn to_json(&self) -> Value {
+        json!({ "bot": self.bot, "version": self.version, "task": self.task, "run": self.run })
+    }
+
+    fn from_json(v: &Value) -> Option<BotRun> {
+        let s = |k: &str| v.get(k).and_then(Value::as_str).map(str::to_string);
+        Some(BotRun {
+            bot: s("bot")?,
+            version: v.get("version").and_then(Value::as_u64).unwrap_or(0) as u32,
+            task: s("task"),
+            run: s("run")?,
+        })
+    }
+}
+
 /// Everything the server keeps about orchestration, as one journal file.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct State {
@@ -415,6 +452,8 @@ pub struct State {
     /// worker does next, the user asked of it in its own chat: the owner
     /// hears nothing of that.
     pub settled: BTreeSet<String>,
+    /// worker pane → the bot's run that started it, beside its owner.
+    pub bots: BTreeMap<String, BotRun>,
 }
 
 impl State {
@@ -449,6 +488,16 @@ impl State {
         {
             if let Some(o) = o.as_str() {
                 s.owners.insert(w.clone(), o.to_string());
+            }
+        }
+        for (w, b) in v
+            .get("bots")
+            .and_then(Value::as_object)
+            .into_iter()
+            .flatten()
+        {
+            if let Some(b) = BotRun::from_json(b) {
+                s.bots.insert(w.clone(), b);
             }
         }
         for e in v
@@ -496,7 +545,29 @@ impl State {
             "events": self.events.iter().map(Event::to_json).collect::<Vec<_>>(),
             "cycles": cycles,
             "settled": self.settled,
+            "bots": self.bots.iter().map(|(w, b)| (w.clone(), b.to_json())).collect::<serde_json::Map<_, _>>(),
         })
+    }
+
+    /// The bot's run `pane` works for: it, or whoever started its starter.
+    pub fn bot_of(&self, pane: &str) -> Option<&BotRun> {
+        let mut at = pane;
+        for _ in 0..64 {
+            if let Some(b) = self.bots.get(at) {
+                return Some(b);
+            }
+            at = self.owners.get(at)?;
+        }
+        None
+    }
+
+    /// Every session that works for `bot`.
+    pub fn panes_of(&self, bot: &str) -> Vec<String> {
+        self.owners
+            .keys()
+            .filter(|w| self.bot_of(w).is_some_and(|b| b.bot == bot))
+            .cloned()
+            .collect()
     }
 
     /// Whether the worker's owner waits for a result of it.
@@ -652,6 +723,7 @@ impl State {
         self.mains.remove(pane);
         self.owners.remove(pane);
         self.settled.remove(pane);
+        self.bots.remove(pane);
         self.events.retain(|e| e.owner != pane);
         self.cycles.retain(|k, _| {
             k.split_once('\t')

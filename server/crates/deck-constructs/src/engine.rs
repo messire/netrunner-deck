@@ -2120,7 +2120,8 @@ impl Engine {
                     // An agent of another node asked: what it may do here is the user's to say.
                     let foreign = params.get("foreign").and_then(Value::as_bool) == Some(true);
                     // A bot has no more say here than such an agent.
-                    let by_bot = meta.parent.is_some();
+                    let by_bot = meta.parent.is_some()
+                        || params.get("by_bot").and_then(Value::as_bool) == Some(true);
                     // A whole Claude Code is that on every node.
                     let mut asks = if foreign || by_bot {
                         spec.rights(&files)

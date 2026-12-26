@@ -38,8 +38,26 @@ pub struct Relay {
 /// A Deck may do these for an agent on another node. The user's own word
 /// (`approve`) never comes from an agent.
 const ALLOWED: &[&str] = &[
-    "node", "list", "get", "history", "files", "check", "create", "update", "trial", "start",
-    "pause", "stop", "retry", "resolve", "drop", "use", "delete", "event", "move",
+    "node",
+    "list",
+    "get",
+    "history",
+    "files",
+    "check",
+    "create",
+    "update",
+    "trial",
+    "start",
+    "pause",
+    "stop",
+    "retry",
+    "resolve",
+    "drop",
+    "use",
+    "delete",
+    "event",
+    "move",
+    "ledger.search",
 ];
 
 impl Relay {

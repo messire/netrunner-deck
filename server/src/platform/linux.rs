@@ -725,6 +725,40 @@ pub(super) fn socket_peer_pid(fd: RawFd) -> Option<u32> {
     (result == 0 && cred.pid > 0).then_some(cred.pid as u32)
 }
 
+/// The first of `names` that is set for the process at the other end of a
+/// local connection or for one of its ancestors, up to this server.
+pub(crate) fn local_stream_peer_bears(
+    stream: &crate::ipc::LocalStream,
+    names: &[&'static str],
+) -> Option<&'static str> {
+    use std::os::fd::{AsFd as _, AsRawFd as _};
+
+    let crate::ipc::LocalStream::UdSocket(socket) = stream;
+    let pid = socket_peer_pid(socket.as_fd().as_raw_fd())?;
+    process_bears(pid, names)
+}
+
+fn process_bears(mut pid: u32, names: &[&'static str]) -> Option<&'static str> {
+    // A process that ends meanwhile, or a circle by a number used again.
+    for _ in 0..64 {
+        if pid <= 1 || pid == std::process::id() {
+            return None;
+        }
+        let env = std::fs::read(format!("/proc/{pid}/environ")).unwrap_or_default();
+        let set = |name: &&&str| {
+            env.split(|b| *b == 0).any(|v| {
+                v.strip_prefix(name.as_bytes())
+                    .is_some_and(|rest| rest.len() > 1 && rest[0] == b'=')
+            })
+        };
+        if let Some(name) = names.iter().find(set) {
+            return Some(name);
+        }
+        pid = process_name_and_parent(pid)?.1;
+    }
+    None
+}
+
 pub(super) fn process_name_and_parent(pid: u32) -> Option<(String, u32)> {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
     let close = stat.rfind(')')?;
