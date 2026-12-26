@@ -29,7 +29,7 @@ export interface Construct {
   /** What the bot does next, in its own words. */
   next?: string | null;
   /** Only a bot whose events are tasks. */
-  queue?: { active: number; max: number; queued: number; held: number; waiting: number };
+  queue?: { active: number; max: number; queued: number; held: number; waiting: number; /** When a worker of a task ended last: its tasks are worth asking for again. */ step_ms?: number };
   postmortem_ms?: number;
 }
 
@@ -49,7 +49,7 @@ export interface RunOwner { bot: string; version: number; task: string | null; r
 export interface Contract2 { goal?: string; accept?: string[]; effects?: string[]; life?: Life; queue?: { active: number; stall_s: number; task_max_s: number }; authors?: string[] }
 
 /** `node`. `contract` is what every client may count on, `contracts` all it reads. */
-export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[]; load?: NodeLoad }
+export interface NodeSays { contract: number; contracts?: number[]; features?: string[]; os: string; tz: string; programs_allowed: boolean; isolation: string | null; reason: string | null; agent: boolean; agent_reason: string | null; programs: string[]; load?: NodeLoad; /** What the user said of the data allowed there. */ data?: string | null }
 /** Shares of 1 (`cpu`: the load average a core); `unread`: what this system does not say. `over`: why no task starts. */
 export interface NodeLoad { cpu: number | null; memory: number | null; io: number | null; over: string | null; unread: string[] }
 /** What `list` says besides the bots. `migration`: null while the node has none. */
@@ -99,7 +99,7 @@ export interface BotTask {
   key: string; title: string; state: TaskState; priority: number; deadline_ms: number | null; after: string[]; resource: string | null; claim: string | null;
   holds: string[]; /** For the user (`held`), or for something outside or another task (`waiting`). */ wait: { what: string | null; until_ms: number | null } | null;
   /** The ways that led nowhere. */ attempts: { way: string; conditions: string; run: string; at_ms: number; seen: string }[];
-  started_ms: number | null; progress_ms: number | null; sessions: number; result: string | null; error: string | null;
+  started_ms: number | null; progress_ms: number | null; /** The last worker of it that ended. */ step?: { at_ms: number; text: string } | null; sessions: number; result: string | null; error: string | null;
 }
 export interface TaskSet { id: string; key: string; action: "pause" | "resume" | "cancel" | "priority"; value?: number }
 
@@ -412,6 +412,9 @@ export async function relayed(p: { call: Call; source: string; deck: string; job
   await p.call(source, "relay.answer", answer);
 }
 
-/** Pure. What the button and a free request in a MAIN chat both start (#71). */
+/**
+ * Pure. What the button and a free request in a MAIN chat both start (#71, #119). It adds no rule of its own: the one
+ * text that decides (one look or a bot, how long it lives, where, a new one or more of an old one) is `construct help`.
+ */
 export const newConstructText = (wish: string) =>
-  `${wish.trim()}\n\n(A bot of a deck-server node is wanted: a construct. Hand it to a worker; it begins with \`deck-server construct help\`.)`;
+  `${wish.trim()}\n\n(From the window of the bots. Hand it to one worker, the wish word for word; it begins with \`deck-server construct help\` and decides by that alone.)`;

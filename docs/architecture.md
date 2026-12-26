@@ -98,7 +98,7 @@ Deck (Tauri: Rust + Solid)
 закрыт (журнал событий `orchestra/journal.json` рядом с сокетом, доставка без потерь и повторов,
 в том числе после рестарта), даёт воркеру свой git worktree (`work start --worktree`,
 `work clean`) и ограничивает автоматическую работу (`work limits`: циклы, глубина, число
-воркеров). Правила — `server/crates/deck-agent/src/orchestra.rs` и `orchestra_store.rs` (с
+воркеров, если его задал пользователь; иначе только перегрузка узла). Правила — `server/crates/deck-agent/src/orchestra.rs` и `orchestra_store.rs` (с
 тестами), привязка к серверу — `server/src/api/agent.rs`. Deck только показывает: группа MAIN
 наверху сервера, воркеры вложены под владельца (`src/tree.ts`, `buildForest`).
 

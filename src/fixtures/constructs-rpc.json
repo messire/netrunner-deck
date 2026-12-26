@@ -20,6 +20,7 @@
     "reason": null,
     "agent": true,
     "agent_reason": null,
+    "data": null,
     "programs": [
       "python3",
       "git"
@@ -452,6 +453,7 @@
         ],
         "started_ms": 1800000000000,
         "progress_ms": 1800000300000,
+        "step": { "at_ms": 1800000300000, "text": "worker Tests is done: All green." },
         "sessions": 2,
         "result": null,
         "error": null

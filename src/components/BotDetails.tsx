@@ -191,6 +191,7 @@ function Tasks(p: { node: ConstructNode; bot: string; stamp: string | null; now:
         <div class="ct-task-h"><Badge size="compact" tone={TASK_TONE[t.state] ?? "neutral"}>{w().states[t.state] ?? t.state}</Badge><b>{t.title || t.key}</b></div>
         <p class="micro">{[t.title && t.title !== t.key ? t.key : null, t.started_ms !== null && !over() ? w().since(ago(t.started_ms)) : null, t.state === "running" && t.progress_ms !== null ? w().sign(ago(t.progress_ms)) : null,
           t.wait ? w().waits(t.wait.what ?? w().something, t.wait.until_ms === null ? null : at(t.wait.until_ms)) : null, t.deadline_ms === null ? null : w().due(at(t.deadline_ms)), t.after.length && !over() ? w().after(t.after.join(", ")) : null, t.resource].filter(Boolean).join(" · ")}</p>
+        <Show when={!over() && t.step}>{(s) => <p class="ct-task-r">{s().text}<span class="micro"> · {span(p.now + p.node.skew - s().at_ms)}</span></p>}</Show>
         <Show when={t.error ?? t.result}>{(r) => <p class="ct-task-r" classList={{ bad: !!t.error }}>{r()}</p>}</Show>
         <Show when={t.attempts.length}><details class="ct-over"><summary>{w().tries(t.attempts.length)}</summary><ul class="ct-lines"><For each={t.attempts}>{(a) => <li>{a.way}<span class="micro"> · {[a.conditions, a.seen].filter(Boolean).join(" · ")}</span></li>}</For></ul></details></Show>
         <Show when={!over()}>

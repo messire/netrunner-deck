@@ -1,10 +1,11 @@
+import { readFileSync } from "node:fs";
 import { createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import said from "./fixtures/constructs-rpc.json";
 import { noteOf } from "./decisions";
 import { kept, snapshot } from "./kept";
 import { wording } from "./lexicon/copy";
-import { aimAt, brokenOf, callText, chatBot, dateOf, does, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
+import { aimAt, brokenOf, callText, chatBot, dateOf, does, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -263,5 +264,24 @@ describe("a command and the bot it is meant for (#106)", () => {
       expect([aim.bot, aim.version, seen.bot.version, strayed(aim, second)]).toEqual(["2", 1, 1, "changed"]);
       dispose();
     });
+  });
+});
+
+describe("a new bot (#119)", () => {
+  const repo = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\\?\r?\n/g, " ");
+  const WISHES = ["Is the shop up?", "Tell me when acme/app#12 is deployed", "Watch the shop until Friday evening", "Answer questions in our support channel"];
+  it.each(WISHES)("hands on the wish and nothing that decides: %s", (wish) => {
+    const [first, rest] = newConstructText(`  ${wish} `).split("\n\n");
+    expect(first).toBe(wish);
+    // Whatever the wish: a rule in here would be a second one beside `construct help`.
+    expect(rest).toBe(newConstructText("x").split("\n\n")[1]);
+    expect(rest).not.toMatch(/once|until|deadline|persistent|interval|webhook/i);
+  });
+  it("sends a worker to the same text as MAIN does for a free request, and it has the four answers", () => {
+    const main = repo("server/crates/deck-agent/src/orchestra.rs"), help = repo("docs/constructs.md");
+    const words = "to one worker, the wish word for word; it begins with `deck-server construct help` and decides by that alone";
+    expect(newConstructText("x")).toContain(words);
+    expect(main).toContain(words);
+    for (const life of ["no bot: one look", "`until`", "`deadline`", "`persistent`", "`once`"]) expect(help).toContain(life);
   });
 });
