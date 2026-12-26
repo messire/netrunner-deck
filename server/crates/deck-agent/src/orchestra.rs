@@ -1393,6 +1393,9 @@ mod tests {
             ),
             (Some(3), Some(2), Some("x"))
         );
+        // 0 takes the number away again.
+        let out = Limits::updated_file(Some(&out), &json!({"workers": 0}));
+        assert_eq!(Limits::from_file(Some(&out)).workers, None);
     }
 
     #[test]

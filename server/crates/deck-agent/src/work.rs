@@ -28,7 +28,8 @@ pub const USAGE: &str = "usage: deck-server work <command> [--json]
                                                     a worktree stays for review
   clean ID|BRANCH... | --done                       remove the worktrees of closed sessions you started; refused
                                                     while one has uncommitted changes or commits found nowhere else
-  limits [--cycles N] [--depth N] [--workers N]     this server's limits on automatic work (give a value to set it)
+  limits [--cycles N] [--depth N] [--workers N]     this server's limits on automatic work (give a value to set it;
+                                                    --workers 0: no number of workers)
   meter                                             accounts, their use, your context";
 
 #[derive(Debug, Default, PartialEq)]
