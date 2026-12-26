@@ -162,6 +162,7 @@ impl Node {
         self.engine.as_ref().unwrap()
     }
     fn call(&self, method: &str, params: Value) -> Value {
+        let params = crate::place::tests::alive(method, params);
         self.e()
             .call(method, &params)
             .unwrap_or_else(|e| panic!("{method}: {e:?}"))

@@ -47,7 +47,7 @@ export function lifeScene(kinds: string[], nodes: Record<string, Obj[]>, bot: (i
     hold("local", "H-2", "bot-desk", { tool: "mcp__mail__send", call: { to: "team@example.invalid", subject: "Weekly summary", body: "Seven tickets closed, two open." }, cwd: "/home/me/desk", rule: "send", risk: "sends a message to other people", at_ms: ago(8 * HOUR), seq: 1 });
     task("bot-atlas", "acme/app#12", "held", { title: "Drop the old login", holds: ["H-7"], priority: 8, deadline_ms: ago(-50 * MIN), started_ms: ago(6 * HOUR), attempts: [{ way: "run the checks again", conditions: "nothing changed", run: "19a.4", at_ms: ago(5 * HOUR), seen: "red in the same place" }] });
     task("bot-atlas", "acme/app#13", "held", { title: "Name the new option", holds: ["H-8"], started_ms: ago(4 * HOUR) });
-    task("bot-atlas", "acme/app#14", "running", { title: "Speed up the start", started_ms: ago(4 * MIN), progress_ms: ago(20_000), sessions: 1 });
+    task("bot-atlas", "acme/app#14", "running", { title: "Speed up the start", started_ms: ago(4 * MIN), progress_ms: ago(20_000), step: { at_ms: ago(20_000), text: "worker Tests is done: all green on both systems." }, sessions: 1 });
     task("bot-atlas", "acme/app#15", "running", { title: "Build for every system", started_ms: ago(52 * MIN), progress_ms: ago(2 * MIN), resource: "build machine", sessions: 1 });
     task("bot-atlas", "acme/app#16", "queued", { title: "Write the notes", after: ["acme/app#12", "acme/app#14"] });
     task("bot-atlas", "acme/app#17", "queued", { title: "Tidy the tests", priority: 2, resource: "build machine" });

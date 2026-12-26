@@ -1,6 +1,6 @@
 //! `<config>/constructs.json`: what the user set for all bots of this node.
 //! A field somebody else reads or an older build does not know is left alone;
-//! nothing here writes the file.
+//! only `prefer` is ever written here.
 
 use std::path::{Path, PathBuf};
 
@@ -15,6 +15,13 @@ pub struct Settings {
     pub backup_dir: Option<PathBuf>,
     /// Look back on every bot after so many days; `None`: only when something went wrong.
     pub postmortem_every_days: Option<u64>,
+    /// So many heavy operations (`work heavy`) at a time; `None`: by the machine.
+    pub heavy: Option<u32>,
+    /// The nodes the user wants bots on, the first the most (`construct nodes`).
+    pub prefer: Vec<String>,
+    /// What data bots may work with on this node, in the user's words;
+    /// `None`: the user set no bounds.
+    pub data: Option<String>,
 }
 
 impl Default for Settings {
@@ -23,6 +30,9 @@ impl Default for Settings {
             ledger_mb: 256,
             backup_dir: None,
             postmortem_every_days: None,
+            heavy: None,
+            prefer: Vec::new(),
+            data: None,
         }
     }
 }
@@ -48,6 +58,24 @@ impl Settings {
         s.postmortem_every_days = s.postmortem_every_days.filter(|d| *d > 0);
         Ok(s)
     }
+
+    /// Writes the order of nodes the user named; the rest of the file stays.
+    pub fn prefer(path: &Path, nodes: &[String]) -> Result<(), String> {
+        // Not over a file that cannot be read.
+        Settings::load(Some(path))?;
+        let err = |e: String| format!("{}: {e}", path.display());
+        let mut all: serde_json::Value = std::fs::read_to_string(path)
+            .ok()
+            .and_then(|t| serde_json::from_str(&t).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        all["prefer"] = serde_json::json!(nodes);
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(|e| err(e.to_string()))?;
+        }
+        let new = path.with_extension("json.new");
+        std::fs::write(&new, format!("{all:#}\n")).map_err(|e| err(e.to_string()))?;
+        std::fs::rename(&new, path).map_err(|e| err(e.to_string()))
+    }
 }
 
 #[cfg(test)]
@@ -65,7 +93,17 @@ mod tests {
         let s =
             read(r#"{"prefer": ["Atlas"], "ledger_mb": 1, "postmortem_every_days": 0}"#).unwrap();
         assert_eq!((s.ledger_mb, s.postmortem_every_days), (16, None));
+        Settings::prefer(&path, &["Borea".into(), "Atlas".into()]).unwrap();
+        let s = Settings::load(Some(&path)).unwrap();
+        assert_eq!(s.prefer, ["Borea", "Atlas"]);
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("postmortem_every_days"));
         assert!(read(r#"{"ledger_mb": "#).is_err());
+        assert!(
+            Settings::prefer(&path, &[]).is_err(),
+            "a broken file is not written over"
+        );
         assert!(read(r#"{"backup_dir": "copies"}"#)
             .unwrap_err()
             .contains("backup_dir"));

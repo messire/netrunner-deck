@@ -20,6 +20,7 @@
     "reason": null,
     "agent": true,
     "agent_reason": null,
+    "data": null,
     "programs": [
       "python3",
       "git"
@@ -32,7 +33,18 @@
       "unread": [
         "io"
       ]
-    }
+    },
+    "bots": [
+      {
+        "id": "bot-18f",
+        "created_ms": 1798000000000,
+        "ended": false,
+        "digest": "5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f",
+        "marks": [
+          "5f1c5f1c5f1c5f1c"
+        ]
+      }
+    ]
   },
   "list": {
     "contract": 1,
@@ -442,16 +454,33 @@
         "state": "waiting",
         "priority": 5,
         "deadline_ms": 1801000000000,
-        "after": ["acme/app#11"],
+        "after": [
+          "acme/app#11"
+        ],
         "resource": "staging",
         "claim": "acme/app#12:review",
-        "holds": ["H-7"],
-        "wait": { "what": "the deploy", "until_ms": 1800000600000 },
+        "holds": [
+          "H-7"
+        ],
+        "wait": {
+          "what": "the deploy",
+          "until_ms": 1800000600000
+        },
         "attempts": [
-          { "way": "run npm test", "conditions": "version 1, after 0 new facts", "run": "18f.3", "at_ms": 1800000000000, "seen": "it hung and was ended" }
+          {
+            "way": "run npm test",
+            "conditions": "version 1, after 0 new facts",
+            "run": "18f.3",
+            "at_ms": 1800000000000,
+            "seen": "it hung and was ended"
+          }
         ],
         "started_ms": 1800000000000,
         "progress_ms": 1800000300000,
+        "step": {
+          "at_ms": 1800000300000,
+          "text": "worker Tests is done: All green."
+        },
         "sessions": 2,
         "result": null,
         "error": null

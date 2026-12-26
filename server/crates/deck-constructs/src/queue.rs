@@ -180,6 +180,13 @@ impl At {
     }
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct Step {
+    pub at_ms: u64,
+    pub text: String,
+}
+
 /// One way that led nowhere.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -213,6 +220,8 @@ pub(crate) struct Task {
     /// Since when it is at it, without a rest in between.
     pub started_ms: Option<u64>,
     pub progress_ms: Option<u64>,
+    /// The last thing that got done for it: a worker of its session ended.
+    pub step: Option<Step>,
     /// `task_max_s` was told to the user, and what asks about it.
     pub long: bool,
     pub long_holds: Vec<String>,
@@ -980,7 +989,13 @@ was nothing to do. [hold] and a question: only the user can decide; name what yo
 `; until` and a time like 2027-01-31T18:00:00Z if there is one: something outside has to happen first. [failed] and why: \
 something you need is away. A task that asks or waits gives its place to another, and a new session goes on later.\n\
 A command may take as long as it needs while it computes or prints; one that does neither for {stall} minutes is ended with \
-this session. Split the work among as many subagents or workers as it has independent parts."
+this session. Split the work among as many subagents or workers as it has independent parts; how many is not limited, \
+only what they load the machine with: run builds, whole test sets and the like as `deck-server work heavy -- CMD`, which \
+waits for its turn. Do not wait for all of them: `deck-server work wait --any ID...` returns with the next one that ends; \
+go on with its result, then wait for the rest.\n\
+Before you end, have the result checked once against what the task asked and its acceptance, by a critic that did not do \
+the work when the work is more than a small step. After the fixes check exactly these findings, nothing new, and end; what \
+would be nice besides is no finding."
     );
     let mut more = |text: String| {
         out.push_str("\n\n");
@@ -1371,6 +1386,69 @@ pub(crate) fn wait(live: &mut Live, what: Option<&str>, until_ms: Option<u64>) {
     });
 }
 
+/// A worker of a run (a session it opened) ended with its result: a step of
+/// the work, shown when it happens and not at the run's next word.
+pub(crate) fn worker_ended(engine: &Arc<Engine>, w: &WorkerEnd) {
+    let now = engine.host.now_ms();
+    let said = w.text.split("[deck:details]").next().unwrap_or("").trim();
+    let outcome = if w.failed { "failed" } else { "is done" };
+    let title = if w.title.trim().is_empty() {
+        &w.pane
+    } else {
+        w.title.trim()
+    };
+    let text = match said {
+        "" => format!("worker {title} {outcome}"),
+        said => format!("worker {title} {outcome}: {}", cut(said, 500)),
+    };
+    let shown = cut(&crate::ledger::clean(&text, &engine.known_secrets()), 500);
+    {
+        let mut bots = engine.lock();
+        let Some(live) = bots.get_mut(&w.by.bot) else {
+            return;
+        };
+        let mut record = found_out(live, &w.by, "fact", text, json!({ "ok": !w.failed }), now);
+        record.op = Some(format!("{}/worker/{}", w.by.bot, w.event));
+        record.worker = Some(w.pane.clone());
+        engine.note(record);
+        if let Some(r) = live.runs.get_mut(&w.by.run) {
+            r.watch.heard(now);
+        }
+        let task = w.by.task.as_ref().and_then(|k| live.tasks.tasks.get_mut(k));
+        if let Some(t) = task.filter(|t| !t.at.over()) {
+            t.progress_ms = Some(now);
+            t.step = Some(Step {
+                at_ms: now,
+                text: shown,
+            });
+            if let Err(e) = live.save() {
+                eprintln!("{}: {e}", w.by.bot);
+            }
+        }
+        engine.touched();
+    }
+    engine.write_notes();
+}
+
+/// What the server knows of a worker that ended.
+#[derive(Debug, Clone, Default)]
+pub struct WorkerEnd {
+    /// The run it was opened in.
+    pub by: RunRef,
+    /// The same end always has the same: told twice, it is one step.
+    pub event: String,
+    pub pane: String,
+    pub title: String,
+    pub failed: bool,
+    pub text: String,
+}
+
+impl Engine {
+    pub fn worker_ended(self: &Arc<Self>, w: &WorkerEnd) {
+        worker_ended(self, w);
+    }
+}
+
 // ---- does it still work? ----
 
 struct Quiet {
@@ -1608,6 +1686,11 @@ pub(crate) fn summary(live: &Live) -> Value {
         "active": active(live), "max": q.active, "queued": count(&["queued", "interrupted"]),
         "held": count(&["held"]), "waiting": count(&["waiting"]),
     } });
+    // So that a client asks for the tasks when a step was made, and only then.
+    let steps = live.tasks.tasks.values().filter_map(|t| t.step.as_ref());
+    if let Some(at) = steps.map(|s| s.at_ms).max() {
+        out["queue"]["step_ms"] = json!(at);
+    }
     if let Some(why) = &live.tasks.why {
         out["waiting"] = json!(why);
     }
@@ -1640,6 +1723,7 @@ fn shown(live: &Live, key: &str, t: &Task) -> Value {
         "priority": t.wish.priority.unwrap_or(5), "deadline_ms": t.wish.deadline_ms, "after": t.wish.after,
         "resource": t.wish.resource, "claim": t.wish.claim, "holds": holds, "wait": wait, "attempts": attempts,
         "started_ms": t.started_ms, "progress_ms": run.map(|r| r.watch.progress_ms).or(t.progress_ms),
+        "step": t.step.as_ref().map(|s| json!({ "at_ms": s.at_ms, "text": s.text })),
         "sessions": t.sessions, "result": t.result, "error": t.error,
     })
 }

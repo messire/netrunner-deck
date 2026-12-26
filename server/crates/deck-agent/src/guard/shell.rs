@@ -27,6 +27,11 @@ static NESTED: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 static CLAUDE: LazyLock<Regex> = LazyLock::new(|| re(r"\bclaude(\.exe|\.cmd)?\s"));
+static HEAVY: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r#"deck-server(\.exe)?['"]?\s+work\s+heavy(\s+--what(\s+|=)('[^']*'|"[^"]*"|\S+))?(\s+--)?\s"#,
+    )
+});
 /// The files the engine of the bots keeps; not a bot's own `data` folder.
 const ENGINE: &str = r"[\\/]constructs(-(ledger|archive|backup)\b|[\\/](migration\.json|lock\b|bot-[0-9a-zA-Z-]+[\\/]((bot|state|runs|life|holds|tasks|postmortem)\.json|history\.jsonl|versions\b)|bot-[0-9a-zA-Z-]+[\\/]?(['\x22\s;|&)]|$)))";
 static ENGINE_FILE: LazyLock<Regex> = LazyLock::new(|| re(ENGINE));
@@ -64,6 +69,15 @@ const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"
 
 /// The program a part starts, without its folder.
 fn program(part: &str) -> &str {
+    let name = first(part);
+    // `work heavy` starts what stands behind it.
+    match HEAVY.find(part).filter(|_| name == "deck-server") {
+        Some(m) => first(&part[m.end()..]),
+        None => name,
+    }
+}
+
+fn first(part: &str) -> &str {
     let word = part
         .split_whitespace()
         .map(|w| w.trim_start_matches(['(', '{']))
@@ -322,12 +336,14 @@ mod tests {
             "cd x && /usr/local/bin/claude --permission-mode bypassPermissions -p hi",
             "FOO=1 timeout 60 claude --permission-mode=bypassPermissions -p hi",
             "echo hi | claude -p --allow-dangerously-skip-permissions",
+            "deck-server work heavy --what 'a look' -- claude -p --dangerously-skip-permissions hi",
             "bash -c 'claude -p --dangerously-skip-permissions hi'",
         ] {
             assert!(starts_unasked_claude(command), "{command}");
         }
         for command in [
             "claude -p 'what is --permission-mode?'",
+            "echo \"deck-server work heavy -- claude --dangerously-skip-permissions\"",
             "claude mcp list",
             "grep -- '--dangerously-skip-permissions' README.md",
             "echo 'claude --dangerously-skip-permissions' >> notes.md",

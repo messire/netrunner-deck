@@ -103,7 +103,9 @@ that names both modes; nothing is sent or created.
   chat resumes all its workers; in the worker's chat, that worker.
 * `depth` (3): how deep workers may start workers (a session nobody
   started is 0).
-* `workers` (8): workers working at the same time. Checked before anything
+* `workers` (none): workers working at the same time, when the user set a
+  number. Without one, more than 8 start only while the node is not
+  overloaded (ADR 0016, "The queue"). Checked before anything
   is opened (`deck.agent.admit`) and when an agent writes to an idle worker.
 
 A refusal says what was refused and why; the model is told to pass it to

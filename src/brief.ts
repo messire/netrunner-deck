@@ -196,7 +196,7 @@ function staffWork(c: ToolCall): boolean {
     .replace(/\\\r?\n/g, " ").replace(/\d?>\s*(?:&\d|\/dev\/null)/g, " ");
   if (/[`<>]|\$\(/.test(s)) return false;
   const parts = s.split(/&&|\|\||[;|&\n]/).map((x) => x.trim()).filter((x) => x && !x.startsWith("#"));
-  const deals = (x: string) => /^(?:\w+=\S*\s+)*\S*deck-server(?:\.exe)?\s+(?:work\b|construct\s+(?:list|help)\b)/.test(x);
+  const deals = (x: string) => /^(?:\w+=\S*\s+)*\S*deck-server(?:\.exe)?\s+(?:work\b(?!\s+heavy\b)|construct\s+(?:list|help)\b)/.test(x);
   return parts.some(deals) && parts.every((x) => deals(x) || /^(?:\w+=\S*|(?:cd|cat|echo|printf|head|tail|grep|jq|sleep|wc|sort|true|sed\s+-n)(?:\s.*)?)$/.test(x));
 }
 
