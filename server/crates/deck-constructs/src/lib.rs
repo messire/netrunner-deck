@@ -7,12 +7,14 @@
 
 pub mod backup;
 pub mod engine;
+pub mod heavy;
 pub mod hold;
 pub mod ledger;
 pub mod life;
 pub mod load;
 pub mod migrate;
 pub mod move_to;
+pub mod place;
 pub mod postmortem;
 pub mod queue;
 pub mod relay;
@@ -29,6 +31,7 @@ pub mod store;
 pub use engine::{AskError, Child, Engine, Host, Refusal, Whole};
 pub use hold::Ice;
 pub use life::Session;
+pub use queue::WorkerEnd;
 pub use relay::Relay;
 pub use runs::{RunRef, Sign};
 pub use spec::{CONTRACT, FEATURES, NEWEST};

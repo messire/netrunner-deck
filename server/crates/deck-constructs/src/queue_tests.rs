@@ -174,7 +174,7 @@ fn node() -> Node {
 /// A whole Claude Code with a queue. `more` replaces its fields.
 fn spec(n: &Node, name: &str, more: Value) -> Value {
     let mut s = json!({
-        "contract": 2, "name": name, "queue": { "active": 3 }, "backfill": true,
+        "contract": 2, "name": name, "queue": { "active": 3 }, "backfill": true, "life": { "kind": "persistent" },
         "work": { "agent": { "prompt": "Do it.", "workspace": n.dir } },
         "limits": { "ai_per_day": 5000 }, "retry": { "attempts": 5, "backoff_s": 10 },
     });
@@ -1069,6 +1069,7 @@ fn long_sessions_leave_the_other_bots_their_runs() {
     let mut s = spec(&n, "Plain", json!({}));
     s.as_object_mut().unwrap().remove("queue");
     (s["contract"], s["trigger"]) = (json!(1), json!({ "kind": "interval", "every_s": 60 }));
+    s.as_object_mut().unwrap().remove("life");
     let made = n.call("create", json!({ "request_id": "p", "spec": s }));
     let plain = made["id"].as_str().unwrap().to_string();
     let start = |l: &mut Live| {
@@ -1210,6 +1211,166 @@ fn a_no_to_going_on_without_the_other_task_starts_nothing() {
     n.answer(&id, "b", "decline");
     n.pass(600);
     assert_eq!((n.state(&id, "b").as_str(), n.sessions("b")), ("failed", 0));
+}
+
+// ---- the end of a worker is a step (ADR 0016, "The queue") ----
+
+#[test]
+fn the_end_of_each_worker_is_a_step_that_is_seen_at_once() {
+    let n = node();
+    let id = n.bot("a", json!({}));
+    n.events(&id, &["one"]);
+    n.runs(&["one"]);
+    let run = n.call("get", json!({ "id": id }))["runs"][0]["run"].clone();
+    let seq = || n.call("list", json!({}))["seq"].as_u64().unwrap();
+    let by = RunRef {
+        bot: id.clone(),
+        version: 1,
+        task: Some("one".into()),
+        run: run.as_str().unwrap().into(),
+        ..Default::default()
+    };
+    let end = |event: &str, failed: bool| crate::WorkerEnd {
+        by: by.clone(),
+        event: event.into(),
+        pane: "w1:p2".into(),
+        title: "Tests".into(),
+        failed,
+        text: "All green.\n[deck:details]\nlong".into(),
+    };
+    n.host.now.store(T0 + 90_000, Ordering::Relaxed);
+    let before = seq();
+    n.e().worker_ended(&end("e/1", false));
+    assert!(seq() > before, "a Deck that asks for what is new gets it");
+    let t = n.call("task.list", json!({ "id": id }))["tasks"][0].clone();
+    assert_eq!(
+        t["step"],
+        json!({ "at_ms": T0 + 90_000, "text": "worker Tests is done: All green." })
+    );
+    assert_eq!(
+        (&t["progress_ms"], &t["state"]),
+        (&json!(T0 + 90_000), &json!("running"))
+    );
+    let bot = n.call("get", json!({ "id": id }));
+    assert_eq!(bot["queue"]["step_ms"], json!(T0 + 90_000));
+    // Told twice (a host that came back), it is one record; another end is another.
+    n.e().worker_ended(&end("e/1", false));
+    n.e().worker_ended(&end("e/2", true));
+    let facts = n.call("ledger.search", json!({ "bot": id, "kind": "fact" }));
+    let texts: Vec<&str> = (facts["records"].as_array().unwrap().iter())
+        .map(|r| r["text"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        texts,
+        [
+            "worker Tests failed: All green.",
+            "worker Tests is done: All green."
+        ]
+    );
+    assert_eq!(facts["records"][0]["worker"], "w1:p2");
+    // After the end of the task it changes nothing of it.
+    n.says("one", "Done.");
+    n.until("done", || {
+        n.call("task.list", json!({ "id": id }))["tasks"][0]["state"] == "done"
+    });
+    n.host.now.store(T0 + 99_000, Ordering::Relaxed);
+    n.e().worker_ended(&end("e/3", false));
+    let t = n.call("task.list", json!({ "id": id }))["tasks"][0].clone();
+    assert_eq!(t["step"]["text"], "worker Tests failed: All green.");
+}
+
+#[test]
+fn a_session_hears_of_heavy_work_the_next_result_and_one_critic() {
+    let n = node();
+    let id = n.bot(
+        "a",
+        json!({ "accept": ["the tests are green"], "goal": "It is fixed" }),
+    );
+    n.events(&id, &["one"]);
+    n.runs(&["one"]);
+    let told = n.host.seen.lock().unwrap()[0].2.clone();
+    for part in [
+        "the tests are green",
+        "It is fixed",
+        "work heavy -- CMD",
+        "work wait --any",
+        "exactly these findings",
+    ] {
+        assert!(told.contains(part), "{part}: {told}");
+    }
+}
+
+// ---- making one (#119) ----
+
+#[test]
+fn a_new_bot_says_how_long_it_lives_and_a_wish_is_made_once() {
+    let n = node();
+    let mut s = spec(&n, "Atlas", json!({}));
+    s.as_object_mut().unwrap().remove("life");
+    let (code, why) = n.e().call("create", &json!({ "spec": s })).unwrap_err();
+    assert!(
+        code == "invalid_params" && why.contains("`persistent`"),
+        "{code}: {why}"
+    );
+    let look = n.call("check", json!({ "spec": s }));
+    assert!(look["problems"].to_string().contains("life is missing"));
+    // Contract 1 has no life and goes on as before.
+    let one = json!({ "contract": 1, "name": "Old", "trigger": { "kind": "event" }, "work": { "agent": { "prompt": "Look." } } });
+    n.call("create", json!({ "request_id": "p1:Old", "spec": one }));
+
+    let s = spec(&n, "Atlas", json!({}));
+    let first = n.call("create", json!({ "spec": s, "files": {} }));
+    assert_eq!(first["existing"], false);
+    // Said again, in another chat and with another period: the same bot.
+    let again = spec(
+        &n,
+        "atlas",
+        json!({ "trigger": { "kind": "interval", "every_s": 300 } }),
+    );
+    let second = n.call("create", json!({ "spec": again, "made_by": "w9:p9" }));
+    assert_eq!(
+        (&second["id"], &second["existing"]),
+        (&first["id"], &json!(true))
+    );
+    // In other words under the same name: no copy, but where to change it.
+    let other = spec(&n, "Atlas", json!({ "effects": ["opens pull requests"] }));
+    let (code, why) = n.e().call("create", &json!({ "spec": other })).unwrap_err();
+    assert!(
+        code == "exists" && why.contains(first["id"].as_str().unwrap()),
+        "{why}"
+    );
+    // A key by hand is another wish; it is told what is alike.
+    let made = n.call("create", json!({ "spec": other, "request_id": "mine" }));
+    assert_eq!(made["existing"], false);
+    assert_eq!(made["similar"][0]["id"], first["id"]);
+    assert_eq!(made["similar"][0]["why"], json!(["has the same name"]));
+    // The other nodes hear of each of them.
+    let node = n.call("node", json!({}));
+    let told = node["bots"].as_array().unwrap().iter();
+    let one = told.clone().find(|b| b["id"] == first["id"]).unwrap();
+    assert!(one["created_ms"].is_u64() && one["ended"] == false);
+    assert_eq!(
+        (one["digest"].as_str().unwrap().len(), told.count()),
+        (64, 3)
+    );
+    assert_eq!(
+        n.call("list", json!({}))["bots"].as_array().unwrap().len(),
+        3
+    );
+}
+
+#[test]
+fn a_whole_claude_is_unproven_until_a_round_did_something() {
+    let n = node();
+    let id = n.bot("a", json!({}));
+    let unproven = || n.call("get", json!({ "id": id }))["unproven"].clone();
+    assert!(unproven().as_str().unwrap().contains("first round"));
+    n.events(&id, &["one", "two"]);
+    n.runs(&["one", "two"]);
+    n.says("one", "[failed] no access");
+    assert!(!unproven().is_null());
+    n.says("two", "Did it.");
+    n.until("proven", || unproven().is_null());
 }
 
 #[test]

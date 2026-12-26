@@ -21,6 +21,7 @@
     "reason": null,
     "agent": true,
     "agent_reason": null,
+    "data": null,
     "programs": [
       "python3",
       "git"
@@ -37,8 +38,12 @@
     "bots": [
       {
         "id": "bot-18f",
-        "created_ms": 1800000000000,
-        "digest": "9f2c"
+        "created_ms": 1798000000000,
+        "ended": false,
+        "digest": "5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f5f",
+        "marks": [
+          "5f1c5f1c5f1c5f1c"
+        ]
       }
     ]
   },
@@ -475,6 +480,10 @@
         ],
         "started_ms": 1800000000000,
         "progress_ms": 1800000300000,
+        "step": {
+          "at_ms": 1800000300000,
+          "text": "worker Tests is done: All green."
+        },
         "sessions": 2,
         "result": null,
         "error": null

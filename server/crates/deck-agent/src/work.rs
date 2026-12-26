@@ -16,7 +16,11 @@ pub const USAGE: &str = "usage: deck-server work <command> [--json]
   task [ID]                                         the task a session was started with (default: your own),
                                                     and its worktree, branch and base commit if it has one
   list [--all]                                      the sessions you started (--all: every one)
-  wait ID... [--timeout S]                          until none is working (exit 0 idle, 2 timeout, 3 needs the user)
+  wait ID... [--any] [--timeout S]                  until none is working (exit 0 idle, 2 timeout, 3 needs the user);
+                                                    --any: until the first of them is not, so that you go on with its
+                                                    result; then wait for the rest without it
+  heavy [--what NAME] -- CMD ARGS...                run a build, a whole test set or the like when one of this
+                                                    machine's heavy slots is free; ends with CMD's exit code
   result ID [--turn N]                              its last reply (--turn: the reply of its N-th turn)
   send ID TEXT                                      another message to it
   stop ID                                           interrupt its turn
@@ -24,7 +28,8 @@ pub const USAGE: &str = "usage: deck-server work <command> [--json]
                                                     a worktree stays for review
   clean ID|BRANCH... | --done                       remove the worktrees of closed sessions you started; refused
                                                     while one has uncommitted changes or commits found nowhere else
-  limits [--cycles N] [--depth N] [--workers N]     this server's limits on automatic work (give a value to set it)
+  limits [--cycles N] [--depth N] [--workers N]     this server's limits on automatic work (give a value to set it;
+                                                    --workers 0: no number of workers)
   meter                                             accounts, their use, your context";
 
 #[derive(Debug, Default, PartialEq)]
@@ -32,6 +37,7 @@ pub struct Args {
     pub command: String,
     pub json: bool,
     pub all: bool,
+    pub any: bool,
     pub done: bool,
     pub cwd: Option<String>,
     pub title: Option<String>,
@@ -65,6 +71,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         match arg.as_str() {
             "--json" => out.json = true,
             "--all" => out.all = true,
+            "--any" => out.any = true,
             "--done" => out.done = true,
             "--cwd" => out.cwd = Some(value()?),
             "--title" => out.title = Some(value()?),
@@ -104,6 +111,8 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
         "list" | "meter" | "limits" => n == 0,
         "task" => n <= 1,
         "wait" => n >= 1,
+        // It has a line of its own, which `heavy` reads: CMD's options are not ours.
+        "heavy" => false,
         "result" | "stop" => n == 1,
         "send" => n >= 2,
         "close" | "clean" => (n >= 1) != out.done,
@@ -237,8 +246,12 @@ pub fn limits_text(v: &Value) -> String {
     format!(
         "cycles   {}  automatic rounds in a row between a session and one worker, without the user\n\
 depth    {}  how deep workers may start workers (a session nobody started is 0)\n\
-workers  {}  workers that work at the same time on this server\n{}",
-        v["cycles"], v["depth"], v["workers"],
+workers  {}\n{}",
+        v["cycles"], v["depth"],
+        match v["workers"].as_u64() {
+            Some(n) => format!("{n}  workers that work at the same time on this server"),
+            None => "-  no number set: only an overloaded node starts no more of them".into(),
+        },
         v["file"].as_str().unwrap_or("")
     )
 }
@@ -362,6 +375,44 @@ pub fn list_text(v: &Value, now: u64) -> String {
         })
         .collect::<Vec<_>>()
         .join("\n")
+}
+
+/// Is `wait` over? With `any` as soon as one of them does not work, else when
+/// none does.
+pub fn wait_over(states: &[&str], any: bool) -> bool {
+    let working = states.iter().filter(|s| **s == "working").count();
+    if any {
+        working < states.len()
+    } else {
+        working == 0
+    }
+}
+
+/// `work heavy [--what NAME] -- CMD ARGS...`: the name and the command. The
+/// `--` may be missing when CMD follows at once.
+pub fn heavy_args(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
+    let (mut what, mut at) = (None, 0);
+    while let Some(arg) = args.get(at) {
+        match arg.as_str() {
+            "--what" => {
+                what = Some(args.get(at + 1).ok_or("--what needs a value")?.clone());
+                at += 2;
+            }
+            "--" => {
+                at += 1;
+                break;
+            }
+            a if a.starts_with("--") => {
+                return Err(format!("unknown option {a}: CMD comes after --"))
+            }
+            _ => break,
+        }
+    }
+    let cmd = args.get(at..).unwrap_or_default().to_vec();
+    if cmd.is_empty() {
+        return Err("no command: deck-server work heavy [--what NAME] -- CMD ARGS...".into());
+    }
+    Ok((what, cmd))
 }
 
 /// Exit code of `wait` for the states it ended with.
@@ -646,6 +697,24 @@ mod tests {
         assert_eq!(wait_code(&["idle", "exited"], false), 0);
         assert_eq!(wait_code(&["idle", "blocked: needs the user"], false), 3);
         assert_eq!(wait_code(&["working"], true), 2);
+        // `--any` ends with the first that ends, else with the last.
+        assert!(wait_over(&["working", "idle"], true) && !wait_over(&["working", "idle"], false));
+        assert!(!wait_over(&["working", "working"], true) && wait_over(&["idle"], false));
+        assert!(parse(&args(&["wait", "--any", "p1", "p2"])).unwrap().any);
+    }
+
+    #[test]
+    fn a_heavy_command_keeps_its_own_options() {
+        let of = |a: &[&str]| heavy_args(&args(a));
+        let (what, cmd) = of(&["--what", "tests", "--", "cargo", "test", "--", "--all"]).unwrap();
+        assert_eq!(
+            (what.as_deref(), cmd),
+            (Some("tests"), args(&["cargo", "test", "--", "--all"]))
+        );
+        assert_eq!(of(&["make", "--all"]).unwrap().1, args(&["make", "--all"]));
+        assert!(
+            of(&["--"]).is_err() && of(&["--json", "make"]).is_err() && of(&["--what"]).is_err()
+        );
     }
 
     #[test]

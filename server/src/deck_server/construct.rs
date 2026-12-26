@@ -11,10 +11,14 @@ use serde_json::{json, Value};
 
 const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   help                          what a bot is made of: bot.json, the programs' input and output, examples
-  nodes                         every node Deck knows, what it can run, why not
-  list | show ID | history ID | files ID [--version N]
-  check DIR                     is the bot in DIR (bot.json + its files) valid, and can the node run it?
-  create DIR [--request KEY]    keep it there, stopped (the same KEY again: the same bot)
+  nodes [DIR]                   every node Deck knows, what it can run, why not, and which one to take
+                                (DIR: for the bot in it, and which nodes have the same or a similar one already);
+                                --prefer A,B: keep this order of the user's
+  list                          the bots of this one node (--node NAME: of that one)
+  show ID | history ID | files ID [--version N]
+  check DIR                     is the bot in DIR (bot.json + its files) valid, can the node run it, and which
+                                bots of that node do some of the same (`similar`)?
+  create DIR [--request KEY]    keep it there, stopped. The same again, or the same KEY: the same bot
   update ID DIR                 a new version from DIR, not running yet
   set ID FIELD=JSON...          change fields of its bot.json only, e.g. 'trigger={\"kind\":\"interval\",\"every_s\":300}'
   trial ID [--version N] [--event FILE] [--apply]
@@ -63,6 +67,7 @@ struct Args {
     from: Option<String>,
     bots: bool,
     request: Option<String>,
+    prefer: Option<String>,
     event: Option<String>,
     version: Option<u64>,
     apply: bool,
@@ -103,6 +108,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 out.more.insert("data".into(), data);
             }
             "--request" => out.request = Some(value()?),
+            "--prefer" => out.prefer = Some(value()?),
             "--event" => out.event = Some(value()?),
             "--version" => {
                 out.version = Some(value()?.parse().map_err(|_| "--version needs a number")?)
@@ -231,13 +237,26 @@ fn answer(a: &Args) -> Result<Value, String> {
     };
     let command = word(0, "a command")?;
     match command.as_str() {
-        "nodes" => match send("nodes", json!({})) {
-            // No Deck: still this node.
-            Err(e) if e.starts_with("no_deck") => Ok(
-                json!({ "nodes": [{ "here": true, "online": true, "node": send("node", json!({}))? }], "note": e }),
-            ),
-            r => r,
-        },
+        "nodes" => {
+            if let Some(order) = &a.prefer {
+                if whose().1.is_some() {
+                    return Err("the order of the nodes is the user's to say, not a bot's".into());
+                }
+                let nodes: Vec<String> = (order.split(','))
+                    .map(|n| n.trim().to_string())
+                    .filter(|n| !n.is_empty())
+                    .collect();
+                deck_constructs::settings::Settings::prefer(
+                    &crate::api::construct::settings_file(),
+                    &nodes,
+                )?;
+            }
+            let spec = match a.words.get(1) {
+                Some(dir) => Some(package(dir)?.0),
+                None => None,
+            };
+            send("nodes", json!({ "spec": spec }))
+        }
         "list" => call(node, "list", json!({})),
         "show" => call(node, "get", json!({ "id": id()? })),
         "history" => call(node, "history", json!({ "id": id()? })),
@@ -253,16 +272,24 @@ fn answer(a: &Args) -> Result<Value, String> {
                 Some((bot, _)) => Some(format!("bot:{bot}")),
                 None => pane.clone(),
             };
-            // Without a key of its own: this chat (or bot) and this name are the request.
-            let request = a.request.clone().unwrap_or_else(|| {
-                format!(
+            // Without a key of its own the bot itself is the request, whoever
+            // asks. Contract 1 goes on as it was: this chat (or bot) and the name.
+            let by_itself = a.request.is_none() && spec["contract"] != 1;
+            let request = match &a.request {
+                Some(key) => key.clone(),
+                None if by_itself => {
+                    let spec = deck_constructs::spec::Spec::parse(spec.clone())
+                        .map_err(|e| format!("invalid_params: {e}"))?;
+                    deck_constructs::place::request_key(&spec)
+                }
+                None => format!(
                     "{}:{}",
                     maker.as_deref().unwrap_or("shell"),
                     spec["name"].as_str().unwrap_or("")
-                )
-            });
-            let mut params =
-                json!({ "request_id": request, "made_by": maker, "spec": spec, "files": files });
+                ),
+            };
+            let mut params = json!({ "request_id": request, "by_itself": by_itself,
+                "made_by": maker, "spec": spec, "files": files });
             // On another node there is no such run: see `relay.ask`.
             if node.is_none() {
                 params["run"] = json!(run.map(|(_, token)| token));

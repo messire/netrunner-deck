@@ -10,38 +10,115 @@ SHIKIGAMI, depending on the lexicon. This page is also what
 
 ## Making one
 
-1. Write down the source, the action and the period (or: all the time). Ask the
-   user only for what is missing and matters.
-2. `deck-server construct nodes`: where can it run? A node must be online, speak
-   contract 1, isolate programs (`programs_allowed`) and have the programs, the
-   secrets and the network path the bot needs. A Skill is an instruction, not a
-   program: what it uses must be on that node. A program reaches a service (Slack, say) with a token from
-   KEY VAULT. A bot that needs a Skill, tools or the user's claude.ai connectors is a
-   [whole Claude Code](#a-whole-claude-code). Only when the user wants to talk with it, it is a chat:
-   `work start --loop --title T "/loop 5m WISH"`; that ends after 7 days. Several nodes fit: ask the user
-   where to run it, naming them exactly. One fits: say so and go on. None: say why for
-   each, and what would help. Never move to another node silently.
-3. Make a folder with `bot.json` and as few small programs as possible, plus
+The same steps whether the wish came from a chat or from the window of the bots.
+
+1. **Take the wish apart**: *source* (what is looked at), *action*, *goal* (what is true when it
+   did its work), *acceptance* (how one sees that), *life* (how long), *end* (what happens then), *effects* (what it may do
+   outside, and to whom). They become `goal`, `accept`, `life`, `effects` and `permissions` of `bot.json`.
+2. **Choose what it is**, by the first line that fits:
+
+   | The wish | It is |
+   |---|---|
+   | one look or one job now | no bot: do it yourself and report. You are the worker |
+   | one job at a later time, or when something happens once | `once`, with `cron` or `event` as `trigger` |
+   | until something happened (merged, deployed, answered) | `until`, with the source and its id; a `deadline` beside it when the user named one |
+   | for a time (this week, during the launch) | `deadline` |
+   | a standing duty (always, every, whenever) | `persistent` |
+
+   A rule is enough to decide: a script, no Claude. It takes judgement about a text: `check` with `agent`, without tools.
+   It takes a Skill, tools, a repository or the user's claude.ai connectors: a
+   [whole Claude Code](#a-whole-claude-code). Several long tasks at a time: a [queue](#a-queue-of-tasks). Take the simplest
+   that does it, and as much checking, criticism and looking back as a mistake in it would cost. Only when the
+   user wants to talk with it, it is a chat: `work start --loop --title T "/loop 5m WISH"`; that ends after 7 days.
+3. **Is it there already, on any node?** `construct nodes DIR` (a `bot.json` alone will do) compares it with the bots of every node Deck reaches: `similar` at
+   a node names those with the same source, target, effect, config or name (`same`: it is that bot), and `choice` has the `bot` when there is one.
+   Read it: `construct show ID --node NAME`. `construct list` and `similar` in the answer of `check` and `create` know one node only.
+   `not_checked` names the nodes that are offline or too old to tell: `construct list --node NAME` asks an old one; one that
+   cannot be asked you name to the user, for such a bot may be there. One that does a part of it is extended (`construct update`, `set`), not joined
+   by a second. The same wish again makes no copy: the same bot comes back (`existing`), one that ended is offered for `restore`, and a changed one of
+   the same name is refused with the id of the first. Another duty beside a similar one is a new bot: say to the user why.
+4. **Where?** `construct nodes DIR` puts the nodes in order and names its `choice`. A node that has the same or a similar bot wins, also over the one
+   the user named and over a lower load: change that bot there (`--node NAME`), and tell the user so. For a duty of its own take `otherwise`:
+   the node the user named, else the only one that fits, else the user's
+   order (`construct nodes --prefer A,B` keeps it when the user says it), else the least load. `data` is what
+   the user said of the data allowed on a node: a node whose words exclude this bot's data is out. A
+   program reaches a service (Slack, say) with a token from that node's KEY VAULT; a Skill is an instruction, what it uses must
+   be there. None fits: say why for each, and what would help. A bot that exists stays where it is; `move` only when the user asks for it.
+5. **Make it**: a folder with `bot.json` and as few small programs as possible, plus
    an example event to test with. Prefer `python3` or `node` (on Linux `sh` too) that the node already has, without
    packages to install. Never put a secret's value into it.
-4. `construct check DIR`, `construct create DIR --request KEY` (any name of this wish: said twice, it is
-   still one bot), `construct trial ID` (with
-   `--event FILE` to see Claude's answer on an example). Read what the trial found: is
-   it the right source, are the targets right?
-5. `construct start ID`, then `construct show ID`. Only when it says
-   `"state": "active"` tell the user: name, node, period, what it may write where, state.
+6. **Check it**: `construct check DIR` (`problems` must be empty; `unsaid` is what you left open), `create DIR`, `trial ID`
+   (with `--event FILE` to see Claude's answer on an example). Read what the trial found: the right source, the right targets?
+   A trial writes nothing. Send no test message to a real person or channel, not from a program of your own either; when only a real
+   write can show it, ask the user for a place to write to.
+7. **Start it and look at the effect**: `construct start ID`, then `construct show ID`. While it says `unproven`, its trial did
+   not do its work (a whole Claude Code): wait for the first round, read `construct history ID`, and look at the target itself, whether what was accepted is true.
+   Not so: `stop`, repair, try again.
+   Only then, with `"state": "active"`, tell the user: name, node, period, how long it lives, what it may write where.
    A bot that failed its trial is not started; leave it stopped or delete it.
 
-On another node add `--node NAME`. Deck carries the request, so it must be open,
-and the user allows such a bot's rights on its card before it is tried.
+**Questions.** Period, model, limits, programs, names: decide yourself and say what you took. Ask the user only at a border of safety (more
+rights, a write to people, money, deleting, data that may not leave a place) or when something is missing without which it would do the wrong
+thing: which repository, which channel, whether data may go there. One question that names what is missing and
+what you advise; till it is answered the bot is not started. In a bot's round that is `[hold] QUESTION`, elsewhere you ask and end your turn.
+
+The bot is the server's, not the chat's: closing the chat, its MAIN or Deck changes nothing. On another node add `--node NAME`. Deck carries the
+request, so it must be open, and the user allows such a bot's rights on its card before it is tried.
+
+### Four examples
+
+| The wish | It becomes |
+|---|---|
+| "Is the shop up?" | no bot: one look, one answer |
+| "Tell me when PR 12 is deployed" | `until`; `check` and `done` ask GitHub |
+| "Watch the shop until Friday evening" | `deadline`; a script, no Claude |
+| "Answer questions in our support channel" | `persistent`; `live` or a whole Claude Code with the Slack connector |
+
+The last three as the parts that differ:
+
+```json
+{ "contract": 2, "name": "PR 12 until deployed", "trigger": { "kind": "interval", "every_s": 300 },
+  "goal": "The user knows that acme/app#12 is deployed", "accept": ["one message in the user's own channel after the deploy"],
+  "life": { "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged and deployed", "end": "archive" },
+  "work": { "check": ["python3", "check.py"], "act": ["python3", "act.py"], "verify": ["python3", "verify.py"], "done": ["python3", "done.py"] },
+  "permissions": { "network": true, "actions": [{ "kind": "slack.post", "target": "C0MINE" }] } }
+```
+
+```json
+{ "contract": 2, "name": "Shop watch", "trigger": { "kind": "interval", "every_s": 60 },
+  "goal": "The user hears within two minutes that the shop is down", "accept": ["a message for every outage, none without one"],
+  "life": { "kind": "deadline", "deadline": "2027-01-29T18:00:00Z", "end": "archive" },
+  "work": { "check": ["python3", "check.py"], "act": ["python3", "act.py"], "verify": ["python3", "verify.py"] },
+  "permissions": { "network": true, "actions": [{ "kind": "slack.post", "target": "C0MINE" }] } }
+```
+
+```json
+{ "contract": 2, "name": "Support answers", "trigger": { "kind": "interval", "every_s": 60 },
+  "goal": "Every question in the support channel has an answer", "accept": ["the thread has one answer of the bot"],
+  "effects": ["answers in threads of the channel support, and nowhere else"],
+  "life": { "kind": "persistent" },
+  "work": { "agent": { "prompt": "Answer new questions in the channel support, each once. Nothing new: [skip].", "workspace": "/home/me/support", "connectors": ["claude.ai Slack"] } } }
+```
+
+### Work with others
+
+* Start as many workers as there are independent parts; nothing limits their number but an overloaded node. What is limited is heavy work at the same
+  time: `deck-server work heavy [--what NAME] -- CMD` runs a build or a whole test set when one of the machine's slots is free (about one a four
+  cores, `heavy` in `constructs.json`) and ends with its exit code. It may wait long: give the command a long time limit, or run it in the background.
+* Go on with each result as it comes: `deck-server work wait --any ID...` returns with the next worker that ends. Never wait for all when
+  one is enough to go on. The user sees every worker that ends as a step of the task.
+* A critic checks once, against `accept` and nothing else. After the fixes it checks exactly these findings, without a new scope. Then it is over.
 
 ## bot.json
 
 ```json
 {
-  "contract": 1,
+  "contract": 2,
   "name": "PR Reviewer",
   "about": "Reviews every new revision of the pull requests in acme/app",
+  "goal": "Every new revision has one review",
+  "accept": ["a review with the event's key at that revision"],
+  "life": { "kind": "persistent" },
   "trigger": { "kind": "interval", "every_s": 60 },
   "work": {
     "check": ["python3", "check.py"],
@@ -72,7 +149,7 @@ and the user allows such a bot's rights on its card before it is tried.
 | `backfill` | `true`: work through what is already there too. Otherwise the first check only notes where it starts |
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
 | `authors` | contract 2: only events of these authors are taken |
-| `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words |
+| `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words. Its sessions are told all three |
 | `life`, `work.done` | contract 2: [how long it lives](#how-long-it-lives). Only on a node whose `features` name `life`; elsewhere it does not start |
 | `queue` | contract 2: [its events as tasks](#a-queue-of-tasks). Only on a node whose `features` name `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
@@ -196,8 +273,10 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 
 ```json
 {
-  "contract": 1,
+  "contract": 2,
   "name": "Review Bot",
+  "effects": ["reviews in acme/app"],
+  "life": { "kind": "persistent" },
   "trigger": { "kind": "interval", "every_s": 60 },
   "work": { "agent": { "prompt": "/review", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"] } },
   "limits": { "timeout_s": 1800, "ai_per_day": 1440 }
@@ -224,7 +303,8 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 
 ## How long it lives
 
-`trigger` says when it runs, `life` how long (contract 2). Without `life` it lives until the user stops it.
+`trigger` says when it runs, `life` how long (contract 2). A new bot of contract 2 without `life` is refused; one of contract 1 has none and
+lives until the user stops it. A bot made before goes on as it is.
 
 ```json
 "life": { "kind": "until", "source": "github", "id": "acme/app#12", "condition": "merged and deployed",
@@ -270,6 +350,7 @@ For a bot that has several independent things to do at a time, each longer than 
 {
   "contract": 2,
   "name": "Atlas",
+  "life": { "kind": "persistent" },
   "work": { "check": ["python3", "check.py"], "agent": { "prompt": "Fix this issue and open a pull request.", "workspace": "/home/me/project" } },
   "queue": { "active": 3, "stall_s": 900, "task_max_s": 86400 }
 }
@@ -329,7 +410,7 @@ Every node keeps a ledger of its bots: runs that did something, results, and wha
 The node copies all bots (without `data/` over 4 MB) and the ledger once a day and keeps 14. They lie in `constructs-backup/` beside the bots, on the
 same disk: that helps against a broken file, not against a lost disk. Another folder is set in `constructs.json`, in the folder of deck-server's `config.toml`:
 
-    { "backup_dir": "/mnt/copies", "ledger_mb": 256, "postmortem_every_days": 30 }
+    { "backup_dir": "/mnt/copies", "ledger_mb": 256, "postmortem_every_days": 30, "heavy": 2, "prefer": ["atlas"], "data": "nothing of customers" }
 
 `backup_dir` has to be there already. `registry.json` in `constructs-backup/` and beside the copies says what this node has, where it lies, which secrets it needs (their names only) and how to get it back.
 

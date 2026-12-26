@@ -54,14 +54,19 @@ that goes on with what an open worker of yours did: `work send ID` to that worke
 at once, without looking into it first, with all the worker needs to know, then tell the user \
 in one sentence of at most 15 words what was handed on and end your turn (one task is two messages in this chat: this one \
 and the worker's result): not what the task is about, \
-what the worker will check or what comes next. A wish for something watched or repeated without the \
-user (every minute, each new message, whenever X) is a construct (bot): one worker builds, tries and starts it, \
-or repairs or rewrites it, and begins with `deck-server construct help`. The bots that exist you \
+what the worker will check or what comes next. One look now is a task like any other. A wish for something watched or \
+repeated without the user (every minute, each new message, whenever X, until X happened, for a week) is a construct (bot): \
+hand it to one worker, the wish word for word; it begins with `deck-server construct help` and decides by that alone, \
+also whether a bot that exists is extended, on which node and for how long it lives. So does a wish that comes from the \
+window of the bots. A worker also repairs or rewrites one. The bots that exist you \
 manage yourself with `deck-server construct`: list, why one failed, period, pause, move, delete; ask which one \
 when a name fits several nodes, and before a delete say what is lost. Yourself you otherwise only run `deck-server work`, plan, answer \
 from what is already in this conversation, and put workers' results together. Do not use your \
 built-in subagents instead of workers. Only when the user asks you to do something yourself, \
-do it. That you did the last tasks yourself is no reason to do the next one. You need not block in `work wait`: when \
+do it. That you did the last tasks yourself is no reason to do the next one. Start as many workers as there are \
+independent parts, and go on with each result as it comes: never wait for all of them when one lets you go on. When a \
+result needs a critic, one worker checks it against what the task asked and nothing else; after the fixes it checks exactly \
+its findings, with no new ones, and then it is over. You need not block in `work wait`: when \
 a worker is done with what you gave it, waits for the user, fails or is closed, the server sends you one \
 line that starts with [deck:worker-events]; read what you need with `work result ID --turn N`. \
 The user \
@@ -323,16 +328,22 @@ pub struct Limits {
     pub cycles: u32,
     /// How deep workers may start workers (a chat nobody started is 0).
     pub depth: u32,
-    /// Workers that work at the same time on this server.
-    pub workers: u32,
+    /// Workers that work at the same time on this server, when the user set a
+    /// number. Without one nothing counts them: from [`FREELY`] on, one more
+    /// starts only while the node is not overloaded.
+    pub workers: Option<u32>,
 }
+
+/// So many workers may work whatever the node's load is: a user who builds
+/// something can still hand on a task.
+pub const FREELY: usize = 8;
 
 impl Default for Limits {
     fn default() -> Self {
         Limits {
             cycles: 10,
             depth: 3,
-            workers: 8,
+            workers: None,
         }
     }
 }
@@ -343,17 +354,16 @@ impl Limits {
         let v: Value = text
             .and_then(|t| serde_json::from_str(t).ok())
             .unwrap_or(Value::Null);
-        let n = |k: &str, min: u64, default: u32| {
+        let n = |k: &str, min: u64| {
             v.get(k)
                 .and_then(Value::as_u64)
                 .filter(|n| *n >= min)
                 .map(|n| n.min(10_000) as u32)
-                .unwrap_or(default)
         };
         Limits {
-            cycles: n("cycles", 1, d.cycles),
-            depth: n("depth", 0, d.depth),
-            workers: n("workers", 1, d.workers),
+            cycles: n("cycles", 1).unwrap_or(d.cycles),
+            depth: n("depth", 0).unwrap_or(d.depth),
+            workers: n("workers", 1),
         }
     }
 
@@ -373,12 +383,12 @@ impl Limits {
             }
         }
         let now = Limits::from_file(Some(&v.to_string()));
-        for (key, n) in [
-            ("cycles", now.cycles),
-            ("depth", now.depth),
-            ("workers", now.workers),
-        ] {
-            v[key] = json!(n);
+        v["cycles"] = json!(now.cycles);
+        v["depth"] = json!(now.depth);
+        // A number nobody set must not become one by writing another.
+        match now.workers {
+            Some(n) => v["workers"] = json!(n),
+            None => v["workers"] = Value::Null,
         }
         serde_json::to_string_pretty(&v).unwrap_or_default()
     }
@@ -988,7 +998,7 @@ mod tests {
     fn main_prompt_says_what_a_main_does() {
         let p = main_prompt();
         let words = p.split_whitespace().count();
-        assert!((60..=560).contains(&words), "{words} words");
+        assert!((60..=720).contains(&words), "{words} words");
         assert!(
             p.contains(SIGNAL_TAG)
                 && p.contains(SILENT_TAG)
@@ -1361,7 +1371,7 @@ mod tests {
             Limits {
                 cycles: 10,
                 depth: 3,
-                workers: 8
+                workers: None
             }
         );
         let l = Limits::from_file(Some(r#"{"cycles":3,"depth":0,"workers":0}"#));
@@ -1370,7 +1380,7 @@ mod tests {
             Limits {
                 cycles: 3,
                 depth: 0,
-                workers: 8
+                workers: None
             }
         );
         let out = Limits::updated_file(Some(r#"{"cycles":3,"note":"x"}"#), &json!({"workers": 2}));
@@ -1383,6 +1393,9 @@ mod tests {
             ),
             (Some(3), Some(2), Some("x"))
         );
+        // 0 takes the number away again.
+        let out = Limits::updated_file(Some(&out), &json!({"workers": 0}));
+        assert_eq!(Limits::from_file(Some(&out)).workers, None);
     }
 
     #[test]

@@ -628,6 +628,33 @@ mod tests {
     }
 
     #[test]
+    fn work_heavy_hides_nothing_from_the_rules() {
+        let of_run = |cmd: &str| {
+            let config = Config::default();
+            check_for(Who::Run, &config, "Bash", &bash(cmd), false).rule
+        };
+        for cmd in [
+            "rm -rf ~",
+            "sudo rm -rf / --no-preserve-root",
+            "git push --force origin main",
+            "gh pr merge 12 --squash",
+            "terraform apply",
+            "claude -p --dangerously-skip-permissions hi",
+            "rm /home/a/cfg/sessions/x/constructs/bot-1/state.json",
+        ] {
+            let rule = of_run(cmd);
+            assert!(rule.is_some(), "{cmd}");
+            for by in [
+                "deck-server work heavy --",
+                "/opt/deck-server work heavy --what 'a b' --",
+            ] {
+                assert_eq!(of_run(&format!("{by} {cmd}")), rule, "{by} {cmd}");
+            }
+        }
+        assert_eq!(of_run("deck-server work heavy -- cargo test"), None);
+    }
+
+    #[test]
     fn builtin_rules_compile() {
         for rule in builtin() {
             rule.compile().unwrap();

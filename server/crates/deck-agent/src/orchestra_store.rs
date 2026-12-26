@@ -542,7 +542,12 @@ impl Store {
     /// more worker? `working` is how many workers work on this server now.
     /// A yes holds a slot until the new session connects (or 90 s), so two
     /// starts at once cannot both take the last one.
-    pub fn admit(&mut self, parent: Option<&str>, working: usize) -> Result<Value, Refusal> {
+    pub fn admit(
+        &mut self,
+        parent: Option<&str>,
+        working: usize,
+        overload: impl FnOnce() -> Option<String>,
+    ) -> Result<Value, Refusal> {
         let limits = self.limits();
         let depth = parent.map_or(0, |p| self.state.depth(p)) + 1;
         if parent.is_some() && depth > limits.depth {
@@ -557,14 +562,12 @@ impl Store {
             ));
         }
         let busy = self.busy(working);
-        if busy >= limits.workers as usize {
+        if let Some(why) = full(&limits, busy, overload) {
             return Err((
                 "worker_limit",
                 format!(
-                    "not started: {busy} workers work on this server and the limit is {} \
-(limit `workers`). Nothing was opened. Wait for one to finish (`deck-server work wait`), then \
-start again.",
-                    limits.workers
+                    "not started: {why}. Nothing was opened. Wait for the next one that ends \
+(`deck-server work wait --any ID...`), go on with its result, then start again."
                 ),
             ));
         }
@@ -582,20 +585,23 @@ start again.",
     }
 
     /// An agent sends an idle worker more work: that takes a slot too.
-    pub fn slot_free(&mut self, working: usize) -> Result<(), Refusal> {
+    pub fn slot_free(
+        &mut self,
+        working: usize,
+        overload: impl FnOnce() -> Option<String>,
+    ) -> Result<(), Refusal> {
         let limits = self.limits();
         let busy = self.busy(working);
-        if busy >= limits.workers as usize {
-            return Err((
+        match full(&limits, busy, overload) {
+            None => Ok(()),
+            Some(why) => Err((
                 "worker_limit",
                 format!(
-                    "not sent: {busy} workers work on this server and the limit is {} \
-(limit `workers`). Wait for one to finish (`deck-server work wait`), then send again.",
-                    limits.workers
+                    "not sent: {why}. Wait for the next one that ends \
+(`deck-server work wait --any ID...`), go on with its result, then send again."
                 ),
-            ));
+            )),
         }
-        Ok(())
     }
 
     pub fn info(&self, pane: &str) -> Info {
@@ -717,6 +723,21 @@ start again.",
     }
 }
 
+/// Why not one more worker may work beside `busy` others: the user's number,
+/// or the node itself. `overload` is asked only when it decides.
+fn full(limits: &Limits, busy: usize, overload: impl FnOnce() -> Option<String>) -> Option<String> {
+    match limits.workers {
+        Some(n) if busy >= n as usize => Some(format!(
+            "{busy} workers work on this server and the limit is {n} (limit `workers`)"
+        )),
+        None if busy >= rules::FREELY => Some(format!(
+            "{busy} workers work on this server, and {}",
+            overload()?
+        )),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -749,7 +770,7 @@ mod tests {
             task: Some("T-1".into()),
             run: "r1".into(),
         };
-        assert!(s.admit(Some("bot:bot-1"), 0).is_ok());
+        assert!(s.admit(Some("bot:bot-1"), 0, || None).is_ok());
         s.adopt_bot("w1:p2", by.clone());
         s.adopt_owner("w1:p3", Some("w1:p2"));
         assert_eq!((s.info("w1:p2").depth, s.info("w1:p3").depth), (1, 2));
@@ -944,40 +965,53 @@ mod tests {
     fn admission_holds_depth_and_the_number_of_workers() {
         let dir = temp("admit");
         let mut s = open(&dir);
+        let calm = || None;
+        let hot = || Some("the node is overloaded".to_string());
+        // Nobody set a number: none stands in the way, only the node does,
+        // and not to the first few.
+        assert_eq!(s.limits().workers, None);
+        assert!(s.admit(None, 500, calm).is_ok());
+        assert!(s.admit(None, 7, hot).is_ok() && s.slot_free(7, hot).is_ok());
+        let (code, text) = s.admit(None, 8, hot).unwrap_err();
+        assert!(code == "worker_limit" && text.contains("overloaded") && text.contains("--any"));
+        assert!(s.slot_free(8, hot).is_err());
         s.set_limits(&json!({"depth": 2, "workers": 3})).unwrap();
         assert_eq!(
             s.limits(),
             Limits {
                 cycles: 10,
                 depth: 2,
-                workers: 3
+                workers: Some(3)
             }
         );
         s.adopt_owner("a", Some("root"));
         s.adopt_owner("b", Some("a"));
         assert_eq!((s.info("root").depth, s.info("b").depth), (0, 2));
         // A worker at the depth limit may not start one; nothing is held.
-        let (code, text) = s.admit(Some("b"), 0).unwrap_err();
+        let (code, text) = s.admit(Some("b"), 0, calm).unwrap_err();
         assert_eq!(code, "depth_limit");
         assert!(text.contains("at most 2 deep") && text.contains("Nothing was opened"));
         // A MAIN is not a new root: its depth counts all the same.
         s.set_main("b", true);
-        assert_eq!(s.admit(Some("b"), 0).unwrap_err().0, "depth_limit");
+        assert_eq!(s.admit(Some("b"), 0, calm).unwrap_err().0, "depth_limit");
         // Slots: two work, one start is under way: the third is the last.
-        assert!(s.admit(Some("root"), 2).is_ok());
-        let (code, text) = s.admit(Some("root"), 2).unwrap_err();
+        assert!(s.admit(Some("root"), 2, calm).is_ok());
+        let (code, text) = s.admit(Some("root"), 2, calm).unwrap_err();
         assert_eq!(code, "worker_limit");
         assert!(text.contains("limit is 3"));
-        assert_eq!(s.slot_free(2).unwrap_err().0, "worker_limit");
+        // The user's own number holds as it is, whatever the load.
+        assert!(s.admit(Some("root"), 1, hot).is_ok());
+        s.release(Some("root"));
+        assert_eq!(s.slot_free(2, calm).unwrap_err().0, "worker_limit");
         // Its session connected and is idle: the slot is free again.
         s.adopt_owner("new", Some("root"));
-        assert!(s.slot_free(2).is_ok());
+        assert!(s.slot_free(2, calm).is_ok());
         // An admitted start that opened nothing gives its slot back.
-        assert!(s.admit(Some("root"), 2).is_ok());
+        assert!(s.admit(Some("root"), 2, calm).is_ok());
         s.release(Some("root"));
-        assert!(s.admit(Some("root"), 2).is_ok());
+        assert!(s.admit(Some("root"), 2, calm).is_ok());
         // The user's own shell (no parent) is held by the worker limit only.
-        assert_eq!(s.admit(None, 3).unwrap_err().0, "worker_limit");
+        assert_eq!(s.admit(None, 3, calm).unwrap_err().0, "worker_limit");
         let _ = std::fs::remove_dir_all(dir);
     }
 

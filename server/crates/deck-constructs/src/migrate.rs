@@ -1745,7 +1745,8 @@ fn far(engine: &Arc<Engine>) {
                 .flatten()
                 .find(|b| {
                     let theirs = (b["created_ms"].as_u64(), b["id"].as_str());
-                    b["digest"] == digest.as_str()
+                    b["ended"] != true
+                        && b["digest"] == digest.as_str()
                         && theirs.0.is_some()
                         && theirs < (Some(made), Some(id.as_str()))
                 });
