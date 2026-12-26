@@ -14,6 +14,8 @@ vi.mock("./api", () => ({
   },
 }));
 const { createConstructs, Unanswered } = await import("./constructStore");
+const { plain } = await import("./constructs");
+const { waitingFor } = await import("./decisions");
 
 const server = (id: string, state = "online") => ({ id, name: id.toUpperCase(), kind: "deck-server", status: { state, error: null } }) as unknown as ServerView;
 const bots = (...ids: string[]) => ids.map((id) => ({ id, name: id, version: 1, attention: 0, asks: [] }));
@@ -281,6 +283,23 @@ describe("telling the nodes about each other (#110)", () => {
   });
 });
 
+describe("the way through Deck's window (src-tauri)", () => {
+  // Text of the sources: neither Rust list can be asked from here.
+  const texts = import.meta.glob(["./constructs.ts", "./constructStore.ts", "./components/{Bot,Construct}*.tsx", "../src-tauri/src/machine.rs", "../server/crates/deck-constructs/src/relay.rs"], { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+  it("lets by every method the panel calls and every one agents may ask of another node", () => {
+    const code = Object.entries(texts).filter(([f]) => /\.tsx?$/.test(f)).map(([, t]) => t).join("\n");
+    const used = [...code.matchAll(/\b(?:constructCall|call|act|onAct|actOpen)\((?:[\w.!()]+, )?"([a-z_.]+)"/g)].map((m) => m[1]);
+    const relay = /const ALLOWED[^=]*= &\[([^\]]*)\]/.exec(texts["../server/crates/deck-constructs/src/relay.rs"])![1];
+    const relayed = [...relay.matchAll(/"([a-z_.]+)"/g)].map((m) => m[1]).filter((m) => m !== "move");
+    expect(used).toEqual(expect.arrayContaining(["hold.answer", "hold.list", "task.list", "task.set", "ledger.search", "archive.list", "archive.restore", "postmortem", "migration.get", "migration.undo"]));
+    const lets = texts["../src-tauri/src/machine.rs"];
+    expect([...new Set([...used, ...relayed])].filter((m) => !lets.includes(`"deck.construct.${m}",`))).toEqual([]);
+  });
+  it("shows the server's sentence without the method and the code", () => {
+    expect(plain(new Error("the server refused deck.construct.task.set: not_found: there is no task T-1"))).toBe("there is no task T-1");
+  });
+});
+
 describe("decisions (#121)", () => {
   const hold = (o: object = {}) => ({ id: "H-1", bot: "bot-1", kind: "call", tool: "Bash", call: { command: "npm publish" }, state: "open", seq: 3, at_ms: 0, due: null, bot_version: 1, ...o });
   const holds = (seq: number, ...list: object[]) => answer(seq, { features: ["holds"], holds: list });
@@ -328,9 +347,17 @@ describe("decisions (#121)", () => {
     it(`the node says ${code}: the user hears that it is ${what}`, async () => {
       const t = await asked(hold());
       const said = why(t.store.answer(t.store.decisions()[0], { answer: "allow_once" }));
-      await t.asked("a", "hold.answer")[0].fail(`${code}: no`);
+      // As Tauri words it (src-tauri/src/herdr.rs).
+      await t.asked("a", "hold.answer")[0].fail(`the server refused deck.construct.hold.answer: ${code}: no`);
       expect(await said).toBe(what);
     });
+  it("ICE switched off is known at once, also when nothing else changed; a server that says nothing of it is not off", async () => {
+    const t = await asked(hold());
+    expect(t.node("a")!.ice).toBe(true);
+    await tick();
+    await t.lists("a")[1].ok({ seq: 1, now_ms: Date.now(), same: true, ice: false });
+    expect([t.node("a")!.ice, t.node("a")!.holds.length]).toEqual([false, 1]);
+  });
   it("answered elsewhere, its row says how for a minute; the own answer is known as such", async () => {
     const t = await asked(hold(), hold({ id: "H-2" }));
     const own = t.store.answer(t.store.decisions().find((d) => d.hold!.id === "H-2")!, { answer: "allow_once" });
@@ -356,5 +383,15 @@ describe("decisions (#121)", () => {
     // Put back to a build that knows none of it; one from between gave only a number.
     await t.lists("a")[2].ok(answer(1, { holds: 1 }));
     expect([t.store.decisions(), t.node("a")?.features]).toEqual([[], []]);
+  });
+});
+
+describe("what a server says for Decks that know no holds", () => {
+  it("is not shown here, and does not hide what its bot really waits for", async () => {
+    const t = start(), queue = { active: 0, max: 1, queued: 0, held: 1, waiting: 2 };
+    const [a, b, c] = bots("bot-1", "bot-2", "bot-3").map((x) => ({ ...x, state: "active", waiting: "held: needs a newer Deck" }));
+    await t.lists("a")[0].ok(answer(1, { bots: [{ ...a, queue }, b, { ...c, waiting: "the deploy" }] }));
+    expect(t.node("a")!.bots.map((x) => x.waiting)).toEqual([null, null, "the deploy"]);
+    expect(waitingFor(t.store.nodes()).map((e) => [e.x.bot.id, e.what])).toEqual([["bot-1", "2 on others"], ["bot-3", "the deploy"]]);
   });
 });

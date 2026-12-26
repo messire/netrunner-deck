@@ -4,9 +4,9 @@ import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
 import { Archive, KeptBox, MigrationBox, type Kept } from "./BotArchive";
 import { DecisionBox, Decisions } from "./BotDecisions";
-import { Details, plain, type Part } from "./BotDetails";
+import { Details, type Part } from "./BotDetails";
 import type { Constructs as Store } from "../constructStore";
-import { GROUPS, aimAt, brokenOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, placed, slotsOf, span, strayed, type Act, type Aim, type Group, type Placed } from "../constructs";
+import { GROUPS, aimAt, brokenOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Group, type Placed } from "../constructs";
 import { waiting, type Decision } from "../decisions";
 import { kept, snapshot } from "../kept";
 import { lexicon } from "../lexicon";
@@ -82,6 +82,8 @@ export default function Constructs(p: Props) {
   const [moving, setMoving] = createSignal<{ aim: Aim; from: string; to: string; name: string } | null>(null);
   const [making, setMaking] = createSignal(false);
   const [deciding, setDeciding] = createSignal<Decision | null>(null);
+  /** What the user wrote to a question and did not send yet: the box is built anew when they read it again. */
+  const drafts = new Map<string, string>();
   const [keptBot, setKeptBot] = createSignal<Kept | null>(null);
   const [report, setReport] = createSignal<string | null>(null);
   const details = (id: string, part?: Part, task?: string | null) => { const x = find(id); if (x) setOpen({ aim: aimAt(x), part, task }); };
@@ -179,6 +181,7 @@ export default function Constructs(p: Props) {
           <Show when={!bots().length && !broken().length}><div class="hk-empty">▞ {lexicon.empty.constructs}<br />{w().noneHint}</div></Show>
         </Show>
         <Show when={shownView() !== "archive"}>
+          <Show when={names((n) => n.error === null && does(n, "holds") && !n.ice)}>{(t) => <p class="micro ct-note">{wording.ice.toggle(t())}: off</p>}</Show>
           <Show when={names((n) => n.old)}>{(t) => <p class="micro ct-note">{w().oldNodes(t())}</p>}</Show>
           <Show when={names((n) => n.error !== null && !n.broken.length && (shownView() === "decisions" || !n.bots.length))}>{(t) => <p class="micro ct-note">{w().lostNodes(t())}</p>}</Show>
         </Show>
@@ -190,7 +193,7 @@ export default function Constructs(p: Props) {
           onDecision={decide} onAct={actOpen} onRestore={() => void restore(v().o.aim)} onClose={() => setOpen(null)} />
       )}</Reveal>
       <Reveal as="window" when={deciding()}>{(d) => (
-        <Show when={d()} keyed>{(at) => <DecisionBox d={at} store={p.store} now={now()} onAgain={(x) => setDeciding(snapshot(x))} onClose={() => setDeciding(null)} onOpenPane={p.onOpenPane} hasPane={p.hasPane}
+        <Show when={d()} keyed>{(at) => <DecisionBox d={at} drafts={drafts} store={p.store} now={now()} onAgain={(x) => setDeciding(snapshot(x))} onClose={() => setDeciding(null)} onOpenPane={p.onOpenPane} hasPane={p.hasPane}
           onTask={(x) => { setDeciding(null); details(`${x.node}|${x.botId}`, x.hold?.task ? "tasks" : "about", x.hold?.task); }} />}</Show>
       )}</Reveal>
       <Reveal as="window" when={keptBot()}>{(k) => (

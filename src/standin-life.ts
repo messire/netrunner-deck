@@ -31,7 +31,7 @@ export function lifeScene(kinds: string[], nodes: Record<string, Obj[]>, bot: (i
     nodes.vps.push(
       bot("bot-atlas", "Atlas Release Pilot", min(1), {
         about: "Takes the open changes of acme/app through review and deploy", life: until("every change of the milestone is deployed", { deadline: new Date(ago(-9 * DAY)).toISOString() }),
-        next: "Merge #12 when it is allowed, then watch the deploy", queue: { active: 2, max: 3, queued: 2, held: 1, waiting: 1 }, holds: 3, attention: 3, running: ago(4 * MIN),
+        next: "Merge #12 when it is allowed, then watch the deploy", waiting: "held: needs a newer Deck", queue: { active: 2, max: 3, queued: 2, held: 1, waiting: 1 }, holds: 3, attention: 3, running: ago(4 * MIN),
         spec: { goal: "The milestone 2.4 is out and nothing of it is broken", accept: ["every change is merged", "the deploy is green", "the notes are published"], effects: ["reviews and merges in acme/app", "writes to #releases"], authors: ["ann", "bob"], queue: { active: 3, stall_s: 900, task_max_s: 86400 } },
         runs: [{ run: "19a.7", task: "acme/app#14", since_ms: ago(4 * MIN) }, { run: "19a.8", task: "acme/app#15", since_ms: ago(52 * MIN) }], parent: null,
       }),

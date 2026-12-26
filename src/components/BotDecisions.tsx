@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import { api } from "../api";
-import { callText, dateOf, span, type ConstructNode, type Hold } from "../constructs";
+import { callText, dateOf, plain, span, type ConstructNode, type Hold } from "../constructs";
 import { Unanswered, type Constructs as Store } from "../constructStore";
 import { blockOf, laterAt, sorted, waitingFor, type Decision, type LaterChoice, type Settled } from "../decisions";
 import { kept } from "../kept";
@@ -9,7 +9,6 @@ import { wording } from "../lexicon/copy";
 import { tagId } from "../servers";
 import { Badge, Button, Dialog, Notice } from "../ui";
 
-const plain = (e: unknown) => String(e).replace(/^Error: /, "").replace(/^[a-z_]+: /, "");
 const LATER: readonly LaterChoice[] = ["hour", "morning", "monday", "open"];
 
 /** What a settled one came to, and by whom. */
@@ -71,12 +70,13 @@ export function Decisions(p: { store: Store; now: number; onOpen: (d: Decision) 
  * One question, opened. `d` is what the user reads: it stays as it was, and an answer goes out for exactly that. Whatever
  * the list says meanwhile only locks the buttons.
  */
-export function DecisionBox(p: { d: Decision; store: Store; now: number; onAgain: (d: Decision) => void; onClose: () => void; onTask: (d: Decision) => void; onOpenPane: (pane: string) => void; hasPane: (pane: string) => boolean }) {
+export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<string, string>; store: Store; now: number; onAgain: (d: Decision) => void; onClose: () => void; onTask: (d: Decision) => void; onOpenPane: (pane: string) => void; hasPane: (pane: string) => boolean }) {
   const w = () => wording.decide;
   const h = (): Hold => p.d.hold!;
   const node = (): ConstructNode | undefined => p.store.nodes().find((n) => n.id === p.d.node);
   let first!: HTMLElement;
-  const [text, setText] = createSignal("");
+  const [text, setText] = createSignal(p.drafts.get(p.d.id) ?? "");
+  const write = (s: string) => { setText(s); if (s) p.drafts.set(p.d.id, s); else p.drafts.delete(p.d.id); };
   const [putOff, setPutOff] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
@@ -91,6 +91,7 @@ export function DecisionBox(p: { d: Decision; store: Store; now: number; onAgain
     setBusy(true); setError(null);
     try {
       await p.store.answer(p.d, { answer, ...(words() && answer !== "later" ? { text: words() } : {}), ...(until_ms === undefined ? {} : { until_ms }) });
+      if (answer !== "later") p.drafts.delete(p.d.id);
       p.onClose();
     } catch (e) { setError(() => e); setBusy(false); }
   };
@@ -153,7 +154,7 @@ export function DecisionBox(p: { d: Decision; store: Store; now: number; onAgain
           <Show when={link()}>{(url) => <Button size="compact" title={url()} onClick={() => void api.openExternal(url()).catch((e) => setError(() => e))}>{w().openThread}</Button>}</Show>
         </div>
         <label class="dc-words"><span class="ct-k">{w().words}</span>
-          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => setText(e.currentTarget.value)} />
+          <textarea ref={(el) => { if (p.d.kind !== "call") first = el; }} class="arc-q wide" rows={2} disabled={off()} placeholder={p.d.kind === "call" ? w().wordsCall : w().wordsQuestion} value={text()} onInput={(e) => write(e.currentTarget.value)} />
         </label>
       </div>
     </Dialog>

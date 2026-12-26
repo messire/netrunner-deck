@@ -989,3 +989,38 @@ fn the_context_keeps_to_its_size_and_marks_what_others_wrote() {
     assert_eq!(text.matches(&format!("END LEDGER {mark}")).count(), 1);
     assert!(context(e, &id, None).contains("[T-1]"));
 }
+
+#[test]
+fn a_next_step_is_shown_until_a_later_run_of_the_same_work_ends_without_one() {
+    let d = dir();
+    let said = |kind: &str, task: Option<&str>, run: &str, text: &str| Record {
+        kind: kind.into(),
+        op: Some(match kind {
+            "next" => format!("bot-1/run/{run}/next"),
+            _ => format!("bot-1/run/{run}"),
+        }),
+        task: task.map(Into::into),
+        run: Some(run.into()),
+        ..fact(text)
+    };
+    let l = Ledger::open(d.0.clone());
+    let put = |r: Record| l.append(r, &[]).unwrap();
+    put(said(
+        "next",
+        Some("T-1"),
+        "1",
+        "Goes on once the user answered H-1.",
+    ));
+    put(said("result", Some("T-1"), "1", "asked"));
+    put(said("result", Some("T-2"), "2", "another task"));
+    // Not a session's last words.
+    put(Record {
+        op: None,
+        ..said("result", Some("T-1"), "3", "noted on the way")
+    });
+    assert_eq!(l.nexts()["bot-1"], "Goes on once the user answered H-1.");
+    put(said("result", Some("T-1"), "3", "merged"));
+    assert!(l.nexts().is_empty());
+    drop(l);
+    assert!(Ledger::open(d.0.clone()).nexts().is_empty());
+}

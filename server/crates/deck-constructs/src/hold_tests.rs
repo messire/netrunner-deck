@@ -1,6 +1,8 @@
 //! What is held, without any client but the RPC: a whole Claude Code that asks
 //! ICE for its calls as the hook does, and a clock of the test's own.
 
+use std::sync::mpsc::Sender;
+
 use super::*;
 use crate::hold::{ask, spool, wonders, Call, Ice, Spooled, Verdict};
 
@@ -1128,4 +1130,216 @@ fn a_question_from_before_the_migration_is_answered_after_it_and_done_once() {
         (b.ran(), b.state(0)),
         (vec![MERGE.to_string()], "spent".into())
     );
+}
+
+/// Did its work once, while an earlier round's call still waits for the user.
+fn once_with_a_hold() -> Bot1 {
+    let b = Bot1::new(|s| s["life"] = json!({ "kind": "once" }));
+    b.due();
+    one_held(&b);
+    b.then(|_| Ok("did the rest".into()));
+    b.due();
+    b.after(1);
+    b.after(1);
+    assert_eq!((b.sessions(), b.state(0)), (2, "open".into()));
+    b
+}
+
+#[test]
+fn a_bot_does_not_end_before_the_answer_was_heard() {
+    let b = once_with_a_hold();
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.answer(0, "allow_once");
+    for _ in 0..10 {
+        b.after(1);
+    }
+    assert_eq!((b.ran(), b.state(0)), (vec![MERGE.into()], "spent".into()));
+    assert_eq!(b.n.get(&b.id)["life"]["ending"], "ended");
+}
+
+#[test]
+fn retry_gives_an_answer_nobody_heard_another_chance() {
+    let b = once_with_a_hold();
+    let fails = b.n.get(&b.id)["spec"]["retry"]["attempts"]
+        .as_u64()
+        .unwrap();
+    for _ in 0..fails {
+        b.then(|_| Err(AskError::Failed("no network".into())));
+    }
+    b.answer(0, "allow_once");
+    for _ in 0..fails + 3 {
+        b.after(3600);
+    }
+    assert_eq!(b.sessions() as u64, 2 + fails);
+    assert_eq!(b.n.get(&b.id)["life"]["ending"], Value::Null);
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.n.call("retry", json!({ "id": b.id }));
+    b.after(1);
+    assert_eq!(b.ran().len(), 1);
+}
+
+#[test]
+fn a_session_that_waits_leaves_its_grant_to_the_next_one() {
+    let b = Bot1::round();
+    one_held(&b);
+    b.answer(0, "allow_once");
+    b.then(|_| Ok("[wait] the build".into()));
+    b.after(1);
+    // No round of its own for that: the next one there is.
+    b.after(3600);
+    assert_eq!((b.sessions(), b.state(0)), (2, "allowed".into()));
+    b.then(|_| Ok("somebody else merged it".into()));
+    b.due();
+    b.after(1);
+    assert!(b.told(2).contains(MERGE), "{}", b.told(2));
+    assert_eq!(b.state(0), "withdrawn");
+}
+
+/// Two things of one task are held, and the first is allowed. Its session does
+/// that, and is still at it when this returns; the sender lets it end.
+fn at_the_first_of_two(second: impl FnOnce(&Sees) + Send + 'static) -> (Bot1, Sender<()>) {
+    let b = Bot1::queue();
+    b.then(move |s| {
+        s.refused(MERGE);
+        second(s);
+        Ok("[hold H-1]".into())
+    });
+    b.event("a");
+    b.after(0);
+    assert_eq!((b.sessions(), b.count()), (1, 2));
+    let (go, may_go) = std::sync::mpsc::channel();
+    b.then(move |s| {
+        assert!(s.whole.told.as_ref().unwrap().contains("* H-2: "));
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        may_go.recv().unwrap();
+        Ok("merged 12; the other one still waits for you".into())
+    });
+    b.answer(0, "allow_once");
+    let now = b.n.host.now_ms();
+    b.n.e().tick(now);
+    b.n.e().tick(now);
+    b.n.until(&b.id, |_| b.ran().len() == 1);
+    (b, go)
+}
+
+/// It is through after `sessions`, and no other one comes.
+fn is_done_after(b: &Bot1, sessions: usize) {
+    for _ in 0..5 {
+        b.after(600);
+    }
+    let v = b.n.get(&b.id);
+    assert_eq!((b.sessions(), &v["pending"]), (sessions, &json!(0)));
+}
+
+#[test]
+fn a_call_allowed_while_the_session_runs_is_made_by_the_next_one() {
+    const OTHER: &str = "gh pr merge 13";
+    let (b, go) = at_the_first_of_two(|s| drop(s.refused(OTHER)));
+    b.answer(1, "allow_once");
+    b.then(|s| {
+        assert_eq!(s.call(OTHER), Verdict::Allow);
+        Ok("both are merged".into())
+    });
+    go.send(()).unwrap();
+    b.n.settle(&b.id);
+    is_done_after(&b, 3);
+    assert_eq!(b.ran(), [MERGE, OTHER]);
+    assert_eq!(b.state(1), "spent");
+}
+
+#[test]
+fn a_reply_given_while_the_session_runs_is_told_to_the_next_one() {
+    let (b, go) = at_the_first_of_two(|s| {
+        let ask = json!({ "questions": [{ "question": "Which room?" }] });
+        wonders(&s.engine, &s.whole.run, "w1:p1", &ask);
+    });
+    let mut r = b.request(1, "reply");
+    r["text"] = json!("room 7");
+    b.n.call("hold.answer", r);
+    b.then(|_| Ok("booked".into()));
+    go.send(()).unwrap();
+    b.n.settle(&b.id);
+    is_done_after(&b, 3);
+    assert!(b.told(2).contains("room 7"), "{}", b.told(2));
+}
+
+#[test]
+fn whether_a_task_may_take_longer_is_no_question_once_it_is_through() {
+    let (b, go) = at_the_first_of_two(|s| drop(s.refused("gh pr merge 13")));
+    // Its open call is answered and heard; what is left is the queue's question.
+    b.n.host.now.fetch_add(90_000_000, Ordering::Relaxed);
+    b.n.e().tick(b.n.host.now_ms());
+    b.n.until(&b.id, |_| b.count() == 3);
+    assert_eq!(b.hold(2)["kind"], "limit");
+    let mut r = b.request(2, "reply");
+    r["text"] = json!("take your time");
+    b.n.call("hold.answer", r);
+    b.answer(1, "decline");
+    b.n.e()
+        .with(&b.id, |l| l.holds.holds[1].goes = Default::default())
+        .unwrap();
+    go.send(()).unwrap();
+    b.n.settle(&b.id);
+    is_done_after(&b, 2);
+}
+
+/// Its session gets the grant and waits for something first.
+fn once_that_waits(end: &'static str) -> Bot1 {
+    let b = once_with_a_hold();
+    b.answer(0, "allow_once");
+    b.then(move |_| Ok(end.into()));
+    b.after(1);
+    assert_eq!((b.sessions(), b.state(0)), (3, "allowed".into()));
+    b
+}
+
+fn merges_and_ends(b: &Bot1) {
+    b.then(|s| {
+        assert_eq!(s.call(MERGE), Verdict::Allow);
+        Ok("merged".into())
+    });
+    b.after(600);
+    for _ in 0..5 {
+        b.after(1);
+    }
+    assert_eq!((b.sessions(), b.ran().len()), (4, 1));
+    assert_eq!(b.n.get(&b.id)["life"]["ending"], "ended");
+}
+
+#[test]
+fn a_bot_without_another_round_goes_on_after_a_wait_by_itself() {
+    // A time that is past is none.
+    let b = once_that_waits("[wait] the build; until 2020-01-01T00:00:00Z");
+    b.after(590);
+    assert_eq!(b.sessions(), 3);
+    merges_and_ends(&b);
+}
+
+#[test]
+fn a_bot_without_another_round_waits_until_the_time_it_named() {
+    // Two hours and a bit after the clock's start.
+    let b = once_that_waits("[wait] the build; until 2027-01-15T10:00:00Z");
+    b.after(7000);
+    assert_eq!(b.sessions(), 3);
+    merges_and_ends(&b);
+}
+
+#[test]
+fn a_bot_that_waits_so_goes_on_after_a_pause_and_a_restart() {
+    let mut b = once_that_waits("[wait] the build");
+    b.n.e()
+        .with(&b.id, |l| l.bot.state.tested.push(l.bot.meta.version))
+        .unwrap();
+    b.n.call("pause", json!({ "id": b.id }));
+    b.after(3600);
+    assert_eq!(b.sessions(), 3);
+    b.n.call("start", json!({ "id": b.id }));
+    b.killed();
+    merges_and_ends(&b);
 }

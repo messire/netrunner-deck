@@ -209,22 +209,38 @@ fn the_regular_look_back_only_when_something_went_wrong() {
     n.after(3 * 86_400);
     n.after(100);
     assert_eq!(asked(&n), 0);
+    // Nobody was asked in a quiet period, and the next one still looks.
     let who = crate::runs::RunRef {
         bot: id,
         version: 1,
         run: "a.1".into(),
         ..Default::default()
     };
-    n.e()
-        .ledger
-        .append(n.e().record_of(&who, "hold", "which room?"), &[])
-        .unwrap();
-    // The cause of this period was looked at; the next one has its own.
-    for _ in 0..4 {
-        n.after(86_400);
-        n.after(100);
+    let trouble = |text: &str| {
+        let r = n.e().record_of(&who, "hold", text);
+        n.e().ledger.append(r, &[]).unwrap();
+    };
+    let days = |days: u32| {
+        for _ in 0..days {
+            n.after(86_400);
+            n.after(100);
+        }
+    };
+    trouble("which room?");
+    days(4);
+    assert_eq!(asked(&n), 1, "once, though more periods went by");
+    assert!(why(&n).contains("The regular look back.") && why(&n).contains("which room?"));
+    // One that was given up is not the last either.
+    trouble("which door?");
+    let errors = (0..TRIES).map(|_| Err(AskError::Failed("no connection".into())));
+    n.host.answers.lock().unwrap().extend(errors);
+    for _ in 0..48 {
+        n.after(3600);
     }
-    assert!(asked(&n) <= 1);
+    assert_eq!(n.records("postmortem").len(), 1);
+    days(3);
+    assert_eq!(n.records("postmortem").len(), 2);
+    assert!(why(&n).contains("which door?"));
 }
 
 #[test]
@@ -244,4 +260,39 @@ fn a_crash_in_the_middle_does_not_make_it_free() {
         n.after(100);
     }
     assert_eq!((asked(&n), id.is_empty()), (0, false));
+}
+
+#[test]
+fn one_asked_for_that_fails_for_good_can_be_asked_for_again() {
+    let n = Node::new();
+    let id = failed(&n);
+    let look = |n: &Node| n.call("postmortem", json!({ "id": id, "look": true }));
+    let errors = (0..2 * TRIES).map(|_| Err(AskError::Failed("no connection".into())));
+    n.host.answers.lock().unwrap().extend(errors);
+    // The node's own tries come to nothing first.
+    for _ in 0..12 {
+        n.after(3600);
+    }
+    assert_eq!(
+        (&look(&n)["state"], &look(&n)["error"]),
+        (&json!("none"), &json!("no connection"))
+    );
+    let v = n.call("postmortem", json!({ "id": id }));
+    assert_eq!(
+        (&v["state"], &v["error"]),
+        (&json!("queued"), &Value::Null),
+        "{v}"
+    );
+    for _ in 0..12 {
+        n.after(3600);
+    }
+    let v = look(&n);
+    assert_eq!(
+        (&v["state"], &v["error"]),
+        (&json!("none"), &json!("no connection")),
+        "{v}"
+    );
+    n.call("postmortem", json!({ "id": id }));
+    n.after(16);
+    assert_eq!(n.records("postmortem").len(), 1);
 }
