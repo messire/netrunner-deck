@@ -848,6 +848,9 @@ fn a_long_outage_of_claude_does_not_make_duplicates_two() {
     n.pass(60);
     sorts(&n);
     n.pass(60);
+    // A round of its ran beside that, and the migration waits for the end of one
+    // for a while only: now none is due, and it has its turn.
+    n.pass(1);
     assert_eq!(n.moved(&one)["step"], "done");
     assert_eq!(n.moved(&same)["step"], "switch", "its hour begins only now");
     n.prints("check", vec![], End::Exit(0));

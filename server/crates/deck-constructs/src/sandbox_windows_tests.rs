@@ -4,7 +4,7 @@ use crate::run::{has_program, run, End, Job, Outcome};
 use crate::sandbox::{forget, Walls};
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -28,12 +28,7 @@ fn walls() -> Option<Box_> {
         assert!(std::env::var_os("DECK_NEEDS_WALLS").is_none(), "no Python");
         return None;
     }
-    static N: AtomicU64 = AtomicU64::new(0);
-    let dir = std::env::temp_dir().join(format!(
-        "deck walls {}-{}",
-        std::process::id(),
-        N.fetch_add(1, Ordering::Relaxed)
-    ));
+    let dir = std::env::temp_dir().join(format!("deck walls {}", crate::runs::random()));
     for d in ["package", "data", "other"] {
         std::fs::create_dir_all(dir.join(d)).unwrap();
     }
