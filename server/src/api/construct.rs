@@ -99,9 +99,24 @@ fn on_account<T>(call: impl FnOnce() -> Result<T, AskError>) -> Result<T, AskErr
     answer
 }
 
+/// A debug build's clock can be put ahead for the bots, by the number in the
+/// file `DECK_TEST_AHEAD` names: a test of what takes hours waits for none.
+#[cfg(debug_assertions)]
+fn ahead_ms() -> u64 {
+    static FILE: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
+    let file = FILE.get_or_init(|| std::env::var_os("DECK_TEST_AHEAD"));
+    let text = file.as_ref().and_then(|f| std::fs::read_to_string(f).ok());
+    text.and_then(|t| t.trim().parse().ok()).unwrap_or(0)
+}
+
+#[cfg(not(debug_assertions))]
+fn ahead_ms() -> u64 {
+    0
+}
+
 impl Host for Server {
     fn now_ms(&self) -> u64 {
-        deck_accounts::now_ms()
+        deck_accounts::now_ms() + ahead_ms()
     }
 
     fn secret(&self, from: &str) -> Result<String, String> {
