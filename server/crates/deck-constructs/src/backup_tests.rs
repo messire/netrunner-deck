@@ -324,6 +324,24 @@ fn a_deleted_bot_comes_back_only_by_its_name_and_a_moved_one_is_said_to_be() {
 }
 
 #[test]
+fn all_who_ask_at_once_get_the_same_name_of_the_node() {
+    let n = Node::new();
+    for i in 0..20 {
+        let dir = n.root().join(format!("names-{i}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let all: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = dir.clone();
+                std::thread::spawn(move || node_id(&dir))
+            })
+            .collect();
+        let names: Vec<_> = all.into_iter().map(|t| t.join().unwrap()).collect();
+        assert!(names[0].is_ok(), "{names:?}");
+        assert!(names.iter().all(|n| *n == names[0]), "{names:?}");
+    }
+}
+
+#[test]
 fn a_bot_of_the_archive_comes_back_into_it_without_a_restart() {
     let mut n = Node::new();
     let mut s = program(true);
