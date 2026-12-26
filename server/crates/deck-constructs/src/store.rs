@@ -485,7 +485,7 @@ impl Bot {
         )
     }
 
-    fn as_before_mark(&self, version: u32) -> PathBuf {
+    pub(crate) fn as_before_mark(&self, version: u32) -> PathBuf {
         self.dir.join(format!("versions/{version}/{AS_BEFORE}"))
     }
     /// That version is an older one in the words of contract 2 ([`as_before`]).
