@@ -254,8 +254,12 @@ fn a_node_of_ten_goes_on_with_nobody_doing_anything() {
         json!({ "kind": "persistent", "end": "stop" })
     );
     let now = n.get(&f.reviews);
-    for same in ["state", "desired", "rights", "attention", "asks"] {
+    for same in ["state", "desired", "attention", "asks"] {
         assert_eq!(before[same], now[same], "{same}");
+    }
+    for same in ["permissions", "secrets", "work", "limits", "trigger"] {
+        assert!(!before["spec"][same].is_null());
+        assert_eq!(before["spec"][same], now["spec"][same], "{same}");
     }
     let runs = runs_of(n, &f.reviews);
     n.pass(60);

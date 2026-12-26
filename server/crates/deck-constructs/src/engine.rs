@@ -1450,9 +1450,8 @@ impl Engine {
                     self.keep_run(&mut l.bot, p, run);
                     life::said(l, &p.who, &said.end, now);
                     queue::wait(l, None, None);
-                    match &said.end {
-                        said::End::Wait { what, until_ms } => queue::wait(l, Some(what), *until_ms),
-                        _ => {}
+                    if let said::End::Wait { what, until_ms } = &said.end {
+                        queue::wait(l, Some(what), *until_ms);
                     }
                     let s = &mut l.bot.state;
                     s.begun = true;
