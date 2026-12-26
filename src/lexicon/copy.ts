@@ -522,7 +522,7 @@ export function buildWording(t: Terms) {
       lifeOnce: "Runs once",
       lifeUntil: (what: string) => `Until: ${what}`,
       lifeBy: (when: string) => `ends ${when}`,
-      upNext: (what: string) => `Next: ${what}`,
+      looked: (what: string, ago: string) => `Last look: ${what} · ${ago}`, upNext: (what: string) => `Next: ${what}`,
       slots: (busy: number, max: number) => `${busy} of ${max} busy`,
       queued: (n: number) => `${n} queued`,
       heldTasks: (n: number) => `${n} on your word`,

@@ -130,7 +130,7 @@ export default function Constructs(p: Props) {
     const b = () => q.x.bot;
     const button = () => mainAct(q.x);
     /** Its life under its state: until when, who is busy, what comes next. An older server says none of it. */
-    const more = () => { const x = b(); return x.life?.ended ? [] : [lifeOf(x.life?.spec), x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
+    const more = () => { const x = b(), look = x.life?.last_look; return x.life?.ended ? [] : [lifeOf(x.life?.spec), look && x.life!.spec.kind !== "persistent" ? w().looked(w().looks[look.evidence.state] ?? look.evidence.state, span(now() + q.x.node.skew - look.at_ms)) : null, x.queue ? slotsOf(x.queue) : null, x.next ? w().upNext(x.next) : null].filter((t) => t !== null); };
     return (
       <article class={`ct is-${q.x.node.error !== null ? "unknown" : b().state}`} data-bot={q.x.id} onContextMenu={(e) => { e.preventDefault(); menu(e, q.x); }}>
         <span class="ct-seal" aria-hidden="true"><DockGlyph tab="constructs" /></span>
