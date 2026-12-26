@@ -9,7 +9,13 @@ pub(crate) fn alive(method: &str, mut params: Value) -> Value {
     params
 }
 
-const PAGE: &str = include_str!("../../../../docs/constructs.md");
+/// Git may check a file out with Windows' line ends.
+static PAGE: std::sync::LazyLock<String> =
+    std::sync::LazyLock::new(|| lf(include_str!("../../../../docs/constructs.md")));
+
+fn lf(text: &str) -> String {
+    text.replace("\r\n", "\n")
+}
 
 /// Every whole `bot.json` the page shows.
 fn examples() -> Vec<Value> {
@@ -77,7 +83,7 @@ fn the_four_wishes_of_the_issue_have_one_answer_on_the_page() {
 
 /// MAIN's text: from the file, as this crate does not know that one.
 fn deck_agent_text() -> String {
-    let all = include_str!("../../deck-agent/src/orchestra.rs");
+    let all = lf(include_str!("../../deck-agent/src/orchestra.rs"));
     let from = all.find("pub fn main_prompt").unwrap();
     let to = from + all[from..].find("\n}\n").unwrap();
     all[from..to].replace("\\\n", "")

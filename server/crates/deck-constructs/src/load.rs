@@ -620,11 +620,15 @@ mod tests {
             gate.look(now, || l);
             gate.over()
         };
-        assert_eq!(look(load(1.2, 0.5, 0.0)), None);
-        assert!(look(load(1.6, 0.5, 0.0)).unwrap().contains("160 %"));
+        // The limits are those of the system this runs on.
+        let (stop, go) = CPU;
+        let edge = (stop + go) / 2.0;
+        let percent = if cfg!(windows) { "99 %" } else { "154 %" };
+        assert_eq!(look(load(edge, 0.5, 0.0)), None);
+        assert!(look(load(stop + 0.04, 0.5, 0.0)).unwrap().contains(percent));
         // Back at the edge is not enough.
-        assert!(look(load(1.2, 0.5, 0.0)).is_some());
-        assert_eq!(look(load(0.9, 0.5, 0.0)), None);
+        assert!(look(load(edge, 0.5, 0.0)).is_some());
+        assert_eq!(look(load(go - 0.1, 0.5, 0.0)), None);
         assert!(look(load(0.1, 0.05, 0.0)).unwrap().contains("memory"));
         assert!(look(load(0.1, 0.12, 0.0)).is_some());
         assert!(look(load(0.1, 0.5, 0.7)).unwrap().contains("disk"));
