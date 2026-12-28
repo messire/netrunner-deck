@@ -35,6 +35,8 @@ kept in the journal: the pane's extra env is not restored after a restart).
 A worker's state change the owner should know of is an **event**:
 `completed`, `blocked` (waits for the user), `failed`, `closed`. Not events:
 a failed turn the server will retry itself, a turn cut by the plan limit.
+Both, and a result that is held until the work is done (ADR 0012), stay with
+the worker when its host is replaced or crashes (ADR 0017).
 `event_id` is `<worker>/<epoch>/<seq>` (epoch: one run of the worker's
 host, seq: its stream position) and `<worker>/<epoch>/closed`, so one
 transition has one id whatever is restarted.
@@ -58,9 +60,17 @@ An event goes `recorded → acked → processed`:
   and does not count as the user writing.
 * **acked** (ACK): `claude` echoed the line (`--replay-user-messages`), so
   it is in the owner's conversation and transcript. That transcript is the
-  durable inbox: nothing else is stored. Without an echo within 60 s the
-  server first looks for `(event <id>)` in the owner's transcript and only
-  then sends again, so a lost echo does not make a duplicate.
+  durable inbox: nothing else is stored.
+
+  The line has a uuid from the server, `signal_id` in the journal, and keeps
+  it when it is sent again; `claude` takes no uuid twice. The owner's host
+  keeps the line until `claude` has taken it (ADR 0017), so to a host of the
+  server's build it goes once. It is sent again, at the earliest 60 s after
+  the last time, when that host says `dropped` or `unsure`, when another
+  host runs the pane or the server was restarted, and to a host of another
+  build as long as there is no echo. Before that the server looks for
+  `(event <id>)` in the owner's transcript, so a lost echo does not make a
+  duplicate.
 * **processed**: the owner ended a turn after the ACK (its next `result`),
   or read the worker itself (`work wait`, `work result`, `work close`).
   This is the durable sign that the owner dealt with the event.

@@ -124,6 +124,14 @@ Useful methods, the same Deck uses:
 | `deck.accounts.list` | the machine's accounts and their use |
 | `events.subscribe` | Herdr's event stream (stays open) |
 
+These stay as they are; Deck itself follows a node by other methods
+([ADR 0017](adr/0017-node-sync.md)). `deck.agent.subscribe` first says again what
+the server keeps of the chat's current turn; to go on after a break without
+that, give the `epoch` and the last `seq` you had as `epoch` and `after_seq`.
+To know how all chats are, ask `deck.agent.list` instead of subscribing to each.
+`deck.transcript.read {session_id, from?, tail?}` still gives a chat's history,
+at most 4 MB at once.
+
 A plugin that answers for the user (a messenger bridge) acts with the
 user's authority: keep its list of allowed senders in its config dir.
 

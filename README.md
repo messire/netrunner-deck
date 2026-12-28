@@ -11,8 +11,9 @@ A desktop terminal to your Claude Code sessions on many machines at once, with a
 - A stock Herdr server works too: its panes show as terminals.
 
 Deck reaches every server the same way, through a bridge on the server's machine: built into Deck
-for this computer, `ssh host deck-server bridge` for others. Deck stores no session state, only its
-own notes and UI settings.
+for this computer, `ssh host deck-server bridge` for others (two SSH connections per machine, so
+that a long history does not hold up what you type). The sessions live on the servers: Deck keeps
+its own notes and UI settings, and a copy of what it saw last, to show it at once.
 
 How it fits together: [docs/architecture.md](docs/architecture.md). Decisions:
 [docs/adr/](docs/adr/). What's next: [docs/plan/ROADMAP.md](docs/plan/ROADMAP.md). Changes:

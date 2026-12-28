@@ -10,7 +10,8 @@ Deck — терминал к нескольким серверам сразу. �
 - **Сервер** — процесс Herdr-протокола на машине: `deck-server` (наш, из `server/`) или обычный
   Herdr. На каждой машине свой, работает в фоне без окна, переживает закрытие Deck.
 - **Мост** — единственный способ связи Deck с сервером, локальным или удалённым
-  ([ADR 0002](adr/0002-one-connection-type.md)).
+  ([ADR 0002](adr/0002-one-connection-type.md)); к другой машине их два
+  ([ADR 0017](adr/0017-node-sync.md)).
 - **Сессия на deck-server** — Claude Code без терминала, Deck показывает её как чат
   ([ADR 0003](adr/0003-headless-claude.md), [ADR 0004](adr/0004-chat-only-panes-and-accounts.md)).
   Панель Herdr остаётся терминалом (вид TERM, [ADR 0001](adr/0001-pane-stream.md)).
@@ -20,7 +21,8 @@ Deck — терминал к нескольким серверам сразу. �
 ```
 Deck (Tauri: Rust + Solid)
  ├─ мост этой машины (код bridge.rs внутри Deck) ──► deck-server / Herdr здесь
- └─ ssh host deck-server bridge ─────────────────► deck-server / Herdr там
+ ├─ talk: ssh host deck-server bridge ───────────► deck-server / Herdr там
+ └─ feed: ssh host deck-server bridge ───────────► тот же сервер, своё TCP-соединение
         в каждом канале — JSON-lines API Herdr + расширения deck.*
 ```
 
@@ -28,16 +30,25 @@ Deck (Tauri: Rust + Solid)
 
 - `src-tauri/src/endpoint.rs` — адрес сервера: `local:<путь к сокету>` или
   `user@host[:port]:/abs/path/herdr.sock`. Адреса хранятся только в `preferences.json` Deck.
-- `src-tauri/src/bridge.rs` + `server/src/deck_server/bridge.rs` — один мост на машину, каждое
-  соединение — канал внутри него. Для своей машины мост — тот же код в потоке Deck, для другой —
+- `src-tauri/src/bridge.rs` + `server/src/deck_server/bridge.rs` — мост; каждое соединение с
+  сервером — канал внутри него. Для своей машины мост — тот же код в потоке Deck, для другой —
   `ssh host deck-server bridge` (OpenSSH пользователя, Deck ничего не спрашивает). Канал
   открывается вместе с запросом: один запрос — один round trip.
+- `src-tauri/src/lanes.rs` — к другой машине два моста, сколько бы ни было чатов и серверов на ней:
+  `talk` — то, чего ждёт человек (отправка, ответы, первая страница истории), `feed` — остальное
+  (потоки, старая история, вложения, архивы). `feed` не пользуется общим мастер-соединением SSH.
+  Пока он не поднялся, его новые каналы идут через `talk`, и карточка сервера об этом говорит.
+  Приоритет метода (P0–P4) — `lane_of`.
+- `server/src/deck_server/flow.rs` — общий код обеих сторон моста: кадры до 8 КБ, меньший приоритет
+  вперёд, без подтверждения (`credit`) в пути не больше 64 КБ на мост и направление. Поэтому
+  большой ответ не задерживает ping и отправку сообщения.
 - Кроме сокетов серверов, мост открывает канал `deck:machine` — работа самой машины
   (`server/crates/deck-accounts/src/machine.rs`): clone, GitHub, перенос, ARCHIVES, LOADOUT, UPLINK.
   Поэтому это работает и на машине с обычным Herdr.
 - `src-tauri/src/herdr.rs` — клиент протокола: запрос — строка JSON, ответ — строка JSON;
-  дедлайн 15 с, не больше двух параллельных вызовов на сервер; `events.subscribe` держит своё
-  соединение. `src-tauri/src/runtime.rs` — всё, что Deck просит у сервера, в одном трейте.
+  дедлайн 15 с, число параллельных вызовов ограничено для каждого сервера и приоритета отдельно;
+  `events.subscribe` и потоки держат свои каналы. По истечении дедлайна канал закрывается, сам
+  вызов не повторяется. `src-tauri/src/runtime.rs` — всё, что Deck просит у сервера, в одном трейте.
 - `src-tauri/src/servers.rs` — реестр серверов. Discovery находит локальные сокеты в каталогах
   `herdr`, `herdr-dev`, `deck-server`, `deck-server-dev` (корень и `sessions/<имя>/`) и на
   добавленных хостах; найденное только **предлагается**, подключает пользователь
@@ -71,15 +82,36 @@ Deck (Tauri: Rust + Solid)
 
 ## Чат на deck-server
 
-- `deck.agent.subscribe` — replay текущего хода и живые события; `send | respond | interrupt |
-  set | resume | restart | result | list`. Несколько Deck могут смотреть одну сессию; первый ответ
-  на запрос разрешения выигрывает.
-- Deck: `src-tauri/src/agent.rs` (подписка на панель, переподключение без потерь по epoch/seq) →
-  `src/agent.ts` (состояние чата) → `src/components/ChatView.tsx` (сообщения, карточки
-  разрешений, AskUserQuestion, план, панель AGENTS).
-- История — транскрипт Claude Code с машины сессии (`deck.transcript.read/stat`); Deck держит его
-  копию в `<app cache>/transcripts/` (`transcript_cache.rs`), так что чат открывается сразу и
-  «earlier messages» грузятся локально.
+Состояние узла идёт одним потоком, подробно Deck следит только за чатом на экране
+([ADR 0017](adr/0017-node-sync.md)):
+
+- `deck.agent.node` — один поток на сервер: запись о каждом чате (статус, модель, открытые запросы,
+  id последнего ответа) и дерево. Важна только последняя версия записи, очереди событий нет. После
+  обрыва приходит лишь изменившееся: по позиции (`cursor`) или сверкой хешей (`digest`). Сервер:
+  `server/src/api/node.rs`, `server/crates/deck-agent/src/node.rs`, `state.rs`, `tree.rs`.
+- `deck.agent.chat` — поток чата на экране: снимок текущего хода, затем события
+  (`server/src/api/agent/watch.rs`).
+- Deck: `src-tauri/src/node/` складывает поток в копию на диске и отдаёт webview изменения
+  (`deck://node`, `deck://chat`; следующее событие — после подтверждения прошлого) →
+  `src/node.ts`, `src/nodeStore.ts` (состояние узлов) → `src/agent.ts` (состояние чата) →
+  `src/components/ChatView.tsx` (сообщения, карточки разрешений, AskUserQuestion, план, панель
+  AGENTS). Пока поток не сказал `live`, показанное помечено как старое, и ответить на запрос нельзя.
+- Команды: `send | respond | interrupt | set | resume | rewind | restart`. Каждая несёт `op` с id и
+  выполняется не больше одного раза. Если связь оборвалась до ответа, Deck спрашивает
+  `deck.agent.op`; когда исход неизвестен, сообщение помечается NOT CONFIRMED, и повторяет его
+  только пользователь (`src-tauri/src/node/ops.rs`). Несколько Deck могут смотреть одну сессию;
+  первый ответ на запрос разрешения выигрывает.
+- Уведомления: Deck помнит id последнего ответа, ошибки и запросов, о которых уже сказал
+  (`told.json`), и сравнивает их с записью. Поэтому после отсутствия он сообщает о новом, одним
+  уведомлением.
+- История — транскрипт Claude Code с машины сессии, страницами до 256 КБ (`deck.transcript.page`).
+  Длинные строки и картинки в страницу не входят и загружаются, когда на них смотрят
+  (`deck.transcript.part`, `src/elided.ts`). Прочитанное Deck держит в `<app cache>/transcript-pages/`
+  (`transcript_cache.rs`, `src/pages.ts`): чат открывается сразу, а отставший больше чем на 1 МБ —
+  с новейшей страницы, пропуск дочитывается при прокрутке.
+- Старый deck-server без `deck.agent.node`: `deck.agent.list` и дерево раз в 15 с,
+  `deck.agent.subscribe` — только для чата на экране и по одному для чатов с открытым запросом
+  (`src-tauri/src/node/older.rs`). Обычный Herdr: дерево раз в 15 с и по событиям.
 - Счётчик хода: под каждым ходом — длительность и контекст (`ctx 45k/200k`), у последнего — 5h %
   активной учётки (`src/transcript.ts`, `meterText`).
 - Вложения: файл уходит на машину сессии кусками (`deck.agent.attach`), Claude получает путь.
@@ -160,23 +192,25 @@ Deck (Tauri: Rust + Solid)
 Каталог данных (`%APPDATA%\dev.messire.netrunner-deck`, переопределяется `DECK_DATA_DIR`):
 `preferences.json` (серверы и их адреса), `archive.json`, `quickhacks.json`, `uplink.json`;
 `localStorage` webview — UI-выбор, имена учёток, локальные настройки AUTO-SWITCH для старых
-серверов. Кэш транскриптов и логи — в `%LOCALAPPDATA%\dev.messire.netrunner-deck`
-(`logs/deck.log`, `logs/deck-diag.log`). Состояния сессий Deck не хранит.
+серверов. `nodes/<хеш адреса>/` — копия последнего состояния каждого узла (`state.json`, журнал,
+`told.json`), чтобы показать его до ответа сервера: до 64 МБ, 90 дней без связи, удаляется вместе с
+сервером. Кэш транскриптов (512 МБ, 30 дней) и логи — в `%LOCALAPPDATA%\dev.messire.netrunner-deck`
+(`logs/deck.log`, `logs/deck-diag.log`). Источник истины о сессиях — сервер: обе копии можно удалить.
 
 ## Модули
 
 | Где | Что |
 |---|---|
-| `src/App.tsx` | состояние, события, меню, хоткеи, опрос серверов |
+| `src/App.tsx` | состояние, события, меню, хоткеи, уведомления |
 | `src/lexicon/` | все слова интерфейса: сущности, разделы, действия, состояния, фразы ([lexicon.md](lexicon.md)) |
 | `src/ui/` | общие кнопки и метки: Button, IconButton, Tag, Badge ([ui.md](ui.md)) |
 | `src/components/` | `Sidebar` (дерево, аккаунты, Activity Matrix), `ChatView`, `TerminalView`, `Prefs`, `HarnessView`, `ArchiveView`, `UplinkView`, `QuickHacks`, диалоги |
-| `src/*.ts` | чистая логика с тестами рядом (`tree`, `agent`, `transcript`, `accountPrefs`, `servers`, `transfer`, …) |
+| `src/*.ts` | чистая логика с тестами рядом (`tree`, `node`, `agent`, `transcript`, `pages`, `accountPrefs`, `servers`, `transfer`, …) |
 | `src/tauri.ts` | заглушка Tauri для браузера (`npm run dev`) |
-| `src-tauri/src/` | команды Tauri, мост, реестр серверов, чат, аккаунты, машина, архив, транскрипты |
+| `src-tauri/src/` | команды Tauri, мосты (`bridge`, `lanes`), состояние узлов (`node/`), реестр серверов, чат, аккаунты, машина, архив, транскрипты |
 | `server/src/deck_server*` | вход deck-server, хост агента, мост, `work`, самообновление |
 | `server/src/api/` | расширения API `deck.*` |
-| `server/crates/deck-agent` | протокол `claude`, статус, replay, счётчик, логика `work` |
+| `server/crates/deck-agent` | протокол `claude`, статус, replay, поток узла, страницы истории, счётчик, логика `work` |
 | `server/crates/deck-accounts` | аккаунты, AUTO-SWITCH, работа машины (git, gh, перенос, архив, harness) |
 
 ## Сборка и CI
