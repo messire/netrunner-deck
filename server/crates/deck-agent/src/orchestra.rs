@@ -177,6 +177,11 @@ pub struct Event {
     pub stage: Stage,
     /// When the signal was last handed to the owner's host.
     pub sent_ms: Option<u64>,
+    /// The uuid of the signal that names it: the same when it is sent again.
+    pub signal: Option<String>,
+    /// The owner's host has the signal and gives it to its `claude`. (Not
+    /// known after a restart of the server; the host knows the uuid.)
+    pub kept: bool,
     pub acked_ms: Option<u64>,
     pub processed_ms: Option<u64>,
 }
@@ -189,7 +194,7 @@ impl Event {
             "turn_id": (self.kind != Kind::Closed).then_some(self.turn),
             "type": self.kind.as_str(), "created_at": self.created_ms,
             "status": self.stage.as_str(), "sent_at": self.sent_ms, "acked_at": self.acked_ms,
-            "processed_at": self.processed_ms,
+            "processed_at": self.processed_ms, "signal_id": self.signal,
         })
     }
 
@@ -205,6 +210,8 @@ impl Event {
             created_ms: n("created_at").unwrap_or(0),
             stage: Stage::parse(v.get("status").and_then(Value::as_str).unwrap_or("")),
             sent_ms: n("sent_at"),
+            signal: s("signal_id"),
+            kept: false,
             acked_ms: n("acked_at"),
             processed_ms: n("processed_at"),
         })
@@ -276,7 +283,7 @@ pub enum Verdict {
 /// How long one more turn may take to begin by itself.
 const FOLLOW_MS: u64 = 5_000;
 /// A begun turn that writes nothing for so long was none (a local command).
-const BEGUN_MS: u64 = 2 * 60 * 1000;
+pub const BEGUN_MS: u64 = 2 * 60 * 1000;
 /// Helpers that gave no sign of life for so long are not waited for.
 pub const SILENT_MS: u64 = 30 * 60 * 1000;
 
@@ -649,16 +656,48 @@ impl State {
         out
     }
 
-    /// Takes what `owner` is to be told now (marks it sent), oldest first.
-    pub fn take_due(&mut self, owner: &str, now_ms: u64) -> Vec<Event> {
+    /// Takes what `owner` is to be told now (marks it sent), oldest first,
+    /// with the uuid of the signal: one that was sent before, else all that is
+    /// new. `keeps`: its host keeps what its `claude` has not taken.
+    pub fn take_due(
+        &mut self,
+        owner: &str,
+        now_ms: u64,
+        keeps: bool,
+    ) -> Option<(String, Vec<Event>)> {
+        let due = |e: &Event| e.owner == owner && e.is_due(now_ms);
+        let mut all = self.events.iter().filter(|e| due(e));
+        let first = all.clone().next()?;
+        let sent = all.find_map(|e| e.signal.clone());
+        let id = sent
+            .clone()
+            .unwrap_or_else(|| crate::message_id(&format!("signal {owner} {}", first.id)));
         let mut out = Vec::new();
-        for e in self.events.iter_mut() {
-            if e.owner == owner && e.is_due(now_ms) {
-                e.sent_ms = Some(now_ms);
-                out.push(e.clone());
+        for e in self
+            .events
+            .iter_mut()
+            .filter(|e| due(e) && e.signal == sent)
+        {
+            e.sent_ms = Some(now_ms);
+            e.signal = Some(id.clone());
+            e.kept = keeps;
+            out.push(e.clone());
+        }
+        Some((id, out))
+    }
+
+    /// The host of `owner` has these signals no more (`None`: it is another
+    /// one): they are sent again. Returns those there are.
+    pub fn signals_lost(&mut self, owner: &str, ids: Option<&[String]>) -> Vec<String> {
+        let mut known = Vec::new();
+        for e in self.events.iter_mut().filter(|e| e.owner == owner) {
+            let Some(id) = &e.signal else { continue };
+            if ids.is_none_or(|ids| ids.contains(id)) {
+                e.kept = false;
+                known.push(id.clone());
             }
         }
-        out
+        known
     }
 
     /// The events of `owner` that were sent before and are due again: to
@@ -818,6 +857,7 @@ impl State {
 impl Event {
     fn is_due(&self, now_ms: u64) -> bool {
         self.stage == Stage::Recorded
+            && !self.kept
             && self
                 .sent_ms
                 .is_none_or(|t| now_ms.saturating_sub(t) >= RESEND_MS)
@@ -1015,6 +1055,8 @@ mod tests {
             created_ms: at,
             stage: Stage::Recorded,
             sent_ms: None,
+            signal: None,
+            kept: false,
             acked_ms: None,
             processed_ms: None,
         }
@@ -1213,12 +1255,13 @@ mod tests {
         s.record(ev("b/e/2", "b", "m", Kind::Blocked, 0));
         s.record(ev("c/e/3", "c", "other", Kind::Failed, 0));
         assert_eq!(s.owners_due(10), vec!["m".to_string(), "other".to_string()]);
-        let batch = s.take_due("m", 10);
+        let (signal, batch) = s.take_due("m", 10, false).unwrap();
         assert_eq!(batch.len(), 2);
         // Sent, not acknowledged: nothing more to send for a minute, then again.
-        assert!(s.take_due("m", 20).is_empty());
+        assert!(s.take_due("m", 20, false).is_none());
         assert_eq!(s.owners_due(20), vec!["other".to_string()]);
-        assert_eq!(s.take_due("m", 10 + RESEND_MS).len(), 2);
+        let (again, events) = s.take_due("m", 10 + RESEND_MS, false).unwrap();
+        assert_eq!((again, events.len()), (signal, 2));
         assert_eq!(s.due_again("m", 10 + 2 * RESEND_MS), ["a/e/1", "b/e/2"]);
         assert!(s.due_again("other", 10 + 2 * RESEND_MS).is_empty());
         assert!(s.owners_unprocessed().is_empty());
@@ -1226,7 +1269,7 @@ mod tests {
         let text = signal_text(&batch, |_| None);
         assert!(s.ack("m", &signal_ids(&text), 100));
         assert!(!s.ack("m", &signal_ids(&text), 101));
-        assert!(s.take_due("m", 10 + 5 * RESEND_MS).is_empty());
+        assert!(s.take_due("m", 10 + 5 * RESEND_MS, false).is_none());
         assert!(s.has_open_event("a"));
         assert_eq!(
             s.owners_unprocessed(),
@@ -1245,6 +1288,35 @@ mod tests {
     }
 
     #[test]
+    fn a_signal_its_host_keeps_is_sent_again_only_when_that_lost_it() {
+        let mut s = State::default();
+        s.record(ev("a/e/1", "a", "m", Kind::Completed, 0));
+        let (first, _) = s.take_due("m", 0, true).unwrap();
+        assert!(s.take_due("m", 100 * RESEND_MS, true).is_none());
+        let another = "another".to_string();
+        assert!(s
+            .signals_lost("m", Some(std::slice::from_ref(&another)))
+            .is_empty());
+        s.signals_lost("x", None);
+        assert!(s.owners_due(100 * RESEND_MS).is_empty());
+        // Given up by the host; meanwhile there is something new: that is a
+        // signal of its own.
+        s.record(ev("b/e/2", "b", "m", Kind::Completed, 0));
+        let known = s.signals_lost("m", Some(&[another, first.clone()]));
+        assert_eq!(known, std::slice::from_ref(&first));
+        let (again, events) = s.take_due("m", RESEND_MS, true).unwrap();
+        assert_eq!((&again, events.len()), (&first, 1));
+        let (other, events) = s.take_due("m", RESEND_MS, true).unwrap();
+        assert_eq!(events[0].id, "b/e/2");
+        assert_ne!(other, first);
+        // Another host; and a server that read its journal again.
+        s.signals_lost("m", None);
+        assert_eq!(s.take_due("m", 2 * RESEND_MS, true).unwrap().0, first);
+        let mut s = State::from_json(&s.to_json().to_string());
+        assert_eq!(s.take_due("m", 3 * RESEND_MS, true).unwrap().0, first);
+    }
+
+    #[test]
     fn an_ack_of_another_owner_changes_nothing() {
         let mut s = State::default();
         s.record(ev("a/e/1", "a", "m", Kind::Completed, 0));
@@ -1258,7 +1330,7 @@ mod tests {
         s.record(ev("a/e/1", "a", "m", Kind::Completed, 0));
         s.record(ev("b/e/1", "b", "m", Kind::Completed, 0));
         assert!(s.seen_by_owner("m", "a", 7));
-        assert_eq!(s.take_due("m", 8).len(), 1);
+        assert_eq!(s.take_due("m", 8, false).unwrap().1.len(), 1);
         assert!(!s.seen_by_owner("x", "b", 9));
     }
 

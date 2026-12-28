@@ -32,9 +32,10 @@ use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use deck_agent::echoes::Sends;
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use serde_json::{json, Value};
 
@@ -87,7 +88,11 @@ fn now_ns() -> u64 {
         .unwrap_or_default()
 }
 
-fn new_session_id() -> String {
+fn now_ms() -> u64 {
+    now_ns() / 1_000_000
+}
+
+pub(crate) fn new_session_id() -> String {
     use sha2::{Digest, Sha256};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
     let mut hasher = Sha256::new();
@@ -119,9 +124,11 @@ struct Host {
     stream: Mutex<Stream>,
     stdin: Mutex<Option<ChildStdin>>,
     ops: AtomicU64,
-    /// Set when a turn was ever sent, so the session exists on disk and a
-    /// restart must `--resume` it rather than create it again.
+    /// The session exists on disk: `claude` must `--resume` it, as it refuses
+    /// to create it again. (See `exists`.)
     used: AtomicBool,
+    /// A turn has begun under this host.
+    turned: AtomicBool,
     session_id: Mutex<String>,
     reports: mpsc::Sender<Status>,
     /// Model / mode changes sent to `claude`, by control request id, with
@@ -129,7 +136,7 @@ struct Host {
     settings: Mutex<HashMap<String, Value>>,
     /// The running `claude`, so a resume or restart can stop it.
     child: Mutex<Option<Child>>,
-    /// A restart was asked for while a turn ran: done at the next idle.
+    /// A restart was asked for: done once `claude` is free.
     restart_pending: AtomicBool,
     /// The current `claude` was stopped on purpose: start the next at once.
     restarting: AtomicBool,
@@ -137,11 +144,15 @@ struct Host {
     upgrade_pending: AtomicBool,
     /// What this host was started with (kept across an upgrade).
     options: Options,
-    /// An edited message (`Op::Rewind`): the next `claude` opens the
-    /// conversation cut back to this message uuid ...
-    resume_at: Mutex<Option<String>>,
-    /// ... and gets these stdin lines once it has started.
-    after_start: Mutex<Vec<String>>,
+    /// The chat was told why an upgrade waits.
+    upgrade_noted: AtomicBool,
+    /// The messages this `claude` has not taken yet: the next one gets them if
+    /// this one is stopped or ends.
+    sends: Mutex<Sends>,
+    /// A newer host runs this pane: no `claude` is started any more ...
+    retired: AtomicBool,
+    /// ... and the last one ended, with all it said read.
+    over: AtomicBool,
 }
 
 impl Host {
@@ -149,15 +160,21 @@ impl Host {
         self.stream.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn sends(&self) -> std::sync::MutexGuard<'_, Sends> {
+        self.sends.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Numbers one event, keeps it for replay and sends it to the server.
-    fn emit(&self, msg: Value) {
+    fn emit(&self, mut msg: Value) {
         let mut s = self.lock();
         s.seq += 1;
         let seq = s.seq;
-        s.backlog.push(seq, &msg);
         let changed = s.tracker.observe(&msg);
+        deck_agent::stamp_reply(&mut msg, &s.tracker);
+        s.backlog.push(seq, &msg);
         if changed == Some(Status::Working) {
             self.used.store(true, Ordering::Relaxed);
+            self.turned.store(true, Ordering::Relaxed);
         }
         let line = deck_agent::event_line(seq, &msg);
         if let Some(out) = s.out.as_mut() {
@@ -171,10 +188,10 @@ impl Host {
         if let Some(status) = changed {
             let _ = self.reports.send(status);
             if status == Status::Idle && self.upgrade_pending.swap(false, Ordering::Relaxed) {
-                self.upgrade();
+                self.upgrade_unless_owed();
             }
-            if status == Status::Idle && self.restart_pending.swap(false, Ordering::Relaxed) {
-                self.stop_claude();
+            if status == Status::Idle {
+                self.restart_when_free();
             }
         }
     }
@@ -185,6 +202,30 @@ impl Host {
         if let Some(child) = child.as_mut() {
             self.restarting.store(true, Ordering::Relaxed);
             let _ = child.kill();
+        }
+    }
+
+    /// Does the restart that was asked for, if `claude` is idle and takes no
+    /// message now. Asked again at every idle and every second.
+    fn restart_when_free(&self) {
+        if !self.restart_pending.load(Ordering::Relaxed) {
+            return;
+        }
+        // Held until it is stopped, so nothing is sent to it meanwhile. (Not
+        // waited for: whoever writes may need its output read first.)
+        let _stdin = match self.stdin.try_lock() {
+            Ok(stdin) => stdin,
+            Err(TryLockError::Poisoned(err)) => err.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        let runs = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if runs && self.idle() && self.sends().may_stop(now_ms()) {
+            self.restart_pending.store(false, Ordering::Relaxed);
+            self.stop_claude();
         }
     }
 
@@ -210,17 +251,41 @@ impl Host {
         (model, mode)
     }
 
+    fn session(&self) -> String {
+        self.session_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Whether the session is on disk. `claude` makes its file when it reads
+    /// the first message: it may have ended before the echo, or a hook may have
+    /// blocked that message.
+    fn exists(&self) -> bool {
+        if !self.used.load(Ordering::Relaxed) {
+            let session = self.session();
+            let id = std::slice::from_ref(&session);
+            if !crate::api::transcript::holds(&session, id).is_empty() {
+                self.used.store(true, Ordering::Relaxed);
+            }
+        }
+        self.used.load(Ordering::Relaxed)
+    }
+
+    /// A line of `claude` that is no event.
+    fn note_line(&self, line: &str) {
+        if line.starts_with("Error: Session ID") && line.contains("already in use") {
+            self.used.store(true, Ordering::Relaxed);
+        }
+        self.emit(proto::host_state("log", Some(line)));
+    }
+
     /// The arguments after `agent` that continue this host as it is now:
     /// the conversation (once it exists), model and permission mode.
     fn continue_args(&self) -> Vec<String> {
         let mut args = Vec::new();
-        if self.used.load(Ordering::Relaxed) {
-            let session = self
-                .session_id
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .clone();
-            args.extend(["--resume".to_string(), session]);
+        if self.exists() {
+            args.extend(["--resume".to_string(), self.session()]);
         }
         let (model, mode) = self.current_settings();
         if let Some(model) = model.filter(|m| !m.is_empty()) {
@@ -230,6 +295,42 @@ impl Host {
             args.extend(["--permission-mode".to_string(), mode]);
         }
         args
+    }
+
+    /// Not with a message that `claude` has not taken, as it would be lost. Nor
+    /// later: the server soon goes on sending orders, and those would be. It is
+    /// told, and asks again.
+    fn upgrade_unless_owed(&self) {
+        let owed = self.sends().len();
+        if owed == 0 {
+            self.upgrade();
+        } else {
+            eprintln!("deck-server agent: no upgrade now, {owed} message(s) wait for claude");
+            self.emit(proto::host_state("upgrade_refused", None));
+            let runs = self
+                .child
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_some();
+            if !runs && !self.upgrade_noted.swap(true, Ordering::Relaxed) {
+                let text = format!("the update of this chat waits: Claude does not start, and {owed} message(s) are kept for it. Reopen the tab to update without them");
+                self.emit(proto::host_state("log", Some(&text)));
+            }
+        }
+    }
+
+    /// Says in the chat that messages are lost, and which to the server.
+    fn note_dropped(&self, ids: &[String], why: &str) {
+        if !ids.is_empty() {
+            self.emit(proto::dropped(ids, why));
+        }
+    }
+
+    /// Tells the server of messages that `claude` said nothing about.
+    fn note_unsure(&self, ids: &[String]) {
+        if !ids.is_empty() {
+            self.emit(proto::unsure(ids));
+        }
     }
 
     /// Replaces this host with the server's current binary, on the same
@@ -281,74 +382,151 @@ impl Host {
         let pipe = stdin
             .as_mut()
             .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "claude is not running"))?;
-        for line in lines {
-            pipe.write_all(line.as_bytes())?;
-            pipe.write_all(b"\n")?;
+        write_all_lines(pipe, lines)
+    }
+
+    /// Gives `claude` a message, or keeps it for the next one.
+    fn send(&self, id: &str, line: String) {
+        // Under this lock no `claude` ends or starts, so exactly one is given
+        // it. (Its reader takes the other lock only, and is never held up.)
+        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        if !self.sends().give(id, &line, now_ms()) {
+            return;
         }
-        pipe.flush()
+        if let Some(pipe) = stdin.as_mut() {
+            // Should it fail, this `claude` is gone.
+            let _ = write_all_lines(pipe, &[line]);
+        }
+    }
+
+    /// The first lines of a new `claude`: with what the last one did not take.
+    /// `session`, `at`: where it opened the conversation.
+    fn start_stdin(&self, mut pipe: ChildStdin, session: &str, at: Option<&str>) {
+        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        let wanted = self.session();
+        let begin = self.sends().begin((session, at), &wanted, now_ms());
+        let Some((again, more)) = begin.filter(|_| !self.retired.load(Ordering::Relaxed)) else {
+            // The conversation was changed while it was started.
+            self.stop_claude();
+            return;
+        };
+        if more {
+            self.restart_pending.store(true, Ordering::Relaxed);
+        }
+        let mut lines = vec![proto::initialize()];
+        lines.extend(again);
+        let _ = write_all_lines(&mut pipe, &lines);
+        *stdin = Some(pipe);
+    }
+
+    fn set_session(&self, id: String) {
+        *self
+            .session_id
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = id;
+    }
+
+    /// Opens the conversation cut back to `at` (`None`: a new one) for an
+    /// edited message, and returns the edit it takes the place of. The caller
+    /// holds `stdin`: no `claude` is given it in the conversation of before.
+    fn edit(&self, id: &str, line: &str, at: Option<&str>) -> Vec<String> {
+        let replaced = self.sends().edit(id, line, at);
+        if at.is_none() {
+            // The first message was edited: nothing before it to keep.
+            self.set_session(new_session_id());
+        }
+        self.used.store(at.is_some(), Ordering::Relaxed);
+        self.stop_claude();
+        replaced
+    }
+
+    /// Takes over what the pane's last host had for `claude`, if it left
+    /// something.
+    fn take_left(&self) {
+        let file = deck_agent::handover::file(&self.socket, &self.pane_id);
+        if !file.exists() {
+            return;
+        }
+        let Some(left) = deck_agent::handover::take(&file) else {
+            return;
+        };
+        let session = self.session();
+        let (same, ours) = (left.session == session, left.is_for(&session, now_ms()));
+        let mut lost = Vec::new();
+        let mut edited = false;
+        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        for m in left.messages {
+            // An edit would end what this chat has begun since.
+            let fits = !m.edit
+                || ((same || m.at.is_none())
+                    && !self.turned.load(Ordering::Relaxed)
+                    && self.idle()
+                    && self.sends().is_empty());
+            if !ours || !fits {
+                lost.push(m.id);
+            } else if m.edit {
+                self.edit(&m.id, &m.line, m.at.as_deref());
+                edited = true;
+            } else if self.sends().give(&m.id, &m.line, now_ms()) && !edited {
+                if let Some(pipe) = stdin.as_mut() {
+                    let _ = write_all_lines(pipe, &[m.line]);
+                }
+            }
+        }
+        drop(stdin);
+        self.note_dropped(&lost, "the chat was opened anew before Claude took them");
     }
 
     fn apply(&self, op: Op) {
         match &op {
             Op::Resume { session_id } => {
-                *self
-                    .session_id
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = session_id.clone();
-                self.used.store(true, Ordering::Relaxed);
+                let left = {
+                    let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                    self.set_session(session_id.clone());
+                    self.used.store(true, Ordering::Relaxed);
+                    self.stop_claude();
+                    // What was meant for the conversation of before.
+                    self.sends().clear()
+                };
+                self.note_dropped(&left, "they were for the session before");
                 let _ = self.reports.send(Status::Idle);
                 self.emit(proto::host_state(
                     "log",
                     Some(&format!("resuming session {session_id}")),
                 ));
-                self.stop_claude();
                 return;
             }
-            Op::Rewind { at, text, images } => {
-                if !self.idle() {
+            Op::Rewind {
+                at,
+                text,
+                images,
+                id,
+            } => {
+                if !self.idle() || !self.sends().may_stop(now_ms()) {
                     self.emit(proto::host_state(
                         "log",
                         Some("a message can be edited only while the agent is idle"),
                     ));
                     return;
                 }
-                let line = match proto::user_message(text, images) {
+                let id = id.clone().unwrap_or_else(new_session_id);
+                let line = match proto::user_message(text, images, Some(&id)) {
                     Ok(line) => line,
                     Err(err) => {
                         self.emit(proto::host_state("log", Some(&err)));
                         return;
                     }
                 };
-                *self
-                    .after_start
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = vec![line];
-                match at {
-                    Some(at) => {
-                        *self
-                            .resume_at
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = Some(at.clone());
-                        self.used.store(true, Ordering::Relaxed);
-                    }
-                    // The first message was edited: nothing before it to keep.
-                    None => {
-                        *self
-                            .session_id
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner) = new_session_id();
-                        self.used.store(false, Ordering::Relaxed);
-                    }
-                }
-                self.stop_claude();
+                let replaced = {
+                    let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                    self.edit(&id, &line, at.as_deref())
+                };
+                self.note_dropped(&replaced, "edited again before Claude took it");
                 return;
             }
             Op::Restart => {
-                if self.idle() {
-                    self.stop_claude();
-                } else {
-                    self.restart_pending.store(true, Ordering::Relaxed);
-                }
+                self.restart_pending.store(true, Ordering::Relaxed);
+                self.restart_when_free();
                 return;
             }
             Op::Note { text } => {
@@ -357,9 +535,20 @@ impl Host {
             }
             Op::Upgrade => {
                 if self.idle() {
-                    self.upgrade();
+                    self.upgrade_unless_owed();
                 } else {
                     self.upgrade_pending.store(true, Ordering::Relaxed);
+                }
+                return;
+            }
+            Op::Send { text, images, id } => {
+                let id = id.clone().unwrap_or_else(new_session_id);
+                match proto::user_message(text, images, Some(&id)) {
+                    Ok(line) => self.send(&id, line),
+                    Err(err) => self.emit(proto::host_state(
+                        "log",
+                        Some(&format!("not delivered: {err}")),
+                    )),
                 }
                 return;
             }
@@ -371,8 +560,7 @@ impl Host {
                 .lock()
                 .tracker
                 .open_requests()
-                .iter()
-                .any(|r| r == request_id)
+                .contains(&request_id.as_str())
             {
                 return;
             }
@@ -396,16 +584,33 @@ impl Host {
     }
 
     /// A newer host runs this pane (the server restarted and started it
-    /// again): stop `claude` and end, so one session never runs twice.
+    /// again): stop `claude` and end, so one session never runs twice. What it
+    /// has not taken is for the newer one.
     fn retire(&self) -> ! {
-        if let Some(mut child) = self
-            .child
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take()
-        {
-            let _ = child.kill();
-            let _ = child.wait();
+        if self.retired.swap(true, Ordering::Relaxed) {
+            // The other connection's thread does it.
+            loop {
+                std::thread::park();
+            }
+        }
+        // (What it said last may be that it took a message.)
+        let begun = Instant::now();
+        while !self.over.load(Ordering::Relaxed) && begun.elapsed() < Duration::from_secs(5) {
+            self.stop_claude();
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let left = deck_agent::handover::Left {
+            session: self.session(),
+            exists: self.exists(),
+            at_ms: now_ms(),
+            messages: self.sends().hand_over(),
+        };
+        let count = left.messages.len();
+        if count > 0 {
+            let file = deck_agent::handover::file(&self.socket, &self.pane_id);
+            if let Err(err) = deck_agent::handover::leave(&file, left) {
+                eprintln!("deck-server agent: {count} message(s) are lost: {err}");
+            }
         }
         eprintln!("deck-server agent: a newer host runs this pane; ending");
         std::process::exit(0);
@@ -417,14 +622,15 @@ impl Host {
             "id": format!("deck-agent:{method}"),
             "method": method,
             "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
-                "started_by": started_by, "sent_seq": self.lock().sent },
+                "started_by": started_by, "sent_seq": self.lock().sent, "whole_lines": true },
         })
         .to_string()
     }
 
     /// Opens a connection, sends `method` and reads its one-line reply
-    /// (byte by byte, so nothing after it is taken from the stream).
-    fn open(&self, method: &str) -> io::Result<LocalStream> {
+    /// (byte by byte, so nothing after it is taken from the stream). Says
+    /// whether the server knows that this host takes whole lines only.
+    fn open(&self, method: &str) -> io::Result<(LocalStream, bool)> {
         let mut stream = connect_local_stream(&self.socket)?;
         write_line(&mut stream, &self.request_line(method))?;
         let mut reply = Vec::new();
@@ -454,14 +660,22 @@ impl Host {
                 reply.trim()
             )));
         }
-        Ok(stream)
+        let reply: Value = serde_json::from_str(&reply).unwrap_or(Value::Null);
+        let whole = reply.pointer("/result/whole_lines") == Some(&Value::Bool(true));
+        Ok((stream, whole))
     }
 }
 
+fn write_all_lines(pipe: &mut ChildStdin, lines: &[String]) -> io::Result<()> {
+    for line in lines {
+        pipe.write_all(line.as_bytes())?;
+        pipe.write_all(b"\n")?;
+    }
+    pipe.flush()
+}
+
 fn write_line(stream: &mut LocalStream, line: &str) -> io::Result<()> {
-    stream.write_all(line.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()
+    deck_agent::hosts::write_line(stream, line).map_err(|unsent| unsent.err)
 }
 
 /// Keeps the event connection up: (re)connects and replays the buffer, so
@@ -470,7 +684,7 @@ fn keep_events_linked(host: Arc<Host>) {
     loop {
         if host.lock().out.is_none() {
             match host.open("deck.agent.host") {
-                Ok(mut stream) => {
+                Ok((mut stream, _)) => {
                     let mut s = host.lock();
                     let replay = s.backlog.since(None);
                     let ok = replay.iter().all(|e| {
@@ -485,6 +699,8 @@ fn keep_events_linked(host: Arc<Host>) {
                 Err(err) => note_link_error(&err),
             }
         }
+        host.take_left();
+        host.restart_when_free();
         std::thread::sleep(Duration::from_secs(1));
     }
 }
@@ -495,9 +711,8 @@ fn keep_events_linked(host: Arc<Host>) {
 fn keep_inbox_linked(host: Arc<Host>) {
     loop {
         match host.open("deck.agent.inbox") {
-            Ok(stream) => {
-                for line in BufReader::new(stream).lines() {
-                    let Ok(line) = line else { break };
+            Ok((stream, whole)) => {
+                for line in deck_agent::hosts::lines(BufReader::new(stream), whole) {
                     match Op::from_line(&line) {
                         Ok(op) => host.apply(op),
                         Err(err) => host.emit(proto::host_state(
@@ -661,34 +876,33 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
 
 /// Runs `claude` once, relaying its output until it exits.
 fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> {
+    // This one is what a restart asked for until now wants.
+    host.restart_pending.store(false, Ordering::Relaxed);
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
     let account = crate::api::accounts::login_email();
     let mut child = spawn_claude(host, session)?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
-    *host.stdin.lock().unwrap_or_else(PoisonError::into_inner) = child.stdin.take();
+    let stdin = child.stdin.take().expect("piped stdin");
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
-    let (proto::Session::New(id) | proto::Session::Resume(id) | proto::Session::ResumeAt(id, _)) =
-        session;
+    let (id, at) = match session {
+        proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
+        proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
+    };
     host.emit(proto::running(id, account.as_deref()));
-    let _ = host.write_stdin(&[proto::initialize()]);
-    let pending = std::mem::take(
-        &mut *host
-            .after_start
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-    );
-    if !pending.is_empty() {
-        let _ = host.write_stdin(&pending);
-    }
+    // Beside the reading: each of the two pipes may be full of a long line.
+    let writer = {
+        let (host, id) = (Arc::clone(host), id.to_string());
+        std::thread::spawn(move || host.start_stdin(stdin, &id, at.as_deref()))
+    };
 
     let errors = {
         let host = Arc::clone(host);
         std::thread::spawn(move || {
             for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                 if !line.trim().is_empty() {
-                    host.emit(proto::host_state("log", Some(&line)));
+                    host.note_line(&line);
                 }
             }
         })
@@ -710,7 +924,14 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
                         .remove(id)
                         .map(|_| format!("Claude did not change it: {why}"))
                 });
+                // Before a turn's end is known: a message that waits is taken
+                // now. And only when a turn is known to run is its message
+                // taken. So nobody stops `claude` in between.
+                host.sends().alive(now_ms());
+                let said = msg.clone();
                 host.emit(msg);
+                let unsure = host.sends().heard(&said);
+                host.note_unsure(&unsure);
                 if let Some(note) = confirmed {
                     host.emit(note);
                 }
@@ -719,10 +940,26 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
                 }
             }
             _ if line.trim().is_empty() => {}
-            _ => host.emit(proto::host_state("log", Some(&line))),
+            _ => host.note_line(&line),
         }
     }
-    *host.stdin.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let _ = writer.join();
+    {
+        let mut stdin = host.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        *stdin = None;
+        // (The next one is another host's, which counts for itself.)
+        let left = if host.retired.load(Ordering::Relaxed) {
+            Default::default()
+        } else {
+            host.sends().ended()
+        };
+        drop(stdin);
+        host.note_unsure(&left.unsure);
+        host.note_dropped(
+            &left.given_up,
+            "Claude ended on each of them again and again",
+        );
+    }
     let child = host
         .child
         .lock()
@@ -771,6 +1008,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         stdin: Mutex::new(None),
         ops: AtomicU64::new(1),
         used: AtomicBool::new(resumed),
+        turned: AtomicBool::new(false),
         session_id: Mutex::new(session_id.clone()),
         reports,
         settings: Mutex::new(HashMap::new()),
@@ -779,8 +1017,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
         restarting: AtomicBool::new(false),
         upgrade_pending: AtomicBool::new(false),
         options: options.clone(),
-        resume_at: Mutex::new(None),
-        after_start: Mutex::new(Vec::new()),
+        upgrade_noted: AtomicBool::new(false),
+        sends: Mutex::default(),
+        retired: AtomicBool::new(false),
+        over: AtomicBool::new(false),
     });
     println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
     println!("session {session_id}");
@@ -797,20 +1037,17 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
     let mut pause = Duration::from_secs(1);
     loop {
+        if host.retired.load(Ordering::Relaxed) {
+            host.over.store(true, Ordering::Relaxed);
+            std::thread::park();
+            continue;
+        }
         let started = Instant::now();
-        let session_id = host
-            .session_id
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        let resume_at = host
-            .resume_at
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        let session_id = host.session();
+        let resume_at = host.sends().resume_at();
         let session = match &resume_at {
             Some(at) => proto::Session::ResumeAt(&session_id, at),
-            None if host.used.load(Ordering::Relaxed) => proto::Session::Resume(&session_id),
+            None if host.exists() => proto::Session::Resume(&session_id),
             None => proto::Session::New(&session_id),
         };
         if let Err(err) = run_claude(&host, session) {
@@ -826,7 +1063,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
         if started.elapsed() > Duration::from_secs(60) {
             pause = Duration::from_secs(1);
         }
-        std::thread::sleep(pause);
+        let ended = Instant::now();
+        while ended.elapsed() < pause && !host.retired.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
         pause = (pause * 2).min(Duration::from_secs(30));
     }
 }
@@ -873,6 +1113,7 @@ mod tests {
             stdin: Mutex::new(None),
             ops: AtomicU64::new(1),
             used: AtomicBool::new(false),
+            turned: AtomicBool::new(false),
             session_id: Mutex::new("sid".into()),
             reports: mpsc::channel().0,
             settings: Mutex::new(HashMap::new()),
@@ -881,6 +1122,10 @@ mod tests {
             restarting: AtomicBool::new(false),
             upgrade_pending: AtomicBool::new(false),
             options,
+            upgrade_noted: AtomicBool::new(false),
+            sends: Mutex::default(),
+            retired: AtomicBool::new(false),
+            over: AtomicBool::new(false),
         }
     }
 

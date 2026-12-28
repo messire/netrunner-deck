@@ -35,7 +35,7 @@ pub(crate) const HERDR_ENV_VALUE: &str = "1";
 
 #[path = "deck_server/agent_host.rs"]
 mod agent_host;
-pub(crate) use agent_host::ice_settings_file;
+pub(crate) use agent_host::{ice_settings_file, new_session_id};
 mod agent_resume;
 mod agent_view_eval;
 mod api;

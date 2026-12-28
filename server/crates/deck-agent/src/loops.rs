@@ -158,7 +158,7 @@ impl Loops {
 }
 
 /// `2026-12-24T10:42:54.123Z` in unix ms.
-fn unix_ms(s: &str) -> Option<u64> {
+pub(crate) fn unix_ms(s: &str) -> Option<u64> {
     let n = |a: usize, b: usize| s.get(a..b)?.parse::<i64>().ok();
     if !s.ends_with('Z') {
         return None;

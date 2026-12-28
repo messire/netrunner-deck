@@ -320,7 +320,7 @@ pub(super) fn reply(params: &Value) -> Reply {
         }
     }
     let agent = &reg[&pane];
-    if !agent.host_connected || agent.inbox.is_none() {
+    if !agent.host_connected || !agent.inbox.is_linked() {
         return Err((
             "run_unavailable",
             format!("not sent: \"{}\" is not connected right now", run.title),

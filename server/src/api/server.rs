@@ -118,6 +118,7 @@ fn start_server_inner(
         };
     }
 
+    crate::api::node::start(&api_tx, &event_hub);
     let running = Arc::new(AtomicBool::new(true));
     let listener_running = Arc::clone(&running);
     let spawned = crate::thread_spawn::spawn_named("herdr-api-accept", move || {

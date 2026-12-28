@@ -17,18 +17,32 @@
 //! same epoch and its last seq gets only what it missed.
 
 pub mod attach;
+pub mod chat;
+pub mod courier;
+pub mod echoes;
 pub mod guard;
+pub mod handover;
+pub mod hold;
+pub mod hosts;
 pub mod loops;
 pub mod meter;
+pub mod node;
+pub mod ops;
 pub mod orchestra;
 pub mod orchestra_store;
+pub mod owed;
+pub mod pages;
 pub mod refusal;
 pub mod reports;
+pub mod state;
+pub mod tree;
 pub mod work;
 
 pub use meter::Meter;
+pub use state::{said, turn_error, AgentState, Ask, Directory, Facts, Reply, Said};
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashSet, VecDeque};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -127,8 +141,9 @@ pub mod proto {
             .to_string()
     }
 
-    /// A user turn: text and pasted images.
-    pub fn user_message(text: &str, images: &[Image]) -> Result<String, String> {
+    /// A user turn: text and pasted images. `claude` names it by `id` (a uuid)
+    /// and takes none twice (`echoes`).
+    pub fn user_message(text: &str, images: &[Image], id: Option<&str>) -> Result<String, String> {
         if text.trim().is_empty() && images.is_empty() {
             return Err("empty message".into());
         }
@@ -150,13 +165,16 @@ pub mod proto {
             }
             Value::Array(blocks)
         };
-        Ok(json!({
+        let mut line = json!({
             "type": "user",
             "message": { "role": "user", "content": content },
             "parent_tool_use_id": null,
             "session_id": "",
-        })
-        .to_string())
+        });
+        if let Some(id) = id {
+            line["uuid"] = json!(id);
+        }
+        Ok(line.to_string())
     }
 
     /// The answer to a `can_use_tool` request. `response` is what the SDK
@@ -242,6 +260,18 @@ pub mod proto {
         json!({ "type": "deck_host", "state": state, "detail": detail })
     }
 
+    /// Messages that no `claude` will get any more: a note for the chat, and
+    /// their uuids for the server.
+    pub fn dropped(ids: &[String], why: &str) -> Value {
+        let text = format!("not sent: {} message(s), {why}", ids.len());
+        json!({ "type": "deck_host", "state": "log", "detail": text, "dropped": ids })
+    }
+
+    /// Messages that `claude` said nothing about: only for the server.
+    pub fn unsure(ids: &[String]) -> Value {
+        json!({ "type": "deck_host", "state": "unsure", "unsure": ids })
+    }
+
     /// `claude` started on this conversation: clients know the session id
     /// (and can show its transcript) before `claude` says anything. `account`:
     /// the email of the login it started on.
@@ -258,6 +288,9 @@ pub enum Op {
     Send {
         text: String,
         images: Vec<proto::Image>,
+        /// Its uuid, if the server gave it one: the same message sent again
+        /// is taken once.
+        id: Option<String>,
     },
     Respond {
         request_id: String,
@@ -282,6 +315,7 @@ pub enum Op {
         at: Option<String>,
         text: String,
         images: Vec<proto::Image>,
+        id: Option<String>,
     },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
@@ -355,8 +389,10 @@ impl Op {
                     }
                 }
                 let text = text("text").unwrap_or_default();
-                proto::user_message(&text, &images)?;
-                Ok(Op::Send { text, images })
+                proto::user_message(&text, &images, None)?;
+                let id = params.get("uuid").and_then(Value::as_str);
+                let id = id.filter(|id| is_uuid(id)).map(str::to_string);
+                Ok(Op::Send { text, images, id })
             }
             "respond" => {
                 let request_id = text("request_id").ok_or("request_id is required")?;
@@ -402,10 +438,15 @@ impl Op {
                 if let Some(at) = at.as_deref().filter(|a| !valid_session_id(a)) {
                     return Err(format!("not a message id: {at}"));
                 }
-                let Op::Send { text, images } = Op::from_request("send", params)? else {
+                let Op::Send { text, images, id } = Op::from_request("send", params)? else {
                     unreachable!("send parses as Send")
                 };
-                Ok(Op::Rewind { at, text, images })
+                Ok(Op::Rewind {
+                    at,
+                    text,
+                    images,
+                    id,
+                })
             }
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
@@ -420,8 +461,8 @@ impl Op {
 
     pub fn to_line(&self) -> String {
         match self {
-            Op::Send { text, images } => {
-                json!({ "op": "send", "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
+            Op::Send { text, images, id } => {
+                json!({ "op": "send", "uuid": id, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
             }
             Op::Respond { request_id, response } => {
                 json!({ "op": "respond", "request_id": request_id, "response": response })
@@ -438,8 +479,8 @@ impl Op {
                 v
             }
             Op::Resume { session_id } => json!({ "op": "resume", "session_id": session_id }),
-            Op::Rewind { at, text, images } => {
-                json!({ "op": "rewind", "at": at, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
+            Op::Rewind { at, text, images, id } => {
+                json!({ "op": "rewind", "uuid": id, "at": at, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
             }
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
@@ -482,7 +523,9 @@ impl Op {
     /// control request ids unique.
     pub fn stdin_lines(&self, n: u64) -> Result<Vec<String>, String> {
         Ok(match self {
-            Op::Send { text, images } => vec![proto::user_message(text, images)?],
+            Op::Send { text, images, id } => {
+                vec![proto::user_message(text, images, id.as_deref())?]
+            }
             Op::Respond {
                 request_id,
                 response,
@@ -615,6 +658,17 @@ fn is_local_command_output(text: &str) -> bool {
     text.trim_start().starts_with("<local-command-")
 }
 
+/// The messages a host lists under `key`: `dropped` ([`proto::dropped`]) or
+/// `unsure` ([`proto::unsure`]).
+pub fn message_ids(msg: &Value, key: &str) -> Vec<String> {
+    let ids = msg.get(key).and_then(Value::as_array);
+    ids.filter(|_| msg_type(msg) == "deck_host")
+        .into_iter()
+        .flatten()
+        .filter_map(|id| id.as_str().map(str::to_string))
+        .collect()
+}
+
 /// The helper (a built-in subagent or workflow of `claude`) that this event
 /// says is at work. Not a background shell or a teammate: a dev server or an
 /// idle teammate never ends, so nothing can wait for it.
@@ -651,6 +705,13 @@ fn host_exited(msg: &Value) -> bool {
     msg_type(msg) == "deck_host" && msg.get("state").and_then(Value::as_str) == Some("exited")
 }
 
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or_default()
+}
+
 /// Follows the event stream and says what the pane's status is.
 #[derive(Debug, Default, Clone)]
 pub struct Tracker {
@@ -659,8 +720,24 @@ pub struct Tracker {
     pub permission_mode: Option<String>,
     /// Context, turn length, plan use and limit, from the same events.
     pub meter: Meter,
+    /// The newest reply of the conversation; unknown until a turn ended here,
+    /// or the host or the transcript said it.
+    pub last_reply: Option<Reply>,
+    /// The `uuid` of the `result` of a turn that failed, until the next turn.
+    pub failed_turn: Option<String>,
+    /// Why it failed.
+    pub error: Option<String>,
+    /// The event (its `seq`) that said `claude` has no usable login.
+    pub login_refused: Option<u64>,
+    /// What the `claude` process does (`running`, `exited`), and its exit.
+    host: (&'static str, Option<String>),
+    commands: Option<Arc<state::Directory>>,
+    models: Option<Arc<state::Directory>>,
+    /// `commands` are only the names that `init` lists.
+    names_only: bool,
+    replies: state::Replies,
     busy: bool,
-    open: Vec<String>,
+    open: Vec<Arc<Ask>>,
     /// Built-in subagents at work.
     helpers: BTreeSet<String>,
     /// A helper ended after the running turn had begun: a turn about it may
@@ -668,6 +745,8 @@ pub struct Tracker {
     helper_ended: bool,
     /// `claude` began a turn that has not ended.
     begun: bool,
+    /// The uuid of the message it said last.
+    echoed: Option<String>,
 }
 
 impl Tracker {
@@ -686,6 +765,13 @@ impl Tracker {
         self.begun
     }
 
+    /// Whether `msg` is of another conversation than the one so far.
+    pub fn leaves(&self, msg: &Value) -> bool {
+        let now = msg.get("session_id").and_then(Value::as_str);
+        let known = self.session_id.as_deref();
+        now.is_some_and(|now| !now.is_empty() && known.is_some_and(|s| s != now))
+    }
+
     pub fn status(&self) -> Status {
         if !self.open.is_empty() {
             Status::Blocked
@@ -696,13 +782,62 @@ impl Tracker {
         }
     }
 
-    pub fn open_requests(&self) -> &[String] {
-        &self.open
+    pub fn open_requests(&self) -> Vec<&str> {
+        self.open.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    /// The agent's record as far as its events say it. A request that is in
+    /// `answered` is closed for every client, although the host has yet to
+    /// say so.
+    pub fn state(&self, answered: &HashSet<String>) -> AgentState {
+        let asks: Vec<Arc<Ask>> = self
+            .open
+            .iter()
+            .filter(|a| !answered.contains(&a.id))
+            .cloned()
+            .collect();
+        AgentState {
+            session: self.session_id.clone(),
+            connected: true,
+            status: match self.status() {
+                Status::Blocked if asks.is_empty() => Status::Working,
+                status => status,
+            },
+            model: self.model.clone(),
+            mode: self.permission_mode.clone(),
+            host: self.host.clone(),
+            auth: None,
+            main: false,
+            started_by: None,
+            started_by_bot: None,
+            failed: self.meter.turn_failed,
+            asks,
+            error: self.error.clone(),
+            commands: self.commands.clone(),
+            models: self.models.clone(),
+            last_reply: self.last_reply.clone(),
+            failed_turn: self.failed_turn.clone(),
+        }
     }
 
     /// Feeds one event; returns the status when it changed.
     pub fn observe(&mut self, msg: &Value) -> Option<Status> {
+        self.observe_at(0, msg, Facts::of(msg))
+    }
+
+    /// The same for event `seq`, with what was read out of it before.
+    pub fn observe_at(&mut self, seq: u64, msg: &Value, facts: Facts) -> Option<Status> {
         let before = self.status();
+        let was_busy = self.busy;
+        if self.leaves(msg) {
+            // What is known of the last one's turns says nothing about it.
+            self.last_reply = None;
+            self.failed_turn = None;
+            self.error = None;
+            self.replies = state::Replies::default();
+            self.meter.turn_started();
+            self.meter.api_failed = false;
+        }
         if let Some(id) = msg
             .get("session_id")
             .and_then(Value::as_str)
@@ -733,8 +868,25 @@ impl Tracker {
                 self.busy = false;
                 self.begun = false;
                 self.open.clear();
+                let own = self.replies.take();
+                let said = msg.get("deck_reply").and_then(Reply::from_json);
+                self.last_reply = said.or(own).or(self.last_reply.take());
+                self.error = turn_error(msg);
+                self.failed_turn = self.error.as_ref().and_then(|_| {
+                    let id = msg.get("uuid").and_then(Value::as_str)?;
+                    Some(id.to_string())
+                });
             }
             ("deck_host", _) => {
+                match msg.get("state").and_then(Value::as_str) {
+                    Some("running") => self.host = ("running", None),
+                    Some("exited") => {
+                        let detail = msg.get("detail").and_then(Value::as_str);
+                        self.host = ("exited", detail.map(str::to_string));
+                        self.last_reply = self.replies.take().or(self.last_reply.take());
+                    }
+                    _ => {}
+                }
                 // The process went away: nothing is running or waiting any more.
                 if host_exited(msg) {
                     self.busy = false;
@@ -745,26 +897,56 @@ impl Tracker {
                 }
             }
             ("stream_event", _) | ("assistant", _) => self.busy = true,
+            // A message it had taken before was sent again: it is echoed, and
+            // no turn follows. (One that runs has begun with `init`; and the
+            // end of one message says nothing of a later one.)
+            ("command_lifecycle", _)
+                if !self.begun && msg.get("state").and_then(Value::as_str) == Some("completed") =>
+            {
+                let id = msg.get("command_uuid").and_then(Value::as_str);
+                if self.echoed.is_none() || self.echoed.as_deref() == id {
+                    self.busy = false;
+                }
+            }
             _ => {}
         }
         if is_user_turn(msg) {
             self.busy = true;
+            self.echoed = msg.get("uuid").and_then(Value::as_str).map(str::to_string);
             self.meter.turn_started();
         }
         self.meter.observe(msg);
+        self.replies.observe(msg, now_ms());
+        if self.busy && !was_busy {
+            self.failed_turn = None;
+            self.error = None;
+        }
+        match state::login_refused(msg) {
+            Some(true) => self.login_refused = Some(seq),
+            Some(false) => self.login_refused = None,
+            None => {}
+        }
+        // `init` comes with every turn, and has only the names.
+        if facts.commands.is_some()
+            && (!facts.names_only || self.names_only || self.commands.is_none())
+        {
+            self.commands = facts.commands;
+            self.names_only = facts.names_only;
+        }
+        self.models = facts.models.or(self.models.take());
         if let Some(id) = helper_started(msg) {
             self.helpers.insert(id.to_string());
         }
         if task_ended(msg).is_some_and(|id| self.helpers.remove(id)) {
             self.helper_ended = true;
         }
-        if let Some(id) = permission_request_id(msg) {
-            if !self.open.iter().any(|o| o == id) {
-                self.open.push(id.to_string());
+        if let Some(ask) = facts.ask {
+            if !self.open.iter().any(|o| o.id == ask.id) {
+                self.open.push(ask);
             }
         }
         if let Some(id) = closed_request_id(msg) {
-            self.open.retain(|o| o != id);
+            self.open.retain(|o| o.id != id);
         }
         let after = self.status();
         (after != before).then_some(after)
@@ -775,7 +957,7 @@ impl Tracker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub seq: u64,
-    pub msg: String,
+    pub msg: Arc<str>,
 }
 
 /// Why an entry is kept past the end of a turn.
@@ -784,7 +966,8 @@ enum Pin {
     /// Dropped at the next turn end (or when the buffer is full).
     None,
     /// The latest of its kind is kept for good (`system/init`, the
-    /// `initialize` response): a new client needs it to show the session.
+    /// `initialize` response, the last turn's `result`): a new client, or a
+    /// server that restarted, needs it to know the session.
     Meta(&'static str),
     /// An open permission request, kept until it is closed.
     Request,
@@ -804,6 +987,8 @@ pub struct Backlog {
     bytes: usize,
     open: BTreeMap<String, u64>,
     helpers: BTreeMap<String, u64>,
+    /// The newest event that is not kept any more.
+    dropped: u64,
 }
 
 /// Oldest unpinned events go first beyond this size.
@@ -811,7 +996,11 @@ pub const BACKLOG_MAX_BYTES: usize = 8 * 1024 * 1024;
 
 impl Backlog {
     pub fn push(&mut self, seq: u64, msg: &Value) {
-        let text = msg.to_string();
+        self.push_text(seq, msg, msg.to_string().into());
+    }
+
+    /// The same with `msg`'s text made before.
+    pub fn push_text(&mut self, seq: u64, msg: &Value, text: Arc<str>) {
         let pin = if permission_request_id(msg).is_some() {
             Pin::Request
         } else if helper_started(msg).is_some() {
@@ -825,6 +1014,12 @@ impl Backlog {
                 {
                     Pin::Meta("initialize")
                 }
+                // Each lists all the commands there are.
+                ("system", "commands_changed") => Pin::Meta("commands"),
+                ("result", _) => Pin::Meta("result"),
+                ("deck_settings", _) if msg.get("model").is_some() => Pin::Meta("model"),
+                ("deck_settings", _) => Pin::Meta("mode"),
+                _ if state::login_refused(msg) == Some(true) => Pin::Meta("login"),
                 ("deck_host", _) if msg.get("state").and_then(Value::as_str) == Some("running") => {
                     Pin::Meta("running")
                 }
@@ -833,6 +1028,9 @@ impl Backlog {
         };
         if let Pin::Meta(kind) = pin {
             self.remove_where(|p, _| *p == Pin::Meta(kind));
+        }
+        if state::login_refused(msg) == Some(false) {
+            self.remove_where(|p, _| *p == Pin::Meta("login"));
         }
         if let Some(id) = closed_request_id(msg) {
             if let Some(req_seq) = self.open.remove(id) {
@@ -865,20 +1063,23 @@ impl Backlog {
             };
             if let Some((e, _)) = self.entries.remove(pos) {
                 self.bytes -= e.msg.len();
+                self.dropped = self.dropped.max(e.seq);
             }
         }
     }
 
     fn remove_where(&mut self, mut drop: impl FnMut(&Pin, &Entry) -> bool) {
-        let mut bytes = self.bytes;
+        let (mut bytes, mut dropped) = (self.bytes, self.dropped);
         self.entries.retain(|(e, p)| {
             let gone = drop(p, e);
             if gone {
                 bytes -= e.msg.len();
+                dropped = dropped.max(e.seq);
             }
             !gone
         });
         self.bytes = bytes;
+        self.dropped = dropped;
     }
 
     /// Entries after `after` (all of them for `None`).
@@ -890,8 +1091,20 @@ impl Backlog {
             .collect()
     }
 
+    /// Whether every event after `seq` is still here.
+    pub fn has_all_after(&self, seq: u64) -> bool {
+        seq >= self.dropped
+    }
+
     pub fn is_open(&self, request_id: &str) -> bool {
         self.open.contains_key(request_id)
+    }
+
+    /// An open request, whole.
+    pub fn request(&self, request_id: &str) -> Option<Arc<str>> {
+        let seq = self.open.get(request_id)?;
+        let (entry, _) = self.entries.iter().find(|(e, _)| e.seq == *seq)?;
+        Some(entry.msg.clone())
     }
 
     pub fn last_seq(&self) -> Option<u64> {
@@ -904,6 +1117,17 @@ impl Backlog {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
+    }
+}
+
+/// The host says with each `result` which reply of the conversation is the
+/// newest (`own` has seen the result already): a server that starts later
+/// cannot know it from what the host keeps.
+pub fn stamp_reply(result: &mut Value, own: &Tracker) {
+    if msg_type(result) == "result" {
+        if let Some(reply) = &own.last_reply {
+            result["deck_reply"] = reply.to_json();
+        }
     }
 }
 
@@ -935,6 +1159,21 @@ pub fn uuid_from_seed(seed: [u8; 16]) -> String {
         &h[16..20],
         &h[20..32]
     )
+}
+
+/// The uuid of a message that is known by `seed`.
+pub fn message_id(seed: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let digest = Sha256::digest(seed.as_bytes());
+    uuid_from_seed(std::array::from_fn(|i| digest[i]))
+}
+
+fn is_uuid(id: &str) -> bool {
+    id.len() == 36
+        && id.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        })
 }
 
 #[cfg(test)]

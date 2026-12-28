@@ -354,6 +354,8 @@ impl Store {
             created_ms: now_ms(),
             stage: Stage::Recorded,
             sent_ms: None,
+            signal: None,
+            kept: false,
             acked_ms: None,
             processed_ms: None,
         });
@@ -482,14 +484,17 @@ impl Store {
         self.state.owners_due(now_ms())
     }
 
-    /// The signal line for `owner` (its waiting events, marked sent).
-    pub fn take_signal(&mut self, owner: &str) -> Option<String> {
-        let events = self.state.take_due(owner, now_ms());
-        if events.is_empty() {
-            return None;
-        }
+    /// The signal for `owner` (its waiting events, marked sent): the uuid and
+    /// the line. `keeps`: see [`State::take_due`].
+    pub fn take_signal(&mut self, owner: &str, keeps: bool) -> Option<(String, String)> {
+        let (id, events) = self.state.take_due(owner, now_ms(), keeps)?;
         self.save();
-        Some(rules::signal_text(&events, |w| self.label_of(w)))
+        Some((id, rules::signal_text(&events, |w| self.label_of(w))))
+    }
+
+    /// See [`State::signals_lost`].
+    pub fn signals_lost(&mut self, owner: &str, ids: Option<&[String]>) -> Vec<String> {
+        self.state.signals_lost(owner, ids)
     }
 
     /// Events of `owner` about to be sent a second time, as they stand in a
@@ -656,6 +661,8 @@ impl Store {
                     created_ms: now_ms(),
                     stage: Stage::Recorded,
                     sent_ms: None,
+                    signal: None,
+                    kept: false,
                     acked_ms: None,
                     processed_ms: None,
                 });
@@ -896,9 +903,9 @@ mod tests {
         assert!(s.result_of("w1:p2", 3).is_none());
 
         // Delivered, acknowledged, processed: each step is on disk.
-        let line = s.take_signal("w1:p1").unwrap();
+        let line = s.take_signal("w1:p1", false).unwrap().1;
         assert!(line.contains("w1:p2 turn 1 completed (event w1:p2/e/5)"));
-        assert!(s.take_signal("w1:p1").is_none());
+        assert!(s.take_signal("w1:p1", false).is_none());
         // A crash after the send, before the ACK: recorded again, so the
         // restarted server sends it again.
         let mut s = open(&dir);
@@ -910,7 +917,7 @@ mod tests {
         s.owner_echo("w1:p1", &rules::signal_ids(&line));
         let mut s = open(&dir);
         assert_eq!(s.stage_of("w1:p2/e/5"), Some(Stage::Acked));
-        assert!(s.take_signal("w1:p1").is_none());
+        assert!(s.take_signal("w1:p1", false).is_none());
         // A crash after the ACK, before the owner's turn ended: the owner
         // is nudged once to go on, and nothing is sent again.
         assert_eq!(s.owners_to_resume(), ["w1:p1"]);
@@ -939,7 +946,7 @@ mod tests {
         .unwrap();
         s.worker_event("w1:p2", "m", "w1:p2/e/1".into(), 2, Kind::Blocked);
         s.worker_event("w1:p3", "m", "w1:p3/e/1".into(), 1, Kind::Failed);
-        let line = s.take_signal("m").unwrap();
+        let line = s.take_signal("m", false).unwrap().1;
         assert!(line.contains("w1:p2 [login] turn 2 waits for the user"));
         assert!(line.contains("w1:p3 [Write the tests] turn 1 failed"));
         assert_eq!(line.lines().count(), 1);
@@ -956,7 +963,7 @@ mod tests {
         s.seen("m", &["b".to_string()], true);
         s.pane_closed("a", "e1", None);
         s.pane_closed("b", "e1", None);
-        let line = s.take_signal("m").unwrap();
+        let line = s.take_signal("m", false).unwrap().1;
         assert!(line.contains("a was closed") && !line.contains("b was"));
         // Its results stay for the owner to read.
         assert_eq!(s.result_of("a", 1).unwrap().text.as_deref(), Some("x"));
@@ -965,7 +972,7 @@ mod tests {
         assert!(s.result_of("a", 1).is_none());
         // The owner goes: nothing is left to tell it.
         s.pane_closed("m", "e1", None);
-        assert!(s.take_signal("m").is_none());
+        assert!(s.take_signal("m", false).is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -993,7 +1000,7 @@ mod tests {
         // The user closes a worker whose result is known: no news.
         s.settle("w");
         s.pane_closed("w", "e", None);
-        assert!(s.take_signal("m").is_none());
+        assert!(s.take_signal("m", false).is_none());
         // The next one in that pane starts afresh.
         s.adopt_owner("w", Some("m"));
         assert!(s.owes("w"));
@@ -1118,7 +1125,11 @@ mod tests {
         s.seen("other", &["w".to_string()], true);
         assert_eq!(s.stage_of("w/e/1"), Some(Stage::Recorded));
         s.pane_closed("w", "e", None);
-        assert!(s.take_signal("m").unwrap().contains("w was closed"));
+        assert!(s
+            .take_signal("m", false)
+            .unwrap()
+            .1
+            .contains("w was closed"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

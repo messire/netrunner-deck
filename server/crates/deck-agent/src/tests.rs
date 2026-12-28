@@ -47,25 +47,26 @@ fn args_for_new_and_resumed_sessions() {
 
 #[test]
 fn user_message_text_and_images() {
-    let v: Value = serde_json::from_str(&proto::user_message("hi", &[]).unwrap()).unwrap();
+    let v: Value = serde_json::from_str(&proto::user_message("hi", &[], None).unwrap()).unwrap();
     assert_eq!(v["type"], "user");
     assert_eq!(v["message"]["content"], "hi");
     let img = proto::Image {
         media_type: "image/png".into(),
         data: "AAAA".into(),
     };
-    let v: Value = serde_json::from_str(&proto::user_message("look", &[img]).unwrap()).unwrap();
+    let v: Value =
+        serde_json::from_str(&proto::user_message("look", &[img], None).unwrap()).unwrap();
     assert_eq!(
         v["message"]["content"][0]["source"]["media_type"],
         "image/png"
     );
     assert_eq!(v["message"]["content"][1]["text"], "look");
-    assert!(proto::user_message("  ", &[]).is_err());
+    assert!(proto::user_message("  ", &[], None).is_err());
     let bad = proto::Image {
         media_type: "text/html".into(),
         data: "x".into(),
     };
-    assert!(proto::user_message("x", &[bad]).is_err());
+    assert!(proto::user_message("x", &[bad], None).is_err());
 }
 
 #[test]
@@ -344,7 +345,8 @@ fn rewind_parses_and_round_trips() {
         Op::Rewind {
             at: Some("u-1".into()),
             text: "again".into(),
-            images: vec![]
+            images: vec![],
+            id: None
         }
     );
     assert_eq!(Op::from_line(&op.to_line()).unwrap(), op);
@@ -426,4 +428,54 @@ fn initialize_keeps_no_record_of_the_system_prompt() {
     let v: serde_json::Value = serde_json::from_str(&crate::proto::initialize()).unwrap();
     assert_eq!(v["request"]["subtype"], "initialize");
     assert_eq!(v["request"]["systemPromptSnapshot"], false);
+}
+
+#[test]
+fn a_message_sent_again_keeps_its_uuid() {
+    let id = message_id("signal 1");
+    assert_ne!(id, message_id("signal 2"));
+    let op = Op::from_request("send", &json!({ "text": "hi", "uuid": id })).unwrap();
+    assert_eq!(Op::from_line(&op.to_line()).unwrap(), op);
+    let line: Value = serde_json::from_str(&op.stdin_lines(1).unwrap()[0]).unwrap();
+    assert_eq!(line["uuid"], json!(id));
+    let odd = Op::from_request("send", &json!({ "text": "hi", "uuid": "no uuid" })).unwrap();
+    assert!(matches!(odd, Op::Send { id: None, .. }));
+}
+
+#[test]
+fn a_message_that_was_taken_before_starts_no_turn() {
+    let echo =
+        json!({ "type": "user", "isReplay": true, "uuid": "a", "message": { "content": "hi" } });
+    let done = json!({ "type": "command_lifecycle", "command_uuid": "a", "state": "completed" });
+    let mut t = Tracker::default();
+    t.observe(&echo);
+    assert_eq!(t.status(), Status::Working);
+    assert_eq!(t.observe(&done), Some(Status::Idle));
+    // One taken into the turn that runs is done before that is.
+    t.observe(&json!({ "type": "system", "subtype": "init" }));
+    t.observe(&echo);
+    assert_eq!(t.observe(&done), None);
+    assert_eq!(t.status(), Status::Working);
+}
+
+#[test]
+fn the_end_of_one_message_says_nothing_of_the_next() {
+    let echo = |id: &str| json!({ "type": "user", "isReplay": true, "uuid": id, "message": { "content": "hi" } });
+    let done =
+        |id: &str| json!({ "type": "command_lifecycle", "command_uuid": id, "state": "completed" });
+    let mut t = Tracker::default();
+    t.observe(&echo("a"));
+    t.observe(&echo("b"));
+    // The turn of `b` is about to begin.
+    assert_eq!(t.observe(&done("a")), None);
+    assert_eq!(t.status(), Status::Working);
+    assert_eq!(t.observe(&done("b")), Some(Status::Idle));
+}
+
+#[test]
+fn a_host_says_which_messages_it_dropped() {
+    let msg = proto::dropped(&["a".into(), "b".into()], "why");
+    assert_eq!(message_ids(&msg, "dropped"), ["a", "b"]);
+    assert!(message_ids(&msg, "unsure").is_empty());
+    assert_eq!(message_ids(&proto::unsure(&["c".into()]), "unsure"), ["c"]);
 }

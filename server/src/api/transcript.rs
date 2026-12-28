@@ -18,11 +18,18 @@
 //!   written yet is an empty chunk.
 //! * `deck.transcript.stat {session_ids}` → `{sessions: {id: {len,
 //!   mtime_ms}}}`; sessions without a transcript are left out.
+//!
+//! `deck.transcript.page` / `deck.transcript.part` ([`pages`]) are the same
+//! for a slow link; the two above stay as they are for older Decks.
+
+mod pages;
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
 
 use serde_json::{json, Value};
+
+pub(crate) use pages::replies;
 
 const PREFIX: &str = "deck.transcript.";
 /// Longest single read; a very large tail is served in several calls.
@@ -50,6 +57,11 @@ pub(crate) fn handle(line: &str) -> Option<String> {
     let result = match method {
         "deck.transcript.read" => read(&params),
         "deck.transcript.stat" => stat(&params),
+        "deck.transcript.page" => match pages::page(&params, &id) {
+            Ok(reply) => return Some(reply),
+            Err(failure) => Err(failure),
+        },
+        "deck.transcript.part" => pages::part(&params),
         other => Err(("unknown_method", format!("unknown method {other}"))),
     };
     Some(
@@ -200,7 +212,8 @@ pub(crate) fn task_of(session_id: &str) -> Option<String> {
         })
 }
 
-fn read(params: &Value) -> Result<Value, Failure> {
+/// The `session_id` of a request, checked.
+fn session_id(params: &Value) -> Result<&str, Failure> {
     let session_id = params
         .get("session_id")
         .and_then(Value::as_str)
@@ -208,6 +221,11 @@ fn read(params: &Value) -> Result<Value, Failure> {
     if !looks_like_session_id(session_id) {
         return Err(("invalid_request", "session_id is not a session id".into()));
     }
+    Ok(session_id)
+}
+
+fn read(params: &Value) -> Result<Value, Failure> {
+    let session_id = session_id(params)?;
     let from = params.get("from").and_then(Value::as_u64);
     let tail = params.get("tail").and_then(Value::as_u64);
     let Some(path) = find(session_id) else {
@@ -301,6 +319,19 @@ mod tests {
         let v: Value = serde_json::from_str(&r).unwrap();
         assert_eq!(v["id"], "7");
         assert_eq!(v["error"]["code"], "invalid_request");
+        for method in ["page", "part"] {
+            for id in [
+                "../../etc/passwd",
+                "7f0cff8f-729c-4907-b694-6f5ace18360e/..",
+                "/tmp/-----/../../aaaaaaaaaaaaaaaaaaa",
+                "",
+            ] {
+                let line = json!({ "id": "7", "method": format!("deck.transcript.{method}"),
+                    "params": { "session_id": id, "offset": 0, "bytes": 1 } });
+                let v: Value = serde_json::from_str(&handle(&line.to_string()).unwrap()).unwrap();
+                assert_eq!(v["error"]["code"], "invalid_request", "{method} {id}");
+            }
+        }
         let u = handle(r#"{"id":"8","method":"deck.transcript.nope","params":{}}"#).unwrap();
         assert!(u.contains("unknown_method"), "{u}");
     }
@@ -346,6 +377,81 @@ mod tests {
             json!({ "session_id": "00000000-0000-0000-0000-000000000000" }),
         );
         assert_eq!(none["result"]["lines"], json!([]));
+        let page = call("deck.transcript.page", json!({ "session_id": id }));
+        assert_eq!(page["id"], "x");
+        assert_eq!(page["result"]["path"], whole["result"]["path"]);
+        assert_eq!(
+            page["result"]["lines"][2],
+            json!({ "o": 16, "n": 8, "t": "{\"c\":3}" })
+        );
+        let part = call(
+            "deck.transcript.part",
+            json!({ "session_id": id, "offset": 1, "bytes": 3 }),
+        );
+        assert_eq!(part["error"]["code"], "not_found");
+        for bad in [
+            json!({ "before": 8, "after": 8 }),
+            json!({ "before": "8" }),
+            json!({ "after": -1 }),
+        ] {
+            let mut params = bad;
+            params["session_id"] = id.into();
+            let refused = call("deck.transcript.page", params);
+            assert_eq!(refused["error"]["code"], "invalid_request");
+        }
+        let gone = "00000000-0000-0000-0000-000000000000";
+        let none = call(
+            "deck.transcript.page",
+            json!({ "session_id": gone, "after": 9 }),
+        );
+        assert_eq!(
+            none["result"],
+            json!({ "session_id": gone, "path": "", "len": 0, "start": 0, "end": 0, "more": false,
+                "reset": true, "lines": [] })
+        );
+        // The whole reply keeps to the size asked for.
+        let long = json!({ "text": "\\\"я".repeat(60) }).to_string() + "\n";
+        std::fs::write(projects.join(format!("{id}.jsonl")), long.repeat(3000)).unwrap();
+        for max in [2000, 9000, 1u64 << 40] {
+            let line = json!({ "id": "x", "method": "deck.transcript.page",
+                "params": { "session_id": id, "max": max } });
+            let reply = handle(&line.to_string()).unwrap();
+            assert!((reply.len() as u64) < max.min(256 * 1024));
+            assert!(reply.matches("\"o\":").count() > 1);
+        }
+        // Nor does one line go over the cap, and it can be had whole.
+        let long = json!({ "list": vec!["\"\\"; 200_000] }).to_string();
+        std::fs::write(projects.join(format!("{id}.jsonl")), format!("{long}\n")).unwrap();
+        let page = call("deck.transcript.page", json!({ "session_id": id }));
+        let stub = json!({ "o": 0, "n": long.len() + 1, "elided": true });
+        assert_eq!(page["result"]["lines"], json!([stub]));
+        let part = call(
+            "deck.transcript.part",
+            json!({ "session_id": id, "offset": 0, "bytes": stub["n"] }),
+        );
+        assert!(part.to_string().len() < 256 * 1024);
+        assert!(long.starts_with(part["result"]["text"].as_str().unwrap()));
+        assert!(part["result"]["next"].is_u64());
+        let picture = json!({ "data": "iVBORw0KGgo".repeat(60_000) }).to_string();
+        std::fs::write(projects.join(format!("{id}.jsonl")), picture + "\n").unwrap();
+        let part = call(
+            "deck.transcript.part",
+            json!({ "session_id": id, "offset": 8, "bytes": 660_002 }),
+        );
+        assert_eq!(part["result"]["total"], 660_000);
+        assert!(part["result"]["next"].is_u64());
+        assert!(part.to_string().len() < 256 * 1024);
+        assert_eq!(
+            replies(&json!({ "sessions": [{ "session": id }, { "session": "../../etc/passwd" }] })),
+            Ok(json!({ "sessions": { id: [], "../../etc/passwd": [] } }))
+        );
+        for bad in [
+            json!({}),
+            json!({ "sessions": [{}] }),
+            json!({ "sessions": vec![json!({ "session": "x" }); 513] }),
+        ] {
+            assert_eq!(replies(&bad).unwrap_err().0, "invalid_request");
+        }
         let _ = std::fs::remove_dir_all(dir);
     }
 }

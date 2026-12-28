@@ -174,6 +174,43 @@ pub(crate) fn set_local_stream_polling(stream: &mut LocalStream, enabled: bool) 
     }
 }
 
+/// Waits until the peer wrote something or went away, `timeout` at most.
+/// (Windows: a pipe can be asked but not waited on, and a blocking read
+/// could not be left when the server lets the peer go. So it is a pause.)
+pub(crate) fn wait_local_stream(stream: &LocalStream, timeout: std::time::Duration) {
+    #[cfg(unix)]
+    {
+        use std::os::fd::{AsFd as _, AsRawFd as _};
+        let LocalStream::UdSocket(socket) = stream;
+        let mut fd = libc::pollfd {
+            fd: socket.as_fd().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // An interrupted wait is a short one: the caller looks and waits again.
+        unsafe { libc::poll(&mut fd, 1, timeout.as_millis() as libc::c_int) };
+    }
+
+    #[cfg(windows)]
+    {
+        const PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
+        let _ = stream;
+        std::thread::sleep(timeout.min(PAUSE));
+    }
+}
+
+/// Writes all of `bytes` however slowly the peer reads, as long as `going`.
+/// (Windows: a blocked write ends with the peer or with the process.)
+pub(crate) fn write_patiently(
+    stream: &mut LocalStream,
+    bytes: &[u8],
+    going: impl Fn() -> bool,
+) -> io::Result<()> {
+    #[cfg(unix)]
+    stream.set_send_timeout(Some(std::time::Duration::from_secs(1)))?;
+    deck_agent::hosts::write_while(stream, bytes, going)
+}
+
 /// Binds a listener for private terminal traffic. Unix callers restrict the
 /// socket file after binding; Windows must set the named-pipe DACL at creation.
 pub(crate) fn bind_private_local_listener(path: &Path) -> io::Result<LocalListener> {

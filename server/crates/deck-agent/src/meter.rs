@@ -274,8 +274,8 @@ impl Meter {
 }
 
 /// The reply that ended the last finished turn in a transcript (or its
-/// end): the last words of the assistant in a message that calls no tool.
-/// Each block of a message is a line of its own there.
+/// end): the last words of the assistant in a message that calls no tool
+/// (the rule of [`crate::said`]). Each block of a message is a line of its own there.
 pub fn last_reply(jsonl: &str) -> Option<String> {
     let mut calls: Vec<String> = Vec::new();
     // The message the reply is in, and its texts, the last one first.
@@ -285,38 +285,27 @@ pub fn last_reply(jsonl: &str) -> Option<String> {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
             continue;
         };
-        if v["type"].as_str() != Some("assistant") || v["isSidechain"].as_bool() == Some(true) {
+        let Some(said) = crate::state::spoken(&v) else {
             continue;
-        }
-        let id = v
-            .pointer("/message/id")
-            .and_then(Value::as_str)
-            .unwrap_or("");
+        };
+        let id = said.id;
         if reply.as_deref().is_some_and(|r| r != id || r.is_empty()) {
             break;
         }
-        let Some(blocks) = v.pointer("/message/content").and_then(Value::as_array) else {
-            continue;
-        };
-        if blocks
-            .iter()
-            .any(|b| b["type"].as_str() == Some("tool_use"))
-            || v.pointer("/message/stop_reason").and_then(Value::as_str) == Some("tool_use")
-        {
+        if said.calls {
             calls.push(id.to_string());
         }
-        if calls.iter().any(|c| c == id) {
+        if !said.text || calls.iter().any(|c| c == id) {
             continue;
         }
-        let words = blocks
-            .iter()
+        let blocks = v.pointer("/message/content").and_then(Value::as_array);
+        let words: Vec<&str> = blocks
+            .into_iter()
+            .flatten()
             .filter_map(|b| b["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        if !words.trim().is_empty() {
-            reply = Some(id.to_string());
-            texts.push(words);
-        }
+            .collect();
+        reply = Some(id.to_string());
+        texts.push(words.join("\n"));
     }
     texts.reverse();
     reply.map(|_| texts.join("\n\n"))
