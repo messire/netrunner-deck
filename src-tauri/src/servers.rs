@@ -28,7 +28,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -38,6 +38,8 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::endpoint::{self, Endpoint, SshHost};
 use crate::herdr;
+use crate::lanes;
+use crate::node::Nodes;
 use crate::runtime::{HerdrRuntime, SharedRuntime};
 
 /// App dirs under the OS config root that hold Herdr-protocol servers.
@@ -827,6 +829,7 @@ impl Registry {
             self.save(&st)?;
             endpoint
         };
+        lanes::hurry(&endpoint.machine());
         self.attach(app, id, endpoint);
         Ok(())
     }
@@ -841,7 +844,8 @@ impl Registry {
         if endpoint.is_remote() {
             return Err("only a server on this machine can be stopped".into());
         }
-        self.disconnect(app, id)?;
+        // (Not saved is no reason to leave it running.)
+        let saved = self.disconnect(app, id);
         crate::herdr::call(&endpoint, "server.stop", serde_json::json!({}))
             .map_err(|e| e.to_string())?;
         let app = app.clone();
@@ -849,19 +853,27 @@ impl Registry {
             std::thread::sleep(std::time::Duration::from_millis(800));
             app.state::<Registry>().scan(&app);
         });
-        Ok(())
+        saved
     }
 
     pub fn disconnect(&self, app: &AppHandle, id: &str) -> Result<(), String> {
+        let saved = self.let_go(&app.state::<Nodes>(), id);
+        let _ = app.emit(EVENT, "changed");
+        saved
+    }
+
+    /// Ends the connection in any case; an error says that this could not be
+    /// saved, so Deck connects again when it starts.
+    fn let_go(&self, nodes: &Nodes, id: &str) -> Result<(), String> {
         let mut st = self.lock();
         if let Some(s) = st.prefs.servers.iter_mut().find(|s| s.id == id) {
             s.connected = false;
         }
         let live = st.live.remove(id);
-        self.save(&st)?;
+        let saved = self.save(&st);
         drop(st);
         if let Some(live) = live {
-            live.stop.store(true, Ordering::SeqCst);
+            nodes.stop(id, &live.stop);
             // A remote machine's bridge goes when its last server does; this
             // machine's stays (discovery uses it too).
             let machine = live.endpoint.machine();
@@ -871,11 +883,10 @@ impl Registry {
                 .values()
                 .any(|l| l.endpoint.machine() == machine);
             if machine != endpoint::Machine::Local && !in_use {
-                endpoint::close(&machine);
+                lanes::close(&machine);
             }
         }
-        let _ = app.emit(EVENT, "changed");
-        Ok(())
+        saved
     }
 
     pub fn rename(&self, app: &AppHandle, id: &str, name: &str) -> Result<(), String> {
@@ -898,6 +909,7 @@ impl Registry {
     pub fn add(&self, app: &AppHandle, address: &str) -> Result<String, String> {
         let endpoint = match Endpoint::parse_host(address) {
             Some(host) => {
+                lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
                 let sockets = endpoint::list_remote(&host)?;
                 let socket = preferred_remote(&sockets).cloned().ok_or_else(|| {
                     format!("no Herdr or deck-server is running on {}", host.key())
@@ -921,6 +933,7 @@ impl Registry {
             }
             None => Endpoint::parse(address).ok_or("empty address")?,
         };
+        lanes::hurry(&endpoint.machine());
         let place = place_of_endpoint(&self.root, &endpoint);
         {
             let mut st = self.lock();
@@ -938,8 +951,14 @@ impl Registry {
     pub fn forget(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         self.disconnect(app, id)?;
         let mut st = self.lock();
+        let entry = st.prefs.get(id).filter(|s| s.manual);
+        let address = entry.and_then(SavedServer::endpoint).map(|e| e.address());
         st.prefs.servers.retain(|s| s.id != id || !s.manual);
         self.save(&st)?;
+        drop(st);
+        if let Some(address) = address {
+            app.state::<Nodes>().forget(&address);
+        }
         Ok(())
     }
 
@@ -947,6 +966,7 @@ impl Registry {
     /// through that machine's bridge. Only servers that answer come back.
     /// Blocking (one SSH session, then the bridge).
     pub fn probe(&self, host: &SshHost) -> Result<Vec<Probed>, String> {
+        lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
         let found = host_found(host, list_and_ping(host))?;
         self.probed(host, found)
     }
@@ -1002,6 +1022,7 @@ impl Registry {
         if let Some(bad) = sockets.iter().find(|s| !s.starts_with('/')) {
             return Err(format!("{bad:?} is not a socket path"));
         }
+        lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
         let mut st = self.lock();
         let mut added = Vec::new();
         for socket in sockets {
@@ -1038,8 +1059,13 @@ impl Registry {
 
     /// Forget `machine` (`user@host[:port]`) in the registry: its saved
     /// servers, found rows and unreachable row go; returns the host and the
-    /// runtimes that were connected to it.
-    fn drop_host(&self, machine: &str) -> Result<(SshHost, Vec<Live>), String> {
+    /// runtimes that were connected to it, by server. When that cannot be saved
+    /// (the last of the three) the machine stays listed, not connected.
+    #[allow(clippy::type_complexity)]
+    fn drop_host(
+        &self,
+        machine: &str,
+    ) -> Result<(SshHost, Vec<(String, Live)>, Result<(), String>), String> {
         let mut st = self.lock();
         let host = st
             .prefs
@@ -1052,10 +1078,19 @@ impl Registry {
             }))
             .find(|h| h.key() == machine)
             .ok_or_else(|| format!("unknown machine {machine}"))?;
-        st.prefs.remove_host(&host);
-        st.found
-            .retain(|f| !matches!(&f.endpoint, Endpoint::Ssh { host: h, .. } if h == &host));
-        st.unreachable.retain(|(h, _)| h != &host);
+        let mut before = st.prefs.servers.clone();
+        let ids = st.prefs.remove_host(&host);
+        let saved = self.save(&st);
+        if saved.is_ok() {
+            st.found
+                .retain(|f| !matches!(&f.endpoint, Endpoint::Ssh { host: h, .. } if h == &host));
+            st.unreachable.retain(|(h, _)| h != &host);
+        } else {
+            for server in before.iter_mut().filter(|s| ids.contains(&s.id)) {
+                server.connected = false;
+            }
+            st.prefs.servers = before;
+        }
         let on_host = endpoint::Machine::Ssh(host.clone());
         let ids: Vec<String> = st
             .live
@@ -1063,22 +1098,38 @@ impl Registry {
             .filter(|(_, l)| l.endpoint.machine() == on_host)
             .map(|(id, _)| id.clone())
             .collect();
-        let lives = ids.iter().filter_map(|id| st.live.remove(id)).collect();
-        self.save(&st)?;
-        Ok((host, lives))
+        let lives = ids
+            .into_iter()
+            .filter_map(|id| st.live.remove(&id).map(|live| (id, live)))
+            .collect();
+        Ok((host, lives, saved))
     }
 
     /// REMOVE a machine: every server on it leaves preferences and the
     /// list, connected ones are disconnected and its bridge is closed; the
     /// host is not scanned any more.
     pub fn remove_host(&self, app: &AppHandle, machine: &str) -> Result<(), String> {
-        let (host, lives) = self.drop_host(machine)?;
-        for l in lives {
-            l.stop.store(true, Ordering::SeqCst);
-        }
-        endpoint::close(&endpoint::Machine::Ssh(host));
+        let removed = self.let_go_host(&app.state::<Nodes>(), machine);
         let _ = app.emit(EVENT, "changed");
-        Ok(())
+        removed
+    }
+
+    fn let_go_host(&self, nodes: &Nodes, machine: &str) -> Result<(), String> {
+        let saved: Vec<Endpoint> = (self.lock().prefs.servers.iter())
+            .filter_map(SavedServer::endpoint)
+            .collect();
+        let (host, lives, removed) = self.drop_host(machine)?;
+        for (id, live) in &lives {
+            nodes.stop(id, &live.stop);
+        }
+        let on_host = endpoint::Machine::Ssh(host);
+        if removed.is_ok() {
+            for endpoint in saved.iter().filter(|e| e.machine() == on_host) {
+                nodes.forget(&endpoint.address());
+            }
+        }
+        lanes::close(&on_host);
+        removed
     }
 
     /// The user saw the found servers: they stop being "new".
@@ -1106,6 +1157,7 @@ impl Registry {
     fn attach(&self, app: &AppHandle, id: &str, endpoint: Endpoint) {
         let stop = Arc::new(AtomicBool::new(false));
         let rt: SharedRuntime = Arc::new(HerdrRuntime::new(endpoint.clone()));
+        let address = endpoint.address();
         {
             let mut st = self.lock();
             if st.live.contains_key(id) {
@@ -1125,6 +1177,8 @@ impl Registry {
             );
         }
         let _ = app.emit(EVENT, "changed");
+        app.state::<Nodes>()
+            .start(id, &address, Arc::new(rt.clone()), stop.clone());
         crate::start_event_pump(app.clone(), id.to_string(), rt, stop);
     }
 
@@ -1160,7 +1214,13 @@ pub fn servers_list(app: AppHandle) -> ServersView {
 #[tauri::command]
 pub async fn servers_scan(app: AppHandle) -> Result<ServersView, String> {
     crate::blocking(move || {
-        app.state::<Registry>().scan(&app);
+        // The user asks, unlike the scan every minute: no pause is waited for.
+        let registry = app.state::<Registry>();
+        let hosts = registry.lock().prefs.remote_hosts();
+        for host in hosts {
+            lanes::hurry(&endpoint::Machine::Ssh(host));
+        }
+        registry.scan(&app);
         Ok(view_of(&app))
     })
     .await
@@ -1255,6 +1315,7 @@ pub fn runtime_for(app: &AppHandle, server: Option<&str>) -> Result<SharedRuntim
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::Ordering;
 
     fn root() -> PathBuf {
         PathBuf::from(if cfg!(windows) {
@@ -1602,7 +1663,8 @@ mod tests {
         );
         assert!(!reg.apply_scan(vec![], vec![(host.clone(), "ssh: no answer".into())]));
         // REMOVE: every trace of the machine goes, saved too.
-        let (gone, lives) = reg.drop_host("dev@old-box.example.com:2222").unwrap();
+        let (gone, lives, removed) = reg.drop_host("dev@old-box.example.com:2222").unwrap();
+        removed.unwrap();
         assert_eq!(gone, host);
         assert!(lives.is_empty());
         let v = reg.view();
@@ -1613,6 +1675,70 @@ mod tests {
         reg.apply_scan(vec![], vec![(host, "late".into())]);
         assert!(reg.view().unreachable.is_empty());
         assert!(reg.drop_host("dev@old-box.example.com:2222").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    struct Nobody;
+    impl crate::node::Out for Nobody {
+        fn emit(&self, _: &str, _: Value) {}
+        fn names(&self, _: &[Value], _: &[Value]) {}
+    }
+
+    struct Silent;
+    impl crate::node::Wire for Silent {
+        fn call(&self, method: &str, _: Value, _: herdr::How) -> herdr::Result<Value> {
+            let method = method.into();
+            Err(herdr::HerdrError::Timeout { method })
+        }
+        fn stream(
+            &self,
+            method: &str,
+            _: Value,
+            _: &crate::bridge::Cancel,
+            _: &mut dyn FnMut(Value) -> bool,
+        ) -> herdr::Result<()> {
+            let method = method.into();
+            Err(herdr::HerdrError::Timeout { method })
+        }
+    }
+
+    #[test]
+    fn a_server_is_let_go_of_also_when_that_cannot_be_saved() {
+        let (reg, dir) = registry("unsaved");
+        let nodes = Nodes::new(&dir, Arc::new(Nobody));
+        let host = SshHost::from_fields("dev", "old-box.example.com", 2222).unwrap();
+        let there = reg.save_host(&host, &[DS.to_string()]).unwrap().remove(0);
+        let here = ("here".to_string(), Endpoint::Local(dir.join("none.sock")));
+        reg.lock().prefs.entry(&here.0, &here.1, true).connected = true;
+        let mut stops = Vec::new();
+        for (id, endpoint) in [&there, &here] {
+            let stop = Arc::new(AtomicBool::new(false));
+            let live = Live {
+                rt: Arc::new(HerdrRuntime::new(endpoint.clone())),
+                endpoint: endpoint.clone(),
+                status: Status::default(),
+                stop: stop.clone(),
+            };
+            reg.lock().live.insert(id.clone(), live);
+            nodes.start(id, &endpoint.address(), Arc::new(Silent), stop.clone());
+            stops.push(stop);
+        }
+        // (A folder in its place: nothing can be written there.)
+        let blocked = reg.prefs_path.with_extension("json.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+
+        assert!(reg.let_go(&nodes, &here.0).is_err());
+        assert!(reg.let_go_host(&nodes, &host.key()).is_err());
+        assert!(stops.iter().all(|stop| stop.load(Ordering::SeqCst)));
+        assert!(nodes.get(&here.0).is_none() && nodes.get(&there.0).is_none());
+        assert!(reg.lock().live.is_empty());
+        let connected = |reg: &Registry| reg.lock().prefs.servers.iter().any(|s| s.connected);
+        assert!(!connected(&reg));
+        // The machine was not removed: that can be tried again.
+        std::fs::remove_dir(&blocked).unwrap();
+        reg.let_go_host(&nodes, &host.key()).unwrap();
+        let saved = Prefs::load(&reg.prefs_path).unwrap();
+        assert!(saved.remote_hosts().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1664,7 +1790,7 @@ mod tests {
         let got = reg.probe(&host);
         println!("{:?} in {:?}", got, started.elapsed());
         assert!(!got.expect("probe").is_empty());
-        endpoint::close_all();
+        lanes::close_all();
     }
 
     #[test]

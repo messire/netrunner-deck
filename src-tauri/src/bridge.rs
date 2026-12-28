@@ -1,95 +1,182 @@
-//! Deck's side of the bridge (`server/src/deck_server/bridge.rs`): one bridge
-//! per machine, and every connection to any server socket on that machine is
+//! Deck's side of the bridge (`server/src/deck_server/bridge.rs`): a [`Link`]
+//! is one bridge, and every connection to a server socket on its machine is
 //! a channel inside it. This is the only way Deck connects to a server
-//! (`endpoint.rs`). For Deck's own machine the bridge is that same code
-//! running in a thread here ([`start_local`]); for another machine it is
-//! `ssh host deck-server bridge` ([`start_process`]). Both are a [`Link`].
+//! (`lanes.rs` keeps the links). For Deck's own machine the bridge is that
+//! same code running in a thread here ([`start_local`]); for another machine
+//! it is `ssh host deck-server bridge` ([`start_process`]).
 //!
 //! A channel is opened by sending its `open` frame and the request right
 //! after it, without waiting: one request costs one network round trip.
 //! What travels in a channel is the server's own JSON-lines protocol.
+//!
+//! Which frame goes next, and how much may be on its way, is the bridge's own
+//! `flow.rs`, the same in both directions. Nothing here sends anything twice.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-enum Msg {
-    Data(Vec<u8>),
-    Close,
-    Failed(io::ErrorKind, String),
-}
-
-/// Why a bridge could not be started.
-pub enum StartError {
-    /// The machine has no deck-server with a bridge (it ran and said so).
-    NoBridge(String),
-    /// The bridge could not be run (no ssh, host down, key refused, …).
-    Failed(io::Error),
-}
+use server::flow::{self, Outbox, Terms};
 
 /// The bridge itself, the same source as `deck-server bridge`.
 #[allow(dead_code)]
 #[path = "../../server/src/deck_server/bridge.rs"]
 mod server;
 
+/// What an ordinary channel may have on its way: as much as the lane.
+const WINDOW: usize = flow::LANE;
+/// The same for a stream: one batch of the node stream. What is more would
+/// only be older states waiting in the bridge.
+const STREAM_WINDOW: usize = 32 * 1024;
+
+enum Msg {
+    Data(Vec<u8>),
+    Close,
+    Failed(io::ErrorKind, String),
+    Cancelled,
+}
+
+/// Why a bridge could not be started.
+#[derive(Debug)]
+pub enum StartError {
+    /// The machine has no deck-server with a bridge (it ran and said so).
+    NoBridge(String),
+    /// `ssh` reached the machine and was not let in.
+    SignIn(String),
+    /// The bridge could not be run (no ssh, host down, …).
+    Failed(io::Error),
+}
+
+/// Bytes of frames through a lane, over all its links.
+#[derive(Default)]
+pub struct Traffic {
+    pub received: AtomicU64,
+    pub sent: AtomicU64,
+}
+
+/// Ends a running call or stream from another thread: its channel closes and
+/// it returns `HerdrError::Cancelled`. One handle may serve several of them.
+#[derive(Clone, Default)]
+pub struct Cancel(Arc<CancelState>);
+
+#[derive(Default)]
+struct CancelState {
+    set: AtomicBool,
+    channels: Mutex<HashMap<u64, Sender<Msg>>>,
+}
+
+impl Cancel {
+    pub fn cancel(&self) {
+        let mut channels = lock(&self.0.channels);
+        self.0.set.store(true, Ordering::SeqCst);
+        for (_, tx) in channels.drain() {
+            let _ = tx.send(Msg::Cancelled);
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.set.load(Ordering::SeqCst)
+    }
+
+    /// Wake `tx` on [`Cancel::cancel`]; the number is for `unwatch`.
+    fn watch(&self, tx: Sender<Msg>) -> u64 {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let mut channels = lock(&self.0.channels);
+        if self.is_cancelled() {
+            let _ = tx.send(Msg::Cancelled);
+        } else {
+            channels.insert(n, tx);
+        }
+        n
+    }
+
+    fn unwatch(&self, n: u64) {
+        lock(&self.0.channels).remove(&n);
+    }
+}
+
+/// How a channel is opened.
+#[derive(Clone, Copy, Default)]
+pub struct Open<'a> {
+    pub prio: u8,
+    pub stream: bool,
+    /// Reads fail with `TimedOut` after this; `None`: they wait forever.
+    pub deadline: Option<Instant>,
+    pub cancel: Option<&'a Cancel>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 pub struct Link {
     /// The bridge process (`None`: the in-process bridge of this machine).
     child: Option<Mutex<Child>>,
-    /// Frames to the bridge; `None` once killed (ends an in-process bridge).
-    input: Mutex<Option<Box<dyn Write + Send>>>,
+    /// Frames to the bridge. Closing it ends the writer, which closes the
+    /// bridge's input, which ends the bridge.
+    out: Arc<Outbox>,
     channels: Mutex<HashMap<u64, Sender<Msg>>>,
     next: AtomicU64,
     alive: AtomicBool,
+    /// The bridge gives and takes credit (its hello said so).
+    flow: AtomicBool,
+    traffic: Arc<Traffic>,
 }
 
 impl Link {
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
-            && self.child.as_ref().is_none_or(|c| {
-                matches!(
-                    c.lock().unwrap_or_else(PoisonError::into_inner).try_wait(),
-                    Ok(None)
-                )
-            })
+            && self
+                .child
+                .as_ref()
+                .is_none_or(|c| matches!(lock(c).try_wait(), Ok(None)))
     }
 
-    fn send(&self, frame: &Value) -> io::Result<()> {
-        if !self.alive.load(Ordering::SeqCst) {
-            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "bridge closed"));
-        }
-        let mut w = self.input.lock().unwrap_or_else(PoisonError::into_inner);
-        let w = w
-            .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "bridge closed"))?;
-        writeln!(w, "{frame}")?;
-        w.flush()
+    /// What this side has still to send, and has sent without credit.
+    pub fn load(&self) -> flow::Load {
+        self.out.load()
+    }
+
+    /// Channels that are open now.
+    pub fn open_channels(&self) -> usize {
+        lock(&self.channels).len()
     }
 
     /// A new channel to `socket` on the bridge's host.
-    pub fn open(
-        self: &Arc<Self>,
-        socket: &str,
-        read_timeout: Option<Duration>,
-    ) -> io::Result<Channel> {
+    pub fn open(self: &Arc<Self>, socket: &str, how: Open) -> io::Result<Channel> {
+        if how.cancel.is_some_and(Cancel::is_cancelled) {
+            return Err(cancelled());
+        }
         let c = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = mpsc::channel();
-        self.channels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(c, tx);
-        if let Err(err) = self.send(&json!({ "c": c, "open": socket })) {
-            self.channels
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .remove(&c);
-            return Err(err);
+        {
+            // The reader clears the map after it has set `alive` to false.
+            let mut channels = lock(&self.channels);
+            if !self.alive.load(Ordering::SeqCst) {
+                return Err(io::Error::new(io::ErrorKind::BrokenPipe, "bridge closed"));
+            }
+            channels.insert(c, tx.clone());
         }
+        let window = if how.stream { STREAM_WINDOW } else { WINDOW };
+        // What Deck says is never a stream: a request goes whole.
+        self.out.control(&json!({
+            "c": c, "open": socket, "prio": how.prio, "window": window, "stream": how.stream,
+        }));
+        self.out.open(
+            c,
+            Terms {
+                prio: how.prio,
+                window: self.flow.load(Ordering::SeqCst).then_some(window),
+                stream: false,
+            },
+        );
         Ok(Channel {
             link: self.clone(),
             c,
@@ -97,22 +184,66 @@ impl Link {
             buf: Vec::new(),
             pos: 0,
             done: false,
-            read_timeout,
+            deadline: how.deadline,
+            cancel: how.cancel.map(|cancel| (cancel.clone(), cancel.watch(tx))),
         })
+    }
+
+    /// Tell the bridge that `n` bytes of channel `c` were passed on.
+    fn credit(&self, c: u64, n: usize) {
+        if n > 0 && self.flow.load(Ordering::SeqCst) {
+            self.out.control(&flow::credit(c, n));
+        }
     }
 
     pub fn kill(&self) {
         self.alive.store(false, Ordering::SeqCst);
-        // Closing the input ends the bridge loop (and with it every channel).
-        self.input
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .take();
+        self.out.close();
         if let Some(child) = &self.child {
-            let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut child = lock(child);
             let _ = child.kill();
             let _ = child.wait();
         }
+        self.end_channels();
+    }
+
+    /// The bridge is gone: every open channel reads its end.
+    fn end_channels(&self) {
+        for (_, tx) in lock(&self.channels).drain() {
+            let _ = tx.send(Msg::Close);
+        }
+    }
+
+    /// One frame from the bridge.
+    fn receive(&self, mut v: Value) {
+        let Some(c) = v.get("c").and_then(Value::as_u64) else {
+            return;
+        };
+        if let Some(n) = v.get("credit").and_then(Value::as_u64) {
+            return self.out.credit(c, n as usize);
+        }
+        let mut channels = lock(&self.channels);
+        if let Some(Value::String(d)) = v.get_mut("d").map(Value::take) {
+            let size = d.len();
+            let there = channels
+                .get(&c)
+                .is_some_and(|tx| tx.send(Msg::Data(d.into_bytes())).is_ok());
+            if !there {
+                self.credit(c, size);
+            }
+            return;
+        }
+        let last = match v.get("err").and_then(Value::as_str) {
+            Some(why) => {
+                let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
+                Msg::Failed(kind_of(kind), why.to_string())
+            }
+            None => Msg::Close,
+        };
+        if let Some(tx) = channels.remove(&c) {
+            let _ = tx.send(last);
+        }
+        self.out.cancel(c, None);
     }
 }
 
@@ -127,49 +258,81 @@ fn kind_of(name: &str) -> io::ErrorKind {
         "not_found" => io::ErrorKind::NotFound,
         "refused" => io::ErrorKind::ConnectionRefused,
         "denied" => io::ErrorKind::PermissionDenied,
+        "too_big" => io::ErrorKind::InvalidData,
         _ => io::ErrorKind::Other,
     }
 }
 
-fn link(child: Option<Child>, input: Box<dyn Write + Send>) -> Arc<Link> {
-    Arc::new(Link {
-        child: child.map(Mutex::new),
-        input: Mutex::new(Some(input)),
-        channels: Mutex::new(HashMap::new()),
-        next: AtomicU64::new(1),
-        alive: AtomicBool::new(true),
-    })
-}
-
-/// Read `output` (frames from the bridge) and wait for the hello.
-fn greet(
-    link: &Arc<Link>,
+/// A link over `input` (to the bridge) and `output` (from it), and whether
+/// the bridge has greeted within `timeout`.
+fn link(
+    child: Option<Child>,
+    mut input: Box<dyn Write + Send>,
     output: impl Read + Send + 'static,
     name: &str,
+    traffic: Arc<Traffic>,
     timeout: Duration,
-) -> io::Result<bool> {
+) -> io::Result<(Arc<Link>, bool)> {
+    let link = Arc::new(Link {
+        child: child.map(Mutex::new),
+        out: Arc::default(),
+        channels: Mutex::default(),
+        next: AtomicU64::new(1),
+        alive: AtomicBool::new(true),
+        flow: AtomicBool::new(false),
+        traffic: traffic.clone(),
+    });
+    let out = link.out.clone();
+    std::thread::Builder::new()
+        .name(format!("deck-bridge-out:{name}"))
+        .spawn(move || {
+            while let Some(frame) = out.next() {
+                let line = frame.line();
+                let written = input
+                    .write_all(line.as_bytes())
+                    .and_then(|()| input.flush());
+                if written.is_err() {
+                    out.close();
+                }
+                traffic.sent.fetch_add(line.len() as u64, Ordering::Relaxed);
+            }
+        })?;
     let (hello_tx, hello_rx) = mpsc::channel::<bool>();
-    let weak = Arc::downgrade(link);
+    let weak = Arc::downgrade(&link);
     std::thread::Builder::new()
         .name(format!("deck-bridge:{name}"))
         .spawn(move || read_frames(output, weak, hello_tx))?;
-    Ok(matches!(hello_rx.recv_timeout(timeout), Ok(true)))
+    let greeted = matches!(hello_rx.recv_timeout(timeout), Ok(true));
+    Ok((link, greeted))
 }
 
 /// The bridge of Deck's own machine: the bridge code on a thread, talking
 /// over two in-memory pipes exactly as it does over a process's stdio.
-pub fn start_local(timeout: Duration) -> io::Result<Arc<Link>> {
+pub fn start_local(traffic: Arc<Traffic>, timeout: Duration) -> io::Result<Arc<Link>> {
+    start_here(traffic, timeout, |input, output| {
+        server::serve(input, output)
+    })
+}
+
+fn start_here(
+    traffic: Arc<Traffic>,
+    timeout: Duration,
+    serve: impl FnOnce(BufReader<io::PipeReader>, Box<dyn Write + Send>) -> io::Result<()>
+        + Send
+        + 'static,
+) -> io::Result<Arc<Link>> {
     let (to_bridge_r, to_bridge_w) = io::pipe()?;
     let (from_bridge_r, from_bridge_w) = io::pipe()?;
     std::thread::Builder::new()
         .name("deck-bridge-local".into())
         .spawn(move || {
-            if let Err(err) = server::serve(BufReader::new(to_bridge_r), Box::new(from_bridge_w)) {
+            if let Err(err) = serve(BufReader::new(to_bridge_r), Box::new(from_bridge_w)) {
                 tracing::warn!(%err, "local bridge ended");
             }
         })?;
-    let link = link(None, Box::new(to_bridge_w));
-    if greet(&link, from_bridge_r, "this machine", timeout)? {
+    let input = Box::new(to_bridge_w);
+    let (link, greeted) = link(None, input, from_bridge_r, "this machine", traffic, timeout)?;
+    if greeted {
         Ok(link)
     } else {
         link.kill();
@@ -177,10 +340,24 @@ pub fn start_local(timeout: Duration) -> io::Result<Arc<Link>> {
     }
 }
 
+/// `ssh` got an answer from the machine, and it was no: trying again changes
+/// nothing until the user does.
+fn sign_in_refused(why: &str) -> bool {
+    [
+        "Permission denied",
+        "Too many authentication failures",
+        "Host key verification failed",
+        "No supported authentication methods",
+    ]
+    .iter()
+    .any(|said| why.contains(said))
+}
+
 /// Run `cmd` (a bridge on machine `name`) and wait for its hello.
 pub fn start_process(
     mut cmd: std::process::Command,
     name: &str,
+    traffic: Arc<Traffic>,
     timeout: Duration,
 ) -> Result<Arc<Link>, StartError> {
     cmd.stdin(Stdio::piped())
@@ -198,27 +375,25 @@ pub fn start_process(
             .spawn(move || {
                 for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                     if !line.trim().is_empty() {
-                        *tail.lock().unwrap_or_else(PoisonError::into_inner) = line;
+                        *lock(&tail) = line;
                     }
                 }
             })
             .ok();
     }
-    let link = link(Some(child), Box::new(stdin));
-    if greet(&link, stdout, name, timeout).map_err(StartError::Failed)? {
+    let (link, greeted) = link(Some(child), Box::new(stdin), stdout, name, traffic, timeout)
+        .map_err(StartError::Failed)?;
+    if greeted {
         return Ok(link);
     }
     // No hello: why? Give the process a moment to exit and say so.
     let status = {
         let mut waited = None;
         for _ in 0..20 {
-            let exited = link.child.as_ref().and_then(|c| {
-                c.lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .try_wait()
-                    .ok()
-                    .flatten()
-            });
+            let exited = link
+                .child
+                .as_ref()
+                .and_then(|c| lock(c).try_wait().ok().flatten());
             if let Some(s) = exited {
                 waited = Some(s);
                 break;
@@ -229,10 +404,7 @@ pub fn start_process(
     };
     link.kill();
     std::thread::sleep(Duration::from_millis(50));
-    let why = err_tail
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone();
+    let why = lock(&err_tail).clone();
     let what = |d: &str| {
         format!(
             "bridge on {name}: {}",
@@ -240,6 +412,7 @@ pub fn start_process(
         )
     };
     match status.and_then(|s| s.code()) {
+        Some(255) if sign_in_refused(&why) => Err(StartError::SignIn(what("ssh failed"))),
         // 255 is ssh's own failure (connect, auth, host key).
         Some(255) => Err(StartError::Failed(io::Error::new(
             io::ErrorKind::ConnectionRefused,
@@ -255,7 +428,9 @@ pub fn start_process(
     }
 }
 
-/// The bridge's stdout: hello first, then frames for the channels.
+/// The bridge's stdout: hello first, then frames for the channels. Waits for
+/// nothing but the bridge: what a channel has not read yet is in its queue,
+/// and no longer than its window.
 fn read_frames(stdout: impl Read, link: std::sync::Weak<Link>, hello: Sender<bool>) {
     let mut reader = BufReader::new(stdout);
     let mut line = String::new();
@@ -266,38 +441,29 @@ fn read_frames(stdout: impl Read, link: std::sync::Weak<Link>, hello: Sender<boo
             Ok(0) | Err(_) => break,
             Ok(_) => {}
         }
+        let Some(link) = link.upgrade() else {
+            break;
+        };
+        link.traffic
+            .received
+            .fetch_add(line.len() as u64, Ordering::Relaxed);
         let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
             continue;
         };
-        if !greeted {
+        if greeted {
+            link.receive(v);
+        } else {
             greeted = v.get("bridge").is_some();
+            let flow = v.get("flow").and_then(Value::as_u64).unwrap_or(0);
+            link.flow.store(flow >= 1, Ordering::SeqCst);
             let _ = hello.send(greeted);
             if !greeted {
                 break;
             }
-            continue;
         }
-        let Some(link) = link.upgrade() else {
-            break;
-        };
-        let Some(c) = v.get("c").and_then(Value::as_u64) else {
-            continue;
-        };
-        let mut chans = link.channels.lock().unwrap_or_else(PoisonError::into_inner);
-        let msg = if let Some(d) = v.get("d").and_then(Value::as_str) {
-            Msg::Data(d.as_bytes().to_vec())
-        } else if let Some(e) = v.get("err").and_then(Value::as_str) {
-            let kind = kind_of(v.get("kind").and_then(Value::as_str).unwrap_or(""));
-            Msg::Failed(kind, e.to_string())
-        } else {
-            Msg::Close
-        };
-        let last = !matches!(msg, Msg::Data(_));
-        if let Some(tx) = chans.get(&c) {
-            let _ = tx.send(msg);
-        }
-        if last {
-            chans.remove(&c);
+        // A bridge without frames sends whole replies.
+        if line.capacity() > 1024 * 1024 {
+            line = String::new();
         }
     }
     if !greeted {
@@ -305,15 +471,13 @@ fn read_frames(stdout: impl Read, link: std::sync::Weak<Link>, hello: Sender<boo
     }
     if let Some(link) = link.upgrade() {
         link.alive.store(false, Ordering::SeqCst);
-        // Dropping the senders ends every open channel's reads.
-        link.channels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clear();
+        link.out.close();
+        link.end_channels();
     }
 }
 
-/// One connection through the bridge: a byte stream like any other.
+/// One connection through the bridge: a byte stream like any other. Dropping
+/// it closes the channel on both sides at once.
 pub struct Channel {
     link: Arc<Link>,
     c: u64,
@@ -321,7 +485,27 @@ pub struct Channel {
     buf: Vec<u8>,
     pos: usize,
     done: bool,
-    read_timeout: Option<Duration>,
+    deadline: Option<Instant>,
+    cancel: Option<(Cancel, u64)>,
+}
+
+impl Channel {
+    fn wait(&self) -> io::Result<Msg> {
+        let Some(deadline) = self.deadline else {
+            return Ok(self.rx.recv().unwrap_or(Msg::Close));
+        };
+        match self
+            .rx
+            .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        {
+            Ok(msg) => Ok(msg),
+            Err(RecvTimeoutError::Disconnected) => Ok(Msg::Close),
+            Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "no reply through the bridge",
+            )),
+        }
+    }
 }
 
 impl Read for Channel {
@@ -330,20 +514,10 @@ impl Read for Channel {
             if self.done {
                 return Ok(0);
             }
-            let msg = match self.read_timeout {
-                Some(t) => match self.rx.recv_timeout(t) {
-                    Ok(m) => m,
-                    Err(RecvTimeoutError::Timeout) => {
-                        return Err(io::Error::new(
-                            io::ErrorKind::TimedOut,
-                            "no reply through the ssh bridge",
-                        ))
-                    }
-                    Err(RecvTimeoutError::Disconnected) => Msg::Close,
-                },
-                None => self.rx.recv().unwrap_or(Msg::Close),
-            };
-            match msg {
+            if self.cancel.as_ref().is_some_and(|(c, _)| c.is_cancelled()) {
+                return Err(cancelled());
+            }
+            match self.wait()? {
                 Msg::Data(d) => {
                     self.buf = d;
                     self.pos = 0;
@@ -353,21 +527,33 @@ impl Read for Channel {
                     self.done = true;
                     return Err(io::Error::new(kind, why));
                 }
+                Msg::Cancelled => return Err(cancelled()),
             }
         }
         let n = out.len().min(self.buf.len() - self.pos);
         out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
         self.pos += n;
+        if self.pos == self.buf.len() {
+            self.link.credit(self.c, self.pos);
+        }
         Ok(n)
     }
 }
 
+/// What a read or a wait ends with after [`Cancel::cancel`].
+pub fn cancelled() -> io::Error {
+    io::Error::new(io::ErrorKind::ConnectionAborted, "cancelled")
+}
+
 impl Write for Channel {
+    /// Never waits: the link's writer sends it when the lane lets it.
     fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        // Deck writes whole JSON text (and its newline): valid UTF-8 pieces.
-        self.link
-            .send(&json!({ "c": self.c, "d": String::from_utf8_lossy(buf) }))?;
-        Ok(buf.len())
+        match self.link.out.push(self.c, buf) {
+            Some(_) => Ok(buf.len()),
+            // It is over; why is in what there is to read.
+            None if self.link.alive.load(Ordering::SeqCst) => Ok(buf.len()),
+            None => Err(io::Error::new(io::ErrorKind::BrokenPipe, "bridge closed")),
+        }
     }
 
     fn flush(&mut self) -> io::Result<()> {
@@ -377,15 +563,433 @@ impl Write for Channel {
 
 impl Drop for Channel {
     fn drop(&mut self) {
-        let open = self
-            .link
-            .channels
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.c)
-            .is_some();
-        if open {
-            let _ = self.link.send(&json!({ "c": self.c, "close": true }));
+        if let Some((cancel, n)) = self.cancel.take() {
+            cancel.unwatch(n);
         }
+        let open = lock(&self.link.channels).remove(&self.c).is_some();
+        if open {
+            let close = json!({ "c": self.c, "close": true });
+            self.link.out.cancel(self.c, Some(&close));
+            return;
+        }
+        // The bridge has said everything and counts what was not read.
+        let unread = |msg| match msg {
+            Msg::Data(d) => d.len(),
+            _ => 0,
+        };
+        let mut left: usize = self.rx.try_iter().map(unread).sum();
+        if self.pos < self.buf.len() {
+            left += self.buf.len();
+        }
+        self.link.credit(self.c, left);
+    }
+}
+
+/// A bridge whose sockets are made up, for the tests here and above.
+#[cfg(test)]
+pub mod fake {
+    use super::*;
+    use server::Conn;
+
+    /// How long a socket waits for a request (the API's own 5 s, for a test).
+    pub const REQUEST_TIME: Duration = Duration::from_millis(400);
+
+    /// Halves of fake connections that are open, and requests that came, by socket.
+    static OPEN: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+    static CAME: Mutex<Option<HashMap<String, usize>>> = Mutex::new(None);
+
+    fn count(of: &Mutex<Option<HashMap<String, usize>>>, socket: &str, more: isize) {
+        let mut map = lock(of);
+        let n = map
+            .get_or_insert_with(HashMap::new)
+            .entry(socket.into())
+            .or_default();
+        *n = n.saturating_add_signed(more);
+    }
+
+    /// Each open half is a thread of the bridge.
+    pub fn halves(socket: &str) -> usize {
+        let map = lock(&OPEN);
+        map.as_ref()
+            .and_then(|m| m.get(socket).copied())
+            .unwrap_or(0)
+    }
+
+    pub fn requests(socket: &str) -> usize {
+        let map = lock(&CAME);
+        map.as_ref()
+            .and_then(|m| m.get(socket).copied())
+            .unwrap_or(0)
+    }
+
+    struct Half<T>(T, String);
+    impl<T> Half<T> {
+        fn new(inner: T, socket: &str) -> Self {
+            count(&OPEN, socket, 1);
+            Half(inner, socket.into())
+        }
+    }
+    impl<T> Drop for Half<T> {
+        fn drop(&mut self) {
+            count(&OPEN, &self.1, -1);
+        }
+    }
+    impl<T: Read> Read for Half<T> {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buf)
+        }
+    }
+
+    /// Answers a request as its params say: `bytes` of text, `hang`, or
+    /// `lines` and then nothing.
+    struct Server {
+        /// The whole request must be here by then, as at a real server.
+        until: Instant,
+        request: Vec<u8>,
+        reply: Option<io::PipeWriter>,
+    }
+    impl Write for Half<Server> {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            if !self.0.request.ends_with(b"\n") && Instant::now() > self.0.until {
+                self.0.reply = None;
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
+            self.0.request.extend_from_slice(buf);
+            if !buf.ends_with(b"\n") {
+                return Ok(buf.len());
+            }
+            count(&CAME, &self.1, 1);
+            let v: Value = serde_json::from_slice(&self.0.request).unwrap();
+            let params = &v["params"];
+            if params["hang"] == true {
+                return Ok(buf.len());
+            }
+            let Some(mut reply) = self.0.reply.take() else {
+                return Ok(buf.len());
+            };
+            let text = "\u{44f}".repeat(params["bytes"].as_u64().unwrap_or(0) as usize / 2);
+            let request = self.0.request.len();
+            let line = json!({ "id": v["id"], "result": { "text": text, "request": request } });
+            let keep = params["lines"].as_bool().unwrap_or(false);
+            let socket = Half::new((), &self.1);
+            std::thread::spawn(move || {
+                let _ = writeln!(reply, "{line}");
+                while keep && writeln!(reply, "{}", json!({ "event": "tick" })).is_ok() {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                drop(socket);
+            });
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    fn dial(socket: &str) -> io::Result<Conn> {
+        if socket == "/nothing" {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let (reader, reply) = io::pipe()?;
+        let server = Server {
+            until: Instant::now() + REQUEST_TIME,
+            request: Vec::new(),
+            reply: Some(reply),
+        };
+        Ok(Conn {
+            writer: Box::new(Half::new(server, socket)),
+            reader: Box::new(Half::new(reader, socket)),
+            stop: Box::new(|| {}),
+        })
+    }
+
+    /// A link to a bridge with such sockets.
+    pub fn link(traffic: Arc<Traffic>) -> Arc<Link> {
+        slow_link(traffic, 0)
+    }
+
+    /// The same over a link that brings `rate` bytes a second (0: any).
+    pub fn slow_link(traffic: Arc<Traffic>, rate: u64) -> Arc<Link> {
+        start_here(traffic, Duration::from_secs(10), move |input, output| {
+            let output: Box<dyn Write + Send> = match rate {
+                0 => output,
+                rate => Box::new(Slow(output, rate)),
+            };
+            server::serve_with(input, output, dial)
+        })
+        .unwrap()
+    }
+
+    /// The same over a link of any width where everything arrives `late`, both
+    /// ways; at most `rate` bytes a second go to the bridge (0: any).
+    pub fn far_link(traffic: Arc<Traffic>, late: Duration, rate: u64) -> Arc<Link> {
+        start_here(traffic, Duration::from_secs(10), move |input, output| {
+            let (there, to_bridge) = io::pipe()?;
+            let (from_bridge, back) = io::pipe()?;
+            let to_bridge: Box<dyn Write + Send> = match rate {
+                0 => Box::new(to_bridge),
+                rate => Box::new(Slow(Box::new(to_bridge), rate)),
+            };
+            delayed(input, to_bridge, late);
+            delayed(from_bridge, output, late);
+            server::serve_with(BufReader::new(there), Box::new(back), dial)
+        })
+        .unwrap()
+    }
+
+    /// Pass on what comes, each piece `late` after it came.
+    fn delayed(
+        mut from: impl Read + Send + 'static,
+        mut to: Box<dyn Write + Send>,
+        late: Duration,
+    ) {
+        let (tx, rx) = mpsc::channel::<(Instant, Vec<u8>)>();
+        std::thread::spawn(move || {
+            let mut buf = [0; 64 * 1024];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                let _ = tx.send((Instant::now() + late, buf[..n].to_vec()));
+            }
+        });
+        std::thread::spawn(move || {
+            for (at, piece) in rx {
+                std::thread::sleep(at.saturating_duration_since(Instant::now()));
+                if to.write_all(&piece).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    struct Slow(Box<dyn Write + Send>, u64);
+    impl Write for Slow {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            std::thread::sleep(Duration::from_micros(buf.len() as u64 * 1_000_000 / self.1));
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn soon<'a>(prio: u8) -> Open<'a> {
+        Open {
+            prio,
+            deadline: Some(Instant::now() + Duration::from_secs(20)),
+            ..Open::default()
+        }
+    }
+
+    fn ask(link: &Arc<Link>, socket: &str, params: Value, how: Open) -> io::Result<String> {
+        let mut channel = link.open(socket, how)?;
+        writeln!(channel, "{}", json!({ "id": 1, "params": params }))?;
+        let mut line = String::new();
+        BufReader::new(channel).read_line(&mut line)?;
+        Ok(line)
+    }
+
+    fn settles(what: impl Fn() -> bool) -> bool {
+        let began = Instant::now();
+        while !what() && began.elapsed() < Duration::from_secs(10) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        what()
+    }
+
+    #[test]
+    fn a_long_request_and_a_long_reply_come_whole() {
+        let link = fake::link(Arc::default());
+        let filler = "\u{20ac}".repeat(300_000);
+        let params = json!({ "bytes": 2_000_000, "filler": filler });
+        let sent = json!({ "id": 1, "params": params }).to_string().len() + 1;
+        let line = ask(&link, "/long", params, soon(3)).unwrap();
+        let v: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["result"]["text"], "\u{44f}".repeat(1_000_000));
+        assert_eq!(v["result"]["request"], sent);
+        assert!(settles(|| link.load() == flow::Load::default()));
+    }
+
+    /// An attachment's piece takes many windows, and each a round trip: longer
+    /// than a server waits for a request, on a link of any width.
+    #[test]
+    fn a_long_request_over_a_far_link_comes_whole() {
+        let late = Duration::from_millis(40);
+        let link = fake::far_link(Arc::default(), late, 0);
+        let began = Instant::now();
+        let params = json!({ "filler": "x".repeat(1_400_000) });
+        let line = ask(&link, "/far", params, soon(1)).unwrap();
+        assert!(line.contains("\"request\":1400"), "{line}");
+        assert!(began.elapsed() > fake::REQUEST_TIME * 2);
+        // A short one costs one round trip.
+        let began = Instant::now();
+        ask(&link, "/far", json!({}), soon(1)).unwrap();
+        assert!(began.elapsed() < late * 10, "{:?}", began.elapsed());
+        assert!(settles(|| link.load() == flow::Load::default()));
+    }
+
+    #[test]
+    fn a_ping_passes_a_slow_upload() {
+        let link = fake::far_link(Arc::default(), Duration::from_millis(20), 400_000);
+        let sending = {
+            let link = link.clone();
+            std::thread::spawn(move || {
+                let params = json!({ "filler": "x".repeat(1_400_000) });
+                ask(&link, "/upload", params, soon(3)).unwrap()
+            })
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        for _ in 0..4 {
+            let began = Instant::now();
+            ask(&link, "/upload-ping", json!({}), soon(0)).unwrap();
+            assert!(began.elapsed() < Duration::from_secs(1));
+        }
+        assert!(!sending.is_finished(), "the upload goes on meanwhile");
+        assert!(sending.join().unwrap().contains("\"request\":1400"));
+    }
+
+    #[test]
+    fn a_ping_passes_a_long_transfer() {
+        let link = fake::slow_link(Arc::default(), 1_000_000);
+        let (tx, rx) = mpsc::channel();
+        let loading = {
+            let link = link.clone();
+            std::thread::spawn(move || {
+                let line = ask(&link, "/pass", json!({ "bytes": 4_000_000 }), soon(3));
+                tx.send(()).unwrap();
+                line.unwrap().len()
+            })
+        };
+        std::thread::sleep(Duration::from_millis(200));
+        for prio in [0, 1, 0, 1] {
+            let began = Instant::now();
+            ask(&link, "/pass", json!({}), soon(prio)).unwrap();
+            assert!(began.elapsed() < Duration::from_millis(700), "{prio}");
+        }
+        assert!(rx.try_recv().is_err(), "the transfer goes on meanwhile");
+        assert!(loading.join().unwrap() > 4_000_000);
+    }
+
+    #[test]
+    fn a_thousand_calls_that_ran_out_leave_nothing() {
+        let link = fake::link(Arc::default());
+        let work: Vec<_> = (0..20)
+            .map(|_| {
+                let link = link.clone();
+                std::thread::spawn(move || {
+                    for n in 0..50 {
+                        let params = match n % 3 {
+                            0 => json!({ "hang": true }),
+                            1 => json!({ "bytes": 500_000 }),
+                            _ => json!({ "hang": true, "filler": "x".repeat(100_000) }),
+                        };
+                        let how = Open {
+                            prio: n % 5,
+                            deadline: Some(Instant::now() + Duration::from_millis(2)),
+                            ..Open::default()
+                        };
+                        let _ = ask(&link, "/thousand", params, how);
+                    }
+                })
+            })
+            .collect();
+        work.into_iter().for_each(|w| w.join().unwrap());
+        assert_eq!(link.open_channels(), 0);
+        assert!(
+            settles(|| fake::halves("/thousand") == 0),
+            "{} threads left",
+            fake::halves("/thousand")
+        );
+        assert_eq!(link.load(), flow::Load::default());
+        // The whole lane is free for the next.
+        let line = ask(&link, "/thousand", json!({ "bytes": 1_000_000 }), soon(3));
+        assert!(line.unwrap().len() > 1_000_000);
+    }
+
+    #[test]
+    fn cancel_ends_a_read_and_everything_after_it() {
+        let link = fake::link(Arc::default());
+        let cancel = Cancel::default();
+        let from_outside = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            from_outside.cancel();
+        });
+        let how = Open {
+            prio: 3,
+            cancel: Some(&cancel),
+            ..Open::default()
+        };
+        let began = Instant::now();
+        let ended = ask(&link, "/cancel", json!({ "hang": true }), how);
+        assert_eq!(ended.unwrap_err().to_string(), "cancelled");
+        assert!(ask(&link, "/cancel", json!({}), how).is_err());
+        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(settles(|| fake::halves("/cancel") == 0));
+    }
+
+    #[test]
+    fn a_link_that_ends_ends_its_channels() {
+        let link = fake::link(Arc::default());
+        let at = link.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            at.kill();
+        });
+        let line = ask(&link, "/ends", json!({ "hang": true }), Open::default());
+        assert_eq!(line.unwrap(), "");
+        assert!(!link.alive());
+        assert!(link.open("/ends", Open::default()).is_err());
+        assert!(settles(|| fake::halves("/ends") == 0));
+    }
+
+    /// `deck-server bridge` as it was before credit: whole lines, and frames
+    /// it does not know are skipped.
+    fn old_bridge(
+        input: BufReader<io::PipeReader>,
+        mut output: Box<dyn Write + Send>,
+    ) -> io::Result<()> {
+        writeln!(output, "{}", json!({ "bridge": 1 }))?;
+        let mut asked = HashMap::<u64, String>::new();
+        for line in input.lines() {
+            let v: Value = serde_json::from_str(&line?)?;
+            assert!(v.get("credit").is_none(), "credit to an old bridge");
+            let c = v["c"].as_u64().unwrap();
+            let Some(d) = v["d"].as_str() else { continue };
+            let request = asked.entry(c).or_default();
+            request.push_str(d);
+            if d.ends_with('\n') {
+                let reply = format!("{} {}\n", request.len(), "y".repeat(3_000_000));
+                writeln!(output, "{}", json!({ "c": c, "d": reply }))?;
+                writeln!(output, "{}", json!({ "c": c, "close": true }))?;
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_old_bridge_has_no_limits_and_gets_no_credit() {
+        let link = start_here(Arc::default(), Duration::from_secs(10), old_bridge).unwrap();
+        let params = json!({ "filler": "x".repeat(500_000) });
+        let sent = json!({ "id": 1, "params": params }).to_string().len() + 1;
+        for _ in 0..3 {
+            let line = ask(&link, "/old", params.clone(), soon(3)).unwrap();
+            assert!(line.starts_with(&format!("{sent} y")));
+            assert_eq!(line.len(), sent.to_string().len() + 3_000_002);
+        }
+        assert_eq!(link.load(), flow::Load::default());
+    }
+
+    #[test]
+    fn only_a_refusal_is_a_refusal() {
+        assert!(sign_in_refused(
+            "dev@build-box.example.com: Permission denied (publickey)."
+        ));
+        assert!(!sign_in_refused(
+            "ssh: connect to host build-box.example.com port 22: Connection timed out"
+        ));
     }
 }

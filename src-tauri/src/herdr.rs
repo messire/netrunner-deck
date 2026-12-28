@@ -11,25 +11,30 @@
 //! of that machine's `deck-server bridge` (`endpoint.rs`); the protocol in it
 //! is exactly the above.
 //!
-//! Blocking discipline (roadmap R3): every [`call`] runs its socket I/O on a
-//! helper thread and the caller waits at most [`CALL_TIMEOUT`]; at most
-//! [`MAX_CONCURRENT_CALLS`] request/reply connections are open at once so the
-//! Windows named-pipe listener is not hit with `ERROR_PIPE_BUSY`. The
-//! long-lived [`subscribe`] connection is outside both limits.
+//! Blocking discipline (roadmap R3): a [`call`] waits at most its deadline
+//! ([`CALL_TIMEOUT`] mostly), for a slot, for the machine's lane and for the
+//! reply together. When that passes, or it is cancelled, its channel is closed
+//! and its slot is free at once. Slots are counted for each server and
+//! priority, so history never takes one that a person's call needs. The
+//! long-lived [`subscribe`] and [`stream`] take none.
+//!
+//! A request that was sent may have been carried out though its reply was
+//! lost. Nothing here sends one again.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::{mpsc, Condvar, Mutex, PoisonError};
+use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::bridge::Cancel;
 use crate::endpoint::{Endpoint, Stream};
+use crate::lanes::{lane_of, Need, Prio};
 
 /// Upper bound for one request/reply exchange, including waiting for a
-/// connection slot. Applies on every platform: `std::fs::File` has no read
-/// timeout on Windows, so the deadline is enforced by the caller instead.
+/// connection slot.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// ARCHIVES' scan reads the head and tail of every transcript on the
@@ -53,13 +58,15 @@ pub fn deadline_for(method: &str) -> Duration {
     }
 }
 
-/// How many request/reply connections may be open at the same time.
-/// Herdr's listener is an `interprocess` local socket; on Windows a client
-/// that connects while no pipe instance is free gets `ERROR_PIPE_BUSY`.
-const MAX_CONCURRENT_CALLS: usize = 2;
+/// How many request/reply connections of each priority may be open to one
+/// server at the same time. On this machine few: Herdr's listener is an
+/// `interprocess` local socket, and on Windows a client that connects while no
+/// pipe instance is free gets `ERROR_PIPE_BUSY`. P4 has its number twice, for
+/// archives and for the rest: a scan takes minutes, git waits for its remotes.
+const LOCAL_CALLS: [usize; 5] = [2, 2, 2, 1, 1];
 
-/// The same for a server reached over SSH.
-const MAX_REMOTE_CALLS: usize = 8;
+/// The same for a server reached over SSH: its round trips are long.
+const REMOTE_CALLS: [usize; 5] = [4, 8, 4, 2, 1];
 
 #[derive(Debug, thiserror::Error)]
 pub enum HerdrError {
@@ -78,6 +85,8 @@ pub enum HerdrError {
     Shape(String),
     #[error("timed out waiting for the server to answer {method}")]
     Timeout { method: String },
+    #[error("{method} was cancelled")]
+    Cancelled { method: String },
 }
 
 impl serde::Serialize for HerdrError {
@@ -125,24 +134,33 @@ pub fn config_root() -> PathBuf {
     PathBuf::from(".")
 }
 
-/// Least read timeout of request/reply connections (the call deadline covers it too).
-const CALL_READ_TIMEOUT: Duration = Duration::from_secs(20);
+/// How long a long-lived stream may wait for its lane to come up.
+const STREAM_CONNECT: Duration = Duration::from_secs(25);
 
-/// Connect to the server. `None` leaves reads unbounded, which the
-/// long-lived event stream needs: an idle subscription must not be torn
-/// down just because nothing happened for a while.
-fn connect_with(endpoint: &Endpoint, read_timeout: Option<Duration>) -> Result<Stream> {
-    endpoint
-        .connect(read_timeout)
-        .map_err(|source| HerdrError::Connect {
-            path: endpoint.address(),
-            hint: if endpoint.is_remote() {
-                ""
-            } else {
-                connect_hint(source.kind())
-            },
-            source,
-        })
+/// Send `request` on a new connection. `forever`: its reads have no deadline,
+/// which the long-lived streams need: an idle one must not be torn down just
+/// because nothing happened for a while.
+fn ask(endpoint: &Endpoint, need: Need, params: Value, forever: bool) -> Result<BufReader<Stream>> {
+    let mut stream = endpoint
+        .connect(need, forever)
+        .map_err(|source| failed(endpoint, need, source, true))?;
+    let request = json!({ "id": next_id(), "method": need.method, "params": params });
+    stream.write_all(format!("{request}\n").as_bytes())?;
+    Ok(BufReader::new(stream))
+}
+
+/// The next line; empty at the end of the stream.
+fn read_line(
+    endpoint: &Endpoint,
+    need: Need,
+    reader: &mut BufReader<Stream>,
+    line: &mut String,
+) -> Result<()> {
+    line.clear();
+    match reader.read_line(line) {
+        Ok(_) => Ok(()),
+        Err(err) => Err(failed(endpoint, need, err, false)),
+    }
 }
 
 /// Why a connect failed, in words the user can act on. `PermissionDenied`
@@ -175,8 +193,7 @@ struct Semaphore {
     freed: Condvar,
 }
 
-/// Releases its slot on drop, wherever the guard ends up (including on an
-/// abandoned call thread).
+/// Releases its slot on drop.
 struct SlotGuard {
     sem: &'static Semaphore,
 }
@@ -191,19 +208,22 @@ impl Semaphore {
     }
 
     /// Take a slot, waiting until `deadline` at most. `None` means the
-    /// deadline passed while every slot was busy.
-    fn acquire_until(&'static self, deadline: Instant) -> Option<SlotGuard> {
+    /// deadline passed while every slot was busy, or `cancel` came.
+    fn acquire_until(
+        &'static self,
+        deadline: Instant,
+        cancel: Option<&Cancel>,
+    ) -> Option<SlotGuard> {
         let mut used = self.used.lock().unwrap_or_else(PoisonError::into_inner);
         while *used >= self.capacity {
-            let now = Instant::now();
-            if now >= deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() || cancel.is_some_and(Cancel::is_cancelled) {
                 return None;
             }
-            let (guard, _) = self
+            (used, _) = self
                 .freed
-                .wait_timeout(used, deadline - now)
+                .wait_timeout(used, left.min(Duration::from_millis(100)))
                 .unwrap_or_else(PoisonError::into_inner);
-            used = guard;
         }
         *used += 1;
         Some(SlotGuard { sem: self })
@@ -219,78 +239,32 @@ impl Drop for SlotGuard {
 }
 
 /// Slots for request/reply connections, one set per server socket (a busy or
-/// hung server must not starve the others). `subscribe` does not use them.
+/// hung server must not starve the others) and priority, in P4 one more for
+/// archives.
 /// Leaked on purpose: one small struct per server address ever used.
-fn call_slots(endpoint: &Endpoint) -> &'static Semaphore {
-    static SLOTS: Mutex<Option<HashMap<Endpoint, &'static Semaphore>>> = Mutex::new(None);
+fn call_slots(endpoint: &Endpoint, method: &str, prio: Prio) -> &'static Semaphore {
+    type Slots = HashMap<(Endpoint, Prio, bool), &'static Semaphore>;
+    static SLOTS: Mutex<Option<Slots>> = Mutex::new(None);
+    let archive = prio == Prio::P4 && method.starts_with("deck.archive.");
     let mut map = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
     map.get_or_insert_with(HashMap::new)
-        .entry(endpoint.clone())
+        .entry((endpoint.clone(), prio, archive))
         .or_insert_with(|| {
-            // A remote server has no pipe-instance limit; its round trips
-            // are long, so more of them may be in flight.
-            let cap = if endpoint.is_remote() {
-                MAX_REMOTE_CALLS
+            let calls = if endpoint.is_remote() {
+                REMOTE_CALLS
             } else {
-                MAX_CONCURRENT_CALLS
+                LOCAL_CALLS
             };
-            Box::leak(Box::new(Semaphore::new(cap)))
+            Box::leak(Box::new(Semaphore::new(calls[prio as usize])))
         })
-}
-
-/// Run `work` on a helper thread under a connection slot from `slots` and
-/// wait for its result at most `timeout` (measured from entry, so slot
-/// waiting and I/O share one deadline).
-///
-/// On timeout the helper thread is *not* killed — Rust has no safe way to
-/// interrupt a blocking `read` on a pipe. It keeps its slot and exits on its
-/// own when the pipe answers or closes (Herdr replies late, restarts or
-/// exits); its late result is dropped because the receiver is gone. While
-/// such a thread lingers, one of `MAX_CONCURRENT_CALLS` slots is unavailable;
-/// if all slots are stuck, further calls fail with `Timeout` at the deadline
-/// without connecting and without spawning more threads, so the number of
-/// abandoned threads is bounded by the slot count. A mutating request that
-/// times out may still be executed by the server later — only its reply is lost.
-fn run_with_deadline<T, F>(
-    slots: &'static Semaphore,
-    method: &str,
-    timeout: Duration,
-    work: F,
-) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce() -> Result<T> + Send + 'static,
-{
-    let deadline = Instant::now() + timeout;
-    let timed_out = || HerdrError::Timeout {
-        method: method.to_owned(),
-    };
-    let slot = slots.acquire_until(deadline).ok_or_else(timed_out)?;
-    let (tx, rx) = mpsc::channel();
-    std::thread::Builder::new()
-        .name(format!("herdr-call:{method}"))
-        .spawn(move || {
-            // Moved in so the slot is released exactly when this thread ends,
-            // whether or not anyone is still waiting for the answer.
-            let _slot = slot;
-            // Receiver may be gone after a timeout; nothing to do then.
-            let _ = tx.send(work());
-        })?;
-    match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-        Ok(result) => result,
-        Err(mpsc::RecvTimeoutError::Timeout) => Err(timed_out()),
-        Err(mpsc::RecvTimeoutError::Disconnected) => Err(HerdrError::Shape(format!(
-            "call thread for {method} ended without a reply"
-        ))),
-    }
 }
 
 /// One request/reply exchange. Returns the `result` object.
 ///
 /// Blocking: safe to call from a Tauri thread-pool command but never from the
-/// main thread. Bounded by [`CALL_TIMEOUT`] and [`MAX_CONCURRENT_CALLS`].
+/// main thread.
 pub fn call(endpoint: &Endpoint, method: &str, params: Value) -> Result<Value> {
-    call_within(endpoint, method, params, deadline_for(method))
+    call_with(endpoint, method, params, How::default())
 }
 
 /// [`call`] with its own deadline (discovery pings use a short one).
@@ -300,55 +274,84 @@ pub fn call_within(
     params: Value,
     timeout: Duration,
 ) -> Result<Value> {
-    let owned_method = method.to_owned();
-    let owned = endpoint.clone();
-    // The socket's own read timeout must not cut a long call short.
-    let read_timeout = timeout.max(CALL_READ_TIMEOUT);
-    run_with_deadline(call_slots(endpoint), method, timeout, move || {
-        call_blocking(&owned, &owned_method, params, read_timeout)
-    })
+    let how = How {
+        timeout: Some(timeout),
+        ..How::default()
+    };
+    call_with(endpoint, method, params, how)
 }
 
-/// The raw exchange: connect, write one request line, read one reply line.
-fn call_blocking(
-    endpoint: &Endpoint,
-    method: &str,
-    params: Value,
-    read_timeout: Duration,
-) -> Result<Value> {
-    let mut stream = connect_with(endpoint, Some(read_timeout))?;
-    let request = json!({ "id": next_id(), "method": method, "params": params });
-    stream.write_all(serde_json::to_string(&request)?.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
-    let mut reader = BufReader::new(stream);
+/// What a caller may say about a call; `None` is what the method has.
+#[derive(Clone, Copy, Default)]
+pub struct How<'a> {
+    /// Else [`lane_of`] the method. An older page of a transcript is P3, the
+    /// first one P1.
+    pub prio: Option<Prio>,
+    /// Else [`deadline_for`] the method.
+    pub timeout: Option<Duration>,
+    /// Ends the call at once from another thread (`HerdrError::Cancelled`).
+    pub cancel: Option<&'a Cancel>,
+}
+
+/// [`call`], as its caller wants it.
+pub fn call_with(endpoint: &Endpoint, method: &str, params: Value, how: How) -> Result<Value> {
+    let need = Need {
+        method,
+        prio: how.prio.unwrap_or_else(|| lane_of(method).1),
+        deadline: Instant::now() + how.timeout.unwrap_or_else(|| deadline_for(method)),
+        cancel: how.cancel,
+    };
+    let slot = call_slots(endpoint, need.method, need.prio)
+        .acquire_until(need.deadline, need.cancel)
+        .ok_or_else(|| ran_out(need))?;
+    let mut reader = ask(endpoint, need, params, false)?;
     let mut line = String::new();
-    if reader
-        .read_line(&mut line)
-        .map_err(|e| opened(endpoint, e))?
-        == 0
-    {
+    read_line(endpoint, need, &mut reader, &mut line)?;
+    if line.is_empty() {
         return Err(closed_without_reply(endpoint));
     }
+    // The channel and the slot are not held while a large reply is read.
+    drop((reader, slot));
     parse_reply(method, &line)
+}
+
+fn ran_out(need: Need) -> HerdrError {
+    let method = need.method.to_owned();
+    if need.cancel.is_some_and(Cancel::is_cancelled) {
+        HerdrError::Cancelled { method }
+    } else {
+        HerdrError::Timeout { method }
+    }
+}
+
+/// What an io error of the connection means for the call. `connecting`: there
+/// was no channel yet.
+fn failed(endpoint: &Endpoint, need: Need, err: std::io::Error, connecting: bool) -> HerdrError {
+    let late = Instant::now() >= need.deadline && err.kind() == std::io::ErrorKind::TimedOut;
+    if late || need.cancel.is_some_and(Cancel::is_cancelled) {
+        return ran_out(need);
+    }
+    opened(endpoint, err, connecting)
 }
 
 /// The bridge opens the server's socket after the request is on its way, so
 /// "nothing there" / "refused" arrives as the first read's error: it is the
 /// same connect failure a direct open would have given.
-fn opened(endpoint: &Endpoint, err: std::io::Error) -> HerdrError {
+fn opened(endpoint: &Endpoint, err: std::io::Error, connecting: bool) -> HerdrError {
     use std::io::ErrorKind::{ConnectionRefused, NotFound, PermissionDenied};
     match err.kind() {
-        NotFound | ConnectionRefused | PermissionDenied => HerdrError::Connect {
-            path: endpoint.address(),
-            hint: if endpoint.is_remote() {
-                ""
-            } else {
-                connect_hint(err.kind())
-            },
-            source: err,
+        NotFound | ConnectionRefused | PermissionDenied => {}
+        _ if connecting => {}
+        _ => return HerdrError::Io(err),
+    }
+    HerdrError::Connect {
+        path: endpoint.address(),
+        hint: if endpoint.is_remote() {
+            ""
+        } else {
+            connect_hint(err.kind())
         },
-        _ => HerdrError::Io(err),
+        source: err,
     }
 }
 
@@ -462,85 +465,54 @@ fn classify_line(line: &str) -> LineClass {
 /// as down: the server refusing the subscription (`Api`), closing the stream
 /// (`Io`, "event stream closed"), or a transport failure (`Io`/`Connect`).
 ///
-/// Long-lived by design: it takes no slot from `CALL_SLOTS`, has no deadline
-/// and no socket read timeout (an idle stream is normal); the caller already
-/// runs it on a dedicated thread.
+/// Long-lived by design: it takes no call slot and its reads have no deadline
+/// (an idle stream is normal); the caller already runs it on a dedicated thread.
 pub fn subscribe(
     endpoint: &Endpoint,
     types: &[&str],
     mut on_event: impl FnMut(Value) -> bool,
 ) -> Result<()> {
-    const METHOD: &str = "events.subscribe";
-    let mut stream = connect_with(endpoint, None)?;
     let subscriptions: Vec<Value> = types.iter().map(|t| json!({ "type": t })).collect();
-    let request = json!({
-        "id": next_id(),
-        "method": METHOD,
-        "params": { "subscriptions": subscriptions }
-    });
-    stream.write_all(serde_json::to_string(&request)?.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
-    let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    loop {
-        line.clear();
-        if reader
-            .read_line(&mut line)
-            .map_err(|e| opened(endpoint, e))?
-            == 0
-        {
-            return Err(HerdrError::Io(std::io::Error::new(
-                std::io::ErrorKind::UnexpectedEof,
-                "event stream closed",
-            )));
-        }
-        match classify_line(&line) {
-            // Blank/garbage lines, and any repeated ack, are ignored. The
-            // first meaningful line is expected to be the ack; an event
-            // arriving before it is still forwarded (defensive against a
-            // server that starts streaming immediately).
-            LineClass::Skip | LineClass::Ack => continue,
-            LineClass::Error(message) => {
-                return Err(HerdrError::Api {
-                    method: METHOD.to_owned(),
-                    message,
-                });
-            }
-            LineClass::Event(event) => {
-                if !on_event(event) {
-                    return Ok(());
-                }
-            }
-        }
-    }
+    let params = json!({ "subscriptions": subscriptions });
+    // The ack, and any line without an event, is not for the consumer.
+    stream("events.subscribe", endpoint, params, &mut |line| {
+        line.get("event").is_none() || on_event(line)
+    })
 }
 
 /// A long-lived request whose reply is a stream of lines (`deck.agent.subscribe`):
 /// every JSON object line goes to `on_line`, the head reply included, until it
 /// returns `false` (`Ok`). An `error` reply, the stream closing or a transport
-/// failure is an `Err`. Like [`subscribe`] it takes no call slot and has no
-/// deadline; the caller runs it on its own thread.
+/// failure is an `Err`. It takes no call slot and has no deadline; the caller
+/// runs it on its own thread.
 pub fn stream(
     method: &str,
     endpoint: &Endpoint,
     params: Value,
     on_line: &mut dyn FnMut(Value) -> bool,
 ) -> Result<()> {
-    let mut stream = connect_with(endpoint, None)?;
-    let request = json!({ "id": next_id(), "method": method, "params": params });
-    stream.write_all(serde_json::to_string(&request)?.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()?;
-    let mut reader = BufReader::new(stream);
+    stream_with(method, endpoint, params, None, on_line)
+}
+
+/// [`stream`] that `cancel` ends at once, whether or not a line comes.
+pub fn stream_with(
+    method: &str,
+    endpoint: &Endpoint,
+    params: Value,
+    cancel: Option<&Cancel>,
+    on_line: &mut dyn FnMut(Value) -> bool,
+) -> Result<()> {
+    let need = Need {
+        method,
+        prio: lane_of(method).1,
+        deadline: Instant::now() + STREAM_CONNECT,
+        cancel,
+    };
+    let mut reader = ask(endpoint, need, params, true)?;
     let mut line = String::new();
     loop {
-        line.clear();
-        if reader
-            .read_line(&mut line)
-            .map_err(|e| opened(endpoint, e))?
-            == 0
-        {
+        read_line(endpoint, need, &mut reader, &mut line)?;
+        if line.is_empty() {
             return Err(HerdrError::Io(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 "stream closed",
@@ -564,26 +536,27 @@ pub fn stream(
     }
 }
 
-/// Read the whole reply body when a method may answer with more than one line
-/// (not used by the current methods; kept for `pane.stream` in the fork).
-#[allow(dead_code)]
-pub fn read_all(mut stream: impl Read) -> std::io::Result<String> {
-    let mut out = String::new();
-    stream.read_to_string(&mut out)?;
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Arc;
+    use crate::bridge::fake;
+    use crate::lanes;
 
     const SHORT: Duration = Duration::from_millis(150);
     const HANG: Duration = Duration::from_millis(1500);
 
-    fn is_timeout(result: &Result<Value>, method: &str) -> bool {
-        matches!(result, Err(HerdrError::Timeout { method: m }) if m == method)
+    /// A server on a machine of its own, behind made-up bridges.
+    fn server(name: &str) -> Endpoint {
+        let at = Endpoint::parse(&format!("dev@{name}.example.com:/{name}")).unwrap();
+        lanes::pretend(&at.machine(), |_, traffic| Ok(fake::link(traffic)));
+        at
+    }
+
+    fn within<'a>(timeout: Duration) -> How<'a> {
+        How {
+            timeout: Some(timeout),
+            ..How::default()
+        }
     }
 
     #[test]
@@ -609,72 +582,129 @@ mod tests {
     }
 
     #[test]
-    fn deadline_returns_work_result_when_it_finishes_in_time() {
-        static SLOTS: Semaphore = Semaphore::new(2);
-        let result = run_with_deadline(&SLOTS, "ping", HANG, || Ok(json!({ "ok": true })));
-        assert_eq!(result.unwrap(), json!({ "ok": true }));
-    }
-
-    #[test]
-    fn deadline_propagates_work_error() {
-        static SLOTS: Semaphore = Semaphore::new(2);
-        let result: Result<Value> = run_with_deadline(&SLOTS, "ping", HANG, || {
-            Err(HerdrError::Shape("boom".into()))
-        });
-        assert!(matches!(result, Err(HerdrError::Shape(m)) if m == "boom"));
-    }
-
-    #[test]
-    fn deadline_returns_timeout_when_work_hangs() {
-        static SLOTS: Semaphore = Semaphore::new(2);
-        let started = Instant::now();
-        let result: Result<Value> = run_with_deadline(&SLOTS, "pane.read", SHORT, || {
-            std::thread::sleep(HANG);
-            Ok(Value::Null)
-        });
-        assert!(is_timeout(&result, "pane.read"), "got {result:?}");
-        assert!(started.elapsed() < HANG, "caller waited for the hung work");
-        assert_eq!(
-            result.unwrap_err().to_string(),
-            "timed out waiting for the server to answer pane.read"
-        );
-    }
-
-    #[test]
-    fn deadline_fails_without_running_work_when_all_slots_are_busy() {
-        static SLOTS: Semaphore = Semaphore::new(1);
-        let held = SLOTS
-            .acquire_until(Instant::now())
-            .expect("fresh semaphore has a slot");
-        let ran = Arc::new(AtomicBool::new(false));
-        let flag = Arc::clone(&ran);
-        let result: Result<Value> = run_with_deadline(&SLOTS, "tab.list", SHORT, move || {
-            flag.store(true, Ordering::SeqCst);
-            Ok(Value::Null)
-        });
-        assert!(is_timeout(&result, "tab.list"), "got {result:?}");
-        assert!(!ran.load(Ordering::SeqCst), "work ran without a slot");
-        drop(held);
-        let result = run_with_deadline(&SLOTS, "tab.list", HANG, || Ok(Value::Null));
-        assert!(result.is_ok(), "slot was not released: {result:?}");
-    }
-
-    #[test]
-    fn abandoned_thread_keeps_its_slot_until_it_exits() {
-        static SLOTS: Semaphore = Semaphore::new(1);
-        let result: Result<Value> = run_with_deadline(&SLOTS, "ping", SHORT, || {
-            std::thread::sleep(HANG);
-            Ok(Value::Null)
-        });
-        assert!(is_timeout(&result, "ping"), "got {result:?}");
-        // Still hanging: the slot is taken.
-        assert!(SLOTS.acquire_until(Instant::now() + SHORT).is_none());
-        // Once the work finishes the thread exits and frees the slot.
-        let slot = SLOTS.acquire_until(Instant::now() + HANG * 4);
+    fn a_call_gets_its_reply_and_a_missing_server_is_named() {
+        let at = server("reply");
+        let v = call(&at, "deck.agent.send", json!({ "bytes": 100 })).unwrap();
+        assert_eq!(v["text"].as_str().unwrap().len(), 100);
+        let gone = Endpoint::parse("dev@reply.example.com:/nothing").unwrap();
+        let err = call(&gone, "ping", json!({})).unwrap_err();
         assert!(
-            slot.is_some(),
-            "slot never came back after the thread exited"
+            matches!(&err, HerdrError::Connect { source, .. }
+                if source.kind() == std::io::ErrorKind::NotFound),
+            "{err:?}"
         );
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn a_call_that_ran_out_frees_its_slot_and_is_not_repeated() {
+        let at = server("late");
+        for _ in 0..30 {
+            let began = Instant::now();
+            let hang = json!({ "hang": true });
+            let err = call_with(&at, "deck.agent.send", hang, within(SHORT / 3)).unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "timed out waiting for the server to answer deck.agent.send"
+            );
+            assert!(began.elapsed() < HANG);
+        }
+        // More than there are slots, and every one is free again.
+        assert_eq!(
+            *call_slots(&at, "deck.agent.send", Prio::P1)
+                .used
+                .lock()
+                .unwrap(),
+            0
+        );
+        assert!(call(&at, "deck.agent.send", json!({})).is_ok());
+        // Some may have been closed before they got there, none came twice.
+        assert!(fake::requests("/late") <= 31);
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn history_takes_no_slot_a_person_needs() {
+        let at = server("slots");
+        let cancel = Cancel::default();
+        let reads: Vec<_> = (0..10)
+            .map(|_| {
+                let (at, cancel) = (at.clone(), cancel.clone());
+                std::thread::spawn(move || {
+                    let how = How {
+                        prio: Some(Prio::P3),
+                        cancel: Some(&cancel),
+                        ..How::default()
+                    };
+                    call_with(&at, "deck.transcript.page", json!({ "hang": true }), how)
+                })
+            })
+            .collect();
+        let began = Instant::now();
+        while fake::requests("/slots") < REMOTE_CALLS[3] && began.elapsed() < HANG * 3 {
+            std::thread::sleep(SHORT / 10);
+        }
+        std::thread::sleep(SHORT);
+        assert_eq!(fake::requests("/slots"), REMOTE_CALLS[3]);
+        for method in ["ping", "deck.agent.send", "pane.list"] {
+            assert!(call_with(&at, method, json!({}), within(HANG)).is_ok());
+        }
+        // The chat changed: those that run and those that wait end together.
+        let began = Instant::now();
+        cancel.cancel();
+        for r in reads {
+            let ended = r.join().unwrap();
+            assert!(
+                matches!(ended, Err(HerdrError::Cancelled { .. })),
+                "{ended:?}"
+            );
+        }
+        assert!(began.elapsed() < HANG);
+        assert_eq!(fake::requests("/slots"), REMOTE_CALLS[3] + 3);
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn archives_git_and_a_copy_do_not_wait_for_each_other() {
+        let at = server("kinds");
+        let chunk = "deck.transfer.export.read";
+        let kinds = ["deck.archive.scan", "deck.uplink.fetch", chunk];
+        for busy in kinds {
+            let prio = lane_of(busy).1;
+            let slots = call_slots(&at, busy, prio);
+            let held: Vec<_> =
+                std::iter::from_fn(|| slots.acquire_until(Instant::now(), None)).collect();
+            assert_eq!(held.len(), REMOTE_CALLS[prio as usize]);
+            for other in kinds.into_iter().filter(|k| *k != busy) {
+                let reply = call_with(&at, other, json!({}), within(HANG));
+                assert!(reply.is_ok(), "{other} beside {busy}");
+            }
+            let same = call_with(&at, busy, json!({}), within(SHORT));
+            assert!(matches!(same, Err(HerdrError::Timeout { .. })));
+        }
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn a_stream_ends_on_its_consumer_and_on_cancel() {
+        let at = server("stream");
+        let mut seen = 0;
+        let lines = json!({ "lines": true });
+        let ended = stream("deck.agent.node", &at, lines, &mut |_| {
+            seen += 1;
+            seen < 3
+        });
+        assert!(ended.is_ok() && seen == 3);
+        let cancel = Cancel::default();
+        let stop = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(SHORT);
+            stop.cancel();
+        });
+        let hang = json!({ "hang": true });
+        let ended = stream_with("deck.agent.chat", &at, hang, Some(&cancel), &mut |_| true);
+        assert!(matches!(ended, Err(HerdrError::Cancelled { .. })));
+        lanes::close(&at.machine());
     }
 
     // --- parse_reply -------------------------------------------------------
@@ -835,10 +865,11 @@ mod tests {
     #[test]
     fn semaphore_blocks_at_capacity_and_wakes_on_release() {
         static SLOTS: Semaphore = Semaphore::new(2);
-        let a = SLOTS.acquire_until(Instant::now()).expect("slot 1");
-        let b = SLOTS.acquire_until(Instant::now()).expect("slot 2");
-        assert!(SLOTS.acquire_until(Instant::now() + SHORT).is_none());
-        let waiter = std::thread::spawn(|| SLOTS.acquire_until(Instant::now() + HANG).is_some());
+        let a = SLOTS.acquire_until(Instant::now(), None).expect("slot 1");
+        let b = SLOTS.acquire_until(Instant::now(), None).expect("slot 2");
+        assert!(SLOTS.acquire_until(Instant::now() + SHORT, None).is_none());
+        let waiter =
+            std::thread::spawn(|| SLOTS.acquire_until(Instant::now() + HANG, None).is_some());
         std::thread::sleep(SHORT);
         drop(a);
         assert!(waiter.join().expect("waiter thread panicked"));

@@ -5,7 +5,9 @@ mod bridge;
 mod endpoint;
 mod harness;
 mod herdr;
+mod lanes;
 mod machine;
+mod node;
 mod quickhacks;
 mod runtime;
 mod servers;
@@ -492,8 +494,9 @@ async fn transcript_read(
     blocking(move || transcript::read_on(&app, server.as_deref(), &session_id, from, tail)).await
 }
 
-/// Whole lines of a session transcript that end at byte `before`, about
-/// `max` bytes of them: the older history the chat loads on demand.
+/// Whole lines of a session transcript that end at byte `before`: a page of
+/// them, or up to `max` bytes of what Deck has already. The older history the
+/// chat loads on demand.
 #[tauri::command]
 async fn transcript_read_before(
     app: AppHandle,
@@ -504,6 +507,19 @@ async fn transcript_read_before(
 ) -> Result<transcript::Chunk, String> {
     blocking(move || transcript::read_before_on(&app, server.as_deref(), &session_id, before, max))
         .await
+}
+
+/// The string (or line) that a `deck_elided` in a transcript's line stands
+/// for: `offset` and `bytes` are its own.
+#[tauri::command]
+async fn transcript_part(
+    app: AppHandle,
+    server: Option<String>,
+    session_id: String,
+    offset: u64,
+    bytes: u64,
+) -> Result<String, String> {
+    blocking(move || transcript::part_on(&app, server.as_deref(), &session_id, offset, bytes)).await
 }
 
 /// Last-modified time (ms since epoch) of each session's transcript on
@@ -592,7 +608,7 @@ async fn transfer_open(
 
 // ---- headless Claude sessions (deck-server) ---------------------------------
 
-/// `deck.agent.<method>` (send, respond, interrupt, set, resume, restart, list) on `server`.
+/// `deck.agent.<method>` (attach, list, main, reports and others) on `server`.
 #[tauri::command]
 async fn agent_call(
     app: AppHandle,
@@ -601,17 +617,6 @@ async fn agent_call(
     params: Value,
 ) -> Result<Value, String> {
     blocking(move || agent::call(&app, server.as_deref(), &method, params)).await
-}
-
-/// Stream a headless pane's events to the webview (`deck://agent`).
-#[tauri::command]
-fn agent_watch(app: AppHandle, server: Option<String>, pane_id: String) {
-    agent::watch(&app, server, pane_id);
-}
-
-#[tauri::command]
-fn agent_unwatch(app: AppHandle, server: Option<String>, pane_id: String) {
-    agent::unwatch(&app, server.as_deref(), &pane_id);
 }
 
 // ---- external links ---------------------------------------------------------
@@ -1017,6 +1022,13 @@ async fn accounts_call(
     blocking(move || accounts::call(&app, server.as_deref(), &method, params)).await
 }
 
+/// The connections to every machine, two for a remote one: state, reason and
+/// traffic of each (`lanes.rs`).
+#[tauri::command]
+fn lanes_get() -> Vec<lanes::LaneInfo> {
+    lanes::lanes()
+}
+
 /// Forward Herdr events to the webview as `herdr://event` until the window dies.
 ///
 /// `Runtime::subscribe` only returns `Ok` when the webview stopped accepting
@@ -1049,6 +1061,17 @@ const BASE_SUBSCRIPTIONS: &[&str] = &[
 /// Fork-only (M1.5): coalesced output notifications with a content revision.
 /// Upstream Herdr rejects the name, so the pump falls back to the base set.
 const OUTPUT_SUBSCRIPTION: &str = "pane.output_changed";
+
+/// What a server with the node stream is asked for: the stream has the rest.
+const NODE_SUBSCRIPTIONS: &[&str] = &[
+    "workspace.focused",
+    "tab.focused",
+    "pane.focused",
+    OUTPUT_SUBSCRIPTION,
+];
+
+/// How long the events wait to hear whether the server has a node stream.
+const WAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn subscription_set(with_output: bool) -> Vec<&'static str> {
     let mut names = BASE_SUBSCRIPTIONS.to_vec();
@@ -1087,18 +1110,40 @@ pub(crate) fn start_event_pump(
                 Err(err) => Err(err),
                 Ok(_) => {
                     let handle = app.clone();
-                    let names = subscription_set(with_output);
+                    let way = app.state::<node::Nodes>().get(&server).map(|node| {
+                        node.reachable();
+                        node.wait_way(WAY_TIMEOUT)
+                    });
+                    let narrow = with_output && way == Some(node::Way::Node);
+                    let names = if narrow {
+                        NODE_SUBSCRIPTIONS.to_vec()
+                    } else {
+                        subscription_set(with_output)
+                    };
+                    // The node stream may come up later than that: then the
+                    // next event is the last of the full set.
+                    let has_stream = |app: &AppHandle| {
+                        let node = app.state::<node::Nodes>().get(&server);
+                        node.is_some_and(|node| node.way() == node::Way::Node)
+                    };
                     let stop_flag = stop.clone();
                     let id = server.clone();
-                    rt.subscribe(&names, &mut |mut event| {
+                    let mut again = false;
+                    let result = rt.subscribe(&names, &mut |mut event| {
                         if stop_flag.load(Ordering::SeqCst) {
                             return false;
                         }
                         if let Some(obj) = event.as_object_mut() {
                             obj.insert("server".into(), Value::String(id.clone()));
                         }
-                        handle.emit("herdr://event", event).is_ok()
-                    })
+                        let heard = handle.emit("herdr://event", event).is_ok();
+                        again = heard && with_output && !narrow && has_stream(&handle);
+                        heard && !again
+                    });
+                    if again {
+                        continue;
+                    }
+                    result
                 }
             };
             if stop.load(Ordering::SeqCst) {
@@ -1215,13 +1260,17 @@ pub fn run() {
             app.manage(servers::Registry::open(&data_dir));
             app.manage(archive::Store::open(&data_dir));
             app.manage(transcript::Watch::default());
-            app.manage(agent::Watches::default());
+            app.manage(node::Nodes::new(
+                &data_dir,
+                std::sync::Arc::new(node::commands::Window(app.handle().clone())),
+            ));
             app.manage(harness::Roots::default());
             app.manage(harness::Classifying::default());
             app.manage(quickhacks::Store::open(&data_dir));
             app.manage(uplink::Store::open(&data_dir));
             transcript::start_poller(app.handle().clone());
             servers::Registry::start(app.handle());
+            app.state::<node::Nodes>().tidy();
             if let Some(window) = app.get_webview_window("main") {
                 let _ = window.set_title("Netrunner Deck");
             }
@@ -1242,6 +1291,7 @@ pub fn run() {
             update_check,
             update_install,
             accounts_call,
+            lanes_get,
             repos_list,
             fs_call,
             machine_call,
@@ -1274,11 +1324,19 @@ pub fn run() {
             uplink_remove,
             transcript_read,
             transcript_read_before,
+            transcript_part,
             transcript_mtimes,
             transcript_watch,
             agent_call,
-            agent_watch,
-            agent_unwatch,
+            node::commands::node_state,
+            node::commands::node_ack,
+            node::commands::node_told,
+            node::commands::node_dir,
+            node::commands::node_ask,
+            node::commands::node_command,
+            node::commands::chat_open,
+            node::commands::chat_close,
+            node::commands::chat_ack,
             servers::servers_list,
             servers::servers_scan,
             servers::servers_seen,
@@ -1294,10 +1352,11 @@ pub fn run() {
         ])
         .build(tauri::generate_context!())
         .expect("error while building Netrunner Deck")
-        .run(|_, event| {
+        .run(|app, event| {
             // SSH tunnels are child processes: they must not outlive Deck.
             if let tauri::RunEvent::Exit = event {
-                endpoint::close_all();
+                app.state::<node::Nodes>().stop_all();
+                lanes::close_all();
             }
         });
 }

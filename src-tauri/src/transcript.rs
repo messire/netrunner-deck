@@ -8,22 +8,32 @@
 //! screen scraping: the conversation itself.
 //!
 //! The transcript lives on the machine the agent runs on, so it is asked
-//! for where the pane is: a server that serves transcripts (deck-server's
-//! `deck.transcript.read` / `deck.transcript.stat`) is asked over the same
-//! connection as everything else, local or remote. Only a local server
-//! without them (stock Herdr) falls back to reading the file here.
+//! for where the pane is: a server that serves transcripts is asked over the
+//! same connection as everything else, local or remote: in pages
+//! (`deck.transcript.page`; long strings stay out of them and come with
+//! [`part_on`] when somebody looks), an older deck-server with
+//! `deck.transcript.read`. Only a local server without either (stock Herdr)
+//! falls back to reading the file here.
 
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::PathBuf;
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
+
+use crate::bridge::Cancel;
+use crate::herdr::HerdrError;
+use crate::lanes::Prio;
+use crate::runtime::How;
+use crate::transcript_cache::{self as cache, Copy, Page, Place};
 
 pub const EVENT: &str = "deck://transcript";
 const POLL: Duration = Duration::from_millis(250);
-/// Longest single read; a very large tail is served in several calls.
+/// Longest single read.
 const MAX_CHUNK: u64 = 4 * 1024 * 1024;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,8 +44,21 @@ pub struct Chunk {
     pub start: u64,
     /// Byte offset after the last complete line; pass it back as `from`.
     pub end: u64,
-    /// File length at read time; `end < len` means more is already there.
+    /// File length at read time.
     pub len: u64,
+    /// There are more lines in the direction asked for: read on from there.
+    #[serde(default)]
+    pub more: bool,
+    /// The file is another one than that of the offset asked with: these are
+    /// its last lines, and nothing shown before belongs to it.
+    #[serde(default)]
+    pub reset: bool,
+    /// Deck's own copy, the server was not asked: read on from `end` for what
+    /// was written since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stale: bool,
+    /// JSON each. What was too long for a page is `{"deck_elided": {offset,
+    /// bytes, kind}}`, in place of a string or (`kind` "line") of a whole line.
     pub lines: Vec<String>,
 }
 
@@ -49,20 +72,94 @@ struct Watched {
     len: u64,
 }
 
+/// What a server lacks of `deck.transcript.*`.
+#[derive(Clone, Copy, PartialEq)]
+enum Lacks {
+    /// An older deck-server: `page` and `part`.
+    Pages,
+    /// Stock Herdr: all of it.
+    Everything,
+}
+
 #[derive(Default)]
 pub struct Watch {
     inner: Mutex<Option<Watched>>,
     /// Servers that answered `deck.transcript.*` with "unknown method", and when.
-    unsupported: Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    lacks: Mutex<HashMap<String, (Lacks, Instant)>>,
+    reads: Reads,
+    unasked: Unasked,
 }
 
-/// How long a server's "no transcripts here" is believed (it may update itself).
-const UNSUPPORTED_FOR: Duration = Duration::from_secs(120);
+/// Which conversation a read is of: its server and its id.
+type Of = (String, String);
+
+/// The reads that run, by conversation: they end when another one comes on
+/// screen, whose first page would else wait behind them.
+#[derive(Default)]
+struct Reads(Mutex<HashMap<Of, Cancel>>);
+
+impl Reads {
+    fn of(&self, server: Option<&str>, id: &str) -> Cancel {
+        let of = (server.unwrap_or("").to_string(), id.to_string());
+        lock(&self.0).entry(of).or_default().clone()
+    }
+
+    /// Only the reads of this conversation go on.
+    fn only(&self, server: Option<&str>, id: &str) {
+        lock(&self.0).retain(|of, cancel| {
+            let same = of.0 == server.unwrap_or("") && of.1 == id;
+            if !same {
+                cancel.cancel();
+            }
+            same
+        });
+    }
+}
+
+/// The chat that was last shown from Deck's copy, and where that ended. The
+/// first look at its transcript compares with this: nothing else would tell
+/// the view what was written before that look.
+#[derive(Default)]
+struct Unasked(Mutex<Option<(Of, u64)>>);
+
+impl Unasked {
+    fn note(&self, server: Option<&str>, id: &str, end: u64) {
+        let of = (server.unwrap_or("").to_string(), id.to_string());
+        *lock(&self.0) = Some((of, end));
+    }
+
+    /// Whether a transcript that is `len` long now is not what was shown. Once.
+    fn differs(&self, server: Option<&str>, id: &str, len: u64) -> bool {
+        let mut noted = lock(&self.0);
+        let of_it = noted.take_if(|(of, _)| of.0 == server.unwrap_or("") && of.1 == id);
+        of_it.is_some_and(|(_, end)| end != len)
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// How long a server's "no such method" is believed (it may update itself).
+const LACKS_FOR: Duration = Duration::from_secs(120);
 
 /// The server answered that it has no such method (stock Herdr).
-fn is_unknown_method(err: &crate::herdr::HerdrError) -> bool {
-    matches!(err, crate::herdr::HerdrError::Api { message, .. }
+fn is_unknown_method(err: &HerdrError) -> bool {
+    matches!(err, HerdrError::Api { message, .. }
         if message.contains("deck.transcript") || message.contains("unknown variant") || message.contains("unknown method"))
+}
+
+fn lacks(app: &AppHandle, server: Option<&str>) -> Option<Lacks> {
+    let watch = app.state::<Watch>();
+    let known = lock(&watch.lacks).get(server.unwrap_or("")).copied();
+    known
+        .filter(|(_, at)| at.elapsed() < LACKS_FOR)
+        .map(|(what, _)| what)
+}
+
+fn note_lacks(app: &AppHandle, server: Option<&str>, what: Lacks) {
+    let server = server.unwrap_or("").to_string();
+    lock(&app.state::<Watch>().lacks).insert(server, (what, Instant::now()));
 }
 
 /// Where a server's transcripts come from.
@@ -75,43 +172,29 @@ enum Source {
 
 fn source(app: &AppHandle, server: Option<&str>) -> Result<Source, String> {
     let rt = crate::servers::runtime_for(app, server)?;
-    let key = server.unwrap_or("").to_string();
-    let known_bad = app
-        .state::<Watch>()
-        .unsupported
-        .lock()
-        .ok()
-        .and_then(|m| m.get(&key).map(|at| at.elapsed() < UNSUPPORTED_FOR))
-        .unwrap_or(false);
-    if known_bad {
-        return if rt.is_remote() {
-            Err(not_served())
-        } else {
-            Ok(Source::Local)
-        };
+    if lacks(app, server) != Some(Lacks::Everything) {
+        return Ok(Source::Server(rt));
     }
-    Ok(Source::Server(rt))
+    if rt.is_remote() {
+        Err(not_served())
+    } else {
+        Ok(Source::Local)
+    }
 }
 
 fn not_served() -> String {
     "this server does not serve transcripts (deck-server does); the chat view of a remote machine needs it".into()
 }
 
-/// Remember that `server` has no transcript methods.
-fn mark_unsupported(app: &AppHandle, server: Option<&str>) {
-    if let Ok(mut m) = app.state::<Watch>().unsupported.lock() {
-        m.insert(server.unwrap_or("").to_string(), std::time::Instant::now());
-    }
+/// Deck's copy of a transcript (`transcript_cache.rs`).
+fn copy_of(app: &AppHandle, server: Option<&str>, id: &str) -> Option<Copy> {
+    let root = app.path().app_cache_dir().ok()?.join(cache::FOLDER);
+    Copy::new(&root, server, id)
 }
 
-/// Where Deck keeps its copies of the transcripts it has shown
-/// (`transcript_cache.rs`).
-fn cache_root(app: &AppHandle) -> Option<PathBuf> {
-    Some(app.path().app_cache_dir().ok()?.join("transcripts"))
-}
-
-/// [`read`] wherever the pane's server keeps the transcript, through Deck's
-/// local copy of it: a tail read sends only what is new since the last time.
+/// The lines from byte `from` on, or the last ones, about `tail` bytes, from
+/// wherever the pane's server keeps the transcript, through Deck's copy of it.
+/// The last lines come from the copy alone when it has some ([`Chunk::stale`]).
 pub fn read_on(
     app: &AppHandle,
     server: Option<&str>,
@@ -119,15 +202,26 @@ pub fn read_on(
     from: Option<u64>,
     tail: Option<u64>,
 ) -> Result<Chunk, String> {
-    served(app, server, session_id, |cache, fetch| match (from, tail) {
-        (Some(f), _) => crate::transcript_cache::after(cache, session_id, f, fetch),
-        (None, Some(t)) => crate::transcript_cache::tail(cache, session_id, t, fetch),
-        (None, None) => fetch(None, None),
-    })
+    let chunk = served(
+        app,
+        server,
+        session_id,
+        Prio::P1,
+        0,
+        |copy, fetch| match from {
+            Some(from) => cache::after(copy, session_id, from, fetch),
+            None => cache::tail(copy, session_id, tail.unwrap_or(u64::MAX), fetch),
+        },
+    )?;
+    if chunk.stale {
+        let watch = app.state::<Watch>();
+        watch.unasked.note(server, session_id, chunk.end);
+    }
+    Ok(chunk)
 }
 
-/// Up to about `max` bytes of whole lines that end at `before`: the history
-/// above what the chat shows (`start == 0`: the transcript's beginning).
+/// Whole lines that end at `before`: a page, or up to `max` bytes of what
+/// Deck has already (`start == 0`: the transcript's beginning).
 pub fn read_before_on(
     app: &AppHandle,
     server: Option<&str>,
@@ -135,57 +229,158 @@ pub fn read_before_on(
     before: u64,
     max: u64,
 ) -> Result<Chunk, String> {
-    served(app, server, session_id, |cache, fetch| {
-        crate::transcript_cache::older(cache, session_id, before, max, fetch)
+    served(app, server, session_id, Prio::P3, max, |copy, fetch| {
+        cache::older(copy, session_id, before, max, fetch)
     })
 }
 
 /// Run `op` against the transcript's source: the server (with Deck's copy),
-/// or this machine's files for a local server that does not serve them.
+/// or this machine's files for a local server that does not serve them. A
+/// server that is not connected leaves what the copy has.
+/// `max`: see [`cache::page_of_read`].
 fn served(
     app: &AppHandle,
     server: Option<&str>,
     session_id: &str,
-    op: impl Fn(
-        Option<&crate::transcript_cache::Cache>,
-        &mut crate::transcript_cache::Fetch,
-    ) -> Result<Chunk, String>,
+    prio: Prio,
+    max: u64,
+    op: impl Fn(Option<&Copy>, &mut cache::Fetch) -> Result<Chunk, String>,
 ) -> Result<Chunk, String> {
-    if let Source::Server(rt) = source(app, server)? {
-        let cache = cache_root(app).map(|root| crate::transcript_cache::Cache::new(&root, server));
-        let mut unknown = false;
-        // A local server that says "nothing there" for a transcript this
-        // machine has (a deck-server on Windows started without HOME, before
-        // it looked in USERPROFILE): read the file here instead. Seen on the
-        // server's own answer, not on what Deck's copy makes of it.
-        let here = !rt.is_remote() && find_transcript(session_id).is_some();
-        let mut blind = false;
-        let result = op(cache.as_ref(), &mut |from, tail| match rt
-            .transcript_read(session_id, from, tail)
-        {
-            Ok(v) => {
-                let chunk: Chunk =
-                    serde_json::from_value(v).map_err(|e| format!("transcript reply: {e}"))?;
-                blind |= here && chunk.len == 0;
-                Ok(chunk)
+    let copy = copy_of(app, server, session_id);
+    let source = match source(app, server) {
+        Ok(source) => source,
+        Err(err) => return op(copy.as_ref(), &mut |_| Err(err.clone())),
+    };
+    if let Source::Server(rt) = source {
+        let cancel = app.state::<Watch>().reads.of(server, session_id);
+        let how = How {
+            prio: Some(prio),
+            cancel: Some(&cancel),
+            ..How::default()
+        };
+        let mut asked = Asked {
+            call: &|method, params| rt.call_with(method, params, how),
+            session_id,
+            max,
+            pages: lacks(app, server).is_none(),
+            nothing: false,
+            // A local server that says "nothing there" for a transcript this
+            // machine has (a deck-server on Windows started without HOME,
+            // before it looked in USERPROFILE): the file is read here instead.
+            here: !rt.is_remote() && find_transcript(session_id).is_some(),
+        };
+        let had_pages = asked.pages;
+        let result = op(copy.as_ref(), &mut |place| asked.page(place));
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
+        if !asked.nothing {
+            if had_pages && !asked.pages {
+                note_lacks(app, server, Lacks::Pages);
             }
-            Err(err) => {
-                unknown |= is_unknown_method(&err);
-                Err(err.to_string())
-            }
-        });
-        if !unknown && !blind {
             return result;
         }
-        mark_unsupported(app, server);
+        note_lacks(app, server, Lacks::Everything);
         if rt.is_remote() {
             return Err(not_served());
         }
     }
-    op(None, &mut |from, tail| read(session_id, from, tail))
+    op(None, &mut |place| {
+        cache::page_of_read(place, max, &mut |from, tail| read(session_id, from, tail))
+    })
 }
 
-type Stats = std::collections::HashMap<String, (u64, u64)>;
+/// A call to a transcript's server.
+type Call<'a> = dyn Fn(&str, Value) -> Result<Value, HerdrError> + 'a;
+
+/// One transcript asked of its server.
+struct Asked<'a> {
+    call: &'a Call<'a>,
+    session_id: &'a str,
+    max: u64,
+    /// It has `deck.transcript.page`, as far as is known.
+    pages: bool,
+    /// It has no transcripts, or does not find this one, which is `here`.
+    nothing: bool,
+    here: bool,
+}
+
+impl Asked<'_> {
+    fn page(&mut self, place: Place) -> Result<Page, String> {
+        if self.pages {
+            let mut params = json!({ "session_id": self.session_id });
+            match place {
+                Place::Newest => {}
+                Place::Before(at) => params["before"] = at.into(),
+                Place::After(at) => params["after"] = at.into(),
+            }
+            match (self.call)("deck.transcript.page", params) {
+                Err(err) if is_unknown_method(&err) => self.pages = false,
+                reply => {
+                    let page: Page = parsed(reply)?;
+                    self.nothing |= self.here && page.len == 0;
+                    return Ok(page);
+                }
+            }
+        }
+        let max = self.max;
+        cache::page_of_read(place, max, &mut |from, tail| {
+            let params = json!({ "session_id": self.session_id, "from": from, "tail": tail });
+            let reply = (self.call)("deck.transcript.read", params);
+            self.nothing |= reply.as_ref().is_err_and(is_unknown_method);
+            let chunk: Chunk = parsed(reply)?;
+            self.nothing |= self.here && chunk.len == 0;
+            Ok(chunk)
+        })
+    }
+}
+
+fn parsed<T: serde::de::DeserializeOwned>(reply: Result<Value, HerdrError>) -> Result<T, String> {
+    let reply = reply.map_err(|err| err.to_string())?;
+    serde_json::from_value(reply).map_err(|e| format!("transcript reply: {e}"))
+}
+
+/// What a page left out, whole: the value of the string (or the text of the
+/// line) that `deck_elided` stands for.
+pub fn part_on(
+    app: &AppHandle,
+    server: Option<&str>,
+    session_id: &str,
+    offset: u64,
+    bytes: u64,
+) -> Result<String, String> {
+    let rt = crate::servers::runtime_for(app, server)?;
+    let cancel = app.state::<Watch>().reads.of(server, session_id);
+    let how = How {
+        cancel: Some(&cancel),
+        ..How::default()
+    };
+    let call = |method: &str, params: Value| rt.call_with(method, params, how);
+    whole_part(&call, session_id, offset, bytes)
+}
+
+fn whole_part(call: &Call, session_id: &str, offset: u64, bytes: u64) -> Result<String, String> {
+    #[derive(Deserialize)]
+    struct Part {
+        text: String,
+        next: Option<u64>,
+    }
+    let mut whole = String::new();
+    let mut from = 0;
+    loop {
+        let params = json!({
+            "session_id": session_id, "offset": offset, "bytes": bytes, "from": from,
+        });
+        let part: Part = parsed(call("deck.transcript.part", params))?;
+        whole.push_str(&part.text);
+        match part.next {
+            Some(next) if next > from => from = next,
+            _ => return Ok(whole),
+        }
+    }
+}
+
+type Stats = HashMap<String, (u64, u64)>;
 
 /// `(len, mtime_ms)` of each session's transcript on its server; `None` when
 /// a local server does not serve them (read the files here).
@@ -213,13 +408,13 @@ fn stat_on(
                     out.get(id).is_none_or(|(len, _)| *len == 0) && find_transcript(id).is_some()
                 });
             if blind {
-                mark_unsupported(app, server);
+                note_lacks(app, server, Lacks::Everything);
                 return Ok(None);
             }
             Ok(Some(out))
         }
         Err(err) if is_unknown_method(&err) => {
-            mark_unsupported(app, server);
+            note_lacks(app, server, Lacks::Everything);
             if rt.is_remote() {
                 Err(not_served())
             } else {
@@ -235,7 +430,7 @@ pub fn mtimes_on(
     app: &AppHandle,
     server: Option<&str>,
     session_ids: &[String],
-) -> Result<std::collections::HashMap<String, u64>, String> {
+) -> Result<HashMap<String, u64>, String> {
     match stat_on(app, server, session_ids)? {
         Some(m) => Ok(m.into_iter().map(|(id, (_, ms))| (id, ms)).collect()),
         None => Ok(mtimes(session_ids)),
@@ -270,7 +465,7 @@ pub fn find_transcript(session_id: &str) -> Option<PathBuf> {
 }
 
 /// Modified time in ms since the epoch for each session that has a transcript.
-pub fn mtimes(session_ids: &[String]) -> std::collections::HashMap<String, u64> {
+pub fn mtimes(session_ids: &[String]) -> HashMap<String, u64> {
     session_ids
         .iter()
         .filter_map(|id| {
@@ -297,6 +492,9 @@ pub fn read(session_id: &str, from: Option<u64>, tail: Option<u64>) -> Result<Ch
             start: 0,
             end: 0,
             len: 0,
+            more: false,
+            reset: false,
+            stale: false,
             lines: Vec::new(),
         });
     };
@@ -341,6 +539,9 @@ pub fn read(session_id: &str, from: Option<u64>, tail: Option<u64>) -> Result<Ch
         start,
         end,
         len,
+        more: false,
+        reset: false,
+        stale: false,
         lines,
     })
 }
@@ -356,6 +557,7 @@ pub fn watch(
     let next = match session_id {
         None => None,
         Some(id) => {
+            app.state::<Watch>().reads.only(server.as_deref(), &id);
             let local = matches!(source(app, server.as_deref())?, Source::Local);
             let (file, len) = if local {
                 let path = find_transcript(&id);
@@ -396,10 +598,10 @@ const SERVER_POLL: Duration = Duration::from_secs(1);
 /// extra crate; 250 ms is well under Claude Code's own write cadence.
 pub fn start_poller(app: AppHandle) {
     std::thread::spawn(move || {
-        if let Some(root) = cache_root(&app) {
-            crate::transcript_cache::prune(&root);
+        if let Ok(dir) = app.path().app_cache_dir() {
+            cache::prune(&dir);
         }
-        let mut server_polled = std::time::Instant::now();
+        let mut server_polled = Instant::now();
         loop {
             std::thread::sleep(POLL);
             if let Some((id, len)) = poll_once(&app, &mut server_polled) {
@@ -410,7 +612,7 @@ pub fn start_poller(app: AppHandle) {
 }
 
 /// One look at the watched transcript: `Some((id, len))` when it grew.
-fn poll_once(app: &AppHandle, server_polled: &mut std::time::Instant) -> Option<(String, u64)> {
+fn poll_once(app: &AppHandle, server_polled: &mut Instant) -> Option<(String, u64)> {
     let state = app.state::<Watch>();
     let mut guard = state.inner.lock().ok()?;
     let w = guard.as_mut()?;
@@ -423,7 +625,10 @@ fn poll_once(app: &AppHandle, server_polled: &mut std::time::Instant) -> Option<
             .and_then(|p| std::fs::metadata(p).ok())
             .map(|m| m.len())
             .unwrap_or(w.len);
-        if len == w.len {
+        // (Without a file nothing can be said of what was shown.)
+        let unasked = &state.unasked;
+        let differs = path.is_some() && unasked.differs(w.server.as_deref(), &w.id, len);
+        if len == w.len && !differs {
             return None;
         }
         w.len = len;
@@ -432,7 +637,7 @@ fn poll_once(app: &AppHandle, server_polled: &mut std::time::Instant) -> Option<
     if server_polled.elapsed() < SERVER_POLL {
         return None;
     }
-    *server_polled = std::time::Instant::now();
+    *server_polled = Instant::now();
     let (server, id) = (w.server.clone(), w.id.clone());
     // No lock across the call: it is a round trip to the server.
     drop(guard);
@@ -451,7 +656,8 @@ fn poll_once(app: &AppHandle, server_polled: &mut std::time::Instant) -> Option<
         }
         Err(_) => return None,
     };
-    let grew = w.len != UNKNOWN_LEN && w.len != len;
+    let differs = state.unasked.differs(server.as_deref(), &id, len);
+    let grew = differs || (w.len != UNKNOWN_LEN && w.len != len);
     w.len = len;
     grew.then_some((id, len))
 }
@@ -459,6 +665,7 @@ fn poll_once(app: &AppHandle, server_polled: &mut std::time::Instant) -> Option<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
 
     #[test]
     fn tail_read_is_line_aligned_and_resumable() {
@@ -490,5 +697,133 @@ mod tests {
         let more = read(id, Some(whole.end), None).unwrap();
         assert_eq!(more.lines, vec!["{\"partial\":4}"]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    const ID: &str = "7f0cff8f-729c-4907-b694-6f5ace18360e";
+
+    #[test]
+    fn only_the_conversation_on_screen_is_read_on() {
+        let reads = Reads::default();
+        let (a, b) = (reads.of(None, "a"), reads.of(None, "b"));
+        let elsewhere = reads.of(Some("node"), "b");
+        reads.only(None, "b");
+        assert!(a.is_cancelled() && elsewhere.is_cancelled());
+        assert!(!b.is_cancelled());
+        // Opened again it is read again.
+        assert!(!reads.of(None, "a").is_cancelled());
+    }
+
+    /// Whichever comes first, the look or the copy.
+    #[test]
+    fn what_came_after_the_copy_is_told_once() {
+        let unasked = Unasked::default();
+        assert!(!unasked.differs(None, "a", 900));
+        unasked.note(None, "a", 700);
+        // Another chat, or the same id elsewhere.
+        assert!(!unasked.differs(None, "b", 900));
+        assert!(!unasked.differs(Some("node"), "a", 900));
+        assert!(unasked.differs(None, "a", 900));
+        assert!(!unasked.differs(None, "a", 900));
+        unasked.note(None, "a", 900);
+        assert!(!unasked.differs(None, "a", 900));
+    }
+
+    #[test]
+    fn only_a_copy_says_that_it_is_stale() {
+        let chunk = read("00000000-0000-0000-0000-000000000000", None, None).unwrap();
+        assert!(json!(chunk).get("stale").is_none());
+        let stale = Chunk {
+            stale: true,
+            ..chunk
+        };
+        assert_eq!(json!(stale)["stale"], true);
+    }
+
+    fn asked<'a>(call: &'a Call<'a>) -> Asked<'a> {
+        Asked {
+            call,
+            session_id: ID,
+            max: 0,
+            pages: true,
+            nothing: false,
+            here: false,
+        }
+    }
+
+    fn unknown(method: &str, message: &str) -> HerdrError {
+        HerdrError::Api {
+            method: method.into(),
+            message: message.into(),
+        }
+    }
+
+    #[test]
+    fn a_server_with_pages_is_asked_for_pages() {
+        let mut asked = asked(&|method, params| {
+            assert_eq!(method, "deck.transcript.page");
+            assert_eq!(params["before"], 700);
+            Ok(json!({
+                "session_id": ID, "path": "/p", "len": 900, "start": 0, "end": 700,
+                "more": false, "lines": [{ "o": 0, "n": 700, "t": "{}" }],
+            }))
+        });
+        let page = asked.page(Place::Before(700)).unwrap();
+        assert_eq!((page.start, page.end, page.lines.len()), (0, 700, 1));
+        assert!(asked.pages && !asked.nothing);
+        // The same answer for a transcript this machine has, but empty.
+        asked.call =
+            &|_, _| Ok(json!({ "len": 0, "start": 0, "end": 0, "more": false, "lines": [] }));
+        asked.here = true;
+        asked.page(Place::Newest).unwrap();
+        assert!(asked.nothing);
+    }
+
+    #[test]
+    fn an_older_server_is_asked_once_for_pages_and_then_for_reads() {
+        let methods = RefCell::new(Vec::new());
+        let call = |method: &str, params: Value| {
+            methods.borrow_mut().push(method.to_string());
+            if method != "deck.transcript.read" {
+                return Err(unknown(method, &format!("unknown method {method}")));
+            }
+            let (start, lines) = match params["from"].as_u64() {
+                Some(0) => (0, vec!["{\"a\":1}"]),
+                _ => (8, Vec::new()),
+            };
+            Ok(json!({
+                "session_id": ID, "path": "/p", "len": 8, "start": start, "end": 8, "lines": lines,
+            }))
+        };
+        let mut asked = asked(&call);
+        for _ in 0..2 {
+            let page = asked.page(Place::Newest).unwrap();
+            assert_eq!((page.start, page.end, page.lines.len()), (0, 8, 1));
+        }
+        assert!(!asked.pages && !asked.nothing);
+        let pages = |m: &&String| *m == "deck.transcript.page";
+        assert_eq!(methods.borrow().iter().filter(pages).count(), 1);
+        // Stock Herdr knows neither.
+        asked.call = &|method, _| Err(unknown(method, "unknown variant `deck.x`"));
+        asked.pages = true;
+        assert!(asked.page(Place::Newest).is_err());
+        assert!(asked.nothing);
+    }
+
+    #[test]
+    fn a_part_comes_whole() {
+        let call = |method: &str, params: Value| {
+            assert_eq!(method, "deck.transcript.part");
+            assert_eq!(
+                (&params["offset"], &params["bytes"]),
+                (&json!(40), &json!(9))
+            );
+            Ok(match params["from"].as_u64().unwrap() {
+                0 => json!({ "text": "abc", "next": 3, "total": 7 }),
+                3 => json!({ "text": "def", "next": 6, "total": 7 }),
+                _ => json!({ "text": "g", "next": null, "total": 7 }),
+            })
+        };
+        let whole = whole_part(&call, ID, 40, 9);
+        assert_eq!(whole.unwrap(), "abcdefg");
     }
 }

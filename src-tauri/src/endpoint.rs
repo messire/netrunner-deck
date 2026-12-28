@@ -15,24 +15,21 @@
 //!   the bridge is `ssh host deck-server bridge`, with the user's own
 //!   OpenSSH setup (keys, agent, `~/.ssh/config`, `known_hosts`).
 //!
-//! One bridge per machine carries every connection to every server on it.
-//! Everything above this module (calls, deadlines, the event stream, the
+//! A machine's bridges (two over ssh, `lanes.rs`) carry every connection to
+//! every server on it. Everything above this module (calls, deadlines, the event stream, the
 //! registry) sees only [`Endpoint`] and [`Stream`].
 
-use std::collections::HashMap;
 use std::io;
 use std::path::PathBuf;
 use std::process::Stdio;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
-use crate::bridge::{Link, StartError};
+use crate::bridge::{Link, Open, StartError, Traffic};
+use crate::lanes::{self, Lane, Need};
 
 /// How long a bridge may take to come up (SSH authentication included).
 const BRIDGE_START: Duration = Duration::from_secs(20);
-/// After a bridge failed to start, wait this long before trying again so a
-/// down host is not dialled for every call.
-const BRIDGE_RETRY: Duration = Duration::from_secs(10);
 /// One remote listing of server sockets (discovery).
 const LIST_TIMEOUT: Duration = Duration::from_secs(20);
 
@@ -238,11 +235,17 @@ impl Endpoint {
         }
     }
 
-    /// Open one connection to the server: a new channel of its machine's
-    /// bridge (started when needed). `read_timeout` bounds each read; `None`
-    /// blocks forever, which the long-lived event stream needs.
-    pub fn connect(&self, read_timeout: Option<Duration>) -> io::Result<Stream> {
-        link(&self.machine())?.open(&self.socket(), read_timeout)
+    /// Open one connection to the server for `need`: a new channel in its
+    /// machine's lane, which comes up when needed. The deadline of `need` is
+    /// for that; the channel's reads end at it too, unless `forever`.
+    pub fn connect(&self, need: Need, forever: bool) -> io::Result<Stream> {
+        let how = Open {
+            prio: need.prio as u8,
+            stream: lanes::is_stream(need.method),
+            deadline: (!forever).then_some(need.deadline),
+            cancel: need.cancel,
+        };
+        lanes::link(&self.machine(), need)?.open(&self.socket(), how)
     }
 }
 
@@ -292,30 +295,50 @@ fn ssh_program() -> PathBuf {
     PathBuf::from("ssh")
 }
 
-/// `ssh` with the options every Deck connection uses: never prompt (there is
-/// no console), keep the session alive, accept a first-seen host key but
-/// never a changed one.
-fn ssh_command(host: &SshHost) -> std::process::Command {
+/// The options every Deck connection uses: never prompt (there is no
+/// console), keep the session alive, accept a first-seen host key but never a
+/// changed one.
+const SSH_OPTIONS: [&str; 11] = [
+    "-T",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "ConnectTimeout=10",
+    "-o",
+    "ServerAliveInterval=15",
+    "-o",
+    "ServerAliveCountMax=3",
+    "-o",
+    "StrictHostKeyChecking=accept-new",
+];
+
+/// `feed` never shares the TCP connection of a master the user has set up:
+/// both lanes would end in one.
+const OWN_CONNECTION: [&str; 4] = ["-o", "ControlMaster=no", "-o", "ControlPath=none"];
+
+/// `ssh`'s arguments up to the remote command.
+fn ssh_args(host: &SshHost, lane: Lane) -> Vec<String> {
+    let own: &[&str] = match lane {
+        Lane::Talk => &[],
+        Lane::Feed => &OWN_CONNECTION,
+    };
+    let mut args: Vec<String> = SSH_OPTIONS
+        .iter()
+        .chain(own)
+        .map(|a| a.to_string())
+        .collect();
+    args.extend(host.args());
+    args
+}
+
+fn ssh_command(host: &SshHost, lane: Lane) -> std::process::Command {
     let mut cmd = crate::archive::quiet_command(ssh_program());
-    cmd.args([
-        "-T",
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "ConnectTimeout=10",
-        "-o",
-        "ServerAliveInterval=15",
-        "-o",
-        "ServerAliveCountMax=3",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-    ]);
+    cmd.args(ssh_args(host, lane));
     cmd.stdin(Stdio::null());
-    cmd.args(host.args());
     cmd
 }
 
-// ---- one bridge per machine -------------------------------------------------------
+// ---- machines ---------------------------------------------------------------------
 
 /// A machine with servers on it: this one, or an SSH host.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -325,26 +348,24 @@ pub enum Machine {
 }
 
 impl Machine {
-    fn name(&self) -> String {
+    pub fn name(&self) -> String {
         match self {
             Machine::Local => "this machine".into(),
             Machine::Ssh(h) => h.key(),
         }
     }
 
-    /// Start this machine's bridge: in Deck's own process for this
+    /// Start a bridge of this machine: in Deck's own process for this
     /// machine, `ssh host deck-server bridge` for another one.
-    fn start_bridge(&self) -> io::Result<Arc<Link>> {
+    pub fn start_bridge(&self, lane: Lane, traffic: Arc<Traffic>) -> Result<Arc<Link>, StartError> {
         match self {
-            Machine::Local => crate::bridge::start_local(BRIDGE_START),
+            Machine::Local => {
+                crate::bridge::start_local(traffic, BRIDGE_START).map_err(StartError::Failed)
+            }
             Machine::Ssh(host) => {
-                let mut cmd = ssh_command(host);
+                let mut cmd = ssh_command(host, lane);
                 cmd.arg(REMOTE_BRIDGE);
-                match crate::bridge::start_process(cmd, &host.key(), BRIDGE_START) {
-                    Ok(link) => Ok(link),
-                    Err(StartError::NoBridge(why)) => Err(io::Error::other(why)),
-                    Err(StartError::Failed(err)) => Err(err),
-                }
+                crate::bridge::start_process(cmd, &host.key(), traffic, BRIDGE_START)
             }
         }
     }
@@ -354,95 +375,6 @@ impl Machine {
 /// the user (`~/.local/bin`; a non-login shell may not have it on PATH).
 const REMOTE_BRIDGE: &str =
     "exec \"$(command -v deck-server || echo \"$HOME/.local/bin/deck-server\")\" bridge";
-
-#[derive(Default)]
-struct Slot {
-    link: Option<Arc<Link>>,
-    failed: Option<(Instant, String)>,
-}
-
-type Slots = Mutex<HashMap<Machine, Arc<Mutex<Slot>>>>;
-
-fn slots() -> &'static Slots {
-    static SLOTS: std::sync::OnceLock<Slots> = std::sync::OnceLock::new();
-    SLOTS.get_or_init(Default::default)
-}
-
-/// The bridge of `machine`, started when needed. A failure is remembered
-/// for [`BRIDGE_RETRY`] so a down host is not dialled on every call.
-fn link(machine: &Machine) -> io::Result<Arc<Link>> {
-    let slot = slots()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .entry(machine.clone())
-        .or_default()
-        .clone();
-    let mut slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(link) = &slot.link {
-        if link.alive() {
-            return Ok(link.clone());
-        }
-        tracing::warn!(machine = %machine.name(), "bridge ended; restarting");
-        slot.link = None;
-    }
-    if let Some((at, why)) = &slot.failed {
-        if at.elapsed() < BRIDGE_RETRY {
-            return Err(io::Error::new(io::ErrorKind::NotConnected, why.clone()));
-        }
-    }
-    let started = machine.start_bridge();
-    match started {
-        Ok(link) => {
-            tracing::info!(machine = %machine.name(), "bridge up");
-            slot.link = Some(link.clone());
-            slot.failed = None;
-            Ok(link)
-        }
-        Err(err) => {
-            slot.failed = Some((Instant::now(), err.to_string()));
-            Err(err)
-        }
-    }
-}
-
-/// Stop `machine`'s bridge (no connected server is left on it); its open
-/// channels end, event streams too.
-pub fn close(machine: &Machine) {
-    let slot = slots()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(machine);
-    if let Some(slot) = slot {
-        if let Some(link) = slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .link
-            .take()
-        {
-            link.kill();
-        }
-    }
-}
-
-/// Stop every bridge (Deck is exiting; the children would outlive it).
-pub fn close_all() {
-    let all: Vec<_> = slots()
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .drain()
-        .map(|(_, v)| v)
-        .collect();
-    for slot in all {
-        if let Some(link) = slot
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .link
-            .take()
-        {
-            link.kill();
-        }
-    }
-}
 
 /// The remote shell snippet that lists the server sockets on a host, one
 /// absolute path per line: the root and every named session of each app dir
@@ -457,7 +389,7 @@ fn list_script() -> String {
 
 /// The server sockets on `host` (discovery over SSH). One short SSH session.
 pub fn list_remote(host: &SshHost) -> Result<Vec<String>, String> {
-    let mut cmd = ssh_command(host);
+    let mut cmd = ssh_command(host, Lane::Talk);
     cmd.arg(list_script());
     cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
     let child = cmd
@@ -608,6 +540,22 @@ mod tests {
     }
 
     #[test]
+    fn both_lanes_check_the_host_key_and_only_feed_has_its_own_connection() {
+        let host = h(Some("dev"), "build-box.example.com", Some(2222));
+        let talk = "-T -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 \
+                    -o ServerAliveCountMax=3 -o StrictHostKeyChecking=accept-new";
+        let to = "-p 2222 dev@build-box.example.com";
+        assert_eq!(
+            ssh_args(&host, Lane::Talk).join(" "),
+            format!("{talk} {to}")
+        );
+        assert_eq!(
+            ssh_args(&host, Lane::Feed).join(" "),
+            format!("{talk} -o ControlMaster=no -o ControlPath=none {to}")
+        );
+    }
+
+    #[test]
     fn list_script_covers_every_app_dir() {
         let s = list_script();
         for app in APP_DIRS {
@@ -622,7 +570,6 @@ mod tests {
     #[test]
     #[ignore]
     fn live_local_calls_and_subscription() {
-        use std::io::{BufRead, BufReader, Write};
         let e = Endpoint::Local(crate::herdr::socket_path());
         let calls: Vec<_> = (0..12)
             .map(|_| {
@@ -639,17 +586,28 @@ mod tests {
             .count();
         println!("{ok}/12 calls answered");
         assert_eq!(ok, 12);
-        let mut s = e.connect(Some(Duration::from_secs(5))).unwrap();
-        s.write_all(br#"{"id":"t","method":"events.subscribe","params":{"subscriptions":[{"type":"workspace.created"}]}}"#).unwrap();
-        s.write_all(
-            b"
-",
-        )
-        .unwrap();
-        let mut line = String::new();
-        BufReader::new(s).read_line(&mut line).unwrap();
-        println!("{line}");
-        assert!(line.contains("\"result\""), "{line}");
+        let mut events = 0;
+        let cancel = crate::bridge::Cancel::default();
+        let (stop, at) = (cancel.clone(), e.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(2));
+            stop.cancel();
+        });
+        let ended = crate::herdr::stream_with(
+            "events.subscribe",
+            &at,
+            serde_json::json!({ "subscriptions": [{ "type": "workspace.created" }] }),
+            Some(&cancel),
+            &mut |_| {
+                events += 1;
+                true
+            },
+        );
+        assert!(events >= 1, "{ended:?}");
+        assert!(matches!(
+            ended,
+            Err(crate::herdr::HerdrError::Cancelled { .. })
+        ));
     }
 
     /// `cargo test live_ssh -- --ignored --nocapture` with
@@ -670,10 +628,10 @@ mod tests {
                 host: host.clone(),
                 socket,
             };
-            let started = Instant::now();
+            let started = std::time::Instant::now();
             let r = crate::herdr::call(&e, "ping", serde_json::json!({}));
             let first = started.elapsed();
-            let again = Instant::now();
+            let again = std::time::Instant::now();
             let r2 = crate::herdr::call(&e, "ping", serde_json::json!({}));
             println!(
                 "{} {r:?} first={first:?} again={:?} {}",
@@ -682,6 +640,7 @@ mod tests {
                 r2.is_ok()
             );
         }
-        close_all();
+        println!("{:?}", lanes::lanes());
+        lanes::close_all();
     }
 }

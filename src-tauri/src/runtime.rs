@@ -15,10 +15,11 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
+use crate::bridge::Cancel;
 use crate::endpoint::Endpoint;
 use crate::herdr;
 
-pub use crate::herdr::Result;
+pub use crate::herdr::{How, Result};
 
 /// The runtime as Deck holds it (Tauri state, worker threads).
 pub type SharedRuntime = Arc<dyn Runtime>;
@@ -65,15 +66,6 @@ pub trait Runtime: Send + Sync {
     /// (then `Ok`) or the stream fails (`Err`, including a rejected name set).
     fn subscribe(&self, events: &[&str], on_event: &mut dyn FnMut(Value) -> bool) -> Result<()>;
 
-    /// deck-server's `deck.transcript.read` (`{session_id, from?, tail?}` →
-    /// a chunk of the Claude Code transcript on the server's machine). A
-    /// server without it (stock Herdr) answers with an API error.
-    fn transcript_read(
-        &self,
-        session_id: &str,
-        from: Option<u64>,
-        tail: Option<u64>,
-    ) -> Result<Value>;
     /// deck-server's `deck.transcript.stat` (`{session_ids}` →
     /// `{sessions: {id: {len, mtime_ms}}}`, absent ids have no transcript).
     fn transcript_stat(&self, session_ids: &[String]) -> Result<Value>;
@@ -81,12 +73,18 @@ pub trait Runtime: Send + Sync {
     fn is_remote(&self) -> bool;
 
     /// deck-server's headless Claude sessions (`deck.agent.<method>`:
-    /// send, respond, interrupt, set, list; docs/adr/0003-headless-claude.md).
+    /// list, main, attach, ...; docs/adr/0003-headless-claude.md).
     fn agent_call(&self, method: &str, params: Value) -> Result<Value>;
-    /// `deck.agent.subscribe`: every line of the stream (the head reply,
-    /// then `deck.agent.event` / `deck.agent.reset`) to `on_line` until it
-    /// returns `false` (then `Ok`) or the stream ends (`Err`).
-    fn agent_subscribe(&self, params: Value, on_line: &mut dyn FnMut(Value) -> bool) -> Result<()>;
+    /// A method that answers with a stream (`deck.agent.node` and others):
+    /// every line, the head reply too, to `on_line` until it returns `false`
+    /// (then `Ok`), `cancel` comes or the stream ends (`Err`).
+    fn stream(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: &Cancel,
+        on_line: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<()>;
 
     /// deck-server's accounts of its machine (`deck.accounts.<method>`:
     /// list, switch, remove, login.start, login.finish).
@@ -99,6 +97,10 @@ pub trait Runtime: Send + Sync {
     /// `deck.transfer.*`), answered by that machine's bridge: `method` is the
     /// full method name.
     fn machine_call(&self, method: &str, params: Value) -> Result<Value>;
+
+    /// Any method of the server, with a priority, a deadline or a
+    /// [`crate::bridge::Cancel`] of the caller's own.
+    fn call_with(&self, method: &str, params: Value, how: How) -> Result<Value>;
 }
 
 // ---- params ---------------------------------------------------------------------
@@ -582,25 +584,18 @@ impl Runtime for HerdrRuntime {
         herdr::subscribe(&self.endpoint, events, on_event)
     }
 
-    fn transcript_read(
-        &self,
-        session_id: &str,
-        from: Option<u64>,
-        tail: Option<u64>,
-    ) -> Result<Value> {
-        herdr::call(
-            &self.endpoint,
-            "deck.transcript.read",
-            json!({ "session_id": session_id, "from": from, "tail": tail }),
-        )
+    fn call_with(&self, method: &str, params: Value, how: How) -> Result<Value> {
+        herdr::call_with(&self.endpoint, method, params, how)
     }
 
     fn transcript_stat(&self, session_ids: &[String]) -> Result<Value> {
-        herdr::call(
-            &self.endpoint,
-            "deck.transcript.stat",
-            json!({ "session_ids": session_ids }),
-        )
+        // One is the chat on screen, many are the last activity of the others.
+        let how = How {
+            prio: (session_ids.len() > 1).then_some(crate::lanes::Prio::P3),
+            ..Default::default()
+        };
+        let params = json!({ "session_ids": session_ids });
+        herdr::call_with(&self.endpoint, "deck.transcript.stat", params, how)
     }
 
     fn is_remote(&self) -> bool {
@@ -611,8 +606,14 @@ impl Runtime for HerdrRuntime {
         herdr::call(&self.endpoint, &format!("deck.agent.{method}"), params)
     }
 
-    fn agent_subscribe(&self, params: Value, on_line: &mut dyn FnMut(Value) -> bool) -> Result<()> {
-        herdr::stream("deck.agent.subscribe", &self.endpoint, params, on_line)
+    fn stream(
+        &self,
+        method: &str,
+        params: Value,
+        cancel: &Cancel,
+        on_line: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<()> {
+        herdr::stream_with(method, &self.endpoint, params, Some(cancel), on_line)
     }
 
     fn accounts_call(&self, method: &str, params: Value) -> Result<Value> {
@@ -901,9 +902,6 @@ pub(crate) mod tests {
         fn subscribe(&self, _: &[&str], _: &mut dyn FnMut(Value) -> bool) -> Result<()> {
             Ok(())
         }
-        fn transcript_read(&self, _: &str, _: Option<u64>, _: Option<u64>) -> Result<Value> {
-            Ok(Value::Null)
-        }
         fn transcript_stat(&self, _: &[String]) -> Result<Value> {
             Ok(Value::Null)
         }
@@ -913,7 +911,13 @@ pub(crate) mod tests {
         fn agent_call(&self, _: &str, _: Value) -> Result<Value> {
             Ok(Value::Null)
         }
-        fn agent_subscribe(&self, _: Value, _: &mut dyn FnMut(Value) -> bool) -> Result<()> {
+        fn stream(
+            &self,
+            _: &str,
+            _: Value,
+            _: &Cancel,
+            _: &mut dyn FnMut(Value) -> bool,
+        ) -> Result<()> {
             Ok(())
         }
         fn accounts_call(&self, _: &str, _: Value) -> Result<Value> {
@@ -926,6 +930,9 @@ pub(crate) mod tests {
             Ok(Value::Null)
         }
         fn machine_call(&self, _: &str, _: Value) -> Result<Value> {
+            Ok(Value::Null)
+        }
+        fn call_with(&self, _: &str, _: Value, _: How) -> Result<Value> {
             Ok(Value::Null)
         }
     }
