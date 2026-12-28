@@ -1,6 +1,8 @@
 # ADR 0002: One connection mechanism for every server
 
-Status: accepted, 2026-11-24
+Status: accepted, 2026-11-24. Amended by
+[ADR 0017](0017-node-sync.md): a remote machine has two bridges, one for what
+a person waits for and one for the rest.
 
 ## Decision
 

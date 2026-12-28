@@ -1,0 +1,16 @@
+# The bench's client: Deck's own connection code (src-tauri) without the
+# window. Not part of any workspace, built only for measuring.
+[package]
+name = "sync-bench"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+deck-accounts = { path = "../../../server/crates/deck-accounts" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+
+[workspace]

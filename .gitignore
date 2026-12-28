@@ -26,3 +26,5 @@ src/__fixtures__/pane-read/*.err
 # local chat history and agent bundles
 .local/
 claude-agents.tgz
+tools/sync-bench/client/target/
+__pycache__/

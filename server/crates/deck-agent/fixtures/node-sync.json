@@ -1,0 +1,2590 @@
+{
+ "about": "The contract of deck.agent.node (docs/adr/0017-node-sync.md) as examples, for both sides. `client`: the lines the server sends to a Deck that holds `copy`, and what it has then; `answerable` are the requests it may answer. `digest`: the hash of a bucket (the first two digits of `h`) is the XOR of the other 14 digits of its records; a bucket without records is 14 zeros. `focus` is outside the digest. All data is made up.",
+ "digest": {
+  "h": [
+   "a100000000000001",
+   "a1000000000000ff",
+   "1100000000000003"
+  ],
+  "buckets": {
+   "a1": "000000000000fe",
+   "11": "00000000000003"
+  },
+  "length": 256
+ },
+ "client": [
+  {
+   "name": "a first snapshot: open requests, the tree, the other agents, then live",
+   "copy": null,
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "snapshot",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 1,
+        "kind": "workspace",
+        "id": "w1",
+        "h": "a100000000000001",
+        "set": {
+         "label": "one",
+         "number": 1
+        }
+       },
+       {
+        "rev": 2,
+        "kind": "tab",
+        "id": "w1:t1",
+        "h": "a200000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "label": "t",
+         "number": 1,
+         "pos": 0
+        }
+       },
+       {
+        "rev": 3,
+        "kind": "pane",
+        "id": "w1:p1",
+        "h": "1000000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "tab_id": "w1:t1",
+         "pos": 0,
+         "agent": "claude",
+         "agent_session": {
+          "kind": "id",
+          "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+         }
+        }
+       },
+       {
+        "rev": 4,
+        "kind": "pane",
+        "id": "w1:p2",
+        "h": "2000000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "tab_id": "w1:t1",
+         "pos": 1,
+         "agent": "claude",
+         "agent_session": {
+          "kind": "id",
+          "value": "11111111-2222-4333-8444-555555555555"
+         }
+        }
+       },
+       {
+        "rev": 5,
+        "kind": "focus",
+        "id": "focus",
+        "h": "0000000000000000",
+        "set": {
+         "workspace": "w1",
+         "tab": "w1:t1",
+         "panes": {
+          "w1:t1": "w1:p1"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 7,
+        "kind": "agent",
+        "id": "w1:p2",
+        "h": "2200000000000001",
+        "set": {
+         "session": "11111111-2222-4333-8444-555555555555",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 8
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 8,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "blocked",
+      "asks": [
+       "req-1"
+      ]
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": [
+     "req-1"
+    ]
+   }
+  },
+  {
+   "name": "a request that opens while the client connects comes once, between batches or after, and is live",
+   "copy": null,
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "snapshot",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 7,
+      "items": [
+       {
+        "rev": 1,
+        "kind": "workspace",
+        "id": "w1",
+        "h": "a100000000000001",
+        "set": {
+         "label": "one",
+         "number": 1
+        }
+       },
+       {
+        "rev": 2,
+        "kind": "tab",
+        "id": "w1:t1",
+        "h": "a200000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "label": "t",
+         "number": 1,
+         "pos": 0
+        }
+       },
+       {
+        "rev": 3,
+        "kind": "pane",
+        "id": "w1:p1",
+        "h": "1000000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "tab_id": "w1:t1",
+         "pos": 0,
+         "agent": "claude",
+         "agent_session": {
+          "kind": "id",
+          "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+         }
+        }
+       },
+       {
+        "rev": 4,
+        "kind": "pane",
+        "id": "w1:p2",
+        "h": "2000000000000001",
+        "set": {
+         "workspace_id": "w1",
+         "tab_id": "w1:t1",
+         "pos": 1,
+         "agent": "claude",
+         "agent_session": {
+          "kind": "id",
+          "value": "11111111-2222-4333-8444-555555555555"
+         }
+        }
+       },
+       {
+        "rev": 5,
+        "kind": "focus",
+        "id": "focus",
+        "h": "0000000000000000",
+        "set": {
+         "workspace": "w1",
+         "tab": "w1:t1",
+         "panes": {
+          "w1:t1": "w1:p1"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 7,
+      "items": [
+       {
+        "rev": 7,
+        "kind": "agent",
+        "id": "w1:p2",
+        "h": "2200000000000001",
+        "set": {
+         "session": "11111111-2222-4333-8444-555555555555",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 8
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 8,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "blocked",
+      "asks": [
+       "req-1"
+      ]
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": [
+     "req-1"
+    ]
+   }
+  },
+  {
+   "name": "nothing changed since the cursor: a head and live",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 7
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 7,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": []
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "a delta commits its position with each batch, before live",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 8,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 8,
+    "live": false,
+    "agents": {
+     "w1:p1": {
+      "status": "blocked",
+      "asks": [
+       "req-1"
+      ]
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "an older record does not replace a newer one: a closed request does not come back",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 9,
+      "items": [
+       {
+        "rev": 9,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000003",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         },
+         "last_reply": {
+          "id": "msg-1",
+          "at": 1000
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 9,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 9
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 9,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": [],
+      "last_reply": "msg-1"
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "another epoch: revs start again, equal buckets are not sent, a closed pane goes by the list of ids",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e2",
+      "ops": 0,
+      "mode": "reconcile",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 2,
+      "items": [
+       {
+        "bucket": "20",
+        "kind": "pane",
+        "ids": []
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 2,
+      "items": [
+       {
+        "bucket": "22",
+        "kind": "agent",
+        "ids": []
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 2
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e2",
+    "cursor": 2,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "an agent whose host has not come back after a restart stays, away, while its pane is there",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 8,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 8,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000002",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "blocked",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [
+        {
+         "request_id": "req-1",
+         "tool": "Bash",
+         "title": null,
+         "input": {
+          "command": "echo hi"
+         }
+        }
+       ],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e2",
+      "ops": 0,
+      "mode": "reconcile",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 3,
+      "items": [
+       {
+        "bucket": "11",
+        "kind": "agent",
+        "ids": []
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 3
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e2",
+    "cursor": 3,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "blocked",
+      "asks": [
+       "req-1"
+      ]
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [
+     "w1:p1"
+    ],
+    "answerable": []
+   }
+  },
+  {
+   "name": "and it is itself again when the host is back",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 8,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 8,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000002",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "blocked",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [
+        {
+         "request_id": "req-1",
+         "tool": "Bash",
+         "title": null,
+         "input": {
+          "command": "echo hi"
+         }
+        }
+       ],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e2",
+      "ops": 0,
+      "mode": "reconcile",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 3,
+      "items": [
+       {
+        "bucket": "11",
+        "kind": "agent",
+        "ids": []
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 3
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 4,
+      "items": [
+       {
+        "rev": 4,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000002",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "blocked",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [
+          {
+           "request_id": "req-1",
+           "tool": "Bash",
+           "title": null,
+           "input": {
+            "command": "echo hi"
+           }
+          }
+         ],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 4
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e2",
+    "cursor": 4,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "blocked",
+      "asks": [
+       "req-1"
+      ]
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": [
+     "req-1"
+    ]
+   }
+  },
+  {
+   "name": "a reconcile that breaks before live keeps the old position and what came",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e2",
+      "ops": 0,
+      "mode": "reconcile",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 3,
+      "items": [
+       {
+        "rev": 3,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000003",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         },
+         "last_reply": {
+          "id": "msg-1",
+          "at": 1000
+         }
+        }
+       }
+      ]
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 7,
+    "live": false,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": [],
+      "last_reply": "msg-1"
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "a pane id used again: the new session's record replaces the old one whole",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 9,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 9,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000003",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       },
+       "last_reply": {
+        "id": "msg-1",
+        "at": 1000
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 11,
+      "items": [
+       {
+        "rev": 10,
+        "kind": "pane",
+        "id": "w1:p1",
+        "h": "1000000000000002",
+        "set": {
+         "workspace_id": "w1",
+         "tab_id": "w1:t1",
+         "pos": 0,
+         "agent": "claude",
+         "agent_session": {
+          "kind": "id",
+          "value": "99999999-2222-4333-8444-555555555555"
+         }
+        }
+       },
+       {
+        "rev": 11,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000009",
+        "set": {
+         "session": "99999999-2222-4333-8444-555555555555",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         }
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 11
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 11,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": [],
+      "session": "99999999-2222-4333-8444-555555555555"
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "a closed pane is gone, with its agent",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 9,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "agent",
+        "id": "w1:p2",
+        "gone": true
+       },
+       {
+        "rev": 9,
+        "kind": "pane",
+        "id": "w1:p2",
+        "gone": true
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 9
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 9,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  },
+  {
+   "name": "an unknown kind, field or event of a newer server changes nothing",
+   "copy": {
+    "epoch": "e1",
+    "cursor": 7,
+    "items": [
+     {
+      "rev": 1,
+      "kind": "workspace",
+      "id": "w1",
+      "h": "a100000000000001",
+      "set": {
+       "label": "one",
+       "number": 1
+      }
+     },
+     {
+      "rev": 2,
+      "kind": "tab",
+      "id": "w1:t1",
+      "h": "a200000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "label": "t",
+       "number": 1,
+       "pos": 0
+      }
+     },
+     {
+      "rev": 3,
+      "kind": "pane",
+      "id": "w1:p1",
+      "h": "1000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 0,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "60eef6dd-b9b4-4735-8aa2-174874c082f1"
+       }
+      }
+     },
+     {
+      "rev": 4,
+      "kind": "pane",
+      "id": "w1:p2",
+      "h": "2000000000000001",
+      "set": {
+       "workspace_id": "w1",
+       "tab_id": "w1:t1",
+       "pos": 1,
+       "agent": "claude",
+       "agent_session": {
+        "kind": "id",
+        "value": "11111111-2222-4333-8444-555555555555"
+       }
+      }
+     },
+     {
+      "rev": 5,
+      "kind": "focus",
+      "id": "focus",
+      "h": "0000000000000000",
+      "set": {
+       "workspace": "w1",
+       "tab": "w1:t1",
+       "panes": {
+        "w1:t1": "w1:p1"
+       }
+      }
+     },
+     {
+      "rev": 6,
+      "kind": "agent",
+      "id": "w1:p1",
+      "h": "1100000000000001",
+      "set": {
+       "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     },
+     {
+      "rev": 7,
+      "kind": "agent",
+      "id": "w1:p2",
+      "h": "2200000000000001",
+      "set": {
+       "session": "11111111-2222-4333-8444-555555555555",
+       "connected": true,
+       "status": "idle",
+       "model": "m-1",
+       "mode": "default",
+       "host": {
+        "state": "running",
+        "detail": null
+       },
+       "main": false,
+       "started_by": null,
+       "started_by_bot": null,
+       "failed": false,
+       "asks": [],
+       "notes": [],
+       "dirs": {
+        "commands": "c0ffee",
+        "models": "beef"
+       }
+      }
+     }
+    ]
+   },
+   "lines": [
+    {
+     "id": "n",
+     "result": {
+      "protocol": 1,
+      "node_id": "node-a",
+      "epoch": "e1",
+      "ops": 0,
+      "mode": "delta",
+      "features": [
+       "op"
+      ]
+     }
+    },
+    {
+     "event": "deck.node.batch",
+     "data": {
+      "to": 9,
+      "items": [
+       {
+        "rev": 8,
+        "kind": "weather",
+        "id": "x",
+        "h": "0100000000000001",
+        "set": {
+         "a": 1
+        }
+       },
+       {
+        "rev": 9,
+        "kind": "agent",
+        "id": "w1:p1",
+        "h": "1100000000000001",
+        "set": {
+         "session": "60eef6dd-b9b4-4735-8aa2-174874c082f1",
+         "connected": true,
+         "status": "idle",
+         "model": "m-1",
+         "mode": "default",
+         "host": {
+          "state": "running",
+          "detail": null
+         },
+         "main": false,
+         "started_by": null,
+         "started_by_bot": null,
+         "failed": false,
+         "asks": [],
+         "notes": [],
+         "dirs": {
+          "commands": "c0ffee",
+          "models": "beef"
+         },
+         "later": true
+        }
+       }
+      ]
+     }
+    },
+    {
+     "event": "deck.node.new_thing",
+     "data": {}
+    },
+    {
+     "event": "deck.node.live",
+     "data": {
+      "rev": 9
+     }
+    }
+   ],
+   "expect": {
+    "epoch": "e1",
+    "cursor": 9,
+    "live": true,
+    "agents": {
+     "w1:p1": {
+      "status": "idle",
+      "asks": []
+     },
+     "w1:p2": {
+      "status": "idle",
+      "asks": []
+     }
+    },
+    "panes": [
+     "w1:p1",
+     "w1:p2"
+    ],
+    "away": [],
+    "answerable": []
+   }
+  }
+ ]
+}

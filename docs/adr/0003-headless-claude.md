@@ -1,6 +1,8 @@
 # ADR 0003: Claude Code runs headless; Deck shows only the chat
 
 Status: accepted, 2026-11-24 (implemented: server and Deck). Amended by
+[ADR 0017](0017-node-sync.md): Deck follows a node by one stream, and only the
+chat on screen by a stream of its own. Amended by
 [ADR 0004](0004-chat-only-panes-and-accounts.md): every deck-server pane
 now starts as the host directly (no shell, nothing typed), and sign-in and
 accounts are the server's. Amended by
