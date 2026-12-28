@@ -277,7 +277,7 @@ await run("bot-menu", { storage: DOCK, query: "?constructs=equal" }, async (t) =
 // RENAME (PromptBox): box keys, focus with the text selected, Enter submits once.
 await run("rename", { storage: TERM }, async (t) => {
   const keys0 = await t.keys();
-  const open = async () => { await t.page.click('.side .ss:has(.nm:text-is("tests"))', { button: "right" }); await t.settle(); await t.page.click('.menu >> text="RENAME"'); await t.settle(); };
+  const open = async (name = "tests") => { await t.page.click(`.side .ss:has(.nm:text-is("${name}"))`, { button: "right" }); await t.settle(); await t.page.click('.menu >> text="RENAME"'); await t.settle(); };
   await open();
   check("rename: opens", (await t.live(".veil .dlgbox")) === 1);
   const a = await t.active();
@@ -285,7 +285,7 @@ await run("rename", { storage: TERM }, async (t) => {
   check("rename: keys in the box add no window listener", (await t.keys()) === keys0);
   await t.page.keyboard.type("renamed"); await t.page.keyboard.press("Enter"); await t.settle(1500);
   check("rename: Enter submits and closes", (await t.live(".veil .dlgbox")) === 0);
-  await open();
+  await open("renamed");
   await t.page.keyboard.press("Escape"); await t.settle();
   check("rename: Esc closes", (await t.live(".veil .dlgbox")) === 0);
   check("rename: listeners back to the start", (await t.keys()) === keys0);
@@ -611,8 +611,9 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
   check("appearance (keyboard): Deck Config and the terminal are the same nodes", w.prefs && w.term, JSON.stringify(w));
   check("appearance (keyboard): only the lexicon is stored as changed", JSON.stringify(await stored(t)) === JSON.stringify({ v: 1, theme: "netrunner", mode: "dark", lexicon: "standard" }), JSON.stringify(await stored(t)));
 
-  // Theme by mouse.
-  await t.page.click(radio(0, 1)); await t.settle();
+  // Theme by mouse: the fixture, the last one.
+  const fixture = `${group(0)} >> [role=radio] >> nth=-1`;
+  await t.page.click(fixture); await t.settle();
   w = await where(t);
   const h1 = await html(t);
   check("appearance (mouse): theme switch applies at once", h1.theme === "plain-fixture" && h1.mode === "dark", JSON.stringify(h1));
@@ -635,7 +636,7 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
   const note = await t.page.locator(`${group(1)} >> xpath=following-sibling::span[1]`).textContent();
   const s1 = await stored(t);
   check("appearance: a family without the stored mode shows its own and keeps the choice", (await html(t)).theme === "netrunner" && (await html(t)).mode === "dark" && s1.mode === "system" && s1.lexicon === "standard" && /SYSTEM is not available for NETRUNNER — showing DARK/.test(note ?? ""), JSON.stringify([s1, note]));
-  await t.page.click(radio(0, 1)); await t.settle();
+  await t.page.click(fixture); await t.settle();
   check("appearance: back on the fixture, System is shown again; the lexicon never moved", (await html(t)).theme === "plain-fixture" && (await stored(t)).mode === "system" && (await stored(t)).lexicon === "standard");
 
   if (hasVault) {
@@ -870,6 +871,8 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
   // An offer comes while the user types.
   await p.click(".chat-row textarea"); await p.keyboard.type("draft");
   await status(5, "working"); await status(5, "idle");
+  // (Right after a node was linked its news waits up to 2 s for the others: one notification.)
+  await p.waitForSelector(".nav-offer", { timeout: 5000 });
   const typing = await p.evaluate(() => document.activeElement === document.querySelector(".chat-row textarea"));
   const wide = l.room;
   l = await look();

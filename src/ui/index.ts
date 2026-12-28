@@ -10,7 +10,7 @@ export { ChoiceGroup, type ChoiceItem } from "./ChoiceGroup";
 export { ServerSection, type ServerLink, type ServerSectionVariant } from "./ServerSection";
 export { ActionCard, CardActions, type CardKind, type CardWidth } from "./Card";
 export { Option, type OptionState } from "./Option";
-export { choiceAfter, cursorAfter, digitPick, gridAfter } from "./list";
+export { choiceAfter, cursorAfter, cursorOn, digitPick, gridAfter } from "./list";
 export { createArmed, type Armed } from "./armed";
 export { NodeSection, type NodeSectionKind } from "./NodeSection";
 export { listenOutsidePress } from "./outside";

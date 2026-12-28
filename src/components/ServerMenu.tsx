@@ -2,6 +2,7 @@ import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import { dotOf, labelOf, type ServerView } from "../servers";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
+import type { NodeNote } from "./Orchestrators";
 import { cursorAfter, focusSoon, listenOutsidePress } from "../ui";
 export { dotOf } from "../servers";
 
@@ -21,6 +22,8 @@ export default function ServerMenu(p: {
   offered: ServerView[];
   scope: Scope;
   panes: (server: string) => number;
+  /** How far what is shown of it can be trusted, when that is to be said. */
+  mark?: (server: string) => NodeNote | null;
   onScope: (s: Scope) => void;
   onConnect: (id: string) => void;
   onManage: () => void;
@@ -59,10 +62,10 @@ export default function ServerMenu(p: {
       </button>
       <Show when={p.connected.length}><hr /></Show>
       <For each={p.connected}>{(s, i) => (
-        <button role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? s.address}>
+        <button role="menuitemradio" aria-checked={p.scope === s.id} onClick={() => pick(() => p.onScope(s.id))} title={s.status.error ?? p.mark?.(s.id)?.title ?? s.address}>
           <span class="chk">{p.scope === s.id ? "✓" : ""}</span>
           <span class={`dot ${dotOf(s)}`} />
-          <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? lexicon.states.offline : versionOf(s)}</span></span>
+          <span class="txt"><span class="nm">{labelOf(s)}</span><span class="sub">{s.status.state === "offline" ? lexicon.states.offline : versionOf(s)}{p.mark?.(s.id) ? ` · ${p.mark(s.id)!.text}` : ""}</span></span>
           <span class="cnt">{p.panes(s.id)}{i() < 9 ? ` · Alt+${i() + 1}` : ""}</span>
         </button>
       )}</For>

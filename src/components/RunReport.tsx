@@ -1,5 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Button, IconButton } from "../ui";
+import { MdText } from "./LeftOut";
 import type { createTip } from "../ui";
 import { actionsOf, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
 import type { WorkerNote } from "../transcript";
@@ -73,7 +74,7 @@ export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "
 export function Brief(p: { short: Short; full: string; md: (text: string) => string }) {
   const [open, setOpen] = createSignal(false);
   return (<>
-    <div class="mdtext" innerHTML={p.md(open() ? p.full : p.short.text)} />
+    <MdText text={open() ? p.full : p.short.text} md={p.md} />
     <Show when={p.short.more}>
       <div class="report-more"><Button size="compact" variant="quiet" aria-expanded={open()} onClick={() => setOpen(!open())}>{open() ? wording.comms.reportLess : wording.comms.reportMore}</Button></div>
     </Show>

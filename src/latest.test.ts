@@ -1,5 +1,24 @@
 import { describe, expect, it } from "vitest";
-import { createLatestGate } from "./latest";
+import { createLastOnly, createLatestGate } from "./latest";
+
+describe("createLastOnly", () => {
+  it("does one at a time, and of those that wait only the last", async () => {
+    const done: string[] = [], ends: (() => void)[] = [];
+    const go = createLastOnly((x: string) => { done.push(x); return new Promise<void>((ok) => ends.push(ok)); });
+    const all = [go("a"), go("b"), go("a2")];
+    expect(done).toEqual(["a"]);
+    ends[0](); await all[0]; await all[1];
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    expect(done).toEqual(["a", "a2"]);
+    ends[1](); await all[2];
+  });
+  it("goes on after a failure", async () => {
+    const go = createLastOnly(async (x: number) => { if (x === 1) throw new Error("no"); });
+    const first = go(1), second = go(2);
+    await expect(first).rejects.toThrow("no");
+    await second;
+  });
+});
 
 describe("createLatestGate", () => {
   it("numbers requests per key starting at 1", () => {

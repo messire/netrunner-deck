@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Tree } from "./api";
 import { buildTree } from "./tree";
-import { connectedServers, hintOf, machineErrorOf, machineOfServer, machinesOf, validateHostForm, filterTree, keepDown, localId, mergeTrees, migrateKey, offeredServers, serverOf, splitId, tagDeep, tagId, type ServerView } from "./servers";
+import { connectedServers, hintOf, machineErrorOf, machineOfServer, machinesOf, validateHostForm, filterTree, joinTrees, localId, migrateKey, offeredServers, serverOf, splitId, tagDeep, tagId, type ServerView } from "./servers";
 import { labelOf } from "./servers";
+import { tagTree } from "./node";
+
+const mergeTrees = (parts: { server: string; tree: Tree }[]) => joinTrees(parts.map((x) => tagTree(x.server, x.tree)));
 
 const one = (label: string, repo?: string): Tree => ({
   workspaces: [{ workspace_id: "w1", number: 1, label, focused: true, pane_count: 1, tab_count: 1, active_tab_id: "w1:t1", agent_status: "idle",
@@ -64,12 +67,6 @@ describe("merged trees", () => {
     expect(buildTree(one("a", "atlas"))[0].id).toBe("repo:atlas");
   });
 
-  it("keepDown keeps a failed server's last known part", () => {
-    const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
-    const kept = keepDown(now, merged, ["deck-server/try"]);
-    expect(kept.workspaces.map((w) => `${serverOf(w.workspace_id)}:${w.label}`)).toEqual(["herdr:a2", "deck-server/try:b"]);
-    expect(keepDown(now, undefined, ["x"])).toBe(now);
-  });
 });
 
 describe("orchestrator roles in merged trees", () => {
@@ -80,11 +77,10 @@ describe("orchestrator roles in merged trees", () => {
     expect(merged.roles).toEqual([{ pane_id: "deck-server/try|w1:p1", main: true, started_by: "deck-server/try|w1:p9" }]);
   });
 
-  it("a server without roles gets none; filter and keepDown carry them", () => {
+  it("a server without roles gets none; the filter carries them", () => {
     expect(filterTree(merged, "herdr")!.roles).toBeUndefined();
     expect(filterTree(merged, "deck-server/try")!.roles).toHaveLength(1);
     const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
-    expect(keepDown(now, merged, ["deck-server/try"]).roles).toEqual(merged.roles);
   });
 
   it("knows which servers know orchestrators, even one with no chat, and keeps that while it is down", () => {
@@ -93,7 +89,6 @@ describe("orchestrator roles in merged trees", () => {
     expect(filterTree(m, "deck-server/try")!.orchestras).toEqual(["deck-server/try"]);
     expect(filterTree(m, "herdr")!.orchestras).toBeUndefined();
     const now = mergeTrees([{ server: "herdr", tree: one("a2") }]);
-    expect(keepDown(now, m, ["deck-server/try"]).orchestras).toEqual(["deck-server/try"]);
   });
 });
 

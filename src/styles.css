@@ -521,6 +521,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .chat-editing{display:flex;gap:8px;padding:4px 14px;font:var(--size-meta-compact) var(--font-mono);color:var(--entity-user);border-top:var(--border-hairline) solid var(--line-default)}
 .chat-editing .sp{flex:1}.chat-editing .lnk{color:var(--text-link);cursor:pointer}.chat-editing .lnk:hover{text-decoration:underline}
 .chat-editing+.chat-input{border-top:0}
+.unsure{max-height:6em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.ask-held{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono)}
 .msg .who{font-size:var(--size-text);color:var(--pb);margin-bottom:2px}
 .msg .who .when{color:var(--dim);font:400 var(--size-meta-compact) var(--font-mono);margin-left:10px;letter-spacing:0}
 .msg .who .tag{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);margin-left:6px;letter-spacing:0;font-weight:400}
@@ -657,6 +659,11 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .thumb{display:block;width:96px;height:96px;object-fit:cover;border-radius:var(--radius-media);border:var(--border-hairline) solid var(--chat-thumb-line);background:var(--surface-media);cursor:zoom-in;transition:border-color .15s,filter .15s}
 .thumb:hover{border-color:var(--accent-primary);filter:brightness(1.08)}
 .thumb.none{display:flex;align-items:center;justify-content:center;font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted);cursor:default}
+/* A long text a page left out, until it is loaded. */
+.left-out{display:inline-flex;align-items:center;gap:8px;margin:2px 0;max-width:100%}
+.left-out .why{font:var(--size-meta-compact) var(--font-mono);color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.left-out.bad .why{color:var(--text-danger)}
+.thumb.late{text-align:center;padding:0 6px}
 .chat-thumbs{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}
 /* Images pasted for the next message: a strip above the input, newest last; only the last can be removed. */
 .chat-pending{display:flex;flex-wrap:wrap;gap:10px;padding:12px 14px 2px 34px;border-top:var(--border-hairline) solid var(--line-default)}

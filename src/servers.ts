@@ -106,18 +106,13 @@ export function tagDeep<T>(server: string, value: T): T {
   return walk(value) as T;
 }
 
-/** Pure. One tree out of each server's (tagged) tree, in server order. */
-export function mergeTrees(parts: { server: string; tree: Tree }[]): Tree {
-  const out: Tree = { workspaces: [], tabs: [], panes: [], agents: [] };
-  for (const { server, tree } of parts) {
-    const t = tagDeep(server, tree);
-    out.workspaces.push(...t.workspaces);
-    out.tabs.push(...t.tabs);
-    out.panes.push(...t.panes);
-    out.agents.push(...t.agents);
-    if (t.roles?.length) (out.roles ??= []).push(...t.roles);
-    if (tree.orchestra === true || tree.orchestras?.length) (out.orchestras ??= []).push(server);
-  }
+/** Pure. One tree out of each server's (tagged) one, in their order. */
+export function joinTrees(parts: Tree[]): Tree {
+  if (parts.length === 1) return parts[0];
+  const out: Tree = { workspaces: parts.flatMap((t) => t.workspaces), tabs: parts.flatMap((t) => t.tabs), panes: parts.flatMap((t) => t.panes), agents: parts.flatMap((t) => t.agents) };
+  const roles = parts.flatMap((t) => t.roles ?? []), orchestras = parts.flatMap((t) => t.orchestras ?? []);
+  if (roles.length) out.roles = roles;
+  if (orchestras.length) out.orchestras = orchestras;
   return out;
 }
 
@@ -129,25 +124,6 @@ export function filterTree(tree: Tree | undefined, server: string | null): Tree 
   const roles = tree.roles?.filter((r) => serverOf(r.pane_id) === server);
   if (roles?.length) out.roles = roles;
   if (tree.orchestras?.includes(server)) out.orchestras = [server];
-  return out;
-}
-
-/**
- * Pure. `next` plus the last known part of each server in `down` (from
- * `prev`), so a server that stops answering keeps its tree, shown dimmed.
- */
-export function keepDown(next: Tree, prev: Tree | undefined, down: string[]): Tree {
-  if (!prev || !down.length) return next;
-  const out: Tree = { workspaces: [...next.workspaces], tabs: [...next.tabs], panes: [...next.panes], agents: [...next.agents] };
-  if (next.roles?.length) out.roles = [...next.roles];
-  if (next.orchestras?.length) out.orchestras = [...next.orchestras];
-  for (const id of down) {
-    const t = filterTree(prev, id)!;
-    out.workspaces.push(...t.workspaces); out.tabs.push(...t.tabs); out.panes.push(...t.panes); out.agents.push(...t.agents);
-    if (t.roles?.length) (out.roles ??= []).push(...t.roles);
-    // A server that is down for a moment keeps what it said it knows.
-    if (t.orchestras?.length) (out.orchestras ??= []).push(...t.orchestras.filter((x) => !out.orchestras?.includes(x)));
-  }
   return out;
 }
 

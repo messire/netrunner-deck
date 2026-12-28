@@ -2,7 +2,8 @@ import type { UnlistenFn } from "@tauri-apps/api/event";
 import { accountName, type AutoSwitch, type Switched } from "./accountPrefs";
 import { invoke, listen } from "./tauri";
 import type { Reports } from "./reports";
-import { mergeTrees, splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
+import { splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
+import { NotConfirmed, tagTree, type ChatEvent, type Directory, type LaneInfo, type NodeEvent, type NodeWhole, type Outcome, type Told } from "./node";
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
 
@@ -74,8 +75,8 @@ export interface Tree {
   /** A merged tree: the servers (ids) that know orchestrators. */
   orchestras?: string[];
 }
-/** The merged tree of every connected server, and why the servers that failed did. */
-export interface MultiTree { tree: Tree; down: Record<string, string> }
+/** The trees of the servers that were asked, and why those that failed did. */
+export interface Trees { trees: Record<string, Tree>; down: Record<string, string> }
 
 /** One Claude Code account of a server's machine (deck-server's `deck.accounts.list`, shaped like `cswap list --json`). */
 export interface Account {
@@ -217,41 +218,37 @@ export interface UplinkCommit { sha: string; title: string; pr?: number | null; 
 export interface Update { id: string; repo: string; path: string; branch: string; from: string; to: string; at_ms: number; commits: UplinkCommit[]; seen: boolean; server?: string | null }
 
 /** A line-aligned slice of a Claude Code transcript (`~/.claude/projects/…/<session>.jsonl`). */
-export interface TranscriptChunk { session_id: string; path: string; start: number; end: number; len: number; lines: string[] }
+export interface TranscriptChunk {
+  session_id: string; path: string; start: number; end: number; len: number;
+  /** There are more lines in the direction asked for: read on from there. */
+  more?: boolean;
+  /** The file is another one than that of the offset asked with: nothing shown before belongs to it. */
+  reset?: boolean;
+  /** Deck's own copy, the server was not asked: read on from `end` for what was written since. */
+  stale?: boolean;
+  /** JSON each; what was too long for a page is `{"deck_elided": …}` (src/elided.ts). */
+  lines: string[];
+}
 
 /** Server of a tagged id; `null` lets the Rust side pick the primary server. */
 const srv = (server?: string | null) => (server ? server : null);
 
-/**
- * A headless Claude pane reports the agent label `deck-claude` (so Deck can
- * tell it from a terminal one); everywhere it is shown it is just Claude.
- */
-function claudeNamed<T>(v: T): T {
-  if (Array.isArray(v)) { v.forEach(claudeNamed); return v; }
-  if (v && typeof v === "object") {
-    const o = v as Record<string, unknown>;
-    if (o.agent === "deck-claude") o.display_agent = "Claude";
-    for (const k in o) if (o[k] && typeof o[k] === "object") claudeNamed(o[k]);
-  }
-  return v;
-}
 /** Quickhack runs → the server they were launched on, to tag their progress events. */
 const runServer = new Map<string, string | null>();
 
 export const api = {
   ping: (server?: string | null) => invoke<{ version: string; protocol: number }>("herdr_ping", { server: srv(server) }),
   /**
-   * Every connected server's tree, ids tagged `<server>|<id>` (see `servers.ts`).
-   * Rejects only when every server failed; the others' errors are in `down`.
+   * The trees of the servers that have to be asked for them (stock Herdr, older
+   * deck-servers), ids tagged `<server>|<id>` (see `servers.ts`); why one did not answer is in `down`.
    */
-  tree: async (servers: string[]): Promise<MultiTree> => {
+  tree: async (servers: string[]): Promise<Trees> => {
     count("herdr_tree");
     const results = await Promise.allSettled(servers.map((server) => invoke<Tree>("herdr_tree", { server })));
-    const parts: { server: string; tree: Tree }[] = [];
+    const trees: Record<string, Tree> = {};
     const down: Record<string, string> = {};
-    results.forEach((r, i) => { if (r.status === "fulfilled") parts.push({ server: servers[i], tree: claudeNamed(r.value) }); else down[servers[i]] = String(r.reason); });
-    if (servers.length && !parts.length) throw new Error(Object.values(down)[0]);
-    return { tree: mergeTrees(parts), down };
+    results.forEach((r, i) => { if (r.status === "fulfilled") trees[servers[i]] = tagTree(servers[i], r.value); else down[servers[i]] = String(r.reason); });
+    return { trees, down };
   },
   paneRead: (paneKey: string, lines = 400) => {
     count("herdr_pane_read");
@@ -261,14 +258,35 @@ export const api = {
   sendText: (paneKey: string, text: string) => { const { server, id } = splitId(paneKey); return invoke("herdr_pane_send_text", { server: srv(server), paneId: id, text }); },
   sendKeys: (paneKey: string, keys: string[]) => { const { server, id } = splitId(paneKey); return invoke("herdr_pane_send_keys", { server: srv(server), paneId: id, keys }); },
   /**
-   * deck-server's headless Claude sessions (docs/adr/0003-headless-claude.md):
-   * `send {text, images?}`, `respond {request_id, response}`, `interrupt`,
-   * `set {model?, permission_mode?}` on the pane's server.
+   * What a headless Claude session (docs/adr/0003-headless-claude.md) must not be told twice:
+   * `send {text, images?}`, `respond {request_id, response}`, `interrupt`, `set {model?, permission_mode?}`…
+   * Rejects with `NotConfirmed` when the link broke before the answer; any other error: it was not done.
    */
-  agentCall: (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart" | "attach" | "main", params: Record<string, unknown> = {}) => {
+  command: async (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart", params: Record<string, unknown> = {}): Promise<unknown> => {
+    const { server, id } = splitId(paneKey);
+    const r = await invoke<Outcome>("node_command", { server: srv(server), paneId: id, method, params });
+    if (r.state === "ok") return r.result;
+    throw r.state === "not_confirmed" ? new NotConfirmed(r.error) : new Error(r.error);
+  },
+  agentCall: (paneKey: string, method: "attach" | "main", params: Record<string, unknown> = {}) => {
     const { server, id } = splitId(paneKey);
     return invoke<unknown>("agent_call", { server: srv(server), method, params: { ...params, pane_id: id } });
   },
+  /** The nodes' state (src/nodeStore.ts): whole, then `onNode`; each event is confirmed with `nodeAck`. */
+  nodeState: () => invoke<NodeWhole[]>("node_state"),
+  nodeAck: (server: string, n: number) => invoke<void>("node_ack", { server, n }),
+  nodeTold: (server: string, items: Told[]) => invoke<void>("node_told", { server, items }),
+  nodeDir: (server: string, hash: string) => invoke<Directory>("node_dir", { server, hash }),
+  /** The input of a request that came without it; the chat's record brings it. */
+  nodeAsk: (paneKey: string, requestId: string) => { const { server, id } = splitId(paneKey); return invoke<unknown>("node_ask", { server: srv(server), paneId: id, requestId }); },
+  onNode: (cb: (e: NodeEvent) => void): Promise<UnlistenFn> => listen<NodeEvent>("deck://node", (e) => cb(e.payload)),
+  /** The stream of the chat on screen: opening one ends the one before. Its events carry the number this returns. */
+  chatOpen: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<number>("chat_open", { server: srv(server), paneId: id }); },
+  chatClose: (gen: number) => invoke<void>("chat_close", { gen }),
+  chatAck: (gen: number, n: number) => invoke<void>("chat_ack", { gen, n }),
+  onChat: (cb: (e: ChatEvent) => void): Promise<UnlistenFn> => listen<ChatEvent>("deck://chat", (e) => cb(e.payload)),
+  /** Both connections to each machine. */
+  lanes: () => invoke<LaneInfo[]>("lanes_get"),
   /**
    * Worker reports (ADR 0012), asked of the server of the chat they stand in, by event id.
    * With them comes what the conversation `session` handed on (type `handed`; an older server says nothing of it).
@@ -288,13 +306,6 @@ export const api = {
     const { server, id } = splitId(chatKey);
     return invoke<{ pane_id: string; existing: boolean; starting?: boolean }>("agent_call", { server: srv(server), method: "run_restore", params: { event, owner: id } });
   },
-  /** Stream a headless pane's events (`onAgent`) until `agentUnwatch`. */
-  agentWatch: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<void>("agent_watch", { server: srv(server), paneId: id }); },
-  agentUnwatch: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<void>("agent_unwatch", { server: srv(server), paneId: id }); },
-  /** One line of a headless pane's stream, with the pane's (tagged) id. */
-  onAgent: (cb: (paneKey: string, line: unknown) => void): Promise<UnlistenFn> =>
-    listen<{ server?: string | null; pane_id: string; line: unknown }>("deck://agent", (e) =>
-      cb(e.payload.server ? tagId(e.payload.server, e.payload.pane_id) : e.payload.pane_id, e.payload.line)),
   focus: (target: "workspace" | "tab" | "pane", key: string) => { const { server, id } = splitId(key); return invoke("herdr_focus", { server: srv(server), target, id }); },
   /**
    * Tree actions (M3); the Rust side maps the name to a Herdr method with a fixed param set.
@@ -390,9 +401,12 @@ export const api = {
   /** `from`: continue after this byte offset; `tail`: only the last N bytes (initial load). */
   transcriptRead: (sessionId: string, from?: number, tail?: number, server?: string | null) =>
     invoke<TranscriptChunk>("transcript_read", { server: srv(server), sessionId, from: from ?? null, tail: tail ?? null }),
-  /** Whole transcript lines that end at byte `before`, about `max` bytes of them: the history above the chat (`start` 0 = the beginning). */
+  /** Whole transcript lines that end at byte `before`: one page, or up to `max` bytes of what Deck has already (`start` 0 = the beginning). */
   transcriptReadBefore: (sessionId: string, before: number, max: number, server?: string | null) =>
     invoke<TranscriptChunk>("transcript_read_before", { server: srv(server), sessionId, before, max }),
+  /** The string (or line) a page left out: whole; of a line its raw JSON. */
+  transcriptPart: (sessionId: string, e: { offset: number; bytes: number }, server?: string | null) =>
+    invoke<string>("transcript_part", { server: srv(server), sessionId, offset: e.offset, bytes: e.bytes }),
   /** Transcript modified time (ms) per session id; sessions without a transcript are absent. */
   transcriptMtimes: (sessionIds: string[], server?: string | null) => invoke<Record<string, number>>("transcript_mtimes", { server: srv(server), sessionIds }),
   /** Tell the poller which transcript to watch for growth (`null` = none). */
@@ -432,7 +446,6 @@ export const api = {
   onEvent: (cb: (event: HerdrEvent, server: string | null) => void): Promise<UnlistenFn> =>
     listen<HerdrEvent>("herdr://event", (e) => {
       const server = typeof e.payload?.server === "string" ? e.payload.server : null;
-      claudeNamed(e.payload);
       cb(server ? tagDeep(server, e.payload) : e.payload, server);
     }),
   onOffline: (cb: (server: string | null, message: string) => void): Promise<UnlistenFn> =>

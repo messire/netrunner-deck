@@ -129,11 +129,6 @@ export function reportsScene(trial: Trial, chat: Chat, emit: (event: string, pay
       changed();
       return { pane_id: run.pane, existing: false };
     },
-    /** The live link of any chat of the scene: connected and idle. */
-    watch(pane: string) {
-      const status = Object.values(runs).find((r) => r.pane === pane)?.status ?? "idle";
-      emit("deck://agent", { server: SERVER, pane_id: pane, line: { id: "s", result: { pane_id: pane, epoch: "fake", connected: true, status, session_id: `fake-${pane}` } } });
-    },
     transcript(session: string, from: number) {
       const own = session === `fake-${MAIN}` ? lines : [];
       return { session_id: session, path: "", start: 0, end: own.length, len: own.length, lines: own.slice(from) };

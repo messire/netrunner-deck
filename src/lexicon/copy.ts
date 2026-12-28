@@ -437,8 +437,26 @@ export function buildWording(t: Terms) {
       executing: `${states.executing}…`,
       modeHint: `permission mode of this ${run}`,
       modelHint: `model of this ${run}`,
-      pending: { sending: "TRANSMITTING…", queued: "QUEUED · waits for the turn", taken: "RECEIVED", failed: "NOT DELIVERED" } as Record<"sending" | "queued" | "taken" | "failed", string>,
+      pending: { sending: "TRANSMITTING…", queued: "QUEUED · waits for the turn", taken: "RECEIVED", failed: "NOT DELIVERED", unsure: "NOT CONFIRMED" } as Record<"sending" | "queued" | "taken" | "failed" | "unsure", string>,
+      /** The link broke before the answer: nobody knows whether it arrived. */
+      unsureHint: `the ${link} broke before the answer: look above whether it arrived, then send it again or drop it`,
+      unsure: `not confirmed: the ${link} broke before the answer`,
+      pendingDrop: "DROP",
+      /** A message without words: its pictures. */
+      images: (n: number) => `${n} × image`,
+      /** Why a question cannot be answered now. */
+      askHeld: {
+        offline: `the ${node} does not answer; this can be answered once it is back`,
+        stale: `as last seen; this can be answered once the ${node} has confirmed it`,
+        away: "Claude is not connected yet; this can be answered once it is",
+      } as Record<"offline" | "stale" | "away", string>,
+      askLoading: "loading the question…",
       pendingRetry: "RESEND",
+      /** What a page of the history leaves out until it is looked at. */
+      leftOut: {
+        text: (size: string) => `LONG TEXT · ${size}`, line: (size: string) => `LONG ENTRY · ${size}`, picture: (size: string) => `PICTURE ${size}`,
+        hint: "load it", notPicture: "this is no picture", loading: "loading…", failed: (e: string) => `could not be loaded: ${e}`,
+      },
       /** The send button beside the input (#38): its key cap and its action. */
       sendKey: "ENTER",
       send: "SEND",
@@ -504,6 +522,9 @@ export function buildWording(t: Terms) {
 
     /** The bots' cards (#76). */
     constructs: {
+      /** The wish was sent to that MAIN, and the link broke before the answer. */
+      unsure: (main: string) => `Not confirmed: the ${link} broke before the answer. Look in ${main} whether it arrived.`,
+      unsureOpen: `${verbs.open} MAIN`, unsureThere: "IT IS THERE", unsureAgain: "NOT THERE: SEND IT AGAIN",
       groups: { active: states.active, paused: "PAUSED", failed: states.failed, unknown: "UNKNOWN", stopped: "STOPPED" } as Record<"active" | "paused" | "failed" | "unknown" | "stopped", string>,
       nFailed: (n: number) => `${n} failed`,
       nAsking: (n: number) => `${n} ${n === 1 ? "waits" : "wait"} for you`,
@@ -844,13 +865,30 @@ export function buildWording(t: Terms) {
       /** New ones of the bots: one alert for all that came at once. */
       decision: (where: string, kind: string, ask: string) => ({ title: states.inputRequired, body: `${where} — ${kind.toLowerCase()}: ${ask}` }),
       decisions: (n: number) => ({ title: states.inputRequired, body: `${entities.construct.words}: ${n} questions wait for you` }),
+      /** Several at once, or all that happened while Deck was away. */
+      several: (asking: number, done: number) => ({
+        title: asking ? states.inputRequired : messages.run.complete,
+        body: [asking && `${asking} waiting for an answer`, done && `${done} finished a turn`].filter(Boolean).join(" · ") || "nothing new",
+      }),
       input: (where: string) => ({ title: states.inputRequired, body: `${where} — waiting for an answer` }),
       complete: (where: string) => ({ title: messages.run.complete, body: `${where} — finished its turn` }),
+      /** It answered more than once since the user was told of it. */
+      answers: (where: string, n: number) => ({ title: messages.run.complete, body: `${where} — ${n} ${n === 1 ? "answer" : "answers"}` }),
       quotaSwitched: (where: string, from: string, to: string, continued = 0) =>
         `${where}: ${from} reached its ${quota} → ${to}${continued ? ` · ${count(continued, "run")} will resume` : ""}`,
       /** AUTO-SWITCH went back up the order: no quota was reached. */
       quotaRestored: (where: string, from: string, to: string) => `${where}: ${to} has room again · switched back from ${from}`,
       quotaDepleted: (where: string, from: string, until: string | null) => `${where}: ${from} reached its ${quota} and no other ${identity} has room${tail(until && `until ${until}`)}`,
+    },
+
+    /** How far what is shown of a node can be trusted: the mark beside its name, and what it means. */
+    nodeState: {
+      mark: { old: "LAST SEEN", syncing: "SYNCING", older: "OLD VERSION", lane: "ONE LINE" } as Record<"old" | "syncing" | "older" | "lane", string>,
+      old: (at: string | null) => (at ? `as last seen, ${at}` : "as last seen"),
+      syncing: `catching up with the ${node}`,
+      older: (missing: string) => `an older deck-server: ${missing || "some things"} only for the ${run} on screen. Update it.`,
+      parts: { auth: "sign-in requests", notes: "errors", models: "models", commands: "commands", news: "what happened while Deck was away" },
+      lane: (why: string) => `no second connection to this machine, everything goes through one: ${why}`,
     },
 
     nodeErrors: {

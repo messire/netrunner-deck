@@ -1,3 +1,4 @@
+import { createMemo, createRoot, createSignal } from "solid-js";
 import { describe, expect, it } from "vitest";
 import { commands, hotkeyOf, nextBlockedPane } from "./actions";
 import type { Tree } from "./api";
@@ -80,6 +81,19 @@ describe("commands", () => {
     expect(c.find((x) => x.id === "agent:p1")!.label).toBe("◆ Atlas · main");
     expect(c.find((x) => x.id === "agent:p3")!.label).toBe("◈ Infra");
   });
+  it("a chat's status changes the words of its entry, not the entries", () => createRoot((dispose) => {
+    const [status, setStatus] = createSignal<"working" | "blocked">("working");
+    const [first, ...others] = tree.agents;
+    const live: Tree = { ...tree, agents: [{ ...first, get agent_status() { return status(); } }, ...others] };
+    let built = 0;
+    const list = createMemo(() => { built++; return commands(live, [], "p1"); });
+    const entry = list().find((x) => x.id === "agent:p1")!;
+    const before = [entry.label, entry.hint, entry.keys];
+    setStatus("blocked");
+    expect([built, list().find((x) => x.id === "agent:p1") === entry, entry.label]).toEqual([1, true, "◈ Atlas · main"]);
+    expect([entry.hint, entry.keys].some((x) => before.includes(x))).toBe(false);
+    dispose();
+  }));
   it("without a selected pane only offers a new space and refresh before the lists", () => {
     const c = commands(tree, [], null);
     expect(c.slice(0, 5).map((x) => x.id)).toEqual(["ws.new", "view.harness", "view.uplink", "view.archive", "accounts.refresh"]);

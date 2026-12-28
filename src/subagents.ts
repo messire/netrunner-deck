@@ -7,6 +7,7 @@
  */
 import type { LiveTask } from "./agent";
 import type { ChatItem, TaskNote } from "./transcript";
+import { firstLineOf, withoutMarks } from "./elided";
 
 export type SubState = "running" | "done" | "failed" | "stopped";
 
@@ -42,7 +43,7 @@ export function stateOf(status: string): SubState {
   }
 }
 
-const firstLine = (s: string) => s.split("\n").find((l) => l.trim())?.trim().slice(0, 120) ?? "";
+const firstLine = (s: string) => firstLineOf(s).slice(0, 120);
 
 export function subAgents(items: ChatItem[], notes: TaskNote[], live?: Record<string, LiveTask>): SubAgent[] {
   const noteBy = new Map<string, TaskNote>();
@@ -72,8 +73,8 @@ export function subAgents(items: ChatItem[], notes: TaskNote[], live?: Record<st
       const a: SubAgent = {
         key: c.id, kind: isAgent ? "agent" : "shell", type: isAgent ? str(input.subagent_type) || "general-purpose" : "shell",
         label: isAgent ? str(input.description) || firstLine(str(input.prompt)) || c.name : str(input.description) || firstLine(str(input.command)),
-        prompt: isAgent ? str(input.prompt) : str(input.command), background, state, since: c.ts, ended: note?.ts ?? null,
-        lastTool: "", summary: note?.summary ?? (!background && c.result !== undefined ? firstLine(result) : ""),
+        prompt: withoutMarks(isAgent ? str(input.prompt) : str(input.command)), background, state, since: c.ts, ended: note?.ts ?? null,
+        lastTool: "", summary: note ? withoutMarks(note.summary) : (!background && c.result !== undefined ? firstLine(result) : ""),
         tokens: null, toolUses: null, durationMs: null, depth: 0,
       };
       const t = liveBy.get(c.id) ?? (taskId ? liveBy.get(taskId) : undefined);

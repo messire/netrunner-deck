@@ -1,8 +1,10 @@
 /**
  * Live state of a headless Claude Code session (deck-server's
- * `deck-server agent`, docs/adr/0003-headless-claude.md), folded from the
- * lines of its `deck.agent.subscribe` stream. Pure: the Rust side hands
- * over each line, this module decides what it means.
+ * `deck-server agent`, docs/adr/0003-headless-claude.md): the node's record
+ * of it, and for the chat on screen what its own stream adds
+ * (docs/adr/0017-node-sync.md; on an older server the lines of
+ * `deck.agent.subscribe`). Pure: the Rust side hands over records and lines,
+ * this module decides what they mean; `nodeStore.ts` keeps them.
  *
  * The conversation itself still comes from the transcript (`transcript.ts`);
  * this is what the transcript does not carry: the text being written right
@@ -11,7 +13,7 @@
  * slash commands and models, and what the `claude` process said on stderr.
  */
 import { wording } from "./lexicon/copy";
-
+import type { AgentRecord } from "./node";
 
 export type AgentStatus = "idle" | "working" | "blocked";
 
@@ -25,6 +27,10 @@ export interface Ask {
   /** Rules Claude Code offers to remember ("always allow …"), passed back as `updatedPermissions`. */
   suggestions: unknown[];
   toolUseId: string;
+  /** Its input is not here yet. */
+  more: boolean;
+  /** The server is there and waits for it: only then may it be answered. */
+  answerable: boolean;
 }
 
 export interface SlashCommand { name: string; description: string; argumentHint: string }
@@ -61,6 +67,9 @@ export interface LiveTask {
 
 export const MAX_TASKS = 300;
 
+/** A message of the agent that is written, until the transcript has it. Without words (only tool calls) it still says how far the transcript is. */
+export interface Said { uuid: string; id: string; text: string }
+
 export interface AgentLive {
   epoch: string;
   seq: number;
@@ -69,12 +78,16 @@ export interface AgentLive {
   /** Deck's own link to the server's stream is down (message), or null. */
   linkError: string | null;
   busy: boolean;
+  /** The stream showed the running turn: with `init`, or by what it writes. */
+  begun: boolean;
   asks: Ask[];
   sessionId: string | null;
   model: string | null;
   permissionMode: string | null;
-  /** Text of the reply being written, until its message ends. */
+  /** Text of the message being written, until it is finished. */
   streaming: string;
+  /** The newest finished messages, oldest first. */
+  said: Said[];
   /** The model is thinking (a thinking block is open). */
   thinking: boolean;
   commands: SlashCommand[];
@@ -83,8 +96,8 @@ export interface AgentLive {
   host: { state: "running" | "exited" | ""; detail: string | null };
   /** Recent stderr lines and failed results, newest last. */
   notes: Note[];
-  /** `claude` has no usable login on its machine (no token, or the API refused it): the chat offers sign-in. */
-  authRequired: boolean;
+  /** `claude` has no usable login on its machine (no token, or the API refused it): the chat offers sign-in. Another refusal has another id. */
+  auth: string | null;
   /** Sub-agents and other tasks of the session, by task id. */
   tasks: Record<string, LiveTask>;
   /** What the stream says about limits (ADR 0007 meter): the model's context window and the plan's 5-hour use, when known. */
@@ -95,12 +108,13 @@ export interface AgentLive {
 
 export const MAX_NOTES = 30;
 const MAX_ECHOES = 20;
+const MAX_SAID = 60;
 
 export function emptyAgent(epoch = ""): AgentLive {
   return {
-    epoch, seq: 0, connected: false, linkError: null, busy: false, asks: [], sessionId: null, model: null,
-    permissionMode: null, streaming: "", thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    authRequired: false, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, texts: [] },
+    epoch, seq: 0, connected: false, linkError: null, busy: false, begun: false, asks: [], sessionId: null, model: null,
+    permissionMode: null, streaming: "", said: [], thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
+    auth: null, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, texts: [] },
   };
 }
 
@@ -201,15 +215,33 @@ function userMessageText(msg: Record<string, unknown>): string {
 /** What a slash command such as `/model` printed, echoed back as a user message: no turn follows it. */
 const isLocalCommandOutput = (text: string): boolean => text.trimStart().startsWith("<local-command-");
 
-/** One event (`msg` of a `deck.agent.event`) applied to the state. */
-export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.now()): AgentLive {
+const objects = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v.map(rec).filter((x): x is Record<string, unknown> => !!x) : []);
+export const commandsOf = (v: unknown): SlashCommand[] =>
+  objects(v).filter((c) => !!str(c.name)).map((c) => ({ name: str(c.name), description: str(c.description), argumentHint: str(c.argumentHint) }));
+export const modelsOf = (v: unknown): ModelChoice[] =>
+  objects(v).filter((m) => !!str(m.value)).map((m) => ({ value: str(m.value), displayName: str(m.displayName) || str(m.value), description: str(m.description) }));
+
+/** A finished message of the agent: what was being written is now this. */
+function finished(a: AgentLive, msg: Record<string, unknown>): AgentLive {
+  if (msg.parent_tool_use_id) return a; // a sub-agent's
+  const message = rec(msg.message);
+  const text = objects(message?.content).filter((b) => b.type === "text").map((b) => str(b.text)).filter((t) => t.trim()).join("\n\n");
+  const uuid = str(msg.uuid);
+  if ((!uuid && !text) || (uuid && a.said.some((x) => x.uuid === uuid))) return a;
+  return { ...a, said: [...a.said, { uuid, id: str(message?.id), text }].slice(-MAX_SAID), streaming: text ? "" : a.streaming };
+}
+
+/** One event (`msg` of a stream) applied to the state; `event` names it among all of its session. */
+export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.now(), event = `${a.epoch}/${a.seq + 1}`): AgentLive {
   const type = str(msg.type);
   const sid = str(msg.session_id);
   let next: AgentLive = sid && sid !== a.sessionId ? { ...a, sessionId: sid } : a;
+  // Another session in the same pane: what the one before said is not in this one's transcript.
+  if (a.sessionId && next !== a) next = { ...next, said: [], streaming: "" };
   switch (type) {
     case "system":
       if (msg.subtype === "init") {
-        next = { ...next, model: str(msg.model) || next.model, permissionMode: str(msg.permissionMode) || next.permissionMode };
+        next = { ...next, begun: true, model: str(msg.model) || next.model, permissionMode: str(msg.permissionMode) || next.permissionMode };
       } else if (str(msg.subtype).startsWith("task_")) {
         const tasks = applyTask(next.tasks, msg, now);
         if (tasks !== next.tasks) next = { ...next, tasks };
@@ -219,18 +251,12 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const response = rec(msg.response);
       if (response?.request_id !== "deck-init" || response.subtype !== "success") return next;
       const body = rec(response.response);
-      const commands = Array.isArray(body?.commands)
-        ? body.commands.map(rec).filter((c): c is Record<string, unknown> => !!c && !!str(c.name))
-          .map((c) => ({ name: str(c.name), description: str(c.description), argumentHint: str(c.argumentHint) }))
-        : next.commands;
+      const commands = Array.isArray(body?.commands) ? commandsOf(body.commands) : next.commands;
       // Claude Code says which credential it found; "none" = not signed in.
       // Signed in, the account carries the email and no tokenSource.
       const account = rec(body?.account);
-      if (account) next = { ...next, authRequired: str(account.tokenSource) === "none" && !str(account.email) && !str(account.apiKeySource) };
-      const models = Array.isArray(body?.models)
-        ? body.models.map(rec).filter((m): m is Record<string, unknown> => !!m && !!str(m.value))
-          .map((m) => ({ value: str(m.value), displayName: str(m.displayName) || str(m.value), description: str(m.description) }))
-        : next.models;
+      if (account) next = { ...next, auth: str(account.tokenSource) === "none" && !str(account.email) && !str(account.apiKeySource) ? event : null };
+      const models = Array.isArray(body?.models) ? modelsOf(body.models) : next.models;
       return { ...next, commands, models };
     }
     case "control_request": {
@@ -240,6 +266,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const ask: Ask = {
         requestId: id, tool: str(req.tool_name), input: rec(req.input) ?? {}, description: str(req.description),
         suggestions: Array.isArray(req.permission_suggestions) ? req.permission_suggestions : [], toolUseId: str(req.tool_use_id),
+        more: false, answerable: true,
       };
       return { ...next, asks: [...next.asks, ask] };
     }
@@ -250,7 +277,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
     }
     case "stream_event": {
       const ev = rec(msg.event);
-      next = next.busy ? next : { ...next, busy: true };
+      next = next.busy && next.begun ? next : { ...next, busy: true, begun: true };
       switch (str(ev?.type)) {
         case "message_start":
           return { ...clearErrors(next), streaming: "", thinking: false };
@@ -272,12 +299,15 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       }
     }
     case "assistant":
-      if (msg.error === "authentication_failed") return { ...next, busy: true, authRequired: true };
+      if (msg.error === "authentication_failed") return { ...next, busy: true, auth: event };
       if (msg.error) return next.busy ? next : { ...next, busy: true };
-      next = clearErrors(next);
-      return next.busy ? next : { ...next, busy: true };
+      next = finished(clearErrors(next), msg);
+      return next.busy && next.begun ? next : { ...next, busy: true, begun: true };
+    // A message it had taken before was sent again: it is echoed, and no turn follows.
+    case "command_lifecycle":
+      return !next.begun && next.busy && msg.state === "completed" ? { ...next, busy: false } : next;
     case "user":
-      return isUserTurn(msg) ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, texts: [...next.echo.texts, userMessageText(msg)].slice(-MAX_ECHOES) } } : next;
+      return isUserTurn(msg) && !msg.parent_tool_use_id ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, texts: [...next.echo.texts, userMessageText(msg)].slice(-MAX_ECHOES) } } : next;
     case "rate_limit_event": {
       const info = rec(msg.rate_limit_info);
       const u = num(info?.utilization);
@@ -293,9 +323,9 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const text = str(msg.result) || str(msg.subtype);
       // The written text stays until the transcript shows it (the chat hides it then).
       return {
-        ...next, busy: false, asks: [], thinking: false,
+        ...next, busy: false, begun: false, asks: [], thinking: false,
         notes: failed && text ? note(next, { kind: "error", text }) : next.notes,
-        authRequired: failed ? next.authRequired : false,
+        auth: failed ? next.auth : null,
       };
     }
     case "deck_settings": {
@@ -309,8 +339,8 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const detail = typeof msg.detail === "string" ? msg.detail : null;
       if (state === "log") return detail ? { ...next, notes: note(next, { kind: "log", text: detail }) } : next;
       // A fresh `claude` (e.g. restarted after a sign-in) has not failed yet; its init says again if it has no login.
-      if (state === "running") return { ...next, host: { state: "running", detail: null }, authRequired: false };
-      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
+      if (state === "running") return { ...next, host: { state: "running", detail: null }, auth: null };
+      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, begun: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
       return next;
     }
     default:
@@ -358,19 +388,101 @@ export function foldAgentLine(prev: AgentLive | undefined, line: unknown): Agent
       // Replays after a reconnect can repeat what was already applied.
       if (epoch === a.epoch && seq <= a.seq) return a;
       const base = epoch && epoch !== a.epoch ? emptyAgent(epoch) : a;
-      return { ...applyMsg(base, msg), seq, epoch: epoch || base.epoch, connected: true, linkError: null };
+      return { ...applyMsg(base, msg, undefined, `${epoch || base.epoch}/${seq}`), seq, epoch: epoch || base.epoch, connected: true, linkError: null };
     }
     default:
       return a;
   }
 }
 
-/** Several lines of several panes at once, in their order: one new map, or the same one without lines. */
-export function foldLines(live: ReadonlyMap<string, AgentLive>, lines: readonly (readonly [pane: string, line: unknown])[]): ReadonlyMap<string, AgentLive> {
-  if (!lines.length) return live;
-  const next = new Map(live);
-  for (const [pane, line] of lines) next.set(pane, foldAgentLine(next.get(pane), line));
-  return next;
+/** The chat on screen, as its stream says it; `older`: the whole `deck.agent.subscribe`. */
+export interface ChatLive { older: boolean; live: AgentLive }
+
+const metered = (a: AgentLive, meter: unknown): AgentLive["meter"] => ({
+  contextWindow: num(rec(meter)?.context_window) ?? a.meter.contextWindow,
+  fiveHourPct: num(rec(meter)?.five_hour_pct) ?? a.meter.fiveHourPct,
+});
+
+/** One line of `deck.agent.chat` (or Deck's own about it) applied to the state. */
+function foldChatLine(a: AgentLive, line: unknown): AgentLive {
+  const o = rec(line);
+  if (!o) return a;
+  if (rec(o.result)) return a.linkError ? { ...a, linkError: null } : a;
+  const data = rec(o.data);
+  const event = (at: AgentLive, e: Record<string, unknown> | null): AgentLive => {
+    const seq = num(e?.seq) ?? 0, msg = rec(e?.msg);
+    return !msg || seq <= at.seq ? at : { ...applyMsg(at, msg, undefined, `${at.epoch}/${seq}`), seq };
+  };
+  switch (o.event) {
+    case "deck.chat.snapshot": {
+      const epoch = str(data?.epoch);
+      // Resumed: only what came after the last one that is here.
+      let next = data?.resumed === true && epoch === a.epoch ? a : emptyAgent(epoch);
+      next = { ...next, linkError: null, connected: true, meter: metered(next, data?.meter) };
+      for (const e of objects(data?.events)) next = event(next, e);
+      return { ...next, seq: Math.max(next.seq, num(data?.seq) ?? 0) };
+    }
+    case "deck.chat.event": return { ...event(a, data), linkError: null };
+    // A chat just started whose host is not there yet: the Rust side asks again by itself.
+    case "deck.chat.link": return /agent_not_found/.test(str(data?.error)) ? a : { ...a, linkError: str(data?.error) || wording.errors.noReason };
+    case "deck.chat.closed": return { ...a, connected: false };
+    default: return a;
+  }
+}
+
+/** Lines of the chat on screen applied to it: one new state for all of them. */
+export function foldChat(prev: ChatLive | undefined, older: boolean, lines: readonly unknown[]): ChatLive {
+  let live = prev && prev.older === older ? prev.live : emptyAgent();
+  for (const line of lines) {
+    // Deck's own lines are the same for both.
+    const own = str(rec(line)?.event).startsWith("deck.chat.");
+    live = older && !own ? foldAgentLine(live, line) : foldChatLine(live, line);
+  }
+  return { older, live };
+}
+
+/** What the node's record says of a chat, on screen or not. */
+export function liveOf(r: AgentRecord): AgentLive {
+  return {
+    ...emptyAgent(),
+    connected: r.connected === true && !r.away,
+    busy: r.status === "working" || r.status === "blocked",
+    asks: (r.asks ?? []).map((k) => ({
+      requestId: k.request_id, tool: k.tool ?? "", input: rec(k.input) ?? {}, description: str(k.description) || str(k.title),
+      suggestions: Array.isArray(k.suggestions) ? k.suggestions : [], toolUseId: str(k.tool_use_id),
+      more: k.input === undefined, answerable: k.answerable === true && k.input !== undefined,
+    })),
+    sessionId: r.session || null, model: r.model || null, permissionMode: r.mode || null,
+    host: r.host ? { state: r.host.state, detail: r.host.detail ?? null } : { state: "", detail: null },
+    notes: (r.notes ?? []).map((n) => ({ kind: n.kind === "error" ? "error" : "log", text: n.text })),
+    auth: r.auth?.id ?? null,
+  };
+}
+
+/** The chat on screen: its record, and what only its own stream says; `there`: its server answers now. */
+export function withChat(base: AgentLive | undefined, chat: ChatLive | undefined, there = true): AgentLive | undefined {
+  if (!chat) return base;
+  // Its record is of another session (already, or still): what is written there is not of this one.
+  const other = !!base?.sessionId && !!chat.live.sessionId && base.sessionId !== chat.live.sessionId;
+  const c = other && !chat.older ? { ...chat.live, said: [], streaming: "" } : chat.live;
+  if (!base && !chat.older) return { ...emptyAgent(), linkError: c.linkError };
+  const { streaming, said, thinking, tasks, echo, linkError, epoch, seq } = c;
+  const details = { ...(base ?? emptyAgent()), streaming, said, thinking, tasks, echo, linkError, epoch, seq, meter: c.meter };
+  if (!chat.older) return { ...details, notes: [...details.notes, ...c.notes.filter((n) => n.kind === "log" && !details.notes.some((x) => x.text === n.text))].slice(-MAX_NOTES) };
+  // An older server's list is a poll: once its stream came, that one knows better.
+  if (!c.epoch) return details;
+  return {
+    ...details, connected: c.connected, busy: c.busy, asks: there ? c.asks : c.asks.map((k) => ({ ...k, answerable: false })),
+    sessionId: c.sessionId ?? details.sessionId, model: c.model ?? details.model, permissionMode: c.permissionMode ?? details.permissionMode,
+    commands: c.commands, models: c.models, host: c.host, notes: c.notes, auth: c.auth,
+  };
+}
+
+/** Of the finished messages those the transcript does not show yet: whatever is before one that it has, it has too. */
+export function unread(said: readonly Said[], has: (s: Said) => boolean): Said[] {
+  let from = said.length;
+  while (from > 0 && !has(said[from - 1])) from--;
+  return said.slice(from).filter((s) => s.text);
 }
 
 /** The user messages echoed since there were `seen`, oldest first; all of them once the count began anew. */

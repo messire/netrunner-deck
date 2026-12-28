@@ -13,6 +13,14 @@ export function cursorAfter(key: string, at: number, count: number, ends: "wrap"
   return step > 0 ? Math.min(count - 1, at + 1) : Math.max(0, at - 1);
 }
 
+/**
+ * Where the cursor is in a list that changes under it: on the option it was put on, wherever
+ * that is now, or on none (-1) once that is gone, so that Enter never runs another one.
+ * `null`: nobody moved it, it is on the first.
+ */
+export const cursorOn = (options: readonly { id: string }[], id: string | null): number =>
+  id === null ? (options.length ? 0 : -1) : options.findIndex((x) => x.id === id);
+
 /** The option a digit picks (1 → the first), or `null`: not a digit 1–9, or past the end. */
 export function digitPick(key: string, count: number): number | null {
   if (!/^[1-9]$/.test(key)) return null;

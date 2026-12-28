@@ -28,7 +28,8 @@ export function saveNotify(s: NotifySettings) {
 }
 
 /**
- * Pure. What changed between two looks at the agents' statuses (pane → status):
+ * Pure. For servers that do not tell what is new (stock Herdr, an older deck-server; the others
+ * do, node.ts): what changed between two looks at the agents' statuses (pane → status):
  * working → idle/done is "done"; anything → blocked is "request". A pane seen
  * for the first time says nothing (a server just connected, a new session).
  */
@@ -49,9 +50,24 @@ export function shouldNotify(s: NotifySettings, kind: NotifyKind, pane: string, 
   return !view.focused || !view.deckView || view.selected !== pane;
 }
 
+/** Something the user is to be told of a session; `answers`: how many it gave since they were told, when that is known. */
+export interface Alert { pane: string; kind: NotifyKind; answers?: number }
+
+/** Pure. Whether it is the user's to know: a worker's finished turn is its owner's business (its question stands in the chat at the top of its chain). */
+export const isTheirs = (a: Alert, lead: (pane: string) => string): boolean => a.kind === "request" || lead(a.pane) === a.pane;
+
+/** Pure. Of one session one of each kind. */
+export function alertsOf(news: readonly Alert[]): Alert[] {
+  const out = new Map<string, Alert>();
+  for (const a of news) {
+    const key = `${a.kind}|${a.pane}`, had = out.get(key);
+    out.set(key, had ? { ...a, answers: Math.max(had.answers ?? 1, a.answers ?? 1) } : a);
+  }
+  return [...out.values()];
+}
+
 /** Pure. The notification's words. */
-export function notifyText(kind: NotifyKind, where: string): { title: string; body: string } {
-  return kind === "request"
-    ? wording.alerts.input(where)
-    : wording.alerts.complete(where);
+export function notifyText(a: Alert, where: string): { title: string; body: string } {
+  if (a.kind === "request") return wording.alerts.input(where);
+  return (a.answers ?? 1) > 1 ? wording.alerts.answers(where, a.answers!) : wording.alerts.complete(where);
 }

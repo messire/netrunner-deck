@@ -13,6 +13,7 @@ import { getCurrentWindow as tauriWindow } from "@tauri-apps/api/window";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
+import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -50,7 +51,12 @@ type Listener = (e: { payload: unknown }) => void;
 
 const fake = (() => {
   const listeners = new Map<string, Set<Listener>>();
-  const emit = (event: string, payload: unknown) => listeners.get(event)?.forEach((l) => l({ payload }));
+  const emit = (event: string, payload: unknown) => {
+    const e = payload as { server?: string; event?: string } | null;
+    // The layout of a deck-server changed: its node says how.
+    if (event === "herdr://event" && e?.event === "layout_updated" && e.server) nodeScene.changed(e.server);
+    listeners.get(event)?.forEach((l) => l({ payload }));
+  };
 
   let n = 0;
   const id = (p: string) => `${p}${++n}`;
@@ -151,7 +157,7 @@ const fake = (() => {
       { id: `${key}/deck-server/try`, name: "deck-server · try", kind: "deck-server" as const, socket: `${home}/deck-server/sessions/try/herdr.sock`, version: "0.4.0", protocol: 22, preferred: false },
     ].map((p) => ({ ...p, connected: !!servers.find((s) => s.id === p.id)?.connected, key }));
   };
-  const changed = () => { setTimeout(() => emit("deck://servers", "changed"), 5); return view(); };
+  const changed = () => { nodeScene.sync(); setTimeout(() => emit("deck://servers", "changed"), 5); return view(); };
   const srv = (id: unknown) => { const s = servers.find((x) => x.id === id); if (!s) throw new Error(`unknown server ${String(id)}`); return s; };
   const trial = {
     workspaces: [{ workspace_id: "w1", number: 1, label: "scratch", focused: true, pane_count: 2, tab_count: 1, active_tab_id: "w1:t1", agent_status: "idle" }],
@@ -262,18 +268,30 @@ const fake = (() => {
     servers.push({ ...local, id: "vps", name: "Remote", address: "ssh://vps", remote: true, status: { ...local.status } });
   }
   if (q.get("orchestra")) (trial as { orchestra?: boolean }).orchestra = true;
+  const nodeKind = (q.get("node") ?? "live") as NodeScene;
+  if (nodeKind === "mixed") {
+    const local = servers.find((s) => s.id === "deck-server/try")!;
+    servers.push({ ...local, id: "mixed/elder", name: "elder", address: "dev@elder.example.com", remote: true, machine: "dev@elder.example.com", status: { ...online, version: "0.8.0" } },
+      { ...local, id: "mixed/far", name: "far", address: "dev@far.example.com", remote: true, machine: "dev@far.example.com", status: { state: "offline", error: "ssh dev@far.example.com: no answer within 20s" } });
+    local.remote = true; local.machine = "dev@build-box.example.com";
+  }
   const treeOf = (server: unknown) => {
     const s = srv(server ?? "herdr");
     if (!s.connected) throw new Error(`server ${s.id} is not connected`);
+    if (s.id.startsWith("mixed/")) return trial;
     if (s.status.state === "offline") throw new Error(s.status.error ?? "offline");
     return s.id === "herdr" ? tree() : s.id === "deck-server/try" ? trial : { workspaces: [], tabs: [], panes: [], agents: [] };
   };
   // A headless Claude session (deck-server's `deck-server agent`) on the trial
   // server's w1:p2: it asks a question, then wants to write a file, and
   // answers each message with streamed text.
-  const agentLine = (msg: Record<string, unknown>) => ({ event: "deck.agent.event", data: { pane_id: "w1:p2", epoch: "fake", seq: ++agentSeq, msg } });
-  let agentSeq = 0;
-  const agentEmit = (msg: Record<string, unknown>) => emit("deck://agent", { server: "deck-server/try", pane_id: "w1:p2", line: agentLine(msg) });
+  const nodeScene = nodesScene({
+    scene: nodeKind, emit, servers: () => servers, tree: (id) => treeOf(id),
+    talks: { server: "deck-server/try", pane: "w1:p2", session: "fake-session" },
+    session: (pane) => (scene ? `fake-${pane}` : null),
+  });
+  const agentEmit = (msg: Record<string, unknown>) => nodeScene.say(msg);
+  const history = historyScene(q.get("history"), "fake-session", (len) => emit("deck://transcript", { session_id: "fake-session", len }));
   const agentAsk = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     agentEmit({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: `tu-${id}`, ...extra } });
   const agentSay = async (text: string) => {
@@ -281,8 +299,10 @@ const fake = (() => {
     agentEmit({ type: "stream_event", event: { type: "content_block_start", content_block: { type: "text" } } });
     for (const word of text.split(/(?<= )/)) { await new Promise((r) => setTimeout(r, 60)); agentEmit({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text: word } } }); }
   };
+  let agentStarted = false, sends = 0;
   const agentStart = () => {
-    emit("deck://agent", { server: "deck-server/try", pane_id: "w1:p2", line: { id: "s", result: { pane_id: "w1:p2", epoch: "fake", connected: true, status: "blocked", session_id: "fake-session" } } });
+    if (agentStarted) return;
+    agentStarted = true;
     agentEmit({ type: "control_response", response: { subtype: "success", request_id: "deck-init", response: {
       commands: [{ name: "compact", description: "Clear history but keep a summary", argumentHint: "" }, { name: "review", description: "Review a pull request", argumentHint: "<pr>" }, { name: "init", description: "Create a CLAUDE.md", argumentHint: "" }],
       models: [{ value: "default", displayName: "Default (recommended)", description: "Opus for complex tasks" }, { value: "sonnet", displayName: "Sonnet", description: "Fast for everyday work" }, { value: "haiku", displayName: "Haiku", description: "Fastest" }] } } });
@@ -300,6 +320,7 @@ const fake = (() => {
       const id = String(params.pane_id);
       const r = roles.find((x) => x.pane_id === id) ?? (roles.push({ pane_id: id, main: false }), roles[roles.length - 1]);
       r.main = params.on === true;
+      nodeScene.changed("deck-server/try");
       return { pane_id: id, main: r.main };
     }
     if (method === "respond") {
@@ -332,12 +353,19 @@ const fake = (() => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     await new Promise((r) => setTimeout(r, 30));
     switch (cmd) {
-      case "agent_watch": if (scene && args.paneId !== "w1:p2") { setTimeout(() => scene.watch(String(args.paneId)), 50); return null; } if (args.server === "deck-server/try" && args.paneId === "w1:p2") setTimeout(agentStart, 200); return null;
-      case "agent_unwatch": return null;
+      case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
+      case "node_ack": case "node_told": case "node_dir": case "node_ask": case "lanes_get": case "chat_open": case "chat_close": case "chat_ack": return nodeScene.call(cmd, args);
+      case "node_command": {
+        // `?send=unsure`: the link breaks before every other answer; that message did not arrive.
+        if (args.method === "send" && q.get("send") === "unsure" && ++sends % 2) { await new Promise((r) => setTimeout(r, 1200)); return { state: "not_confirmed", error: "the link broke before the answer" }; }
+        try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }) }; }
+        catch (e) { return { state: "refused", error: String(e) }; }
+      }
+      case "transcript_part": if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
       case "agent_call": if (scene && ["reports", "reply", "run_close", "run_restore"].includes(String(args.method))) return scene.call(String(args.method), args.params as Record<string, unknown>); return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
-      case "transcript_read_before": return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      case "transcript_read_before": if (history) return history.before(Number(args.before)); return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
-      case "transcript_read": if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);

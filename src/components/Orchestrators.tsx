@@ -1,7 +1,8 @@
 import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
-import { kept } from "../kept";
+import { Rows } from "../rows";
 import Reveal from "./Reveal";
 import type { Pane, Tree } from "../api";
+import type { NodeMark } from "../node";
 import {
   buildOrchestra, cardActive, cardShown, chainOf, chatActive, chatsOf, matches, needsUser, shortPath, whereOf,
   type Card, type CellState, type Chat,
@@ -10,6 +11,11 @@ import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, RUN_MARK, RunMark, ServerSection } from "../ui";
 
+/** How far what is shown of a node can be trusted: a short mark and the whole of it. */
+export interface NodeNote { kind: NodeMark; text: string; title: string }
+/** That mark beside a name. (Of one that is down OFFLINE says enough.) */
+export const NodeBadge = (p: { mark?: NodeNote | null }) => <Show when={p.mark}>{(m) => <Badge size="compact" tone={m().kind === "syncing" ? "info" : "neutral"} title={m().title}>{m().text}</Badge>}</Show>;
+
 /** One server's part of ORCHESTRATORS. */
 export interface OrchestraSection {
   id: string;
@@ -17,6 +23,7 @@ export interface OrchestraSection {
   tree?: Tree;
   error?: string | null;
   connecting?: boolean;
+  mark?: NodeNote | null;
 }
 
 export interface MainRetry { pane: string; name: string; error: string }
@@ -73,7 +80,7 @@ export default function Orchestrators(p: Props) {
         return (
           <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
             folded={!!p.srvFolded[id]} onFold={(e) => p.onFoldServer(id, e)} title={`${sec().error ?? sec().name} · click to ${p.srvFolded[id] ? "unfold" : "fold"}`}
-            marks={<Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>} count={sec().tree?.panes.length ?? 0}>
+            marks={<><Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show><NodeBadge mark={sec().mark} /></>} count={sec().tree?.panes.length ?? 0}>
             <ServerBlock sec={sec()} p={p} />
           </ServerSection>
         );
@@ -84,25 +91,25 @@ export default function Orchestrators(p: Props) {
 
 function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
   const p = q.p;
-  const model = createMemo(() => buildOrchestra(q.sec.tree, q.sec.id));
   const chats = createMemo(() => chatsOf(q.sec.tree));
-  const mains = kept(() => model().mains, "id");
-  const orphans = kept(() => (model().orphans ? [model().orphans!] : []), "id");
-  const standalone = kept(() => model().standalone.map((x) => ({ id: x.chat.id, ...x })), "id");
+  const model = createMemo(() => buildOrchestra(q.sec.tree, q.sec.id, chats()));
+  const mains = () => model().mains;
+  const standalone = createMemo(() => model().standalone.map((x) => ({ id: x.chat.id, ...x })));
+  const attention = createMemo(() => model().attention);
   const open = () => !flag(`fold:${q.sec.id}`);
   const soloOpen = () => !flag(`solo:${q.sec.id}`);
   const toggleSolo = () => setFlag(`solo:${q.sec.id}`, soloOpen());
   /** Standalone chats (and workers under them) that need the user: told on the header while the list is folded. */
   const soloAlarm = createMemo(() => standalone().reduce((n, x) => n + (needsUser(x.chat) ? 1 : 0) + (x.card?.problems.length ?? 0), 0));
   const shown = (k: Card) => p.mode === "all" || cardShown(k);
+  const cards = createMemo(() => { const m = model(); return m.orphans ? [...m.mains, m.orphans] : m.mains; });
   const allProblems = createMemo(() => {
     const seen = new Set<string>();
     const out: Chat[] = [];
-    for (const k of [...model().mains, ...(model().orphans ? [model().orphans!] : [])]) for (const c of k.problems) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); }
+    for (const k of cards()) for (const c of k.problems) if (!seen.has(c.id)) { seen.add(c.id); out.push(c); }
     return out;
   });
   const [listOpen, setListOpen] = createSignal(false);
-  const cards = () => [...mains(), ...orphans()];
   return (
     <div class="oc">
       <div class="oc-hd" title={wording.sidebar.orchestra.header(mains().length)} onClick={() => setFlag(`fold:${q.sec.id}`, open())}>
@@ -110,10 +117,10 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
         <span class="oc-t">MAIN</span>
         <span class="oc-n">{two(mains().length)}</span>
         <span class="oc-sp" />
-        <Show when={model().attention > 0}>
-          <button class="oc-alarm" aria-expanded={listOpen()} title={wording.sidebar.orchestra.attention(model().attention)}
+        <Show when={attention() > 0}>
+          <button class="oc-alarm" aria-expanded={listOpen()} title={wording.sidebar.orchestra.attention(attention())}
                   onClick={(e) => { e.stopPropagation(); setListOpen(!listOpen()); if (!open()) setFlag(`fold:${q.sec.id}`, false); }}>
-            <i class="oc-warn" aria-hidden="true" /><b>{model().attention}</b>
+            <i class="oc-warn" aria-hidden="true" /><b>{attention()}</b>
           </button>
         </Show>
         <button class="tg" aria-expanded={open()} title={open() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); setFlag(`fold:${q.sec.id}`, open()); }}><i class={open() ? "arr on" : "arr"} /></button>
@@ -129,7 +136,7 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
               <button class="oc-btn" onClick={() => p.onRetryMain?.()}>{wording.sidebar.orchestra.retryMain}</button>
             </div>
           )}</Show>
-          <For each={cards()}>{(k) => <Reveal when={shown(k)}><CardRow k={k} p={p} chats={chats()} /></Reveal>}</For>
+          <Rows each={cards()}>{(k) => <Reveal when={shown(k())}><CardRow k={k()} p={p} chats={chats()} /></Reveal>}</Rows>
           <Show when={!mains().length}>
             <div class="micro oc-none" title={wording.sidebar.orchestra.noMainsHint}>{wording.sidebar.orchestra.noMains} · {wording.sidebar.orchestra.noMainsHint}</div>
           </Show>
@@ -145,11 +152,11 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
       </div>
       <Reveal when={soloOpen()}>
         <div>
-          <For each={standalone()}>{(x) => (
-            <Reveal when={p.mode === "all" || (x.card ? cardActive(x.card) : chatActive(x.chat))}>
-              <Show when={x.card} fallback={<ChatRow c={x.chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
+          <Rows each={standalone()}>{(x) => (
+            <Reveal when={p.mode === "all" || (x().card ? cardActive(x().card!) : chatActive(x().chat))}>
+              <Show when={x().card} fallback={<ChatRow c={x().chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
             </Reveal>
-          )}</For>
+          )}</Rows>
         </div>
       </Reveal>
       <button class="tr-btn ses ss-new" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.newRun}</span></button>
@@ -177,7 +184,8 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
   const p = q.p;
   const open = () => flag(`card:${q.k.id}`);
   const toggle = (e: MouseEvent) => { e.stopPropagation(); setFlag(`card:${q.k.id}`, !open()); };
-  const alarm = () => q.k.counts.input + q.k.counts.failed;
+  const counts = createMemo(() => q.k.counts);
+  const alarm = () => counts().input + counts().failed;
   const [problemsOnly, setProblemsOnly] = createSignal(false);
   const name = () => q.k.chat?.label ?? wording.sidebar.orchestra.orphans;
   const sel = () => !!q.k.chat && q.k.chat.id === p.selectedPane;
@@ -190,7 +198,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
           <button class="nm oc-name" title={q.k.chat ? wording.sidebar.orchestra.cardHint(name()) : wording.sidebar.orchestra.orphansHint}
                   aria-current={sel() ? "true" : undefined}
                   onClick={(e) => { if (q.k.chat) p.onSelectPane(q.k.chat.id); else toggle(e); }}>{name()}</button>
-          <span class="oc-cnt" title={wording.sidebar.orchestra.progress(q.k.counts.run, q.k.counts.total)}>{q.k.counts.run}/{q.k.counts.total}</span>
+          <span class="oc-cnt" title={wording.sidebar.orchestra.progress(counts().run, counts().total)}>{counts().run}/{counts().total}</span>
           <Show when={alarm() > 0} fallback={<span class="oc-bang-sp" />}>
             <button class="oc-bang" title={wording.sidebar.orchestra.attention(alarm())} aria-expanded={problemsOnly() || open()}
                     onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}>!<b>{alarm()}</b></button>
@@ -201,9 +209,9 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
         </Show>
       </div>
       <Reveal when={open()}>
-        <Matrix k={q.k} p={p} chats={q.chats} />
+        <Matrix k={q.k} counts={counts()} p={p} chats={q.chats} />
       </Reveal>
-      <Reveal when={!open() && problemsOnly() && q.k.problems.length > 0}>
+      <Reveal when={!open() && problemsOnly() && alarm() > 0}>
         <div class="oc-frame"><ProblemList items={q.k.problems} chats={q.chats} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`card:${q.k.id}`} /></div>
       </Reveal>
     </div>
@@ -211,7 +219,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
 }
 
 /** ACTIVITY MATRIX of one card: a cell per worker, the legend (a filter), a search, the problems. */
-function Matrix(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat> }) {
+function Matrix(q: { k: Card; counts: Card["counts"]; p: Props; chats: ReadonlyMap<string, Chat> }) {
   const p = q.p;
   const gridOpen = () => !flag(`grid:${q.k.id}`);
   const [filter, setFilter] = createSignal<CellState | null>(null);
@@ -263,23 +271,23 @@ function Matrix(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat> }) {
             </Show>
             <div class="oc-grid" role="grid" aria-label={`${lexicon.sections.activityMatrix} · ${q.k.label}`} ref={(el) => (grid = el)} onKeyDown={onKey}
                  onMouseLeave={() => setPeek(null)}>
-              <For each={cells()}>{(c, i) => (
-                <button role="gridcell" class={`oc-cell oc-mk ${RUN_MARK[c.state]} ${c.id === p.selectedPane ? "cur" : ""}`}
+              <Rows each={cells()}>{(c, i) => (
+                <button role="gridcell" class={`oc-cell oc-mk ${RUN_MARK[c().state]} ${c().id === p.selectedPane ? "cur" : ""}`}
                         tabIndex={i() === Math.min(at(), cells().length - 1) ? 0 : -1}
-                        aria-label={describe(c)} aria-selected={c.id === p.selectedPane}
-                        onMouseEnter={() => setPeek(c)} onFocus={() => { setAt(i()); setPeek(c); }}
-                        onClick={() => { setAt(i()); p.onSelectPane(c.id); }}
-                        onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, c.pane); }} />
-              )}</For>
+                        aria-label={describe(c())} aria-selected={c().id === p.selectedPane}
+                        onMouseEnter={() => setPeek(c())} onFocus={() => { setAt(i()); setPeek(c()); }}
+                        onClick={() => { setAt(i()); p.onSelectPane(c().id); }}
+                        onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, c().pane); }} />
+              )}</Rows>
             </div>
             <div class="oc-peek" aria-live="polite">{peek() ? describe(peek()!) : "\u00a0"}</div>
           </div>
         </Reveal>
         <div class="oc-lg" title={wording.sidebar.orchestra.legendHint}>
-          <For each={legend.filter((l) => l.s !== "unknown" || q.k.counts.unknown > 0)}>{(l) => (
+          <For each={legend.filter((l) => l.s !== "unknown" || q.counts.unknown > 0)}>{(l) => (
             <button class={`oc-lgi ${RUN_MARK[l.s]} ${filter() === l.s ? "on" : ""}`} aria-pressed={filter() === l.s}
                     onClick={() => setFilter(filter() === l.s ? null : l.s)}>
-              <RunMark state={l.s} /><b>{q.k.counts[l.key]}</b> {chatState(l.s)}
+              <RunMark state={l.s} /><b>{q.counts[l.key]}</b> {chatState(l.s)}
             </button>
           )}</For>
         </div>
@@ -296,16 +304,16 @@ function ProblemList(q: { items: Chat[]; chats: ReadonlyMap<string, Chat>; selec
   return (
     <Show when={q.items.length}>
       <div class={`oc-probs ${all() ? "all" : ""}`}>
-        <For each={shown()}>{(c) => {
-          const full = () => [...chainOf(q.chats, c), shortPath(c)].join(" › ") + (c.pane.cwd ? ` · ${c.pane.cwd}` : "");
+        <Rows each={shown()}>{(c) => {
+          const full = () => [...chainOf(q.chats, c()), shortPath(c())].join(" › ") + (c().pane.cwd ? ` · ${c().pane.cwd}` : "");
           return (
-            <button class={`oc-prob ${c.state} ${c.id === q.selected ? "sel" : ""}`} title={full()} onClick={() => q.onSelect(c.id)}>
-              <i class={`oc-pi ${c.state}`} aria-hidden="true" />
-              <span class="nm">{shortPath(c)}</span>
-              <span class={`oc-tag ${c.state}`}>{needsUser(c) && c.state === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span>
+            <button class={`oc-prob ${c().state} ${c().id === q.selected ? "sel" : ""}`} title={full()} onClick={() => q.onSelect(c().id)}>
+              <i class={`oc-pi ${c().state}`} aria-hidden="true" />
+              <span class="nm">{shortPath(c())}</span>
+              <span class={`oc-tag ${c().state}`}>{c().state === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span>
             </button>
           );
-        }}</For>
+        }}</Rows>
         <Show when={q.items.length > 5}>
           <button class="oc-more" onClick={() => setFlag(`more:${q.keyFor}`, !all())}>{all() ? wording.sidebar.orchestra.less : wording.sidebar.orchestra.more(q.items.length - 5)}</button>
         </Show>

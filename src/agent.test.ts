@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  agentStatus, allow, answerQuestions, applyMsg, askSummary, clearErrors, deny, echoesSince, emptyAgent, foldAgentLine, foldLines, isHeadlessAgent, nextMode, questionsOf,
+  agentStatus, allow, answerQuestions, applyMsg, askSummary, clearErrors, deny, echoesSince, emptyAgent, foldAgentLine, foldChat, isHeadlessAgent, nextMode, questionsOf, unread, withChat, liveOf,
   type AgentLive,
 } from "./agent";
 
@@ -24,6 +24,37 @@ function stream(epoch = "e1"): unknown[] {
 
 const fold = (lines: unknown[], from?: AgentLive) => lines.reduce<AgentLive | undefined>((a, l) => foldAgentLine(a, l), from)!;
 
+describe("one message after another", () => {
+  const all = (list: Record<string, unknown>[], from = emptyAgent("e")) => list.reduce((a, m) => applyMsg(a, m), from);
+  const words = (session_id: string, uuid: string) => ({ type: "assistant", uuid, session_id, message: { id: uuid, content: [{ type: "text", text: uuid }] } });
+  it("one it had taken already is echoed and ends without a turn", () => {
+    const replay = { type: "user", uuid: "u1", isReplay: true, message: { role: "user", content: "do it" } };
+    const done = { type: "command_lifecycle", command_uuid: "u1", state: "completed" };
+    expect(agentStatus(all([replay]))).toBe("working");
+    expect(agentStatus(all([replay, done]))).toBe("idle");
+    // In a running turn, seen from its start or not, it ends nothing.
+    expect(agentStatus(all([{ type: "system", subtype: "init" }, replay, done]))).toBe("working");
+    expect(agentStatus(all([words("s", "a"), replay, done]))).toBe("working");
+    expect(agentStatus(all([replay, { ...done, state: "started" }]))).toBe("working");
+    expect(agentStatus(all([{ type: "system", subtype: "init" }, { type: "result", subtype: "success" }, replay, done]))).toBe("idle");
+  });
+  it("the node's record says how it stands, whatever its stream thinks", () => {
+    const base = { ...emptyAgent(), sessionId: "s" };
+    const chat = { older: false, live: all([words("s", "a")]) };
+    expect(agentStatus(withChat(base, chat)!)).toBe("idle");
+    expect(agentStatus(withChat({ ...base, busy: true }, { older: false, live: emptyAgent("e") })!)).toBe("working");
+  });
+  it("another session in the pane takes nothing over from the one before", () => {
+    const a = all([words("s1", "one"), { type: "system", subtype: "init", session_id: "s2" }]);
+    expect(a.said).toEqual([]);
+    expect(all([words("s2", "two")], a).said.map((x) => x.text)).toEqual(["two"]);
+    // Its record knows of the other one first.
+    const chat = { older: false, live: all([words("s1", "one")]) };
+    expect(withChat({ ...emptyAgent(), sessionId: "s2" }, chat)!.said).toEqual([]);
+    expect(withChat({ ...emptyAgent(), sessionId: "s1" }, chat)!.said).toHaveLength(1);
+  });
+});
+
 describe("foldAgentLine over a real session", () => {
   it("follows status, asks, streaming text and the session's meta", () => {
     const lines = stream();
@@ -43,9 +74,9 @@ describe("foldAgentLine over a real session", () => {
     expect(a!.commands).toEqual([{ name: "review", description: "review a pull request", argumentHint: "" }]);
     expect(a!.models[0].value).toBe("default");
     expect(a!.asks).toEqual([]);
-    // The last reply's text stays (the chat hides it once the transcript has it).
-    const lastText = [...msgs].reverse().find((m) => m.type === "assistant" && JSON.stringify(m).includes('"type":"text"')) as { message: { content: { text?: string }[] } };
-    expect(a!.streaming).toBe(lastText.message.content.find((b) => b.text)!.text);
+    // The last reply is kept as said (the chat hides it once the transcript has it), and is not being written any more.
+    const lastText = [...msgs].reverse().find((m) => m.type === "assistant" && (m as any).message.content.some((b: any) => b.type === "text")) as any;
+    expect([a!.streaming, a!.said.at(-1)!.text]).toEqual(["", lastText.message.content.find((b: any) => b.type === "text").text]);
     expect(maxStreaming.length).toBeGreaterThan(0);
   });
 
@@ -128,7 +159,7 @@ describe("applyMsg", () => {
 });
 
 describe("answers and labels", () => {
-  const ask = { requestId: "r", tool: "Write", input: { file_path: "/a.txt", content: "hi" }, description: "a.txt", suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }], toolUseId: "t" };
+  const ask = { requestId: "r", tool: "Write", input: { file_path: "/a.txt", content: "hi" }, description: "a.txt", suggestions: [{ type: "setMode", mode: "acceptEdits", destination: "session" }], toolUseId: "t", more: false, answerable: true };
   it("allow / deny / remember", () => {
     expect(allow(ask)).toEqual({ behavior: "allow", updatedInput: ask.input });
     expect(allow(ask, ask.input, true).updatedPermissions).toEqual(ask.suggestions);
@@ -153,26 +184,26 @@ describe("sign-in needed", () => {
   const init = (tokenSource: string) => ({ type: "control_response", response: { subtype: "success", request_id: "deck-init", response: { account: { apiProvider: "firstParty", tokenSource } } } });
   it("follows Claude Code's own verdict", () => {
     let a = applyMsg(emptyAgent("e"), init("none"));
-    expect(a.authRequired).toBe(true);
+    expect(a.auth).toBeTruthy();
     a = applyMsg(a, { type: "result", subtype: "success", is_error: true, result: "Authentication required · Sign in again to continue" });
-    expect(a.authRequired).toBe(true);
+    expect(a.auth).toBeTruthy();
     a = applyMsg(applyMsg(emptyAgent("e"), init("claude.ai")), { type: "assistant", error: "authentication_failed", message: { content: [] } });
-    expect(a.authRequired).toBe(true);
+    expect(a.auth).toBeTruthy();
     a = applyMsg(a, { type: "result", subtype: "success", is_error: false, result: "hi" });
-    expect(a.authRequired).toBe(false);
-    expect(applyMsg(emptyAgent("e"), init("claude.ai")).authRequired).toBe(false);
+    expect(a.auth).toBeNull();
+    expect(applyMsg(emptyAgent("e"), init("claude.ai")).auth).toBeNull();
   });
   it("a fresh claude (restarted after a sign-in) clears an old refusal until its init says otherwise", () => {
     let a = applyMsg(emptyAgent("e"), { type: "assistant", error: "authentication_failed", message: { content: [] } });
-    expect(a.authRequired).toBe(true);
+    expect(a.auth).toBeTruthy();
     a = applyMsg(a, { type: "deck_host", state: "running", detail: null });
-    expect(a.authRequired).toBe(false);
-    expect(applyMsg(a, init("none")).authRequired).toBe(true);
+    expect(a.auth).toBeNull();
+    expect(applyMsg(a, init("none")).auth).toBeTruthy();
   });
   it("clears when claude starts again signed in (its account has an email, no tokenSource)", () => {
     const signedIn = { type: "control_response", response: { subtype: "success", request_id: "deck-init", response: { account: { email: "a@example.com", subscriptionType: "Claude Team", apiProvider: "firstParty" } } } };
     const a = applyMsg(applyMsg(emptyAgent("e"), init("none")), signedIn);
-    expect(a.authRequired).toBe(false);
+    expect(a.auth).toBeNull();
   });
   it("the host's running note names the session", () => {
     const a = applyMsg(emptyAgent("e"), { type: "deck_host", state: "running", detail: null, session_id: "s-9" });
@@ -197,16 +228,46 @@ describe("meter (ADR 0007)", () => {
   });
 });
 
-describe("many lines at once", () => {
-  it("lines of several panes give what they give one by one, in one map", () => {
-    const lines = stream();
-    const before = new Map([["other", emptyAgent("o")]]);
-    const after = foldLines(before, lines.flatMap((l) => [["a", l], ["b", l]] as const));
-    expect(after.get("a")).toEqual(fold(lines));
-    expect(after.get("b")).toEqual(fold(lines));
-    expect(after.get("other")).toBe(before.get("other"));
-    expect(before.size).toBe(1);
-    expect(foldLines(after, [])).toBe(after);
+describe("the chat on screen (ADR 0017)", () => {
+  const record = { pane_id: "p", away: false, session: "s", connected: true, status: "blocked" as const, model: "opus", mode: "plan", host: null, main: false, started_by: null, failed: false, asks: [{ request_id: "r", tool: "Bash", answerable: true }], notes: [], dirs: null, auth: { id: "e/4" } };
+  const message = (uuid: string, text: string) => ({ type: "assistant", uuid, message: { id: `m-${uuid}`, content: text ? [{ type: "text", text }] : [{ type: "tool_use", id: "t", name: "Bash", input: {} }] } });
+  const event = (seq: number, msg: unknown) => ({ event: "deck.chat.event", data: { seq, msg } });
+  const snapshot = (o: object) => ({ event: "deck.chat.snapshot", data: { epoch: "e", seq: 0, resumed: false, meter: {}, events: [], ...o } });
+
+  it("the record says what is asked and who is signed in", () => {
+    const a = liveOf(record);
+    expect([a.busy, a.sessionId, a.model, a.permissionMode, a.auth]).toEqual([true, "s", "opus", "plan", "e/4"]);
+    // Without its input it cannot be answered, whatever the flag says.
+    expect(a.asks[0]).toMatchObject({ requestId: "r", more: true, answerable: false });
+  });
+  it("its stream adds the details and does not change what the record says", () => {
+    const c = foldChat(undefined, false, [snapshot({ seq: 1, events: [{ seq: 1, msg: message("a", "hello") }] }), event(2, { type: "result", subtype: "success", result: "ok" })]);
+    const a = withChat(liveOf(record), c)!;
+    expect([a.said.map((x) => x.text), a.busy, a.asks.length]).toEqual([["hello"], true, 1]);
+  });
+  it("a repeated event counts once; a snapshot that does not resume starts anew", () => {
+    let c = foldChat(undefined, false, [snapshot({}), event(1, message("a", "one")), event(1, message("a", "one"))]);
+    expect(c.live.said).toHaveLength(1);
+    c = foldChat(c, false, [snapshot({ epoch: "f", seq: 1, events: [{ seq: 1, msg: message("b", "two") }] })]);
+    expect(c.live.said.map((x) => x.text)).toEqual(["two"]);
+    expect(foldChat(c, true, []).live.said).toEqual([]);
+  });
+  it("a host that is not there yet is no error; a broken link is, until it is back", () => {
+    const c = foldChat(undefined, false, [snapshot({}), { event: "deck.chat.link", data: { error: "agent_not_found: w1:p1" } }]);
+    expect(c.live.linkError).toBeNull();
+    const broken = foldChat(c, false, [{ event: "deck.chat.link", data: { error: "ssh exited" } }]);
+    expect(broken.live.linkError).toBe("ssh exited");
+    expect(foldChat(broken, false, [snapshot({ resumed: true })]).live.linkError).toBeNull();
+  });
+  it("what the page has is not said twice, and nothing after it is missing", () => {
+    const { said } = foldChat(undefined, false, [snapshot({}), event(1, message("a", "one")), event(2, message("b", "")), event(3, message("c", "three"))]).live;
+    const shown = (...ids: string[]) => unread(said, (s) => ids.includes(s.uuid)).map((s) => s.text);
+    expect([shown(), shown("a"), shown("b"), shown("c")]).toEqual([["one", "three"], ["three"], ["three"], []]);
+  });
+  it("an older server's stream carries all of it", () => {
+    const a = withChat(liveOf(record), foldChat(undefined, true, stream()))!;
+    expect(a.epoch).toBe("e1");
+    expect(a.commands.length).toBeGreaterThan(0);
   });
 
   it("no echoed message is lost between two looks", () => {

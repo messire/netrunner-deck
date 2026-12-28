@@ -73,6 +73,14 @@ function worded(c: Omit<Command, "label" | "hint">, words: Words, legacy = ""): 
   });
 }
 
+/** Every set's words for how a run is. */
+const stateWords = new Map<string, string>();
+function wordsOfState(status: Agent["agent_status"]): string {
+  let words = stateWords.get(status);
+  if (words === undefined) stateWords.set(status, (words = searchWords((t) => runStateIn(t, status))));
+  return words;
+}
+
 /** Palette entries for the current tree and accounts; order: context actions, agents, accounts. */
 export function commands(tree: Tree | undefined, accounts: Account[], currentPane: string | null): Command[] {
   const out: Command[] = [];
@@ -91,11 +99,19 @@ export function commands(tree: Tree | undefined, accounts: Account[], currentPan
   out.push(worded({ id: "view.uplink", do: { kind: "view", view: "uplink" } }, (t, w) => ({ label: t.actions.uplink.open, hint: w.commands.uplinkHint }), LEGACY_SEARCH.uplink));
   out.push(worded({ id: "view.archive", do: { kind: "view", view: "archive" } }, (t, w) => ({ label: t.actions.archives.open, hint: w.commands.archivesHint }), LEGACY_SEARCH.archives));
   out.push(worded({ id: "accounts.refresh", do: { kind: "refresh" } }, (t, w) => ({ label: t.actions.identities.refresh, hint: w.commands.identitiesHint }), LEGACY_SEARCH.identities));
+  const nameOf = agentNames(tree);
+  // Found by every set's word for a run, too.
+  const runWords = searchWords((t) => t.entities.run.word);
   for (const a of tree?.agents ?? []) {
-    const label = `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${agentName(tree, a)}`;
-    // Found by every set's word for a run, too.
-    out.push(worded({ id: `agent:${a.pane_id}`, keys: `${a.pane_id} ${a.workspace_id} ${searchWords((t) => t.entities.run.word)}`, do: { kind: "select", paneId: a.pane_id } },
-      (t) => ({ label, hint: `${(a.display_agent ?? a.agent ?? "").toUpperCase()} · ${runStateIn(t, a.agent_status)}` }), LEGACY_SEARCH.run));
+    const name = nameOf(a), who = (a.display_agent ?? a.agent ?? "").toUpperCase();
+    const fixed = `${a.pane_id} ${a.workspace_id} ${who} ${runWords} ${LEGACY_SEARCH.run}`;
+    // Getters: how it is, is read where it is shown, so that a chat's status makes no new entries.
+    out.push({
+      id: `agent:${a.pane_id}`, do: { kind: "select", paneId: a.pane_id },
+      get label() { return `${a.agent_status === "blocked" ? "◈" : a.agent_status === "working" ? "◆" : "◇"} ${name}`; },
+      get hint() { return `${who} · ${runStateIn(lexicon, a.agent_status)}`; },
+      get keys() { return `${fixed} ${wordsOfState(a.agent_status)}`; },
+    });
   }
   for (const acc of accounts) {
     out.push(worded({ id: `account:${acc.number}`, keys: acc.email, do: { kind: "switch", account: acc.number } },
@@ -105,12 +121,18 @@ export function commands(tree: Tree | undefined, accounts: Account[], currentPan
 }
 
 /** Session name as the sidebar shows it: workspace (branch), plus the tab when the workspace hosts several agents. */
-export function agentName(tree: Tree | undefined, a: Agent): string {
-  if (a.name) return a.name;
-  const ws = tree?.workspaces.find((w) => w.workspace_id === a.workspace_id);
-  const wsName = ws?.worktree?.branch ?? ws?.label ?? a.workspace_id;
-  const siblings = tree?.agents.filter((x) => x.workspace_id === a.workspace_id).length ?? 1;
-  if (siblings <= 1) return wsName;
-  const tabLabel = tree?.tabs.find((x) => x.tab_id === a.tab_id)?.label ?? a.tab_id;
-  return `${wsName} · ${tabLabel}`;
+export const agentName = (tree: Tree | undefined, a: Agent): string => agentNames(tree)(a);
+
+/** The same for many of them: one pass over the tree for all. */
+export function agentNames(tree: Tree | undefined): (a: Agent) => string {
+  const spaces = new Map(tree?.workspaces.map((w) => [w.workspace_id, w]));
+  const tabs = new Map(tree?.tabs.map((x) => [x.tab_id, x.label]));
+  const siblings = new Map<string, number>();
+  for (const x of tree?.agents ?? []) siblings.set(x.workspace_id, (siblings.get(x.workspace_id) ?? 0) + 1);
+  return (a) => {
+    if (a.name) return a.name;
+    const ws = spaces.get(a.workspace_id);
+    const wsName = ws?.worktree?.branch ?? ws?.label ?? a.workspace_id;
+    return (siblings.get(a.workspace_id) ?? 1) <= 1 ? wsName : `${wsName} · ${tabs.get(a.tab_id) ?? a.tab_id}`;
+  };
 }

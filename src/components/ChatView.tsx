@@ -6,24 +6,31 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, written, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { hasMarks, piecesOf, wholeText, withoutMarks, type Elided } from "../elided";
+import { createCatchUp, isCancelled, joinOf, readsOn } from "../pages";
+import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
-import { baseName, newUploadId, sizeLabel, uploadFile, withAttachments } from "../attach";
+import { baseName, newUploadId, sizeLabel, uploadFile } from "../attach";
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
-import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, echoesSince, type AgentLive, type Ask } from "../agent";
+import { MODE_HINT, MODE_TITLE, PERMISSION_MODES, agentStatus, echoesSince, unread, type AgentLive, type Ask } from "../agent";
+import { NotConfirmed, heldBy, type NodeStatus } from "../node";
+import { nodes } from "../nodeStore";
+import type { NodeNote } from "./Orchestrators";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
-import { setState as setPendingState, settle, taken, type Pending } from "../pending";
+import { bodyOf, createPendings, requestOf, seenAt, setState as setPendingState, settle, taken, unsure, type Pending, type SentFile } from "../pending";
+import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
 import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
 import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { ActionCard, Button, CardActions, Dialog, KeyButton, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
+import { ActionCard, Button, CardActions, Dialog, KeyButton, Notice, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
 
 /** A permission mode's colour says how much it lets through: the CLI's own names and the engine's. */
 const MODE_VARIANT: Record<string, ButtonVariant> = {
@@ -44,7 +51,7 @@ const MODE_VARIANT: Record<string, ButtonVariant> = {
  * adds the reply being written and the questions waiting for an answer.
  */
 const TAIL_BYTES = 1024 * 1024;
-/** One step of older history (scrolling up); "from the start" takes bigger steps. */
+/** The most one step of older history takes of what Deck has already; "from the start" takes more. Not there yet, it is one page. */
 const OLDER_BYTES = 1024 * 1024;
 
 // Claude writes with single newlines and space-indented bullets (it renders for a
@@ -69,16 +76,18 @@ const [delivered, setDelivered] = createSignal<{ pane: string } | null>(null);
 /** What the server last said about each chat's reports, so a tab switched back shows its titles at once. */
 const knownReports = new Map<string, Reports>();
 /** Sent messages the transcript does not show yet, per pane (kept while another tab is shown). */
-const pendings = new Map<string, Pending[]>();
+const pendings = createPendings();
 /**
  * Files attached for the next message, per pane (src/attach.ts). Module-level
  * so an upload keeps reporting into its own pane while another tab is shown.
  */
-interface Attachment { id: string; name: string; size: number; sent: number; path?: string; error?: string }
+type Attachment = SentFile;
 const [attachments, setAttachments] = createSignal<Record<string, Attachment[]>>({});
 const patchAttachment = (pane: string, id: string, patch: Partial<Attachment>) =>
   setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
 const dropAttachment = (pane: string, id: string) => setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => a.id !== id) }));
+/** The Rust side follows one transcript: the one asked for last, whichever answer comes first. */
+const followTranscript = createLastOnly((at: { id: string; server: string } | null) => api.transcriptWatch(at?.id ?? null, at?.server));
 const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
 /**
@@ -89,14 +98,23 @@ const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
  * made the history blink. A few recent ones are kept; their images' blob:
  * URLs go with them.
  */
-interface Folded { builder: ChatBuilder; offset: number; truncated: boolean; blobs: string[];
+interface Folded { /** Its session; empty: none. */ id: string; builder: ChatBuilder; offset: number; truncated: boolean; blobs: string[];
   /** Byte offset of the oldest line shown (0: the transcript's start) and every block read, to fold again with older ones in front. */
-  start: number; blocks: Block[] }
-const newFolded = (): Folded => ({ builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [], start: 0, blocks: [] });
+  start: number; blocks: Block[];
+  /** What a page left out and was loaded since, by its place. */
+  parts: Map<number, string>; pictures: Map<number, Promise<string>>;
+  /** Goes up when all of it is dropped (another file, a gap): what was asked for before that does not fit any more. */
+  turn: number; fills: number }
+const newFolded = (id = ""): Folded => ({ id, builder: new ChatBuilder(), offset: 0, truncated: false, blobs: [], start: 0, blocks: [], parts: new Map(), pictures: new Map(), turn: 0, fills: 0 });
+/** Nothing of it is shown any more. */
+function emptied(f: Folded): void {
+  for (const u of f.blobs) URL.revokeObjectURL(u);
+  Object.assign(f, newFolded(f.id), { turn: f.turn + 1 });
+}
 const folded = new Map<string, Folded>();
 const KEEP_CHATS = 8;
 function foldedChat(id: string): Folded {
-  const f = folded.get(id) ?? newFolded();
+  const f = folded.get(id) ?? newFolded(id);
   folded.delete(id);
   folded.set(id, f); // most recent last
   for (const [old, o] of folded) {
@@ -126,7 +144,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** Headless: the sign-in card, when the session's machine has no usable Claude login. */
   signIn?: () => JSX.Element | null;
   /** Headless: what the sessions this one started (at any depth) wait on, to be answered here. */
-  crewAsks?: () => { paneId: string; name: string; asks: Ask[] }[];
+  crewAsks?: () => { paneId: string; name: string; asks: Ask[]; away: boolean }[];
+  /** Headless: its node's state, and the mark when what is shown is not the newest. */
+  node?: () => NodeStatus | undefined;
+  mark?: () => NodeNote | null;
   /** Go to a run's tab (OPEN RUN under its report). */
   onOpenRun?: (paneId: string) => void;
   /** A run was closed or brought back from its report. */
@@ -144,32 +165,71 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // blob: URLs once and the base64 is dropped, so a long session with many
   // screenshots does not keep megabytes of text alive twice (block + DOM).
   const toBlob = (src: string): string => {
+    if (hasMarks(src)) return src;
     const m = /^data:([^;,]+);base64,(.*)$/s.exec(src);
-    if (!m) return src;
-    try {
-      const bin = atob(m[2]);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const url = URL.createObjectURL(new Blob([bytes], { type: m[1] }));
-      cur.blobs.push(url);
-      return url;
-    } catch { return src; }
+    const url = m && blobUrl(m[2], m[1]);
+    if (!url) return src;
+    cur.blobs.push(url);
+    return url;
+  };
+  const blocksOf = (lines: string[]): Block[] => {
+    const out = lines.flatMap(parseLine);
+    for (const b of out) if (b.kind === "user" && b.images.length) b.images = b.images.map(toBlob);
+    return out;
   };
   const ingest = (fresh: Block[]) => {
-    for (const b of fresh) if (b.kind === "user" && b.images.length) b.images = b.images.map(toBlob);
     cur.builder.push(fresh);
     for (const b of fresh) cur.blocks.push(b);
     setChat(cur.builder.state());
   };
-  const [error, setError] = createSignal<string | null>(null);
-  // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
-  const [pend, setPendRaw] = createSignal<Pending[]>(pendings.get(p.paneId) ?? []);
-  const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => {
-    const next = f(pendings.get(pane) ?? []);
-    if (next.length) pendings.set(pane, next); else pendings.delete(pane);
-    if (pane === p.paneId) setPendRaw(next);
+  /** Folds all of it again: something came in front of, or in place of, what was there. It does not slide in. */
+  const refold = (f: Folded) => {
+    f.builder = new ChatBuilder();
+    f.builder.push(f.blocks);
+    calm = true;
+    setChat(f.builder.state());
+    requestAnimationFrame(() => { calm = false; });
   };
-  createEffect(on(() => p.paneId, (pane) => setPendRaw(pendings.get(pane) ?? []), { defer: true }));
+  const parts: Parts = {
+    known: (e) => cur.parts.get(e.offset),
+    text: async (e) => {
+      const f = cur;
+      const had = f.parts.get(e.offset);
+      if (had !== undefined) return had;
+      const text = await api.transcriptPart(p.sessionId, e, serverOf(p.paneId));
+      f.parts.set(e.offset, text);
+      return text;
+    },
+    picture: (e, type) => {
+      const f = cur;
+      const had = f.pictures.get(e.offset);
+      if (had) return had;
+      const got = api.transcriptPart(p.sessionId, e, serverOf(p.paneId)).then((text) => {
+        const url = blobUrl(text.replace(/^data:[^,]*,/, ""), type);
+        if (!url) throw new Error(wording.comms.leftOut.notPicture);
+        f.blobs.push(url);
+        return url;
+      });
+      f.pictures.set(e.offset, got);
+      got.catch(() => f.pictures.delete(e.offset));
+      return got;
+    },
+    line: async (e) => {
+      const f = cur, turn = f.turn;
+      const line = await api.transcriptPart(p.sessionId, e, serverOf(p.paneId));
+      if (disposed || f !== cur || turn !== f.turn) return;
+      const at = f.blocks.findIndex((b) => b.kind === "system" && b.uuid === `line:${e.offset}`);
+      if (at < 0) return;
+      f.blocks.splice(at, 1, ...blocksOf([line]));
+      refold(f);
+    },
+  };
+  const [error, setError] = createSignal<string | null>(null);
+  /** Why the history could not be read; gone with the next read that succeeds. */
+  const [readError, setReadError] = createSignal<string | null>(null);
+  // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
+  const pend = createMemo(() => pendings.of(p.paneId));
+  const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => { pendings.change(pane, f); };
   createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items))));
   createEffect<{ pane: string; n: number }>((was) => {
     const a = live(), pane = p.paneId, n = a?.echo.n ?? 0;
@@ -242,7 +302,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const readReportsSoon = debounceTrailing(() => { void readReports(); }, 200);
   onCleanup(() => readReportsSoon.cancel());
   createEffect(on(() => p.paneId, (pane) => setReports(knownReports.get(pane) ?? {}), { defer: true }));
-  createEffect(on(() => [events(), handing(), p.tree], () => readReportsSoon()));
+  /** The runs this chat started, as the tree has them: what the server says of them changes with these, not with every other session. */
+  const mine = createMemo(() => {
+    const t = p.tree;
+    if (!t || (!events().length && !handing())) return "";
+    const runs = new Set([...(t.roles ?? []).filter((r) => r.started_by === p.paneId).map((r) => r.pane_id), ...Object.values(reports()).map((r) => r.pane_id)]);
+    const panes = t.panes.filter((x) => runs.has(x.pane_id));
+    const tabs = new Set(panes.map((x) => x.tab_id));
+    return JSON.stringify([panes.map((x) => [x.pane_id, x.label, x.agent_session?.value]), t.tabs.filter((x) => tabs.has(x.tab_id)).map((x) => x.label)]);
+  });
+  createEffect(on(() => [events(), handing(), mine()], () => readReportsSoon()));
 
   /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
   const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, "closing" | "restoring">>>({});
@@ -325,7 +394,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const acts = (event: string, words?: string, named = () => false) => (
     <Show when={report(event)}>{(r) => (
       <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
-        onReply: () => startReply(event, words ?? (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
+        onReply: () => startReply(event, words !== undefined ? withoutMarks(words) : (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
         onClose: () => void closeRun(event),
         onRestore: () => void restoreRun(event),
@@ -357,53 +426,92 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     return { title: who, where: `${ws} · ${x.cwd ?? ""}` };
   };
 
-  /** Read what the transcript has past `offset` (or its tail on first load). */
+  /** Read what the transcript has past `offset` (or its newest page on first load). */
+  let asked = false;
+  /** Its server answers. (Without it the node's own state is what is said, not that a read failed.) */
+  const answers = createMemo(() => heldBy(p.node?.(), false) === null);
+  const catchUp = createCatchUp(untrack(answers));
+  const readFailed = (e: unknown) => setReadError(catchUp.up() || !cur.offset ? String(e) : null);
   const pull = (): Promise<void> => {
-    if (loading) return loading;
+    if (loading) { asked = true; return loading; }
     // A headless session that has not said anything yet has no id or transcript.
-    if (!p.sessionId) return Promise.resolve();
+    // While another chat comes on screen `cur` is still the one before: the new one is read once it is there.
+    if (!p.sessionId || cur.id !== p.sessionId) return Promise.resolve();
     const f = cur;
+    asked = false;
+    catchUp.begin(f.id);
     loading = (async () => {
+      let cancelled = false, failed = false;
       try {
-        const first = f.offset === 0;
-        const chunk = await api.transcriptRead(p.sessionId, first ? undefined : f.offset, first ? TAIL_BYTES : undefined, serverOf(p.paneId));
-        if (disposed || chunk.session_id !== p.sessionId || f !== cur) return;
-        if (first) f.start = chunk.start;
-        if (first && chunk.start > 0) { f.truncated = true; setTruncated(true); }
-        setLoaded(true);
-        if (chunk.end > f.offset) {
-          f.offset = chunk.end;
-          const fresh = chunk.lines.flatMap(parseLine);
-          if (fresh.length) ingest(fresh);
+        for (let on = true; on;) {
+          const from = f.offset || undefined;
+          const chunk = await api.transcriptRead(f.id, from, from ? undefined : TAIL_BYTES, serverOf(p.paneId));
+          if (disposed || chunk.session_id !== p.sessionId || f !== cur) return;
+          const shown = { start: f.start, end: f.offset };
+          const join = joinOf(shown, chunk);
+          on = readsOn(shown, chunk);
+          if (join === "replace") {
+            if (shown.end) { emptied(f); known.clear(); setAtBottom(true); }
+            f.start = chunk.start; f.offset = chunk.end; f.truncated = chunk.start > 0;
+            setTruncated(f.truncated);
+            f.blocks = blocksOf(chunk.lines);
+            refold(f);
+          } else if (join === "append") {
+            f.offset = chunk.end;
+            const fresh = blocksOf(chunk.lines);
+            if (fresh.length) ingest(fresh);
+          }
+          setLoaded(true);
+          setReadError(null);
         }
-        setError(null);
       } catch (e) {
-        if (f === cur) { setError(String(e)); setLoaded(true); }
+        cancelled = isCancelled(e); failed = true;
+        if (f === cur && !cancelled) { readFailed(e); setLoaded(true); }
       } finally {
         loading = null;
-        // The session changed while this read was out: read the new one.
-        if (f !== cur && !disposed) void pull();
+        // (Its server came back while this read failed.)
+        if (catchUp.end(!failed)) asked = true;
+        // The session changed while this read was out (or came back on screen), or more was written meanwhile.
+        if (!disposed && (f !== cur || cancelled || asked)) void pull();
+        else if (!disposed) fillUp();
       }
     })();
     return loading;
   };
+  /** One page may not fill the window, and what does not scroll cannot ask for more: read back until it does (or it has been enough). */
+  const fillUp = () => requestAnimationFrame(() => {
+    if (!disposed && truncated() && cur.fills < 6 && scroller.scrollHeight <= scroller.clientHeight + 40) { cur.fills++; void loadOlder().then(fillUp); }
+  });
 
   onMount(() => {
     let unlisten: (() => void) | null = null;
-    api.onTranscript((e) => { if (e.session_id === p.sessionId && e.len > cur.offset) void pull(); }).then((u) => { if (disposed) u(); else unlisten = u; });
-    onCleanup(() => { disposed = true; unlisten?.(); api.transcriptWatch(null).catch(() => {}); });
+    api.onTranscript((e) => { if (e.session_id === p.sessionId && e.len !== cur.offset) void pull(); }).then((u) => { if (disposed) u(); else unlisten = u; });
+    onCleanup(() => { disposed = true; if (headless()) nodes.showChat(null); unlisten?.(); followTranscript(null).catch(() => {}); });
   });
+  /** The Rust side does not follow it: its server was not there. */
+  let unwatched = false;
+  const watch = (id: string) => {
+    unwatched = false;
+    followTranscript({ id, server: serverOf(p.paneId) }).catch((e) => { if (!disposed && id === p.sessionId) { unwatched = true; readFailed(e); } });
+  };
+  createEffect(on(answers, (up) => {
+    const again = catchUp.link(up, untrack(() => p.sessionId));
+    if (!up) return;
+    setReadError(null);
+    if (unwatched && p.sessionId) watch(p.sessionId);
+    if (again) void pull();
+  }));
   // New Claude messages slide in; what is already there when a chat is shown
   // (its history, a cached chat) does not. The reply that was streamed live
   // has already appeared, so its transcript copy takes its place quietly.
   let calm = true;
   const known = new Set<string>();
-  let streamedHead = "";
+  let streamedHeads: string[] = [];
   const enters = (it: ChatItem): boolean => {
     const fresh = !known.has(it.key);
     known.add(it.key);
     if (calm || !fresh || (it.kind !== "assistant" && it.kind !== "tools" && it.kind !== "report")) return false;
-    if (it.kind === "assistant" && streamedHead && it.text.trim().startsWith(streamedHead)) return false;
+    if (it.kind === "assistant") { const text = it.text.trim(); if (streamedHeads.some((h) => h && text.startsWith(h))) return false; }
     return true;
   };
   let shownPane = "";
@@ -411,6 +519,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // session, and what follows reads and draws the whole chat again.
   const which = createMemo(() => [p.sessionId, p.paneId] as const, undefined, { equals: (a, b) => a[0] === b[0] && a[1] === b[1] });
   createEffect(on(which, ([id, pane]) => {
+    // Its stream first, then its history: what comes in between is in one of them, what is in both is left out by its id.
+    if (headless()) nodes.showChat(pane);
     // A headless pane's id drops to "" for a moment while its live link
     // reconnects; that is still the same conversation, so it stays on screen.
     if (!id && pane === shownPane && cur.offset > 0) return;
@@ -420,8 +530,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     // A chat opens at its end, wherever the one before it was scrolled to.
     setAtBottom(true);
     followEnd();
-    setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setError(null);
-    if (id) api.transcriptWatch(id, serverOf(p.paneId)).catch((e) => setError(String(e)));
+    setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setError(null); setReadError(null);
+    if (id) watch(id);
     void pull().then(() => requestAnimationFrame(() => { calm = false; }));
   }));
 
@@ -459,67 +569,90 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const [older, setOlder] = createSignal<"" | "step" | "all">("");
   const loadOlder = async (all = false) => {
     const f = cur;
-    const id = p.sessionId;
-    if (older() || !f.truncated || !id || !loaded()) return;
+    const id = f.id;
+    if (older() || !f.truncated || !id || id !== p.sessionId || !loaded()) return;
     setOlder(all ? "all" : "step");
+    let turn = f.turn;
+    let got: Block[] = [], start = f.start;
+    const stale = () => disposed || f !== cur || turn !== f.turn;
     try {
-      let got: Block[] = [];
-      while (f.start > 0) {
-        const chunk = await api.transcriptReadBefore(id, f.start, all ? 4 * OLDER_BYTES : OLDER_BYTES, serverOf(p.paneId));
-        if (disposed || f !== cur) return;
-        const blocks = chunk.lines.flatMap(parseLine);
-        for (const b of blocks) if (b.kind === "user" && b.images.length) b.images = b.images.map(toBlob);
+      while (start > 0) {
+        const chunk = await api.transcriptReadBefore(id, start, all ? 4 * OLDER_BYTES : OLDER_BYTES, serverOf(p.paneId));
+        if (stale()) return;
+        if (chunk.reset) {
+          // Another file under this id: what is shown is none of it.
+          emptied(f);
+          turn = f.turn;
+          f.offset = chunk.end; f.blocks = blocksOf(chunk.lines);
+          start = chunk.start; got = [];
+          setAtBottom(true);
+          break;
+        }
+        const blocks = blocksOf(chunk.lines);
         got = blocks.concat(got);
-        if (chunk.start >= f.start) break;
-        f.start = chunk.start;
+        if (chunk.start >= start) break;
+        start = chunk.start;
         if (!all && got.length) break;
       }
-      f.truncated = f.start > 0;
-      const height = scroller.scrollHeight, top = scroller.scrollTop;
-      f.blocks = got.concat(f.blocks);
-      f.builder = new ChatBuilder();
-      f.builder.push(f.blocks);
-      // History read from above is already there, it does not slide in: dozens
-      // of messages animating at once off screen were left blank (opacity 0).
-      calm = true;
-      if (all) setAtBottom(false);
-      setChat(f.builder.state());
-      requestAnimationFrame(() => { calm = false; });
-      setTruncated(f.truncated);
-      // A step keeps the message being read in place; "from the start" goes there.
-      scroller.scrollTop = all ? 0 : scroller.scrollHeight - height + top;
-      setError(null);
+      setReadError(null);
     } catch (e) {
-      if (f === cur) setError(String(e));
+      // (Asked for by hand, it is answered.)
+      if (!stale() && !isCancelled(e)) { if (all) setReadError(String(e)); else readFailed(e); }
     } finally {
+      // What was read before a failure stays.
+      if (!stale()) {
+        f.start = start;
+        f.truncated = start > 0;
+        const height = scroller.scrollHeight, top = scroller.scrollTop;
+        f.blocks = got.concat(f.blocks);
+        if (all) setAtBottom(false);
+        // History read from above is already there, it does not slide in: dozens
+        // of messages animating at once off screen were left blank (opacity 0).
+        refold(f);
+        setTruncated(f.truncated);
+        // A step keeps the message being read in place; "from the start" goes there.
+        scroller.scrollTop = all ? 0 : scroller.scrollHeight - height + top;
+      }
       setOlder("");
     }
   };
-  createEffect(on(() => [chat(), streaming(), pend(), live()?.asks, crewAsk(), reports(), error()], () => followEnd()));
+  createEffect(on(() => [chat(), streaming(), pend(), questionKeys(), reports(), error(), readError()], () => followEnd()));
 
-  const deliver = async (pane: string, id: string, body: { text: string; images: unknown[] }) => {
+  /** The chat of `pane` may have left the screen meanwhile: its own state counts. */
+  const statusOf = (pane: string) => { const a = nodes.agentOf(pane); return a ? agentStatus(a) : pane === p.paneId ? status() : "unknown"; };
+  /** Sends it, the first time or again; what it is says how (src/pending.ts). */
+  const deliver = async (pane: string, m: Pending) => {
+    const { method, params } = requestOf(m);
+    let given = false;
+    if (m.edit && pane === p.paneId) setCut(m.edit.key);
     try {
-      await api.agentCall(pane, "send", body);
-      setPend((l) => l.map((m) => (m.id === id && m.state === "sending" ? { ...m, state: "queued" } : m)), pane);
+      if (m.edit) {
+        if (statusOf(pane) !== "idle") await api.command(pane, "interrupt");
+        if (!(await waitIdle(pane, 10_000))) throw new Error(wording.comms.editStuck);
+      }
+      given = true;
+      await api.command(pane, method, params);
+      setPend((l) => l.map((x) => (x.id === m.id && x.state === "sending" ? { ...x, state: "queued" } : x)), pane);
     } catch (e) {
-      setPend((l) => setPendingState(l, id, "failed", String(e)), pane);
+      if (m.edit && cut() === m.edit.key) setCut(null);
+      setPend((l) => (given && e instanceof NotConfirmed ? unsure(l, m.id) : setPendingState(l, m.id, "failed", reasonOf(e))), pane);
     }
   };
-  // Bodies of sent messages, to send one again after a failure.
-  const bodies = new Map<string, { text: string; images: unknown[] }>();
   const retry = (m: Pending) => {
-    const body = bodies.get(m.id);
-    if (!body) return;
     setPend((l) => setPendingState(l, m.id, "sending"));
-    void deliver(p.paneId, m.id, body);
+    void deliver(p.paneId, m);
   };
   /** A sent message into the input, to be changed and sent again in its place. */
-  const startEdit = (it: ChatItem) => {
+  const startEdit = async (it: ChatItem) => {
     if (it.kind !== "user" || it.at === undefined) return;
     if (replySending()) return;
+    const pane = p.paneId;
+    let words: string;
+    try { words = await wholeText(it.text, parts.text); } catch (e) { setError(String(e)); return; }
+    if (disposed || pane !== p.paneId || replySending()) return;
     setReplies((all) => withReply(all, p.paneId, null));
     setEditing({ key: it.key, at: it.at, before: editing() ? editing()!.before : draft(), head: it.reply?.head });
-    setDraft(it.text);
+    setDraft(words);
     queueMicrotask(() => { grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
   };
   const cancelEdit = () => {
@@ -529,11 +662,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     setDraft(e.before);
     queueMicrotask(grow);
   };
-  /** A failed message back into the input. */
+  /** The user saw that it arrived, or does not want it any more. */
+  const drop = (m: Pending) => setPend((l) => l.filter((x) => x.id !== m.id));
+  /** Those that wait for the user's word stand at the input, the others at the end of the chat. */
+  const doubtful = createMemo(() => pend().filter((m) => m.state === "unsure"));
+  const onTheWay = createMemo(() => pend().filter((m) => m.state !== "unsure"));
+  /** A failed message back into the input, with its pictures and files; an edit goes on as one. */
   const unsend = (m: Pending) => {
-    setPend((l) => l.filter((x) => x.id !== m.id));
-    bodies.delete(m.id);
-    setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
+    drop(m);
+    if (m.edit && !editing() && !replyTo()) setEditing({ ...m.edit, before: draft() });
+    if (m.edit && editing()?.key === m.edit.key) setDraft(m.text); else setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
+    setPasted((l) => [...m.images, ...l]);
+    setAttachments((all) => ({ ...all, [p.paneId]: [...(m.attached ?? []), ...(all[p.paneId] ?? [])] }));
     queueMicrotask(() => { grow(); input.focus(); });
   };
   /** What Enter and the SEND button both check: something to send. */
@@ -544,39 +684,24 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     const text = draft().trim();
     if (!canSend() || typing || replySending()) return;
     if (headless()) {
-      const images = pasted().map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((m): m is RegExpExecArray => !!m).map((m) => ({ media_type: m[1], data: m[2] }));
       const list = files();
       if (list.some((a) => a.error)) { setError(wording.comms.uploadFailed); return; }
       if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
       const pane = p.paneId;
       const to = replyTo();
-      if (to) { await sendReply(to, { text: withAttachments(text, list.map((a) => a.path!)), images }, list); return; }
-      const edit = editing();
+      if (to) { await sendReply(to, bodyOf({ text, images: pasted(), attached: list }), list); return; }
+      const edit = editing(), at = Date.now();
       // Shown at once, dimmed; the input is free for the next message.
-      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, images: pasted(), files: list.map((a) => a.name), at: Date.now(), state: "sending" };
-      const body = { text: (edit?.head ?? "") + withAttachments(text, list.map((a) => a.path!)), images };
+      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, images: pasted(), files: list.map((a) => a.name), attached: list, at, seen: seenAt(chat().items, at), state: "sending",
+        ...(edit ? { edit: { key: edit.key, at: edit.at, head: edit.head } } : {}) };
       setPend((l) => [...l, msg], pane);
-      bodies.set(msg.id, body);
       lastSent = text;
       setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
       setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
       input.style.height = "";
       followEnd();
-      if (edit) {
-        setEditing(null);
-        setCut(edit.key);
-        try {
-          if (status() !== "idle") await api.agentCall(pane, "interrupt");
-          if (!(await waitIdle(10_000))) throw new Error(wording.comms.editStuck);
-          await api.agentCall(pane, "rewind", { ...body, at: edit.at ?? "" });
-          setPend((l) => l.map((m) => (m.id === msg.id && m.state === "sending" ? { ...m, state: "queued" } : m)), pane);
-        } catch (e) {
-          setCut(null);
-          setPend((l) => setPendingState(l, msg.id, "failed", String(e)), pane);
-        }
-        return;
-      }
-      await deliver(pane, msg.id, body);
+      if (edit) setEditing(null);
+      await deliver(pane, msg);
       return;
     }
     typing = true;
@@ -604,7 +729,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // kept at position -1 and comes back on the way down.
   const history = createMemo(() => {
     const out: string[] = [];
-    for (const it of chat().items) if (it.kind === "user" && it.text && out[out.length - 1] !== it.text) out.push(it.text);
+    for (const it of chat().items) if (it.kind === "user" && it.text && !hasMarks(it.text) && out[out.length - 1] !== it.text) out.push(it.text);
     return out.reverse();
   });
   let histAt = -1;
@@ -787,67 +912,68 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const mode = createMemo(() => cliMode(hint().status));
   const cycleMode = () => api.sendKeys(p.paneId, ["shift+tab"]).then(() => setTimeout(readHint, 400), (e) => setError(String(e)));
   // Headless: the session's own mode and model, changed through `deck.agent.set`.
-  const setAgent = (params: Record<string, unknown>) => api.agentCall(p.paneId, "set", params).catch((e) => setError(String(e)));
+  const why = (e: unknown) => (e instanceof NotConfirmed ? wording.comms.unsure : reasonOf(e));
+  const setAgent = (params: Record<string, unknown>) => api.command(p.paneId, "set", params).catch((e) => setError(why(e)));
   const agentMode = () => live()?.permissionMode ?? "default";
   const [modelMenu, setModelMenu] = createSignal(false);
   const [modeMenu, setModeMenu] = createSignal(false);
   const interrupt = async () => {
     const wasWorking = status() !== "idle";
-    try { await api.agentCall(p.paneId, "interrupt"); } catch (e) { setError(String(e)); return; }
+    try { await api.command(p.paneId, "interrupt"); } catch (e) { setError(why(e)); return; }
     // Like Claude Code: the message the stopped turn answered goes back to
     // the input, to be added to and sent again in its place.
     if (!wasWorking || editing() || replyTo() || draft().trim()) return;
     const last = [...chat().items].reverse().find((it) => it.kind === "user");
-    if (last && last.kind === "user" && last.at !== undefined) startEdit(last);
+    if (last && last.kind === "user" && last.at !== undefined) await startEdit(last);
   };
-  const waitIdle = async (ms: number) => {
+  const waitIdle = async (pane: string, ms: number) => {
     const until = Date.now() + ms;
-    while (status() !== "idle" && Date.now() < until) await new Promise((r) => setTimeout(r, 150));
-    return status() === "idle";
+    while (statusOf(pane) !== "idle" && Date.now() < until) await new Promise((r) => setTimeout(r, 150));
+    return statusOf(pane) === "idle";
   };
-  const answer = async (requestId: string, response: Record<string, unknown>, then?: "acceptEdits") => {
+  /** The answer to a question of this session, or of one of its workers; true: it has one, given here or elsewhere. */
+  const answer = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits"): Promise<boolean> => {
     try {
-      await api.agentCall(p.paneId, "respond", { request_id: requestId, response });
-      if (then) await setAgent({ permission_mode: then });
+      await api.command(paneId, "respond", { request_id: requestId, response });
     } catch (e) {
-      if (!String(e).includes("already_answered") && !String(e).includes("is not open")) setError(String(e));
+      if (/already_answered|is not open/.test(String(e))) return true;
+      setError(why(e));
+      return false;
     }
+    if (then) await api.command(paneId, "set", { permission_mode: then }).catch((e) => setError(why(e)));
+    return true;
   };
-  // Questions of this session's workers: answered here, sent to the worker.
-  const crewAsk = createMemo(() => {
-    const from = new Map<Ask, { paneId: string; name: string }>();
-    for (const w of p.crewAsks?.() ?? []) for (const a of w.asks) from.set(a, { paneId: w.paneId, name: w.name });
-    return from;
+  /** Why the questions of a chat cannot be answered now. */
+  const held = (away: boolean) => { const h = heldBy(p.node?.(), away); return h && wording.comms.askHeld[h]; };
+  /** Every question to answer here: this session's, then its workers' (answered here, sent to the worker). By name, so that a card stays while its record changes. */
+  type Question = { paneId: string; name: string | null; ask: Ask; away: boolean };
+  const questions = createMemo(() => {
+    const out = new Map<string, Question>();
+    const a = live();
+    for (const ask of a?.asks ?? []) out.set(`${p.paneId} ${ask.requestId}`, { paneId: p.paneId, name: null, ask, away: a?.connected === false });
+    for (const w of p.crewAsks?.() ?? []) for (const ask of w.asks) out.set(`${w.paneId} ${ask.requestId}`, { paneId: w.paneId, name: w.name, ask, away: w.away });
+    return out;
   });
-  const answerWorker = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits") => {
-    try {
-      await api.agentCall(paneId, "respond", { request_id: requestId, response });
-      if (then) await api.agentCall(paneId, "set", { permission_mode: then });
-    } catch (e) {
-      if (!String(e).includes("already_answered") && !String(e).includes("is not open")) setError(String(e));
-    }
-  };
-  // The reply being written, until the transcript has it.
-  const streaming = createMemo(() => {
-    const raw = spoken(live()?.streaming ?? "").trim();
-    const { text, brief, note } = told(raw);
-    if (!text || !loaded() || maybeSilent(raw)) return "";
-    // Look through the current turn and the one before it: right after a
-    // send the transcript already has the new prompt while the live stream
-    // still holds the previous reply, which must not show a second time.
-    const items = chat().items;
-    let users = 0;
-    for (let i = items.length - 1; i >= 0; i--) {
-      const it = items[i];
-      if (it.kind === "user" && ++users > 1) break;
-      if (it.kind === "assistant" && it.text.trim().startsWith(text.slice(0, 200))) return "";
-    }
-    if (!isMain()) return text;
-    // As it will stand once it is written (src/brief.ts).
-    if (chat().after && !standsAlone(note, chat().about)) return "";
-    return shortOf({ text, brief }, chat().handed).text;
+  const questionKeys = createMemo(() => [...questions().keys()], [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  // What the agent says until the transcript has it: its finished messages, and the one being written.
+  const writing = createMemo((): string[] => {
+    const a = live(), { items, after, about, handed: gave } = chat();
+    if (!a || !loaded()) return [];
+    const plain = (text: string) => told(spoken(text).trim()).text;
+    const fresh = unread(a.said, (s) => cur.builder.has(s.uuid) || written(items, plain(s.text))).map((s) => s.text);
+    if (a.streaming && !written(items, plain(a.streaming))) fresh.push(a.streaming);
+    return fresh.flatMap((text) => {
+      const raw = spoken(text).trim();
+      const { text: words, brief, note } = told(raw);
+      if (!words || maybeSilent(raw)) return [];
+      if (!isMain()) return [words];
+      // As it will stand once it is written (src/brief.ts).
+      if (after && !standsAlone(note, about)) return [];
+      return [shortOf({ text: words, brief }, gave).text];
+    });
   });
-  createEffect(() => { const t = streaming(); if (t) streamedHead = t.slice(0, 200); });
+  const streaming = createMemo(() => writing().filter(Boolean).join("\n\n"));
+  createEffect(() => { const all = writing(); if (all.length) streamedHeads = all.map((t) => t.slice(0, 200)); });
   const notes = createMemo(() => (live()?.notes ?? []).slice(-3));
   const takeGhost = () => { const g = ghost(); if (!g) return false; setDraft(g); queueMicrotask(grow); return true; };
 
@@ -864,6 +990,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onMount(() => { window.addEventListener("keydown", onZoomKey, true); onCleanup(() => window.removeEventListener("keydown", onZoomKey, true)); });
 
   return (
+    <PartsProvider value={parts}>
     <div class={`term chat${dropping() ? " dropping" : ""}`} onContextMenu={(e) => e.preventDefault()} onDragOver={onDragOver} onDragLeave={onDragLeave} onDrop={onDrop}>
       <Reveal as="veil" when={dropping()}><div class="chat-drop">DROP TO ATTACH</div></Reveal>
       <Reveal as="veil" when={zoom()}>{(src) => <div class="veil zoom" onClick={() => setZoom(null)}><img src={src()} /></div>}</Reveal>
@@ -909,7 +1036,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <span class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</span>
             </Show>
           </div></Show>
-          <Show when={!shown().length && !pend().length && !error() && !streaming() && !live()?.asks.length}><div class="chat-note chat-start">
+          <Show when={!shown().length && !pend().length && !error() && !readError() && !streaming() && !questionKeys().length}><div class="chat-note chat-start">
             <div>{wording.comms.none}</div>
             <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || wording.common.thisNode}</b> in <b>{pane()?.cwd || "its home folder"}</b>{wording.comms.noneHint}</div></Show>
           </div></Show>
@@ -920,7 +1047,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
                 acts={it.kind === "assistant" && !it.summary ? <Show when={handedBy(it.key).length} fallback={it.about ? acts(it.about, it.text) : undefined}>
                   <For each={handedBy(it.key)}>{(event) => acts(event, it.text, () => handedBy(it.key).length > 1)}</For>
                 </Show> : undefined}
-                editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => startEdit(it) : undefined} /></Show>}>{(rep) => (
+                editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => void startEdit(it) : undefined} /></Show>}>{(rep) => (
                 <Show when={!hidden().has(rep.key)}><ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} /></Show>
               )}</Show>
               <Show when={footers().get(i())}>{(f) => (
@@ -939,7 +1066,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <div class="mdtext" innerHTML={md(text())} />
             </div></div>
           )}</Show>
-          <For each={pend()}>{(m) => (
+          <For each={onTheWay()}>{(m) => (
             <div class={`msg user pending ${m.state}`}><div class="bub">
               <div class="who">YOU <span class="when">{clock(m.at)} · {wording.comms.pending[m.state === "queued" && status() === "idle" ? "sending" : m.state]}</span></div>
               <Show when={m.text}><div class="utext"><UserText text={m.text} /></div></Show>
@@ -956,19 +1083,23 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           </Show>
           <Show when={headless()}>
             {p.signIn?.()}
-            <For each={live()?.asks ?? []}>{(a) => <AskCard ask={a} md={md} answer={(r, then) => answer(a.requestId, r, then)} />}</For>
-            <For each={[...crewAsk().keys()]}>{(a) => (
-              <div class="ask-from">
-                <div class="chat-note" title={wording.comms.askFromHint}>{wording.comms.askFrom(crewAsk().get(a)?.name ?? "")}</div>
-                <AskCard ask={a} md={md} answer={(r, then) => answerWorker(crewAsk().get(a)?.paneId ?? "", a.requestId, r, then)} />
-              </div>
-            )}</For>
+            <For each={questionKeys()}>{(key) => {
+              const q = createMemo<Question>((was) => questions().get(key) ?? was!);
+              const card = () => <AskCard ask={q().ask} md={md} held={held(q().away)} answer={(r, then) => answer(q().paneId, q().ask.requestId, r, then)} />;
+              return q().name === null ? card() : (
+                <div class="ask-from">
+                  <div class="chat-note" title={wording.comms.askFromHint}>{wording.comms.askFrom(q().name ?? "")}</div>
+                  {card()}
+                </div>
+              );
+            }}</For>
             <Show when={live()?.host.state === "exited"}>
               <div class="chat-note err">{wording.comms.exited(live()?.host.detail ?? "no detail")}</div>
             </Show>
             <For each={notes()}>{(n) => <div class={`chat-note ${n.kind === "error" ? "err" : ""}`}>{n.text}</div>}</For>
             <Show when={live()?.linkError}>{(e) => <div class="chat-note err">{wording.comms.linkLost(e())}</div>}</Show>
             <Show when={!live()}><div class="chat-note">{wording.comms.connecting}</div></Show>
+            <Show when={["old", "syncing"].includes(p.mark?.()?.kind ?? "") && p.mark?.()}>{(m) => <div class="chat-note">· {m().title} ·</div>}</Show>
           </Show>
           <Show when={!headless() && menu()} fallback={
             <Show when={!headless() && status() === "blocked"}>
@@ -984,6 +1115,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               </ActionCard>
             )}
           </Show>
+          <Show when={readError()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
           <Show when={error()}>{(e) => <div class="chat-note err">{e()}</div>}</Show>
         </div>
         <Show when={!atBottom()}><button class="chat-down" title={wording.nav.latestHint} onClick={toEnd}>↓ {wording.nav.latest}</button></Show>
@@ -1008,6 +1140,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             )}</For>
           </div>
         </Reveal>
+        <For each={doubtful()}>{(m) => (
+          <Notice tone="warning">
+            <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}</div>
+            <CardActions align="end" note={<span class="micro">{wording.comms.unsureHint}</span>}>
+              <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
+            </CardActions>
+          </Notice>
+        )}</For>
         <Show when={editing()}>
           <div class="chat-editing"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span></div>
         </Show>
@@ -1073,11 +1213,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <Reveal as="side" still={() => calm} when={agentsOpen() && agents().length}><AgentsPanel agents={agents()} now={now()} pinned={daemons().pinned} onPin={pinDaemons} onClose={() => showDaemons(p.paneId, false)} /></Reveal>
       </div>
     </div>
+    </PartsProvider>
   );
 }
 
 /** The user's own text: plain, except `inline code` and ```fenced``` blocks, shown like the agent's. */
-function UserText(p: { text: string }) {
+const UserText = (p: { text: string }) => <Pieces text={p.text} draw={(t) => <UserWords text={t} />} />;
+function UserWords(p: { text: string }) {
   // A block is its own line, so the newlines around it would only add blank lines.
   const spans = () => codeSpans(p.text).map((s, i, all) => (s.kind !== "text" ? s : {
     ...s, text: s.text.replace(all[i - 1]?.kind === "block" ? /^\n/ : /^(?!)/, "").replace(all[i + 1]?.kind === "block" ? /\n$/ : /$(?!)/, ""),
@@ -1098,7 +1240,7 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
           <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show></div>
           <Show when={it.reply}>{(r) => <div class="uquote">{r().quote}</div>}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
-          <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
+          <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
           <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
         </div></div>
       );
@@ -1108,7 +1250,7 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
           <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>}>
             <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show></Who>
           </Show>
-          <Show when={p.brief && !it.summary} fallback={<div class="mdtext" innerHTML={md(it.text)} />}>
+          <Show when={p.brief && !it.summary} fallback={<MdText text={it.text} md={md} />}>
             <Brief short={shortOf(it, it.handed)} full={it.text} md={md} />
           </Show>
           {p.acts}
@@ -1120,8 +1262,15 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
     case "tools":
       return <ToolRun calls={it.calls} enter={p.enter} />;
     case "system":
-      return <div class="msg sys"><span class="who">{it.subtype.replace(/_/g, " ").toUpperCase()}</span> {it.text}</div>;
+      if (it.subtype === LEFT_OUT) return <div class="msg sys"><Pieces text={it.text} /></div>;
+      return <div class="msg sys"><span class="who">{it.subtype.replace(/_/g, " ").toUpperCase()}</span> <Pieces text={it.text} /></div>;
   }
+}
+
+/** A picture the user sent that the page left out: `data:<type>;base64,` and its mark. */
+function SentPicture(p: { src: string }) {
+  const e = () => piecesOf(p.src).find((x): x is Elided => typeof x !== "string");
+  return <Show when={e()} keyed>{(x) => <LatePicture e={x} type={/^data:([^;,]+)/.exec(p.src)?.[1]} onZoom={setZoom} />}</Show>;
 }
 
 /** Context compaction: the injected summary, folded to one line until clicked. */
@@ -1136,7 +1285,7 @@ function Compact(p: { text: string; ts: number }) {
         <span class="when">{clock(p.ts)}</span>
         <span class="caret">{open() ? "▴" : "▾"}</span>
       </div>
-      <Reveal when={open()}><pre class="compact-body">{p.text}</pre></Reveal>
+      <Reveal when={open()}><pre class="compact-body"><Pieces text={p.text} /></pre></Reveal>
     </div>
   );
 }
@@ -1172,7 +1321,7 @@ function Tool(p: { c: ToolCall }) {
   const [open, setOpen] = createSignal(false);
   const c = p.c;
   const state = () => (c.result === undefined ? "run" : c.isError ? "err" : "ok");
-  const result = () => (c.result ?? "").slice(0, 20_000);
+  const result = () => { const r = c.result ?? ""; return hasMarks(r) ? r : r.slice(0, 20_000); };
   return (
     <div class={`tool ${state()}`}>
       <div class="tool-head" onClick={() => setOpen(!open())}>
@@ -1180,8 +1329,8 @@ function Tool(p: { c: ToolCall }) {
         <span class="when">{clock(c.ts)}</span><span class="micro right">{open() ? "▴" : "▾"}</span>
       </div>
       <Reveal when={open()}>
-        <pre class="tool-io">{JSON.stringify(c.input, null, 2)}</pre>
-        <Show when={c.result !== undefined}><pre class="tool-io out">{result() || "(empty)"}</pre></Show>
+        <pre class="tool-io"><Pieces text={JSON.stringify(c.input, null, 2) ?? ""} onZoom={setZoom} /></pre>
+        <Show when={c.result !== undefined}><pre class="tool-io out"><Pieces text={result() || "(empty)"} onZoom={setZoom} /></pre></Show>
       </Reveal>
     </div>
   );

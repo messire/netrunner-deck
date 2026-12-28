@@ -1,5 +1,5 @@
 import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
-import { kept } from "../kept";
+import { Rows } from "../rows";
 import Reveal from "./Reveal";
 import { serverOf } from "../servers";
 import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type GitSync, type Pane, type Tab, type Tree, type Workspace } from "../api";
@@ -12,11 +12,12 @@ import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, InlineEdit, QuotaBar, QuotaEnso, ServerSection } from "../ui";
 import { effectOn, tokenValue } from "../theme/engine";
-import Orchestrators, { type MainRetry, type OrchestraSection } from "./Orchestrators";
+import Orchestrators, { NodeBadge, type MainRetry, type NodeNote, type OrchestraSection } from "./Orchestrators";
 import Bookmarks from "./Bookmarks";
 import type { Bookmark } from "../nav";
 import { loadView, orchestraServers, saveView, type RunsView } from "../orchestra";
 
+export type { NodeNote };
 export interface SwitchError { number: number; message: string }
 
 /** A server's part of the tree; the tree is split into these when more than one server is shown. */
@@ -26,6 +27,8 @@ export interface SidebarSection {
   /** Online, or why not (the section turns red, its tree dims). */
   error?: string | null;
   connecting?: boolean;
+  /** Its data is not the newest, or it does not tell everything. */
+  mark?: NodeNote | null;
   tree?: Tree;
 }
 
@@ -108,7 +111,7 @@ export default function Sidebar(p: Props) {
   const setMapFolded = (v: boolean) => { setMapFoldedRaw(v); remember("map", v); };
   // REPOSITORIES shows every chat at its own place; who started whom is ORCHESTRATORS' (#50).
   const forest = createMemo(() => buildForest(p.tree, { nest: false }));
-  const roots = kept(() => forest().roots, "id");
+  const roots = () => forest().roots;
   const normPath = (x: string) => x.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
   const gitOf = (s: SpaceNode): GitSync | undefined => {
     const path = s.workspace.worktree?.checkout_path;
@@ -116,7 +119,7 @@ export default function Sidebar(p: Props) {
     const key = Object.keys(p.gitSync).find((k) => normPath(k) === normPath(path));
     return key ? p.gitSync[key] : undefined;
   };
-  const waits = createMemo(() => waiting(roots()));
+  const waits = createMemo(() => waiting(roots()).map((w) => ({ id: w.session.id, ...w })));
   // RUNS › ORCHESTRATORS / REPOSITORIES (#50): the pick is kept even while no
   // server that knows orchestrators is linked (the tabs are then hidden).
   const orchestras = createMemo(() => orchestraServers(p.tree));
@@ -231,19 +234,19 @@ export default function Sidebar(p: Props) {
 
   const SessionRow = (q: { s: SessionNode; level: "tab" | "pane"; tab: Tab }) => {
     const ctx = () => ctxPct(q.s.agent?.tokens ?? q.s.pane.tokens);
-    const shell = !q.s.agent && !q.s.pane.agent;
-    const word = () => statusWord(q.s.status, shell);
+    const shell = () => !q.s.agent && !q.s.pane.agent;
+    const word = () => statusWord(q.s.status, shell());
     return (
       <div class="ss-line">
         <div class={`ss ${q.s.id === p.selectedPane ? "sel" : ""}`}
              title={[q.s.main ? wording.sidebar.mainHint : "", q.s.pane.cwd, word(), ctx() !== null ? `context ${ctx()}%` : ""].filter(Boolean).join(" · ") || undefined}
              onClick={() => p.onSelectPane(q.s.id)}
              onContextMenu={(e) => { e.preventDefault(); q.level === "tab" ? p.onTabMenu(e, q.tab) : p.onPaneMenu(e, q.s.pane); }}>
-          <span class={`nm ${shell ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
+          <span class={`nm ${shell() ? "sh" : ""}`}>{q.level === "tab" ? q.tab.label : q.s.label}</span>
           <button class="add" title="split (pane.split)" onClick={(e) => stop(e, () => p.onSplit(q.s.id))}>+</button>
           <span class="kd">{kindTag(q.s.agentKind)}</span>
         </div>
-        <span class={`ss-st ${statusClass(q.s.status)} ${shell ? "sh" : ""}`} title={word() || runState(q.s.status)} />
+        <span class={`ss-st ${statusClass(q.s.status)} ${shell() ? "sh" : ""}`} title={word() || runState(q.s.status)} />
       </div>
     );
   };
@@ -261,7 +264,7 @@ export default function Sidebar(p: Props) {
         <span class={`ss-st ${statusClass(q.t.status)}`} />
       </div>
       <Reveal when={isOpen(q.t)}>
-        <div class="ss-kids"><For each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s)}><SessionRow s={s} level="pane" tab={q.t.tab} /></Reveal>}</For></div>
+        <div class="ss-kids"><Rows each={q.t.sessions}>{(s) => <Reveal when={shows(q.m, s())}><SessionRow s={s()} level="pane" tab={q.t.tab} /></Reveal>}</Rows></div>
       </Reveal>
     </Show>
   );
@@ -291,7 +294,7 @@ export default function Sidebar(p: Props) {
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="wt-body">
-            <For each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t)}><TabRow t={t} m={m()} /></Reveal>}</For>
+            <Rows each={q.s.tabs}>{(t) => <Reveal when={shows(m(), t())}><TabRow t={t()} m={m()} /></Reveal>}</Rows>
             <Reveal when={m() === "active" && !isActive(q.s)}><div class="micro wt-none">{wording.sidebar.none}</div></Reveal>
             <button class="tr-btn ses ss-new" title={wording.sidebar.newRunHint} onClick={(e) => stop(e, () => p.onNewTab(q.s.id))}><span class="nl"><i class="cp" aria-hidden="true" />{wording.sidebar.newRun}</span></button>
           </div>
@@ -313,7 +316,7 @@ export default function Sidebar(p: Props) {
         </div>
         <Reveal when={m() !== "closed"}>
           <div class="rp-body">
-            <For each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s)}><SpaceRow s={s} repo={q.r} /></Reveal>}</For>
+            <Rows each={q.r.spaces}>{(s) => <Reveal when={shows(m(), s())}><SpaceRow s={s()} repo={q.r} /></Reveal>}</Rows>
             <button class="tr-btn wt" title="new worktree in this repo (worktree.create)" onClick={(e) => stop(e, () => newWorktree(q.r))}><span class="tab"><i class="cp" aria-hidden="true" />+ New worktree</span><span class="ln" /></button>
           </div>
         </Reveal>
@@ -322,7 +325,7 @@ export default function Sidebar(p: Props) {
   };
 
   const Roots = (q: { roots: RootNode[] }) => (
-    <For each={q.roots}>{(r) => <Reveal when={seen(r)}>{r.kind === "repo" ? <RepoRow r={r} /> : <SpaceRow s={r} />}</Reveal>}</For>
+    <Rows each={q.roots}>{(r) => <Reveal when={seen(r())}>{r().kind === "repo" ? <RepoRow r={r() as RepoNode} /> : <SpaceRow s={r() as SpaceNode} />}</Reveal>}</Rows>
   );
 
   return (
@@ -357,19 +360,20 @@ export default function Sidebar(p: Props) {
       <Reveal when={waits().length > 0 && shownView() === "repositories"}>
         <div class="pin">
           <div class="pl"><span>{wording.sidebar.waiting(waits().length)}</span><span>F2 ↵</span></div>
-          <For each={waits()}>
+          <Rows each={waits()}>
             {(w) => {
-              const i = w.path.lastIndexOf(" / ");
+              /** Where the session's own name begins. */
+              const at = () => { const i = w().path.lastIndexOf(" / "); return i < 0 ? 0 : i + 3; };
               return (
-                <div class={`row ${w.session.id === p.selectedPane ? "sel" : ""}`} onClick={() => p.onSelectPane(w.session.id)}
-                     onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w.session.pane); }}>
+                <div class={`row ${w().id === p.selectedPane ? "sel" : ""}`} onClick={() => p.onSelectPane(w().id)}
+                     onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, w().session.pane); }}>
                   <span class="st b" />
-                  <span class="nm"><span class="path">{i >= 0 ? w.path.slice(0, i + 3) : ""}</span>{i >= 0 ? w.path.slice(i + 3) : w.path}</span>
-                  <span class="kind">{w.session.agentKind?.toUpperCase() ?? ""}</span>
+                  <span class="nm"><span class="path">{w().path.slice(0, at())}</span>{w().path.slice(at())}</span>
+                  <span class="kind">{w().session.agentKind?.toUpperCase() ?? ""}</span>
                 </div>
               );
             }}
-          </For>
+          </Rows>
         </div>
       </Reveal>
 
@@ -395,13 +399,14 @@ export default function Sidebar(p: Props) {
             <For each={p.sections?.map((s) => s.id)}>{(id) => {
               const sec = createMemo<SidebarSection>((prev) => p.sections?.find((s) => s.id === id) ?? prev, { id, name: id });
               const secForest = createMemo(() => buildForest(sec().tree, { nest: false }));
-              const secRoots = kept(() => secForest().roots, "id");
+              const secRoots = () => secForest().roots;
               const panes = () => sec().tree?.panes.length ?? 0;
               return (
                 <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
                   folded={!!srvFolded()[id]} onFold={(e) => foldServer(id, e)} title={`${sec().error ?? sec().name} · click to ${srvFolded()[id] ? "unfold" : "fold"}`}
                   marks={<>
                     <Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show>
+                    <NodeBadge mark={sec().mark} />
                     <button class="add" title={`open a repository on ${sec().name}`} onClick={(e) => stop(e, () => p.onNewRepo(id))}>+</button>
                   </>} count={panes()}>
                   <Roots roots={secRoots()} />
@@ -547,23 +552,26 @@ const ACTIVE_MS = 15 * 60_000;
 const CELL_RANK: Record<string, number> = { w: 0, b: 1, a: 2, i: 3, "": 4 };
 
 function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null; activity?: Map<string, number>; now?: number; onSelectPane: (id: string) => void; folded: boolean; onFold: (v: boolean) => void }) {
-  const cells = () => {
+  /** What stands where; the states below change more often. */
+  const places = createMemo(() => {
     const t = p.tree;
-    if (!t) return [];
+    const inTab = new Map<string, Pane[]>();
+    for (const x of t?.panes ?? []) (inTab.get(x.tab_id) ?? inTab.set(x.tab_id, []).get(x.tab_id)!).push(x);
+    const spaces = new Map(t?.workspaces.map((w) => [w.workspace_id, w.label]));
+    return (t?.tabs ?? []).map((tab, order) => {
+      const panes = inTab.get(tab.tab_id) ?? [];
+      return { id: tab.tab_id, tab, order, panes, pane: panes.find((x) => x.agent) ?? panes[0], title: `${spaces.get(tab.workspace_id) ?? ""} / ${tab.label}` };
+    });
+  });
+  const cells = createMemo(() => {
     const act = p.activity ?? new Map<string, number>();
     const now = p.now ?? Date.now();
-    return t.tabs.map((tab, order) => {
-      const panes = t.panes.filter((x) => x.tab_id === tab.tab_id);
-      const agent = panes.find((x) => x.agent);
-      const ws = t.workspaces.find((w) => w.workspace_id === tab.workspace_id);
-      const last = Math.max(0, ...panes.map((x) => act.get(x.pane_id) ?? 0));
-      return { tab, order, last, pane: agent ?? panes[0], status: tab.agent_status, title: `${ws?.label ?? ""} / ${tab.label}` };
-    })
+    return places().map((c) => ({ ...c, last: c.panes.reduce((n, x) => Math.max(n, act.get(x.pane_id) ?? 0), 0), status: c.tab.agent_status }))
       // Grouped in the legend's order (working, waiting, active, idle, shell);
       // inside a group the most recent message first, then Herdr's order.
       .map((c) => ({ ...c, cls: cellClass(c, now) }))
       .sort((a, b) => CELL_RANK[a.cls] - CELL_RANK[b.cls] || b.last - a.last || a.order - b.order);
-  };
+  });
   // Folded: the same cells grouped by state, as counts.
   const byState = createMemo(() => {
     const n: Record<string, number> = { w: 0, b: 0, a: 0, i: 0, "": 0 };
@@ -584,12 +592,12 @@ function SessionMap(p: { tree?: Tree; repos: number; selectedPane: string | null
       <div class="map">
         <div class="hd"><span class="y">{two(p.repos)} REPOS</span><span class="g">{two(p.tree?.workspaces.length ?? 0)} SPACES</span><span class="t">{two(p.tree?.tabs.length ?? 0)} TABS</span><span class="t">{two(p.tree?.agents.length ?? 0)} {lexicon.entities.agent.many}</span></div>
       <div class="cells">
-        <For each={cells()}>
+        <Rows each={cells()}>
           {(c) => (
-            <b class={`${c.cls} ${c.pane?.pane_id === p.selectedPane ? "cur" : ""}`}
-               title={`${c.title}${c.last ? ` · ${new Date(c.last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => c.pane && p.onSelectPane(c.pane.pane_id)}><StateMark cls={c.cls} /></b>
+            <b class={`${c().cls} ${c().pane?.pane_id === p.selectedPane ? "cur" : ""}`}
+               title={`${c().title}${c().last ? ` · ${new Date(c().last).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}` : ""}`} onClick={() => { const pane = c().pane; if (pane) p.onSelectPane(pane.pane_id); }}><StateMark cls={c().cls} /></b>
           )}
-        </For>
+        </Rows>
       </div>
       <div class="lg"><span class="r"><StateMark cls="w" />{lexicon.states.executing}</span><span class="y"><StateMark cls="b" />{lexicon.states.inputRequired}</span><span class="t"><StateMark cls="a" />{lexicon.states.active}</span><span class="m"><StateMark cls="i" />{lexicon.states.standby}</span><span class="sh"><StateMark cls="" />SHELL</span></div>
       </div>

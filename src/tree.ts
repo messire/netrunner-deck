@@ -16,6 +16,9 @@ import { SEP, serverOf } from "./servers";
  * and the sessions flagged MAIN leave the tree for a group of their own at
  * the top of their server (`buildForest`). A server that says nothing keeps
  * the plain tree.
+ *
+ * A node's `status` is read from its tree item each time: a status that
+ * changes in place (liveTree.ts) needs no new forest.
  */
 
 export interface SessionNode {
@@ -135,11 +138,13 @@ export function leadOf(owners: ReadonlyMap<string, string>, pane: string): strin
 }
 
 /** Every session under `pane` (its workers, theirs, ...), in tree order. */
-export function crewOf(f: Forest, pane: string): SessionNode[] {
-  const all = [...f.mains, ...spaces(f.roots).flatMap((sp) => sp.tabs.flatMap((tb) => tb.sessions))].flatMap(branch);
-  const top = all.find((s) => s.id === pane);
+export function crewOf(sessions: ReadonlyMap<string, SessionNode>, pane: string): SessionNode[] {
+  const top = sessions.get(pane);
   return top ? branch(top).slice(1) : [];
 }
+/** Every session of the forest by its id. */
+export const sessionsOf = (f: Forest): Map<string, SessionNode> =>
+  new Map([...f.mains, ...spaces(f.roots).flatMap((sp) => sp.tabs.flatMap((tb) => tb.sessions))].flatMap(branch).map((s) => [s.id, s]));
 
 export const buildTree = (t: Tree | undefined): RootNode[] => buildForest(t).roots;
 
@@ -161,7 +166,7 @@ export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}):
       id: pane.pane_id,
       pane,
       agent,
-      status: agent?.agent_status ?? (pane.agent ? pane.agent_status : "unknown"),
+      get status() { return agent?.agent_status ?? (pane.agent ? pane.agent_status : "unknown"); },
       agentKind: agent?.display_agent ?? agent?.agent ?? pane.display_agent ?? pane.agent ?? null,
       label: sessionLabel(pane, agent),
       row: labelOf(ix, pane),
@@ -188,16 +193,22 @@ export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}):
   }
   const placed = (s: SessionNode) => !s.owner && (!s.main || !nest);
   const session = (pane: Pane): SessionNode => nodes.get(pane.pane_id)!;
+  const grouped = <T>(xs: readonly T[], by: (x: T) => string): Map<string, T[]> => {
+    const out = new Map<string, T[]>();
+    for (const x of xs) { const k = by(x), had = out.get(k); if (had) had.push(x); else out.set(k, [x]); }
+    return out;
+  };
+  const inTab = grouped(t.panes, (p) => p.tab_id), inSpace = grouped(t.tabs, (x) => x.workspace_id);
   const tabNode = (tab: Tab): TabNode => {
-    const sessions = t.panes.filter((p) => p.tab_id === tab.tab_id).map(session).filter(placed);
-    return { kind: "tab", id: tab.tab_id, tab, status: tab.agent_status, sessions, single: sessions.length === 1 && sessions[0].solo ? sessions[0] : null };
+    const sessions = (inTab.get(tab.tab_id) ?? []).map(session).filter(placed);
+    return { kind: "tab", id: tab.tab_id, tab, get status() { return tab.agent_status; }, sessions, single: sessions.length === 1 && sessions[0].solo ? sessions[0] : null };
   };
   const spaceNode = (w: Workspace): SpaceNode => {
     // A tab whose sessions are all shown elsewhere (workers, MAIN) is not listed.
-    const tabs = t.tabs.filter((x) => x.workspace_id === w.workspace_id).map(tabNode).filter((tb) => tb.sessions.length > 0);
+    const tabs = (inSpace.get(w.workspace_id) ?? []).map(tabNode).filter((tb) => tb.sessions.length > 0);
     const agents = tabs.reduce((n, tb) => n + tb.sessions.filter((s) => s.agent).length, 0);
     const linked = w.worktree?.is_linked_worktree === true;
-    return { kind: "space", id: w.workspace_id, workspace: w, status: w.agent_status, root: !!w.worktree && !linked, linked, tabs, agents };
+    return { kind: "space", id: w.workspace_id, workspace: w, get status() { return w.agent_status; }, root: !!w.worktree && !linked, linked, tabs, agents };
   };
 
   const roots: RootNode[] = [];
@@ -210,16 +221,14 @@ export function buildForest(t: Tree | undefined, opts: { nest?: boolean } = {}):
     const key = server ? `${server}${SEP}${w.worktree.repo_key}` : w.worktree.repo_key;
     let repo = repos.get(key);
     if (!repo) {
-      repo = { kind: "repo", id: `repo:${key}`, label: w.worktree.repo_name, status: "unknown", spaces: [], agents: 0 };
+      const list: SpaceNode[] = [];
+      repo = { kind: "repo", id: `repo:${key}`, label: w.worktree.repo_name, get status() { return rollup(list.map((s) => s.status)); }, spaces: list, agents: 0 };
       repos.set(key, repo);
       roots.push(repo);
     }
     repo.spaces.push(node);
   }
-  for (const r of repos.values()) {
-    r.agents = r.spaces.reduce((n, s) => n + s.agents, 0);
-    r.status = rollup(r.spaces.map((s) => s.status));
-  }
+  for (const r of repos.values()) r.agents = r.spaces.reduce((n, s) => n + s.agents, 0);
   const mains = nest ? t.panes.map(session).filter((s) => s.main) : [];
   return { roots, mains };
 }

@@ -134,8 +134,10 @@ describe("states keep their meaning", () => {
     expect(new Set(Object.values(s)).size).toBe(Object.values(s).length);
   });
   it("alerts say what happened", () => {
-    expect(notifyText("request", "atlas / fix")).toEqual({ title: "INPUT REQUIRED", body: "atlas / fix — waiting for an answer" });
-    expect(notifyText("done", "atlas / fix")).toEqual({ title: "RUN COMPLETE", body: "atlas / fix — finished its turn" });
+    expect(notifyText({ pane: "p", kind: "request" }, "atlas / fix")).toEqual({ title: "INPUT REQUIRED", body: "atlas / fix — waiting for an answer" });
+    expect(notifyText({ pane: "p", kind: "done" }, "atlas / fix")).toEqual({ title: "RUN COMPLETE", body: "atlas / fix — finished its turn" });
+    expect(notifyText({ pane: "p", kind: "done", answers: 1 }, "atlas / fix").body).toBe("atlas / fix — finished its turn");
+    expect(notifyText({ pane: "p", kind: "done", answers: 3 }, "atlas / fix")).toEqual({ title: "RUN COMPLETE", body: "atlas / fix — 3 answers" });
     const s = { at_ms: 1, from: "a", to: null, reason: "", continued: 0, wait_until: null };
     expect(switchNotice("box", s, 0, (x) => x)).toBe("box: a reached its quota and no other identity has room");
   });

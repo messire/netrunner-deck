@@ -11,6 +11,8 @@ import { indexTree, labelOf, type TreeIndex } from "./tree";
  * flag, "who started whom" its `started_by`, FAILED its `failed`. Nothing is
  * guessed from a name, a path, a tab or a branch. Nesting is for counting
  * and for finding a chat; the panel never draws it as a tree of rows.
+ * States and counts are read from the tree's items each time: who draws them
+ * keeps them (`createMemo`), and the model stands while only they change.
  */
 
 /** One cell's state in the matrix (and a problem row's word). */
@@ -87,10 +89,12 @@ export function chatsOf(t: Tree | undefined, ix: TreeIndex = indexTree(t)): Map<
     const agent = ix.agents.get(pane.pane_id) ?? null;
     if (!agent && !pane.agent) continue;
     const role = roles.get(pane.pane_id);
-    const status: AgentStatus = agent?.agent_status ?? pane.agent_status ?? "unknown";
+    const status = (): AgentStatus => agent?.agent_status ?? pane.agent_status ?? "unknown";
     out.set(pane.pane_id, {
-      id: pane.pane_id, pane, agent, tab: ix.tabs.get(pane.tab_id) ?? null, workspace: spaces.get(pane.workspace_id) ?? null, status,
-      state: stateOf(status, role?.failed === true),
+      id: pane.pane_id, pane, agent, tab: ix.tabs.get(pane.tab_id) ?? null, workspace: spaces.get(pane.workspace_id) ?? null,
+      // Read each time: a status changes in place (liveTree.ts).
+      get status() { return status(); },
+      get state() { return stateOf(status(), role?.failed === true); },
       label: labelOf(ix, pane),
       main: role?.main === true,
       owner: null,
@@ -142,12 +146,11 @@ function membersUnder(roots: Chat[], kids: Map<string, Chat[]>): Chat[] {
 }
 
 function card(id: string, chat: Chat | null, label: string, members: Chat[]): Card {
-  return { id, chat, label, members, counts: countOf(members), problems: members.filter(needsUser) };
+  return { id, chat, label, members, get counts() { return countOf(members); }, get problems() { return members.filter(needsUser); } };
 }
 
 /** The ORCHESTRATORS view of one server's tree (`server`: its id, "" for a single-server Deck). */
-export function buildOrchestra(t: Tree | undefined, server = ""): ServerOrchestra {
-  const chats = chatsOf(t);
+export function buildOrchestra(t: Tree | undefined, server = "", chats = chatsOf(t)): ServerOrchestra {
   const kids = childrenOf(chats);
   const all = [...chats.values()];
   const mains = all.filter((c) => c.main).map((c) => card(c.id, c, c.label, membersUnder([c], kids)));
@@ -161,9 +164,8 @@ export function buildOrchestra(t: Tree | undefined, server = ""): ServerOrchestr
       return { chat: c, card: under.length ? card(c.id, c, c.label, under) : null };
     });
   // Attention: workers of MAINs and of the ownerless group, each once (a nested MAIN is under two cards).
-  const ids = new Set<string>();
-  for (const k of [...mains, ...(orphans ? [orphans] : [])]) for (const c of k.problems) ids.add(c.id);
-  return { mains, orphans, standalone, attention: ids.size };
+  const theirs = [...new Set([...mains, ...(orphans ? [orphans] : [])].flatMap((k) => k.members))];
+  return { mains, orphans, standalone, get attention() { return theirs.filter(needsUser).length; } };
 }
 
 /** Works, waits for the user or failed: what RUNS' ACTIVE filter keeps. */

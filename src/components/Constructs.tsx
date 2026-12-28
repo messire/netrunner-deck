@@ -6,16 +6,19 @@ import { Archive, KeptBox, MigrationBox, type Kept } from "./BotArchive";
 import { DecisionBox, Decisions } from "./BotDecisions";
 import { Details, type Part } from "./BotDetails";
 import type { Constructs as Store } from "../constructStore";
-import { GROUPS, aimAt, brokenOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Group, type Placed } from "../constructs";
+import { GROUPS, aimAt, brokenOf, doubtOf, does, groupOf, lastOf, lifeOf, mainAct, needsUser, newConstructText, parseDoubt, parsePeriod, periodOf, placed, plain, slotsOf, span, strayed, type Act, type Aim, type Doubt, type Group, type Placed } from "../constructs";
 import { waiting, type Decision } from "../decisions";
+import { NotConfirmed } from "../node";
 import { kept, snapshot } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { Button, ChoiceGroup, Dialog, IconButton, Notice, Option } from "../ui";
+import { Button, CardActions, ChoiceGroup, Dialog, IconButton, Notice, Option } from "../ui";
 import PromptBox from "./PromptBox";
 
 const FOLDED = "deck.constructs.folded";
 const DRAFT = "deck.constructs.draft";
+/** The draft was sent, and it is not known whether it arrived. */
+const DOUBT = "deck.constructs.doubt";
 /** The reports the user has opened: `{node: migration version}`. A finished one is shown until then. */
 const REPORTS = "deck.constructs.reports";
 const read = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
@@ -219,7 +222,7 @@ export default function Constructs(p: Props) {
         <MoveBox name={m().aim.name} from={m().from} to={m().name} onClose={() => setMoving(null)}
           onGo={() => { const { aim, to } = m(); setMoving(null); void run(aim.id, () => { same(aim); return p.store.move(aim.bot, aim.node, to); }); }} />
       )}</Reveal>
-      <Reveal as="window" when={making()}><NewBox mains={p.mains} onSend={p.onSend} onNewMain={p.onNewMain} onClose={() => setMaking(false)} /></Reveal>
+      <Reveal as="window" when={making()}><NewBox mains={p.mains} onSend={p.onSend} isOpen={p.hasPane} onShow={p.onOpenPane} onNewMain={p.onNewMain} onClose={() => setMaking(false)} /></Reveal>
     </>
   );
 }
@@ -239,19 +242,27 @@ export function MoveBox(p: { name: string; from: string; to: string; asked?: boo
 }
 
 /** + NEW: the wish in the user's words, handed to a MAIN. The text stays until it is sent. */
-function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => Promise<void>; onNewMain: () => void; onClose: () => void }) {
+function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => Promise<void>; isOpen: (pane: string) => boolean; onShow: (pane: string) => void; onNewMain: () => void; onClose: () => void }) {
   const w = () => wording.constructs;
   let box!: HTMLTextAreaElement;
   const [text, setText] = createSignal(read(DRAFT) ?? "");
   const [pick, setPick] = createSignal<string | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [busy, setBusy] = createSignal(false);
+  const [sent, setSentRaw] = createSignal<Doubt | null>(parseDoubt(read(DOUBT)));
+  const setSent = (d: Doubt | null) => { setSentRaw(d); write(DOUBT, d && JSON.stringify(d)); };
+  /** What stands in the box may have arrived already: it is not simply sent again. */
+  const doubt = () => doubtOf(sent(), text());
+  const done = () => { setSent(null); write(DRAFT, null); p.onClose(); };
   const main = () => p.mains.find((m) => m.pane === pick()) ?? (p.mains.length === 1 ? p.mains[0] : null);
-  const send = async () => {
+  const send = async (again = false) => {
     const m = main();
-    if (!m || !text().trim() || busy()) return;
+    if (!m || !text().trim() || busy() || (doubt() && !again)) return;
+    const words = text().trim();
     setBusy(true); setError(null);
-    try { await p.onSend(m.pane, newConstructText(text())); write(DRAFT, null); p.onClose(); } catch (e) { setError(plain(e)); } finally { setBusy(false); }
+    try { await p.onSend(m.pane, newConstructText(text())); done(); } catch (e) {
+      if (e instanceof NotConfirmed) setSent({ pane: m.pane, name: m.name, text: words }); else setError(plain(e));
+    } finally { setBusy(false); }
   };
   const title = () => lexicon.actions.construct.new;
   return (
@@ -259,7 +270,7 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
       onKey={(e) => { if (e.key === "Enter" && (e as KeyboardEvent).ctrlKey) { void send(); return true; } }}
       actions={<><Button onClick={() => p.onClose()}>{lexicon.verbs.cancel}</Button>
         <Show when={p.mains.length} fallback={<Button variant="primary" onClick={() => { p.onClose(); p.onNewMain(); }}>{w().startMain}</Button>}>
-          <Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button>
+          <Show when={!doubt()}><Button variant="primary" disabled={busy() || !text().trim() || !main()} onClick={() => void send()}>{w().send}</Button></Show>
         </Show></>}>
       <textarea ref={box} class="arc-q wide ct-wish" rows={5} aria-label={w().wish} placeholder={`${w().wish}.\n\n${w().wishExample}`} value={text()} onInput={(e) => { setText(e.currentTarget.value); write(DRAFT, e.currentTarget.value || null); }} />
       <Show when={p.mains.length > 1}>
@@ -267,6 +278,16 @@ function NewBox(p: { mains: MainChat[]; onSend: (pane: string, text: string) => 
         <For each={p.mains}>{(m) => <Option mark={main()?.pane === m.pane ? "●" : "○"} label={m.name} hint={m.node} state={main()?.pane === m.pane ? "selected" : undefined} onPick={() => setPick(m.pane)} />}</For>
       </Show>
       <Show when={!p.mains.length}><Notice tone="warning">{w().noMain}</Notice></Show>
+      <Show when={doubt()}>{(d) => (
+        <Notice tone="warning">
+          <div>{w().unsure(d().name)}</div>
+          <CardActions align="end">
+            <Show when={p.isOpen(d().pane)}><Button onClick={() => { const { pane } = d(); p.onClose(); p.onShow(pane); }}>{w().unsureOpen}</Button></Show>
+            <Button onClick={done}>{w().unsureThere}</Button>
+            <Button disabled={busy() || !main()} onClick={() => void send(true)}>{w().unsureAgain}</Button>
+          </CardActions>
+        </Notice>
+      )}</Show>
       <Show when={error()}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
     </Dialog>
   );

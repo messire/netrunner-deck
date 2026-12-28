@@ -9,11 +9,13 @@
  *   system    subtype + content (away_summary, …)
  *   ai-title  the session's title
  * Everything else (api-request blobs, bookkeeping) is ignored. Sidechain
- * (subagent) and meta lines are ignored too.
+ * (subagent) and meta lines are ignored too. A string too long for a page is
+ * a mark in the text (src/elided.ts).
  */
 
 import { splitAttachments } from "./attach";
 import { handsOn, told } from "./brief";
+import { dropHead, elidedOf, firstLineOf, hasMarks, headOf, markOf, withMarks, withoutMarks } from "./elided";
 export type Block =
   /** `reply`: the user's answer to one of this session's reports, given in its owner's chat (ADR 0012). */
   | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead }
@@ -54,9 +56,11 @@ export function workerNotes(text: string): WorkerNote[] {
 
 /** An answer to a report, taken apart; null for any other text. */
 export function replyOf(text: string): { reply: ReplyHead; text: string } | null {
-  const m = /^\[deck:reply-to [^\]]*\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(text);
-  if (!m) return null;
-  return { reply: { head: m[0], quote: told(m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n")).text }, text: text.slice(m[0].length) };
+  const head = headOf(text);
+  const m = /^\[deck:reply-to [^\]]*\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(head);
+  // (The quote may go on in what was left out: where the user's own words begin is not known then.)
+  if (!m || (head !== text && m[0].length === head.length)) return null;
+  return { reply: { head: m[0], quote: told(m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n")).text }, text: dropHead(text, m[0].length) };
 }
 
 /**
@@ -68,11 +72,14 @@ export interface TaskNote { taskId: string; toolUseId: string; status: string; s
 
 const tagOf = (body: string, name: string) => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? "";
 
-/** Every `<task-notification>` in a text. */
+/** Every `<task-notification>` in a text; of a long one that was left out, what its beginning says. */
 export function taskNotes(text: string, ts: number): TaskNote[] {
   const out: TaskNote[] = [];
-  for (const m of text.matchAll(/<task-notification>([\s\S]*?)<\/task-notification>/g)) {
-    const body = m[1];
+  const head = headOf(text), cut = head !== text;
+  for (const m of head.matchAll(cut ? /<task-notification>([\s\S]*?)(?:<\/task-notification>|$)/g : /<task-notification>([\s\S]*?)<\/task-notification>/g)) {
+    // (Its last tag may have no end.)
+    const open = cut ? /<([a-z-]+)>([^<]*)$/.exec(m[1]) : null;
+    const body = open ? `${m[1]}…</${open[1]}>` : m[1];
     const note = { taskId: tagOf(body, "task-id"), toolUseId: tagOf(body, "tool-use-id"), status: tagOf(body, "status") || "completed", summary: tagOf(body, "summary"), ts };
     if (note.taskId || note.toolUseId) out.push(note);
   }
@@ -121,17 +128,20 @@ function imageUrl(source: unknown): string {
  * payloads (`<local-command-stdout>`, system reminders) are not the user's words.
  */
 export function userText(raw: string): string {
-  const text = raw.trim();
-  if (!text.startsWith("<")) return text;
-  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(text)?.[1]?.trim();
+  const text = raw.trim(), head = headOf(text);
+  if (!head.trimStart().startsWith("<")) return text;
+  const name = /<command-name>([\s\S]*?)<\/command-name>/.exec(head)?.[1]?.trim();
   if (!name) return "";
-  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(text)?.[1]?.trim() ?? "";
+  // Its words go on in what was left out.
+  const cut = head !== text ? /<command-args>(?![\s\S]*<\/command-args>)/.exec(head) : null;
+  if (cut) return `${name.startsWith("/") ? name : `/${name}`} ${dropHead(text, cut.index + cut[0].length)}`;
+  const args = /<command-args>([\s\S]*?)<\/command-args>/.exec(head)?.[1]?.trim() ?? "";
   return `${name.startsWith("/") ? name : `/${name}`}${args ? ` ${args}` : ""}`;
 }
 
 /** The continuation summary Claude Code injects as a user turn after compacting the context. */
 const COMPACT_MARK = "This session is being continued from a previous conversation";
-const isCompact = (text: string) => text.startsWith(COMPACT_MARK);
+const isCompact = (text: string, o: Record<string, unknown>) => headOf(text).startsWith(COMPACT_MARK) || (o.isCompactSummary === true && hasMarks(text));
 
 /** Tokens a model call's `usage` puts in the context; 0 when unknown. */
 export function contextOf(usage: unknown): number {
@@ -140,11 +150,20 @@ export function contextOf(usage: unknown): number {
   return u ? n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens) : 0;
 }
 
+/** Subtype of the item that stands for a line left out as a whole. */
+export const LEFT_OUT = "left_out";
+
 /** Parse one JSONL line into zero or more blocks. Never throws. */
 export function parseLine(line: string): Block[] {
   let o: Record<string, unknown> | null;
   try { o = rec(JSON.parse(line)); } catch { return []; }
   if (!o) return [];
+  if (line.includes('"deck_elided"')) {
+    // Too long as a whole: what it is shows once it is opened.
+    const whole = elidedOf(o);
+    if (whole) return [{ kind: "system", uuid: `line:${whole.offset}`, ts: 0, subtype: LEFT_OUT, text: markOf(whole) }];
+    o = withMarks(o) as Record<string, unknown>;
+  }
   if (o.isSidechain === true) return [];
   if (line.includes("task-notification>")) {
     const notes = lineTexts(o).flatMap((t) => taskNotes(t, tsOf(o)));
@@ -155,7 +174,7 @@ export function parseLine(line: string): Block[] {
   const ts = tsOf(o);
   const uuid = str(o.uuid);
   if (type === "ai-title") {
-    const text = str(o.title) || str(o.content) || str(o.text);
+    const text = withoutMarks(str(o.title) || str(o.content) || str(o.text));
     return text ? [{ kind: "title", ts, text }] : [];
   }
   if (type === "system") {
@@ -165,14 +184,14 @@ export function parseLine(line: string): Block[] {
   // Lines deck-server writes into a chat itself (ADR 0011) are not the user's
   // words: a signal about the session's workers, a message from another session.
   const deck = (text: string, mid = false): Block[] | null => {
-    const notes = workerNotes(text);
-    if (notes.length) return notes.map((note) => ({ kind: "report", uuid, ts, note, mid }));
-    const signal = /^\[deck:worker-events\]\s*([\s\S]*)$/.exec(text);
-    if (signal) {
-      return [{ kind: "system", uuid, ts, subtype: "workers", text: signal[1] }];
-    }
-    const from = /^\[deck:from ([^\]]+)\]\s*([\s\S]*)$/.exec(text);
-    return from ? [{ kind: "system", uuid, ts, subtype: `from ${from[1]}`, text: from[2] }] : null;
+    const head = headOf(text);
+    const notes: Block[] = workerNotes(head).map((note) => ({ kind: "report", uuid, ts, note, mid }));
+    if (notes.length && head === text) return notes;
+    const signal = /^\[deck:worker-events\]\s*/.exec(head);
+    // (Events may stand in what was left out, too.)
+    if (signal) return [...notes, { kind: "system", uuid, ts, subtype: "workers", text: dropHead(text, signal[0].length) }];
+    const from = /^\[deck:from ([^\]]+)\]\s*/.exec(head);
+    return from ? [{ kind: "system", uuid, ts, subtype: `from ${from[1]}`, text: dropHead(text, from[0].length) }] : null;
   };
   const parent = str(o.parentUuid) || undefined;
   const user = (text: string, images: string[] = []): Block => {
@@ -194,7 +213,7 @@ export function parseLine(line: string): Block[] {
   if (type === "user") {
     if (typeof content === "string") {
       const text = userText(content);
-      if (text && isCompact(text)) return [{ kind: "compact", uuid, ts, text }];
+      if (text && isCompact(text, o)) return [{ kind: "compact", uuid, ts, text }];
       return text ? deck(text) ?? [user(text)] : [];
     }
     if (!Array.isArray(content)) return [];
@@ -211,7 +230,7 @@ export function parseLine(line: string): Block[] {
     const text = userText(texts.join("\n"));
     const own = text && !images.length ? deck(text) : null;
     if (own) out.push(...own);
-    else if (text && isCompact(text) && !images.length) out.push({ kind: "compact", uuid, ts, text });
+    else if (text && isCompact(text, o) && !images.length) out.push({ kind: "compact", uuid, ts, text });
     else if (text || images.length) out.push(user(text, images));
     return out;
   }
@@ -260,6 +279,9 @@ export interface ChatState { items: ChatItem[]; title: string | null; pendingToo
 
 /** One-line description of a tool call for the collapsed card. */
 export function toolSummary(name: string, input: unknown): string {
+  return withoutMarks(summaryOf(name, input));
+}
+function summaryOf(name: string, input: unknown): string {
   const i = rec(input) ?? {};
   const first = (keys: string[]) => keys.map((k) => str(i[k])).find(Boolean) ?? "";
   switch (name) {
@@ -277,7 +299,7 @@ export function toolSummary(name: string, input: unknown): string {
     }
   }
 }
-const firstLine = (s: string) => s.split("\n")[0].slice(0, 160);
+const firstLine = (s: string) => withoutMarks(s).split("\n")[0].slice(0, 160);
 
 /**
  * Folds blocks into chat items incrementally: consecutive assistant text of
@@ -288,6 +310,25 @@ const firstLine = (s: string) => s.split("\n")[0].slice(0, 160);
  * replaced by a fresh object (so a keyed list re-renders just those) while
  * untouched items keep their identity.
  */
+/**
+ * Pure. The transcript shows this text of the agent already, in the current
+ * turn or the one before it (right after a send the new prompt is there
+ * while the live stream still holds the reply before). A few letters are
+ * found everywhere: a short text has to be the end of a message.
+ */
+export function written(items: readonly ChatItem[], text: string): boolean {
+  if (!text) return false;
+  let users = 0;
+  for (let i = items.length - 1; i >= 0; i--) {
+    const it = items[i];
+    if (it.kind === "user" && ++users > 1) return false;
+    if (it.kind !== "assistant") continue;
+    const all = it.text.trim();
+    if (text.length < 40 ? all === text || all.endsWith(`\n${text}`) : all.includes(text.slice(0, 200))) return true;
+  }
+  return false;
+}
+
 export class ChatBuilder {
   private items: ChatItem[] = [];
   private byTool = new Map<string, ToolCall>();
@@ -299,6 +340,8 @@ export class ChatBuilder {
   /** Items there were once the blocks of this uuid were in: where a later branch can start. */
   private upTo = new Map<string, number>();
   private lastUuid = "";
+  /** Every message that was read, those of a dropped branch too. */
+  private seen = new Set<string>();
   /** The last reply (or tool call) of the agent: where an edit of the next user message goes back to. */
   private lastAgent = "";
   private agentAt = new Map<string, string>();
@@ -328,6 +371,9 @@ export class ChatBuilder {
     this.forks++;
   }
 
+  /** The transcript has this message. */
+  has(uuid: string): boolean { return !!uuid && this.seen.has(uuid); }
+
   push(blocks: Block[]): void {
     for (const b of blocks) {
       // (A line with a tool result and text gives two blocks of one uuid: not a branch.)
@@ -335,6 +381,7 @@ export class ChatBuilder {
       this.add(b);
       const uuid = "uuid" in b ? b.uuid : "";
       if (uuid) {
+        this.seen.add(uuid);
         this.upTo.set(uuid, this.items.length);
         this.lastUuid = uuid;
         if (b.kind === "assistant" || b.kind === "tool_use") this.lastAgent = uuid;
@@ -453,9 +500,9 @@ export function backgroundTasks(items: ChatItem[]): Background[] {
       if (c.result !== undefined) continue;
       const input = rec(c.input) ?? {};
       if (c.name === "Agent" || c.name === "Task") {
-        out.push({ id: c.id, kind: "agent", label: str(input.description) || str(input.prompt).split("\n")[0].slice(0, 80) || c.name, since: c.ts, detail: str(input.subagent_type) || undefined });
+        out.push({ id: c.id, kind: "agent", label: str(input.description) || firstLineOf(str(input.prompt)).slice(0, 80) || c.name, since: c.ts, detail: str(input.subagent_type) || undefined });
       } else if (c.name === "Bash" && input.run_in_background === true) {
-        out.push({ id: c.id, kind: "shell", label: str(input.description) || str(input.command).split("\n")[0].slice(0, 80), since: c.ts });
+        out.push({ id: c.id, kind: "shell", label: str(input.description) || firstLineOf(str(input.command)).slice(0, 80), since: c.ts });
       }
     }
   }

@@ -20,6 +20,7 @@ import { accountLabel, type Account } from "../api";
 import { ordered, type AccountsMode, type AutoSwitch } from "../accountPrefs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
+import type { NodeNote } from "./Orchestrators";
 import { Badge, Button, IconButton, InlineEdit, NodeSection, Switch, createArmed, focusSoon } from "../ui";
 
 /** Preferences → ACCOUNTS: one connected server's accounts and AUTO-SWITCH settings. */
@@ -43,6 +44,8 @@ export interface AccountPage {
 export default function Prefs(p: {
   view?: ServersView;
   panes: (server: string) => number;
+  /** How far what is shown of a node can be trusted, when that is to be said. */
+  nodeMark?: (server: string) => NodeNote | null;
   scanning: boolean;
   error?: string | null;
   onScan: () => void;
@@ -146,6 +149,7 @@ export default function Prefs(p: {
           <Show when={s().status.state === "offline" && s().status.error}>
             {(err) => <span class="err" title={err()}>{hint() ?? err()}</span>}
           </Show>
+          <Show when={s().connected && p.nodeMark?.(s().id)}>{(m) => <span class="hint">{m().title}</span>}</Show>
           <Show when={s().connected && !s().found && !s().status.version && s().status.state !== "online"}>
             <span class="hint">not found by the last scan</span>
           </Show>

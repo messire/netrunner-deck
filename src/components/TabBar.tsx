@@ -1,5 +1,5 @@
 import { For, Show, createComputed, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
-import type { AgentStatus, Tab, Tree } from "../api";
+import type { AgentStatus, Pane, Tab, Tree } from "../api";
 import Glitch from "./Glitch";
 import { kept } from "../kept";
 import { revealAt } from "../nav";
@@ -39,10 +39,12 @@ export default function TabBar(p: {
     const t = p.tree;
     const ws = workspaceId();
     if (!t || !ws) return [];
+    const inTab = new Map<string, Pane[]>();
+    for (const x of t.panes) if (x.workspace_id === ws) (inTab.get(x.tab_id) ?? inTab.set(x.tab_id, []).get(x.tab_id)!).push(x);
     return t.tabs
       .filter((tab) => tab.workspace_id === ws)
       .map((tab) => {
-        const panes = t.panes.filter((x) => x.tab_id === tab.tab_id);
+        const panes = inTab.get(tab.tab_id) ?? [];
         const agent = panes.find((x) => x.agent);
         const label = agent ? `${(agent.display_agent ?? agent.agent ?? "").toUpperCase()} · ${tab.label}` : tab.label;
         return { tab_id: tab.tab_id, pane: (agent ?? panes[0])?.pane_id, label, status: tab.agent_status, on: panes.some((x) => x.pane_id === p.selectedPane) };

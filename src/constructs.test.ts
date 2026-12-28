@@ -4,8 +4,20 @@ import { describe, expect, it } from "vitest";
 import said from "./fixtures/constructs-rpc.json";
 import { noteOf } from "./decisions";
 import { kept, snapshot } from "./kept";
+
+describe("a wish that was not confirmed", () => {
+  const sent = { pane: "a|p1", name: "atlas", text: "watch the builds" };
+  it("is not simply sent again; other words are another wish", () => {
+    expect(doubtOf(sent, " watch the builds\n")).toBe(sent);
+    expect([doubtOf(sent, "watch the tests"), doubtOf(null, sent.text)]).toEqual([null, null]);
+  });
+  it("is kept with the draft", () => {
+    expect(parseDoubt(JSON.stringify(sent))).toEqual(sent);
+    for (const v of [null, "", "{}", "[1]", "{\"pane\":1}"]) expect(parseDoubt(v)).toBeNull();
+  });
+});
 import { wording } from "./lexicon/copy";
-import { aimAt, brokenOf, callText, chatBot, dateOf, does, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
+import { aimAt, brokenOf, callText, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",

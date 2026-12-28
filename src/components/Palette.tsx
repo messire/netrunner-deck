@@ -1,6 +1,7 @@
-import { For, createEffect, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
+import { Show, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
-import { MenuRow, cursorAfter, digitPick, focusSoon, listenOutsidePress } from "../ui";
+import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, listenOutsidePress } from "../ui";
+import { Rows } from "../rows";
 
 /** One palette entry; `keys` are extra words the filter matches (ids, agent names). */
 export interface PaletteItem {
@@ -20,26 +21,28 @@ export interface PaletteItem {
 export default function Palette(p: { title: string; items: PaletteItem[]; digits?: boolean; onClose: () => void }) {
   let input!: HTMLInputElement;
   const [q, setQ] = createSignal("");
-  const [cur, setCur] = createSignal(0);
+  /** The entry the cursor was put on; null: the first one. */
+  const [on, setOn] = createSignal<string | null>(null);
 
   const shown = createMemo(() => {
     const words = q().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return p.items;
     return p.items.filter((it) => {
       // Not tracked: `keys` hold every lexicon set's words, so a switch finds the same entries
-      // and must not re-filter (that would put the cursor back on the first row).
+      // and a chat that changes how it is does not leave the list under the user's hand.
       const hay = untrack(() => `${it.label} ${it.hint ?? ""} ${it.keys ?? ""}`).toLowerCase();
       return words.every((w) => hay.includes(w));
     });
   });
-  createEffect(() => { shown(); setCur(0); });
+  const cur = createMemo(() => cursorOn(shown(), on()));
+  const type = (text: string) => { setQ(text); setOn(null); };
 
   const run = (it: PaletteItem | undefined) => { if (!it) return; p.onClose(); it.run(); };
 
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape") { e.preventDefault(); p.onClose(); return; }
     const to = cursorAfter(e.key, cur(), shown().length, "clamp");
-    if (to !== null) { e.preventDefault(); setCur(to); return; }
+    if (to !== null) { e.preventDefault(); setOn(shown()[to]?.id ?? null); return; }
     if (e.key === "Enter") { e.preventDefault(); run(shown()[cur()]); return; }
     const n = p.digits && q() === "" ? digitPick(e.key, p.items.length) : null;
     if (n !== null) { e.preventDefault(); run(p.items[n]); }
@@ -56,14 +59,15 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
     <div class="palette-backdrop">
       <div class="palette" onKeyDown={onKey}>
         <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
-        <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => setQ(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
+        <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => type(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">
-          <For each={shown()} fallback={<div class="menu-item off">nothing matches</div>}>
+          <Show when={!shown().length}><div class="menu-item off">nothing matches</div></Show>
+          <Rows each={shown()}>
             {(it, i) => (
-              <MenuRow list="filter" danger={it.danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => setCur(i())} onPick={() => run(it)}
-                label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}{it.label}</>} hint={it.hint} />
+              <MenuRow list="filter" danger={it().danger} state={i() === cur() ? "cursor" : undefined} onPoint={() => setOn(it().id)} onPick={() => run(it())}
+                label={<>{p.digits ? <b class="num">{String(i() + 1).padStart(2, "0")}</b> : null}{it().label}</>} hint={it().hint} />
             )}
-          </For>
+          </Rows>
         </div>
       </div>
     </div>

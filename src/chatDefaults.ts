@@ -1,7 +1,8 @@
 /**
  * PREFERENCES › CHAT: the model and permission mode every new chat starts
  * with. `null` is "CLI default": Deck leaves that one to Claude Code. A new
- * chat is a headless pane that appears after its server was first seen; Deck
+ * chat is a pane its server says was opened while Deck was linked to it (on a
+ * server too old to say so, one that appears after it was first seen); Deck
  * sends it `deck.agent.set` once, as soon as the session takes it.
  */
 export interface ChatDefaults { model: string | null; mode: string | null }

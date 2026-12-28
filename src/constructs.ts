@@ -419,5 +419,17 @@ export async function relayed(p: { call: Call; source: string; deck: string; job
  * Pure. What the button and a free request in a MAIN chat both start (#71, #119). It adds no rule of its own: the one
  * text that decides (one look or a bot, how long it lives, where, a new one or more of an old one) is `construct help`.
  */
+/** A wish that was sent and not confirmed: nobody knows whether that MAIN has it. */
+export interface Doubt { pane: string; name: string; text: string }
+/** Pure. The doubt, while the words in the box are still those: others are another wish. */
+export const doubtOf = (d: Doubt | null, text: string): Doubt | null => (d && d.text === text.trim() ? d : null);
+/** Pure. As it was kept. */
+export function parseDoubt(json: string | null): Doubt | null {
+  try {
+    const d = JSON.parse(json ?? "null") as Partial<Doubt> | null;
+    return typeof d?.pane === "string" && typeof d.name === "string" && typeof d.text === "string" ? { pane: d.pane, name: d.name, text: d.text } : null;
+  } catch { return null; }
+}
+
 export const newConstructText = (wish: string) =>
   `${wish.trim()}\n\n(From the window of the bots. Hand it to one worker, the wish word for word; it begins with \`deck-server construct help\` and decides by that alone.)`;

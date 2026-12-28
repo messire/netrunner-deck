@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { choiceAfter, cursorAfter, digitPick, gridAfter } from "./list";
+import { choiceAfter, cursorAfter, cursorOn, digitPick, gridAfter } from "./list";
 
 describe("pick list keys", () => {
   it("wrap: past either end comes the other end", () => {
@@ -64,5 +64,15 @@ describe("gridAfter: a palette five to a row", () => {
   });
   it("Home and End; other keys are not its own", () => {
     expect([go("Home", 7), go("End", 7), go("Enter", 7), go("a", 7)]).toEqual([0, 19, null, null]);
+  });
+});
+
+describe("cursorOn", () => {
+  const list = (...ids: string[]) => ids.map((id) => ({ id }));
+  it("stays on its option wherever that goes, and is on none when it is gone", () => {
+    expect([cursorOn(list("a", "b"), "b"), cursorOn(list("b", "c", "a"), "b"), cursorOn(list("c"), "b")]).toEqual([1, 0, -1]);
+  });
+  it("is on the first one until it is moved", () => {
+    expect([cursorOn(list("a", "b"), null), cursorOn([], null)]).toEqual([0, -1]);
   });
 });

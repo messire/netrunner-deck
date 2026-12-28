@@ -1,25 +1,27 @@
-import { createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
+import { batch, createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
 import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
-import Sidebar, { type SidebarSection, type SwitchError } from "./components/Sidebar";
+import Sidebar, { type NodeNote, type SidebarSection, type SwitchError } from "./components/Sidebar";
 import type { MainRetry } from "./components/Orchestrators";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
 import Prefs, { type AccountPage } from "./components/Prefs";
-import { connectedServers, filterTree, keepDown, LEGACY_SERVERS, migrateKey, offeredServers, serverOf, type ServersView } from "./servers";
-import { loadNotify, notifyText, saveNotify, shouldNotify, transitions, type NotifyKind, type NotifySettings } from "./notify";
+import { connectedServers, LEGACY_SERVERS, migrateKey, offeredServers, serverOf, type ServersView } from "./servers";
+import { alertsOf, isTheirs, loadNotify, notifyText, saveNotify, shouldNotify, transitions, type Alert, type NotifyKind, type NotifySettings } from "./notify";
 import { agentStatus } from "./agent";
 import doneSound from "./assets/sounds/done.mp3";
 import requestSound from "./assets/sounds/request.mp3";
 import { defaultsParams, loadChatDefaults, newPanes, saveChatDefaults, type ChatDefaults } from "./chatDefaults";
+import { tagId } from "./servers";
 import { belongsTo, homeOf, shownServers, sourceError, sourcesOf } from "./sources";
 import TabBar, { Clock, Pulse } from "./components/TabBar";
 import TerminalView from "./components/TerminalView";
 import ChatView from "./components/ChatView";
 import { isHeadlessAgent } from "./agent";
 import SignInCard from "./components/SignInCard";
-import { agentOf, clearServerErrors, syncAgents } from "./agentStore";
+import { agentOf, nodes } from "./nodeStore";
+import { NotConfirmed, laneFault, markOfNode, polled, type LaneInfo } from "./node";
 import KeyBar from "./components/KeyBar";
 import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
 import { installOnRig, needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
@@ -31,7 +33,11 @@ import TransferDialog, { type TransferState } from "./components/TransferDialog"
 import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
 import { ended, runTransfer, sleep, waitJob } from "./jobs";
-import { buildForest, buildTree, crewOf, indexTree, leadOf, ownersOf, type RepoNode } from "./tree";
+import { buildTree, leadOf, type RepoNode } from "./tree";
+import { createDeckTree } from "./deckTree";
+import { createLiveKeep, type LiveKeep } from "./liveTree";
+import { createNewsTeller, type Item } from "./newsTeller";
+import { createMtimeReads } from "./mtimeReads";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
 import PromptBox from "./components/PromptBox";
@@ -111,17 +117,15 @@ export default function App() {
   function serverKind(id: string | null) { return id === null ? undefined : servers()?.servers.find((s) => s.id === id)?.kind; }
   // Every pane of a deck-server is a headless Claude chat (docs/adr/0004): decided by the
   // server, not by the agent label, which a fresh pane reports only once its host is up.
-  const headless = (id: string) => isHeadlessAgent(tree()?.panes.find((p) => p.pane_id === id)?.agent) || serverKind(serverOf(id)) === "deck-server";
-  /** The Claude session id behind a pane: a headless pane's own stream says it, otherwise Herdr's `agent_session`. */
+  const headless = (id: string) => isHeadlessAgent(treeIndex().panes.get(id)?.agent) || serverKind(serverOf(id)) === "deck-server";
+  /** The Claude session id behind a pane: a headless pane's record says it, otherwise Herdr's `agent_session`. */
   const claudeSession = (id: string) => {
-    const x = tree()?.panes.find((p) => p.pane_id === id);
+    const x = treeIndex().panes.get(id);
     const s = x?.agent_session;
-    // Headless: the session's own stream, else what the server recorded for the pane.
+    // Headless: the session's own record, else what the server recorded for the pane.
     if (x && headless(id)) return agentOf(id)?.sessionId ?? (s?.kind === "id" && s.value ? s.value : null);
     return x && (x.agent ?? "").toLowerCase().includes("claude") && s?.kind === "id" && s.value ? s.value : null;
   };
-  // One event stream per headless Claude pane in the tree (status, questions, live text).
-  createEffect(() => { void syncAgents((tree()?.panes ?? []).filter((p) => headless(p.pane_id)).map((p) => p.pane_id)); });
   // PREFERENCES › CHAT: a chat that opens on a deck-server gets the default
   // model and mode once, as soon as its session takes them.
   const [chatDefaults, setChatDefaults] = createSignal<ChatDefaults>(loadChatDefaults());
@@ -130,17 +134,20 @@ export default function App() {
   const applyDefaults = (pane: string, tries = 20) => {
     const params = defaultsParams(chatDefaults());
     if (!params) return;
-    api.agentCall(pane, "set", params).catch(() => { if (tries > 1) setTimeout(() => applyDefaults(pane, tries - 1), 1500); });
+    // Not taken yet: its session is still starting. When nobody knows whether it was taken it is not sent again.
+    api.command(pane, "set", params).catch((e) => { if (tries > 1 && !(e instanceof NotConfirmed)) setTimeout(() => applyDefaults(pane, tries - 1), 1500); });
   };
+  // A run coming back from its report keeps its own model and mode (the server restores them).
+  const newChats = (panes: string[]) => panes.filter((pane) => !restoring.has(serverOf(pane))).forEach((pane) => applyDefaults(pane));
+  onCleanup(nodes.onOpened(newChats));
+  // A deck-server too old to say which panes were opened: what its tree shows for the first time.
   createEffect(() => {
-    const panes = (fullTree()?.panes ?? []).filter((x) => serverKind(serverOf(x.pane_id)) === "deck-server").map((x) => ({ pane: x.pane_id, server: serverOf(x.pane_id) }));
+    const panes = (fullTree()?.panes ?? []).filter((x) => nodes.statusOf(serverOf(x.pane_id))?.state === "older").map((x) => ({ pane: x.pane_id, server: serverOf(x.pane_id) }));
     if (!fullTree()) return;
     const { fresh, seen } = newPanes(seenPanes, panes);
     seenPanes = seen;
-    // A run coming back from its report keeps its own model and mode (the server restores them).
-    fresh.filter((pane) => !restoring.has(serverOf(pane))).forEach((pane) => applyDefaults(pane));
+    newChats(fresh);
   });
-  const [offline, setOffline] = createSignal<string | null>(null);
 
   // ---- servers (docs/architecture.md) ----------------------------------------
   // Connection lives in PREFERENCES; the deck tab's menu only filters what is shown.
@@ -153,13 +160,35 @@ export default function App() {
   });
   const connected = () => connectedServers(servers());
   const offered = () => offeredServers(servers());
-  /** Why each connected server's last tree fetch or event stream failed. */
+  /** Why the last tree fetch or event stream failed, for the servers that have to be asked. */
   const [down, setDown] = createSignal<Record<string, string>>({});
   const [scope, setScopeRaw] = createSignal<Scope>(remembered("deck.scope") ?? "all");
   const setScope = (s: Scope) => { setScopeRaw(s); remember("deck.scope", s === "all" ? null : s); };
   /** The chosen scope while that server is connected, else ALL (the choice itself is kept). */
   const shown = (): Scope => { const s = scope(); return s !== "all" && connected().some((x) => x.id === s) ? s : "all"; };
-  const isDown = (id: string) => !!down()[id] || connected().find((s) => s.id === id)?.status.state === "offline";
+  /** Why a connected server cannot be reached, or null. A node's own state decides; without one its polls and its list entry do. */
+  const errorOf = (id: string): string | null => {
+    const node = nodes.statusOf(id), s = connected().find((x) => x.id === id);
+    if (node?.state === "live") return null;
+    if (node?.state === "offline") return node.error ?? s?.status.error ?? "offline";
+    return down()[id] ?? (s?.status.state === "offline" ? s.status.error ?? "offline" : null);
+  };
+  const isDown = (id: string) => errorOf(id) !== null;
+  /** What the one bar at the bottom says: nothing at all is reachable. */
+  const offline = () => { const all = connected(); return all.length && all.every((s) => isDown(s.id)) ? errorOf(all[0].id) : null; };
+  // Both connections to each machine; without the second one everything goes through the first, slower.
+  const [lanes, setLanes] = createSignal<LaneInfo[]>([]);
+  const readLanes = () => { if (connected().some((s) => s.remote)) api.lanes().then(setLanes, () => {}); };
+  /** How far what is shown of a node can be trusted: a small mark beside its name, and in words. */
+  const nodeMark = (id: string): NodeNote | null => {
+    const s = connected().find((x) => x.id === id), status = nodes.statusOf(id);
+    const fault = s?.remote ? laneFault(lanes(), s.machine) : null;
+    const kind = markOfNode(status, s?.kind, !!fault);
+    if (!kind) return null;
+    const at = status?.as_of_ms ? new Date(status.as_of_ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : null;
+    const missing = (status?.missing ?? []).map((k) => wording.nodeState.parts[k as keyof typeof wording.nodeState.parts] ?? k);
+    return { kind, text: wording.nodeState.mark[kind], title: kind === "old" ? wording.nodeState.old(at) : kind === "older" ? wording.nodeState.older(missing.join(", ")) : kind === "lane" ? wording.nodeState.lane(fault ?? "") : wording.nodeState.syncing };
+  };
   /** Where a new space goes when nothing else says: the shown server, else the first online one. */
   const targetServer = () => { const s = shown(); if (s !== "all") return s; return (connected().find((x) => !isDown(x.id)) ?? connected()[0])?.id ?? null; };
   const [srvMenu, setSrvMenu] = createSignal(false);
@@ -184,41 +213,45 @@ export default function App() {
   // Only the latest fetch of each resource may touch the status signals: a
   // slow, stale `herdr_tree` finishing after a fresh one must not flip OFFLINE.
   const gate = createLatestGate();
-  // Every connected server's tree, merged (ids `<server>|<id>`). A server that
-  // fails keeps its last known part, shown dimmed in its section.
-  // JSON, not a join: the single-server fallback's one id is "".
-  const connectedKey = () => (servers() ? JSON.stringify(connected().map((s) => s.id)) : false);
-  const [fullTree, { refetch: refetchTree }] = createResource<Tree | undefined, string | false>(connectedKey, async (key, { value }) => {
+  // Every connected server's tree, joined (ids `<server>|<id>`). A deck-server's comes by itself
+  // with its state (nodeStore.ts), at first as Deck last saw it; the others are asked: at each
+  // of their events and every 15 s. One that fails keeps its last known part, shown dimmed.
+  const connectedKey = createMemo(() => (servers() ? JSON.stringify(connected().map((s) => s.id)) : null));
+  createEffect(on(connectedKey, (key) => { if (key !== null) nodes.keep(JSON.parse(key) as string[]); }));
+  onMount(() => { void nodes.start(); });
+  const [asked, setAsked] = createSignal<Readonly<Record<string, Tree>>>({});
+  const toAsk = createMemo<string[]>(() => (nodes.known() === null ? [] : connected().map((s) => s.id).filter((id) => nodes.known() === false || polled(nodes.statusOf(id)))), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
+  // (Of these, too, a status changes in its tree, which stays.)
+  const askedKeeps = new Map<string, LiveKeep>();
+  const keepOf = (id: string) => askedKeeps.get(id) ?? askedKeeps.set(id, createLiveKeep()).get(id)!;
+  const refetchTree = async () => {
+    const ids = toAsk();
+    if (!ids.length) return;
     const seq = gate.begin("tree");
-    const ids = JSON.parse(String(key)) as string[];
-    try {
-      const r = await api.tree(ids);
-      if (!gate.isCurrent("tree", seq)) return value;
-      setDown(r.down);
-      setOffline(null);
-      return keepDown(r.tree, value, Object.keys(r.down));
-    } catch (e) {
-      if (!gate.isCurrent("tree", seq)) return value;
-      setDown(Object.fromEntries(ids.map((id) => [id, String(e)])));
-      setOffline(String(e));
-      return value;
-    }
+    const r = await api.tree(ids);
+    if (!gate.isCurrent("tree", seq)) return;
+    batch(() => {
+      setDown((d) => ({ ...Object.fromEntries(Object.entries(d).filter(([id]) => !ids.includes(id))), ...r.down }));
+      setAsked((t) => ({ ...t, ...Object.fromEntries(Object.entries(r.trees).map(([id, x]) => [id, keepOf(id).whole(x)])) }));
+    });
+  };
+  createEffect(on(toAsk, () => { void refetchTree(); }));
+  const treeOfServer = (id: string): Tree | undefined => nodes.treeOf(id) ?? asked()[id];
+  // The joined trees, their indexes and who started whom (deckTree.ts): built again only when something moved, came or went.
+  const { fullTree, tree, fullIndex, treeIndex, owners, crew } = createDeckTree({
+    servers: () => (servers() ? connected().map((s) => s.id) : undefined), treeOf: treeOfServer,
+    scope: () => { const s = shown(); return s === "all" ? null : s; },
   });
-  /** What the deck shows: ALL servers or the one picked on the tab. */
-  const tree = createMemo(() => filterTree(fullTree(), shown() === "all" ? null : shown()));
-  // Two trees, two indexes; one while everything is shown (the same tree then).
-  const fullIndex = createMemo(() => indexTree(fullTree()));
-  const treeIndex = createMemo(() => (tree() === fullTree() ? fullIndex() : indexTree(tree())));
-  const panesOf = (id: string) => fullTree()?.panes.filter((x) => serverOf(x.pane_id) === id).length ?? 0;
-  const sections = createMemo((): SidebarSection[] =>
+  const panesOf = (id: string) => treeOfServer(id)?.panes.length ?? 0;
+  // A server nothing changed on keeps its section: only the others are built again.
+  const sections = createMemo((was: SidebarSection[]): SidebarSection[] =>
     shown() === "all" && connected().length > 1
-      ? connected().map((s) => ({
-          id: s.id, name: s.name,
-          error: down()[s.id] ?? (s.status.state === "offline" ? s.status.error ?? "offline" : null),
-          connecting: s.status.state === "connecting",
-          tree: filterTree(fullTree(), s.id),
-        }))
-      : []);
+      ? connected().map((s) => {
+          const now: SidebarSection = { id: s.id, name: s.name, error: errorOf(s.id), connecting: s.status.state === "connecting", mark: nodeMark(s.id), tree: treeOfServer(s.id) };
+          const old = was.find((x) => x.id === s.id);
+          return old && old.name === now.name && old.error === now.error && old.connecting === now.connecting && old.tree === now.tree && old.mark?.title === now.mark?.title ? old : now;
+        })
+      : [], []);
   // A pane remembered by a single-server Deck (no server in its id) is the primary server's.
   createEffect(() => {
     const first = connected()[0]?.id;
@@ -227,7 +260,12 @@ export default function App() {
   });
   // The session on screen (nav.ts): only the user changes it, unless it is closed.
   let trail: string[] = [];
-  const currentPane = createMemo<string | null>((was) => shownPane(tree(), selectedPane(), was, trail), null);
+  const currentPane = createMemo<string | null>((was) => {
+    // At the start: the session picked last is on a server that has not said anything yet.
+    const at = selectedPane() && serverOf(selectedPane()!);
+    if (was === null && at && connected().some((s) => s.id === at) && !treeOfServer(at) && !isDown(at)) return null;
+    return shownPane(tree(), selectedPane(), was, trail);
+  }, null);
   const selectPane = (id: string) => { setSelectedPane(id); api.focus("pane", id).catch(() => {}); };
   // BACK: whatever changed the session, the one before it is a click away.
   const [previous, setPrevious] = createSignal<string | null>(null);
@@ -247,12 +285,9 @@ export default function App() {
   const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
   createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), fullIndex())); }));
   const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
-  // Orchestrators (ADR 0011): who started whom, over every connected server.
-  const forestAll = createMemo(() => buildForest(fullTree()));
-  const owners = createMemo(() => ownersOf(forestAll()));
   /** What the sessions started by `pane` wait on: shown and answered in its chat. */
-  const crewAsks = (pane: string) => crewOf(forestAll(), pane)
-    .map((w) => ({ paneId: w.id, name: w.row, asks: agentOf(w.id)?.asks ?? [] }))
+  const crewAsks = (pane: string) => crew(pane)
+    .map((w) => { const a = agentOf(w.id); return { paneId: w.id, name: w.row, asks: a?.asks ?? [], away: a?.connected === false }; })
     .filter((w) => w.asks.length > 0);
 
   // ---- ACCOUNTS: the Claude accounts of the machine that owns the selected
@@ -269,12 +304,12 @@ export default function App() {
     const noLogin = !!l && l.managed !== false && l.signedIn === false && serverOf(paneId) === accountsServer();
     if (noLogin) return true;
     const a = agentOf(paneId);
-    // Claude's refusal from before a finished sign-in is stale: only a later event may bring the card back.
-    return !!a?.authRequired && a.seq > (signedInAt().get(paneId) ?? -1);
+    // Claude's refusal from before a finished sign-in is dealt with: only another one brings the card back.
+    return !!a?.auth && a.auth !== signedIn().get(paneId);
   };
-  /** Agent event seq per pane at the moment a sign-in in its chat finished. */
-  const [signedInAt, setSignedInAt] = createSignal(new Map<string, number>());
-  const markSignedIn = (paneId: string) => setSignedInAt((m) => new Map(m).set(paneId, agentOf(paneId)?.seq ?? 0));
+  /** The refusal (`auth`) per pane that a finished sign-in in its chat dealt with. */
+  const [signedIn, setSignedIn] = createSignal(new Map<string, string>());
+  const markSignedIn = (paneId: string) => { const auth = agentOf(paneId)?.auth; if (auth) setSignedIn((m) => new Map(m).set(paneId, auth)); };
   const accountsKey = () => (servers() ? JSON.stringify([accountsServer(), onDeckServer(accountsServer())]) : false);
   const [accounts, { refetch: refetchAccounts, mutate: setAccounts }] = createResource<AccountList | undefined, string | false>(accountsKey, async (key, { value }) => {
     const [server, managed] = JSON.parse(String(key)) as [string | null, boolean];
@@ -299,7 +334,7 @@ export default function App() {
     setSwitchError(null);
     const server = accountsServer();
     api.accountsSwitch(server, n)
-      .then((l) => { setAccounts(l); clearServerErrors(server ?? ""); })
+      .then((l) => { setAccounts(l); nodes.clearServerErrors(server ?? ""); })
       .catch((e) => setSwitchError({ number: n, message: String(e) }))
       .finally(() => { setSwitching(null); refetchAccounts(); });
   };
@@ -318,7 +353,7 @@ export default function App() {
     const from = l.accounts.find((a) => a.active), to = l.accounts.find((a) => a.number === n)!;
     const next = await api.accountsSwitch(srv.id, n);
     if (srv.id === accountsServer()) setAccounts(next);
-    clearServerErrors(srv.id);
+    nodes.clearServerErrors(srv.id);
     api.notify(lexicon.messages.identity.switched, wording.alerts.quotaSwitched(srv.name, from ? accountLabel(from) : "—", accountLabel(to))).catch(() => {});
   };
   const watchSwitches = async () => {
@@ -333,7 +368,7 @@ export default function App() {
         if (text) {
           api.notify(l.switched?.to ? lexicon.messages.identity.switched : lexicon.messages.quota.depleted, text).catch(() => {});
           if (srv.id === accountsServer()) setAccounts(l);
-          clearServerErrors(srv.id);
+          nodes.clearServerErrors(srv.id);
         }
         if (l.managed === false) continue;
         const settings = await api.autoSwitchGet(srv.id).catch(() => null);
@@ -712,8 +747,8 @@ export default function App() {
     },
   });
   const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => {
-    const pane = fullTree()?.panes.find((x) => x.pane_id === r.pane_id);
-    const tab = fullTree()?.tabs.find((t) => t.tab_id === pane?.tab_id);
+    const pane = fullIndex().panes.get(r.pane_id);
+    const tab = pane && fullIndex().tabs.get(pane.tab_id);
     return { pane: r.pane_id, name: tab?.label ?? pane?.label ?? r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" };
   }));
   const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
@@ -1005,8 +1040,9 @@ export default function App() {
     else runAction(d.action, d.id);
   };
   const paletteItems = createMemo((): PaletteItem[] =>
-    // Getters: the words are read where the palette shows them, so a lexicon switch keeps these entries (and the cursor).
-    commands(tree(), accounts()?.accounts ?? [], currentPane()).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, keys: c.keys, danger: c.danger, run: () => perform(c) })));
+    // Getters: the words are read where the palette shows them, so a lexicon switch or a chat's status keeps these entries.
+    // (Of every chat and its status: only while it is shown.)
+    (overlay() !== "palette" ? [] : commands(tree(), accounts()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, danger: c.danger, run: () => perform(c) })));
   const accountItems = createMemo((): PaletteItem[] =>
     (accounts()?.accounts ?? []).map((a) => {
       const u = usageOf(a);
@@ -1044,7 +1080,8 @@ export default function App() {
   // Tree events (architecture.md F1–F3) → one `herdr_tree` call 200 ms after
   // the burst ends. The fork's `pane_output_changed` for the pane on screen →
   // `outputTick`, which TerminalView turns into a debounced `pane.read`.
-  const refetchTreeSoon = debounceTrailing(() => { refetchTree(); }, 200);
+  // (Of a node only that output is asked for: its tree comes with its state.)
+  const refetchTreeSoon = debounceTrailing(() => { void refetchTree(); }, 200);
   const [outputTick, setOutputTick] = createSignal(0);
   // Last output time per pane (any pane, not only the one on screen), for
   // ordering the session map by recency. Updated at most once a second per
@@ -1069,30 +1106,35 @@ export default function App() {
     if (x?.agent_session?.kind === "id" && x.agent_session.value) return;
     bumpActivity(paneId, Date.now());
   };
-  // After each tree: transcript mtimes for the Claude panes, at most every 10 s.
-  // Also every 10 s on its own: a chat that keeps talking changes no tree, and
-  // a tree change inside the 10 s window would otherwise leave stale times.
+  /** Authoritative for Claude panes: set, not max (an old inflated value must not win); `newer`: only a later one. */
+  const setTimes = (times: ReadonlyMap<string, number>, newer = false) => setActivity((prev) => {
+    const n = new Map(prev);
+    let changed = false;
+    for (const [pane, ms] of times) if (newer ? ms > (n.get(pane) ?? 0) : n.get(pane) !== ms) { n.set(pane, ms); changed = true; }
+    if (changed) saveActivity(n);
+    return changed ? n : prev;
+  });
+  // A node's records say which of its chats something happened in: only those are asked for (mtimeReads.ts).
+  const mtimes = createMtimeReads({ read: (server, sids) => api.transcriptMtimes(sids, server), apply: setTimes });
+  onCleanup(nodes.onRecords((panes) => mtimes.changed(panes, nodes.peekRecord)));
+  createEffect(() => mtimes.live(connected().map((s) => s.id).filter((id) => nodes.statusOf(id)?.state === "live")));
+  // The others are polled: after each tree, at most every 10 s, and every 10 s on its own: a chat that keeps
+  // talking changes no tree, and a tree change inside the 10 s window would otherwise leave stale times.
   let mtimesAt = 0;
-  createEffect(() => { const t = tree(); if (t && Date.now() - mtimesAt >= 10_000) refreshMtimes(t); });
+  createEffect(() => { const t = tree(); if (t && Date.now() - mtimesAt >= 10_000) untrack(() => refreshMtimes(t)); });
   onMount(() => { const h = setInterval(() => { const t = tree(); if (t) refreshMtimes(t); }, 10_000); onCleanup(() => clearInterval(h)); });
   function refreshMtimes(t: Tree) {
+    const ids = new Set(toAsk());
+    if (!ids.size) return;
     mtimesAt = Date.now();
-    const bySession = new Map<string, string>();
-    for (const x of t.panes) { const sid = x.agent_session?.kind === "id" ? x.agent_session.value : null; if (sid) bySession.set(sid, x.pane_id); }
-    if (!bySession.size) return;
     // Each server is asked for its own sessions: the transcripts are on its machine.
-    const perServer = new Map<string, string[]>();
-    for (const [sid, pane] of bySession) { const s = serverOf(pane); perServer.set(s, [...(perServer.get(s) ?? []), sid]); }
-    for (const [server, sids] of perServer) api.transcriptMtimes(sids, server).then((m) => {
-      // authoritative for Claude panes: set, not max (an old inflated value must not win)
-      setActivity((prev) => {
-        const n = new Map(prev);
-        let changed = false;
-        for (const [sid, ms] of Object.entries(m)) { const pane = bySession.get(sid); if (pane && n.get(pane) !== ms) { n.set(pane, ms); changed = true; } }
-        if (changed) saveActivity(n);
-        return changed ? n : prev;
-      });
-    }).catch(() => {});
+    const perServer = new Map<string, Map<string, string>>();
+    for (const x of t.panes) {
+      const sid = x.agent_session?.kind === "id" ? x.agent_session.value : null, server = serverOf(x.pane_id);
+      if (sid && ids.has(server)) (perServer.get(server) ?? perServer.set(server, new Map()).get(server)!).set(sid, x.pane_id);
+    }
+    for (const [server, panes] of perServer) api.transcriptMtimes([...panes.keys()], server)
+      .then((m) => setTimes(new Map(Object.entries(m).flatMap(([sid, ms]) => { const pane = panes.get(sid); return pane ? [[pane, ms] as const] : []; }))), () => {});
   }
 
   // Links in rendered markdown (chat, harness viewer) go to the system
@@ -1109,8 +1151,7 @@ export default function App() {
   onMount(() => {
     let un1: (() => void) | undefined, un2: (() => void) | undefined;
     api.onEvent((ev, server) => {
-      setOffline(null);
-      if (server && down()[server]) { setDown((d) => { const n = { ...d }; delete n[server]; return n; }); refetchTree(); }
+      if (server && down()[server]) { setDown((d) => { const n = { ...d }; delete n[server]; return n; }); void refetchTree(); }
       const outPane = outputPaneOf(ev);
       if (outPane) noteActivity(outPane);
       const route = routeEvent(ev, currentPane());
@@ -1118,9 +1159,8 @@ export default function App() {
       else if (route === "tick") setOutputTick((n) => n + 1);
     }).then((u) => (un1 = u));
     api.onOffline((server, m) => {
-      if (server) setDown((d) => ({ ...d, [server]: m }));
-      // The bottom bar is for "nothing is reachable"; one server down shows in its section.
-      if (!server || connected().every((s) => s.id === server || isDown(s.id))) setOffline(m);
+      // (Without a server it is the one of a Rust side that knows only one.)
+      setDown((d) => (server ? { ...d, [server]: m } : Object.fromEntries(connected().map((s) => [s.id, m]))));
     }).then((u) => (un2 = u));
     let unS: (() => void) | undefined;
     const refetchServersSoon = debounceTrailing(() => { refetchServers(); }, 150);
@@ -1128,7 +1168,8 @@ export default function App() {
     onCleanup(() => { unS?.(); refetchServersSoon.cancel(); });
     let un3: (() => void) | undefined;
     api.onArchive(() => refetchArchive()).then((u) => (un3 = u));
-    const timer = setInterval(() => { refetchTree(); refetchAccounts(); }, 15000);
+    const timer = setInterval(() => { void refetchTree(); refetchAccounts(); readLanes(); }, 15000);
+    setTimeout(readLanes, 3000);
     void watchSwitches();
     const autoTimer = setInterval(() => { void watchSwitches(); }, 30_000);
     onCleanup(() => clearInterval(autoTimer));
@@ -1152,37 +1193,54 @@ export default function App() {
   // tabs; it never opens it by itself.
   const [notifySettings, setNotifySettings] = createSignal<NotifySettings>(loadNotify());
   const sounds = { done: new Audio(doneSound), request: new Audio(requestSound) };
-  let lastStatus = new Map<string, AgentStatus>();
   const [offer, setOffer] = createSignal<{ pane: string; kind: NotifyKind } | null>(null);
   createEffect(() => { if (offer()?.pane === currentPane()) setOffer(null); });
-  createEffect(() => {
-    const t = fullTree();
-    if (!t) return;
-    // A headless session's own stream knows its state before the tree does.
-    const now = new Map(t.agents.map((a) => {
-      const l = agentOf(a.pane_id);
-      return [a.pane_id, l ? agentStatus(l) : a.agent_status] as const;
-    }));
-    const look = { focused: typeof document !== "undefined" && document.hasFocus(), selected: currentPane(), deckView: view() === "deck" };
-    const s = notifySettings();
-    let sound: NotifyKind | null = null;
-    for (const { pane: changed, kind } of transitions(lastStatus, now)) {
-      // A worker's finished turn is its owner's business (the server tells
-      // it); its question is shown in the chat at the top of its chain.
-      const lead = leadOf(owners(), changed);
-      if (lead !== changed && kind === "done") continue;
-      const pane = kind === "request" ? lead : changed;
-      if (!shouldNotify(s, kind, pane, look)) continue;
-      const a = t.agents.find((x) => x.pane_id === changed);
-      const srv = connected().length > 1 ? ` @ ${connected().find((x) => x.id === serverOf(pane))?.name ?? serverOf(pane)}` : "";
-      // The words are read, not followed: a lexicon switch must not re-run this effect.
-      const { title, body } = untrack(() => notifyText(kind, `${a ? agentName(t, a) : pane}${srv}`));
-      api.notify(title, body).catch(() => {});
-      if (pane !== look.selected) setOffer({ pane, kind });
-      if (kind === "request" || !sound) sound = kind;
+  const look = () => ({ focused: typeof document !== "undefined" && document.hasFocus(), selected: currentPane(), deckView: view() === "deck" });
+  /** Where the user is to look: a worker's question stands in the chat at the top of its chain. */
+  const placeOf = (a: Alert) => (a.kind === "request" ? leadOf(owners(), a.pane) : a.pane);
+  const isForUser = (a: Alert) => isTheirs(a, (pane) => leadOf(owners(), pane)) && shouldNotify(notifySettings(), a.kind, placeOf(a), look());
+  /** Tells the user of all of these at once; `again`: the same as before, whose notification failed. Fails when it is not shown. */
+  const tell = (news: Alert[], again = false): Promise<unknown> => untrack(() => {
+    const list = alertsOf(news), ix = fullIndex();
+    const first = list.find((a) => a.kind === "request") ?? list[list.length - 1];
+    if (!first) return Promise.resolve();
+    const agent = ix.agents.get(first.pane), pane = placeOf(first);
+    const srv = connected().length > 1 ? ` @ ${connected().find((x) => x.id === serverOf(pane))?.name ?? serverOf(pane)}` : "";
+    const { title, body } = list.length === 1 ? notifyText(first, `${agent ? agentName(fullTree(), agent) : pane}${srv}`)
+      : wording.alerts.several(list.filter((a) => a.kind === "request").length, list.filter((a) => a.kind === "done").length);
+    if (!again) {
+      if (pane !== currentPane()) setOffer({ pane, kind: first.kind });
+      if (notifySettings().sound) { const a = sounds[first.kind]; a.currentTime = 0; a.play().catch(() => {}); }
     }
-    if (sound && s.sound) { const a = sounds[sound]; a.currentTime = 0; a.play().catch(() => {}); }
+    return api.notify(title, body);
+  });
+  // A node says itself what is new since the user was last told, also after Deck was away: all that
+  // comes together is one notification. It repeats it until it is told that they know (newsTeller.ts).
+  const alertOf = ({ server, news: x }: Item): Alert => ({ pane: tagId(server, x.pane_id), kind: x.what === "ask" ? "request" : "done", answers: x.count });
+  const teller = createNewsTeller({
+    verdict: (x) => untrack(() => { const a = alertOf(x); return !fullIndex().panes.has(a.pane) ? "wait" : isForUser(a) ? "show" : "drop"; }),
+    show: (items, again) => tell(items.map(alertOf), again),
+    told: nodes.told,
+  });
+  createEffect(() => {
+    fullIndex(); // a chat it waits for may be there now
+    teller.look(connected().map(({ id }) => ({ server: id, live: nodes.statusOf(id)?.state === "live", news: nodes.newsOf(id) })));
+  });
+  onCleanup(teller.stop);
+  // The others only show how their agents are: what changed since the last look.
+  let lastStatus = new Map<string, AgentStatus>();
+  createEffect(() => {
+    const ids = new Set(toAsk());
+    const now = new Map<string, AgentStatus>();
+    if (ids.size) for (const a of fullTree()?.agents ?? []) {
+      if (!ids.has(serverOf(a.pane_id))) continue;
+      const l = agentOf(a.pane_id);
+      now.set(a.pane_id, l ? agentStatus(l) : a.agent_status);
+    }
+    const changes = transitions(lastStatus, now);
     lastStatus = now;
+    const theirs = untrack(() => changes.filter((a) => fullIndex().panes.has(a.pane) && isForUser(a)));
+    if (theirs.length) tell(theirs).catch(() => {});
   });
   // The bots' questions (#121): each new one once, and one alert for all that came together; none while their panel is in view.
   let toldBots: ReadonlyMap<string, ReadonlySet<string>> = new Map();
@@ -1303,7 +1361,8 @@ export default function App() {
     const c = connected();
     if (!servers()) return wording.common.connecting;
     if (!c.length) return lexicon.empty.activeLinks;
-    if (c.length === 1) return wording.title.link(c[0].kind, isDown(c[0].id));
+    const mark = c.length === 1 ? nodeMark(c[0].id) : null;
+    if (c.length === 1) return `${wording.title.link(c[0].kind, isDown(c[0].id))}${mark ? ` · ${mark.text}` : ""}`;
     const up = c.filter((s) => !isDown(s.id)).length;
     return wording.title.links(up, c.length);
   };
@@ -1338,7 +1397,7 @@ export default function App() {
           <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}><span class="vname"><i class="vseal" data-view="uplink" aria-hidden="true" /> {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</span></button>
           <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}><span class="vname"><i class="vseal" data-view="archive" aria-hidden="true" /> {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</span></button>
         </div>
-        <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${isDown(s.id) ? down()[s.id] ?? s.status.error ?? "offline" : s.status.state}`).join("\n")}>{linkLabel()}</span>
+        <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
         <span class="sp" />
         <Pulse tree={tree()} />
@@ -1427,15 +1486,15 @@ export default function App() {
                 {(sid) => <ChatView paneId={id()} sessionId={sid()} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} onTerminal={() => setPaneView(id(), "term")} />}
               </Show>
             }>
-              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} crewAsks={() => crewAsks(id())}
-                onOpenRun={selectPane} onRunsChanged={() => { refetchTree(); refetchArchive(); }} onRestoring={(server, on) => { if (on) restoring.add(server); else restoring.delete(server); }} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
+              <ChatView paneId={id()} sessionId={claudeSession(id()) ?? ""} tree={tree()} outputTick={outputTick()} harness={harnessOf(serverOf(id()))} agent={() => agentOf(id())} node={() => nodes.statusOf(serverOf(id()))} mark={() => nodeMark(serverOf(id()))} crewAsks={() => crewAsks(id())}
+                onOpenRun={selectPane} onRunsChanged={() => { void refetchTree(); refetchArchive(); }} onRestoring={(server, on) => { if (on) restoring.add(server); else restoring.delete(server); }} fiveHourPct={(() => { const act = serverOf(id()) === accountsServer() ? accounts()?.accounts.find((x) => x.active) : undefined; return act ? usageOf(act).five : null; })()}
                 machine={connected().find((s) => s.id === serverOf(id()))?.name}
                 signIn={() => (
                   // Shown while `signInNeeded` holds; the card itself is created once,
                   // so polling (accounts every 15 s, agent events) cannot reset a
                   // sign-in that waits for its code.
                   <Show when={signInNeeded(id())}>
-                    <SignInCard server={serverOf(id()) || null} where={accountsServerName()} activate onDone={(list) => { markSignedIn(id()); setAccounts(list); refetchAccounts(); api.agentCall(id(), "restart").catch(() => {}); }} />
+                    <SignInCard server={serverOf(id()) || null} where={accountsServerName()} activate onDone={(list) => { markSignedIn(id()); setAccounts(list); refetchAccounts(); api.command(id(), "restart").catch(() => {}); }} />
                   </Show>
                 )} />
             </Show>
@@ -1446,7 +1505,7 @@ export default function App() {
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
       <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
-        onSend={async (pane, text) => { await api.agentCall(pane, "send", { text }); selectPane(pane); }} />}>
+        onSend={async (pane, text) => { await api.command(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}
         view={hacksView()} onView={setHacksView}
         onSave={(hacks) => saveHacks({ ...hacksSaved(), hacks, collapsed: hacksSaved()?.collapsed ?? false })}
@@ -1465,7 +1524,7 @@ export default function App() {
       <Reveal as="menu" when={menu()}>{(m) => <ContextMenu menu={m()} onClose={() => setMenu(null)} />}</Reveal>
       <Reveal as="menu" when={srvMenu() && view() === "deck"}>
         <div class="srv-anchor" style={{ left: `${deckTab?.getBoundingClientRect().left ?? 0}px`, top: `${deckTab?.getBoundingClientRect().bottom ?? 40}px` }}>
-          <ServerMenu connected={connected()} offered={offered()} scope={shown()} panes={panesOf}
+          <ServerMenu connected={connected()} offered={offered()} scope={shown()} panes={panesOf} mark={nodeMark}
             onScope={setScope} onConnect={connectServer} onManage={openPrefs} onClose={() => { setSrvMenu(false); deckTab?.focus(); }} />
         </div>
       </Reveal>
@@ -1482,7 +1541,7 @@ export default function App() {
           onTestSound={(k) => { const a = sounds[k]; a.currentTime = 0; a.play().catch(() => {}); }}
           accountPages={accountPages() ?? []} onAutoSwitch={saveAutoSwitch}
           chatDefaults={chatDefaults()} onChatDefaults={(d) => { setChatDefaults(d); saveChatDefaults(d); }}
-          models={[...new Set((fullTree()?.panes ?? []).flatMap((x) => (agentOf(x.pane_id)?.models ?? []).map((m) => m.value)))]}
+          models={nodes.modelNames()} nodeMark={nodeMark}
           onClose={closePrefs} />
       </Reveal>
       <Reveal as="window" when={newTabFor()}>{(t) => { const target = t(), opener = document.activeElement as HTMLElement | null; return <NewTabBox initial={remembered("deck.newTabKind") ?? "claude"} onPick={(k) => openTab(target, k)} onClose={() => { setNewTabFor(null); focusSoon(() => opener); }} />; }}</Reveal>
