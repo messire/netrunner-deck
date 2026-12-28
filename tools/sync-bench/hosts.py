@@ -14,7 +14,8 @@ about 56 MB, most of it repeated `commands_changed` lists.
 
 Prints one line `ready {...}` when every agent is linked and sent. Each event
 that must never be lost (a request, a turn's end) is written to --log with
-its id, so a client's view can be compared with it. SIGTERM ends it.
+its id, so a client's view can be compared with it. SIGUSR1 ends the background
+turns and writes to --truth what each agent has now. SIGTERM ends it.
 """
 import argparse
 import asyncio
@@ -80,10 +81,13 @@ class Agent:
         self.session = str(uuid.uuid5(uuid.NAMESPACE_URL, f"https://example.com/bench/{i}"))
         self.epoch = f"{os.getpid()}-{int(time.time() * 1000)}"
         self.seq = 0
+        self.sent = 0  # the last event any server was sent
         self.kept = []  # (seq, text): what a server that restarts is sent again
         self.out = None
-        self.turn = 0
+        self.turn = self.first = args.life * 1000
+        self.waiting = []
         self.requests = {}
+        self.taken = set()
         self.linked = asyncio.Event()
         full = args.profile != "idle"
         self.keep(dumps({"type": "deck_host", "state": "running"}))
@@ -107,7 +111,8 @@ class Agent:
     def emit(self, msg):
         seq, text = self.keep(dumps(msg))
         if msg["type"] == "result":
-            self.kept = [k for k in self.kept if self.pinned(k[1])] + [(seq, text)]
+            commands = [k for k in self.kept if k[1] is COMMANDS_CHANGED][-1:]
+            self.kept = sorted([k for k in self.kept if self.pinned(k[1])] + commands) + [(seq, text)]
         self.write(seq, text)
         return seq
 
@@ -119,46 +124,76 @@ class Agent:
     def write(self, seq, text):
         if self.out is not None:
             self.out.write(f'{{"seq":{seq},"msg":{text}}}\n'.encode())
+            self.sent = seq
 
     def fact(self, kind, ident):
         self.log({"kind": kind, "pane": self.pane, "id": ident, "seq": self.seq, "ms": int(time.time() * 1000)})
 
     def ask(self):
-        rid = f"req-{self.i}-{self.seq + 1}"
+        rid = f"req-{self.i}-{self.first + self.seq + 1}"
         self.requests[rid] = True
         self.emit({"type": "control_request", "request_id": rid,
                    "request": {"subtype": "can_use_tool", "tool_name": "Bash", "tool_use_id": f"toolu-{rid}",
                                "input": {"command": "echo generated"}}})
         self.fact("ask", rid)
 
-    def run_turn(self, prompt):
+    def echo(self, prompt, ident):
+        # `--replay-user-messages`: when the message is taken, with its uuid and its content as it was sent.
+        self.emit({"type": "user", "session_id": self.session, "uuid": ident, "parent_tool_use_id": None,
+                   "isReplay": True, "message": {"role": "user", "content": prompt}})
+
+    def of_message(self, ident, state):
+        self.emit({"type": "command_lifecycle", "command_uuid": ident, "state": state, "session_id": self.session})
+
+    def run_turn(self, prompt, ident=None):
+        ident = ident or str(uuid.uuid4())
+        if ident in self.taken:
+            # (As the same `claude`: a message it has is echoed, and that is all.)
+            return self.echo(prompt, ident)
+        self.taken.add(ident)
         self.turn += 1
         t = f"{self.i}-{self.turn}"
-        self.emit({"type": "user", "session_id": self.session, "uuid": str(uuid.uuid4()),
-                   "message": {"role": "user", "content": [{"type": "text", "text": prompt}]}})
+        self.of_message(ident, "queued")
+        self.of_message(ident, "started")
+        self.echo(prompt, ident)
         self.emit({"type": "assistant", "session_id": self.session, "uuid": str(uuid.uuid4()),
                    "message": {"id": f"msg-{t}", "role": "assistant", "model": "bench-model",
                                "content": [{"type": "text", "text": f"Generated answer {t}. " + "z" * 600}],
                                "usage": {"input_tokens": 1000, "output_tokens": 200}}})
-        ident = str(uuid.uuid4())
+        result = str(uuid.uuid4())
         self.emit({"type": "result", "subtype": "success", "is_error": False, "session_id": self.session,
-                   "uuid": ident, "num_turns": self.turn, "duration_ms": 10, "result": f"done {t}",
+                   "uuid": result, "num_turns": self.turn, "duration_ms": 10, "result": f"done {t}",
+                   "deck_reply": {"id": f"msg-{t}", "at": int(time.time() * 1000)},
                    "usage": {"input_tokens": 1000, "output_tokens": 200}})
-        self.fact("result", ident)
+        self.fact("result", result)
+        self.of_message(ident, "completed")
 
     def apply(self, op):
         kind = op.get("op")
-        if kind == "send":
-            self.run_turn(op.get("text") or "")
+        if kind == "send" and self.requests:
+            # No turn ends, and none begins, while `claude` waits for an answer.
+            self.waiting.append(op)
+        elif kind == "send":
+            self.fact("sent", str(self.turn + 1))
+            self.run_turn(op.get("text") or "", op.get("uuid"))
         elif kind == "respond" and op.get("request_id") in self.requests:
             rid = op["request_id"]
             del self.requests[rid]
             self.emit({"type": "deck_resolved", "request_id": rid})
             self.fact("answered", rid)
+            if not self.requests:
+                waiting, self.waiting = self.waiting, []
+                for op in waiting:
+                    self.apply(op)
+
+    def truth(self):
+        """What a client has to show; no reply when there was none in this life."""
+        reply = f"msg-{self.i}-{self.turn}" if self.turn > self.first else None
+        return {"pane": self.pane, "session": self.session, "asks": sorted(self.requests), "reply": reply}
 
     async def open(self, method):
         r, w = await asyncio.open_unix_connection(self.args.socket, limit=64 << 20)
-        params = {"pane_id": self.pane, "epoch": self.epoch, "sent_seq": 0, "build": self.args.build}
+        params = {"pane_id": self.pane, "epoch": self.epoch, "sent_seq": self.sent, "build": self.args.build}
         w.write(dumps({"id": method, "method": method, "params": params}).encode() + b"\n")
         reply = json.loads(await r.readline() or b"{}")
         if "result" not in reply:
@@ -173,6 +208,7 @@ class Agent:
                     for seq, text in list(self.kept):
                         w.write(f'{{"seq":{seq},"msg":{text}}}\n'.encode())
                         await w.drain()
+                        self.sent = max(self.sent, seq)
                     self.out = w
                     self.linked.set()
                 await r.read()
@@ -200,7 +236,9 @@ async def background(agents, rate):
     rnd = random.Random(1)
     while True:
         await asyncio.sleep(1 / rate)
-        rnd.choice(agents).run_turn("generated background work")
+        agent = rnd.choice(agents)
+        if not agent.requests:
+            agent.run_turn("generated background work")
 
 
 def transcripts(root, agents, size):
@@ -235,6 +273,8 @@ async def main():
     p.add_argument("--chat-bytes", type=int, default=5_000_000)
     p.add_argument("--state", help="JSON: each agent's pane, session and last event, for the client")
     p.add_argument("--log", help="JSON lines: the facts a client must not lose")
+    p.add_argument("--truth", help="JSON: what each agent has, written on SIGUSR1")
+    p.add_argument("--life", type=int, default=0, help="how often these hosts were started before: no id is used twice")
     args = p.parse_args()
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
     resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
@@ -264,6 +304,16 @@ async def main():
                             "seconds": round(time.monotonic() - began, 2)}), flush=True)
     if args.rate:
         tasks.append(asyncio.ensure_future(background(agents, args.rate)))
+
+    def settle():
+        for t in tasks[2 * len(agents):]:
+            t.cancel()
+        with open(args.truth + ".tmp", "w") as f:
+            json.dump([a.truth() for a in agents], f)
+        os.replace(args.truth + ".tmp", args.truth)
+
+    if args.truth:
+        loop.add_signal_handler(signal.SIGUSR1, settle)
     await stop.wait()
     for t in tasks:
         t.cancel()

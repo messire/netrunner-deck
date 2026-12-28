@@ -6,8 +6,9 @@
 #
 #   run.sh SERVER_BINARY CLIENT_BINARY MODE SECONDS [hosts.py options…]
 #
-# RATE (bytes/s), RTT (ms), LOSS and WORK come from the environment. Prints one
-# JSON object: what the client measured, the link's counters and the server's.
+# RATE (bytes/s), RTT (ms), LOSS, WORK and CUT (s, mode `cut`) come from the
+# environment. Prints one JSON object: what the client measured, the link's
+# counters and the server's.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 server=$1 client=$2 mode=$3 seconds=$4
@@ -15,7 +16,7 @@ shift 4
 work=${WORK:-$(mktemp -d /tmp/sync-bench.XXXXXX)}
 mkdir -p "$work/bin" "$work/home/.ssh" "$work/config" "$work/state"
 a=nsb-client b=nsb-server
-pids=()
+declare -A pids
 
 cleanup() {
   trap - EXIT
@@ -33,9 +34,9 @@ trap cleanup EXIT
 ulimit -n "$(ulimit -Hn)"
 ip netns add $a
 ip netns add $b
-python3 "$here/link.py" --a $a --b $b --rate "${RATE:-100000}" --rtt "${RTT:-190}" --loss "${LOSS:-0.01}" --stats "$work/link.json" &
-pids+=($!)
-echo $! >"$work/link.pid"
+rm -f "$work/link.json"
+python3 "$here/link.py" --a $a --b $b --rate "${RATE:-100000}" --rtt "${RTT:-190}" --loss "${LOSS:-0.01}" --stats "$work/link.json" >&2 &
+pids[link]=$!
 
 # A `claude` that does nothing: the bench must never start a real agent.
 printf '#!/bin/sh\nexec sleep infinity\n' >"$work/bin/claude"
@@ -44,19 +45,41 @@ chmod +x "$work/bin/"*
 env=(env -i HOME="$work/home" PATH="$work/bin:/usr/sbin:/usr/bin:/sbin:/bin" LANG=C.UTF-8
   XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state")
 
-(cd "$work" && exec ip netns exec $b "${env[@]}" "$work/bin/deck-server" --foreground >"$work/server.log" 2>&1) &
-pids+=($!)
 socket="$work/config/deck-server/herdr.sock"
-for _ in $(seq 100); do [ -S "$socket" ] && break; sleep 0.1; done
-[ -S "$socket" ] || { echo "no server socket" >&2; tail "$work/server.log" >&2; exit 1; }
 
-rm -f "$work/hosts.out"
-"${env[@]}" python3 "$here/hosts.py" --socket "$socket" --state "$work/agents.json" --log "$work/facts.jsonl" \
-  --claude-dir "$work/home/.claude" --build "${BUILD:-bench-base}" "$@" >"$work/hosts.out" 2>"$work/hosts.err" &
-pids+=($!)
-echo $! >"$work/hosts.pid"
-for _ in $(seq 1200); do grep -q ^ready "$work/hosts.out" && break; sleep 0.1; done
-grep -q ^ready "$work/hosts.out" || { echo "the hosts did not link" >&2; tail "$work/hosts.err" >&2; exit 1; }
+# `exec` all the way: the PID is the server's own.
+start_server() {
+  rm -f "$socket"
+  (cd "$work" && exec ip netns exec $b "${env[@]}" DECK_SYNC_STATS="$work/sync-stats.json" \
+    "$work/bin/deck-server" --foreground >>"$work/server.log" 2>&1) &
+  pids[server]=$!
+  for _ in $(seq 100); do [ -S "$socket" ] && return; sleep 0.1; done
+  echo "no server socket" >&2; tail "$work/server.log" >&2; exit 1
+}
+
+# start_hosts LIFE [hosts.py options…]
+start_hosts() {
+  : >"$work/hosts.out"
+  "${env[@]}" python3 "$here/hosts.py" --socket "$socket" --state "$work/agents.json" --log "$work/facts.jsonl" \
+    --truth "$work/truth.json" --build "${BUILD:-bench-base}" --life "$@" >"$work/hosts.out" 2>"$work/hosts.err" &
+  pids[hosts]=$!
+  for _ in $(seq 1200); do grep -q ^ready "$work/hosts.out" && return; sleep 0.1; done
+  echo "the hosts did not link" >&2; tail "$work/hosts.err" >&2; exit 1
+}
+
+# Ends one of ours and waits until it is gone.
+stop() {
+  local p=${pids[$1]}
+  kill "$p" 2>/dev/null || true
+  for _ in $(seq 150); do kill -0 "$p" 2>/dev/null || break; sleep 0.1; done
+  kill -9 "$p" 2>/dev/null || true
+  wait "$p" 2>/dev/null || true
+}
+
+: >"$work/server.log"
+rm -f "$work/facts.jsonl"
+start_server
+start_hosts 0 --claude-dir "$work/home/.claude" "$@"
 
 # sshd with keys of its own; the remote bridge gets the bench's environment.
 [ -f "$work/key" ] || ssh-keygen -q -t ed25519 -N '' -f "$work/key"
@@ -76,7 +99,7 @@ SetEnv PATH=$work/bin:/usr/bin:/bin XDG_CONFIG_HOME=$work/config XDG_STATE_HOME=
 CONF
 mkdir -p /run/sshd
 ip netns exec $b /usr/sbin/sshd -D -e -f "$work/sshd.conf" 2>"$work/sshd.log" &
-pids+=($!)
+pids[sshd]=$!
 
 # OpenSSH reads the config of the account's home, not of $HOME: a wrapper names ours.
 cat >"$work/bin/ssh" <<SSH
@@ -92,17 +115,51 @@ Host 10.77.0.2
   UserKnownHostsFile $work/known_hosts
 CONF
 sleep 0.5
-srv=${pids[1]} # `exec` all the way: the server itself
-mem() { awk '/^VmRSS|^VmHWM|^Threads/{print $1 $2}' "/proc/$srv/status" | tr '\n' ' '; }
+mem() { awk '/^VmRSS|^VmHWM|^Threads/{print $1 $2}' "/proc/${pids[server]}/status" | tr '\n' ' '; }
 before=$(mem)
 sleep 1.2
 cp "$work/link.json" "$work/link-before.json" 2>/dev/null || echo '{}' >"$work/link-before.json"
-ip netns exec $a "${env[@]}" COPY_DIR="$work/copy" "$client" "$mode" "root@10.77.0.2:$socket" "$work/agents.json" "$seconds" \
-  >"$work/client.json" 2>"$work/client.err" &
-cl=$!
-sleep "$(python3 -c "print(min(8, $seconds/2))")"
-ssh_now=$(ip netns exec $a ss -Htn state established | wc -l)
-wait $cl || { tail "$work/client.err" >&2; exit 1; }
+cp "$work/sync-stats.json" "$work/sync-before.json" 2>/dev/null || echo '{}' >"$work/sync-before.json"
+
+# What the client cannot do itself it orders here, as lines `NUMBER WHAT`.
+rm -f "$work/orders" "$work/done"
+mkfifo "$work/orders"
+exec 3<>"$work/orders"
+life=0
+obey() {
+  case $1 in
+    cut) kill -USR1 "${pids[link]}" ;;
+    restore) kill -USR2 "${pids[link]}" ;;
+    server) stop server; start_server ;;
+    hosts) stop hosts; life=$((life + 1)); start_hosts $life "${hosts_args[@]}" ;;
+    quiet)
+      rm -f "$work/truth.json"
+      kill -USR1 "${pids[hosts]}"
+      for _ in $(seq 100); do [ -f "$work/truth.json" ] && return; sleep 0.1; done
+      echo "the hosts did not say what they have" >&2; exit 1 ;;
+    *) echo "unknown order $1" >&2; exit 1 ;;
+  esac
+}
+hosts_args=("$@")
+
+ip netns exec $a "${env[@]}" COPY_DIR="$work/copy" LINK_STATS="$work/link.json" ORDERS="$work/orders" \
+  DONE="$work/done" TRUTH="$work/truth.json" FACTS="$work/facts.jsonl" CUT="${CUT:-20}" "$client" "$mode" "root@10.77.0.2:$socket" "$work/agents.json" "$seconds" \
+  >"$work/client.json" 2>"$work/client.err" 3>&- &
+pids[client]=$!
+echo 0 >"$work/conns"
+(sleep "$(python3 -c "print(min(8, $seconds/2))")"
+  ip netns exec $a ss -Htn state established | wc -l >"$work/conns") 3>&- &
+pids[conns]=$!
+while kill -0 "${pids[client]}" 2>/dev/null; do
+  if read -r -t 0.5 number what <&3; then
+    obey "$what"
+    echo "$number" >"$work/done.tmp"
+    mv "$work/done.tmp" "$work/done"
+  fi
+done
+wait "${pids[client]}" || { tail "$work/client.err" >&2; exit 1; }
+wait "${pids[conns]}" || true
+ssh_now=$(cat "$work/conns")
 after=$(mem)
 sleep 1.2
 python3 - "$work" "$ssh_now" "$before" "$after" <<'PY'
@@ -114,5 +171,10 @@ r["link_before"] = json.load(open(work + "/link-before.json"))
 r["link"] = json.load(open(work + "/link.json"))
 r["hosts"] = json.loads(open(work + "/hosts.out").readline()[6:])
 r["server"] = {k: dict(x.split(":") for x in v.split()) for k, v in (("before", before), ("after", after))}
+for when, name in (("before", "sync-before"), ("after", "sync-stats")):
+    try:
+        r["server"][when]["sync"] = json.load(open(f"{work}/{name}.json"))
+    except FileNotFoundError:
+        pass  # A server from before the node stream writes none.
 print(json.dumps(r, indent=1))
 PY

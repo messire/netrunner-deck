@@ -1,0 +1,9 @@
+# `#[tauri::command]` for the bench, which has no window: see `../src/main.rs`.
+[package]
+name = "command"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[lib]
+proc-macro = true
