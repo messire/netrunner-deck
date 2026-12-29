@@ -237,6 +237,11 @@ impl Sends {
         self.interrupt || self.which(idle).is_some()
     }
 
+    /// Whether what is ready is the interrupt, which goes in during a turn.
+    pub fn interrupts(&self) -> bool {
+        self.interrupt
+    }
+
     /// Which are to be written: an edited one before all, then those that the
     /// user interrupted, then the others.
     fn which(&self, idle: bool) -> Option<Group> {

@@ -152,15 +152,17 @@ impl Adapter for Demo {
         let v: Value = serde_json::from_str(line).unwrap_or(Value::Null);
         let mut step = Step::default();
         if v["hello"].is_string() {
-            step.rows = vec![
-                json!({ "type": "control_response", "response": { "subtype": "success",
+            step.rows = vec![json!({ "type": "control_response", "response": { "subtype": "success",
                     "request_id": crate::INIT_REQUEST_ID, "response": { "account": { "email": LOGIN } } } })
-                .to_string(),
-                json!({ "type": "system", "subtype": "init", "session_id": self.session, "model": self.model, "cwd": self.cwd })
-                    .to_string(),
-            ];
+            .to_string()];
         } else if let Some(id) = v["taken"].as_str() {
-            self.working = true;
+            if !std::mem::replace(&mut self.working, true) {
+                step.rows.push(
+                    json!({ "type": "system", "subtype": "init", "session_id": self.session,
+                        "model": self.model, "cwd": self.cwd })
+                    .to_string(),
+                );
+            }
             if let Some(at) = self.given.iter().position(|(g, _)| g == id) {
                 let mut row: Value =
                     serde_json::from_str(&self.given.remove(at).1).unwrap_or(Value::Null);
@@ -230,7 +232,13 @@ mod tests {
         };
         assert_eq!(demo.op(&say).unwrap().write.len(), 1);
         let echo = r#"{"isReplay":true,"type":"user","uuid":"m-1"}"#;
-        assert_eq!(demo.line(r#"{"taken":"m-1"}"#).rows, [echo]);
+        let hello = demo.line(r#"{"hello":"s-1"}"#).rows;
+        assert!(hello.len() == 1 && hello[0].contains(LOGIN), "no turn yet");
+        let rows = demo.line(r#"{"taken":"m-1"}"#).rows;
+        assert!(rows.len() == 2 && rows[0].contains(r#""subtype":"init""#));
+        assert_eq!(rows[1], echo);
+        // One that comes in the turn does not begin another.
+        assert!(demo.line(r#"{"taken":"m-2"}"#).rows.is_empty());
         let step = demo.line(r#"{"call":"c-1","tool":"Bash","input":{"command":"ls"}}"#);
         assert_eq!(step.calls[0].tool, "Bash");
         let answer = Answer::Deny { why: "no".into() };

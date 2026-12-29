@@ -304,6 +304,11 @@ impl Host {
         };
         let began = msg["type"] == "system" && msg["subtype"] == "init";
         let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        // (Everybody else knows it by Deck's name, also when it is not kept.)
+        let mut plain = msg.clone();
+        if began {
+            plain["session_id"] = json!(self.session());
+        }
         let kept = log.row(msg, now_ms());
         drop(log);
         match kept {
@@ -316,7 +321,7 @@ impl Host {
             Err(err) => {
                 let text = format!("this conversation is not kept: {err}");
                 self.emit(proto::host_state("log", Some(&text)));
-                row.into()
+                plain.to_string()
             }
         }
     }
@@ -667,6 +672,14 @@ impl Host {
         write_all_lines(pipe, lines)
     }
 
+    /// Whether something is to be written now. A program that takes nothing in
+    /// a turn still takes the interrupt.
+    fn due(&self, idle: bool) -> bool {
+        let takes = self.takes(idle);
+        let mut sends = self.sends();
+        sends.ready(idle, now_ms()) && (takes || sends.interrupts())
+    }
+
     /// Gives `claude` a message, or keeps it for the next one.
     fn send(&self, id: &str, line: String) {
         // Under this lock no `claude` ends or starts, so exactly one is given
@@ -685,7 +698,7 @@ impl Host {
         };
         while !self.retired.load(Ordering::Relaxed) {
             let idle = self.idle();
-            if !self.takes(idle) {
+            if !self.due(idle) {
                 return;
             }
             let next = self.sends().next(idle, now_ms());
@@ -707,9 +720,7 @@ impl Host {
     /// The same when `claude` said something, or was silent for long. Beside the
     /// reading: it may have to be read before it takes more.
     fn feed_when_ready(&self) {
-        let idle = self.idle();
-        let ready = self.takes(idle) && self.sends().ready(idle, now_ms());
-        if ready && !self.feeding.swap(true, Ordering::Relaxed) {
+        if self.due(self.idle()) && !self.feeding.swap(true, Ordering::Relaxed) {
             let Some(host) = self.me.upgrade() else {
                 return;
             };
@@ -1442,7 +1453,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
             },
             proto::Session::ResumeAt(id, at) => provider::Session::ResumeAt {
                 id: id.into(),
-                native: id.into(),
+                native: native(id),
                 at: at.into(),
             },
         },
@@ -1946,6 +1957,20 @@ mod tests {
         assert_eq!(h.continue_args(), ["--provider", "demo"]);
         assert_eq!(h.left(false).provider.as_deref(), Some("demo"));
         hears(&h, r#"{"hello":"sid"}"#);
+        assert!(
+            h.idle() && h.left(false).messages.is_empty(),
+            "no turn is cut"
+        );
+        assert_eq!(h.continue_args(), ["--provider", "demo"]);
+        let turn = |h: &Host, id: &str| {
+            let row = json!({ "type": "user", "uuid": id, "message": { "content": "do" } });
+            let (id, row) = (id.to_string(), row.to_string());
+            h.lines_for(vec![provider::Op::Say { id, row }]).unwrap();
+        };
+        turn(&h, "m-a");
+        hears(&h, r#"{"taken":"m-a"}"#);
+        assert!(!h.idle());
+        hears(&h, r#"{"end":"completed"}"#);
         assert_eq!(h.continue_args()[..2], ["--resume", "sid"]);
         assert_eq!(h.provider_of("sid"), "demo");
         assert_eq!(h.provider_of("another"), CLAUDE);
@@ -1967,9 +1992,8 @@ mod tests {
         // A message is kept until it is taken, and a call is asked about.
         h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": "m-1" })).unwrap());
         assert_eq!(h.sends().len(), 1);
-        let echo = json!({ "type": "user", "uuid": "m-1", "isReplay": true,
-            "message": { "content": "do" } });
-        h.hear(echo);
+        turn(&h, "m-1");
+        hears(&h, r#"{"taken":"m-1"}"#);
         assert!(h.sends().is_empty());
         assert!(!h.idle() && h.takes(false));
         let step = h
@@ -1987,6 +2011,45 @@ mod tests {
         assert_eq!(events(&h).pop().unwrap()[provider::OUTCOME], "lost");
         assert!(h.idle());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_provider_calls_a_session_by_its_own_name() {
+        let dir = test_dir("native");
+        let h = demo(&dir);
+        let init = r#"{"type":"system","subtype":"init","session_id":"n-1"}"#;
+        assert!(h.kept(init).contains(r#""session_id":"sid""#));
+        let start = start_of(&h, proto::Session::ResumeAt("sid", "u-1"));
+        let provider::Session::ResumeAt { id, native, .. } = start.session else {
+            panic!("another session");
+        };
+        assert_eq!((id.as_str(), native.as_str()), ("sid", "n-1"));
+        // Not kept: nobody hears the other name all the same.
+        let nowhere = dir.join("file");
+        std::fs::write(&nowhere, "").unwrap();
+        *h.log.lock().unwrap() = session::Log::new(&nowhere, "e");
+        h.log.lock().unwrap().open("demo", "sid", &dir, None);
+        assert!(h.kept(init).contains(r#""session_id":"sid""#));
+        let last = events(&h).pop().unwrap();
+        assert!(last["detail"].as_str().unwrap().contains("not kept"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupt_goes_to_a_program_that_takes_nothing_in_a_turn() {
+        let h = host(Options::default());
+        *h.speaks.lock().unwrap() = "none such".into();
+        assert!(!h.takes(false) && h.takes(true));
+        h.sends().again(None, now_ms());
+        h.sends().give("m-1", "line", now_ms());
+        assert!(!h.due(false) && h.due(true));
+        assert!(h.sends().next(true, now_ms()).is_some());
+        h.sends().stop_one("m-1");
+        h.sends()
+            .is_stopped(&json!({ "type": "user", "isReplay": true, "uuid": "m-1" }));
+        assert!(h.due(false));
+        h.sends().next(false, now_ms());
+        assert!(!h.due(false));
     }
 
     #[test]
