@@ -19,7 +19,9 @@ use deck_work::files::FileTasks;
 use deck_work::plan::Plan;
 use deck_work::policy::{Policy, What, Who};
 use deck_work::route::{self, Candidate, Choice};
-use deck_work::task::{Attempt, EffectSaid, Handover, List, Note, Open, RoleRef, Task, Tasks};
+use deck_work::task::{
+    Attempt, EffectSaid, Fence, Handover, List, Note, Open, RoleRef, Task, Tasks,
+};
 use deck_work::tree::{Left, Tree};
 use deck_work::wait::{self, Hands, Node, Rests};
 use serde::de::DeserializeOwned;
@@ -188,8 +190,50 @@ fn open(params: &Value, by: &By) -> Result<Task, Refused> {
     // It asks the registry: before anything is locked.
     let first = o.here.then(|| here(by.pane.as_deref())).transpose()?;
     let class = o.cwd.as_deref().and_then(|c| policy().class_of(c));
+    let task = {
+        let _alone = alone();
+        desk()?.open(&o, by, first, class, None)?
+    };
+    if let Some(a) = task.attempt.as_ref().filter(|a| a.unmarked) {
+        // Once it is idle its program starts again, under a mark.
+        let _ = super::construct::ask_self("deck.agent.restart", json!({ "pane_id": a.pane }));
+    }
+    Ok(task)
+}
+
+/// The open task that `pane` works on, for its host, which is about to start
+/// its program: one that had no mark has one from now on.
+pub(crate) fn of_pane(pane: &str) -> Result<Option<(String, Attempt)>, Refused> {
+    if !on() {
+        return Ok(None);
+    }
     let _alone = alone();
-    desk()?.open(&o, by, first, class, None)
+    let desk = desk()?;
+    let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+    let its = |t: &Task| {
+        t.attempt
+            .as_ref()
+            .filter(|a| a.pane == pane)
+            .map(|a| a.since_ms)
+    };
+    let open = all.into_iter().filter(|t| !t.at.over());
+    let Some(mut task) = open.filter(|t| its(t).is_some()).max_by_key(its) else {
+        return Ok(None);
+    };
+    let bare = |a: &&mut Attempt| a.unmarked && a.ended_ms.is_none();
+    if let Some(a) = task.attempt.as_mut().filter(bare) {
+        (a.unmarked, a.token) = (false, Fence::new());
+        task = desk.put(&task)?;
+    }
+    Ok(task.attempt.map(|a| (task.id, a)))
+}
+
+/// The pane that works on the task above. (Not locked: it is asked for while
+/// the tasks are.)
+pub(crate) fn pane_above(task: &Task) -> Option<String> {
+    let above = files().ok()?.get(task.parent.as_ref()?).ok()?;
+    let a = above.attempt.filter(|a| a.ended_ms.is_none())?;
+    Some(a.pane).filter(|p| !p.is_empty())
 }
 
 // ---- whose turn it is ----

@@ -158,6 +158,7 @@ use crate::ipc::{
 };
 use crate::thread_spawn::{spawn_named, spawn_named_with};
 
+mod hands;
 pub(crate) mod leave;
 mod runs;
 mod watch;
@@ -519,6 +520,7 @@ pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     const READERS: usize = 3;
     links::start(running)?;
     crate::api::orchestra::start()?;
+    let _ = crate::api::task::HANDS.set(&hands::Panes);
     let (tx, rx) = mpsc::channel();
     if LOOKUPS.set(tx).is_err() {
         return Ok(());
@@ -742,6 +744,7 @@ fn answer(
             let after = params.get("after_seq").and_then(Value::as_u64);
             return subscribe(&id, &pane, epoch.as_deref(), after, &mut stream, running);
         }
+        ("attempt", Some(pane)) => hands::attempt(&pane),
         (
             "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart",
             Some(pane),
@@ -2123,6 +2126,9 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         pump_signals(reg);
     }
     drop(guard);
+    if let Some(fault) = hands::fault_of(&msg).filter(|_| ours) {
+        hands::refused(pane_id, fault);
+    }
     if let Some(refusal) = refusal {
         crate::api::accounts::note_limit(refusal.account, refusal.until_ms);
     }

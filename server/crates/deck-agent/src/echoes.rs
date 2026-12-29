@@ -164,6 +164,19 @@ impl Sends {
         self.shut = shut;
     }
 
+    /// The next program has another conversation, and gets what this one did
+    /// not take. Returns the edits: their place was in the one before.
+    pub fn moves_on(&mut self) -> Vec<String> {
+        self.close();
+        let (edits, rest) = std::mem::take(&mut self.kept)
+            .into_iter()
+            .partition(|k| k.edit);
+        self.kept = rest;
+        self.kept.iter_mut().for_each(|k| k.started = false);
+        self.at = None;
+        ids(edits)
+    }
+
     /// Where the next `claude` opens the conversation, until it has taken the
     /// edited message.
     pub fn resume_at(&self) -> Option<String> {
@@ -825,6 +838,19 @@ mod tests {
         // It may have got one from the server as well.
         let mut next = given(&["b"]);
         assert!(!next.give("b", "line b", 0));
+    }
+
+    #[test]
+    fn the_next_attempt_gets_what_was_not_taken_once() {
+        let mut s = given(&["a", "b"]);
+        s.heard(&json!({ "type": "user", "isReplay": true, "uuid": "a" }));
+        s.give("c", "line c", 0);
+        s.edit("e", "line e", Some("at"));
+        assert_eq!(s.moves_on(), ["e"]);
+        let (first, more) = s.begin(("new", None), "new", 0).unwrap();
+        assert!(first == ["line b", "line c"] && !more);
+        assert!(lines(&mut s, true, 0).is_empty());
+        assert_eq!(s.resume_at(), None);
     }
 
     #[test]

@@ -30,7 +30,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
@@ -45,6 +45,8 @@ use deck_agent::provider::{
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use deck_work::gate::{Gate, Says};
 use deck_work::policy::{Class, Policy, Who};
+use deck_work::task::{Attempt, Fence};
+use deck_work::tree::Tree;
 use serde_json::{json, Value};
 
 use crate::ipc::{connect_local_stream, LocalStream};
@@ -194,6 +196,26 @@ struct Host {
     withheld: Mutex<Option<String>>,
     /// The machine's login stays as it is until the program has named its own.
     login: Mutex<Option<std::fs::File>>,
+    /// The attempt this chat is (#134), and all that its program started.
+    work: Mutex<Option<Work>>,
+    /// Its attempt is over: no program runs until somebody says something.
+    halted: AtomicBool,
+}
+
+struct Work {
+    task: String,
+    n: u32,
+    token: Fence,
+    /// On Windows its processes live no longer than this.
+    tree: Arc<Tree>,
+}
+
+/// Whose turn it is in this pane.
+enum Turn {
+    /// The chat's own, or that of the attempt in [`Host::work`].
+    Runs,
+    /// The attempt here is over, and the next one has not begun.
+    Rests,
 }
 
 fn not_running() -> io::Error {
@@ -750,6 +772,104 @@ impl Host {
         self.gate.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn work(&self) -> std::sync::MutexGuard<'_, Option<Work>> {
+        self.work.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks the server before each start of a program whether a task works
+    /// here, and takes its attempt over.
+    fn turn(&self) -> Turn {
+        let mut reply = self.ask("deck.agent.attempt");
+        for _ in 0..5 {
+            if reply.is_ok() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(200));
+            reply = self.ask("deck.agent.attempt");
+        }
+        let said = reply.map(|(_, line)| serde_json::from_str::<Value>(&line).unwrap_or_default());
+        match said {
+            Ok(said) if said.get("result").is_some() => self.take_turn(&said["result"]),
+            // It has no tasks, or is away: a chat goes on. An attempt does not
+            // without a word that it is still the one.
+            _ if self.work().is_none() => Turn::Runs,
+            _ => Turn::Rests,
+        }
+    }
+
+    fn take_turn(&self, said: &Value) -> Turn {
+        let word = |k: &str| said[k].as_str().filter(|w| !w.is_empty());
+        let (Some(task), Some(n)) = (word("task"), said["n"].as_u64()) else {
+            // Its task is over: a chat as any other.
+            *self.work() = None;
+            return Turn::Runs;
+        };
+        if said["rests"] == true {
+            return Turn::Rests;
+        }
+        let n = n as u32;
+        let mut work = self.work();
+        if work.as_ref().is_some_and(|w| w.task == task && w.n == n) {
+            return Turn::Runs;
+        }
+        let attempt = Attempt {
+            n,
+            ..Attempt::default()
+        };
+        let data = self
+            .socket
+            .parent()
+            .map(Into::into)
+            .unwrap_or_else(std::path::PathBuf::new);
+        // (The tree of the one before goes here: nothing of it runs any more.)
+        *work = Some(Work {
+            task: task.into(),
+            n,
+            token: Fence(word("token").unwrap_or_default().into()),
+            tree: Arc::new(Tree::of(&data, task, &attempt)),
+        });
+        drop(work);
+        let Some(session) = word("session").filter(|s| deck_agent::valid_session_id(s)) else {
+            return Turn::Runs;
+        };
+        if session == self.session() {
+            return Turn::Runs;
+        }
+        let edits = {
+            let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+            self.set_provider(word("provider").unwrap_or(CLAUDE));
+            self.set_session(session.into());
+            self.used.store(false, Ordering::Relaxed);
+            self.turned.store(false, Ordering::Relaxed);
+            // What nobody took, a worker's report too, is for the next one.
+            self.sends().moves_on()
+        };
+        self.note_dropped(&edits, "they were for the session before");
+        self.emit(proto::settings(Some(word("model")), None));
+        Turn::Runs
+    }
+
+    /// The attempt is over: its program ends with all that it started.
+    fn halt(&self, task: &str, n: u32) {
+        let tree = {
+            let work = self.work();
+            match work.as_ref() {
+                // Said of one that is long gone.
+                Some(w) if w.task != task || w.n != n => return,
+                Some(w) => Some(Arc::clone(&w.tree)),
+                None => None,
+            }
+        };
+        self.halted.store(true, Ordering::Relaxed);
+        self.restarting.store(true, Ordering::Relaxed);
+        match tree {
+            // With the shells in it that may hold the pipes that are read. (And
+            // nothing else: the next attempt may begin as soon as it is gone.)
+            Some(tree) => drop(tree.end(Duration::from_secs(3))),
+            None => self.stop_tree(),
+        }
+    }
+
     /// The class the session has on disk. One that cannot be read is the strictest.
     fn raised(&self) -> Option<Class> {
         let class = session::class(&self.sessions(), &self.session()).transpose()?;
@@ -1088,6 +1208,18 @@ impl Host {
                 self.note_dropped(&replaced, "edited again before Claude took it");
                 return;
             }
+            Op::Attempt { task, n, end: true } => {
+                let (Some(host), task, n) = (self.me.upgrade(), task.clone(), *n) else {
+                    return;
+                };
+                // (Beside the orders that come: it takes its time.)
+                std::thread::spawn(move || host.halt(&task, n));
+                return;
+            }
+            Op::Attempt { .. } => {
+                self.halted.store(false, Ordering::Relaxed);
+                return;
+            }
             Op::Restart => {
                 self.restart_pending.store(true, Ordering::Relaxed);
                 self.restart_when_free();
@@ -1109,7 +1241,11 @@ impl Host {
             Op::Send { text, images, id } => {
                 let id = id.clone().unwrap_or_else(new_session_id);
                 match proto::user_message(text, images, Some(&id)) {
-                    Ok(line) => self.send(&id, line),
+                    Ok(line) => {
+                        self.send(&id, line);
+                        // Whether something may run for it is asked anew.
+                        self.halted.store(false, Ordering::Relaxed);
+                    }
                     Err(err) => self.emit(proto::host_state(
                         "log",
                         Some(&format!("not delivered: {err}")),
@@ -1648,7 +1784,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
 }
 
 /// The program: on Windows an npm install is `claude.cmd`.
-fn spawn(launch: &Launch) -> io::Result<Child> {
+fn spawn(launch: &Launch, start: &dyn Fn(&mut Command) -> io::Result<Child>) -> io::Result<Child> {
     let mut candidates = vec![launch.program.clone()];
     if cfg!(windows) && launch.program.extension().is_none() {
         candidates.push(launch.program.with_extension("cmd"));
@@ -1675,7 +1811,7 @@ fn spawn(launch: &Launch) -> io::Result<Child> {
             };
         }
         crate::api::ask::with_artifact_tools(&mut command);
-        match command.spawn() {
+        match start(&mut command) {
             Ok(child) => return Ok(child),
             Err(err) if err.kind() == io::ErrorKind::NotFound => last = Some(err),
             Err(err) => return Err(err),
@@ -1709,11 +1845,26 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     };
     let launch = host.adapter().launch(&start);
     let launch = launch.map_err(|no| io::Error::other(no.message))?;
-    let mut child = spawn(&launch)?;
+    // An attempt's program is known by its mark, and so is all it starts.
+    let work = host
+        .work()
+        .as_ref()
+        .map(|w| (Arc::clone(&w.tree), w.token.clone()));
+    let mut child = match &work {
+        Some((tree, token)) => spawn(&launch, &|c| tree.spawn(c, token))?,
+        None => spawn(&launch, &Command::spawn)?,
+    };
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take().expect("piped stdin");
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
+    if host.halted.load(Ordering::Relaxed) {
+        // Said while it was started.
+        if let Some((tree, _)) = &work {
+            tree.end(Duration::from_secs(3));
+        }
+        host.stop_tree();
+    }
     let (id, at) = match session {
         proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
         proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
@@ -1874,6 +2025,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
         policy: policy(),
         withheld: Mutex::default(),
         login: Mutex::default(),
+        work: Mutex::default(),
+        halted: AtomicBool::new(false),
     });
     let named = options.provider.clone();
     let named = named.or_else(|| std::env::var(PROVIDER_ENV).ok().filter(|p| !p.is_empty()));
@@ -1906,6 +2059,16 @@ pub(crate) fn run(args: &[String]) -> i32 {
             std::thread::park();
             continue;
         }
+        if host.halted.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(100));
+            continue;
+        }
+        if let Turn::Rests = host.turn() {
+            host.halted.store(true, Ordering::Relaxed);
+            let text = "the task of this chat waits for its next attempt; messages are kept";
+            host.emit(proto::host_state("log", Some(text)));
+            continue;
+        }
         let started = Instant::now();
         let session_id = host.session();
         let resume_at = host.sends().resume_at();
@@ -1932,6 +2095,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
             host.restarting.store(false, Ordering::Relaxed);
             let ended = Instant::now();
             while ended.elapsed() < Duration::from_secs(30)
+                && !host.halted.load(Ordering::Relaxed)
                 && !host.retired.load(Ordering::Relaxed)
                 && !host.restart_pending.load(Ordering::Relaxed)
             {
@@ -2031,6 +2195,8 @@ mod tests {
             policy: Box::new(deck_work::fake::Allows),
             withheld: Mutex::default(),
             login: Mutex::default(),
+            work: Mutex::default(),
+            halted: AtomicBool::new(false),
         }
     }
 
@@ -2335,6 +2501,92 @@ mod tests {
         assert_eq!(h.raised(), Some(Class::Private));
         assert_eq!(h.may_start(), Some(true));
         assert!(h.left(false).messages.iter().all(|m| m.held));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_task_changes_hands_in_its_chat() {
+        let dir = test_dir("hands");
+        let h = demo(&dir);
+        let turn = |n: u32, session: &str, provider: &str, rests: bool| {
+            json!({ "task": "t", "n": n, "token": "x", "session": session,
+                "provider": provider, "model": "m-2", "rests": rests })
+        };
+        assert!(matches!(h.take_turn(&Value::Null), Turn::Runs) && h.work().is_none());
+        // The chat becomes an attempt: its own session goes on.
+        assert!(matches!(
+            h.take_turn(&turn(1, "sid", "demo", false)),
+            Turn::Runs
+        ));
+        assert_eq!((h.session(), h.provider()), ("sid".into(), "demo".into()));
+        // Two workers' reports: the program took one, and was given the other.
+        h.sends().again(None, now_ms());
+        h.sends().give("r-1", "report 1", now_ms());
+        h.sends().give("r-2", "report 2", now_ms());
+        assert!(h.sends().next(true, now_ms()).is_some());
+        h.sends()
+            .heard(&json!({ "type": "user", "isReplay": true, "uuid": "r-1" }));
+        assert!(matches!(
+            h.take_turn(&turn(1, "sid", "demo", true)),
+            Turn::Rests
+        ));
+        assert_eq!(h.session(), "sid", "until the next one begins");
+        assert!(matches!(
+            h.take_turn(&turn(2, "s-2", "claude", false)),
+            Turn::Runs
+        ));
+        assert_eq!((h.session(), h.provider()), ("s-2".into(), CLAUDE.into()));
+        assert_eq!(h.current_settings().0.as_deref(), Some("m-2"));
+        assert!(!h.exists(), "it is not told what the one before said");
+        let begun = h.sends().begin(("s-2", None), "s-2", now_ms()).unwrap();
+        assert_eq!(begun.0, ["report 2"], "the other one once");
+        assert!(h.sends().next(true, now_ms()).is_none());
+        // What is still said to the one before does nothing.
+        h.halt("t", 1);
+        assert!(!h.halted.load(Ordering::Relaxed));
+        // Over: a chat as any other.
+        assert!(matches!(h.take_turn(&Value::Null), Turn::Runs) && h.work().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_shell_an_attempt_left_goes_with_it() {
+        use deck_work::tree::Left;
+        let dir = test_dir("shell");
+        let h = demo(&dir);
+        let said = json!({ "task": "t", "n": 1, "token": "x", "session": "sid" });
+        h.take_turn(&said);
+        let tree = Arc::clone(&h.work().as_ref().unwrap().tree);
+        let (program, args) = match cfg!(windows) {
+            true => (
+                "cmd",
+                ["/C", "start /b ping -n 60 127.0.0.1 & ping -n 60 127.0.0.1"],
+            ),
+            false => ("sh", ["-c", "sleep 60 & sleep 60"]),
+        };
+        let launch = Launch {
+            program: program.into(),
+            args: args.map(String::from).to_vec(),
+            ..Launch::default()
+        };
+        let child = spawn(&launch, &|c| tree.spawn(c, &Fence("x".into()))).unwrap();
+        *h.child.lock().unwrap() = Some(child);
+        let begun = Instant::now();
+        while !matches!(tree.look(), Left::Runs(n) if n > 1) {
+            assert!(
+                begun.elapsed() < Duration::from_secs(20),
+                "{:?}",
+                tree.look()
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        h.halt("t", 1);
+        h.child.lock().unwrap().take().unwrap().wait().unwrap();
+        assert_eq!(tree.look(), Left::Gone);
+        assert!(h.halted.load(Ordering::Relaxed));
+        // The user writes: it is asked again whether something may run.
+        h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": M1 })).unwrap());
+        assert!(!h.halted.load(Ordering::Relaxed) && h.sends().len() == 1);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

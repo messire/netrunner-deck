@@ -326,6 +326,14 @@ pub enum Op {
         images: Vec<proto::Image>,
         id: Option<String>,
     },
+    /// The attempt `n` of a task in this pane (ADR 0018). `end`: its program
+    /// and all it started are ended, and none runs until the next attempt
+    /// begins. Else the host asks the server which one works here now.
+    Attempt {
+        task: String,
+        n: u32,
+        end: bool,
+    },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
     /// for this after an account switch or a sign-in).
@@ -465,6 +473,11 @@ impl Op {
                     id,
                 })
             }
+            "attempt" => Ok(Op::Attempt {
+                task: text("task").ok_or("task is required")?,
+                n: params["n"].as_u64().ok_or("n is required")? as u32,
+                end: params["end"] == true,
+            }),
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
             "leave" => Ok(Op::Leave {
@@ -505,6 +518,9 @@ impl Op {
             Op::Resume { session_id } => json!({ "op": "resume", "session_id": session_id }),
             Op::Rewind { at, text, images, id } => {
                 json!({ "op": "rewind", "uuid": id, "at": at, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
+            }
+            Op::Attempt { task, n, end } => {
+                json!({ "op": "attempt", "task": task, "n": n, "end": end })
             }
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
@@ -579,6 +595,7 @@ impl Op {
             // The host handles these itself; nothing goes to `claude`.
             Op::Resume { .. }
             | Op::Rewind { .. }
+            | Op::Attempt { .. }
             | Op::Restart
             | Op::Upgrade
             | Op::Leave { .. }

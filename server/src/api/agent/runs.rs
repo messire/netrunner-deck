@@ -36,7 +36,7 @@ fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
         .filter(|s| !s.is_empty())
 }
 
-fn call(method: &str, params: Value) -> Result<Value, String> {
+pub(super) fn call(method: &str, params: Value) -> Result<Value, String> {
     let line = json!({ "id": "deck-runs", "method": method, "params": params }).to_string();
     let reply = crate::send_line(&line).ok_or("the server did not answer itself")?;
     let reply: Value = serde_json::from_str(&reply).map_err(|e| format!("bad reply: {e}"))?;
@@ -498,7 +498,7 @@ pub(super) fn close(params: &Value) -> Reply {
 /// A tab in `cwd` for a session that comes back: in the space that shows
 /// this folder, else the space it was in, else the folder's own space.
 /// Says the new pane and whether its tab still needs its name.
-fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String, bool), String> {
+pub(super) fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String, bool), String> {
     let list = call("workspace.list", json!({}))?;
     let spaces = list["workspaces"].as_array().cloned().unwrap_or_default();
     let id = |w: &Value| w["workspace_id"].as_str().map(str::to_string);
@@ -557,7 +557,7 @@ fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String, bool), Str
 }
 
 /// Names the tab of a pane, unless the tab holds other panes too.
-fn name_tab(pane: &str, title: &str) {
+pub(super) fn name_tab(pane: &str, title: &str) {
     let list = call("pane.list", json!({})).unwrap_or(Value::Null);
     let panes = list["panes"].as_array().cloned().unwrap_or_default();
     let Some(tab) = panes
