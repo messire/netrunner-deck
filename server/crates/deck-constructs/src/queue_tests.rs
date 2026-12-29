@@ -23,6 +23,9 @@ struct Fake {
     seen: Mutex<Vec<(String, String, String)>>,
     /// Those that go on now.
     now_at: Mutex<Vec<String>>,
+    /// How many have a slot: from before they say that they started, as the
+    /// server counts them.
+    counted: Mutex<usize>,
     most: AtomicU64,
     /// What `check` finds, each time it runs.
     found: Mutex<Vec<Value>>,
@@ -50,7 +53,7 @@ impl Host for Fake {
     }
     fn may_ask_beside(&self, starting: usize) -> Result<(), AskError> {
         let free = self.slots.lock().unwrap().unwrap_or(usize::MAX);
-        if self.now_at.lock().unwrap().len().saturating_add(starting) < free {
+        if self.counted.lock().unwrap().saturating_add(starting) < free {
             return Ok(());
         }
         Err(AskError::Later {
@@ -86,6 +89,7 @@ impl Host for Fake {
         let told = w.told.clone().unwrap_or_default();
         let seen = (key.clone(), w.prompt.to_string(), told);
         self.seen.lock().unwrap().push(seen);
+        *self.counted.lock().unwrap() += 1;
         (w.on)(Sign::Started(7));
         (w.on)(Sign::Heard);
         if !self.idle.load(Ordering::Relaxed) {
@@ -121,6 +125,7 @@ impl Host for Fake {
             let _ = engine.as_ref().unwrap().call("ledger.note", &note);
         }
         self.now_at.lock().unwrap().retain(|k| *k != key);
+        *self.counted.lock().unwrap() -= 1;
         said
     }
     fn look_in(&self, _: &Whole, _: &AtomicBool) -> Result<String, AskError> {
