@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 
 use crate::figures::Usages;
-use crate::record::{Record, Who};
+use crate::record::{Record, Who, CLAUDE};
 
 /// A message the server passed on to a conversation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -32,12 +32,21 @@ pub struct Proc {
     pub key: String,
     pub sess: Option<String>,
     pub at: u64,
+    /// Whose model it ran; not told: Claude's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prov: Option<String>,
     #[serde(flatten)]
     pub who: Who,
     /// Its totals begin with these; `None`: not known.
     pub base: Option<Usages>,
     /// That is proven for this kind of start.
     pub settled: bool,
+}
+
+impl Proc {
+    pub fn provider(&self) -> &str {
+        self.prov.as_deref().unwrap_or(CLAUDE)
+    }
 }
 
 /// What it said it had spent when a turn was over; it only grows.

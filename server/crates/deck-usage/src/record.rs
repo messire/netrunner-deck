@@ -48,6 +48,14 @@ pub const COPIED: &str = "copied";
 /// Its time is on the rest of its run.
 pub const TIME_ON_REST: &str = "ms@rest";
 
+/// The provider of a run that names none, and of every transcript.
+pub const CLAUDE: &str = "claude";
+
+/// Deck starts Claude on a subscription only; of others nobody said.
+pub fn plan_of(provider: &str) -> Option<String> {
+    (provider == CLAUDE).then(|| "subscription".into())
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Record {

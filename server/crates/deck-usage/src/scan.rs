@@ -9,14 +9,13 @@ use serde_json::Value;
 
 use crate::facts::Facts;
 use crate::figures::{model_name, usages_of, Usages};
-use crate::record::{Kind, Record, Who, COPIED, GUESS_ACCOUNT};
+use crate::record::{Kind, Record, Who, CLAUDE, COPIED, GUESS_ACCOUNT};
 use crate::{ms_of, stage};
 
 /// Prompts a subagent's file may still name.
 const PROMPTS: usize = 64;
 /// Written so long before its file was made, a line is a copy.
 const COPY_MS: u64 = 60_000;
-const PROVIDER: &str = "claude";
 
 /// What holds at `offset`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -37,8 +36,9 @@ pub struct At {
     /// The process of the last call.
     proc: Option<String>,
     called: bool,
-    /// The border of an import has been seen.
-    crossed: bool,
+    /// The border of the import that was crossed last: a conversation may come
+    /// to this folder more than once.
+    crossed: Option<String>,
     ts: u64,
     first: Option<u64>,
 }
@@ -179,7 +179,10 @@ impl<'a> Scan<'a> {
 
     fn is_foreign(&self, at: u64) -> bool {
         let import = self.file.facts.import(self.file.sess);
-        import.is_some_and(|i| !self.now.crossed && at <= i.last_at)
+        import.is_some_and(|i| {
+            let crossed = i.last.is_some() && self.now.crossed == i.last;
+            !crossed && at <= i.last_at
+        })
     }
 
     fn row(&mut self, v: &Value, end: u64) {
@@ -237,7 +240,9 @@ impl<'a> Scan<'a> {
         }
         // (The border itself still came with the rest.)
         if let (Some(uuid), Some(import)) = (uuid, self.file.facts.import(self.file.sess)) {
-            self.now.crossed |= import.last.as_deref() == Some(uuid);
+            if import.last.as_deref() == Some(uuid) {
+                self.now.crossed = Some(uuid.to_string());
+            }
         }
     }
 
@@ -342,7 +347,7 @@ impl<'a> Scan<'a> {
         let mut r = Record::new(Kind::Call, id.to_string(), from);
         // (Known by its request; `Open::record` gets its end line by line.)
         r.ms = request.map(|_| 0);
-        r.prov = PROVIDER.into();
+        r.prov = CLAUDE.into();
         r.model = model_name(model);
         r.sess = Some(sess.to_string());
         let side = self.file.sub || v["isSidechain"] == true;

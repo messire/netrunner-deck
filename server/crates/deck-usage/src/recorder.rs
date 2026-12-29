@@ -9,11 +9,12 @@ use serde_json::Value;
 
 use crate::facts::{Line, Proc, Total};
 use crate::figures::{model_name, usages_of, Usages};
-use crate::record::{Kind, Record, Who, TIME_ON_REST};
+use crate::record::{plan_of, Kind, Record, Who, CLAUDE, TIME_ON_REST};
 
 #[derive(Debug)]
 pub struct Recorder {
     key: String,
+    prov: Option<String>,
     who: Who,
     at: u64,
     calls: Vec<Record>,
@@ -34,6 +35,7 @@ impl Recorder {
     pub fn new(key: &str, who: Who, at: u64) -> Recorder {
         Recorder {
             key: format!("run/{key}"),
+            prov: None,
             who,
             at,
             calls: Vec::new(),
@@ -41,6 +43,12 @@ impl Recorder {
             totals: Vec::new(),
             sub: false,
         }
+    }
+
+    /// Another provider's run; its host tells it in the same lines.
+    pub fn of(mut self, provider: &str) -> Recorder {
+        self.prov = Some(provider.to_string());
+        self
     }
 
     pub fn hear(&mut self, v: &Value, at: u64) {
@@ -95,9 +103,9 @@ impl Recorder {
             Some(i) => i,
             None => {
                 let mut r = Record::new(Kind::Call, id.to_string(), at);
-                r.prov = "claude".into();
+                r.prov = self.prov.as_deref().unwrap_or(CLAUDE).into();
                 r.model = model_name(model);
-                r.plan = Some("subscription".into());
+                r.plan = plan_of(&r.prov);
                 r.run = Some(self.key.clone());
                 r.who = self.who.clone();
                 r.agent = (!under.is_empty()).then(|| "subagent".to_string());
@@ -137,6 +145,7 @@ impl Recorder {
         }
         let proc = Proc {
             key: self.key,
+            prov: self.prov,
             sess: None,
             at: self.at,
             who: self.who,

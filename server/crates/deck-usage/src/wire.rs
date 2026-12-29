@@ -27,7 +27,8 @@ pub const UNKNOWN: &str = "unknown";
 ///
 /// `in` to `paid` are sums of what is known, the `rest` included; `null`:
 /// there is something, and none of it is known. `no_*` count the calls that
-/// lack it. `more`: runs with calls nobody listed, so `calls` is "at least".
+/// lack it, `no_ms` and `no_est` the rests too. `more`: rests with tokens and
+/// runs with calls nobody listed, so `calls` is "at least".
 /// `rest*`: the part of tokens, ms and est that no call accounts for.
 pub const HEADER: [&str; 19] = [
     "in", "out", "cr", "cw", "calls", "ms", "est", "paid", "no_in", "no_out", "no_cr", "no_cw",

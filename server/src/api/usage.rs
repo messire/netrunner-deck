@@ -292,6 +292,7 @@ fn lines_of(u: &Usage, news: News, ids: &mut HashMap<String, String>) -> Vec<Lin
                 key: format!("{}/{}", s.sess, s.start),
                 sess: Some(s.sess),
                 at: s.at,
+                prov: None,
                 who: Who {
                     acct,
                     cons: Some(s.cons),

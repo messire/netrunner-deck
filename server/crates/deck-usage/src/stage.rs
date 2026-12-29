@@ -70,8 +70,8 @@ pub fn of_call(turn: Option<&str>, cons: Option<&str>, agent: Option<&str>) -> O
 /// Who a message to a conversation came from.
 #[derive(Debug, Clone, PartialEq)]
 pub enum From {
-    /// A person, through `desktop`, `slack` or a client that did not say.
-    Person(String),
+    /// A person, through `desktop`, `slack` or a client that did not say (`None`).
+    Person(Option<String>),
     /// The agent of that conversation, or of one that is not known.
     Agent(Option<String>),
     /// The server tells of what these conversations did.
@@ -113,10 +113,10 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
     };
     let (task, src) = match &p.from {
         From::Person(src) => {
-            if src == "slack" {
+            if src.as_deref() == Some("slack") {
                 stage = MESSAGES.into();
             }
-            (None, Some(src.clone()))
+            (None, src.clone())
         }
         From::Agent(by) => inherited(by.as_deref().and_then(|s| facts.works_on(s))),
         From::Signal(of) => {

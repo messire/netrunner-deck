@@ -117,6 +117,8 @@
 //! a message to another chat's worker is labelled with its sender; an
 //! owner's message to its own worker counts as an automatic round and is
 //! refused (`cycle_limit`) after too many without the user.
+//! `origin` (`desktop`, `slack`), of a message that is the user's own: what
+//! it came through, for the usage; without it that stays unknown.
 //!
 //! A turn the plan's limit cut is remembered; after an automatic account
 //! switch (`api/accounts.rs`) it gets one "continue" once its `claude`
@@ -1611,8 +1613,7 @@ fn go_on(pane_id: &str, agent: &mut Agent) {
 fn sender_of(reg: &HashMap<String, Agent>, pane_id: &str, params: &Value) -> From {
     let word = |k: &str| params.get(k).and_then(Value::as_str);
     if word("from") != Some("agent") {
-        let origin = crate::api::usage::word(params.get("origin"));
-        return From::Person(origin.unwrap_or_else(|| "api".into()));
+        return From::Person(crate::api::usage::word(params.get("origin")));
     }
     let sender = word("sender").and_then(|s| reg.get(s));
     match (sender, crate::api::orchestra::store().bot_of(pane_id)) {

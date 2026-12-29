@@ -39,7 +39,7 @@ pub struct Tally {
 }
 
 impl Tally {
-    fn of(r: &Record, is_rest: bool) -> Tally {
+    pub(crate) fn of(r: &Record, is_rest: bool) -> Tally {
         let est = r.estimate(!is_rest);
         let values = [
             r.input,
@@ -50,6 +50,7 @@ impl Tally {
             est,
             r.paid.map(|p| p * 1000),
         ];
+        let tokens = r.figures().tokens();
         let mut t = Tally::default();
         for (i, v) in values.into_iter().enumerate() {
             t.sum[i] = v.unwrap_or(0);
@@ -57,10 +58,15 @@ impl Tally {
             t.unknown[i] = v.is_none();
             // (Its time is on the rest of its run.)
             let elsewhere = i == MS && r.inc.iter().any(|i| i == crate::record::TIME_ON_REST);
-            t.missing[i] = u32::from(v.is_none() && !is_rest && !elsewhere);
+            // A rest lacks its time and its price like a call; a record with
+            // only the time of a run lacks nothing.
+            let counts = !is_rest || (tokens > 0 && (i == MS || i == EST));
+            t.missing[i] = u32::from(v.is_none() && counts && !elsewhere);
         }
         if is_rest {
-            t.rest = [r.figures().tokens(), r.ms.unwrap_or(0), est.unwrap_or(0)];
+            // Calls nobody listed.
+            t.more = u64::from(tokens > 0);
+            t.rest = [tokens, r.ms.unwrap_or(0), est.unwrap_or(0)];
         } else {
             t.calls = 1;
         }
@@ -309,13 +315,24 @@ impl Reports {
                 }
             })
             .collect();
-        let costs: Vec<Record> = days_between(p.from, p.to)
+        // Each says all that was spent so far: the newest of a conversation.
+        let mut newest: HashMap<String, Record> = HashMap::new();
+        let told = days_between(p.from, p.to)
             .filter_map(|d| self.days.get(&d))
             .flat_map(|d| &d.notes)
-            .filter(|r| r.k == Kind::Cost && p.has(r.at))
-            .filter(|r| !facts.has_process(r.sess.as_deref().unwrap_or("")))
-            .cloned()
-            .collect();
+            .filter(|r| r.k == Kind::Cost && p.has(r.at));
+        for r in told {
+            let sess = r.sess.clone().unwrap_or_default();
+            if facts.has_process(&sess) {
+                continue;
+            }
+            let r = match newest.remove(&sess) {
+                Some(other) => other.merge(r.clone()),
+                None => r.clone(),
+            };
+            newest.insert(sess, r);
+        }
+        let costs: Vec<Record> = newest.into_values().collect();
         // Their calls may lie before the period, or just after it.
         let begins = procs
             .iter()
@@ -351,7 +368,7 @@ impl Reports {
         rests.sure.retain(|r| p.has(r.at));
         rests.unsettled.retain(|r| p.has(r.at));
         rests.none.retain(|at| p.has(*at));
-        rests.more.retain(|(at, _)| p.has(*at));
+        rests.more.retain(|(at, ..)| p.has(*at));
         let gaps = costs
             .iter()
             .flat_map(|c| rest::gap(c, calls(c.sess.as_deref().unwrap_or(""))))
@@ -390,10 +407,10 @@ impl Reports {
             let n = self.number(dims(r));
             parts.push((r.at, n, Tally::of(r, true)));
         }
-        for (at, who) in &rests.more {
+        for (at, prov, who) in &rests.more {
             let mut r = Record::new(Kind::Call, String::new(), *at);
             r.who = who.clone();
-            r.prov = "claude".into();
+            r.prov = prov.clone();
             let t = Tally {
                 more: 1,
                 ..Default::default()

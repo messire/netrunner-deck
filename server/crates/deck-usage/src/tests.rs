@@ -11,7 +11,7 @@ use crate::figures::{Figures, Usages};
 use crate::reader::{History, Reader};
 use crate::record::{Kind, Record, Who};
 use crate::recorder::Recorder;
-use crate::report::{Names, Reports, REPLY_MAX};
+use crate::report::{Names, Reports, Tally, REPLY_MAX};
 use crate::stage::{self, From, Passed};
 use crate::store::{Limits, Store};
 use crate::wire::{By, CallsAsk, Cell, DetailAsk, Report, ReportAsk, Slice, Sort, Where, HEADER};
@@ -223,6 +223,7 @@ fn proc(sess: &str, n: u64, at: u64, base: Option<Usages>, settled: bool) -> Lin
         key: format!("{sess}/e/{n}"),
         sess: Some(sess.into()),
         at,
+        prov: None,
         who: Who {
             acct: Some("acct-a".into()),
             cons: Some("session".into()),
@@ -287,6 +288,16 @@ fn a_chat_adds_up_to_what_claude_says_it_spent() {
     let rest = r.coverage.rest.unwrap();
     assert_eq!(tokens(&rest), [1208, 14, 0, 0]);
     assert_eq!(f(&rest, "calls"), Some(0));
+    // Its calls, their time and a price nobody knows are missing.
+    for r in [&rest, &r.total] {
+        assert_eq!((f(r, "more"), f(r, "no_ms")), (Some(1), Some(1)));
+    }
+    assert_eq!(f(&rest, "no_est"), Some(0));
+    assert_eq!(f(&rest, "no_in"), Some(0));
+    let mut strange = Record::new(Kind::Call, "rest/x".into(), 1);
+    (strange.model, strange.input) = ("no-such-model".into(), Some(5));
+    let t = Tally::of(&strange, true).cell();
+    assert_eq!((f(&t, "no_est"), f(&t, "more")), (Some(1), Some(1)));
     assert_eq!(r.coverage.no_total, 0);
     assert_eq!((r.coverage.unsettled, r.coverage.history_gap), (None, None));
     // Nobody knows what the rest was: it is no overhead.
@@ -506,7 +517,14 @@ fn whole_task() -> Node {
         chat(WORKER, "worker", begin),
         chat(REVIEW, "worker", begin),
     ]);
-    pass_on(&n, "ask", MAIN, "main", From::Person("slack".into()), false);
+    pass_on(
+        &n,
+        "ask",
+        MAIN,
+        "main",
+        From::Person(Some("slack".into())),
+        false,
+    );
     let by = || From::Agent(Some(MAIN.into()));
     pass_on(&n, "do", WORKER, "worker", by(), false);
     pass_on(&n, "look", REVIEW, "worker", by(), true);
@@ -837,6 +855,32 @@ fn an_old_conversation_shows_its_gap_beside_the_total() {
 }
 
 #[test]
+fn a_total_told_again_days_later_is_one_gap() {
+    let mut n = Node::new();
+    n.history.known = HashSet::from([MAIN.to_string()]);
+    let mut t = Talk::new("main", "2026-12-27T09:00:00Z");
+    let cost = |t: &mut Talk, input: u64| {
+        t.row(
+            json!({ "type": "cost-state", "modelUsage": { "claude-opus-5-6": {
+            "inputTokens": input, "outputTokens": 0, "cacheReadInputTokens": 0,
+            "cacheCreationInputTokens": 0 } } }),
+        );
+    };
+    t.call("m1");
+    cost(&mut t, 101);
+    n.session(MAIN, &t.text);
+    n.pass(true);
+    t.at = at("2026-12-29T09:00:00Z");
+    t.call("m2");
+    cost(&mut t, 152);
+    n.session(MAIN, &t.text);
+    n.pass(true);
+    let r = n.report("2026-12-27T00:00:00Z", "2026-12-30T00:00:00Z");
+    assert_eq!(f(&r.total, "calls"), Some(2));
+    assert_eq!(tokens(&r.coverage.history_gap.unwrap()), [150, 0, 0, 0]);
+}
+
+#[test]
 fn what_came_with_a_moved_conversation_is_the_other_nodes() {
     let (a, b) = (Node::new(), Node::new());
     let mut t = Talk::new("main", "2026-12-29T09:00:00Z");
@@ -867,10 +911,17 @@ fn what_came_with_a_moved_conversation_is_the_other_nodes() {
     t.call("a2");
     a.session(MAIN, &t.text);
     a.pass(true);
+    // And to B again: what A did meanwhile is not B's.
+    moved(&b, &t);
+    b.pass(true);
+    t.call("b2");
+    b.session(MAIN, &t.text);
+    b.pass(true);
     let (ra, rb) = (a.day(), b.day());
-    // Three calls, each on the node it was made on.
+    // Four calls, each on the node it was made on.
     assert_eq!((f(&ra.total, "calls"), ra.coverage.foreign), (Some(2), 1));
-    assert_eq!(f(&rb.total, "calls"), Some(1));
+    // (a1 is from before B had the conversation at all.)
+    assert_eq!((f(&rb.total, "calls"), rb.coverage.foreign), (Some(2), 1));
 }
 
 #[test]
@@ -973,6 +1024,18 @@ fn a_run_without_a_transcript_is_recorded_from_its_stream() {
     // The rest of a run is work of that run.
     assert_eq!(keys(&r.groups.stages), ["monitoring"]);
     assert_eq!(keys(&r.groups.consumers), ["construct/b"]);
+
+    // Another provider's, with its rest.
+    let n = Node::new();
+    let mut r = Recorder::new("4", Who::default(), noon).of("made-up");
+    r.hear(&start("made-up:t/1"), noon + 1);
+    r.hear(&start("made-up:t/2"), noon + 2);
+    r.hear(&result(500, 900), noon + 3);
+    n.note(&r.over());
+    let r = n.day();
+    assert_eq!(f(&r.total, "calls"), Some(2));
+    assert!(f(&r.total, "rest") > Some(0));
+    assert_eq!(keys(&r.groups.providers), ["made-up"]);
 
     let mut one = Recorder::new("3", Who::default(), noon);
     one.hear(&start("c9"), noon);
@@ -1156,7 +1219,7 @@ fn a_base_is_only_proven_after_a_clean_end() {
 #[test]
 fn who_begins_what() {
     let n = Node::new();
-    let person = || From::Person("desktop".into());
+    let person = || From::Person(Some("desktop".into()));
     let o = |msg: &str, sess: &str, cons: &str, from: From, review: bool| {
         let o = pass_on(&n, msg, sess, cons, from, review);
         let who = o.who;
@@ -1202,4 +1265,7 @@ fn who_begins_what() {
         o("h", SESS, "construct/b", bot, false),
         is("bot/b/7", "execution", "schedule")
     );
+    // Who did not say through what stays unknown, not a source of its own.
+    let silent = pass_on(&n, "i", SESS, "main", From::Person(None), false);
+    assert_eq!(silent.who.src, None);
 }

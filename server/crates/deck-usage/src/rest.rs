@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 
 use crate::facts::{Facts, Proc};
 use crate::figures::{Figures, Usages};
-use crate::record::{Kind, Record, Who};
+use crate::record::{plan_of, Kind, Record, Who, TIME_ON_REST};
 
 /// A call as far as the rest needs it.
 #[derive(Debug, Clone, PartialEq)]
@@ -27,8 +27,8 @@ pub struct Rests {
     pub unsettled: Vec<Record>,
     /// When a process said nothing usable.
     pub none: Vec<u64>,
-    /// Runs with calls nobody listed.
-    pub more: Vec<(u64, Who)>,
+    /// Runs whose subagents' calls nobody listed, where no rest says so.
+    pub more: Vec<(u64, String, Who)>,
 }
 
 /// `calls`: all those of `proc`'s session or run, whatever their time.
@@ -51,9 +51,12 @@ pub fn of(facts: &Facts, proc: &Proc, calls: &[&Light], out: &mut Rests) {
         }
         return;
     };
-    if totals.last().is_some_and(|t| t.sub) {
-        out.more.push((last, proc.who.clone()));
-    }
+    // The time of a run with several calls: on a record of its own, once.
+    let time = totals
+        .last()
+        .and_then(|t| t.ms)
+        .filter(|_| proc.sess.is_none() && proc.settled);
+    let before = out.sure.len();
     let models: BTreeSet<&String> = totals.iter().flat_map(|t| t.usage.keys()).collect();
     for model in models {
         let zero = Figures::default();
@@ -96,7 +99,10 @@ pub fn of(facts: &Facts, proc: &Proc, calls: &[&Light], out: &mut Rests) {
                 continue;
             }
             let id = format!("rest/{}/{model}/{}", proc.key, t.seq);
-            let r = record(proc, id, t.at, model, f);
+            let mut r = record(proc, id, t.at, model, f);
+            if time.is_some() {
+                r.inc.push(TIME_ON_REST.into());
+            }
             if proc.settled {
                 out.sure.push(r);
             } else {
@@ -104,24 +110,26 @@ pub fn of(facts: &Facts, proc: &Proc, calls: &[&Light], out: &mut Rests) {
             }
         }
     }
-    // The time of a run with several calls, once.
-    if let Some(ms) = totals.last().and_then(|t| t.ms) {
-        if proc.sess.is_none() && proc.settled {
-            let model = totals.last().and_then(|t| t.usage.keys().next());
-            let name = model.map_or("", |m| m.as_str());
-            let id = format!("rest/{}/time", proc.key);
-            let mut r = record(proc, id, last, name, Figures::default());
-            r.ms = Some(ms);
-            out.sure.push(r);
-        }
+    let told = out.sure[before..].iter().any(|r| r.at == last);
+    if !told && totals.last().is_some_and(|t| t.sub) {
+        out.more
+            .push((last, proc.provider().to_string(), proc.who.clone()));
+    }
+    if let Some(ms) = time {
+        let model = totals.last().and_then(|t| t.usage.keys().next());
+        let name = model.map_or("", |m| m.as_str());
+        let id = format!("rest/{}/time", proc.key);
+        let mut r = record(proc, id, last, name, Figures::default());
+        r.ms = Some(ms);
+        out.sure.push(r);
     }
 }
 
 fn record(proc: &Proc, id: String, at: u64, model: &str, f: Figures) -> Record {
     let mut r = Record::new(Kind::Call, id, at);
-    r.prov = "claude".into();
+    r.prov = proc.provider().into();
     r.model = model.to_string();
-    r.plan = Some("subscription".into());
+    r.plan = plan_of(proc.provider());
     r.sess = proc.sess.clone();
     r.run = proc.sess.is_none().then(|| proc.key.clone());
     r.who = proc.who.clone();
