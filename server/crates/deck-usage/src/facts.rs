@@ -189,11 +189,71 @@ impl Facts {
         sent.into_iter().chain(started).min()
     }
 
+    /// The tokens `sess` used after `from`, by what its processes said when a
+    /// turn was over. `None`: none of them is known.
+    pub fn spent(&self, sess: &str, from: u64) -> Option<u64> {
+        let tokens = |u: &Usages| u.values().map(|f| f.tokens()).sum::<u64>();
+        let of = |key: &String| {
+            let all = self.totals.get(key).map_or(&[][..], |l| l);
+            let Some(last) = all.last() else { return 0 };
+            let had = all.iter().rfind(|t| t.at <= from).map(|t| &t.usage);
+            let base = self.procs.get(key).and_then(|p| p.base.as_ref());
+            let had = had.or(base).unwrap_or(&all[0].usage);
+            tokens(&last.usage).saturating_sub(tokens(had))
+        };
+        let started = self.started.get(sess)?;
+        Some(started.iter().map(|(_, key)| of(key)).sum())
+    }
+
     pub fn import(&self, sess: &str) -> Option<&Import> {
         self.imports.get(sess)
     }
 
     pub fn has_process(&self, sess: &str) -> bool {
         self.started.contains_key(sess)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::figures::Figures;
+
+    #[test]
+    fn a_conversation_s_tokens_are_those_after_its_task_began() {
+        let usage = |out: u64| {
+            let f = Figures {
+                out,
+                ..Default::default()
+            };
+            Usages::from([("m".to_string(), f)])
+        };
+        let mut facts = Facts::default();
+        for (key, at, base) in [("s/h/1", 10, 0), ("s/h/9", 100, 70)] {
+            facts.take(Line::Proc(Proc {
+                key: key.into(),
+                sess: Some("s".into()),
+                at,
+                base: Some(usage(base)),
+                ..Default::default()
+            }));
+        }
+        for (key, seq, at, out) in [
+            ("s/h/1", 2, 20, 30),
+            ("s/h/1", 3, 40, 70),
+            ("s/h/9", 10, 120, 75),
+        ] {
+            facts.take(Line::Total(Total {
+                key: key.into(),
+                seq,
+                at,
+                usage: usage(out),
+                ..Default::default()
+            }));
+        }
+        assert_eq!(facts.spent("s", 0), Some(75));
+        // A chat that became a task after its first turn.
+        assert_eq!(facts.spent("s", 25), Some(45));
+        assert_eq!(facts.spent("other", 0), None);
     }
 }

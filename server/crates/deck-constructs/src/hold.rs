@@ -34,7 +34,7 @@ mod tasks;
 pub(crate) use call::Key;
 use call::{effective, has_secret, line, same_deed, sync_folder, write_private};
 
-pub use tasks::{TaskBook, FOLDER as TASK_HOLDS};
+pub use tasks::{TaskBook, Untold, FOLDER as TASK_HOLDS};
 
 pub(crate) const FILE: &str = "holds.json";
 /// Closed ones that are kept; the ledger has them all.

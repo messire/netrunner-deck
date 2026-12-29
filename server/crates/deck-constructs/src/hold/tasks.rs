@@ -21,6 +21,14 @@ const SCRIPT_MAX: u64 = 4 * 1024 * 1024;
 /// The files a call names, `(tool, input, cwd)`. `Err`: one it runs is not there.
 pub type Names = fn(&str, &Value, &str) -> Result<Vec<String>, String>;
 
+/// An answer of the user that its attempt has not heard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Untold {
+    pub hold: String,
+    pub seq: u64,
+    pub text: String,
+}
+
 pub struct TaskBook {
     names: Names,
     path: PathBuf,
@@ -129,9 +137,37 @@ impl TaskBook {
         })
     }
 
-    /// [`Book::tell`] in the words the session reads.
-    pub fn told(&self, subject: &Subject) -> Vec<String> {
-        self.tells(subject, answered)
+    /// What this attempt has to hear and has not, in the words its session
+    /// reads. After it was sent: [`TaskBook::was_told`].
+    pub fn untold(&self, subject: &Subject) -> Vec<Untold> {
+        let Subject::Task { task, attempt } = subject else {
+            return Vec::new();
+        };
+        let state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let its = state.holds.iter().filter(|h| h.task.as_ref() == Some(task));
+        its.filter(|h| h.goes.tell && h.goes.told_in.as_ref() != Some(attempt))
+            .map(|h| Untold {
+                hold: h.id.clone(),
+                seq: h.seq,
+                text: answered(h),
+            })
+            .collect()
+    }
+
+    /// This attempt was told these. One that changed meanwhile is still to be told.
+    pub fn was_told(&self, subject: &Subject, these: &[Untold]) -> Result<(), String> {
+        let Subject::Task { attempt, .. } = subject else {
+            return Ok(());
+        };
+        if these.is_empty() {
+            return Ok(());
+        }
+        self.change(|s| {
+            let told = |h: &&mut Hold| these.iter().any(|t| t.hold == h.id && t.seq == h.seq);
+            let its = s.holds.iter_mut().filter(told);
+            its.for_each(|h| h.goes.told_in = Some(attempt.clone()));
+            Ok(())
+        })
     }
 
     fn tells<T>(&self, subject: &Subject, of: impl Fn(&Hold) -> T) -> Vec<T> {
@@ -454,8 +490,12 @@ mod tests {
         book.put(&call(&book, &d, 1, MERGE), 1).unwrap();
         book.over(&attempt(1), true).unwrap();
         book.answer("H-1", 1, &Answer::AllowOnce, 2).unwrap();
-        let told = book.told(&attempt(2));
-        assert!(told.len() == 1 && told[0].contains(MERGE), "{told:?}");
+        let told = book.untold(&attempt(2));
+        assert!(told.len() == 1 && told[0].text.contains(MERGE), "{told:?}");
+        // It could not be sent: it is still to be told.
+        assert_eq!(book.untold(&attempt(2)), told);
+        book.was_told(&attempt(2), &told).unwrap();
+        assert!(book.untold(&attempt(2)).is_empty());
         assert!(book.tell(&attempt(2)).is_empty(), "once");
         // That one was cut before it did anything: the third hears it too.
         book.over(&attempt(2), true).unwrap();

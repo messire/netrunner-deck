@@ -177,7 +177,7 @@ fn a_server_that_dies_at_any_write_goes_on_and_ends_the_same() {
                     assert!(ledger.has(r.op.as_deref().unwrap()), "{after} {at}: {r:?}");
                 }
                 if let Some(up) = &t.parent {
-                    assert_eq!(disk.get(up).unwrap().children, [t.id.clone()]);
+                    assert_eq!(disk.get(up).unwrap().children, std::slice::from_ref(&t.id));
                 }
             }
             // The chat's own program is another matter: here it is up again.
@@ -573,7 +573,7 @@ fn a_program_that_was_never_told_its_task_is_told_by_the_next_server() {
     // Also when this server dies before it said so.
     for _ in 0..2 {
         let untold = d.loaded(|_| there(&Left::Runs(1), false)).unwrap();
-        assert_eq!(untold, [t.clone()]);
+        assert_eq!(untold, std::slice::from_ref(&t));
     }
     d.up(&t.id, 1).unwrap();
     assert!(d

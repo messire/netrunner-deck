@@ -461,12 +461,8 @@ impl Desk<'_> {
                 !of.is_ok_and(|t| t.at == At::Cancelled)
             });
             if let Some(s) = there {
-                let wait = Wait {
-                    on: On::Review,
-                    what: format!("{} says whether it is done", s.id),
-                    until_ms: None,
-                    looks: 0,
-                };
+                let what = format!("{} says whether it is done", s.id);
+                let wait = crate::review::on_review(what);
                 self.moves(&mut task, At::Waiting, Some(wait));
                 return self.put(&task);
             }
@@ -500,6 +496,9 @@ impl Desk<'_> {
         if let Some(a) = task.attempt.as_mut().filter(|a| a.ended_ms.is_none()) {
             a.ended_ms = Some(self.now);
             let (n, since) = (a.n, a.since_ms);
+            if !a.session.is_empty() && !task.sessions.contains(&a.session) {
+                task.sessions.push(a.session.clone());
+            }
             // Of what it had begun outside nobody knows the end.
             let run = attempt_id(&task.id, n);
             let of = |e: &effects::Effect| e.state == effects::State::Begun && e.attempt == run;

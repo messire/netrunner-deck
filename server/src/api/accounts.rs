@@ -615,6 +615,17 @@ fn check() {
         }
     };
     let continued = tell_agents();
+    // Nobody goes on for those that the limit cut: their tasks may, elsewhere.
+    let nowhere = match &decision {
+        autoswitch::Decision::Stuck { until_ms, .. } => Some(*until_ms),
+        autoswitch::Decision::Stay if !autoswitch::load(&auto().settings_path()).0.enabled => {
+            Some(None)
+        }
+        _ => None,
+    };
+    if let Some(until_ms) = nowhere {
+        crate::api::agent::no_account(until_ms);
+    }
     tell_news();
     let Some(event) = decision.event(now_ms(), continued) else {
         return;

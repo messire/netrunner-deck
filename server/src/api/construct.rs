@@ -560,11 +560,20 @@ pub(crate) fn start() {
             std::thread::sleep(Duration::from_secs(2));
         };
         let engine = ENGINE.get_or_init(|| engine);
+        // A program that does not come up holds up no bot.
+        let tasks = crate::thread_spawn::spawn_named("deck-tasks", move || {
+            while !STOPPING.load(Ordering::Relaxed) {
+                super::task::look(engine);
+                std::thread::sleep(Duration::from_secs(1));
+            }
+        });
+        if let Err(err) = tasks {
+            tracing::warn!(%err, "tasks do not run");
+        }
         while !STOPPING.load(Ordering::Relaxed) {
             let ends = std::mem::take(&mut *ends_to_tell());
             ends.iter().for_each(|end| engine.worker_ended(end));
             engine.tick(Server.now_ms());
-            super::task::look(engine);
             super::learn::look();
             std::thread::sleep(Duration::from_secs(1));
         }
