@@ -1,4 +1,4 @@
-import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { Rows } from "../rows";
 import Reveal from "./Reveal";
 import { serverOf } from "../servers";
@@ -138,6 +138,18 @@ export default function Sidebar(p: Props) {
     // Again once a folding block (the INPUT REQUIRED strip) has grown back.
     if (aside && back !== undefined) for (const ms of [0, 450]) setTimeout(() => { if (aside && runsView() === v) aside.scrollTop = back; }, ms);
   };
+  /** The two tabs show their short names while a full one does not fit: how wide it is depends on the theme's font and the lexicon. */
+  const [tight, setTight] = createSignal(false);
+  const fitTabs = (row: HTMLDivElement) => onMount(() => {
+    const words = [...row.querySelectorAll<HTMLElement>(".rv-tab .long")];
+    const look = () => setTight(words.some((w) => {
+      const tab = w.parentElement!, pad = getComputedStyle(tab);
+      return w.offsetWidth > tab.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+    }));
+    const sizes = new ResizeObserver(look);
+    for (const el of [row, ...words]) sizes.observe(el);
+    onCleanup(() => sizes.disconnect());
+  });
   const tabKey = (e: KeyboardEvent) => {
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Home" && e.key !== "End") return;
     e.preventDefault();
@@ -347,10 +359,10 @@ export default function Sidebar(p: Props) {
       <Reveal when={mode() !== "closed"}>
 
       <Show when={orchestras().length > 0}>
-        <div class="rv-tabs" role="tablist" aria-label={wording.sidebar.views.label}>
+        <div class="rv-tabs" classList={{ tight: tight() }} ref={fitTabs} role="tablist" aria-label={wording.sidebar.views.label}>
           <For each={VIEWS}>{(v) => (
             <button id={`rv-tab-${v}`} role="tab" class={`rv-tab ${v === runsView() ? "on" : ""}`} aria-selected={v === runsView()} aria-controls={`rv-panel-${v}`}
-                    tabIndex={v === runsView() ? 0 : -1} title={`${wording.sidebar.views[v]} · ${wording.sidebar.views[`${v}Hint`]}`}
+                    tabIndex={v === runsView() ? 0 : -1} aria-label={wording.sidebar.views[v]} title={`${wording.sidebar.views[v]} · ${wording.sidebar.views[`${v}Hint`]}`}
                     onClick={() => pickView(v)} onKeyDown={tabKey}>
               <span class="long">{wording.sidebar.views[v]}</span><span class="short" aria-hidden="true">{wording.sidebar.views[`${v}Short`]}</span>
             </button>

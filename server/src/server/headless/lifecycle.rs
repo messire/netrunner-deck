@@ -173,6 +173,8 @@ impl HeadlessServer {
             return Err(err);
         }
 
+        // The new server reads the journal with its first request.
+        api::orchestra::flush();
         if let Some(api_server) = &self.api_server {
             let _ = api_server.remove_socket_file_if_owned();
         } else {

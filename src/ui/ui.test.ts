@@ -48,6 +48,28 @@ describe("Button", () => {
   });
 });
 
+describe("the row under a report (RunActs, #59)", () => {
+  const row = async (o: { state: "open" | "closed" | "offline"; pane_id?: string | null; error?: string }) => {
+    const { RunActs } = await vite.ssrLoadModule("/src/components/RunReport.tsx") as { RunActs: (p: never) => never };
+    const report = { run: "a", title: "CI", restorable: true, turn: 1, type: "completed", at: 0, pane_id: null, ...o };
+    return web.renderToString(() => web.createComponent(RunActs, { report, error: o.error, on: {} } as never)).replace(/<!--.*?-->/g, "");
+  };
+  it("a closed run: CLOSED stays in view with RESTORE RUN alone; the server away: the reason is on screen", async () => {
+    const { wording } = await vite.ssrLoadModule("/src/lexicon/copy.ts") as typeof import("../lexicon/copy");
+    const closed = await row({ state: "closed" });
+    expect(closed).toContain("run-acts stays");
+    expect(closed).toContain(wording.comms.runClosed);
+    expect(closed).toContain(wording.comms.restoreRun);
+    expect(closed).not.toContain(`>${wording.comms.closeRun}<`);
+    const away = await row({ state: "open", pane_id: "w1:p4", error: "link down" });
+    expect(away).toContain("run-acts stays");
+    expect(away).toMatch(/run-err[^>]*>link down</);
+    expect(away).toContain(wording.comms.closeRun);
+    const off = await row({ state: "offline", pane_id: "w1:p4" });
+    expect(off.match(/<button[^>]*disabled/g)).toHaveLength(2);
+  });
+});
+
 describe("Tag and Badge", () => {
   it("a tag without an action is plain text", () => {
     const s = html("Tag", { children: "#Docs", count: 0 });

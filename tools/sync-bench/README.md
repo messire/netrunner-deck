@@ -29,11 +29,11 @@ Build the server with `HERDR_BUILD_COMMIT=bench-base`, or give the hosts its id 
 | The hosts start again | `run hosts 60 --agents 127 --holds 20 --rate 2` |
 | Another epoch, a cursor of 0, a cursor of the future | `run cursor 20 --agents 127 --holds 3` |
 | A big transcript opened while the node synchronizes: `first_page` | `run node 30 --agents 1000 --chats 1 --chat-bytes 50000000` |
-| 100 pings and 100 first pages, with P3 history and events all the time | `run probes 400 --agents 127 --rate 5` |
+| 100 pings and 100 first pages, with P3 history and events all the time | `run probes 800 --agents 127 --rate 5` |
 | 1000 agents; 10,000 that do nothing | `run node 60 --agents 1000`; `run node 60 --agents 10000 --profile idle --chats 1` |
 
 SECONDS is how long the probes last; `restarts` and `cursor` take what they need. A first page is up to 256 KB, 2.6 s of this link: `probes` ends after 100 of each,
-or after SECONDS with the pages it had by then.
+or after SECONDS with the pages it had by then: then `reached` is false in the JSON and the exit status is 3, whatever `failed` says.
 
 * `calls`: `count` are the ones that were answered, `over_15s` the ones that came later than Deck waits or not at all. What met a cut or a restart is counted apart,
   as `…_broken`.

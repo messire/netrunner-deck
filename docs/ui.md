@@ -285,6 +285,7 @@ veil is the root and the box its first child, so mount it through
 | `keyStop` | `handled` (default), `all` | `all`: no key goes past the dialog; `handled`: only the keys it acted on |
 | `onEnter` | `(e) => boolean \| void` | Enter; return `false` to leave it alone (Shift+Enter, a checkbox) |
 | `onKey` | `(e) => boolean \| void` | other keys (arrows, digits); `true` when acted on |
+| (always) | | Tab goes round inside the box on top; on closing the focus returns to what had it before, unless something else took it (`holdFocus`, `src/ui/modalFocus.ts`; the palette and Deck Config use it too) |
 | `initialFocus`, `focus` | element getter; `now` (default), `select`, `next-tick` | where the keyboard starts |
 | `title`, `crumb` | text or elements | the heading and, after it, where it acts |
 | `hint`, `actions` | elements | footer: small text at the left, then the buttons; no `actions`, no footer |

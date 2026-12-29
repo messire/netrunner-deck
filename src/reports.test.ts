@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type Report, type RunFailures, type ReplyDraft, type ReplyDrafts } from "./reports";
+import type { Tree } from "./api";
 import { ChatBuilder, parseLine, type ChatItem } from "./transcript";
 
 const report = (o: Partial<Report> = {}): Report => ({ run: "s1", title: "Тесты CI", state: "open", restorable: false, pane_id: "w1:p4", turn: 1, type: "completed", at: 0, ...o });
@@ -17,6 +18,48 @@ describe("what a report offers (#58, #59)", () => {
   });
   it("a report the server knows no run for offers nothing", () => {
     expect(actionsOf(undefined)).toEqual({ reply: false, open: false, close: false, restore: false });
+  });
+});
+
+describe("a run that changes elsewhere (#59)", () => {
+  const tree = (panes: string[]) => ({
+    roles: panes.map((pane_id) => ({ pane_id, main: false, started_by: M })),
+    panes: [M, ...panes].map((pane_id) => ({ pane_id, tab_id: `t:${pane_id}`, label: null })),
+    tabs: [M, ...panes].map((id) => ({ tab_id: `t:${id}`, label: id })),
+  }) as unknown as Pick<Tree, "roles" | "panes" | "tabs">;
+  const two = (state: Report["state"], pane_id: string | null) => ({
+    "a/1": report({ run: "a", state, pane_id, restorable: true }), "a/2": report({ run: "a", turn: 2, state, pane_id, restorable: true }),
+    "b/1": report({ run: "b", pane_id: "w1:p5" }),
+  });
+
+  it("closed from its own tab: the reports are asked about again, and all of them offer RESTORE RUN only", () => {
+    const open = two("open", "w1:p4");
+    const before = runsSeen(tree(["w1:p4", "w1:p5"]), M, open);
+    expect(runsSeen(tree(["w1:p4", "w1:p5"]), M, open)).toBe(before);
+    expect(runsSeen(tree(["w1:p5"]), M, open)).not.toBe(before);
+    const now = two("closed", null);
+    for (const e of ["a/1", "a/2"] as const) expect(actionsOf(now[e])).toEqual({ reply: false, open: false, close: false, restore: true });
+    expect(actionsOf(now["b/1"])).toMatchObject({ reply: true, close: true });
+  });
+  it("a tab of a run that is not this chat's changes nothing", () => {
+    const mine = { "a/1": report({ run: "a" }) };
+    const t = tree(["w1:p4"]), other = { ...t, panes: [...t.panes, { pane_id: "w2:p1", tab_id: "x" }] } as typeof t;
+    expect(runsSeen(other, M, mine)).toBe(runsSeen(t, M, mine));
+  });
+
+  const failed = (doing: "closing" | "restoring"): RunFailures => ({ a: { doing, why: "link down" } });
+  it("CLOSE RUN with the server away: the reason stays while the run is open or silent, and goes once it is closed after all", () => {
+    const f = failed("closing");
+    expect(stillFailed(f, two("open", "w1:p4"))).toBe(f);
+    expect(stillFailed(f, two("offline", "w1:p4"))).toBe(f);
+    expect(stillFailed(f, two("closed", null))).toEqual({});
+    // Nothing known of the run: nothing to take back.
+    expect(stillFailed(f, {})).toBe(f);
+  });
+  it("RESTORE RUN with the server away: the same the other way round; another run's failure is left alone", () => {
+    const f: RunFailures = { ...failed("restoring"), b: { doing: "closing", why: "refused" } };
+    expect(stillFailed(f, two("closed", null))).toBe(f);
+    expect(stillFailed(f, two("open", "w1:p9"))).toEqual({ b: { doing: "closing", why: "refused" } });
   });
 });
 

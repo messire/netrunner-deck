@@ -28,7 +28,8 @@
 //!   seq, msg}}`. A new host in the pane is announced with
 //!   `deck.agent.reset {pane_id, epoch}`. The client sends nothing more.
 //!   A pane with no host yet can be subscribed to; its events come when
-//!   the host connects.
+//!   the host connects. A client that falls too far behind gets what waits
+//!   for it, then the stream ends (`deck_agent::listeners`).
 //! * `deck.agent.send {pane_id, text, images?: [{media_type, data}]}`,
 //!   `deck.agent.respond {pane_id, request_id, response}`,
 //!   `deck.agent.interrupt {pane_id}`,
@@ -142,6 +143,7 @@ use deck_agent::fates::{Fate, Fates};
 use deck_agent::hold::{Held as Locked, Timed};
 use deck_agent::hosts::{self, Gate, Incoming, Sending, Silence, Unsent, Workers};
 use deck_agent::links::{Next, Place};
+use deck_agent::listeners::{self, Lines, Listener};
 use deck_agent::ops::{Begin, Ops};
 use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::owed::{Held, Owed};
@@ -182,7 +184,7 @@ struct Agent {
     host_connected: bool,
     inbox: Inbox,
     /// By a number of their own.
-    subscribers: Vec<(u64, mpsc::Sender<Arc<str>>)>,
+    subscribers: Vec<(u64, Listener)>,
     /// Who has this chat on screen.
     watchers: Vec<Arc<watch::Watcher>>,
     /// Requests a client answered whose close has not come back from the
@@ -224,6 +226,8 @@ struct Agent {
     /// What its owner sent while it worked on something of the user's own:
     /// until it takes that in, a turn's end is not the owner's.
     not_yet: Option<String>,
+    /// Its conversation is being looked through for a signal it did not echo.
+    looks: bool,
     /// Whether the node is given its record.
     gate: Gate,
 }
@@ -262,14 +266,8 @@ impl Agent {
     }
 
     fn broadcast(&mut self, line: &Arc<str>) {
-        self.subscribers.retain(|(_, tx)| {
-            QUEUED.fetch_add(line.len(), Ordering::Relaxed);
-            let sent = tx.send(line.clone()).is_ok();
-            if !sent {
-                QUEUED.fetch_sub(line.len(), Ordering::Relaxed);
-            }
-            sent
-        });
+        // (One that is too far behind comes again from where it was.)
+        self.subscribers.retain(|(_, client)| client.tell(line));
     }
 
     /// A signal about its workers can go to it now: it is there, idle,
@@ -393,18 +391,34 @@ fn registry() -> Locked<'static, Registry> {
     REGISTRY.get_or_init(Default::default).lock()
 }
 
+/// Changes something of the agents for a client; what that wrote is on disk when
+/// this returns. Nothing is written with the registry held, and a change that
+/// wrote nothing (an answer, a message to most chats) waits for no disk.
+fn kept<T>(change: impl FnOnce(&mut Registry) -> T) -> T {
+    let disk = crate::api::orchestra::disk();
+    let mut reg = registry();
+    let before = disk.noted();
+    let done = change(&mut reg);
+    let wrote = disk.noted() != before;
+    drop(reg);
+    if wrote {
+        crate::api::orchestra::flush();
+    }
+    done
+}
+
 /// How long the registry was held (`DECK_SYNC_STATS`).
 pub(crate) fn registry_stats() -> Value {
     REGISTRY.get_or_init(Default::default).stats()
 }
 
-/// Bytes that wait for clients of `deck.agent.subscribe` and `chat`.
+/// Bytes that wait for clients of `deck.agent.chat`.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
 /// Clients of `deck.agent.subscribe`: with none an event needs no line.
 static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn queued_bytes() -> usize {
-    QUEUED.load(Ordering::Relaxed)
+    QUEUED.load(Ordering::Relaxed) + listeners::waiting()
 }
 
 /// Gives the node the agent's record as it is now, and says the `rev` that
@@ -492,6 +506,7 @@ fn look_up(jobs: &Mutex<mpsc::Receiver<Lookup>>) {
 pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     const READERS: usize = 3;
     links::start(running)?;
+    crate::api::orchestra::start()?;
     let (tx, rx) = mpsc::channel();
     if LOOKUPS.set(tx).is_err() {
         return Ok(());
@@ -920,6 +935,16 @@ fn now_ms() -> u64 {
 fn last_result(pane_id: &str, params: &Value) -> Reply {
     let turn = params.get("turn").and_then(Value::as_u64);
     let caller = params.get("caller").and_then(Value::as_str);
+    // The owner read it: no signal for what it has just seen.
+    if let Some(owner) = caller.filter(|_| turn.is_none()) {
+        kept(|reg| {
+            let its = |a: &&Agent| !a.epoch.is_empty() && a.started_by.as_deref() == Some(owner);
+            let agent = reg.get(pane_id).filter(its);
+            if agent.is_some_and(|a| a.tracker.status() == deck_agent::Status::Idle) {
+                crate::api::orchestra::store().seen(owner, &[pane_id.to_string()], false);
+            }
+        });
+    }
     let reg = registry();
     let agent = reg.get(pane_id).filter(|a| !a.epoch.is_empty());
     // A kept turn can be read after the worker's tab was closed.
@@ -942,16 +967,7 @@ fn last_result(pane_id: &str, params: &Value) -> Reply {
             "failed": kept.failed,
         }));
     }
-    let agent = agent.ok_or((
-        "agent_not_found",
-        format!("no headless agent in pane {pane_id}"),
-    ))?;
-    // The owner read it: no signal for what it has just seen.
-    if let Some(owner) = caller.filter(|c| agent.started_by.as_deref() == Some(*c)) {
-        if agent.tracker.status() == deck_agent::Status::Idle {
-            crate::api::orchestra::store().seen(owner, &[pane_id.to_string()], false);
-        }
-    }
+    let agent = agent.ok_or_else(|| no_agent(pane_id))?;
     let session = agent.tracker.session_id.clone();
     let mut text = agent.tracker.meter.last_result.clone();
     let (status, turn) = (agent.tracker.status().as_str(), agent.tracker.meter.turns);
@@ -979,17 +995,16 @@ fn set_main(pane_id: &str, params: &Value) -> Reply {
         "invalid_params",
         "on (true or false) is required".to_string(),
     ))?;
-    let mut reg = registry();
-    let agent = reg
-        .get_mut(pane_id)
-        .filter(|a| !a.epoch.is_empty())
-        .ok_or((
-            "agent_not_found",
-            format!("no headless agent in pane {pane_id}"),
-        ))?;
-    if crate::api::orchestra::store().set_main(pane_id, on) {
-        deliver(agent, &Op::Restart);
-        publish(pane_id, agent);
+    let changed = kept(|reg| {
+        let there = reg.get(pane_id).is_some_and(|a| !a.epoch.is_empty());
+        there.then(|| crate::api::orchestra::store().set_main(pane_id, on))
+    });
+    // Its host reads the flag from the journal, which has it by now.
+    if changed.ok_or_else(|| no_agent(pane_id))? {
+        if let Some(agent) = registry().get_mut(pane_id) {
+            deliver(agent, &Op::Restart);
+            publish(pane_id, agent);
+        }
     }
     Ok(json!({ "pane_id": pane_id, "main": on }))
 }
@@ -1124,12 +1139,13 @@ fn admit(params: &Value) -> Reply {
 /// owner in its environment: a worktree's).
 fn adopt(pane_id: &str, params: &Value) -> Reply {
     if let Some(by) = bot_run(params)? {
-        let mut reg = registry();
-        let owner = crate::api::orchestra::store().adopt_bot(pane_id, by.clone());
-        reg.set_owner(pane_id, Some(owner));
-        if let Some(agent) = reg.get(pane_id) {
-            publish(pane_id, agent);
-        }
+        kept(|reg| {
+            let owner = crate::api::orchestra::store().adopt_bot(pane_id, by.clone());
+            reg.set_owner(pane_id, Some(owner));
+            if let Some(agent) = reg.get(pane_id) {
+                publish(pane_id, agent);
+            }
+        });
         return Ok(json!({ "pane_id": pane_id, "started_by_bot": by.to_json() }));
     }
     let owner = params
@@ -1137,12 +1153,14 @@ fn adopt(pane_id: &str, params: &Value) -> Reply {
         .and_then(Value::as_str)
         .filter(|o| !o.is_empty() && *o != pane_id)
         .ok_or(("invalid_params", "owner is required".to_string()))?;
-    let mut reg = registry();
-    let owner = crate::api::orchestra::store().adopt_owner(pane_id, Some(owner));
-    reg.set_owner(pane_id, owner.clone());
-    if let Some(agent) = reg.get(pane_id) {
-        publish(pane_id, agent);
-    }
+    let owner = kept(|reg| {
+        let owner = crate::api::orchestra::store().adopt_owner(pane_id, Some(owner));
+        reg.set_owner(pane_id, owner.clone());
+        if let Some(agent) = reg.get(pane_id) {
+            publish(pane_id, agent);
+        }
+        owner
+    });
     Ok(json!({ "pane_id": pane_id, "started_by": owner }))
 }
 
@@ -1160,8 +1178,7 @@ fn seen(params: &Value) -> Reply {
         .map(str::to_string)
         .collect();
     let closing = params.get("closing").and_then(Value::as_bool) == Some(true);
-    let _reg = registry();
-    crate::api::orchestra::store().seen(owner, &workers, closing);
+    kept(|_| crate::api::orchestra::store().seen(owner, &workers, closing));
     Ok(json!({}))
 }
 
@@ -1202,29 +1219,18 @@ fn pump_signals(reg: &mut HashMap<String, Agent>) {
         if !agent.takes_signal(now) {
             continue;
         }
-        // Sent before and never echoed: if its conversation has the line
-        // all the same (the echo was lost with a restart), that is the ACK.
+        // Sent before and never echoed: if its conversation has the line all the
+        // same (the echo was lost with a restart), that is the ACK.
         let again = crate::api::orchestra::store().due_again(&owner);
-        if let (false, Some(session)) = (again.is_empty(), agent.tracker.session_id.as_deref()) {
-            let marks: Vec<String> = again.iter().map(|(mark, _)| mark.clone()).collect();
-            let held = crate::api::transcript::holds(session, &marks);
-            let ids: Vec<String> = again
-                .into_iter()
-                .filter(|(mark, _)| held.contains(mark))
-                .map(|(_, id)| id)
-                .collect();
-            if !ids.is_empty() {
-                crate::api::orchestra::store().owner_echo(&owner, &ids);
+        match agent.tracker.session_id.clone() {
+            Some(session) if !again.is_empty() => {
+                if !std::mem::replace(&mut agent.looks, true) {
+                    let epoch = agent.epoch.clone();
+                    let look = move || look_for_echo(&owner, &epoch, &session, again);
+                    crate::api::orchestra::disk().then(look);
+                }
             }
-        }
-        let keeps = agent.host_current;
-        let Some((id, text)) = crate::api::orchestra::store().take_signal(&owner, keeps) else {
-            continue;
-        };
-        if let Ok(op) = Op::from_request("send", &json!({ "text": text, "uuid": id })) {
-            if deliver(agent, &op) == Given::Full {
-                crate::api::orchestra::store().signals_lost(&owner, Some(&[id]));
-            }
+            _ => signal(&owner, agent, false),
         }
     }
     // An owner that took events in and is idle without having finished a
@@ -1244,6 +1250,52 @@ fn pump_signals(reg: &mut HashMap<String, Agent>) {
             deliver(agent, &op);
         }
     }
+}
+
+/// Looks for events that `owner` did not echo in its conversation, with nothing
+/// held, then sends what is still due.
+fn look_for_echo(owner: &str, epoch: &str, session: &str, again: Vec<(String, String)>) {
+    let marks: Vec<String> = again.iter().map(|(mark, _)| mark.clone()).collect();
+    let held = crate::api::transcript::holds(session, &marks);
+    let there = again.into_iter().filter(|(mark, _)| held.contains(mark));
+    let ids: Vec<String> = there.map(|(_, id)| id).collect();
+    let mut reg = registry();
+    let Some(agent) = reg.get_mut(owner) else {
+        return;
+    };
+    agent.looks = false;
+    if !ids.is_empty() {
+        crate::api::orchestra::store().owner_echo(owner, &ids);
+    }
+    if agent.epoch == epoch && agent.takes_signal(now_ms()) && !leave::is_on() {
+        signal(owner, agent, true);
+    }
+}
+
+/// Tells an owner what waits for it, once the disk has that and that it was
+/// told. `again`: it may have been told before.
+fn signal(owner: &str, agent: &Agent, again: bool) {
+    let taken = crate::api::orchestra::store().take_signal(owner, agent.host_current);
+    let Some((id, text)) = taken else {
+        return;
+    };
+    let (owner, epoch) = (owner.to_string(), agent.epoch.clone());
+    crate::api::orchestra::disk().then(move || {
+        let mut reg = registry();
+        let agent = reg
+            .get_mut(&owner)
+            .filter(|a| a.epoch == epoch && a.takes_signal(now_ms()) && !leave::is_on());
+        let op = Op::from_request("send", &json!({ "text": text, "uuid": id })).ok();
+        let given = agent.zip(op).map(|(agent, op)| deliver(agent, &op));
+        if given.is_none_or(|given| given == Given::Full) {
+            let mut store = crate::api::orchestra::store();
+            if again {
+                store.signals_lost(&owner, Some(&[id]));
+            } else {
+                store.not_sent(&owner, &id);
+            }
+        }
+    });
 }
 
 static TICKER: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
@@ -1363,30 +1415,30 @@ fn tell_owner(pane_id: &str, agent: &Agent, id: String, turn: u64, kind: Kind, t
             let session = agent.tracker.session_id.as_deref();
             let title = session
                 .and_then(|s| Some(crate::api::orchestra::store().reports.run(s)?.title.clone()));
-            crate::api::construct::worker_ended(deck_constructs::WorkerEnd {
+            let end = deck_constructs::WorkerEnd {
                 by: crate::api::construct::run_ref(by),
                 event: id.clone(),
                 pane: pane_id.to_string(),
                 title: title.unwrap_or_default(),
                 failed: kind == Kind::Failed,
                 text: text.unwrap_or_default().to_string(),
-            });
+            };
+            // (Its result is on disk by then.)
+            crate::api::orchestra::disk().then(|| crate::api::construct::worker_ended(end));
         }
     }
     // A bot reads no signals: it looks itself, or its end does (`children_of`).
     if deck_agent::orchestra::is_bot(owner) {
         return;
     }
-    // First whose words they are, then the signal that names the event.
-    if let Some(session) = agent.tracker.session_id.as_deref() {
-        let seen = deck_agent::reports::Seen {
-            session,
-            pane: pane_id,
-            owner: Some(owner),
-        };
-        crate::api::orchestra::store().note_report(&seen, &id, turn, kind, text);
-    }
-    crate::api::orchestra::store().worker_event(pane_id, owner, id, turn, kind);
+    let session = agent.tracker.session_id.as_deref();
+    let seen = session.map(|session| deck_agent::reports::Seen {
+        session,
+        pane: pane_id,
+        owner: Some(owner),
+    });
+    let who = (pane_id, owner);
+    crate::api::orchestra::store().tell(seen.as_ref(), who, id, (turn, kind), text);
 }
 
 fn tell_held(pane_id: &str, agent: &mut Agent) {
@@ -1538,7 +1590,7 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
 }
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
-    operate(&mut registry(), method, pane_id, params)
+    kept(|reg| operate(reg, method, pane_id, params))
 }
 
 /// The owner, or the user from the owner's chat, asks something of a worker:
@@ -2225,18 +2277,17 @@ fn not_written(agent: &mut Agent, order: &Order) {
     }
 }
 
-/// Writes what comes from `rx` until the peer goes, the sender is dropped or
+/// Writes what comes until the peer goes, the other end is dropped or
 /// the server stops; looks for the first and the last every `quiet`.
-fn pump<T>(
-    rx: &mpsc::Receiver<T>,
+fn pump(
+    lines: &Lines,
     quiet: Duration,
     stream: &mut LocalStream,
     running: &AtomicBool,
-    mut write: impl FnMut(&mut LocalStream, T) -> io::Result<()>,
 ) -> io::Result<()> {
     loop {
-        match rx.recv_timeout(quiet) {
-            Ok(next) => write(stream, next)?,
+        match lines.next(quiet) {
+            Ok(line) => write_line(stream, &line)?,
             Err(RecvTimeoutError::Timeout) => {
                 if !running.load(Ordering::Relaxed) || local_stream_peer_closed(stream)? {
                     return Ok(());
@@ -2255,7 +2306,7 @@ fn subscribe(
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
-    let (tx, rx) = mpsc::channel::<Arc<str>>();
+    let (client, lines) = listeners::listener();
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     SUBSCRIBERS.fetch_add(1, Ordering::Relaxed);
     let (head, current, replay) = {
@@ -2266,7 +2317,7 @@ fn subscribe(
         } else {
             None
         };
-        agent.subscribers.push((number, tx));
+        agent.subscribers.push((number, client));
         (
             agent.summary(pane_id),
             agent.epoch.clone(),
@@ -2280,16 +2331,7 @@ fn subscribe(
             write_line(stream, &event_line(pane_id, &current, e.seq, &e.msg))?;
         }
         drop(replay);
-        pump(
-            &rx,
-            Duration::from_secs(1),
-            stream,
-            running,
-            |stream, line| {
-                QUEUED.fetch_sub(line.len(), Ordering::Relaxed);
-                write_line(stream, &line)
-            },
-        )
+        pump(&lines, Duration::from_secs(1), stream, running)
     })();
     SUBSCRIBERS.fetch_sub(1, Ordering::Relaxed);
     {
@@ -2302,7 +2344,5 @@ fn subscribe(
             }
         }
     }
-    let left: usize = rx.try_iter().map(|line| line.len()).sum();
-    QUEUED.fetch_sub(left, Ordering::Relaxed);
     closed_is_fine(result)
 }
