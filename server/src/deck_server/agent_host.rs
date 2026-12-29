@@ -2022,6 +2022,10 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         // argument at a line break.
         prompt.push(' ');
         prompt.push_str(&deck_agent::orchestra::main_prompt());
+        if crate::api::task::on() {
+            prompt.push(' ');
+            prompt.push_str(deck_agent::orchestra::tasks_prompt());
+        }
     } else if std::env::var_os(STARTED_BY_ENV).is_some_and(|s| !s.is_empty()) {
         prompt.push(' ');
         prompt.push_str(&deck_agent::orchestra::worker_prompt());
