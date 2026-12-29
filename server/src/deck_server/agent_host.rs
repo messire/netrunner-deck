@@ -39,6 +39,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use deck_agent::echoes::{Next, Sends};
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
+use deck_agent::provider::{self, claude, Adapter, Launch, Start};
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use serde_json::{json, Value};
 
@@ -164,6 +165,8 @@ struct Host {
     retired: AtomicBool,
     /// ... and the last one ended, with all it said read.
     over: AtomicBool,
+    /// Speaks for the program (ADR 0018). Never held while anything is waited for.
+    adapter: Mutex<Box<dyn Adapter>>,
 }
 
 fn not_running() -> io::Error {
@@ -181,6 +184,20 @@ impl Host {
 
     fn going_on(&self) -> std::sync::MutexGuard<'_, (String, u32)> {
         self.going_on.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn adapter(&self) -> std::sync::MutexGuard<'_, Box<dyn Adapter>> {
+        self.adapter.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The lines for the program's input that do this.
+    fn lines_for(&self, ops: Vec<provider::Op>) -> Result<Vec<String>, String> {
+        let mut adapter = self.adapter();
+        let mut lines = Vec::new();
+        for op in &ops {
+            lines.extend(adapter.op(op).map_err(|no| no.message)?.write);
+        }
+        Ok(lines)
     }
 
     /// Numbers one event, keeps it for replay and sends it to the server.
@@ -437,14 +454,15 @@ impl Host {
         while !self.retired.load(Ordering::Relaxed) {
             let idle = self.idle();
             let next = self.sends().next(idle, now_ms());
-            let lines = match next {
+            let ops = match next {
                 None => return,
-                Some(Next::Lines(lines)) => lines,
+                Some(Next::Lines(lines)) => lines.into_iter().map(claude::say).collect(),
                 Some(Next::Interrupt) => {
                     let n = self.ops.fetch_add(1, Ordering::Relaxed);
-                    Op::Interrupt.stdin_lines(n).unwrap_or_default()
+                    claude::ops(&Op::Interrupt, n).unwrap_or_default()
                 }
             };
+            let lines = self.lines_for(ops).unwrap_or_default();
             // Should it fail, this `claude` is gone, and the next one is given
             // what it had not taken.
             let _ = write_all_lines(pipe, &lines);
@@ -486,7 +504,13 @@ impl Host {
 
     /// The first lines of a new `claude`: with what the last one did not take.
     /// `session`, `at`: where it opened the conversation.
-    fn start_stdin(&self, mut pipe: ChildStdin, session: &str, at: Option<&str>) {
+    fn start_stdin(
+        &self,
+        mut pipe: ChildStdin,
+        mut lines: Vec<String>,
+        session: &str,
+        at: Option<&str>,
+    ) {
         let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
         let wanted = self.session();
         let begin = self.sends().begin((session, at), &wanted, now_ms());
@@ -498,8 +522,8 @@ impl Host {
         if more {
             self.restart_pending.store(true, Ordering::Relaxed);
         }
-        let mut lines = vec![proto::initialize()];
-        lines.extend(again);
+        let again = again.into_iter().map(claude::say).collect();
+        lines.extend(self.lines_for(again).unwrap_or_default());
         let _ = write_all_lines(&mut pipe, &lines);
         *stdin = Some(pipe);
     }
@@ -713,8 +737,8 @@ impl Host {
             Op::Interrupt => self.interrupt(&lines),
             _ => self.write_stdin(&lines),
         };
-        let result = op
-            .stdin_lines(n)
+        let result = claude::ops(&op, n)
+            .and_then(|ops| self.lines_for(ops))
             .and_then(|lines| write(lines).map_err(|e| e.to_string()));
         match (result, &op) {
             (Ok(()), Op::Respond { request_id, .. }) => self.emit(proto::resolved(request_id)),
@@ -1091,13 +1115,13 @@ fn is_main(host: &Host) -> bool {
         .unwrap_or(false)
 }
 
-/// The `claude` program: on Windows an npm install is `claude.cmd`.
-fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
+/// What the program is to be started with.
+fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
     // Not the options it started with: a mode or model changed in the chat
     // stays after a restart (an account switch restarts every agent).
     let (model, mode) = host.current_settings();
     let mode = mode.filter(|m| proto::set_permission_mode("check", m).is_ok());
-    let mut args = proto::claude_args(session, model.as_deref(), mode.as_deref());
+    let mut args = Vec::new();
     // Files attached in the chat are saved there; reading them needs no prompt.
     if let Ok(dir) = deck_agent::attach::ensure_dir() {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
@@ -1115,22 +1139,45 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
         prompt.push(' ');
         prompt.push_str(&deck_agent::orchestra::worker_prompt());
     }
-    args.extend(["--append-system-prompt".into(), prompt]);
-    // ICE: every tool call this `claude` makes is checked by its server
-    // first (`deck-server guard`, ADR 0009), in every permission mode.
-    if let Some(settings) = ice_settings_file() {
-        args.extend(["--settings".into(), settings]);
+    Start {
+        session: match session {
+            proto::Session::New(id) => provider::Session::New { id: id.into() },
+            proto::Session::Resume(id) => provider::Session::Resume {
+                id: id.into(),
+                native: id.into(),
+            },
+            proto::Session::ResumeAt(id, at) => provider::Session::ResumeAt {
+                id: id.into(),
+                native: id.into(),
+                at: at.into(),
+            },
+        },
+        cwd: std::env::current_dir().unwrap_or_default(),
+        model,
+        mode,
+        home: None,
+        program: None,
+        prompt: Some(prompt),
+        // ICE: every tool call this `claude` makes is checked by its server
+        // first (`deck-server guard`, ADR 0009), in every permission mode.
+        settings: ice_settings_file().map(Into::into),
+        bound: false,
+        kit: None,
+        args,
     }
-    let candidates: &[&str] = if cfg!(windows) {
-        &["claude", "claude.cmd"]
-    } else {
-        &["claude"]
-    };
+}
+
+/// The program: on Windows an npm install is `claude.cmd`.
+fn spawn(launch: &Launch) -> io::Result<Child> {
+    let mut candidates = vec![launch.program.clone()];
+    if cfg!(windows) && launch.program.extension().is_none() {
+        candidates.push(launch.program.with_extension("cmd"));
+    }
     let mut last = None;
     for program in candidates {
-        let mut command = crate::noninteractive_process::command(program);
+        let mut command = crate::noninteractive_process::command(&program);
         command
-            .args(&args)
+            .args(&launch.args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1140,9 +1187,11 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
             // No one can answer a git login prompt here: fail instead of waiting.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never");
-        // Subscription only: no API key or other provider to fall back to.
-        for var in deck_agent::meter::PROVIDER_ENV {
-            command.env_remove(var);
+        for (var, value) in &launch.env {
+            match value {
+                Some(value) => command.env(var, value),
+                None => command.env_remove(var),
+            };
         }
         crate::api::ask::with_artifact_tools(&mut command);
         match command.spawn() {
@@ -1151,7 +1200,7 @@ fn spawn_claude(host: &Host, session: proto::Session<'_>) -> io::Result<Child> {
             Err(err) => return Err(err),
         }
     }
-    Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "claude not found")))
+    Err(last.unwrap_or_else(|| io::Error::new(io::ErrorKind::NotFound, "program not found")))
 }
 
 /// Runs `claude` once, relaying its output until it exits.
@@ -1161,7 +1210,10 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
     let account = crate::api::accounts::login_email();
-    let mut child = spawn_claude(host, session)?;
+    let start = start_of(host, session);
+    let launch = host.adapter().launch(&start);
+    let launch = launch.map_err(|no| io::Error::other(no.message))?;
+    let mut child = spawn(&launch)?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take().expect("piped stdin");
@@ -1174,7 +1226,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     // Beside the reading: each of the two pipes may be full of a long line.
     let writer = {
         let (host, id) = (Arc::clone(host), id.to_string());
-        std::thread::spawn(move || host.start_stdin(stdin, &id, at.as_deref()))
+        std::thread::spawn(move || host.start_stdin(stdin, launch.lines, &id, at.as_deref()))
     };
 
     let errors = {
@@ -1187,8 +1239,8 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
             }
         })
     };
-    for line in BufReader::new(stdout).lines() {
-        let Ok(line) = line else { break };
+    let said = BufReader::new(stdout).lines().map_while(Result::ok);
+    for line in said.flat_map(|line| host.adapter().line(&line).rows) {
         match serde_json::from_str::<Value>(&line) {
             Ok(msg) if msg.is_object() => {
                 let confirmed = deck_agent::control_success_id(&msg).and_then(|id| {
@@ -1315,6 +1367,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         going_on: Mutex::default(),
         retired: AtomicBool::new(false),
         over: AtomicBool::new(false),
+        adapter: Mutex::new(Box::new(claude::Claude::default())),
     });
     println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
     // Before anybody else speaks for this chat.
@@ -1429,6 +1482,7 @@ mod tests {
             going_on: Mutex::default(),
             retired: AtomicBool::new(false),
             over: AtomicBool::new(false),
+            adapter: Mutex::new(Box::new(claude::Claude::default())),
         }
     }
 
