@@ -509,7 +509,8 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let own = shop.join(".claude/settings.local.json");
     std::fs::write(&own, local.to_string()).unwrap();
     std::fs::write(shop.join(".claude/.env"), spill("KEY")).unwrap();
-    let own_settings = files(&shop.join(".claude"));
+    let mut own_settings = files(&shop.join(".claude"));
+    own_settings.sort();
     open(&w, T, &cwd, "The queue stands still", None);
     let home = w.dir.join("home");
     let claude = home.join(".claude");
@@ -541,12 +542,15 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     for params in chosen {
         let job = finished(&t, t.export_start(&params).unwrap());
         let packs = pack::files_under(&w.dir.join("work")).unwrap();
+        let mut travelled = Vec::new();
         let mut seen = BTreeMap::new();
         for (_, path) in packs {
             let mut pack = pack::Reader::new(std::fs::File::open(path).unwrap()).unwrap();
             while let Some(entry) = pack.next_entry().unwrap() {
                 let body = pack.read_body(&entry).unwrap();
-                if entry.name.starts_with("wt/0/files/.claude/") {
+                if let Some(name) = entry.name.strip_prefix("wt/0/files/.claude/") {
+                    let text = String::from_utf8_lossy(&body).into_owned();
+                    travelled.push((name.to_string(), text));
                     continue;
                 }
                 assert!(!entry.name.contains(".env"), "{}", entry.name);
@@ -560,34 +564,10 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
         }
         if params["kind"] == "repo" {
             assert!(seen["repo.bundle"].contains("two"), "the history is there");
-            // To another machine, and gone from this one: a MOVE.
-            let there = w.dir.join("there");
-            let to = transfer::Transfer::new(transfer::Places {
-                work: there.join("work"),
-                claude_home: there.join(".claude"),
-                worktrees: there.join("worktrees"),
-                removable: None,
-            });
-            let read = json!({ "job": job, "offset": 0, "length": transfer::MAX_CHUNK });
-            let all = t.export_read(&read).unwrap();
-            assert_eq!(all["eof"], true);
-            let moved = there.join("shop");
-            let start = json!({ "kind": "repo", "path": moved });
-            let import = to.import_start(&start).unwrap();
-            let put = json!({ "job": import["job"], "offset": 0, "data": all["data"] });
-            to.import_write(&put).unwrap();
-            let size = t.status(&job).unwrap()["size"].clone();
-            let commit = json!({ "job": import["job"], "size": size, "on_conflict": "skip" });
-            to.import_commit(&commit).unwrap();
-            finished(&to, import);
-            finished(&t, t.remove_start(&params).unwrap());
-            assert!(!shop.exists());
-            assert_eq!(
-                files(&moved.join(".claude")),
-                own_settings,
-                "they arrive whole"
-            );
-            assert!(!moved.join(".env").exists());
+            // How they are laid down is tested with the transfer itself: an
+            // import goes into the real home folder, which no test touches.
+            travelled.sort();
+            assert_eq!(travelled, own_settings, "they go whole");
         } else {
             assert!(!seen.is_empty(), "{params}");
         }
