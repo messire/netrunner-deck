@@ -45,13 +45,19 @@
 //! `wait_until`, in ms): the `deck.accounts.switched` event connected Decks
 //! pick up with the list.
 
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use deck_accounts::autoswitch::{self, AutoSwitch};
+use deck_accounts::provider_accounts::{self, Account, ProviderAccounts};
+use deck_accounts::slots::{self, Slots};
 use deck_accounts::{now_ms, Accounts, Curl};
+use deck_agent::provider::{self, catalog, codex, gemini, Ask, Probe, ProbeEnv, Ran};
 use serde_json::{json, Value};
+
+use super::opt_in::{unknown, Refused};
 
 const PREFIX: &str = "deck.accounts.";
 
@@ -66,6 +72,282 @@ fn accounts() -> &'static Accounts<Curl> {
 fn auto() -> &'static AutoSwitch {
     static AUTO: OnceLock<AutoSwitch> = OnceLock::new();
     AUTO.get_or_init(|| AutoSwitch::new(&accounts().paths().store))
+}
+
+/// Codex' accounts, each in a folder of its own.
+pub(crate) fn codex_slots() -> &'static Slots {
+    static SLOTS: OnceLock<Slots> = OnceLock::new();
+    SLOTS.get_or_init(|| {
+        let program = slots::Codex {
+            program: Box::new(|| program(provider::CODEX, "codex")),
+        };
+        Slots::codex(&accounts().paths().store, Box::new(program))
+    })
+}
+
+/// The program of a provider: the one the user named, else `name` on the PATH.
+pub(crate) fn program(provider: &str, name: &str) -> PathBuf {
+    let file = crate::config::config_dir().join("providers.json");
+    let file: Option<catalog::File> = std::fs::read(file)
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok());
+    let named = file.and_then(|f| f.providers.get(provider)?.program.clone());
+    named.unwrap_or_else(|| {
+        // What npm installs on Windows is a `.cmd`, which is not found by its bare name.
+        let names = match cfg!(windows) {
+            true => vec![format!("{name}.exe"), format!("{name}.cmd")],
+            false => vec![name.to_string()],
+        };
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let all = std::env::split_paths(&path).flat_map(|d| names.iter().map(move |n| d.join(n)));
+        let found = all.into_iter().find(|p| p.is_file());
+        found.unwrap_or_else(|| name.into())
+    })
+}
+
+/// Antigravity keeps one login for the user of the machine and does not name
+/// it, so Google has one account here, whoever it is: never two, and no work
+/// under a data class.
+const GOOGLE: &str = "gemini:machine";
+const GOOGLE_LOGIN: &str =
+    "Google's login is the one of this machine's user: run `agy login` or `agy logout` there";
+
+/// That account as the last look showed it; `None`: no look, or no program.
+fn google() -> std::sync::MutexGuard<'static, Option<Account>> {
+    static GOOGLE: Mutex<Option<Account>> = Mutex::new(None);
+    GOOGLE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The accounts of every provider here, Claude's among them.
+pub(crate) fn provider_accounts() -> Result<Vec<Account>, String> {
+    let mut all = provider_accounts::claude(accounts(), auto(), now_ms())?;
+    all.extend(codex_slots().list()?);
+    all.extend(google().clone());
+    Ok(all)
+}
+
+/// The account a program names by its e-mail, by the id that stands in
+/// policies; `None`: not known, or two have it.
+#[allow(dead_code)] // Called where `deck.providers.*` is answered.
+pub(crate) fn account_id(provider: &str, email: &str) -> Option<String> {
+    match provider {
+        provider::CLAUDE => accounts().id_of(email),
+        provider::CODEX => codex_slots().id_of(email),
+        provider::GEMINI => Some(GOOGLE.into()),
+        _ => None,
+    }
+}
+
+/// Runs a provider's program for a look, with the login in that folder.
+pub(crate) type Run<'a> = &'a dyn Fn(&Ask, Option<&Path>) -> Result<Ran, String>;
+
+/// A look at the program of a provider whose accounts are kept here; what it
+/// shows of each account is kept. The answer is that of the account new
+/// sessions take.
+#[allow(dead_code)] // Called where `deck.providers.*` is answered.
+pub(crate) fn look(provider: &str, program: &Path, run: Run) -> Option<Probe> {
+    let probe = |home: Option<PathBuf>| {
+        let run = |ask: &Ask| run(ask, home.as_deref());
+        codex::look(&ProbeEnv {
+            program: program.into(),
+            home: home.clone(),
+            now_ms: now_ms(),
+            run: &run,
+        })
+    };
+    match provider {
+        provider::CODEX => {}
+        provider::GEMINI => return Some(look_at_google(program, run)),
+        _ => return None,
+    }
+    let slots = codex_slots();
+    let active = slots.active();
+    let mut shown = None;
+    for account in slots.list().unwrap_or_default() {
+        let is_active = active.as_ref() == Some(&account.id);
+        if !account.signed_in {
+            continue;
+        }
+        let (probe, limits) = probe(slots.home(&account.id));
+        // Not found out: what was seen before stands.
+        if probe.signed_in != provider::Able::Unknown {
+            if let Err(err) = slots.seen(&account.id, seen_of(&probe, &limits)) {
+                tracing::warn!(%err, "a provider's account cannot be noted");
+            }
+        }
+        if is_active {
+            shown = Some(probe);
+        }
+    }
+    Some(shown.unwrap_or_else(|| {
+        let mut none = probe(None).0;
+        if none.installed {
+            none.signed_in = provider::Able::No {
+                why: "no account of it is signed in here".into(),
+            };
+        }
+        none
+    }))
+}
+
+fn look_at_google(program: &Path, run: Run) -> Probe {
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
+    let settings = home.map(|h| Path::new(&h).join(gemini::SETTINGS));
+    let settings = settings.and_then(|f| std::fs::read_to_string(f).ok());
+    let env = ProbeEnv {
+        program: program.into(),
+        home: None,
+        now_ms: now_ms(),
+        run: &|ask: &Ask| run(ask, None),
+    };
+    let probe = gemini::look(&env, settings.as_deref());
+    *google() = probe.installed.then(|| google_of(&probe));
+    probe
+}
+
+fn google_of(probe: &Probe) -> Account {
+    let seen = seen_of(probe, &codex::Limits::default());
+    Account {
+        id: GOOGLE.into(),
+        provider: provider::GEMINI.into(),
+        title: "Google".into(),
+        plan: None,
+        active: true,
+        signed_in: seen.signed_in,
+        billing: seen.billing,
+        billing_why: seen.billing_why,
+        limit: seen.limit,
+        windows: seen.windows,
+        at_ms: seen.at_ms,
+    }
+}
+
+fn seen_of(probe: &Probe, limits: &codex::Limits) -> slots::Seen {
+    use provider_accounts::{Billing, Limit, Window};
+    slots::Seen {
+        signed_in: probe.signed_in == provider::Able::Yes,
+        plan: limits.plan().map(str::to_string),
+        billing: match probe.billing {
+            provider::Billing::Confirmed => Billing::Confirmed,
+            provider::Billing::Local => Billing::Local,
+            provider::Billing::Unknown => Billing::Unknown,
+            provider::Billing::Refused => Billing::Refused,
+        },
+        billing_why: probe.billing_why.clone(),
+        limit: match probe.limit {
+            provider::Limit::HasRoom => Limit::HasRoom,
+            provider::Limit::UsedUp { until_ms } => Limit::UsedUp { until_ms },
+            provider::Limit::NotKnown => Limit::NotKnown,
+        },
+        windows: limits
+            .windows()
+            .iter()
+            .map(|w| Window {
+                name: w.name(),
+                used: Some(w.used),
+                until_ms: w.until_ms,
+            })
+            .collect(),
+        at_ms: Some(probe.at_ms),
+    }
+}
+
+/// A session on this account of another provider than Claude was refused at its
+/// limit; Claude's go to [`limit_reached`].
+#[allow(dead_code)] // The host's track calls it.
+pub(crate) fn provider_limit(account: &str, until_ms: Option<u64>) {
+    if account == GOOGLE {
+        // (Until the next look: when it is over it does not say.)
+        if let Some(google) = google().as_mut() {
+            google.limit = provider_accounts::Limit::UsedUp { until_ms };
+        }
+        return;
+    }
+    if let Err(err) = codex_slots().used_up(account, until_ms) {
+        tracing::warn!(%err, "a provider's limit cannot be noted");
+    }
+}
+
+/// `f` ends the programs that may not work under the account it is given,
+/// before the machine's login becomes that account; if it fails, the login
+/// stays. It must not ask for the accounts: they are locked meanwhile.
+#[allow(dead_code)] // The host's track sets it.
+pub(crate) fn before_login_changes(f: fn(&str) -> Result<(), String>) {
+    accounts().before_login_changes(Box::new(f));
+}
+
+static NEWS: OnceLock<fn()> = OnceLock::new();
+
+/// `f` is called once when another account became the login or one can be used
+/// again (a reset, a sign-in), whoever did it: what waits for an account looks
+/// again. Without it nothing is asked beyond AUTO-SWITCH's own needs.
+#[allow(dead_code)] // The tasks' track sets it.
+pub(crate) fn on_news(f: fn()) {
+    let _ = NEWS.set(f);
+    wake();
+}
+
+fn tell_news() {
+    static LAST: Mutex<Vec<Account>> = Mutex::new(Vec::new());
+    let Some(tell) = NEWS.get() else { return };
+    let Ok(now) = provider_accounts() else { return };
+    let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+    let news = provider_accounts::news(&last, &now);
+    *last = now;
+    drop(last);
+    if news {
+        tell();
+    }
+}
+
+/// `deck.providers.accounts`, `.signin.*` and `.signout`.
+#[allow(dead_code)] // Called where `deck.providers.*` is answered.
+pub(crate) fn provider_method(method: &str, params: &Value) -> Result<Value, Refused> {
+    let text = |key: &str| {
+        let value = params.get(key).and_then(Value::as_str);
+        value.ok_or_else(|| ("invalid_params", format!("{key} is required")))
+    };
+    let failed = |e: String| ("accounts_error", e);
+    let list = || {
+        let accounts = provider_accounts().map_err(failed)?;
+        Ok(json!(provider_accounts::List { accounts }))
+    };
+    match method {
+        "accounts" => list(),
+        "signin.start" => match text("provider")? {
+            provider::CODEX => {
+                let account = params.get("account").and_then(Value::as_str);
+                codex_slots()
+                    .sign_in(account)
+                    .map(|at| json!(at))
+                    .map_err(failed)
+            }
+            // Its code is pasted into the program, and the login is the whole user's.
+            provider::GEMINI => Err(("unsupported", GOOGLE_LOGIN.into())),
+            other => Err(("invalid_params", format!("{other} is not signed in here"))),
+        },
+        "signin.status" => {
+            let at = codex_slots().signing_in(text("job")?).map_err(failed)?;
+            // A new account is news for what waits for one.
+            if at.state == provider_accounts::At::Done {
+                wake();
+            }
+            Ok(json!(at))
+        }
+        "signin.cancel" => {
+            codex_slots().cancel(text("job")?).map_err(failed)?;
+            Ok(json!({ "ok": true }))
+        }
+        "signout" => {
+            let account = text("account")?;
+            if account == GOOGLE {
+                return Err(("unsupported", GOOGLE_LOGIN.into()));
+            }
+            codex_slots().sign_out(account).map_err(failed)?;
+            list()
+        }
+        other => Err(unknown("deck.providers.", other)),
+    }
 }
 
 /// The reply line for a `deck.accounts.*` or `deck.repos.list` request;
@@ -305,6 +587,7 @@ fn check() {
         }
     };
     let continued = tell_agents();
+    tell_news();
     let Some(event) = decision.event(now_ms(), continued) else {
         return;
     };
@@ -352,4 +635,48 @@ fn chosen_by_user(changed: deck_accounts::Changed) -> Value {
         wake();
     }
     changed.result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn google_is_one_account_that_is_not_signed_in_or_out_here() {
+        let ran = |code, out: &str| Ran {
+            code: Some(code),
+            out: out.into(),
+            err: String::new(),
+        };
+        let run = |ask: &Ask, home: Option<&Path>| {
+            assert!(home.is_none());
+            Ok(match ask.args[0].as_str() {
+                "--version" => ran(0, "agy 1.6.5"),
+                "login" => ran(1, ""),
+                _ => ran(0, ""),
+            })
+        };
+        let of = |all: Vec<Account>| all.into_iter().filter(|a| a.id == GOOGLE).count();
+        for _ in 0..2 {
+            assert!(
+                look(provider::GEMINI, Path::new("agy"), &run)
+                    .unwrap()
+                    .installed
+            );
+            assert_eq!(of(google().clone().into_iter().collect()), 1);
+        }
+        assert!(!google().as_ref().unwrap().signed_in);
+        provider_limit(GOOGLE, None);
+        let limit = google().as_ref().unwrap().limit.clone();
+        assert_eq!(limit, provider_accounts::Limit::UsedUp { until_ms: None });
+        let no = |method, params| provider_method(method, &params).unwrap_err().0;
+        assert_eq!(
+            no("signin.start", json!({ "provider": "gemini" })),
+            "unsupported"
+        );
+        assert_eq!(no("signout", json!({ "account": GOOGLE })), "unsupported");
+        let gone = |_: &Ask, _: Option<&Path>| Err("not found".to_string());
+        look(provider::GEMINI, Path::new("agy"), &gone).unwrap();
+        assert!(google().is_none());
+    }
 }

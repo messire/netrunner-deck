@@ -1092,3 +1092,29 @@ fn settings_round_trip_and_normalize() {
     );
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[test]
+fn every_account_is_confirmed_and_what_is_not_known_is_not_used_up() {
+    let w = World::new();
+    w.full("a", T0 + HOUR);
+    w.plan("b", |p| p.fails = Some((500, None)));
+    w.settings(|s| s.enabled = false);
+    w.limit("c", None);
+    let shown = || crate::provider_accounts::claude(&w.accounts, &w.auto, w.now()).unwrap();
+    let all = shown();
+    assert_eq!(all.len(), 3);
+    for a in &all {
+        assert_eq!(a.billing, crate::provider_accounts::Billing::Confirmed);
+        assert!(a.id.starts_with("claude:") && a.id.len() > 7 && !a.id.contains('@'));
+    }
+    let full = Limit::UsedUp {
+        until_ms: Some(T0 + HOUR + 1000),
+    };
+    assert_eq!(all[0].limit, full);
+    assert_eq!(all[1].limit, Limit::NotKnown);
+    // Its figures show room, but a session was refused, till when is not said.
+    assert_eq!(all[2].limit, Limit::UsedUp { until_ms: None });
+    // The reset has come: asked anew, there is room.
+    w.sleep(HOUR + 2 * MIN);
+    assert_eq!(shown()[0].limit, Limit::HasRoom);
+}
