@@ -509,7 +509,8 @@ it("the module names the connector's tools that write as the user, not a draft o
 describe("the bridge's own phrases", () => {
   const ID = "C1-1.1";
   const at = (name) => join(dir, "state", "tasks", name);
-  const marks = (word) => readdirSync(at("")).filter((name) => name.startsWith(`${ID}.${word}`));
+  // A `.tmp` is a mark being written: it counts for nothing (store.mjs).
+  const marks = (word) => readdirSync(at("")).filter((name) => name.startsWith(`${ID}.${word}`) && !name.endsWith(".tmp"));
   const kept = (name) => JSON.parse(readFileSync(at(`${ID}.${name}`), "utf8"));
   const looks = (n) => { const end = deck.looks + n; return until("more looks", () => deck.looks >= end); };
   /** The programs' clock goes on by this much; `timeouts` run faster by that factor. */
