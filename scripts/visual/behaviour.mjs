@@ -571,7 +571,8 @@ await run("terminal-theme-switch", { storage: TERM }, async (t) => {
 const html = (t) => t.page.evaluate(() => ({ theme: document.documentElement.dataset.theme, mode: document.documentElement.dataset.mode }));
 const stored = (t) => t.page.evaluate(() => { try { return JSON.parse(localStorage.getItem("deck.appearance")); } catch { return null; } });
 const group = (n) => `.prefs .ui-choice >> nth=${n}`;
-const radio = (n, i) => `${group(n)} >> [role=radio] >> nth=${i}`;
+/** A choice by its name: what else a group offers, and in which order, does not matter. */
+const radio = (n, name) => `${group(n)} >> [role=radio]:has-text("${name}")`;
 /** Where the keyboard is: the radio's group (0 theme, 1 mode, 2 lexicon) and label; the section shown. */
 const where = (t) => t.page.evaluate(() => {
   const a = document.activeElement;
@@ -599,7 +600,7 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
   await t.page.evaluate(() => { window.__prefs = document.querySelector(".prefs"); window.__term = document.querySelector(".xterm"); });
   const h0 = await html(t);
   check("appearance: defaults are Netrunner, dark", h0.theme === "netrunner" && h0.mode === "dark", JSON.stringify(h0));
-  const states = await t.page.locator(radio(1, 0)).evaluateAll(() => [...document.querySelectorAll(".prefs .ui-choice")[1].children].map((b) => `${b.textContent}:${b.getAttribute("aria-checked")}:${b.getAttribute("aria-disabled") ?? ""}:${b.tabIndex}`));
+  const states = await t.page.locator(radio(1, "DARK")).evaluateAll(() => [...document.querySelectorAll(".prefs .ui-choice")[1].children].map((b) => `${b.textContent}:${b.getAttribute("aria-checked")}:${b.getAttribute("aria-disabled") ?? ""}:${b.tabIndex}`));
   check("appearance: Netrunner offers Dark; Light and System are disabled, one tab stop", JSON.stringify(states) === JSON.stringify(["DARK:true::0", "LIGHT:false:true:-1", "SYSTEM:false:true:-1"]), JSON.stringify(states));
 
   // Lexicon by keyboard: focus the checked one, ArrowRight.
@@ -611,8 +612,8 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
   check("appearance (keyboard): Deck Config and the terminal are the same nodes", w.prefs && w.term, JSON.stringify(w));
   check("appearance (keyboard): only the lexicon is stored as changed", JSON.stringify(await stored(t)) === JSON.stringify({ v: 1, theme: "netrunner", mode: "dark", lexicon: "standard" }), JSON.stringify(await stored(t)));
 
-  // Theme by mouse: the fixture, the last one.
-  const fixture = `${group(0)} >> [role=radio] >> nth=-1`;
+  // Theme by mouse: the fixture.
+  const fixture = radio(0, "TEST FIXTURE");
   await t.page.click(fixture); await t.settle();
   w = await where(t);
   const h1 = await html(t);
@@ -632,7 +633,7 @@ await run("appearance-settings", { storage: TERM }, async (t) => {
   check("appearance: System follows the OS while Deck runs", sysLight.mode === "light" && sysDark.mode === "dark" && w.text === "SYSTEM" && w.checked === "true", JSON.stringify([sysLight, sysDark, w]));
 
   // Back to Netrunner (Dark only): System is kept as the choice, the line says what is shown.
-  await t.page.click(radio(0, 0)); await t.settle();
+  await t.page.click(radio(0, "NETRUNNER")); await t.settle();
   const note = await t.page.locator(`${group(1)} >> xpath=following-sibling::span[1]`).textContent();
   const s1 = await stored(t);
   check("appearance: a family without the stored mode shows its own and keeps the choice", (await html(t)).theme === "netrunner" && (await html(t)).mode === "dark" && s1.mode === "system" && s1.lexicon === "standard" && /SYSTEM is not available for NETRUNNER — showing DARK/.test(note ?? ""), JSON.stringify([s1, note]));
@@ -665,8 +666,8 @@ await run("appearance-settings-chat", { storage: CHAT }, async (t) => {
   await t.page.click(".chat-row textarea"); await t.page.keyboard.type("a draft not sent"); await t.settle();
   await openOptics(t);
   await t.page.evaluate(() => { window.__prefs = document.querySelector(".prefs"); window.__chat = document.querySelector(".chat-log"); });
-  await t.page.click(radio(2, 1)); await t.settle();
-  await t.page.click(radio(0, 1)); await t.settle();
+  await t.page.click(radio(2, "STANDARD")); await t.settle();
+  await t.page.click(radio(0, "ZEN")); await t.settle();
   const w = await where(t);
   check("appearance: a chat is the same node through lexicon and theme switches", w.chat && w.prefs && w.section === "APPEARANCE", JSON.stringify(w));
   await t.page.keyboard.press("Escape"); await t.settle();
