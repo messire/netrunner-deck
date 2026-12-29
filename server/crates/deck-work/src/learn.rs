@@ -134,6 +134,18 @@ pub struct Call {
 }
 
 impl Call {
+    /// Its `did` is a command that ran, not the input of another tool.
+    fn shell(&self) -> bool {
+        let shells = [
+            "Bash",
+            "PowerShell",
+            "shell",
+            "exec_command",
+            "run_shell_command",
+        ];
+        shells.contains(&self.tool.as_str())
+    }
+
     /// Its answer was written by others: a page, a server, a ticket.
     pub fn outside(&self) -> bool {
         let fetches = [
@@ -202,13 +214,14 @@ pub fn material(
         } else {
             ""
         };
-        let (did, said) = (cut(&c.did, ANSWER), cut(&c.said, ANSWER));
+        // Cleaned before it is cut: half a key is no shape any more.
+        let short = |text: &str| cut(&clean(text, secrets), ANSWER);
+        let (did, said) = (short(&c.did), short(&c.said));
         text += &format!(
             "[{}/{}] {} ({end}{from})\n{did}\n=> {said}\n",
             c.at.session, c.at.tool_use_id, c.tool
         );
     }
-    // Cleaned before it is cut: half a key is no shape any more.
     cut(&clean(&text, secrets), ALL)
 }
 
@@ -227,8 +240,9 @@ pub fn answer(text: &str) -> Result<Option<Extracted>, String> {
 pub struct Ground<'a> {
     /// The calls of this one task.
     pub calls: &'a [Call],
-    /// Its project: the widest an item of it may be for.
-    pub scope: Option<&'a str>,
+    /// Its project: the widest an item of it may be for. Without one its
+    /// source, `task/<id>`: it is for nothing else until the user widens it.
+    pub scope: &'a str,
     /// Material a person chose has no calls: its steps stay a draft until
     /// that person confirms them or a later task has carried them out.
     pub by_hand: bool,
@@ -280,8 +294,8 @@ impl Ground<'_> {
                 "the step \"{named}\" names a call that did not end well"
             ));
         }
-        let command = step.command.as_deref().unwrap_or("").trim();
-        if command != call.did.trim() {
+        let command = step.command.as_deref().map(str::trim);
+        if command != call.shell().then(|| call.did.trim()) {
             return Err(format!("the step \"{named}\" is not what its call did"));
         }
         Ok(step.clone())
@@ -304,7 +318,8 @@ pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
             ground
                 .calls
                 .iter()
-                .any(|c| c.ok == Some(true) && c.did.contains(line))
+                .filter(|c| c.ok == Some(true) && c.shell())
+                .any(|c| c.did.lines().any(|l| l.trim() == line))
         };
         let mut lines = script.lines().map(str::trim);
         let own = |l: &&str| !l.is_empty() && !l.starts_with('#') && !ran(l);
@@ -337,8 +352,9 @@ pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
     let mut found = Extracted {
         title: found.title,
         item: Learned {
-            // Never wider than where it was seen; nobody but the user widens it.
-            scope: ground.scope.map(str::to_string).or(item.scope),
+            // Never wider than where it was seen, whatever the model says;
+            // nobody but the user widens it.
+            scope: Some(ground.scope.into()),
             facts,
             hypotheses,
             steps,
@@ -503,7 +519,7 @@ mod tests {
             f,
             &Ground {
                 calls: &calls,
-                scope: Some("app-1"),
+                scope: "app-1",
                 by_hand: false,
                 secrets: &[],
             },
@@ -566,9 +582,28 @@ mod tests {
         assert!(
             refused(&|i| i.script = Some("queue drain\nqueue wipe".into())).contains("not run")
         );
+        // A part of a line that ran, and what was only written into a file.
+        assert!(refused(&|i| i.script = Some("queue".into())).contains("not run"));
+        let mut calls = calls();
+        calls.push(call("5", "Write", "queue wipe", "", true));
+        let ground = Ground {
+            calls: &calls,
+            scope: "app-1",
+            by_hand: false,
+            secrets: &[],
+        };
+        let mut f = found();
+        f.item.script = Some("queue wipe".into());
+        assert!(check(f, &ground).unwrap_err().contains("not run"));
+        let mut f = found();
+        f.item.steps = vec![step("x", "queue wipe", "5")];
+        assert!(check(f, &ground).unwrap_err().contains("not what"));
+        // The model has no say in where it holds.
         let mut f = found();
         f.item.script = Some("#!/bin/sh\nqueue drain\n".into());
-        assert!(checked(f).is_ok());
+        f.item.scope = Some("other".into());
+        let good = checked(f).unwrap();
+        assert_eq!(good.item.scope.as_deref(), Some("app-1"));
     }
 
     #[test]
@@ -620,6 +655,13 @@ mod tests {
             true,
         )];
         let text = material("Mend it", &[], &calls, &secrets);
+        // One that lies across the cut.
+        for at in 480..520 {
+            let long = format!("{} hunter2hunter2 {}", "x".repeat(at), "y".repeat(9000));
+            let calls = [call("1", "Read", &long, &long, true)];
+            let text = material("Mend it", &[], &calls, &secrets);
+            assert!(!text.contains("hunt") && !text.contains("er2 "), "{at}");
+        }
         assert!(!text.contains("hunter2") && text.contains("[s/1] Bash (ok)") && text.len() < 4000);
         assert_eq!(
             answer("```json\n{\"title\": \"\", \"item\": {}}\n```"),

@@ -178,9 +178,10 @@ impl Live {
         items
     }
 
-    /// The content of an item as it is on this machine, for a kit: an MCP
-    /// server with its keys, paths as they are here. Never for a reply.
-    pub fn content(&self, projects: &[Repo], id: &str) -> Option<Content> {
+    /// The content of an item as it is on this machine, for a kit, and its hash
+    /// as the index gives it: an MCP server with its keys, which are not in the
+    /// hash, and paths as they are here. Never for a reply.
+    pub fn content(&self, projects: &[Repo], id: &str) -> Option<(String, Content)> {
         for scope in self.scopes(projects) {
             let mut all = harness_sync::objects_in(&scope);
             all.extend(
@@ -189,11 +190,12 @@ impl Live {
                     .iter()
                     .flat_map(crate::harness_clients::objects),
             );
-            if let Some((_, c)) = all.into_iter().find(|(o, _)| id_of(o) == id) {
-                return Some(match c {
+            if let Some((o, c)) = all.into_iter().find(|(o, _)| id_of(o) == id) {
+                let c = match c {
                     Content::Json(v) => Content::Json(harness_sync::tokens_in(&v, &scope.tokens)),
                     c => c,
-                });
+                };
+                return Some((o.hash, c));
             }
         }
         None
@@ -253,14 +255,11 @@ impl Index for Here<'_> {
         let disk = self.live.items(self.projects);
         let item = disk.iter().find(|i| i.id == id).filter(|i| may(i))?;
         let there = there(disk.iter().filter(|i| may(i)));
-        let (text, files) = match self.live.content(self.projects, id)? {
-            Content::Json(v) => {
-                let v = harness_sync::mcp_public(&v);
-                (
-                    serde_json::to_string_pretty(&v).unwrap_or_default(),
-                    Vec::new(),
-                )
-            }
+        let (text, files) = match self.live.content(self.projects, id)?.1 {
+            // Arguments, addresses and settings may hold a key: its program or
+            // its host is all that is said.
+            _ if plain_kind(&item.kind) == "mcp" => (item.about.clone(), Vec::new()),
+            Content::Json(_) => return None,
             Content::Files(files) => {
                 let main = main_file(&files)?;
                 let text = String::from_utf8_lossy(&files[&main]).into_owned();
@@ -328,7 +327,24 @@ fn item_of(o: &Obj, content: &Content) -> Item {
         .map(|server| format!("mcp/{server}"))
         .collect();
     let mut about = o.description.clone().unwrap_or_default();
-    if let Content::Json(server) = content {
+    let toml = |files: &BTreeMap<String, Vec<u8>>| {
+        // One table of Codex's settings: the two plain values this asks for.
+        let text = String::from_utf8_lossy(&files[&main_file(files)?]).into_owned();
+        let value = |key: &str| {
+            let mut lines = text.lines().filter_map(|l| l.split_once('='));
+            let (_, v) = lines.find(|(k, _)| k.trim() == key)?;
+            let v = v.trim().strip_prefix(['"', '\''])?;
+            Some(v.split(['"', '\'']).next()?.replace("\\\\", "\\"))
+        };
+        Some(serde_json::json!({ "command": value("command"), "url": value("url") }))
+    };
+    let server = match content {
+        Content::Json(server) => Some(server.clone()),
+        Content::Files(files) if plain_kind(&o.kind) == "mcp" => toml(files),
+        Content::Files(_) => None,
+    };
+    if let Some(server) = server {
+        about = "MCP server".into();
         // The arguments may hold a key: only the program or the host is named.
         if let Some(command) = server["command"].as_str() {
             needs.push(format!("program/{command}"));
@@ -336,7 +352,7 @@ fn item_of(o: &Obj, content: &Content) -> Item {
             about = format!("MCP server, started with {name}");
         } else if let Some(url) = server["url"].as_str() {
             let host = url.split("://").nth(1).unwrap_or("");
-            let host = host.split(['/', '?']).next().unwrap_or("");
+            let host = host.split(['/', '?', '#']).next().unwrap_or("");
             let host = host.rsplit('@').next().unwrap_or("");
             about = format!("MCP server at {host}");
         }
@@ -711,6 +727,21 @@ mod tests {
         assert_eq!(is("user/mcp/web").works, Works::NotTried);
         assert_eq!(is("user/mcp/web").item.about, "MCP server at docs.example");
         assert!(!serde_json::to_string(&mcp).unwrap().contains("SECRET"));
+        home.write(
+            ".codex/config.toml",
+            "[mcp_servers.own]\ncommand = \"own-server\"\nargs = [\"--key\", \"SECRET\"]\n",
+        );
+        for (id, text) in [
+            ("user/mcp/docs", "MCP server, started with no-such-program"),
+            ("user/mcp/web", "MCP server at docs.example"),
+            ("user/codex-mcp/own", "MCP server, started with own-server"),
+        ] {
+            let whole = index.get(id, &|_| true).unwrap();
+            assert_eq!(whole.text, text);
+            assert!(!serde_json::to_string(&whole).unwrap().contains("SECRET"));
+        }
+        let (hash, _) = live.content(&[], "user/mcp/docs").unwrap();
+        assert_eq!(hash, is("user/mcp/docs").item.hash);
         let whole = index.get("user/skill/sql-review", &|_| true).unwrap();
         assert!(whole.text.contains("The body of sql-review."));
         // Without the right to the server it is as if there were none.

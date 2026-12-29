@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{json, Value};
 
 use crate::item::{Body, Kind, Origin, Role, Version};
-use crate::ops::{call, By};
+use crate::ops::{call, Agent, By};
 use crate::resolve::{assign, resolved};
 use crate::store::{Catalogue, Error, Put};
 use crate::{builtin, Disk};
@@ -37,7 +37,10 @@ impl Drop for Dir {
 }
 
 fn agent(task: &str) -> By {
-    By::Agent(Some(task.into()))
+    By::Agent(Agent {
+        task: Some(task.into()),
+        ..Default::default()
+    })
 }
 
 fn ask(all: &Disk, by: &By, method: &str, params: Value) -> Result<Value, Error> {
@@ -399,4 +402,90 @@ fn an_edit_is_made_on_the_version_that_was_open() {
     );
     let moved = Err(Error::Conflict { revision: 3 });
     assert_eq!(ask(&all, &By::User, "edit", old), moved);
+}
+
+#[test]
+fn an_agent_reads_and_copies_only_what_it_could_be_given() {
+    let dir = Dir::new();
+    let all = dir.open();
+    builtin::install(&all, 1).unwrap();
+    let made = json!({"id": "a", "role": {"purpose": "secret of t1"}});
+    ask(&all, &agent("t1"), "create", made).unwrap();
+    let scoped = json!({"id": "p", "role": {"purpose": "p", "scope": "app-1"}});
+    user(&all, "create", scoped);
+    // A version that waits, on a role everybody has.
+    let edit = json!({"id": "critic", "revision": 1, "role": {"purpose": "secret of t1"}});
+    ask(&all, &agent("t1"), "edit", edit).unwrap();
+    let of = |project: Option<&str>, hidden| {
+        By::Agent(Agent {
+            task: Some("t2".into()),
+            project: project.map(Into::into),
+            hidden,
+        })
+    };
+    let (here, there) = (of(Some("app-1"), false), of(Some("app-2"), false));
+    let count = |by: &By| {
+        let list = ask(&all, by, "list", json!({})).unwrap();
+        list["roles"].as_array().unwrap().len()
+    };
+    let every = builtin::IDS.len();
+    assert_eq!((count(&here), count(&there)), (every + 1, every));
+    assert_eq!(count(&of(Some("app-1"), true)), 0);
+    assert_eq!(count(&By::User), every + 2);
+    for (id, by) in [("a", &here), ("p", &there), ("critic", &of(None, true))] {
+        for (method, params) in [
+            ("show", json!({"id": id})),
+            ("export", json!({"id": id})),
+            ("diff", json!({"id": id, "from": 1, "to": 1})),
+            ("clone", json!({"id": id, "as": "mine"})),
+            ("edit", json!({"id": id, "revision": 1, "role": {}})),
+            ("pin", json!({"id": id, "revision": 1})),
+        ] {
+            assert_eq!(
+                ask(&all, by, method, params),
+                Err(Error::Missing),
+                "{method} {id}"
+            );
+        }
+    }
+    let second = json!({"id": "critic", "version": 2, "as": "mine"});
+    assert_eq!(
+        ask(&all, &here, "show", second.clone()),
+        Err(Error::Missing)
+    );
+    assert_eq!(ask(&all, &here, "clone", second), Err(Error::Missing));
+    let critic = ask(&all, &here, "show", json!({"id": "critic"})).unwrap();
+    assert!(!critic.to_string().contains("secret"));
+    assert_eq!(critic["versions"].as_array().unwrap().len(), 1);
+    assert!(ask(&all, &here, "clone", json!({"id": "p", "as": "mine"})).is_ok());
+}
+
+#[test]
+fn an_agent_without_a_task_owns_nothing() {
+    let dir = Dir::new();
+    let all = dir.open();
+    let nobody = By::Agent(Agent::default());
+    let made = json!({"id": "a", "role": {"purpose": "p"}});
+    ask(&all, &nobody, "create", made).unwrap();
+    for (method, params) in [
+        ("delete", json!({"id": "a", "revision": 1})),
+        ("archive", json!({"id": "a", "revision": 1})),
+        ("edit", json!({"id": "a", "revision": 1, "role": {}})),
+    ] {
+        assert!(ask(&all, &nobody, method, params).is_err(), "{method}");
+    }
+    assert_eq!(all.get(Kind::Role, "a").unwrap().revision, 1);
+}
+
+#[test]
+fn another_tasks_import_stays_as_it_was() {
+    let dir = Dir::new();
+    let all = dir.open();
+    user(&all, "create", json!({"id": "a", "role": {"purpose": "p"}}));
+    let file = user(&all, "export", json!({"id": "a"}));
+    let import = json!({"role": file, "as": "b"});
+    ask(&all, &agent("t1"), "import", import).unwrap();
+    let edit = json!({"id": "b", "revision": 1, "role": {"purpose": "q"}});
+    assert_eq!(ask(&all, &agent("t2"), "edit", edit), Err(Error::Missing));
+    assert!(assign(&all, "b", Some("t1"), None).is_ok());
 }

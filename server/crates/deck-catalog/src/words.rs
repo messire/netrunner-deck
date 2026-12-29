@@ -19,7 +19,7 @@ pub const ROLE: &str = "usage: deck-server role <command>
   pin ID --revision N [--off]           no automatic change any more
   archive ID --revision N [--off]       nobody can choose it; its history and running work stay
   delete ID --revision N                only what nothing refers to
-  rollback ID --version N --revision N  that version counts again
+  rollback ID --version N --revision N  that version counts again, under its parents as they are now
 --revision: the one you saw in `show`; if somebody was faster, it is a conflict.";
 
 fn number(what: &str, text: &str) -> Result<Value, String> {

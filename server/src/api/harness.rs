@@ -58,7 +58,16 @@ pub(crate) fn live() -> &'static Live {
 /// Nothing while there is a policy: `deck.policy.*` does not decide about
 /// items yet, and a file that limits must not be passed over.
 fn may(_: &Item) -> bool {
-    !crate::config::config_dir().join("policy.json").exists()
+    !hidden()
+}
+
+pub(crate) fn hidden() -> bool {
+    crate::config::config_dir().join("policy.json").exists()
+}
+
+/// The key of the project a folder is in.
+pub(crate) fn key_of(cwd: &str) -> Option<String> {
+    project(Path::new(cwd)).map(|p| p.key)
 }
 
 /// The roles this caller could be given now.
@@ -120,10 +129,12 @@ pub(crate) fn kit_for(
     let kit = kit::choose(&want, &offers);
     let content = |item: &kit::Item| {
         use deck_accounts::harness_sync::Content;
-        Some(match live().content(&projects, &item.id)? {
+        let (hash, content) = live().content(&projects, &item.id)?;
+        let content = match content {
             Content::Files(files) => kit::Content::Files(files),
             Content::Json(server) => kit::Content::Server(server),
-        })
+        };
+        Some((hash, content))
     };
     let written = kit::write(&crate::session::data_dir(), &kit, role, &content)?;
     let files = KitFiles {

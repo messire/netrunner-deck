@@ -6,7 +6,7 @@
 
 use std::sync::OnceLock;
 
-use deck_catalog::ops::By;
+use deck_catalog::ops::{Agent, By};
 use deck_catalog::{builtin, Disk};
 use deck_work::task::{read_mark, Task};
 use serde_json::Value;
@@ -58,7 +58,17 @@ pub(crate) fn by(params: &Value) -> By {
     let agent = ["pane", "mark"].iter().any(|k| params[k].is_string());
     match agent {
         false => By::User,
-        true => By::Agent(task_of(params).map(|t| t.id)),
+        true => {
+            let task = task_of(params);
+            let cwd = task.as_ref().map(|t| t.cwd.as_str());
+            By::Agent(Agent {
+                project: cwd
+                    .or_else(|| params["cwd"].as_str())
+                    .and_then(super::harness::key_of),
+                hidden: super::harness::hidden(),
+                task: task.map(|t| t.id),
+            })
+        }
     }
 }
 

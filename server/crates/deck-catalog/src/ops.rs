@@ -8,7 +8,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::item::{Body, Item, Kind, Origin, Role, State, Version};
-use crate::resolve::{diff, resolved, role_of};
+use crate::resolve::{allowed, diff, resolved, role_of};
 use crate::store::{Catalogue, Error, Export, Put, RoleList, RoleShort, RoleShow, VersionShort};
 
 pub const FORMAT: &str = "deck-role/1";
@@ -17,18 +17,37 @@ pub const FORMAT: &str = "deck-role/1";
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum By {
     User,
-    /// With its task, if it has one.
-    Agent(Option<String>),
+    Agent(Agent),
+}
+
+/// What the server knows of an agent that asks.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Agent {
+    pub task: Option<String>,
+    /// The key of its project.
+    pub project: Option<String>,
+    /// A policy hides the catalogue from it.
+    pub hidden: bool,
 }
 
 impl By {
     fn origin(&self) -> Origin {
         match self {
             By::User => Origin::User,
-            By::Agent(task) => Origin::Agent {
-                task: task.clone().unwrap_or_default(),
+            By::Agent(a) => Origin::Agent {
+                task: a.task.clone().unwrap_or_default(),
             },
         }
+    }
+
+    /// Did the caller make it? An agent without a task is nobody in
+    /// particular, so nothing is its own.
+    fn made(&self, origin: &Origin) -> bool {
+        *origin == self.origin()
+            && *origin
+                != Origin::Agent {
+                    task: String::new(),
+                }
     }
 }
 
@@ -93,11 +112,15 @@ pub fn call(
         };
         let reply = match method {
             "list" => json!(ops.list()?),
-            "show" => json!(ops.show(&ops.asked.id, ops.asked.version)?),
+            "show" => json!(ops.seen(&ops.asked.id, ops.asked.version)?),
             "create" => json!(ops.create()?),
             "edit" => json!(ops.edit()?),
             "clone" => json!(ops.copy()?),
-            "diff" => json!(diff(all, &ops.asked.id, ops.asked.from, ops.asked.to)?),
+            "diff" => {
+                ops.may(&ops.asked.id, ops.asked.from)?;
+                ops.may(&ops.asked.id, ops.asked.to)?;
+                json!(diff(all, &ops.asked.id, ops.asked.from, ops.asked.to)?)
+            }
             "import" => json!(ops.import()?),
             "export" => json!(ops.export()?),
             "pin" => json!(ops.pin()?),
@@ -117,6 +140,21 @@ struct Ops<'a> {
 }
 
 impl Ops<'_> {
+    /// Is version `n` one the caller may read? For an agent the same holds as
+    /// for a role it is given; anything else is as if it were not there.
+    fn may(&self, id: &str, n: u32) -> Result<(), Error> {
+        let By::Agent(a) = self.by else {
+            return Ok(());
+        };
+        if a.hidden {
+            return Err(Error::Missing);
+        }
+        match allowed(self.all, id, n, a.task.as_deref(), a.project.as_deref()) {
+            Err(Error::Disk(why)) => Err(Error::Disk(why)),
+            role => role.map(drop).map_err(|_| Error::Missing),
+        }
+    }
+
     fn list(&self) -> Result<RoleList, Error> {
         let mut roles = Vec::new();
         for item in self.all.list(Kind::Role)? {
@@ -125,6 +163,10 @@ impl Ops<'_> {
             } else {
                 item.active
             };
+            match self.may(&item.id, n) {
+                Err(Error::Missing) => continue,
+                may => may?,
+            }
             let version = self.all.version(Kind::Role, &item.id, n)?;
             let role = role_of(&version)?;
             roles.push(RoleShort {
@@ -143,6 +185,12 @@ impl Ops<'_> {
         Ok(RoleList { roles })
     }
 
+    fn seen(&self, id: &str, n: u32) -> Result<RoleShow, Error> {
+        let show = self.show(id, n)?;
+        self.may(id, show.version.n)?;
+        Ok(show)
+    }
+
     /// `n` 0: the active version, or the last one while none counts.
     fn show(&self, id: &str, n: u32) -> Result<RoleShow, Error> {
         let item = self.all.get(Kind::Role, id)?;
@@ -153,6 +201,10 @@ impl Ops<'_> {
         };
         let mut versions = Vec::new();
         for n in (1..=item.last).rev() {
+            match self.may(id, n) {
+                Err(Error::Missing) => continue,
+                may => may?,
+            }
             versions.push(VersionShort::from(&self.all.version(Kind::Role, id, n)?));
         }
         Ok(RoleShow {
@@ -214,6 +266,7 @@ impl Ops<'_> {
             0 => item.active,
             n => n,
         };
+        self.may(&a.id, n)?;
         let old = self.all.version(Kind::Role, &a.id, n)?;
         let mut role = serde_json::to_value(role_of(&old)?).unwrap_or_default();
         let new = fields(&a.role)?;
@@ -224,7 +277,7 @@ impl Ops<'_> {
         // An agent's edit of what is not its own waits for the user or a trial.
         let own = item.active > 0 && {
             let now = self.all.version(Kind::Role, &a.id, item.active)?;
-            now.origin == origin && !item.taken.contains(&now.n)
+            self.by.made(&now.origin) && !item.taken.contains(&now.n)
         };
         self.put(New {
             id: a.id.clone(),
@@ -239,7 +292,7 @@ impl Ops<'_> {
 
     fn copy(&self) -> Result<RoleShow, Error> {
         let new = self.new_id()?;
-        let show = self.show(&self.asked.id, self.asked.version)?;
+        let show = self.seen(&self.asked.id, self.asked.version)?;
         self.put(New {
             title: self.asked.title.clone().unwrap_or(show.item.title),
             id: new,
@@ -267,7 +320,7 @@ impl Ops<'_> {
         let role = role_of(&export.version)?.clone();
         let task = match self.by {
             By::User => None,
-            By::Agent(task) => task.clone(),
+            By::Agent(a) => a.task.clone(),
         };
         self.put(New {
             id: self.asked.new.clone().unwrap_or(export.id),
@@ -281,7 +334,7 @@ impl Ops<'_> {
     }
 
     fn export(&self) -> Result<Export, Error> {
-        let show = self.show(&self.asked.id, self.asked.version)?;
+        let show = self.seen(&self.asked.id, self.asked.version)?;
         Ok(Export {
             format: FORMAT.into(),
             id: show.item.id,
@@ -293,6 +346,14 @@ impl Ops<'_> {
     /// The item, if the change was made on what it is now.
     fn at(&self) -> Result<Item, Error> {
         let item = self.all.get(Kind::Role, &self.asked.id)?;
+        self.may(
+            &item.id,
+            if item.active == 0 {
+                item.last
+            } else {
+                item.active
+            },
+        )?;
         let asked = self.asked.revision;
         let asked = asked.ok_or_else(|| Error::Invalid("revision: which one you saw".into()))?;
         if asked != item.revision {
@@ -310,7 +371,9 @@ impl Ops<'_> {
             return Ok(item);
         }
         for n in 1..=item.last {
-            let theirs = self.all.version(Kind::Role, &item.id, n)?.origin != self.by.origin();
+            let theirs = !self
+                .by
+                .made(&self.all.version(Kind::Role, &item.id, n)?.origin);
             if theirs || !item.taken.is_empty() || item.pinned {
                 return Err(Error::UsersOwn(format!(
                     "{}: only the user does that, in Deck; make a new version or a clone instead",
@@ -341,6 +404,8 @@ impl Ops<'_> {
         self.set(Item { state, why, ..item })
     }
 
+    /// The version counts again as it was written; its parents are those that
+    /// count now, so the resolved role may be another than it was then.
     fn rollback(&self) -> Result<RoleShow, Error> {
         let item = self.own()?;
         let n = self.asked.version;

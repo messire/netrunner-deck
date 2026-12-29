@@ -94,6 +94,13 @@ fn fits(offer: &Offer, provider: &str) -> bool {
         || matches!(offer.kind.as_str(), "skill" | "agents-skill" | "mcp")
 }
 
+/// Why a kit cannot carry it: a server from another program's settings is in
+/// that program's words, and without its keys.
+fn foreign(offer: &Offer) -> Option<String> {
+    let (client, _) = offer.kind.split_once('-')?;
+    (plain(&offer.kind) == "mcp").then(|| format!("only the settings of {client} have it"))
+}
+
 /// Does it say of itself all that the name of the missing one says?
 fn stands_in(offer: &Offer, name: &str) -> bool {
     let text = format!("{} {}", offer.name, offer.about).to_lowercase();
@@ -113,7 +120,7 @@ pub fn choose(want: &Want, offers: Offers) -> Kit {
         model: want.model.map(str::to_string),
         ..Default::default()
     };
-    let good = |o: &Offer| o.broken.is_none() && fits(o, want.provider);
+    let good = |o: &Offer| o.broken.is_none() && foreign(o).is_none() && fits(o, want.provider);
     for need in want.needs {
         let (kind, name) = need.split_once('/').unwrap_or(("skill", need));
         let all = offers(Some(kind), name);
@@ -131,7 +138,9 @@ pub fn choose(want: &Want, offers: Offers) -> Kit {
                 Some(Offer {
                     broken: Some(why), ..
                 }) => why.clone(),
-                Some(_) => format!("it does not work with {}", want.provider),
+                Some(o) => {
+                    foreign(o).unwrap_or_else(|| format!("it does not work with {}", want.provider))
+                }
                 None => "there is none for this task".into(),
             };
             kit.missing.push(Missing {
@@ -153,7 +162,10 @@ pub fn choose(want: &Want, offers: Offers) -> Kit {
 }
 
 fn take(kit: &mut Kit, offer: &Offer, instead_of: Option<&String>, offers: Offers) {
-    if kit.items.iter().any(|i| i.id == offer.id) {
+    // In the kit a thing goes by its name: of two with one name, the first.
+    let name = |id: &str| id.splitn(3, '/').nth(2).map(str::to_lowercase);
+    let same = |i: &Item| plain(&i.kind) == plain(&offer.kind) && name(&i.id) == name(&offer.id);
+    if kit.items.iter().any(same) {
         return;
     }
     kit.items.push(Item {
@@ -164,11 +176,20 @@ fn take(kit: &mut Kit, offer: &Offer, instead_of: Option<&String>, offers: Offer
     });
     for name in offer.needs.iter().filter_map(|n| n.strip_prefix("mcp/")) {
         let servers = offers(Some("mcp"), name);
-        if let Some(server) = servers
-            .iter()
-            .find(|o| o.name == name && o.broken.is_none())
-        {
+        let named = || {
+            servers
+                .iter()
+                .filter(|o| o.name == name && plain(&o.kind) == "mcp")
+        };
+        if let Some(server) = named().find(|o| o.broken.is_none() && foreign(o).is_none()) {
             take(kit, server, None, offers);
+            continue;
+        }
+        let why = named().find_map(|o| o.broken.clone().or_else(|| foreign(o)));
+        let id = format!("mcp/{name}");
+        if !kit.missing.iter().any(|m| m.id == id) {
+            let why = why.unwrap_or_else(|| "there is none for this task".into());
+            kit.missing.push(Missing { id, why });
         }
     }
 }
@@ -198,16 +219,38 @@ pub fn folder(data: &Path, attempt: &str) -> PathBuf {
     data.join("kits").join(name.trim_end_matches(".json"))
 }
 
-/// Writes the kit into its own folder, whole or not at all. An item that is
+/// Writes the kit into its own folder, whole or not at all. `content` gives an
+/// item with its hash of now, that of a server without its keys. An item that is
 /// not there any more, or is another than was chosen, is an error: choose again.
 pub fn write(
     data: &Path,
     kit: &Kit,
     role: Option<&Resolved>,
-    content: &dyn Fn(&Item) -> Option<Content>,
+    content: &dyn Fn(&Item) -> Option<(String, Content)>,
+) -> Result<Written, String> {
+    let written = write_new(data, kit, role, content);
+    if written.is_err() {
+        // The keys of its servers may be in there already.
+        let _ = gone(&half(&folder(data, &kit.attempt)));
+    }
+    written
+}
+
+/// Where a kit is made before it is whole.
+fn half(dir: &Path) -> PathBuf {
+    let mut name = dir.as_os_str().to_owned();
+    name.push(".new");
+    name.into()
+}
+
+fn write_new(
+    data: &Path,
+    kit: &Kit,
+    role: Option<&Resolved>,
+    content: &dyn Fn(&Item) -> Option<(String, Content)>,
 ) -> Result<Written, String> {
     let dir = folder(data, &kit.attempt);
-    let new = dir.with_extension("new");
+    let new = half(&dir);
     let err = |e: std::io::Error| format!("the kit {}: {e}", kit.attempt);
     gone(&new).map_err(err)?;
     private_dir(&new).map_err(err)?;
@@ -215,7 +258,11 @@ pub fn write(
     let mut words = String::new();
     for item in &kit.items {
         let name = name_of(item)?;
-        let what = content(item).ok_or_else(|| format!("{} is not there any more", item.id))?;
+        let (hash, what) =
+            content(item).ok_or_else(|| format!("{} is not there any more", item.id))?;
+        if hash != item.hash {
+            return Err(format!("{} was changed since it was chosen", item.id));
+        }
         match (plain(&item.kind), what) {
             ("mcp", Content::Server(server)) => {
                 words += &format!("- MCP server {name}\n");
@@ -293,6 +340,7 @@ pub fn read(data: &Path, attempt: &str) -> (Option<Kit>, Option<Resolved>) {
 /// keys of its servers go.
 pub fn clear(data: &Path, attempt: &str) -> std::io::Result<()> {
     let dir = folder(data, attempt);
+    gone(&half(&dir))?;
     gone(&dir.join("plugin"))?;
     match std::fs::remove_file(dir.join("mcp.json")) {
         Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
@@ -440,6 +488,36 @@ mod tests {
     }
 
     #[test]
+    fn one_name_is_one_thing_and_a_foreign_server_is_named() {
+        let mut theirs = offer("skill", "review", "Mends queries");
+        theirs.id = "app-1/skill/Review".into();
+        let needy = Offer {
+            needs: vec!["mcp/db".into()],
+            ..offer("skill", "sql", "Mends queries")
+        };
+        let own = Offer {
+            clients: vec!["codex".into()],
+            ..offer("codex-mcp", "db", "for queries")
+        };
+        let all = [
+            offer("skill", "review", "Mends queries"),
+            theirs,
+            needy,
+            own,
+        ];
+        let find = |kind: Option<&str>, words: &str| search(&all, kind, words);
+        for provider in ["claude", "codex"] {
+            let kit = choose(&want(provider, &["mcp/db".into()]), &find);
+            assert_eq!(ids(&kit), ["user/skill/review", "user/skill/sql"]);
+            let missing = [Missing {
+                id: "mcp/db".into(),
+                why: "only the settings of codex have it".into(),
+            }];
+            assert_eq!(kit.missing, missing);
+        }
+    }
+
+    #[test]
     fn a_kit_stays_small() {
         let all: Vec<Offer> = (0..160)
             .map(|n| offer("skill", &format!("s{n}"), "Mends queries"))
@@ -463,14 +541,15 @@ mod tests {
             ..Default::default()
         };
         let content = |i: &Item| {
-            Some(match i.kind.as_str() {
+            let what = match i.kind.as_str() {
                 "mcp" => Content::Server(json!({"command": "x", "env": {"K": "key"}})),
                 "skill" => Content::Files(BTreeMap::from([
                     ("SKILL.md".into(), b"body".to_vec()),
                     ("bin/run.sh".into(), b"#!/bin/sh\n".to_vec()),
                 ])),
                 _ => Content::Files(BTreeMap::from([("sync.md".into(), b"body".to_vec())])),
-            })
+            };
+            Some((String::new(), what))
         };
         let first = kit(
             "t/a1",
@@ -504,15 +583,31 @@ mod tests {
         let out = kit("t/a3", vec![item("skill", "../../x")]);
         assert!(write(&data, &out, None, &content).is_err());
         let bad = |_: &Item| {
-            Some(Content::Files(BTreeMap::from([(
-                "../../x".into(),
-                Vec::new(),
-            )])))
+            let files = BTreeMap::from([("../../x".into(), Vec::new())]);
+            Some((String::new(), Content::Files(files)))
         };
         let out = kit("t/a3", vec![item("skill", "x")]);
         assert!(write(&data, &out, None, &bad).is_err());
         assert!(write(&data, &out, None, &|_| None).is_err());
         assert!(!folder(&data, "t/a3").exists());
+
+        // It fails after the server's key was written, or was killed there.
+        let keyed = kit("t/a3", vec![item("mcp", "docs"), item("skill", "one")]);
+        let half = half(&folder(&data, "t/a3"));
+        std::fs::create_dir_all(folder(&data, "t/a3").parent().unwrap()).unwrap();
+        std::fs::write(folder(&data, "t/a3"), "in the way").unwrap();
+        assert!(write(&data, &keyed, None, &content).is_err() && !half.exists());
+        std::fs::remove_file(folder(&data, "t/a3")).unwrap();
+        std::fs::create_dir_all(&half).unwrap();
+        std::fs::write(half.join("mcp.json"), "key").unwrap();
+        clear(&data, "t/a3").unwrap();
+        assert!(!half.exists());
+
+        // Another content than the one that was chosen.
+        let mut chosen = item("skill", "one");
+        chosen.hash = "of then".into();
+        let changed = write(&data, &kit("t/a3", vec![chosen]), None, &content);
+        assert!(changed.unwrap_err().contains("changed"));
         std::fs::remove_dir_all(&data).unwrap();
     }
 }

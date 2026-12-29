@@ -125,10 +125,22 @@ pub fn assign(
             .origin
             .usable_in(task);
     let n = if own { item.last } else { item.active };
-    let resolved = resolved(all, id, n).map_err(|e| match e {
+    allowed(all, id, n, task, project).map_err(|e| match e {
         Error::Missing => Error::Invalid(format!("no version of the role {id} counts yet")),
         e => e,
-    })?;
+    })
+}
+
+/// Version `n` of a role with its parents, if it is for this task and project
+/// at all: what an agent is given, and also what it may read.
+pub fn allowed(
+    all: &dyn Catalogue,
+    id: &str,
+    n: u32,
+    task: Option<&str>,
+    project: Option<&str>,
+) -> Result<Resolved, Error> {
+    let resolved = resolved(all, id, n)?;
     if let Some(of) = resolved.role.scope.as_deref() {
         if project != Some(of) {
             return Err(Error::Invalid(format!("the role {id} is for {of} alone")));
@@ -137,7 +149,11 @@ pub fn assign(
     let names = resolved.parents.iter().filter_map(|p| p.split_once('@'));
     for name in std::iter::once(id).chain(names.map(|(up, _)| up)) {
         let item = all.get(Kind::Role, name)?;
-        let version = all.version(Kind::Role, name, if name == id { n } else { 0 })?;
+        let version = all.version(
+            Kind::Role,
+            name,
+            if name == id { resolved.version } else { 0 },
+        )?;
         if !item.taken.contains(&version.n) && !version.origin.usable_in(task) {
             return Err(Error::Invalid(format!(
                 "the role {name} was not made by the user: until they take it, it is for the task that made it"
