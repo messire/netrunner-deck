@@ -161,6 +161,8 @@ fn repo_of(address: &str) -> Option<String> {
         .trim_end_matches(".git");
     let mut parts = plain.rsplit(['/', ':', '\\']).filter(|p| !p.is_empty());
     let (name, owner) = (parts.next()?, parts.next()?);
+    // Without an owner that is the host, maybe with a login and its password.
+    let owner = owner.rsplit('@').next()?;
     Some(format!("{owner}/{name}").to_lowercase())
 }
 

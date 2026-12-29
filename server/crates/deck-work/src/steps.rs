@@ -64,12 +64,15 @@ impl Desk<'_> {
         &self,
         id: &str,
         rev: u64,
-        plan: Plan,
+        mut plan: Plan,
         by: &By,
         role: &dyn Fn(&str) -> Result<(), String>,
     ) -> Result<Task, Refused> {
         let mut task = self.mine(id, by, "a plan")?;
         crate::desk::same_rev(&task, Some(rev))?;
+        for s in &mut plan.steps {
+            (s.title, s.task) = (self.clean(&s.title), self.clean(&s.task));
+        }
         let mut wrong = check(&plan, &task, role);
         let mut say = |step: &str, why: &str| {
             wrong.push(Problem {
