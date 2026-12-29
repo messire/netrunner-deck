@@ -1411,9 +1411,10 @@ mod tests {
         assert_eq!(left.messages[0].go_on, Some(1));
         // It began, and was cut once more.
         let id = left.messages[0].id.clone();
-        next.emit(json!({ "type": "user", "message": { "content": "go" }, "uuid": id }));
-        next.sends()
-            .heard(&json!({ "type": "user", "message": { "content": "go" }, "uuid": id }));
+        let echo =
+            json!({ "type": "user", "message": { "content": "go" }, "uuid": id, "isReplay": true });
+        next.sends().heard(&echo);
+        next.emit(echo);
         let left = next.left(false);
         assert_eq!(left.messages[0].go_on, Some(2));
         assert_eq!(lines(&left).len(), 2);
