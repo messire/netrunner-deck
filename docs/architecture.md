@@ -76,6 +76,11 @@ Deck (Tauri: Rust + Solid)
   `claude -p` на stream-json control protocol и ретранслирует его на сервер. Хост добавляет
   `--append-system-prompt` с коротким описанием среды и убирает из окружения `claude`
   `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` и прочие переменные провайдеров — только подписка.
+- У хоста два соединения с сервером: события и команды. На Linux они потоков не занимают: ждут в одном
+  месте (epoll), работу делают 2–8 общих потоков (`server/crates/deck-agent/src/links.rs`,
+  `server/src/api/links.rs`). На Windows у каждого соединения свой поток, код хода тот же. Новый поток
+  сервер заводит через `server/src/thread_spawn.rs`: если системе некуда его поместить, отказ, а не
+  падение ([ADR 0017](adr/0017-node-sync.md), "Many agents on a server").
 - Расширения API рядом с Herdr (разбираются до типизированного парсинга, схема Herdr не
   меняется): `deck.agent.*` (`server/src/api/agent.rs`), `deck.transcript.*`, `deck.accounts.*`,
   `deck.server.info`, `deck.server.restart`, `deck.server.update.*`, методы машины.

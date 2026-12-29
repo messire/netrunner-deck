@@ -332,21 +332,55 @@ unconfirmed per node and one for the chat on screen: what changes meanwhile is p
 
 ## Many agents on a server
 
-A stream per node does not help if the server itself cannot hold them. The connection of a host is waited on without waking up ten times a second, and the
-workers whose results are held are found by their owner, not by going through every agent.
-Tested with generated agents on one server, over the link of "What went wrong" (Linux, 7 GB of memory, one run each, `tools/sync-bench`):
+A stream per node does not help if the server itself cannot hold them. The workers whose results are held are found by their owner, not by going
+through every agent, and the connections of the hosts cost no threads.
+
+Until #152 each host had two, and that was the end of a server: a thread takes four memory maps on Linux, a process may have 65,530
+(`vm.max_map_count`), and a thread that starts without room for its signal stack ends the whole process; Rust's standard library does that, and no code
+of ours can catch it. 8100 idle hosts were fine, 8150 ended the server. The end of a pane was waited for on one of tokio's 512 threads for such work,
+so that of the 513th was not seen. Now:
+
+* The hosts' connections wait in one place (epoll). A few threads (two to eight) take turns: read what is there, or write what is owed, never waiting for
+  the other side. One turn at a time per connection, and a wake during a turn means another one, so the order of events and orders is as before
+  (`deck_agent::links`). A host that takes nothing of an order for 5 s is let go, as before, and holds up nobody. On Windows, where a pipe can be neither
+  waited for nor written without blocking, each connection keeps its thread; the turns are the same code.
+* At most 256 new connections are read at once. The rest wait in the system's queue: after a restart all hosts come back in the same second.
+* Before a thread starts, the memory maps are counted. Fewer than about 2000 left: the thread is refused, with a line in the log. A new pane then fails
+  with that reason, a new request is dropped, and all that is there goes on. (Counted, not tried: a try takes maps from a thread that just begins.) What
+  the system refuses in other ways, memory above all, still ends a server.
+* The ends of panes are looked for by one task, on `SIGCHLD`.
+
+Tested with generated agents on one server (Linux, 7 GB of memory, one run each, `tools/sync-bench`). **These are hosts without panes**: they show what
+the connections cost.
+
+| Idle hosts | Threads, before → now | Memory maps | Memory of the server | All linked after |
+|---|---|---|---|---|
+| 1000 | 2030 → 39 | 8426 → 499 | 55 → 32 MB | 2.4 → 1.0 s |
+| 5000 | 10,031 → 39 | 40,428 → 498 | 150 → 55 MB | 10.5 → 2.6 s |
+| 7500 | 15,031 → 39 | 60,428 → 499 | 235 → 77 MB | 13.5 → 3.7 s |
+| 10,000 | the server ended → 39 | → 499 | → 87 MB | → 5.2 s |
+| 20,000 | not tried → 38 | → 497 | → 147 MB | → 16.7 s |
+
+While they link there are up to 300 threads. When a server with 10,000 starts again, all are back after 4.7 s, and a ping each second meanwhile takes
+0.5 s at most. 10,000 hosts of another build, which it asks to replace themselves again and again, cost it 10% of one core.
+
+Over the link of "What went wrong":
 
 | Agents on the server | All of them up to date after | Pings that failed, slowest | Memory of the server |
 |---|---|---|---|
-| 127 | 6.7 s | 0 of 59, 1.2 s | 162 MB |
-| 1000 | 11 s | 0 of 59, 1.6 s | 426 MB |
-| 5000, idle | 45 s | 0 of 59, 2.2 s | 175 MB |
-| 7500, idle | not within 60 s | 0 of 59, 1.9 s | 317 MB |
-| 10,000, idle | the server ended while they linked | | |
+| 127 | 6.5 s | 0 of 59, 0.7 s | 56 MB |
+| 1000 (before #152) | 11 s | 0 of 59, 1.3 s | 416 MB |
+| 5000, idle (before #152) | 45 s | 0 of 59, 2.2 s | 175 MB |
+| 7500, idle | 59 s | 0 of 149, 2.7 s | 79 MB |
+| 10,000, idle | 80 s | 0 of 149, 1.5 s | 88 MB |
 
-(The idle ones keep no buffer, so their server needs less.) A server has two threads for each host, and Linux allows a process 65,530 memory maps by
-default (`vm.max_map_count`), of which a thread takes about four: that ends at some 8000 hosts, and a server that cannot start a thread ends. More
-agents belong on more servers; Deck follows each with a stream of its own. A server without threads per host would be another decision.
+(The idle ones keep no buffer, so their server needs less.) What is left is the link: the first copy of 10,000 agents is about 4 MB. That is once; a later
+start gets what changed. (The idle ones were given 150 s, the others 60.)
+
+**With real panes other limits come first.** A pane has one thread of its own, four memory maps, five open files, and a terminal of the system. Of these
+Linux gives 4096 by default (`kernel.pty.max`), 1024 of them kept back: at 3070 panes with agents the next one was refused, with that reason, and the
+server went on with 3112 threads and 12,768 maps. The agents' own memory ends most machines long before. More agents belong on more servers; Deck follows each with a stream of its
+own.
 
 ## Older servers
 

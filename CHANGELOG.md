@@ -61,6 +61,9 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - What you ask a worker in its own chat stays there: MAIN hears nothing of it. A REPLY from the MAIN chat, or a new message of MAIN to that worker, brings its result to MAIN as before.
 - MAIN chats no longer show the steps in which MAIN deals with its workers, unless one failed.
 - A run that is asked to split or delegate work starts one run per independent part, up to the node's limit at once, instead of a few or of subagents hidden inside it.
+- deck-server on Linux: a node with very many agents no longer ends its server. It used to break at about 8000, now their connections cost next to nothing; when the system has no room for more, the new pane or request is refused with the reason, and what runs goes on. Needs the updated deck-server (#152).
+- deck-server on Linux: above some 500 panes the end of a run was not noticed; now it always is. Needs the updated deck-server (#152).
+- deck-server writes its warnings and errors to its log; until now the log stayed empty. Needs the updated deck-server (#152).
 
 ## [0.25.0] — 2026-12-23
 - MAIN chats are short. A worker's report shows its outcome in a few sentences, and ▸ DETAILS opens the rest; long messages of the MAIN itself are folded the same way, and one that only tells that work was handed on is one sentence. Old messages in the chat too.

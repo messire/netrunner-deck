@@ -42,8 +42,9 @@ or after SECONDS with the pages it had by then.
   `by_kind` says what is missing, extra, not told, told twice, lost or done twice. An agent without a turn in this life of its host counts as `without_a_reply`.
 * `server.*.sync`: `DECK_SYNC_STATS` of the server, since it began: how long the registry was held, streams, bytes that wait.
 
-A server has two threads for each agent, and a thread takes about four memory maps. With the usual `vm.max_map_count` of 65530 a server ends at some 8000 agents:
-7500 were fine, 10,000 were not.
+These agents are connections without panes. They show what a server's own work costs, not how many real agents a machine holds: each of those has a
+terminal, processes and a `claude` of its own. On Linux the number of hosts is bounded by open files (two each, `ulimit -Hn`); 20,000 were fine. Real panes
+end earlier, at some 3000, with the system's terminals (`kernel.pty.max`).
 
 The rest of what only a real server shows (requests, inboxes, a claude that restarts, workers, the tree):
 `tools/sync-bench/check.py path/to/deck-server [case]`, a few minutes. Without a case all run beside each other.
