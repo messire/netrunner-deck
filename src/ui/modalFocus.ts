@@ -86,6 +86,8 @@ export function holdFocus(box: () => HTMLElement | undefined): void {
     const to = tabTo(stops.length, now ? stops.indexOf(now) : -1, e.shiftKey);
     if (to === null) return;
     e.preventDefault();
+    // What has the focus behind the box, a terminal for one, must not take the Tab too.
+    e.stopPropagation();
     stops[to]?.focus();
   });
   onCleanup(() => { off(); me.leave(); });
