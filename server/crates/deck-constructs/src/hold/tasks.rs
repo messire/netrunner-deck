@@ -18,7 +18,11 @@ pub const FOLDER: &str = "task-holds";
 /// counts by its size and time.
 const SCRIPT_MAX: u64 = 4 * 1024 * 1024;
 
+/// The files a call names, `(tool, input, cwd)`. `Err`: one it runs is not there.
+pub type Names = fn(&str, &Value, &str) -> Result<Vec<String>, String>;
+
 pub struct TaskBook {
+    names: Names,
     path: PathBuf,
     key: Key,
     state: Mutex<State>,
@@ -27,7 +31,7 @@ pub struct TaskBook {
 impl TaskBook {
     /// `data`: the server's data folder. A file that cannot be read is no empty
     /// one: what the user declined would be forgotten.
-    pub fn open(data: &Path) -> Result<TaskBook, String> {
+    pub fn open(data: &Path, names: Names) -> Result<TaskBook, String> {
         let root = data.join(FOLDER);
         std::fs::create_dir_all(&root).map_err(|e| format!("{}: {e}", root.display()))?;
         let path = root.join(FILE);
@@ -38,6 +42,7 @@ impl TaskBook {
             Err(e) => return Err(at(e.to_string())),
         };
         Ok(TaskBook {
+            names,
             key: Key::open(&root)?,
             state: Mutex::new(state),
             path,
@@ -45,14 +50,17 @@ impl TaskBook {
     }
 
     /// The digest of a call and of the files it names: a grant for `sh x.sh`
-    /// does not fit another `x.sh`.
-    pub fn digest(&self, tool: &str, cwd: Option<&str>, input: &Value) -> String {
+    /// does not fit another `x.sh`. `Err`: what would run cannot be found, so
+    /// nobody can be asked about it.
+    pub fn digest(&self, tool: &str, cwd: Option<&str>, input: &Value) -> Result<String, String> {
         let (cwd, mut input) = (real(cwd), effective(tool, input));
-        let files = files(&cwd, input["command"].as_str().unwrap_or(""));
+        let names = (self.names)(tool, &input, &cwd)?;
+        let files = names.iter().map(|n| hashed(n));
+        let files = files.collect::<Result<Vec<Value>, String>>()?;
         if let (false, Some(all)) = (files.is_empty(), input.as_object_mut()) {
             all.insert("\u{0}files".into(), files.into());
         }
-        self.key.digest(tool, &cwd, &input)
+        Ok(self.key.digest(tool, &cwd, &input))
     }
 
     /// Changes the list; what is not on disk did not happen.
@@ -148,25 +156,18 @@ impl TaskBook {
     }
 }
 
-/// The files a command names, with a hash of what is in them.
-fn files(cwd: &str, command: &str) -> Vec<Value> {
+/// A file's name with a hash of what is in it.
+fn hashed(name: &str) -> Result<Value, String> {
     use sha2::{Digest, Sha256};
-    let cut = |c: char| c.is_whitespace() || "'\"`()<>|;&=".contains(c);
-    let mut names: Vec<&str> = command.split(cut).filter(|w| !w.is_empty()).collect();
-    names.sort_unstable();
-    names.dedup();
-    let one = |name: &str| {
-        let path = Path::new(cwd).join(name);
-        let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
-        let of = if meta.len() <= SCRIPT_MAX {
-            let hash = Sha256::digest(std::fs::read(&path).ok()?);
-            hash.iter().map(|b| format!("{b:02x}")).collect()
-        } else {
-            format!("{} {:?}", meta.len(), meta.modified().ok())
-        };
-        Some(serde_json::json!([name, of]))
+    let at = |e: std::io::Error| format!("{name}: {e}");
+    let meta = std::fs::metadata(name).map_err(at)?;
+    let of = if meta.len() <= SCRIPT_MAX {
+        let hash = Sha256::digest(std::fs::read(name).map_err(at)?);
+        hash.iter().map(|b| format!("{b:02x}")).collect()
+    } else {
+        format!("{} {:?}", meta.len(), meta.modified().ok())
     };
-    names.into_iter().take(200).filter_map(one).collect()
+    Ok(serde_json::json!([name, of]))
 }
 
 fn shown(h: &Hold) -> Shown {
@@ -305,7 +306,7 @@ impl Book for TaskBook {
                 return Err(format!("{id} is a question: reply to it, or decline"));
             }
             if *answer == Answer::AllowOnce
-                && self.digest(&h.tool, h.cwd.as_deref(), &h.call) != h.digest
+                && self.digest(&h.tool, h.cwd.as_deref(), &h.call).as_ref() != Ok(&h.digest)
             {
                 // Its folder or a script is another one than the user was shown.
                 h.turn(Status::Stale);
@@ -379,13 +380,21 @@ mod tests {
             Dir(dir)
         }
         fn book(&self) -> TaskBook {
-            TaskBook::open(&self.0).unwrap()
+            TaskBook::open(&self.0, names).unwrap()
         }
     }
     impl Drop for Dir {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// The one script these tests run, if the command has it.
+    fn names(_: &str, input: &Value, cwd: &str) -> Result<Vec<String>, String> {
+        let runs = input["command"]
+            .as_str()
+            .is_some_and(|c| c.contains("merge.sh"));
+        Ok(Vec::from_iter(runs.then(|| format!("{cwd}/merge.sh"))))
     }
 
     fn attempt(n: u32) -> Subject {
@@ -401,7 +410,7 @@ mod tests {
             subject: attempt(n),
             kind: book::Kind::Call,
             tool: "Bash".into(),
-            digest: book.digest("Bash", Some(cwd), &call),
+            digest: book.digest("Bash", Some(cwd), &call).unwrap(),
             call,
             cwd: Some(cwd.into()),
             rule: "merge".into(),
@@ -485,6 +494,17 @@ mod tests {
     }
 
     #[test]
+    fn a_script_that_is_not_there_is_not_asked_about() {
+        let d = Dir::new("gone");
+        let book = TaskBook::open(&d.0, |_, _, _| Err("the script x.sh is not there".into()));
+        let call = json!({ "command": "sh x.sh" });
+        assert!(book.unwrap().digest("Bash", None, &call).is_err());
+        // Named, and gone before it was read.
+        let book = TaskBook::open(&d.0, |_, _, cwd| Ok(vec![format!("{cwd}/none")])).unwrap();
+        assert!(book.digest("Bash", d.0.to_str(), &call).is_err());
+    }
+
+    #[test]
     fn a_no_holds_for_every_form_until_the_task_is_over() {
         let d = Dir::new("no");
         let book = d.book();
@@ -524,7 +544,7 @@ mod tests {
         );
         std::fs::write(d.0.join(FOLDER).join(FILE), "{").unwrap();
         assert!(
-            TaskBook::open(&d.0).is_err(),
+            TaskBook::open(&d.0, names).is_err(),
             "a broken file is no empty one"
         );
         let secret = call(
