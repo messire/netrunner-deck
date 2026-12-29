@@ -11,6 +11,7 @@
 //! never gets into it: a sign-in that ends as somebody else is undone.
 
 use std::collections::HashMap;
+use std::fs::TryLockError;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -26,6 +27,10 @@ use crate::{lock_file, now_ms, read_json, write_json, Result};
 const SIGN_IN_MS: u64 = 15 * 60_000;
 /// How long one answer of the program may take.
 const ANSWER: Duration = Duration::from_secs(20);
+
+/// The folder of a sign-in that is not over begins so, and holds this lock.
+const NEW: &str = ".new-";
+const HELD: &str = "held.lock";
 
 /// A running program, spoken to by lines.
 pub trait Talk: Send {
@@ -73,6 +78,8 @@ struct File {
 }
 
 struct Job {
+    /// The slot it is for, new or not.
+    slot: String,
     at: Mutex<SignIn>,
     cancelled: AtomicBool,
 }
@@ -108,6 +115,7 @@ impl Slots {
             root: store.join("codex"),
             program,
         };
+        inner.sweep();
         Slots {
             inner: Arc::new(inner),
             jobs: Mutex::new(HashMap::new()),
@@ -142,6 +150,17 @@ impl Slots {
         self.inner.change(|inner, file| {
             let slot = file.slots.iter_mut().find(|s| inner.id(s) == account);
             slot.ok_or_else(|| format!("no account {account}"))?.seen = seen;
+            Ok(())
+        })
+    }
+
+    /// A look that found who is signed in, and nothing of the limits: what was
+    /// known of them stands.
+    pub fn seen_login(&self, account: &str, signed_in: bool, at_ms: u64) -> Result<()> {
+        self.inner.change(|inner, file| {
+            let slot = file.slots.iter_mut().find(|s| inner.id(s) == account);
+            let slot = slot.ok_or_else(|| format!("no account {account}"))?;
+            (slot.seen.signed_in, slot.seen.at_ms) = (signed_in, Some(at_ms));
             Ok(())
         })
     }
@@ -208,16 +227,17 @@ impl ProviderAccounts for Slots {
                 until_ms: Some(now_ms() + SIGN_IN_MS),
                 ..SignIn::default()
             }),
+            slot: uuid.clone(),
             cancelled: AtomicBool::new(false),
         });
         let shown = job.get();
         {
             let mut jobs = self.jobs.lock().unwrap_or_else(PoisonError::into_inner);
-            // One at a time in a folder, and none that is long over.
+            // One at a time for a slot, and none that is long over.
             jobs.retain(|_, j| {
                 let at = j.get();
                 let going = matches!(at.state, At::Starting | At::Open);
-                if going && account.is_some() && at.account.as_deref() == account {
+                if going && j.slot == uuid {
                     j.cancelled.store(true, Ordering::Relaxed);
                 }
                 at.until_ms
@@ -284,12 +304,35 @@ impl Inner {
         Ok(out)
     }
 
-    fn sign_in(&self, job: &Job, uuid: &str, again: Option<Slot>) {
-        let home = self.root.join(uuid);
-        let done = self.signed_in(job, &home, uuid, again.as_ref());
-        if done.is_err() && again.is_none() {
-            let _ = std::fs::remove_dir_all(&home);
+    /// Removes what a server that was killed left of a sign-in. One that goes
+    /// on, also at another server of this user, holds its lock.
+    fn sweep(&self) {
+        if !self.root.is_dir() {
+            return;
         }
+        let Ok(_lock) = lock_file(&self.root.join("slots.lock")) else {
+            return;
+        };
+        for entry in std::fs::read_dir(&self.root)
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let dir = entry.path();
+            let name = entry.file_name().to_string_lossy().to_string();
+            if !name.starts_with(NEW) || !dir.is_dir() {
+                continue;
+            }
+            let lock = std::fs::File::options().write(true).open(dir.join(HELD));
+            let held = lock.is_ok_and(|f| matches!(f.try_lock(), Err(TryLockError::WouldBlock)));
+            if !held {
+                let _ = std::fs::remove_dir_all(&dir);
+            }
+        }
+    }
+
+    fn sign_in(&self, job: &Job, uuid: &str, again: Option<Slot>) {
+        let done = self.signed_in(job, uuid, again.as_ref());
         job.set(|at| match done {
             Ok(()) => {
                 at.state = At::Done;
@@ -303,16 +346,39 @@ impl Inner {
         });
     }
 
-    fn signed_in(&self, job: &Job, home: &Path, uuid: &str, again: Option<&Slot>) -> Result<()> {
-        private_dir(home)?;
-        // In this folder and in no keyring, which all slots would share; and
-        // a ChatGPT plan, never a key.
-        let config = home.join("config.toml");
-        if !config.exists() {
-            let text = "cli_auth_credentials_store = \"file\"\nforced_login_method = \"chatgpt\"\n";
-            std::fs::write(&config, text).map_err(|e| e.to_string())?;
-        }
-        let mut talk = self.program.open(home)?;
+    /// The login is made in a folder of its own and goes into the slot's only
+    /// when it is known whose it is: whatever fails before, the slot is as it was.
+    fn signed_in(&self, job: &Job, uuid: &str, again: Option<&Slot>) -> Result<()> {
+        let new = self.root.join(format!("{NEW}{}", crate::random_id()?));
+        let held = {
+            let _lock = lock_file(&self.root.join("slots.lock"))?;
+            lock_file(&new.join(HELD))?
+        };
+        let done = self.login_in(&new, job, uuid, again).and_then(|()| {
+            let home = self.root.join(uuid);
+            let moved = own_folder(&home).and_then(|()| {
+                let to = home.join("auth.json");
+                std::fs::rename(new.join("auth.json"), to).map_err(|e| e.to_string())
+            });
+            moved.map_err(|e| {
+                // Listed, and without a login that is its own.
+                let _ = self.change(|_, file| {
+                    let slot = file.slots.iter_mut().find(|s| s.uuid == uuid);
+                    slot.into_iter().for_each(|s| s.seen = Seen::default());
+                    Ok(())
+                });
+                format!("the login could not be kept: {e}")
+            })
+        });
+        drop(held);
+        let _ = std::fs::remove_dir_all(&new);
+        done
+    }
+
+    /// Signs in there and notes the slot. The program has ended when this is over.
+    fn login_in(&self, new: &Path, job: &Job, uuid: &str, again: Option<&Slot>) -> Result<()> {
+        own_folder(new)?;
+        let mut talk = self.program.open(new)?;
         let talk = talk.as_mut();
         hello(talk)?;
         let kind = json!({ "type": "chatgptDeviceCode" });
@@ -324,16 +390,15 @@ impl Inner {
             at.code = begun["userCode"].as_str().map(str::to_string);
         });
         let until = job.get().until_ms.unwrap_or_default();
+        let stopped = || match job.cancelled.load(Ordering::Relaxed) {
+            true => Some("cancelled"),
+            false if now_ms() >= until => Some("the code has expired"),
+            false => None,
+        };
         loop {
-            let cancelled = job.cancelled.load(Ordering::Relaxed);
-            if cancelled || now_ms() >= until {
+            if let Some(why) = stopped() {
                 let _ = ask(talk, 3, "account/login/cancel", json!({ "loginId": login }));
-                return Err(if cancelled {
-                    "cancelled"
-                } else {
-                    "the code has expired"
-                }
-                .into());
+                return Err(why.into());
             }
             let Some(line) = talk.next(Duration::from_millis(500))? else {
                 continue;
@@ -347,19 +412,13 @@ impl Inner {
                 return Err(why.unwrap_or("the sign-in was refused").into());
             }
         }
-        let account =
-            ask(talk, 4, "account/read", json!({ "refreshToken": false }))?["account"].clone();
-        let kept = self.keep(uuid, &account, again);
+        let account = ask(talk, 4, "account/read", json!({ "refreshToken": false }));
+        let kept = account.and_then(|reply| match job.cancelled.load(Ordering::Relaxed) {
+            true => Err("cancelled".into()),
+            false => self.keep(uuid, &reply["account"], again),
+        });
         if kept.is_err() {
             let _ = ask(talk, 5, "account/logout", Value::Null);
-            let _ = std::fs::remove_file(home.join("auth.json"));
-            if again.is_some() {
-                let _ = self.change(|_, file| {
-                    let slot = file.slots.iter_mut().find(|s| s.uuid == uuid);
-                    slot.into_iter().for_each(|s| s.seen = Seen::default());
-                    Ok(())
-                });
-            }
         }
         kept
     }
@@ -444,6 +503,18 @@ fn uuid() -> Result<String> {
         &h[16..20],
         &h[20..]
     ))
+}
+
+/// A folder for the program with a login in it: in this folder and in no
+/// keyring, which all slots would share; and a ChatGPT plan, never a key.
+fn own_folder(home: &Path) -> Result<()> {
+    private_dir(home)?;
+    let config = home.join("config.toml");
+    if config.exists() {
+        return Ok(());
+    }
+    let text = "cli_auth_credentials_store = \"file\"\nforced_login_method = \"chatgpt\"\n";
+    std::fs::write(&config, text).map_err(|e| e.to_string())
 }
 
 /// A folder that only this user (and the system) opens.

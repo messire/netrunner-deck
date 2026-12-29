@@ -1346,10 +1346,12 @@ impl<H: Http> Accounts<H> {
             };
             number = slots[index].number;
             let make_live = activate || !signed_in || active.is_none() || active == Some(number);
+            self.save_slot(&slots[index])?;
             if make_live && active != Some(number) {
+                // Kept first: these tokens are given once.
+                self.save_index(active, &slots)?;
                 self.leave_for(&slots[index])?;
             }
-            self.save_slot(&slots[index])?;
             if make_live {
                 self.write_live(&slots[index])?;
             }

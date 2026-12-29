@@ -3,9 +3,9 @@
 use super::*;
 use std::collections::VecDeque;
 
-/// Who signs in next, and how it ends.
+/// Who signs in next, and how it ends; and whether the account cannot be read.
 #[derive(Clone, Default)]
-struct Plan(Arc<Mutex<VecDeque<Option<&'static str>>>>);
+struct Plan(Arc<Mutex<VecDeque<Option<&'static str>>>>, Arc<AtomicBool>);
 
 struct Fake {
     home: PathBuf,
@@ -46,6 +46,12 @@ impl Talk for Fake {
                     );
                 }
                 json!({ "type": "chatgptDeviceCode", "loginId": "l-1", "verificationUrl": "https://example.com/device", "userCode": "ABCD-1234" })
+            }
+            "account/read" if self.plan.1.load(Ordering::Relaxed) => {
+                let error = json!({ "code": 1, "message": "not now" });
+                let line = json!({ "id": v["id"], "error": error }).to_string();
+                self.out.push_front(line);
+                return Ok(());
             }
             "account/read" => {
                 let login: Value =
@@ -102,6 +108,12 @@ impl World {
         }
         panic!("the sign-in does not end");
     }
+    /// Whose login is in the slot's folder.
+    fn login(&self, account: &str) -> String {
+        let file = self.slots.home(account).unwrap().join("auth.json");
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        v["email"].as_str().unwrap().into()
+    }
     fn homes(&self) -> usize {
         let all = std::fs::read_dir(self.root.join("accounts/codex"))
             .unwrap()
@@ -153,12 +165,12 @@ fn another_identity_never_gets_into_a_slot() {
     let one = w.sign_in(None, Some("one@example.com")).account.unwrap();
     let wrong = w.sign_in(Some(&one), Some("two@example.com"));
     assert_eq!(wrong.state, At::Failed);
-    let home = w.slots.home(&one).unwrap();
-    assert!(!home.join("auth.json").exists());
+    // The slot is as it was, with its own login.
+    assert_eq!(w.login(&one), "one@example.com");
     let all = w.slots.list().unwrap();
     assert_eq!(
         (all[0].title.as_str(), all[0].signed_in),
-        ("one@example.com", false)
+        ("one@example.com", true)
     );
     // Nor the same one into two.
     w.sign_in(Some(&one), Some("one@example.com"));
@@ -267,4 +279,57 @@ fn the_login_is_for_the_user_alone_and_goes_with_nothing() {
         .replace('\\', "/");
     assert!(!crate::transfer::harness_item_ok(&rel));
     assert!(!crate::transfer::harness_item_ok("codex/auth.json"));
+}
+
+#[test]
+fn a_sign_in_that_breaks_off_leaves_the_slot_as_it_was() {
+    let w = World::new();
+    let one = w.sign_in(None, Some("one@example.com")).account.unwrap();
+    // Somebody else signed in, and then nobody could say who.
+    w.plan.1.store(true, Ordering::Relaxed);
+    let failed = w.sign_in(Some(&one), Some("two@example.com"));
+    assert_eq!(
+        (failed.state, failed.why.as_deref()),
+        (At::Failed, Some("not now"))
+    );
+    assert_eq!(w.sign_in(None, Some("two@example.com")).state, At::Failed);
+    w.plan.1.store(false, Ordering::Relaxed);
+    assert_eq!(w.login(&one), "one@example.com");
+    assert_eq!(w.slots.active(), Some(one.clone()));
+    assert_eq!((w.slots.list().unwrap().len(), w.homes()), (1, 1));
+
+    // Killed in the middle: the next start removes what is left, and nothing
+    // that goes on.
+    let root = w.root.join("accounts/codex");
+    let (dead, alive) = (root.join(".new-dead"), root.join(".new-alive"));
+    for dir in [&dead, &alive] {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("auth.json"), "secret-token").unwrap();
+        std::fs::write(dir.join(HELD), "").unwrap();
+    }
+    let held = lock_file(&alive.join(HELD)).unwrap();
+    let start = || Slots::codex(&w.root.join("accounts"), Box::new(w.plan.clone()));
+    start();
+    assert!(!dead.exists() && alive.exists());
+    drop(held);
+    assert_eq!(start().list().unwrap().len(), 1);
+    assert_eq!(w.homes(), 1);
+}
+
+#[test]
+fn a_second_sign_in_for_a_slot_ends_the_first() {
+    let w = World::new();
+    let one = w.sign_in(None, Some("one@example.com")).account.unwrap();
+    let first = w.slots.sign_in(Some(&one)).unwrap().job;
+    let other = w.slots.sign_in(None).unwrap().job;
+    w.wait(&first, |at| at.state == At::Open);
+    w.wait(&other, |at| at.state == At::Open);
+    let second = w.sign_in(Some(&one), Some("one@example.com"));
+    assert_eq!(second.state, At::Done);
+    let ended = w.wait(&first, |at| at.state != At::Open);
+    assert_eq!(ended.why.as_deref(), Some("cancelled"));
+    // That for a new account goes on.
+    assert_eq!(w.slots.signing_in(&other).unwrap().state, At::Open);
+    w.slots.cancel(&other).unwrap();
+    w.wait(&other, |at| at.state == At::Failed);
 }

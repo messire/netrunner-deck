@@ -650,3 +650,30 @@ fn before_the_login_changes_the_old_one_still_stands_and_may_hold_it() {
     let to = || ("claude:u-1".to_string(), true);
     assert_eq!(*seen.lock().unwrap(), [to(), to()]);
 }
+
+#[test]
+fn a_new_login_is_kept_when_the_old_one_cannot_be_left() {
+    let p = paths();
+    let fake = Fake::default();
+    let token = json!({ "access_token": "acc2", "refresh_token": "ref2" });
+    fake.answer(TOKEN_URL, 200, token);
+    let profile = json!({ "account": { "uuid": "u2", "email": "two@example.com" } });
+    fake.answer(PROFILE_URL, 200, profile);
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    accounts.list().unwrap();
+    accounts.before_login_changes(Box::new(|_| Err("a program is still there".into())));
+    let start = accounts.login_start().unwrap();
+    let id = start["login_id"].as_str().unwrap();
+    assert!(accounts.login_finish(id, "just-a-code", true).is_err());
+    let creds = read_json(&p.credentials()).unwrap().unwrap();
+    assert_eq!(creds["claudeAiOauth"]["accessToken"], "a1");
+    // The tokens are given once: they are in the store, and the old one is active.
+    let list = accounts.list().unwrap();
+    assert_eq!(list["activeAccountNumber"], 1);
+    assert_eq!(list["accounts"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        accounts.id_of("two@example.com").as_deref(),
+        Some("claude:u2")
+    );
+}

@@ -160,7 +160,14 @@ pub(crate) fn look(provider: &str, program: &Path, run: Run) -> Option<Probe> {
         provider::GEMINI => return Some(look_at_google(program, run)),
         _ => return None,
     }
-    let slots = codex_slots();
+    Some(look_at_slots(codex_slots(), probe))
+}
+
+/// `probe`: a look at the program with the login in that folder.
+fn look_at_slots(
+    slots: &Slots,
+    probe: impl Fn(Option<PathBuf>) -> (Probe, Option<codex::Limits>),
+) -> Probe {
     let active = slots.active();
     let mut shown = None;
     for account in slots.list().unwrap_or_default() {
@@ -168,18 +175,35 @@ pub(crate) fn look(provider: &str, program: &Path, run: Run) -> Option<Probe> {
         if !account.signed_in {
             continue;
         }
-        let (probe, limits) = probe(slots.home(&account.id));
-        // Not found out: what was seen before stands.
-        if probe.signed_in != provider::Able::Unknown {
-            if let Err(err) = slots.seen(&account.id, seen_of(&probe, &limits)) {
-                tracing::warn!(%err, "a provider's account cannot be noted");
+        let (mut probe, limits) = probe(slots.home(&account.id));
+        let own = |login: &String| login.eq_ignore_ascii_case(&account.title);
+        if probe.signed_in == provider::Able::Yes && !probe.login.as_ref().is_some_and(own) {
+            probe.signed_in = provider::Able::No {
+                why: "another account is signed in there: sign in again".into(),
+            };
+        }
+        let noted = match (&probe.signed_in, &limits) {
+            // Not found out: what was seen before stands.
+            (provider::Able::Unknown, _) => Ok(()),
+            (provider::Able::Yes, Some(limits)) => slots.seen(&account.id, seen_of(&probe, limits)),
+            // Its limits were not told: what is known of them stands.
+            (able, _) => {
+                let signed_in = *able == provider::Able::Yes;
+                // The words are the same on both sides.
+                probe.billing = serde_json::from_value(json!(account.billing)).unwrap_or_default();
+                probe.limit = serde_json::from_value(json!(account.limit)).unwrap_or_default();
+                probe.billing_why = account.billing_why.clone();
+                slots.seen_login(&account.id, signed_in, probe.at_ms)
             }
+        };
+        if let Err(err) = noted {
+            tracing::warn!(%err, "a provider's account cannot be noted");
         }
         if is_active {
             shown = Some(probe);
         }
     }
-    Some(shown.unwrap_or_else(|| {
+    shown.unwrap_or_else(|| {
         let mut none = probe(None).0;
         if none.installed {
             none.signed_in = provider::Able::No {
@@ -187,13 +211,17 @@ pub(crate) fn look(provider: &str, program: &Path, run: Run) -> Option<Probe> {
             };
         }
         none
-    }))
+    })
 }
 
 fn look_at_google(program: &Path, run: Run) -> Probe {
     let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
     let settings = home.map(|h| Path::new(&h).join(gemini::SETTINGS));
-    let settings = settings.and_then(|f| std::fs::read_to_string(f).ok());
+    // One that is there and cannot be read is not the same as none.
+    let settings = settings.and_then(|f| match std::fs::read_to_string(f) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        read => Some(read.unwrap_or_default()),
+    });
     let env = ProbeEnv {
         program: program.into(),
         home: None,
@@ -678,5 +706,92 @@ mod tests {
         let gone = |_: &Ask, _: Option<&Path>| Err("not found".to_string());
         look(provider::GEMINI, Path::new("agy"), &gone).unwrap();
         assert!(google().is_none());
+    }
+
+    /// Signs in as whom it was told, at once.
+    struct Program(&'static str);
+    struct Talk(&'static str, PathBuf, Vec<String>);
+
+    impl slots::Program for Program {
+        fn open(&self, home: &Path) -> Result<Box<dyn slots::Talk>, String> {
+            Ok(Box::new(Talk(self.0, home.into(), Vec::new())))
+        }
+    }
+
+    impl slots::Talk for Talk {
+        fn send(&mut self, line: &str) -> Result<(), String> {
+            let v: Value = serde_json::from_str(line).unwrap();
+            if v["id"].is_null() {
+                return Ok(());
+            }
+            let account = json!({ "type": "chatgpt", "email": self.0 });
+            let result = json!({ "loginId": "l", "account": account });
+            if v["method"] == "account/login/start" {
+                std::fs::write(self.1.join("auth.json"), "{}").unwrap();
+                let params = json!({ "loginId": "l", "success": true });
+                let done = json!({ "method": "account/login/completed", "params": params });
+                self.2.push(done.to_string());
+            }
+            self.2
+                .push(json!({ "id": v["id"], "result": result }).to_string());
+            Ok(())
+        }
+        fn next(&mut self, _: Duration) -> Result<Option<String>, String> {
+            Ok(self.2.pop())
+        }
+    }
+
+    #[test]
+    fn a_look_keeps_what_it_was_not_told_and_knows_its_own_account() {
+        use provider_accounts::{At, Billing, Limit};
+        let root = std::env::temp_dir().join(format!("deck-look-{}", std::process::id()));
+        let slots = Slots::codex(&root, Box::new(Program("one@example.com")));
+        let job = slots.sign_in(None).unwrap().job;
+        let state = || slots.signing_in(&job).unwrap().state;
+        while matches!(state(), At::Starting | At::Open) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(state(), At::Done);
+        let id = slots.active().unwrap();
+        let until_ms = Some(now_ms() + 3_600_000);
+        let full = slots::Seen {
+            signed_in: true,
+            billing: Billing::Confirmed,
+            limit: Limit::UsedUp { until_ms },
+            ..Default::default()
+        };
+        slots.seen(&id, full).unwrap();
+        let of = |login: &'static str, limits: Option<codex::Limits>| {
+            move |_: Option<PathBuf>| {
+                let probe = Probe {
+                    installed: true,
+                    signed_in: provider::Able::Yes,
+                    login: Some(login.into()),
+                    limit: limits.as_ref().map(|l| l.limit()).unwrap_or_default(),
+                    ..Probe::default()
+                };
+                (probe, limits.clone())
+            }
+        };
+        let account = || slots.list().unwrap().remove(0);
+
+        // It said who, and nothing of the limits.
+        let shown = look_at_slots(&slots, of("One@example.com", None));
+        assert_eq!(shown.limit, provider::Limit::UsedUp { until_ms });
+        assert_eq!(shown.billing, provider::Billing::Confirmed);
+        assert_eq!(account().limit, Limit::UsedUp { until_ms });
+        assert_eq!(account().billing, Billing::Confirmed);
+
+        // It said so: there is room.
+        let mut limits = codex::Limits::default();
+        limits.take(&json!({ "primary": { "usedPercent": 5.0 } }));
+        look_at_slots(&slots, of("one@example.com", Some(limits.clone())));
+        assert_eq!(account().limit, Limit::HasRoom);
+
+        // Somebody else's login in the folder is none.
+        let shown = look_at_slots(&slots, of("two@example.com", Some(limits)));
+        assert!(matches!(shown.signed_in, provider::Able::No { .. }));
+        assert!(!account().signed_in && slots.active().is_none());
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
