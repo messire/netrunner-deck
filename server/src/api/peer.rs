@@ -8,12 +8,17 @@ use serde_json::{json, Value};
 
 use crate::ipc::LocalStream;
 
-const USERS_OWN: [&str; 5] = [
+const USERS_OWN: [&str; 10] = [
     "deck.construct.approve",
     "deck.construct.hold.answer",
     "deck.construct.migration.undo",
     "deck.guard.set",
     "deck.guard.unlock",
+    "deck.policy.set",
+    "deck.providers.set",
+    "deck.task.hold.answer",
+    "deck.learn.approve",
+    "deck.learn.curator.set",
 ];
 
 /// The method of `line` when it is one of the user's own.
