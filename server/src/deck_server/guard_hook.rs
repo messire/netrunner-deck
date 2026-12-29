@@ -17,6 +17,10 @@ use deck_agent::guard;
 use deck_constructs::hold::{self, Spooled};
 use serde_json::{json, Value};
 
+/// Half of what Claude gives a hook, after which it would let the call run:
+/// so the hook itself still says what holds without a server.
+const WITHIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The mark of the task's attempt this runs in.
 fn attempt_mark() -> Option<String> {
     let mark = std::env::var(deck_constructs::run::MARK_ENV).ok()?;
@@ -34,7 +38,7 @@ fn tell_end(how: guard::Ended, call: &Value) {
             "tool_use_id": call["tool_use_id"], "ok": how.ok, "left": how.left, "url": how.url,
         },
     });
-    let _ = crate::send_line(&line.to_string());
+    let _ = crate::send_line_within(&line.to_string(), WITHIN);
 }
 
 fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) -> Option<Value> {
@@ -48,7 +52,7 @@ fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) 
         },
     })
     .to_string();
-    let reply: Value = serde_json::from_str(&crate::send_line(&line)?).ok()?;
+    let reply: Value = serde_json::from_str(&crate::send_line_within(&line, WITHIN)?).ok()?;
     reply.get("result").cloned()
 }
 

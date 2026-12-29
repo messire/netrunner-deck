@@ -34,9 +34,9 @@ pub fn strictest(all: impl IntoIterator<Item = Option<Class>>) -> Option<Class> 
     all.into_iter().flatten().max()
 }
 
-/// `policy.json`.
+/// `policy.json`. A name nobody knows is an error, not "nothing limited".
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct File {
     pub v: u32,
     /// Grows with every write; one that names another is refused.
@@ -53,7 +53,7 @@ pub struct File {
 
 /// What one level says. `None`: nothing about it. Every level can only narrow.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Rules {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<Class>,
@@ -97,6 +97,9 @@ pub enum Questions {
     Hold,
 }
 
+/// Of the file; a newer one may limit in ways that are not known here.
+const VERSION: u32 = 1;
+
 /// The file as it was found.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Loaded {
@@ -111,7 +114,10 @@ impl Loaded {
         match text {
             Ok(None) => Loaded::None,
             Err(why) => Loaded::Broken(why),
-            Ok(Some(text)) => match serde_json::from_str(&text) {
+            Ok(Some(text)) => match serde_json::from_str::<File>(&text) {
+                Ok(file) if file.v > VERSION => {
+                    Loaded::Broken(format!("it is of version {}, for a newer Deck", file.v))
+                }
                 Ok(file) => Loaded::Read(Box::new(file)),
                 Err(e) => Loaded::Broken(e.to_string()),
             },
@@ -244,11 +250,31 @@ struct Level<'a> {
 
 /// The rules as they are now: the file, and those of the caller's task and of
 /// every task above it. Each level only narrows, so a child is never wider.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Rulebook {
     pub file: Loaded,
     /// From the task up. `Err`: they could not be read, and that is no pass.
     pub tasks: Result<Vec<(Option<Class>, Rules)>, String>,
+    pub trees: Trees,
+}
+
+/// The worktrees of repositories, asked on the disk: the rules of a project
+/// hold in every worktree of it.
+#[derive(Debug, Clone, Copy)]
+pub struct Trees {
+    /// The same place in the repository's main folder, for a path in a worktree.
+    pub main: fn(&str) -> Option<String>,
+    /// The worktrees of the repository in this folder.
+    pub of: fn(&str) -> Vec<String>,
+}
+
+impl Default for Trees {
+    fn default() -> Trees {
+        Trees {
+            main: |_| None,
+            of: |_| Vec::new(),
+        }
+    }
 }
 
 /// The rules of a task and of those above it, for [`Rulebook::tasks`].
@@ -274,6 +300,7 @@ impl Rulebook {
         Rulebook {
             file,
             tasks: Ok(Vec::new()),
+            trees: Trees::default(),
         }
     }
 
@@ -291,8 +318,21 @@ impl Rulebook {
 
     /// The projects `path` is in, and with `deep` those below it.
     pub fn projects(&self, path: &str, deep: bool) -> Vec<&str> {
-        let all = self.read().into_iter().flat_map(|f| f.projects.keys());
-        all.filter(|root| within(path, root) || (deep && within(root, path)))
+        let Some(file) = self.read().filter(|f| !f.projects.is_empty()) else {
+            return Vec::new();
+        };
+        let main = (self.trees.main)(path);
+        let below = |root: &str| {
+            within(root, path) || (self.trees.of)(root).iter().any(|t| within(t, path))
+        };
+        let has = |root: &&String| {
+            within(path, root)
+                || main.as_ref().is_some_and(|m| within(m, root))
+                || (deep && below(root))
+        };
+        file.projects
+            .keys()
+            .filter(has)
             .map(String::as_str)
             .collect()
     }
@@ -618,7 +658,7 @@ pub fn store(path: &Path, set: &Set) -> Result<File, NotSet> {
         (None, Some(w)) => put(&mut file.workspaces, w),
         (None, None) => file.node = set.rules.clone(),
     }
-    (file.v, file.rev) = (1, file.rev + 1);
+    (file.v, file.rev) = (VERSION, file.rev + 1);
     let text = serde_json::to_string_pretty(&file).map_err(|e| NotSet::Invalid(e.to_string()))?;
     write_whole(path, text.as_bytes()).map_err(disk)?;
     Ok(file)
@@ -659,6 +699,19 @@ mod tests {
     use crate::fake::MemoryTasks;
     use crate::task::Task;
     use serde_json::{json, Value};
+
+    #[test]
+    fn a_name_nobody_knows_limits_everything() {
+        for text in [
+            r#"{"project":{"/w/acme":{"data":"private"}}}"#,
+            r#"{"projects":{"/w/acme":{"account":["claude:a"]}}}"#,
+            r#"{"node":{"netwrok":"deny"}}"#,
+            r#"{"v":2,"projects":{}}"#,
+        ] {
+            let read = Loaded::of(Ok(Some(text.into())));
+            assert!(matches!(read, Loaded::Broken(_)), "{text}");
+        }
+    }
 
     #[test]
     fn a_broken_file_is_not_no_file() {
@@ -867,6 +920,7 @@ mod tests {
         let low = Rulebook {
             file: Loaded::None,
             tasks: of_task(&tasks, "low"),
+            trees: Trees::default(),
         };
         assert_eq!(word(&low.decide(&who("/x", A), &What::Send)), "allowed");
         assert_eq!(word(&low.decide(&who("/x", B), &What::Send)), "denied");
@@ -874,6 +928,7 @@ mod tests {
         let gone = Rulebook {
             file: Loaded::None,
             tasks: of_task(&tasks, "none"),
+            trees: Trees::default(),
         };
         assert_eq!(word(&gone.decide(&who("/x", A), &What::Send)), "denied");
     }

@@ -85,6 +85,10 @@ pub(crate) fn tasks_are(tasks: Arc<dyn Tasks>) {
 /// The rules as they are now, with those of `task`.
 pub(crate) fn book(task: Option<&str>) -> Rulebook {
     let mut book = Rulebook::new(load());
+    book.trees = policy::Trees {
+        main: paths::main_of,
+        of: paths::trees_of,
+    };
     if let Some(id) = task {
         book.tasks = match TASKS.get() {
             Some(tasks) => policy::of_task(&**tasks, id),
@@ -147,7 +151,7 @@ pub(crate) fn holds() -> Result<&'static TaskBook, String> {
     if let Some(book) = BOOK.get() {
         return Ok(book);
     }
-    let book = TaskBook::open(&crate::api::socket_path().with_file_name(""))?;
+    let book = TaskBook::open(&crate::api::socket_path().with_file_name(""), paths::files)?;
     Ok(BOOK.get_or_init(|| book))
 }
 
@@ -184,7 +188,7 @@ pub(crate) fn held(
             tool: tool.into(),
             call: input.clone(),
             cwd: by.cwd.map(Into::into),
-            digest: holds.digest(tool, by.cwd, input),
+            digest: holds.digest(tool, by.cwd, input)?,
             rule: rule.into(),
             risk: risk.into(),
         };
@@ -212,6 +216,19 @@ fn digest(tool: &str, input: &Value, id: Option<&str>) -> String {
     }
 }
 
+fn begins(call: &Call) -> Vec<once::Begins> {
+    let one = |(kind, target, _): &(Kind, _, String)| once::Begins {
+        kind: *kind,
+        target: Clone::clone(target),
+    };
+    call.effects.iter().map(one).collect()
+}
+
+/// Asked before the user is, or a grant of theirs is spent.
+pub(crate) fn may_begin(task: &Task, call: &Call) -> Result<(), String> {
+    once::may_begin(task, &begins(call))
+}
+
 /// What the call does outside is on disk before it runs. `Err`: it must not.
 pub(crate) fn begin(
     task: &Task,
@@ -221,11 +238,7 @@ pub(crate) fn begin(
     call: &Call,
 ) -> Result<(), String> {
     let tasks = TASKS.get().ok_or("this server keeps no tasks")?;
-    let begins = |(kind, target, _): &(Kind, _, String)| once::Begins {
-        kind: *kind,
-        target: Clone::clone(target),
-    };
-    let all: Vec<once::Begins> = call.effects.iter().map(begins).collect();
+    let all = begins(call);
     let digest = digest(tool, input, id);
     once::begin(
         &**tasks,
@@ -300,16 +313,16 @@ pub(crate) fn call_of(tool: &str, input: &Value, cwd: &str) -> Call {
         };
         (kind, effects::target(&said, &git), d.dir)
     };
+    let named = paths::named(tool, input, cwd);
+    let strange = named.iter().any(|n| paths::strange(&n.path));
     let path = |n: paths::Named| CallPath {
         path: n.path,
         deep: n.deep,
     };
     Call {
         tool: tool.into(),
-        paths: paths::named(tool, input, cwd)
-            .into_iter()
-            .map(path)
-            .collect(),
+        paths: named.into_iter().map(path).collect(),
+        strange,
         effects: deeds::deeds(tool, input, cwd)
             .into_iter()
             .map(effect)
@@ -396,10 +409,17 @@ pub(crate) fn judge(by: &By, task: Option<&Task>, tool: &str, input: &Value) -> 
     (who.model, who.workspace) = (program.model, program.workspace);
     who.task = task.map(|t| t.id.clone());
     let call = call_of(tool, input, by.cwd.unwrap_or(""));
-    let Judged { decision, seen } = book.judge(&who, &call);
-    let raise = (!seen.is_empty()).then(|| {
+    let Judged {
+        decision,
+        mut seen,
+        stays,
+    } = book.judge(&who, &call);
+    let raise = (!seen.is_empty() || !stays.is_empty()).then(|| {
         let class = book.class_with(&who, &seen);
-        let pane = by.pane.filter(|_| by.run.is_none()).map(Into::into);
+        // Its host knows already where the session works.
+        let new = !seen.is_empty() && by.run.is_none();
+        let pane = by.pane.filter(|_| new).map(Into::into);
+        seen.extend(stays);
         Raise {
             key: by.key().unwrap_or("").into(),
             class,
@@ -464,6 +484,14 @@ impl Knows for Here {
     fn session(&self, id: &str) -> Result<Who, String> {
         let gone = || format!("nobody can tell what the session {id} has seen");
         let folders = deck_accounts::archive::folders_of(id).ok_or_else(gone)?;
+        // It may have been a worktree of a limited project.
+        let there = |f: &String| std::path::Path::new(f).is_dir();
+        let limits = matches!(load(), Loaded::Read(f) if !f.projects.is_empty());
+        if limits && !folders.iter().all(there) {
+            return Err(format!(
+                "a folder of the session {id} is gone, so nobody can tell which project it was of"
+            ));
+        }
         let mut who = Who {
             seen: folders.iter().map(|f| paths::real(f, "")).collect(),
             ..Default::default()

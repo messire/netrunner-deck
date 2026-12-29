@@ -184,6 +184,15 @@ fn send_line(line: &str) -> Option<String> {
     Some(line)
 }
 
+/// [`send_line`] for one that cannot wait: a server that takes the line and
+/// says nothing is as good as none.
+fn send_line_within(line: &str, within: std::time::Duration) -> Option<String> {
+    let (tell, told) = std::sync::mpsc::channel();
+    let line = line.to_string();
+    std::thread::spawn(move || tell.send(send_line(&line)));
+    told.recv_timeout(within).ok()?
+}
+
 fn running() -> bool {
     request("ping").is_some_and(|reply| reply.contains("\"result\""))
 }

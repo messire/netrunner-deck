@@ -211,6 +211,8 @@ fn of_a_task(
     call: &deck_work::policy::Call,
     mut verdict: Verdict,
 ) -> Result<Verdict, Verdict> {
+    let no = |why| refused(Some("effect".into()), format!("It did not run: {why}."));
+    policy::may_begin(task, call).map_err(no)?;
     if verdict.action == Some(Action::Ask) {
         let rule = verdict.rule.clone().unwrap_or_default();
         match policy::held(task, by, (tool, input), (&rule, verdict.risk())) {
@@ -219,8 +221,7 @@ fn of_a_task(
             None => {}
         }
     }
-    policy::begin(task, tool, input, id, call)
-        .map_err(|why| refused(Some("effect".into()), format!("It did not run: {why}.")))?;
+    policy::begin(task, tool, input, id, call).map_err(no)?;
     Ok(verdict)
 }
 
