@@ -534,6 +534,7 @@ pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     crate::api::policy::host_is(crate::api::policy::Host {
         program: hands::program,
         raise: hands::raise,
+        limits: hands::limits,
     });
     let (tx, rx) = mpsc::channel();
     if LOOKUPS.set(tx).is_err() {

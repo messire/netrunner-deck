@@ -8,8 +8,10 @@
 //!   what, path?, project?, tool?, kind?, host?, node?}` → the decision; `what`
 //!   is `send`, `read`, `see`, `tool`, `effect`, `network` or `place`. With
 //!   `{what: "leave", method, params}`: may that method send it out?
-//! * `deck.policy.set` is not there yet (`unknown_method`): a file is taken
-//!   only when every part that limits by it is in (T1's host, T3's search).
+//! * `deck.policy.set {rev, project? | workspace?, rules}` → as `get`. A server
+//!   in which a part that limits by it is missing does not know it
+//!   (`unknown_method`), and none sets rules that a running chat would not
+//!   keep to (`not_ready`).
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -20,8 +22,8 @@ use deck_constructs::book::{Ask, Book, Kind as HoldKind, Said, Subject};
 use deck_constructs::hold::TaskBook;
 use deck_work::effects::{self, once, Kind, Named, Seen};
 use deck_work::policy::{
-    self, bound, Call, CallPath, Class, Decision, Judged, Knows, Loaded, Policy, Questions,
-    Rulebook, Shown, ShownState, What, Who,
+    self, bound, Call, CallPath, Class, Decision, Judged, Knows, Loaded, NotSet, Policy, Questions,
+    Rulebook, Set, Shown, ShownState, What, Who,
 };
 use deck_work::task::{Fence, Task, Tasks};
 use serde_json::{json, Value};
@@ -67,6 +69,8 @@ pub(crate) struct Program {
 pub(crate) struct Host {
     pub program: fn(pane: &str) -> Program,
     pub raise: fn(pane: &str, class: Class) -> Result<(), String>,
+    /// Does every chat that runs keep to the policy? `Err`: which does not.
+    pub limits: fn() -> Result<(), String>,
 }
 
 static HOST: OnceLock<Host> = OnceLock::new();
@@ -603,10 +607,92 @@ fn check(params: &Value) -> Result<Decision, Refused> {
     Ok(book.decide(&who, &what))
 }
 
+/// `limits`: whether the chats keep to it; `None`: a part that limits by it is
+/// not in this server.
+fn set(
+    file: &std::path::Path,
+    limits: Option<Result<(), String>>,
+    params: &Value,
+) -> Result<(), Refused> {
+    let limits = limits.ok_or_else(|| unknown("deck.policy.", "set"))?;
+    let invalid = |e: String| ("invalid_params", e);
+    let mut set: Set =
+        serde_json::from_value(params.clone()).map_err(|e| invalid(e.to_string()))?;
+    if set.rules.is_some() {
+        limits.map_err(|why| ("not_ready", why))?;
+    }
+    if let Some(p) = &set.project {
+        let real = paths::real(p, "");
+        // Under the name it has in the file: by hand it may be another.
+        let named = match policy::load(file) {
+            Loaded::Read(f) => f.projects.into_keys().find(|k| paths::real(k, "") == real),
+            _ => None,
+        };
+        set.project = Some(named.unwrap_or(real));
+    }
+    policy::store(file, &set).map(drop).map_err(|no| match no {
+        NotSet::Stale { rev } => (
+            "conflict",
+            format!("somebody changed it since: it is at {rev} now"),
+        ),
+        NotSet::Invalid(why) => invalid(why),
+        NotSet::Disk(why) => ("disk", why),
+    })
+}
+
+/// Are the parts here that limit by it, and do the chats keep to it?
+fn limits() -> Option<Result<(), String>> {
+    let host = HOST
+        .get()
+        .filter(|_| deck_accounts::machine::asks_first())?;
+    Some((host.limits)())
+}
+
 pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
     match method {
         "get" => Ok(json!(shown())),
         "check" => check(params).map(|d| json!(d)),
+        "set" => set(&file(), limits(), params).map(|()| json!(shown())),
         _ => Err(unknown("deck.policy.", method)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rules_are_set_only_where_all_keep_to_them() {
+        let dir = std::env::temp_dir().join(format!("deck-policy-set-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("work")).unwrap();
+        let file = dir.join("policy.json");
+        let work = dir.join("work");
+        let ask = |rev: u64, rules: Value| json!({ "rev": rev, "project": work, "rules": rules });
+        let private = || json!({ "data": "private" });
+        let code = |limits, params: &Value| set(&file, limits, params).map_err(|(code, _)| code);
+        let all = || Some(Ok(()));
+
+        // A server without the part, and a chat of the version before.
+        assert_eq!(code(None, &ask(0, private())), Err("unknown_method"));
+        let old = || Some(Err("a chat is still on the version before".to_string()));
+        assert_eq!(code(old(), &ask(0, private())), Err("not_ready"));
+        let typo = json!({ "rev": 0, "projcet": work, "rules": private() });
+        assert_eq!(
+            code(all(), &typo),
+            Err("invalid_params"),
+            "not for the node"
+        );
+        assert!(!file.exists());
+
+        assert_eq!(code(all(), &ask(0, private())), Ok(()));
+        assert_eq!(code(all(), &ask(0, private())), Err("conflict"));
+        let Loaded::Read(f) = policy::load(&file) else {
+            panic!("no file");
+        };
+        let real = paths::real(&work.display().to_string(), "");
+        assert_eq!(f.projects.keys().collect::<Vec<_>>(), [&real]);
+        // To lift them an old chat is no hindrance.
+        assert_eq!(code(old(), &ask(1, Value::Null)), Ok(()));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

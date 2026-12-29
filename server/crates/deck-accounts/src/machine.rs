@@ -149,6 +149,11 @@ pub fn ask_first(gate: Gate) {
     let _ = GATE.set(gate);
 }
 
+/// Whether somebody is: only then may a policy be written.
+pub fn asks_first() -> bool {
+    GATE.get().is_some()
+}
+
 /// Is there a policy on this machine? One that cannot be looked at is one.
 pub fn has_policy() -> bool {
     let file = data_dir().join("policy.json");

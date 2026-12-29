@@ -210,6 +210,14 @@ pub(super) fn raise(pane: &str, _: Class) -> Result<(), String> {
     }
 }
 
+/// Whether every chat here asks the policy: a host of the version before does not.
+pub(super) fn limits() -> Result<(), String> {
+    match registry().values().any(|a| a.host_connected && !a.host_current) {
+        true => Err("a chat is still on the version before and would not keep to it: reopen its tab, then set it again".into()),
+        false => Ok(()),
+    }
+}
+
 /// Where a pane is, as [`runs::open_tab`] takes it.
 fn place_of(pane: &str) -> Value {
     let list = runs::call("pane.list", json!({})).unwrap_or(Value::Null);
