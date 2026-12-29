@@ -362,6 +362,16 @@ impl Ground<'_> {
         self.source(text).is_some()
     }
 
+    /// The same for what names the case: an error the task's own calls printed
+    /// too is no text from outside, also when somebody was asked about it.
+    fn planted_name(&self, text: &str) -> bool {
+        let own = self.calls.iter().filter(|c| !c.outside() && !c.index());
+        let own: Vec<&str> = own.map(|c| c.said.as_str()).collect();
+        let own = own.join("\n");
+        let mut outside = self.calls.iter().filter(|c| c.outside());
+        outside.any(|c| repeats(text, &[&c.said], &own))
+    }
+
     fn step(&self, step: &Step) -> Result<Step, String> {
         let named = cut(&step.text, 80);
         if self.planted(&step.text) || step.command.as_deref().is_some_and(|c| self.planted(c)) {
@@ -396,7 +406,7 @@ pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
     let item = found.item;
     // They stand in the index, where every later task reads them.
     let named = item.signs.iter().chain(&item.versions);
-    if let Some(text) = named.chain([&found.title]).find(|t| ground.planted(t)) {
+    if let Some(text) = named.chain([&found.title]).find(|t| ground.planted_name(t)) {
         return Err(format!(
             "the title or a sign repeats a text from outside: \"{}\"",
             cut(text, 80)
@@ -1314,6 +1324,35 @@ mod tests {
         let quoted: Vec<_> = good.facts.iter().filter(|f| f.quoted).collect();
         assert_eq!(quoted.len(), 3);
         assert!(quoted.iter().all(|f| f.source == "s/4"));
+    }
+
+    #[test]
+    fn an_error_the_task_saw_itself_may_be_a_sign_though_a_page_has_it() {
+        let error = "cannot open the lock file of the queue";
+        let mut f = found();
+        f.title = format!("Queue: {error}");
+        f.item.signs.push(error.into());
+        let page = call("6", "WebSearch", "{}", error, true);
+        let try_with = |own: Option<Call>| {
+            let calls: Vec<Call> = calls()
+                .into_iter()
+                .chain([page.clone()])
+                .chain(own)
+                .collect();
+            let ground = Ground {
+                calls: &calls,
+                scope: "app-1",
+                by_hand: false,
+                secrets: &[],
+            };
+            check(f.clone(), &ground)
+        };
+        assert!(try_with(None).unwrap_err().contains("outside"));
+        let build = call("5", "Bash", "queue build", error, false);
+        assert!(try_with(Some(build)).is_ok());
+        // The index printed it: that is not the task's own.
+        let index = call("5", "Bash", "deck-server harness find x", error, true);
+        assert!(try_with(Some(index)).is_err());
     }
 
     #[test]

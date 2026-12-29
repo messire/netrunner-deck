@@ -372,13 +372,19 @@ fn events(engine: &Engine, now: u64) -> Result<(), String> {
         0 => kept(|k| k.since.get(&place).copied())?.unwrap_or(now.saturating_sub(BACK_MS)),
         n => n,
     };
-    // A failed one may go on in other hands.
-    let ended = |t: &Task| t.at.over();
-    let tasks: Vec<Task> = changed_tasks(since).into_iter().filter(ended).collect();
+    // A failed one may go on in other hands: it is only marked.
+    let mut tasks = changed_tasks(since);
+    tasks.retain(|t| t.at.over() || t.at == At::Failed);
     let on = settings()?.on;
     let secrets = engine.known_secrets();
     let mut late = Ok(());
     for task in &tasks {
+        let spent = || super::task::HANDS.get().and_then(|h| h.spent(task).tokens);
+        if task.at == At::Failed {
+            let tokens = spent();
+            kept(|k| k.failed(task, tokens, now))?;
+            continue;
+        }
         let records = records(engine, &task.id);
         let project = key_of(&task.cwd);
         if task.at != At::Cancelled {
@@ -394,7 +400,7 @@ fn events(engine: &Engine, now: u64) -> Result<(), String> {
             // Its words are for nobody else: only that it ended counts.
             counted.class = Some(Class::Private);
         }
-        let tokens = super::task::HANDS.get().and_then(|h| h.spent(task).tokens);
+        let tokens = spent();
         let end = curate::End {
             tokens,
             project: project.as_deref(),

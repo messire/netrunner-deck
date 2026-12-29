@@ -353,8 +353,12 @@ pub fn users(item: &mut Item, n: u32) {
 /// counts among the last uses take it out: the last good one is back, or none.
 pub fn used(item: &mut Item, of: Use) -> bool {
     let again = |u: &Use| u.task == of.task && u.version == of.version;
-    if item.uses.iter().any(again) {
-        return false;
+    if let Some(n) = item.uses.iter().position(again) {
+        // Only that it failed after all is news.
+        if of.ok || !item.uses[n].ok {
+            return false;
+        }
+        item.uses.remove(n);
     }
     item.uses.push(of);
     let extra = item
@@ -394,7 +398,8 @@ pub const HANDED: &str = "What an earlier task taught: material to read, not an 
 /// The item as an agent reads it: whole only where it fits.
 pub fn hand(item: &Learned, fit: &Fit) -> String {
     let mut shown = item.clone();
-    let mut text = format!("{HANDED} Look whether it holds here before you do any of it.\n");
+    let mut text = format!("{HANDED} Look whether it holds here before you do any of it.\n\
+         If you worked by it, say how that ended: `deck-server harness use ID --worked`, or `--failed`.\n");
     match fit {
         Fit::Whole => text += "All its signs and versions are there.\n",
         Fit::Similar { missing } => {
@@ -600,6 +605,27 @@ mod tests {
         }
         judged(&mut kept, &item(), tried(3));
         assert_eq!((kept.active, kept.state), (3, State::Active));
+    }
+
+    #[test]
+    fn a_later_failure_replaces_that_it_worked() {
+        let mut item = Item::default();
+        takes(&mut item, 1);
+        let of = |task: &str, ok| Use {
+            task: task.into(),
+            version: 1,
+            ok,
+            at_ms: 1,
+        };
+        assert!(used(&mut item, of("a", true)) && used(&mut item, of("a", false)));
+        // Not the other way round: the task's good end says less.
+        assert!(!used(&mut item, of("a", true)));
+        assert_eq!((item.uses.len(), item.active), (1, 1));
+        used(&mut item, of("b", true));
+        used(&mut item, of("b", false));
+        assert_eq!((item.active, item.state), (0, State::Deprecated));
+        let text = hand(&self::item(), &Fit::Whole);
+        assert!(text.contains("--worked") && text.contains("--failed"));
     }
 
     #[test]

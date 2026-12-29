@@ -86,6 +86,18 @@ pub struct Seen {
     pub tokens: Option<u64>,
 }
 
+impl Seen {
+    fn add(&mut self, more: &Seen) {
+        self.tokens = match self.tasks {
+            0 => more.tokens,
+            _ => self.tokens.zip(more.tokens).map(|(a, b)| a + b),
+        };
+        self.tasks += more.tasks;
+        self.done += more.done;
+        self.rounds += more.rounds;
+    }
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Outcome {
@@ -169,6 +181,9 @@ impl Day {
 pub struct Given {
     pub role: String,
     pub version: u32,
+    /// It stands failed, and what it took so far: not done, unless it is later.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<Seen>,
 }
 
 /// What a review found under a role, without what the environment did.
@@ -231,8 +246,7 @@ impl Kept {
     }
 
     fn running(&mut self, role: &str) -> Option<&mut Trial> {
-        let running = |t: &&mut Trial| t.role == role && t.outcome == Outcome::Running;
-        self.trials.iter_mut().find(running)
+        running(&mut self.trials, role)
     }
 
     /// The version a task of `project` gets of a role. During a trial every
@@ -270,9 +284,40 @@ impl Kept {
         let given = Given {
             role: role.into(),
             version,
+            failed: None,
         };
         self.given.insert(task.id.clone(), given);
         version
+    }
+
+    /// A task on trial stands failed: that counts against its version until
+    /// the task is done after all.
+    pub fn failed(&mut self, task: &Task, tokens: Option<u64>, now_ms: u64) {
+        let role = task.attempt.as_ref().and_then(|a| a.role.as_ref());
+        let given = self.given.get_mut(&task.id);
+        let Some((role, given)) = role.zip(given) else {
+            return;
+        };
+        let same = given.role == role.id && given.version == role.version;
+        if task.at != At::Failed || !same || !task.effects.is_empty() {
+            return;
+        }
+        given.failed = Some(seen_of(task, tokens));
+        if let Some(trial) = running(&mut self.trials, &role.id) {
+            judge(trial, &self.given, now_ms);
+        }
+    }
+
+    /// One more end of a trial's task.
+    fn count(&mut self, given: &Given, seen: &Seen, now_ms: u64) {
+        if let Some(trial) = running(&mut self.trials, &given.role) {
+            if given.version == trial.new {
+                trial.seen_new.add(seen);
+            } else if given.version == trial.old {
+                trial.seen_old.add(seen);
+            }
+            judge(trial, &self.given, now_ms);
+        }
     }
 
     /// A task is over: counted once, for its trial and for what is wrong with
@@ -288,6 +333,13 @@ impl Kept {
             return;
         }
         let given = self.given.remove(&task.id);
+        if task.at == At::Cancelled {
+            // Given up after it had failed: it failed.
+            if let Some((given, seen)) = given.as_ref().and_then(|g| Some((g, g.failed.as_ref()?)))
+            {
+                self.count(given, seen, now_ms);
+            }
+        }
         let role = task.attempt.as_ref().and_then(|a| a.role.as_ref());
         // Whoever gave it up says nothing about the role.
         let Some(role) = role.filter(|r| r.id != OWN && task.at != At::Cancelled) else {
@@ -301,30 +353,15 @@ impl Kept {
         let extra = self.counted.len().saturating_sub(500);
         self.counted.drain(..extra);
 
-        let done = task.at == At::Done;
-        let changes = |r: &&crate::review::Review| r.verdict == Verdict::Changes;
-        let rounds = task.reviews.iter().filter(changes).count() as u32;
+        let seen = seen_of(task, tokens);
         let on_trial = given.filter(|g| g.role == role.id && g.version == role.version);
-        if let Some(trial) = on_trial.and_then(|_| self.running(&role.id)) {
-            // One with an effect outside is no fair comparison.
-            if task.effects.is_empty() {
-                let seen = match role.version == trial.new {
-                    true => &mut trial.seen_new,
-                    false => &mut trial.seen_old,
-                };
-                seen.tokens = match seen.tasks {
-                    0 => tokens,
-                    _ => seen.tokens.zip(tokens).map(|(a, b)| a + b),
-                };
-                seen.tasks += 1;
-                seen.done += u32::from(done);
-                seen.rounds += rounds;
-                judge(trial, now_ms);
-            }
+        // One with an effect outside is no fair comparison.
+        if let Some(given) = on_trial.filter(|_| task.effects.is_empty()) {
+            self.count(&given, &seen, now_ms);
         }
         // What a limited project shows stays there.
         if task.class.is_none() {
-            if done && rounds == 0 {
+            if seen.done == 1 && seen.rounds == 0 {
                 let mark = format!("{}@{}", role.id, role.version);
                 let good = self.good.entry(mark).or_default();
                 let project = project.map(str::to_string);
@@ -364,6 +401,22 @@ impl Kept {
         if let Some(now) = self.faults.get_mut(role) {
             now.retain(|f| !faults.contains(f));
         }
+    }
+}
+
+fn running<'a>(trials: &'a mut [Trial], role: &str) -> Option<&'a mut Trial> {
+    let running = |t: &&mut Trial| t.role == role && t.outcome == Outcome::Running;
+    trials.iter_mut().find(running)
+}
+
+/// What one task adds to a side of a trial.
+fn seen_of(task: &Task, tokens: Option<u64>) -> Seen {
+    let changes = |r: &&crate::review::Review| r.verdict == Verdict::Changes;
+    Seen {
+        tasks: 1,
+        done: u32::from(task.at == At::Done),
+        rounds: task.reviews.iter().filter(changes).count() as u32,
+        tokens,
     }
 }
 
@@ -411,11 +464,25 @@ fn faults_of(task: &Task, secrets: &[(String, String)]) -> Vec<String> {
 }
 
 /// Better first, cheaper second: what saves tokens and does worse is out.
-pub fn judge(trial: &mut Trial, now_ms: u64) {
+/// Tasks that stand failed count as not done.
+fn judge(trial: &mut Trial, given: &BTreeMap<String, Given>, now_ms: u64) {
     if trial.outcome != Outcome::Running {
         return;
     }
-    let (old, new) = (&trial.seen_old, &trial.seen_new);
+    let with_failed = |seen: &Seen, n: u32| {
+        let mut seen = seen.clone();
+        let of = given
+            .values()
+            .filter(|g| g.role == trial.role && g.version == n);
+        of.filter_map(|g| g.failed.as_ref())
+            .for_each(|f| seen.add(f));
+        seen
+    };
+    let (old, new) = (
+        with_failed(&trial.seen_old, trial.old),
+        with_failed(&trial.seen_new, trial.new),
+    );
+    let (old, new) = (&old, &new);
     if old.tasks < TRIALS || new.tasks < TRIALS {
         let left = |s: &Seen| TRIALS.saturating_sub(s.tasks);
         trial.why = format!(
@@ -429,6 +496,7 @@ pub fn judge(trial: &mut Trial, now_ms: u64) {
                 "too few observations: {} tasks with the old version, {} with the new one",
                 old.tasks, new.tasks
             );
+            (trial.seen_old, trial.seen_new) = (old.clone(), new.clone());
         }
         return;
     }
@@ -463,6 +531,7 @@ pub fn judge(trial: &mut Trial, now_ms: u64) {
     } else {
         (Outcome::Rejected, "no better than the old version".into())
     };
+    (trial.seen_old, trial.seen_new) = (old.clone(), new.clone());
     if let Some(project) = trial
         .project
         .as_ref()
@@ -621,7 +690,7 @@ pub fn propose(
         project,
         ..Default::default()
     };
-    judge(&mut trial, now_ms);
+    judge(&mut trial, &kept.given, now_ms);
     kept.trials.push(trial);
     Ok(())
 }
@@ -630,7 +699,7 @@ pub fn propose(
 /// meanwhile stays theirs.
 pub fn settle(all: &dyn Catalogue, kept: &mut Kept, now_ms: u64) -> Result<(), Error> {
     for trial in &mut kept.trials {
-        judge(trial, now_ms);
+        judge(trial, &kept.given, now_ms);
         if !matches!(trial.outcome, Outcome::Running | Outcome::Taken) {
             continue;
         }
@@ -980,6 +1049,46 @@ mod tests {
         let findings: &[&str] = if good { &[] } else { &["it is wrong"] };
         let t = task(n, "critic", version, At::Done, findings);
         kept.ended(&t, end(Some(tokens), None, 2));
+    }
+
+    #[test]
+    fn a_task_that_stays_failed_counts_against_its_version() {
+        // Of the new version's five tasks two stall; all it does is cheaper.
+        let play = |then: Option<At>| {
+            let all = MemoryCatalogue::default();
+            let mut kept = Kept::default();
+            trial(&all, &mut kept);
+            let mut stalled = 0;
+            let mut last = Vec::new();
+            for n in 0..10 {
+                let v = next(&mut kept, &task(n, "critic", 0, At::Queued, &[]), None);
+                let tokens = Some(if v == 2 { 10 } else { 100 });
+                if v == 2 && stalled < 2 {
+                    stalled += 1;
+                    let t = task(n, "critic", v, At::Failed, &[]);
+                    kept.failed(&t, tokens, 2);
+                    // Read again: still one.
+                    kept.failed(&t, tokens, 2);
+                    if let Some(at) = then {
+                        let t = task(n, "critic", v, at, &[]);
+                        kept.ended(&t, end(tokens, None, 2));
+                    }
+                } else {
+                    last.push(task(n, "critic", v, At::Done, &[]));
+                }
+            }
+            for t in &last {
+                let v = t.attempt.as_ref().unwrap().role.as_ref().unwrap().version;
+                kept.ended(t, end(Some(if v == 2 { 10 } else { 100 }), None, 2));
+            }
+            settle(&all, &mut kept, 3).unwrap();
+            let t = kept.trials[0].clone();
+            let active = all.get(Kind::Role, "critic").unwrap().active;
+            (t.outcome, active, t.seen_new.tasks, t.seen_new.done)
+        };
+        assert_eq!(play(None), (Outcome::Rejected, 1, 5, 3));
+        assert_eq!(play(Some(At::Cancelled)), (Outcome::Rejected, 1, 5, 3));
+        assert_eq!(play(Some(At::Done)), (Outcome::Taken, 2, 5, 5));
     }
 
     #[test]
