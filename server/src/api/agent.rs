@@ -140,7 +140,7 @@ use deck_agent::courier::{
 use deck_agent::echoes::Echoes;
 use deck_agent::hold::{Held as Locked, Timed};
 use deck_agent::hosts::{self, Gate, Incoming, Sending, Silence, Unsent, Workers};
-use deck_agent::links::Next;
+use deck_agent::links::{Next, Place};
 use deck_agent::ops::{Begin, Ops};
 use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::owed::{Held, Owed};
@@ -149,7 +149,6 @@ use deck_agent::{Backlog, Facts, Op, Reply as LastReply, Tracker};
 use serde_json::{json, Value};
 
 use crate::api::links::{self, is_running};
-use crate::api::server::Slot;
 use crate::ipc::{
     is_connection_closed_error, local_stream_peer_closed, poll_local_stream_read_count,
     polled_stream_peer_closed, set_local_stream_polling, LocalStream, LocalStreamReadCount,
@@ -597,7 +596,7 @@ pub(crate) fn is_host(line: &str) -> bool {
 pub(crate) fn handle(
     line: &str,
     stream: LocalStream,
-    slot: Option<Slot>,
+    slot: Option<Place>,
     running: &AtomicBool,
 ) -> Result<io::Result<()>, LocalStream> {
     match request_of(line) {
@@ -619,7 +618,7 @@ fn answer(
     method: &str,
     request: &Value,
     mut stream: LocalStream,
-    slot: Option<Slot>,
+    slot: Option<Place>,
     running: &AtomicBool,
 ) -> io::Result<()> {
     let id = request
@@ -1686,7 +1685,7 @@ fn host(
     epoch: &str,
     (started_by, sent_seq): (Option<String>, u64),
     stream: LocalStream,
-    slot: Option<Slot>,
+    slot: Option<Place>,
 ) -> io::Result<()> {
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     // (Before the registry has the number: from then on it may be woken.)
@@ -1874,6 +1873,10 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
                 "a host waits with its upgrade: a message is not taken yet"
             );
             agent.upgrade_refused = true;
+            // Its connection may have stopped waiting for the answer.
+            if let Some(number) = agent.inbox.number() {
+                links::wake(number);
+            }
         }
     }
     agent.backlog.push_text(seq, &msg, text.clone());
@@ -1996,7 +1999,7 @@ fn inbox(
     epoch: &str,
     (outdated, whole): (bool, bool),
     stream: LocalStream,
-    slot: Option<Slot>,
+    slot: Option<Place>,
 ) -> io::Result<()> {
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     let reserved = links::reserve(number);

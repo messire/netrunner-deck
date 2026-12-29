@@ -9,7 +9,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Duration;
 
-use deck_agent::links::{Link, Next};
+use deck_agent::links::{Link, Next, Running};
 
 use crate::ipc::LocalStream;
 
@@ -28,13 +28,10 @@ pub(super) trait Host: Send {
     fn end(&mut self, panicked: bool);
 }
 
-/// The server's `running`, for the turns.
-static RUNNING: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+static RUNNING: Running = Running::new();
 
 pub(super) fn is_running() -> bool {
-    RUNNING
-        .get()
-        .is_none_or(|r| r.load(std::sync::atomic::Ordering::Relaxed))
+    RUNNING.any()
 }
 
 /// A connection by its number, known before anybody can wake it.
@@ -74,12 +71,13 @@ impl Reserved {
     }
 }
 
-/// The server starts: its threads for the hosts, before there are any.
+/// The server starts: its threads for the hosts, before there are any. When
+/// it is not the first one, those of the first go on.
 pub(super) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
-    if RUNNING.set(Arc::clone(running)).is_err() {
-        return Ok(());
+    if RUNNING.add(running) {
+        system::start()?;
     }
-    system::start()
+    Ok(())
 }
 
 #[cfg(unix)]

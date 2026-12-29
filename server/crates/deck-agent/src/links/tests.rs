@@ -1,5 +1,5 @@
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
-use std::sync::{mpsc, Arc};
+use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+use std::sync::mpsc;
 
 use super::*;
 
@@ -238,6 +238,41 @@ fn a_thread_of_its_own_hears_a_ring_during_its_turn_at_once() {
     drive(&mut *link, &bell, Duration::from_secs(20));
     assert!(begun.elapsed() < Duration::from_secs(5));
     assert_eq!(end.recv(), Ok(false));
+}
+
+#[test]
+fn a_server_after_a_failed_update_keeps_the_connections() {
+    let running = Running::new();
+    let (first, second) = (Arc::new(AtomicBool::new(true)), Arc::default());
+    assert!(running.add(&first) && running.any());
+    // One that did not get on its feet leaves the first alone.
+    assert!(!running.add(&second) && running.any());
+    let third = Arc::new(AtomicBool::new(true));
+    assert!(!running.add(&third));
+    first.store(false, SeqCst);
+    assert!(running.any(), "the first ended, the other has its place");
+    third.store(false, SeqCst);
+    assert!(!running.any());
+}
+
+#[test]
+fn who_finds_no_place_waits_for_one_or_for_the_end() {
+    let places = Places::new(2);
+    let look = Duration::from_millis(5);
+    let (a, _b) = (places.take(look, || true), places.take(look, || true));
+    assert!(places.take(look, || false).is_none());
+    let (tx, rx) = mpsc::channel();
+    let more = Arc::clone(&places);
+    let third = std::thread::spawn(move || {
+        let place = more.take(Duration::from_secs(20), || true);
+        tx.send(()).unwrap();
+        drop(place);
+    });
+    assert!(rx.recv_timeout(Duration::from_millis(50)).is_err());
+    drop(a);
+    rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    third.join().unwrap();
+    assert_eq!(*places.taken.lock().unwrap(), 1);
 }
 
 #[cfg(unix)]

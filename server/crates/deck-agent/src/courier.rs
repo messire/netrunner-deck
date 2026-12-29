@@ -350,34 +350,27 @@ mod tests {
 
     #[test]
     fn a_connection_is_woken_when_it_can_see_why() {
-        let mut inbox = Inbox::default();
-        let (woken, wakes) = mpsc::channel();
+        type Seen = Result<Order, mpsc::TryRecvError>;
+        let (tell, seen) = mpsc::channel::<Seen>();
+        let orders = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let look = std::sync::Arc::clone(&orders);
+        // What the connection finds in the moment it is woken.
         let wake = move || {
-            let _ = woken.send(());
+            let orders = look.lock().unwrap();
+            if let Some(rx) = &*orders {
+                let rx: &mpsc::Receiver<Order> = rx;
+                let _ = tell.send(rx.try_recv());
+            }
         };
-        inbox.give(send("before"));
+        let mut inbox = Inbox::default();
         let rx = inbox.link(1, Box::new(wake));
-        inbox.give(send("after"));
-        assert_eq!(wakes.try_iter().count(), 2);
-        assert_eq!(all(&rx), [send("before"), send("after")]);
-        // Another connection has its place: the channel is closed by then.
-        let (closed, was_closed) = mpsc::channel();
-        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
-        let look = std::sync::Arc::clone(&rx);
-        let _second = inbox.link(
-            2,
-            Box::new(move || {
-                let state = look.lock().unwrap().try_recv();
-                let _ = closed.send(state);
-            }),
-        );
-        assert_eq!(wakes.try_iter().count(), 1);
-        assert_eq!(
-            rx.lock().unwrap().try_recv(),
-            Err(mpsc::TryRecvError::Disconnected)
-        );
-        inbox.new_host();
-        assert_eq!(was_closed.try_iter().count(), 1);
+        *orders.lock().unwrap() = Some(rx);
+        inbox.give(send("one"));
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), [Ok(send("one"))]);
+        // Another connection has its place: its channel is closed by then.
+        let _second = inbox.link(2, quiet());
+        let closed = Err(mpsc::TryRecvError::Disconnected);
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), [closed]);
     }
 
     fn send(text: &str) -> Order {

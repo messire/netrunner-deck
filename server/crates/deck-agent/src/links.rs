@@ -14,7 +14,8 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// What a connection wants after a turn.
@@ -279,6 +280,75 @@ impl Links {
     }
 }
 
+/// Whether a server still runs. There may be two for a moment: an update that
+/// fails late starts another one in the same process and ends the first, and
+/// the connections stay.
+#[derive(Default)]
+pub struct Running(Mutex<Vec<Arc<AtomicBool>>>);
+
+impl Running {
+    pub const fn new() -> Running {
+        Running(Mutex::new(Vec::new()))
+    }
+
+    /// A server starts, and says with `flag` how long it runs; `true` for the
+    /// first one.
+    pub fn add(&self, flag: &Arc<AtomicBool>) -> bool {
+        let mut flags = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let first = flags.is_empty();
+        // (The last one stays, also when it has ended: this is not the first.)
+        flags.push(Arc::clone(flag));
+        first
+    }
+
+    pub fn any(&self) -> bool {
+        let flags = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        flags.iter().any(|f| f.load(Ordering::Relaxed))
+    }
+}
+
+/// At most so many at once; whoever comes then waits.
+pub struct Places {
+    taken: Mutex<usize>,
+    freed: Condvar,
+    max: usize,
+}
+
+/// One of them, until it is dropped.
+pub struct Place(Arc<Places>);
+
+impl Places {
+    pub fn new(max: usize) -> Arc<Places> {
+        Arc::new(Places {
+            taken: Mutex::default(),
+            freed: Condvar::new(),
+            max,
+        })
+    }
+
+    /// Waits for a place as long as it is `going`, asked every `look`.
+    pub fn take(self: &Arc<Self>, look: Duration, going: impl Fn() -> bool) -> Option<Place> {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        while *taken >= self.max {
+            if !going() {
+                return None;
+            }
+            let wait = self.freed.wait_timeout(taken, look);
+            taken = wait.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        *taken += 1;
+        Some(Place(Arc::clone(self)))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut taken = self.0.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        *taken -= 1;
+        self.0.freed.notify_one();
+    }
+}
+
 /// Wakes one thread that takes the turns of one connection. A ring while
 /// nobody waits is kept.
 #[derive(Default)]
@@ -323,7 +393,7 @@ pub fn drive(link: &mut dyn Link, bell: &Bell, every: Duration) {
 #[cfg(unix)]
 pub struct Poller {
     poll: mio::Poll,
-    links: std::sync::Arc<Links>,
+    links: Arc<Links>,
 }
 
 /// Where a socket is watched.
@@ -336,16 +406,16 @@ const POKE: mio::Token = mio::Token(usize::MAX);
 #[cfg(unix)]
 impl Poller {
     /// The poller, its connections, and where their sockets are named.
-    pub fn new() -> std::io::Result<(Poller, std::sync::Arc<Links>, Watch)> {
+    pub fn new() -> std::io::Result<(Poller, Arc<Links>, Watch)> {
         let poll = mio::Poll::new()?;
         let watch = Watch(poll.registry().try_clone()?);
         let waker = mio::Waker::new(poll.registry(), POKE)?;
-        let links = std::sync::Arc::new(Links::new(move || {
+        let links = Arc::new(Links::new(move || {
             let _ = waker.wake();
         }));
         let poller = Poller {
             poll,
-            links: std::sync::Arc::clone(&links),
+            links: Arc::clone(&links),
         };
         Ok((poller, links, watch))
     }

@@ -1,9 +1,10 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use deck_agent::links::{Place, Places};
 use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
 use tracing::{debug, error, info, warn};
 
@@ -120,12 +121,13 @@ fn start_server_inner(
 
     let running = Arc::new(AtomicBool::new(true));
     if let Err(err) = crate::api::agent::start(&running) {
+        running.store(false, Ordering::Relaxed);
         let _ = remove_socket_file_if_owned(&path, &identity);
         return Err(err);
     }
     crate::api::node::start(&api_tx, &event_hub);
     let listener_running = Arc::clone(&running);
-    let new = Arc::new(NewConnections::default());
+    let new = Places::new(MAX_NEW_CONNECTIONS);
     let spawned = crate::thread_spawn::spawn_named("herdr-api-accept", move || {
         run_accept_loop(
             listener.incoming(),
@@ -140,7 +142,8 @@ fn start_server_inner(
                 #[cfg(unix)]
                 let ssh_agents = ssh_agents.clone();
                 // (None: the server stops.)
-                let Some(slot) = new.slot(&listener_running) else {
+                let going = || listener_running.load(Ordering::Relaxed);
+                let Some(slot) = new.take(CONNECTION_POLL_INTERVAL, going) else {
                     return;
                 };
                 spawn_connection_handler(move || {
@@ -166,6 +169,7 @@ fn start_server_inner(
         Ok(thread) => thread,
         Err(err) => {
             // No ServerHandle owns the socket yet, so its Drop cleanup won't run.
+            running.store(false, Ordering::Relaxed);
             let _ = remove_socket_file_if_owned(&path, &identity);
             return Err(err);
         }
@@ -208,40 +212,7 @@ fn spawn_connection_handler(work: impl FnOnce() + Send + 'static) {
 /// The connections whose request is not read yet, or, of a host, that have
 /// not found their place. When there are many the accept loop waits, and the
 /// system keeps the rest: after a restart all hosts come back at once.
-#[derive(Default)]
-struct NewConnections {
-    taken: Mutex<usize>,
-    freed: Condvar,
-}
-
 const MAX_NEW_CONNECTIONS: usize = 256;
-
-/// One of them, until it is dropped.
-pub(crate) struct Slot(Arc<NewConnections>);
-
-impl NewConnections {
-    /// Waits for a place as long as the server runs.
-    fn slot(self: &Arc<Self>, running: &AtomicBool) -> Option<Slot> {
-        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        while *taken >= MAX_NEW_CONNECTIONS {
-            if !running.load(Ordering::Relaxed) {
-                return None;
-            }
-            let wait = self.freed.wait_timeout(taken, CONNECTION_POLL_INTERVAL);
-            taken = wait.unwrap_or_else(PoisonError::into_inner).0;
-        }
-        *taken += 1;
-        Some(Slot(Arc::clone(self)))
-    }
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        let mut taken = self.0.taken.lock().unwrap_or_else(PoisonError::into_inner);
-        *taken -= 1;
-        self.0.freed.notify_one();
-    }
-}
 
 fn run_accept_loop<S>(
     incoming: impl IntoIterator<Item = io::Result<S>>,
@@ -396,7 +367,7 @@ fn handle_connection(
 
 fn handle_connection_with_stop(
     mut stream: LocalStream,
-    mut slot: Option<Slot>,
+    mut slot: Option<Place>,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
     running: &Arc<AtomicBool>,
