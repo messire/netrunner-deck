@@ -11,7 +11,8 @@ import { broken, judge, linesOf } from "./check/visual.mjs";
 import { scenarios } from "./visual/scenarios.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
-const read = (f) => readFileSync(join(ROOT, f), "utf8");
+// A checkout may have CRLF.
+const read = (f) => readFileSync(join(ROOT, f), "utf8").replace(/\r\n/g, "\n");
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 }).trim().split("\n").filter((f) => existsSync(join(ROOT, f)));
 const tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
 const plan = (mode, ...paths) => {
@@ -95,13 +96,26 @@ describe("the tables follow the sources", () => {
     const known = new Set([...OWN_FILES_ONLY, ...READERS.flatMap((r) => r.tests)]);
     for (const t of tests) if (/node:fs|node:child_process|import\.meta\.glob/.test(read(t))) expect(known, t).toContain(t);
     for (const t of READERS.flatMap((r) => r.tests)) expect(tests, t).toContain(t);
+    // A file a test names in full brings that test.
+    let seen = 0;
+    for (const t of tests.filter((x) => x.startsWith("src/"))) for (const m of read(t).matchAll(/new URL\("([^"]+)", import\.meta\.url\)|\brepo\("([^"]+)"\)/g)) {
+      const f = m[2] ?? posix.join(posix.dirname(t), m[1]);
+      if (!files.includes(f)) continue;
+      seen++;
+      const { ui } = plan("standard", f);
+      expect(ui?.all || ui?.tests?.includes(t), `${t} reads ${f}`).toBe(true);
+    }
+    expect(seen).toBeGreaterThan(5);
   });
   it("every Rust source built into another package is known to reach it", () => {
-    const owner = (f) => [["server/crates/deck-agent/", "deck-agent"], ["server/crates/deck-accounts/", "deck-accounts"], ["server/crates/deck-constructs/", "deck-constructs"], ["server/", "server"], ["src-tauri/", "tauri"], ["tools/sync-bench/client/", "bench"]].find(([d]) => f.startsWith(d))?.[1];
+    const owner = (f) => [...CRATES.map((c) => [`server/crates/${c}/`, c]), ["server/", "server"], ["src-tauri/", "tauri"], ["tools/sync-bench/client/", "bench"]].find(([d]) => f.startsWith(d))?.[1];
+    expect(CRATES).toEqual([...read("server/Cargo.toml").match(/^members = .*$/m)[0].matchAll(/"crates\/(deck-[^"]+)"/g)].map((m) => m[1]).sort());
     let seen = 0;
     for (const f of files.filter((x) => /\.rs$/.test(x) && owner(x) && !x.startsWith("server/vendor/"))) {
-      for (const m of read(f).matchAll(/(?:include_(?:str|bytes)!\(\s*|#\[path\s*=\s*)"((?:\.\.\/)+[^"]+)"/g)) {
-        const target = posix.join(posix.dirname(f), m[1]);
+      const text = read(f), named = [...text.matchAll(/(?:include_(?:str|bytes)!\(\s*|#\[path\s*=\s*)"((?:\.\.\/)+[^"]+)"/g)].map((m) => posix.join(posix.dirname(f), m[1]));
+      // A folder named from the crate's own: every file in it.
+      for (const m of text.matchAll(/env!\("CARGO_MANIFEST_DIR"\)\)\s*\.join\("((?:\.\.\/)+[^"]+)"\)/g)) { const at = posix.join(f.slice(0, f.indexOf("/src/")), m[1]); named.push(...files.filter((x) => x === at || x.startsWith(`${at}/`))); }
+      for (const target of named) {
         if (owner(target) === owner(f) || !files.includes(target)) continue;
         seen++;
         expect(packagesOf(target), `${target} is in ${f}`).toContain(owner(f));
@@ -126,7 +140,7 @@ describe("the tables follow the sources", () => {
     expect(plan("fast", "server/crates/deck-agent/src/pages.rs").left.join()).toContain("scripts/check.test.mjs");
   });
   it("CI: `required` waits for every other job, and no push to stage cancels another", () => {
-    const ci = read(".github/workflows/build.yml").replace(/\r/g, "");
+    const ci = read(".github/workflows/build.yml");
     const jobs = [...ci.slice(ci.indexOf("\njobs:")).matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
     expect(/needs: \[(.+)\]\n/.exec(ci.slice(ci.indexOf("\n  required:")))[1].split(", ").sort()).toEqual(jobs.filter((j) => j !== "required").sort());
     expect(/^  group: (.+)$/m.exec(ci)[1]).toContain("github.ref_name == 'stage' && github.sha");
@@ -139,9 +153,11 @@ describe("the tables follow the sources", () => {
       const has = npm[id] ? (l) => l === npm[id]
         : p === "server" ? (l) => l === "cargo check --locked --bin deck-server"
         : p === "bench" ? (l) => l === "cargo check --manifest-path tools/sync-bench/client/Cargo.toml"
-        : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(`-p ${p}`));
+        : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(" $CRATES"));
       expect(ci.some(has), `${id} is not in build.yml`).toBe(true);
     }
+    // $CRATES there is the list of the same folder.
+    expect(ci).toContain(`echo "CRATES=$(ls crates | sed -n 's/^deck-/-p deck-/p' | tr '\\n' ' ')" >> "$GITHUB_ENV"`);
   });
 });
 

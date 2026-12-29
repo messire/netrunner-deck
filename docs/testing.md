@@ -11,7 +11,7 @@ them still works by hand.
 | `fast` | after a finished edit | the nearest tests of what changed |
 | `standard` | before handing over for review, after its fixes, before a push | everything that imports, reads or is built with what changed, typecheck, fmt, clippy, `neutral` |
 | `visual` | besides, when the interface changed | behaviour and pictures of the touched screens beside those of the base; for shared parts all screens, and a sample of them in every look |
-| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, deck-agent, deck-accounts, deck-constructs, `cargo check` of deck-server and of the bench client |
+| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client |
 
 The base is where the branch left `origin/stage` (`--base REF` for another). Edits that are not committed and new files count. A path no rule knows takes
 the whole profile of its folder, or everything. Selection rules: `scripts/check/select.mjs`; a test compares them with the sources.
