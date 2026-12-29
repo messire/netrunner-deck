@@ -218,6 +218,7 @@ struct Host {
     /// The last attempt that was ended here: no message brings it back.
     ended: Mutex<Option<(String, u32)>>,
     waiting: Mutex<HashMap<String, Call>>,
+    running: Mutex<HashMap<String, Call>>,
     /// The provider's account this chat works on, if it has several here.
     account: Mutex<Option<String>>,
     /// The model the pane was opened with is another provider's.
@@ -415,12 +416,20 @@ impl Host {
 
     /// The server hears of an attempt's call that it did not run after all.
     fn not_run(&self, call: Call) {
+        self.ended_so(call, json!({ "refused": true }));
+    }
+
+    /// The server hears how a call of an attempt ended.
+    fn ended_so(&self, call: Call, how: Value) {
         let Some(mark) = self.mark() else {
             return;
         };
-        let told = json!({ "id": "deck-agent:guard", "method": "deck.guard.ended", "params": {
-            "mark": mark, "tool_name": call.tool, "tool_input": call.input,
-            "tool_use_id": call.id, "refused": true } });
+        let mut told =
+            json!({ "id": "deck-agent:guard", "method": "deck.guard.ended", "params": how });
+        told["params"]["mark"] = json!(mark);
+        told["params"]["tool_name"] = json!(call.tool);
+        told["params"]["tool_input"] = call.input;
+        told["params"]["tool_use_id"] = json!(call.id);
         let socket = self.socket.clone();
         std::thread::spawn(move || said_to(&socket, &told));
     }
@@ -428,6 +437,41 @@ impl Host {
     /// The calls of an attempt that wait for the user, by the request's id.
     fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The calls of an attempt that were let go, by their id. Claude's own tell
+    /// their end by the hook.
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn goes(&self, call: &Call) {
+        if self.speaks() != CLAUDE && self.work().is_some() {
+            self.running().insert(call.id.clone(), call.clone());
+        }
+    }
+
+    /// `msg` was told: is it how a call ended, or the end of all?
+    fn calls_ended(&self, msg: &Value) {
+        let blocks = msg["message"]["content"].as_array().into_iter().flatten();
+        for block in blocks.filter(|b| b["type"] == "tool_result") {
+            let id = block["tool_use_id"].as_str().unwrap_or_default();
+            let Some(call) = self.running().remove(id) else {
+                continue;
+            };
+            let said = json!({ "is_error": block["is_error"], "stdout": block["content"] });
+            if let Some(how) = guard::ended("PostToolUse", &call.input, &said) {
+                let how = json!({ "ok": how.ok, "left": how.left, "url": how.url });
+                self.ended_so(call, how);
+            }
+        }
+        if msg["type"] == "result" || deck_agent::host_exited(msg) {
+            // What became of these nobody said.
+            let open = std::mem::take(&mut *self.running());
+            for call in open.into_values() {
+                self.ended_so(call, json!({ "left": true }));
+            }
+        }
     }
 
     /// `msg` was told, and `open` are the cards since. One that went with an
@@ -467,7 +511,10 @@ impl Host {
         let verdict = self.verdict(&call, GUARD_WITHIN);
         let mode = self.current_settings().1;
         let answer = match asks::goes(verdict.as_ref(), mode.as_deref(), &call.tool) {
-            asks::Goes::Now => provider::Answer::Allow { input: None },
+            asks::Goes::Now => {
+                self.goes(&call);
+                provider::Answer::Allow { input: None }
+            }
             asks::Goes::No(why) => {
                 // (The server may have let it go: this mode does not, or its
                 // answer came too late.)
@@ -581,6 +628,7 @@ impl Host {
         }
         let ended = msg["type"] == "result";
         self.cards_left(&msg, &open);
+        self.calls_ended(&msg);
         // (`claude` also writes a line of the user's that says it was interrupted.)
         let taken = deck_agent::is_user_turn(&msg) && msg["isReplay"] == true;
         if ended || taken {
@@ -1504,6 +1552,20 @@ impl Host {
             Op::Interrupt => self.interrupt(&lines),
             _ => self.write_stdin(&lines),
         };
+        // Before it is told: its end may be here at once.
+        let answered = match &op {
+            Op::Respond {
+                request_id,
+                response,
+            } => {
+                let call = self.waiting().get(request_id).cloned();
+                if let Some(call) = call.as_ref().filter(|_| response["behavior"] != "deny") {
+                    self.goes(call);
+                }
+                call
+            }
+            _ => None,
+        };
         let result = if self.speaks() == CLAUDE {
             claude::ops(&op, n)
                 .and_then(|ops| self.lines_for(ops))
@@ -1526,10 +1588,16 @@ impl Host {
                 self.emit(proto::resolved(request_id));
             }
             (Ok(()), _) => {}
-            (Err(err), _) => self.emit(proto::host_state(
-                "log",
-                Some(&format!("not delivered: {err}")),
-            )),
+            (Err(err), _) => {
+                // (Its card is open still.)
+                if let Some(call) = answered {
+                    self.running().remove(&call.id);
+                }
+                self.emit(proto::host_state(
+                    "log",
+                    Some(&format!("not delivered: {err}")),
+                ))
+            }
         }
     }
 
@@ -2350,6 +2418,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         ended: Mutex::default(),
         account: Mutex::default(),
         waiting: Mutex::default(),
+        running: Mutex::default(),
         moved: AtomicBool::new(false),
         tasks,
     });
@@ -2540,6 +2609,7 @@ mod tests {
             ended: Mutex::default(),
             account: Mutex::default(),
             waiting: Mutex::default(),
+            running: Mutex::default(),
             moved: AtomicBool::new(false),
             tasks: Written("no such folder".into()),
         }
@@ -2752,6 +2822,21 @@ mod tests {
         says("c-1", json!({ "behavior": "deny", "message": "no" }));
         refused("c-1");
         says("c-2", json!({ "behavior": "allow", "updatedInput": {} }));
+        // How it ended is told once; of one that ends with the turn nobody knows.
+        h.goes(&call("c-6"));
+        let row = json!({ "type": "user", "message": { "role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": "c-2", "is_error": false,
+            "content": "made\nhttps://example.com/pull/1" }] } });
+        h.emit(row.clone());
+        h.emit(row);
+        let end = next()["params"].take();
+        assert!(end["tool_use_id"] == "c-2" && end["mark"] == mark && end["tool_name"] == "Bash");
+        assert!(end["ok"] == true && end["left"] == false && end["refused"].is_null());
+        assert_eq!(end["url"], "https://example.com/pull/1");
+        assert!(none());
+        h.calls_ended(&json!({ "type": "result", "result": "" }));
+        let end = next()["params"].take();
+        assert!(end["tool_use_id"] == "c-6" && end["left"] == true && end["ok"].is_null());
         // Taken back by itself: another hook may have let it go.
         h.emit(cancel("c-3"));
         assert!(none());
