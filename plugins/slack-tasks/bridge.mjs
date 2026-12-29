@@ -188,7 +188,11 @@ async function tick() {
     const open = tasks.open(now);
     for (const id of seen.keys()) if (!open.some((t) => t.id === id)) seen.delete(id);
     for (const task of open) {
-      if (!task.given) { await give(task, agents); continue; }
+      if (!task.given) {
+        // One that is refused is tried again at the next look and holds up none of the others.
+        try { await give(task, agents); } catch (e) { if (e.gone) throw e; logOnce(`${task.id}: ${e.message}`); }
+        continue;
+      }
       // Another server's MAIN has it: that one's bridge looks after it.
       if (task.given.server !== process.env.HERDR_SOCKET_PATH) continue;
       if (!seen.has(task.id)) seen.set(task.id, {});
