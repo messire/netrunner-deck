@@ -26,7 +26,7 @@ pub struct Deed {
 
 static DEPLOY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(kubectl\s+(apply|delete|create|replace|patch|scale|rollout|set)|helm\s+(install|upgrade|uninstall|rollback)|terraform\s+(apply|destroy|import)|pulumi\s+(up|destroy)|az\s+(deployment|webapp\s+deploy)|gcloud\s+\S+\s+deploy|fly\s+deploy|railway\s+up|vercel\b.*--prod)\b",
+        r"(?i)^(kubectl\s+(apply|delete|create|replace|patch|scale|rollout\s+(restart|undo|pause|resume)|set)|helm\s+(install|upgrade|uninstall|rollback)|terraform\s+(apply|destroy|import)|pulumi\s+(up|destroy)|az\s+(deployment|webapp\s+deploy)|gcloud\s+\S+\s+deploy|fly\s+deploy|railway\s+up|vercel\b.*--prod)\b",
     )
     .expect("a fixed pattern")
 });
@@ -38,14 +38,54 @@ static PULLS_API: LazyLock<Regex> =
 static PULL_URL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"github\.com/([^/\s]+/[^/\s]+)/pull/(\d+)").expect("a fixed pattern")
 });
-static WRITES: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)(create|update|delete|remove|send|post|write|edit|add|set|merge|publish|upload|move|reply|close|archive|execute|deploy|apply|start|stop|cancel)")
-        .expect("a fixed pattern")
-});
+/// The words of a tool's name that say what it does; the first one counts, so
+/// `get_settings` and `list_merge_requests` read.
+const WRITES: &[&str] = &[
+    "create", "update", "delete", "remove", "send", "post", "write", "edit", "add", "set", "merge",
+    "publish", "upload", "move", "reply", "close", "archive", "execute", "deploy", "apply",
+    "start", "stop", "cancel", "run", "put", "insert", "rename", "copy", "restore",
+];
+const READS: &[&str] = &[
+    "read", "get", "list", "search", "find", "view", "show", "fetch", "query", "describe", "stat",
+    "look", "count", "check", "status", "download", "tree",
+];
 
-/// Does this tool of an MCP server change something? By its name.
+/// What a tool of an MCP server does, by its name: `Some(true)` it changes
+/// something, `Some(false)` it reads.
+fn does(tool: &str) -> Option<bool> {
+    let name = tool.rsplit("__").next().unwrap_or(tool);
+    let mut words = vec![String::new()];
+    let mut small = false;
+    for c in name.chars() {
+        if !c.is_alphanumeric() || (c.is_uppercase() && small) {
+            words.push(String::new());
+        }
+        small = c.is_lowercase();
+        if let (true, Some(w)) = (c.is_alphanumeric(), words.last_mut()) {
+            w.extend(c.to_lowercase());
+        }
+    }
+    words.iter().find_map(|w| {
+        let is = |all: &[&str]| all.contains(&w.as_str());
+        is(WRITES).then_some(true).or(is(READS).then_some(false))
+    })
+}
+
 fn writes(tool: &str) -> bool {
-    WRITES.is_match(tool.rsplit("__").next().unwrap_or(tool))
+    does(tool) == Some(true)
+}
+
+/// Only what is known to read does.
+pub(super) fn reads(tool: &str) -> bool {
+    does(tool) == Some(false)
+}
+
+/// A name for what must not be kept as it was said: it may carry a secret.
+fn named(short: &str, whole: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let hash = Sha256::digest(whole);
+    let hash: String = hash.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("{short} {hash}")
 }
 
 pub fn deeds(tool: &str, input: &Value, cwd: &str) -> Vec<Deed> {
@@ -84,7 +124,7 @@ fn of_tool(tool: &str, input: &Value, cwd: &str) -> Deed {
     } else if name.contains("create_pull_request") || name.contains("create_merge_request") {
         ("pr", repo, field(&["head", "source_branch"]))
     } else {
-        ("tool", None, Some(format!("{tool} {input}")))
+        ("tool", None, Some(named(tool, &input.to_string())))
     };
     Deed {
         kind,
@@ -126,7 +166,7 @@ fn in_shell(command: &str, cwd: &str, ends: bool, depth: u8) -> Vec<Deed> {
     let mut out: Vec<Deed> = Vec::new();
     let mut dir = paths::real(cwd, cwd);
     let ends = ends && !command.trim_end().ends_with('&');
-    let mut all = shell::pipelines(command);
+    let mut all = shell::all_pipelines(command);
     all.retain(|p| p.parts.iter().any(|x| !x.trim().is_empty()));
     let count = all.len();
     for (i, line) in all.iter().enumerate() {
@@ -183,6 +223,11 @@ fn of_program(program: &str, rest: &[String], dir: &str, last: bool) -> Vec<Deed
         dir: dir.into(),
         last,
     };
+    if rest.iter().any(|w| w == "--help") {
+        return Vec::new();
+    }
+    // A branch whose name is made while it runs.
+    let made = |w: &str| shell::made(w);
     match program {
         "git" => {
             let valued = ["-C", "-c", "--git-dir", "--work-tree"];
@@ -212,6 +257,7 @@ fn of_program(program: &str, rest: &[String], dir: &str, last: bool) -> Vec<Deed
             let refs = named.iter().skip(1).map(|r| {
                 let to = r.rsplit(':').next().unwrap_or(r).trim_start_matches('+');
                 let to = to.trim_start_matches("refs/heads/");
+                let to = if made(to) { "*" } else { to };
                 Some(to.to_string()).filter(|t| t != "HEAD")
             });
             let refs: Vec<Deed> = refs.map(one).collect();
@@ -221,6 +267,7 @@ fn of_program(program: &str, rest: &[String], dir: &str, last: bool) -> Vec<Deed
                 refs
             }
         }
+        "gh" if rest.iter().any(|w| w == "-h" || w == "--dry-run") => Vec::new(),
         "gh" => {
             let repo = switch(rest, &["-R", "--repo"]);
             let said = plain(rest, &["-R", "--repo"]);
@@ -232,9 +279,17 @@ fn of_program(program: &str, rest: &[String], dir: &str, last: bool) -> Vec<Deed
                 ["pr", "create" | "new"] => {
                     let head = switch(rest, &["-H", "--head"]);
                     let head = head.map(|h| h.rsplit(':').next().unwrap_or(&h).to_string());
-                    vec![deed("pr", repo, head)]
+                    // Mostly `$(git branch --show-current)`: as if it was not said.
+                    vec![deed("pr", repo, head.filter(|h| !made(h)))]
                 }
+                ["pr", "merge"] if rest.iter().any(|w| w == "--disable-auto") => Vec::new(),
                 ["pr", "merge"] => {
+                    // It merges later, or never.
+                    let last = last && !rest.iter().any(|w| w == "--auto");
+                    let deed = |kind, place, what| Deed {
+                        last,
+                        ..deed(kind, place, what)
+                    };
                     let which = said.get(2).map(|w| w.trim_start_matches('#').to_string());
                     match of_url(PULL_URL.captures(which.as_deref().unwrap_or(""))) {
                         Some((repo, n)) => vec![deed("merge", Some(repo), Some(n))],
@@ -306,7 +361,12 @@ fn of_program(program: &str, rest: &[String], dir: &str, last: bool) -> Vec<Deed
             let line = format!("{program} {}", rest.join(" "));
             let found = DEPLOY.find(&line);
             found
-                .map(|_| deed("deploy", None, Some(line.clone())))
+                .map(|m| {
+                    deed("deploy", None, {
+                        let short: Vec<&str> = m.as_str().split_whitespace().take(2).collect();
+                        Some(named(&short.join(" "), &line))
+                    })
+                })
                 .into_iter()
                 .collect()
         }
@@ -456,13 +516,17 @@ mod tests {
             ("echo 'gh pr merge 12' | sh", "merge", "?", "12", false),
             ("cargo publish -p thing", "publish", "?", "thing", true),
             ("docker push acme/app:1.2", "publish", "?", "acme/app", true),
+            ("gh pr merge 12 --auto", "merge", "?", "12", false),
+            ("URL=$(gh pr create --fill)", "pr", "?", "?", false),
             (
-                "terraform apply -auto-approve",
-                "deploy",
+                "gh pr create --head \"$(git branch --show-current)\"",
+                "pr",
                 "?",
-                "terraform apply -auto-approve",
+                "?",
                 true,
             ),
+            ("x=`git push origin a`", "push", "origin", "a", false),
+            ("git push origin $B", "push", "origin", "*", true),
         ] {
             assert_eq!(
                 of(command),
@@ -495,6 +559,14 @@ mod tests {
             "grep -rn 'gh pr create' docs",
             "npm test",
             "terraform plan",
+            "gh pr create --help",
+            "gh pr create --fill --dry-run",
+            "gh pr merge -h",
+            "gh pr merge 12 --disable-auto",
+            "git push --help",
+            "kubectl rollout status deploy/app",
+            "kubectl rollout history deploy/app",
+            "git commit -m \"$(cat <<'EOF'\nDon't `git push`\nEOF\n)\"",
         ] {
             assert_eq!(of(command), [], "{command}");
         }
@@ -525,7 +597,27 @@ mod tests {
             kind("mcp__chat__send_message", json!({})).unwrap().0,
             "tool"
         );
-        assert_eq!(kind("mcp__chat__read_channel", json!({})), None);
+        for reads in [
+            "mcp__chat__read_channel",
+            "mcp__x__get_settings",
+            "mcp__x__listMergeRequests",
+            "mcp__x__pull_request_read",
+            "mcp__x__address",
+        ] {
+            assert_eq!(kind(reads, json!({})), None, "{reads}");
+        }
+        assert_eq!(kind("mcp__x__updateIssue", json!({})).unwrap().0, "tool");
+        // Neither a tool's input nor a deploy's line is kept.
+        let secret = json!({ "text": "hunter2" });
+        let what = kind("mcp__chat__send_message", secret.clone()).unwrap().1;
+        assert!(what.starts_with("mcp__chat__send_message ") && !what.contains("hunter2"));
+        assert_eq!(
+            Some(what),
+            kind("mcp__chat__send_message", secret).map(|k| k.1)
+        );
+        let deploy = of("helm upgrade app --set password=hunter2");
+        assert!(deploy[0].0 == "deploy" && deploy[0].2.starts_with("helm upgrade "));
+        assert!(!deploy[0].2.contains("hunter2"));
         assert_eq!(kind("Write", json!({ "file_path": "a" })), None);
     }
 
@@ -541,6 +633,7 @@ mod tests {
             Some(Some("y.example".into()))
         );
         assert_eq!(network("Bash", &bash("echo https://x.example")), None);
+        assert!(network("Bash", &bash("x=$(curl https://x.example)")).is_some());
         for c in [
             "claude -p hi",
             "cat a | claude --print",

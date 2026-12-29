@@ -119,8 +119,11 @@ pub enum Again {
 /// May the same kind of effect on the same target run, with this one there?
 pub fn again(first: &Effect) -> Again {
     match (first.state, first.kind) {
-        (State::Refused | State::NotDone, _) | (State::Done, Kind::Push) => Again::Yes,
-        (State::Done, _) => Again::Exists,
+        (State::Refused | State::NotDone, _) => Again::Yes,
+        // There is one of it, and a second one is a mistake.
+        (State::Done, Kind::Pr | Kind::Merge | Kind::Publish) => Again::Exists,
+        // After a fix it is done again.
+        (State::Done, Kind::Push | Kind::Deploy | Kind::Tool) => Again::Yes,
         (State::Begun | State::Unknown, _) => Again::AfterProof,
     }
 }

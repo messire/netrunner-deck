@@ -22,6 +22,8 @@ pub struct Call {
     pub network: Option<Option<String>>,
     /// It starts another program that speaks to a model.
     pub model: bool,
+    /// It names a place on the disk that nobody here can tell.
+    pub strange: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +31,9 @@ pub struct Judged {
     pub decision: Decision,
     /// Projects whose data the session has from now on, and had not before.
     pub seen: Vec<String>,
+    /// Those it works in and that are not written down yet: they hold for it
+    /// also after it went elsewhere.
+    pub stays: Vec<String>,
 }
 
 impl Rulebook {
@@ -36,12 +41,22 @@ impl Rulebook {
         let mut out = Judged {
             decision: Decision::ALLOWED,
             seen: Vec::new(),
+            stays: Vec::new(),
         };
         if self.off() {
             return out;
         }
-        let name = call.tool.clone();
-        out.decision = self.decide(who, &What::Tool { name });
+        let limits = self.read().is_some_and(|f| !f.projects.is_empty());
+        if call.strange && limits {
+            out.decision = Decision::denied(
+                "a path of this call names a device or a share, and nobody can tell whose it is: write it from its drive on".into(),
+            );
+        }
+        for root in who.cwd.iter().flat_map(|c| self.projects(c, false)) {
+            if !who.seen.iter().any(|s| s == root) {
+                out.stays.push(root.into());
+            }
+        }
         let own = self.of(who);
         for p in &call.paths {
             for root in self.projects(&p.path, p.deep) {
@@ -57,6 +72,10 @@ impl Rulebook {
         // From here on it is a session that has seen them, and works there.
         let mut then = who.clone();
         then.seen.extend(out.seen.iter().cloned());
+        let name = call.tool.clone();
+        out.decision = out
+            .decision
+            .stricter(self.decide(&then, &What::Tool { name }));
         for (kind, target, dir) in &call.effects {
             let mut there = then.clone();
             there.seen.push(dir.clone());
@@ -69,9 +88,12 @@ impl Rulebook {
             let said = self.decide(&then, &What::Network { host });
             out.decision = out.decision.stricter(said);
         }
-        if call.model && self.class(&then).is_some() {
+        let whom =
+            |r: &super::Rules| r.providers.is_some() || r.accounts.is_some() || r.models.is_some();
+        let limited = self.levels(&then, &[]).iter().any(|l| whom(l.rules));
+        if call.model && (limited || self.class(&then).is_some()) {
             out.decision = out.decision.stricter(Decision::denied(
-                "this session has data of a limited project, and another program would send it on without knowing that".into(),
+                "the policy says who gets what this session has, and another program would send it on without knowing that".into(),
             ));
         }
         if !matches!(
@@ -79,6 +101,7 @@ impl Rulebook {
             Decision::Allowed { .. } | Decision::Ask { .. }
         ) {
             out.seen.clear();
+            out.stays.clear();
         }
         out
     }
@@ -208,6 +231,90 @@ mod tests {
             ..reads("/x/a", false)
         };
         assert!(book().judge(&who("/x"), &model).decision.allowed());
+    }
+
+    #[test]
+    fn another_model_is_no_way_round_the_accounts() {
+        let file = json!({ "projects": { "/w/acme": { "providers": ["claude"] }, "/w/open": {} }});
+        let book = Rulebook::new(Loaded::of(Ok(Some(file.to_string()))));
+        let model = Call {
+            model: true,
+            ..Default::default()
+        };
+        assert!(!book.judge(&who("/w/acme"), &model).decision.allowed());
+        assert!(book.judge(&who("/w/open"), &model).decision.allowed());
+    }
+
+    #[test]
+    fn a_worktree_is_the_project() {
+        let mut b = book();
+        b.trees = crate::policy::Trees {
+            main: |p| {
+                p.strip_prefix("/trees/a")
+                    .map(|rest| format!("/w/acme{rest}"))
+            },
+            of: |root| Vec::from_iter((root == "/w/acme").then(|| "/trees/a".into())),
+        };
+        let other = Who {
+            account: Some("claude:b".into()),
+            ..who("/x")
+        };
+        for call in [reads("/trees/a/key", false), reads("/trees", true)] {
+            assert_eq!(b.judge(&who("/x"), &call).seen, ["/w/acme"]);
+            assert!(!b.judge(&other, &call).decision.allowed());
+        }
+        assert!(b.judge(&other, &reads("/trees", false)).decision.allowed());
+        assert_eq!(b.class(&who("/trees/a/src")), Some(Class::Private));
+        assert!(matches!(
+            b.judge(
+                &who("/x"),
+                &Call {
+                    effects: vec![(Kind::Pr, None, "/trees/a".into())],
+                    ..Default::default()
+                }
+            )
+            .decision,
+            Decision::Ask { .. }
+        ));
+    }
+
+    #[test]
+    fn the_project_it_works_in_goes_with_the_session() {
+        let j = book().judge(&who("/w/acme/src"), &reads("/w/acme/a", false));
+        assert_eq!((j.seen.len(), j.stays), (0, vec!["/w/acme".to_string()]));
+        let after = Who {
+            seen: vec!["/w/acme".into()],
+            ..who("/w/acme")
+        };
+        assert!(book()
+            .judge(&after, &reads("/w/acme/a", false))
+            .stays
+            .is_empty());
+    }
+
+    #[test]
+    fn a_tool_is_judged_with_what_the_call_reads() {
+        let file = json!({ "projects": { "/w/acme": { "tools": ["Read"] } }});
+        let book = Rulebook::new(Loaded::of(Ok(Some(file.to_string()))));
+        assert!(!book
+            .judge(&who("/x"), &reads("/w/acme/a", false))
+            .decision
+            .allowed());
+        assert!(book
+            .judge(&who("/x"), &reads("/x/a", false))
+            .decision
+            .allowed());
+    }
+
+    #[test]
+    fn a_place_nobody_can_tell_is_refused_where_projects_are_limited() {
+        let call = Call {
+            strange: true,
+            ..Default::default()
+        };
+        assert!(!book().judge(&who("/x"), &call).decision.allowed());
+        let node = Rulebook::new(Loaded::of(Ok(Some(r#"{"node":{}}"#.into()))));
+        assert!(node.judge(&who("/x"), &call).decision.allowed());
     }
 
     #[test]

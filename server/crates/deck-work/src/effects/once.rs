@@ -72,6 +72,32 @@ fn told(e: &Effect) -> String {
     format!("{} ({}: {what})", e.id, e.kind.word())
 }
 
+/// Is none of them there already, and none unclear? `Err`: in the words the
+/// session is told.
+pub fn may_begin(task: &Task, all: &[Begins]) -> Result<(), String> {
+    for b in all {
+        if let Some(first) = before(&task.effects, b.kind, b.target.as_ref()) {
+            let proof = first
+                .proof
+                .as_ref()
+                .map_or(String::new(), |p| format!(": {p}"));
+            return Err(match again(first) {
+                Again::Exists => format!(
+                    "it is there already, made as {}{proof}. Go on with that one",
+                    told(first)
+                ),
+                _ => format!(
+                    "nobody knows whether {} was done. Look at the target itself, then say what it answers: \
+`deck-server task effect {} --done|--not-done --proof \"...\"`",
+                    told(first),
+                    first.id
+                ),
+            });
+        }
+    }
+    Ok(())
+}
+
 /// All of them are `begun` on disk when it returns. `Err`: none is, and the
 /// call must not run.
 pub fn begin(
@@ -91,23 +117,7 @@ pub fn begin(
             return Err(LATE.into());
         }
         let attempt = task.run().unwrap_or_default();
-        for b in all {
-            if let Some(first) = before(&task.effects, b.kind, b.target.as_ref()) {
-                let proof = first
-                    .proof
-                    .as_ref()
-                    .map_or(String::new(), |p| format!(": {p}"));
-                return Err(match again(first) {
-                    Again::Exists => format!("it is there already, made as {}{proof}. Go on with that one", told(first)),
-                    _ => format!(
-                        "nobody knows whether {} was done. Look at the target itself, then say what it answers: \
-`deck-server task effect {} --done|--not-done --proof \"...\"`",
-                        told(first),
-                        first.id
-                    ),
-                });
-            }
-        }
+        may_begin(task, all)?;
         for b in all {
             let effect = Effect {
                 id: format!("E{}", task.effects.len() + 1),
@@ -397,6 +407,34 @@ mod tests {
         )
         .unwrap();
         assert!(w.run(&token, "git push", "/work/a", End::Ok).is_err());
+    }
+
+    #[test]
+    fn a_deploy_and_a_tool_go_again_once_they_went_well_and_a_merge_does_not() {
+        let one = |kind, state| Effect {
+            kind,
+            state,
+            target: Some(Target::Named { name: "x".into() }),
+            ..Default::default()
+        };
+        for (kind, again) in [
+            (Kind::Deploy, true),
+            (Kind::Tool, true),
+            (Kind::Push, true),
+            (Kind::Merge, false),
+            (Kind::Publish, false),
+        ] {
+            let all = [Begins {
+                kind,
+                target: Some(Target::Named { name: "x".into() }),
+            }];
+            let of = |state| Task {
+                effects: vec![one(kind, state)],
+                ..Default::default()
+            };
+            assert_eq!(may_begin(&of(State::Done), &all).is_ok(), again, "{kind:?}");
+            assert!(may_begin(&of(State::Unknown), &all).is_err(), "{kind:?}");
+        }
     }
 
     #[test]
