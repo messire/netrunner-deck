@@ -1,6 +1,8 @@
 //! What an attempt did outside its worktree. `begun` is on disk before the
 //! call runs; no write, no call. An unclear end is `unknown`, never `done`.
 
+pub mod once;
+
 use serde::{Deserialize, Serialize};
 
 #[derive(

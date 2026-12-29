@@ -276,7 +276,7 @@ pub fn builtin() -> Vec<Rule> {
             USERS_OWN,
             Action::Deny,
             SHELLS,
-            &[r"\bdeck\.(construct|guard|policy|providers|task|learn)\."],
+            &[r"\bdeck\.(construct|guard|policy|providers|task|learn|role)\."],
             "sends what only the user does, in Deck: a bot's rights, held calls, the policy, ICE's switches",
         ),
         Rule::new(
@@ -632,9 +632,101 @@ pub fn hook_settings(exe: &str) -> String {
     .to_string()
 }
 
+/// [`hook_settings`] for an attempt of a task: the same hook also hears how a
+/// call ended that may have acted outside the worktree.
+pub fn hook_settings_of_a_task(exe: &str) -> String {
+    let mut all: Value = serde_json::from_str(&hook_settings(exe)).unwrap_or_default();
+    let mut hook = all["hooks"]["PreToolUse"].clone();
+    hook[0]["matcher"] = json!("Bash|PowerShell|mcp__.*");
+    for event in ["PostToolUse", "PostToolUseFailure"] {
+        all["hooks"][event] = hook.clone();
+    }
+    all.to_string()
+}
+
+/// How a call ended, by what the hook was given after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Ended {
+    /// `None`: it did not say.
+    pub ok: Option<bool>,
+    /// It goes on in the background, or was stopped.
+    pub left: bool,
+    /// The address it printed, such as that of a new pull request.
+    pub url: Option<String>,
+}
+
+/// `None`: this is not the end of a call.
+pub fn ended(event: &str, input: &Value, response: &Value) -> Option<Ended> {
+    let ok = match event {
+        "PostToolUse" => response["is_error"] != true && response["isError"] != true,
+        "PostToolUseFailure" => false,
+        _ => return None,
+    };
+    let on = |v: &Value| !matches!(v, Value::Null | Value::Bool(false));
+    let left = on(&input["run_in_background"])
+        || on(&response["backgroundTaskId"])
+        || on(&response["interrupted"]);
+    let said = response["stdout"].as_str().unwrap_or("");
+    let url = said
+        .split_whitespace()
+        .rev()
+        .find(|w| w.starts_with("https://"));
+    Some(Ended {
+        ok: Some(ok),
+        left,
+        url: url.map(str::to_string),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_end_of_a_call_is_clear_only_when_it_says_so() {
+        let of = |event: &str, input: Value, response: Value| ended(event, &input, &response);
+        let ok = of(
+            "PostToolUse",
+            json!({}),
+            json!({ "stdout": "made\nhttps://host.example/pull/3\n", "interrupted": false }),
+        )
+        .unwrap();
+        assert_eq!(
+            (ok.ok, ok.left, ok.url.as_deref()),
+            (Some(true), false, Some("https://host.example/pull/3"))
+        );
+        assert!(
+            of(
+                "PostToolUse",
+                json!({ "run_in_background": true }),
+                json!({})
+            )
+            .unwrap()
+            .left
+        );
+        assert!(
+            of(
+                "PostToolUse",
+                json!({}),
+                json!({ "backgroundTaskId": "b1" })
+            )
+            .unwrap()
+            .left
+        );
+        assert!(
+            of("PostToolUse", json!({}), json!({ "interrupted": true }))
+                .unwrap()
+                .left
+        );
+        assert_eq!(
+            of("PostToolUseFailure", json!({}), json!({})).unwrap().ok,
+            Some(false)
+        );
+        assert_eq!(of("PreToolUse", json!({}), json!({})), None);
+        let s: Value = serde_json::from_str(&hook_settings_of_a_task("deck-server")).unwrap();
+        assert_eq!(s["hooks"].as_object().unwrap().len(), 3);
+        assert_eq!(s["hooks"]["PreToolUse"][0]["matcher"], MATCHER);
+    }
 
     fn bash(cmd: &str) -> Value {
         json!({ "command": cmd })
@@ -893,6 +985,8 @@ mod tests {
         for own in [
             "deck.policy.set",
             "deck.providers.set",
+            "deck.role.edit",
+            "deck.role.rollback",
             "deck.task.hold.answer",
         ] {
             let send = format!("echo '{{\"method\":\"{own}\"}}' | nc -U x.sock");

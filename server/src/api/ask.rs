@@ -383,9 +383,6 @@ fn session(
     on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
-    if let Some(folder) = word("cwd") {
-        crate::api::policy::may_send(folder, word("model")).map_err(|why| ("denied", why))?;
-    }
     let until = Instant::now() + within;
     let failed = |e: String| AskError::Failed(e);
     command
@@ -590,6 +587,9 @@ fn ask(params: &Value) -> Result<Value, (&'static str, String)> {
         .and_then(Value::as_u64)
         .map_or(WITHIN, Duration::from_millis)
         .min(WITHIN_MOST);
+    if let Some(folder) = word("cwd") {
+        crate::api::policy::may_send(folder, word("model")).map_err(|why| ("denied", why))?;
+    }
     let until = Instant::now() + within;
     let late = || ("timeout", too_long(within));
     let _turn = Turn::take(within).ok_or_else(late)?;
