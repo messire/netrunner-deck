@@ -105,7 +105,7 @@ impl Rulebook {
         let limited = !self.levels(who, &[]).is_empty() || !judged.seen.is_empty();
         match judged.decision {
             Decision::Allowed { .. }
-                if judged.seen.is_empty() && !(limited && !call.effects.is_empty()) =>
+                if judged.seen.is_empty() && (!limited || call.effects.is_empty()) =>
             {
                 None
             }
