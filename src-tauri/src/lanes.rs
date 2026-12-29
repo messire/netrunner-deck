@@ -77,7 +77,9 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
         | "deck.agent.interrupt"
         | "deck.agent.respond"
         | "deck.construct.hold.answer"
-        | "deck.construct.approve" => Prio::P0,
+        | "deck.construct.approve"
+        | "deck.task.hold.answer"
+        | "deck.task.cancel" => Prio::P0,
         "deck.agent.node"
         | "deck.agent.chat"
         | "deck.agent.subscribe"
@@ -90,7 +92,9 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
         | "deck.transcript.stat"
         | "deck.construct.list"
         | "deck.construct.node"
-        | "deck.construct.nodes" => Prio::P2,
+        | "deck.construct.nodes"
+        | "deck.task.list"
+        | "deck.task.holds" => Prio::P2,
         "deck.agent.attach"
         | "deck.agent.replies"
         | "deck.accounts.list"
@@ -603,6 +607,9 @@ mod tests {
             ("deck.agent.subscribe", Prio::P2),
             ("events.subscribe", Prio::P2),
             ("deck.construct.list", Prio::P2),
+            ("deck.task.hold.answer", Prio::P0),
+            ("deck.task.list", Prio::P2),
+            ("deck.task.show", Prio::P1),
             ("deck.agent.attach", Prio::P3),
             ("deck.agent.replies", Prio::P3),
             ("deck.accounts.list", Prio::P3),

@@ -112,6 +112,46 @@ pub const METHODS: &[&str] = &[
     "deck.persona.list",
     "deck.persona.set",
     "deck.persona.preview",
+    // Tasks on any provider (ADR 0018): what the screens ask. A node without a part says `unknown_method`.
+    "deck.providers.list",
+    "deck.providers.set",
+    "deck.providers.accounts",
+    "deck.providers.signin.start",
+    "deck.providers.signin.status",
+    "deck.providers.signin.cancel",
+    "deck.providers.signout",
+    "deck.policy.get",
+    "deck.task.list",
+    "deck.task.show",
+    "deck.task.route",
+    "deck.task.kit",
+    "deck.task.effect",
+    "deck.task.cancel",
+    "deck.task.handover",
+    "deck.task.holds",
+    "deck.task.hold.answer",
+    "deck.role.list",
+    "deck.role.show",
+    "deck.role.create",
+    "deck.role.edit",
+    "deck.role.clone",
+    "deck.role.diff",
+    "deck.role.import",
+    "deck.role.export",
+    "deck.role.pin",
+    "deck.role.archive",
+    "deck.role.delete",
+    "deck.role.rollback",
+    "deck.learn.list",
+    "deck.learn.show",
+    "deck.learn.from",
+    "deck.learn.edit",
+    "deck.learn.approve",
+    "deck.learn.delete",
+    "deck.learn.curator.get",
+    "deck.learn.curator.set",
+    "deck.harness.find",
+    "deck.harness.get",
 ];
 
 /// `server` meaning this computer itself, with or without a server on it:
@@ -427,6 +467,10 @@ mod tests {
         );
         assert!(allowed("pane.send_text").is_err());
         assert!(allowed("deck.accounts.list").is_err());
+        // A policy is changed by hand on the node; an agent's methods are not Deck's.
+        for m in ["deck.policy.set", "deck.task.done", "deck.harness.use"] {
+            assert!(allowed(m).is_err(), "{m}");
+        }
     }
 
     #[test]
