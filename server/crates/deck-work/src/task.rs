@@ -206,6 +206,14 @@ impl Task {
         all.filter(|s| !s.is_empty()).collect()
     }
 
+    /// The attempt leaves its session for another one: what was spent in it
+    /// stays the task's.
+    pub fn keep_session(&mut self, session: &str) {
+        if !session.is_empty() && !self.sessions.iter().any(|s| s == session) {
+            self.sessions.push(session.into());
+        }
+    }
+
     /// As it leaves the server: without the token.
     pub fn shown(&self) -> Task {
         let mut t = self.clone();
@@ -394,6 +402,25 @@ pub trait Tasks: Send + Sync {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_was_spent_in_a_session_that_was_left_stays_the_tasks() {
+        let mut t = Task {
+            attempt: Some(Attempt {
+                session: "s-2".into(),
+                ..Attempt::default()
+            }),
+            ..Task::default()
+        };
+        for left in ["s-1", "", "s-1"] {
+            t.keep_session(left);
+        }
+        assert_eq!(t.sessions, ["s-1"]);
+        assert_eq!(
+            t.all_sessions().into_iter().collect::<Vec<_>>(),
+            ["s-1", "s-2"]
+        );
+    }
 
     #[test]
     fn an_attempts_mark_is_no_bots() {

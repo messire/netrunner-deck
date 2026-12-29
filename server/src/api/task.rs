@@ -249,11 +249,13 @@ pub(crate) fn of_pane(pane: &str, chosen: &Value) -> Result<Option<(Task, Attemp
     let Some(mut task) = open.filter(|t| its(t).is_some()).max_by_key(its) else {
         return Ok(None);
     };
-    if task
-        .attempt
-        .as_mut()
-        .is_some_and(|a| takes(a, &task.id, chosen))
-    {
+    let id = task.id.clone();
+    let left = task.attempt.as_mut().and_then(|a| {
+        let left = a.session.clone();
+        takes(a, &id, chosen).then_some(left)
+    });
+    if let Some(left) = left {
+        task.keep_session(&left);
         task = desk.put(&task)?;
     }
     let bare = |a: &&mut Attempt| a.unmarked && a.ended_ms.is_none();

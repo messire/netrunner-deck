@@ -512,10 +512,8 @@ impl Desk<'_> {
     pub(crate) fn ends(&self, task: &mut Task) {
         if let Some(a) = task.attempt.as_mut().filter(|a| a.ended_ms.is_none()) {
             a.ended_ms = Some(self.now);
-            let (n, since) = (a.n, a.since_ms);
-            if !a.session.is_empty() && !task.sessions.contains(&a.session) {
-                task.sessions.push(a.session.clone());
-            }
+            let (n, since, session) = (a.n, a.since_ms, a.session.clone());
+            task.keep_session(&session);
             // Of what it had begun outside nobody knows the end.
             let run = attempt_id(&task.id, n);
             let of = |e: &effects::Effect| e.state == effects::State::Begun && e.attempt == run;
