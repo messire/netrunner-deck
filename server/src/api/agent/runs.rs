@@ -629,7 +629,7 @@ pub(super) fn restore(params: &Value) -> Reply {
     let owner = text(params, "owner")
         .filter(|o| *o != pane && registry().get(*o).is_some_and(|a| !a.epoch.is_empty()));
     if let Some(owner) = owner {
-        let _ = super::adopt(&pane, &json!({ "owner": owner }));
+        let _ = super::adopt(&pane, &json!({ "owner": owner, "restored": true }));
         // It comes back with nothing to do for its owner.
         store().settle(&pane);
         flush();

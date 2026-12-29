@@ -62,6 +62,7 @@ pub const METHODS: &[&str] = &[
     "deck.construct.get",
     "deck.construct.history",
     "deck.construct.files",
+    "deck.construct.diff",
     "deck.construct.check",
     "deck.construct.create",
     "deck.construct.update",

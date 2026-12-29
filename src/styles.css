@@ -930,6 +930,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .dc-own h4{margin-top:4px}
 .dc-own .micro{margin:0}
 .dlgbox.wiz.ct-box{width:min(780px,70vw)}
+.ct-box .dlgt{padding-right:var(--dialog-seal-size)}
 .dc-go{margin:10px 0 12px;gap:6px}
 .dc-words{display:block}
 .dlgbox.wiz .dc-words textarea.arc-q{font-size:var(--size-text)}
@@ -950,7 +951,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct-task-h .ui-btn{margin-left:auto;flex:none}
 .ct-task-r.bad{color:var(--text-danger)}
 .ct-task .ct-row{gap:6px;margin-top:6px}
-.ct-prio{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
+.ct-prio{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.ct-body .xfer-warn p+.ui-btn{margin-top:6px}
 .ct-over summary{cursor:pointer;color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
 .mg .ct-facts{margin:6px 0 0}
 .ct-find{flex:none;min-width:0;margin:8px 0}

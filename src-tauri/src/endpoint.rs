@@ -228,7 +228,7 @@ impl Endpoint {
     }
 
     /// The socket path as the bridge on that machine opens it.
-    fn socket(&self) -> String {
+    pub fn socket(&self) -> String {
         match self {
             Endpoint::Local(p) => p.to_string_lossy().into_owned(),
             Endpoint::Ssh { socket, .. } => socket.clone(),

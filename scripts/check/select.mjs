@@ -3,6 +3,8 @@
  * The import graph of the TypeScript is vitest's own (`vitest related`); written down here is only what no import shows.
  * When in doubt a rule takes more, never less.
  */
+import { readdirSync } from "node:fs";
+
 export const MODES = ["fast", "standard", "full", "visual"];
 
 const isTest = (f) => /\.test\.(ts|mjs)$/.test(f);
@@ -13,6 +15,7 @@ export const READERS = [
   { files: /^src\/.*\.(tsx?|css)$/, tests: ["src/lexicon/lexicon.test.ts", "src/theme/acceptance.test.ts", "src/theme/hardcoded.test.ts", "src/ui/ui.test.ts"] },
   { files: /^src\/(styles|ui\/ui)\.css$/, tests: ["src/ui/quota.test.ts"] },
   { files: /^src\/(constructs|constructStore)\.ts$|^src\/components\/(Bot|Construct)[^/]*\.tsx$|^src-tauri\/src\/machine\.rs$|^server\/crates\/deck-constructs\/src\/relay\.rs$/, tests: ["src/constructStore.test.ts"] },
+  { files: /^src\/App\.tsx$/, tests: ["src/nav.test.ts", "src/once.test.ts", "src/constructs.test.ts"] },
   { files: /^docs\/constructs\.md$|^server\/crates\/deck-agent\/src\/orchestra\.rs$/, tests: ["src/constructs.test.ts"] },
   { files: /^docs\/theming-inventory\.md$/, tests: ["src/theme/acceptance.test.ts"] },
   { files: /^src-tauri\/tauri\.conf\.json$/, tests: ["src/theme/acceptance.test.ts", "src/theme/boot.test.ts", "src/theme/terminal.test.ts"] },
@@ -27,7 +30,8 @@ export const READERS = [
 /** Tests that touch only files they made themselves. A test guards that every other one is in READERS. */
 export const OWN_FILES_ONLY = ["plugins/slack-common/persona.test.mjs", "plugins/slack-tasks/tasks.test.mjs", "scripts/check.test.mjs"];
 
-export const CRATES = ["deck-agent", "deck-accounts", "deck-constructs"];
+/** Deck's own crates, as they lie in server/crates; build.yml takes them from there too. */
+export const CRATES = (() => { try { return readdirSync(new URL("../../server/crates", import.meta.url)).filter((d) => d.startsWith("deck-")).sort(); } catch { return []; } })();
 /**
  * What of the Rust a file reaches, first its own package. `bench` is tools/sync-bench/client, built from Deck's sources.
  * A test compares it with every include_str!, #[path] and Cargo path that crosses from one package to another.
@@ -37,7 +41,11 @@ const PACKAGES = [
   [/^server\/crates\/deck-agent\/src\/orchestra\.rs$/, ["deck-agent", "deck-constructs", "server"]],
   [/^server\/crates\/deck-accounts\//, ["deck-accounts", "tauri", "server", "bench"]],
   [/^server\/crates\/deck-agent\//, ["deck-agent", "server"]],
-  [/^server\/crates\/deck-constructs\//, ["deck-constructs", "server"]],
+  [/^server\/crates\/deck-constructs\//, ["deck-constructs", "deck-work", "server"]],
+  [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
+  [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
+  [/^server\/crates\/deck-usage\//, ["deck-usage", "server"]],
+  [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
   [/^src-tauri\/src\/((bridge|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
@@ -45,8 +53,10 @@ const PACKAGES = [
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
   [/^src\/fixtures\/constructs-rpc\.json$/, ["deck-constructs"]],
+  [/^src\/fixtures\/usage-rpc\.json$/, ["deck-usage"]],
+  [/^tools\/bots-acceptance\/bots\.json$/, ["deck-constructs"]],
 ];
-export const packagesOf = (f) => PACKAGES.find(([re]) => re.test(f))?.[1] ?? [];
+export const packagesOf = (f) => PACKAGES.find(([re]) => re.test(f))?.[1].filter((p) => !p.startsWith("deck-") || CRATES.includes(p)) ?? [];
 
 /** ADR 0017: what a node and Deck say to each other. A change of one side is checked on both. */
 const WIRE = /^server\/crates\/deck-agent\/(fixtures\/node-sync\.json|src\/(node|pages|ops)(\.rs|\/))|^src-tauri\/src\/(node\/(fold|chat|ops|run)|lanes|endpoint|bridge)\b|^server\/src\/deck_server\/(bridge|flow)\.rs$|^server\/src\/api\/(node|transcript)/;
@@ -58,7 +68,7 @@ const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|hand
 const EVERYTHING = /^(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|index\.html|rust-toolchain\.toml|\.github\/.*|scripts\/check(\.mjs|\/.*)|(server|src-tauri)\/(Cargo\.(toml|lock)|build\.rs|clippy\.toml|rust-toolchain\.toml)|server\/crates\/[^/]+\/(Cargo\.toml|build\.rs))$/;
 const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|scripts\/visual\/README\.md|tools\/.*\.md)$/;
 /** Checked by no command: looked at or tried by hand. */
-const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
+const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/bots-acceptance\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
 
 const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */

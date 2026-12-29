@@ -135,7 +135,7 @@ await run("new-tab", { storage: TERM }, async (t) => {
   await t.page.click(".tabs .tab.add"); await t.settle();
   check("new tab: opens", (await t.live(box)) === 1);
   check("new tab: the keyboard starts in its field", await t.focusedIn(`${box} input.arc-q`));
-  check("new tab: its window keydown listener is added", (await t.keys()) === keys0 + 1, `${keys0} → ${await t.keys()}`);
+  check("new tab: its keydown listener and the one that holds the focus are added", (await t.keys()) === keys0 + 2, `${keys0} → ${await t.keys()}`);
   // An input method's Enter and Esc are its own.
   await t.page.evaluate(() => { for (const key of ["Enter", "Escape"]) document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key, isComposing: true, bubbles: true, cancelable: true })); });
   await t.settle();
@@ -284,7 +284,7 @@ await run("rename", { storage: TERM }, async (t) => {
   check("rename: opens", (await t.live(".veil .dlgbox")) === 1);
   const a = await t.active();
   check("rename: the keyboard starts in its field, the name selected", a.tag === "INPUT" && !!a.sel && a.sel[0] === 0 && a.sel[1] === a.sel[2] && a.sel[2] > 0, JSON.stringify(a.sel));
-  check("rename: keys in the box add no window listener", (await t.keys()) === keys0);
+  check("rename: one window listener, the one that holds the focus", (await t.keys()) === keys0 + 1);
   await t.page.keyboard.type("renamed"); await t.page.keyboard.press("Enter"); await t.settle(1500);
   check("rename: Enter submits and closes", (await t.live(".veil .dlgbox")) === 0);
   await open("renamed");
@@ -302,7 +302,7 @@ await run("add-node", {}, async (t) => {
   await open();
   check("add node: opens over Deck Config", (await t.live(box)) === 1 && (await t.live(".prefs")) === 1);
   check("add node: the keyboard starts in USER (after the tick)", await t.focusedIn(`${box} label.hf.user`));
-  check("add node: keys in the box add no window listener", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
+  check("add node: one window listener more, the one that holds the focus", (await t.keys()) === keys0 + 1, `${keys0} → ${await t.keys()}`);
   // A selection dragged out of a field and released on the backdrop does not close it.
   const r = await t.page.locator(`${box} label.hf.user input`).boundingBox();
   await t.page.mouse.move(r.x + 5, r.y + r.height / 2); await t.page.mouse.down();

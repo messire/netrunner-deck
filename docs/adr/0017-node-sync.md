@@ -224,6 +224,12 @@ From the first failure of `feed` on, whatever the reason, its new channels go th
 `feed` is dialled again behind them, and nobody waits for that; when it is up, new channels take it, and a stream that was opened through `talk` stays there
 until it ends. A `feed` that was refused at sign-in is tried again only after 10 minutes, or when the user connects the server anew.
 
+After a cut one of the two connections can stay silent much longer than the other, as TCP waits ever longer before it sends again. A command with an `op` id
+(and the question what became of it) does not wait for that: with no reply after 2 s Deck pings through both. If `feed` answers twice and not one frame came
+through `talk` meanwhile and 2 s after (or four times what the ping took), `talk` is ended and dialled anew, and the same request is sent once more under
+the same id, so it is done once. Other calls through `talk` end with it. A bot's HOLD (`deck.construct.hold.answer`) has no such id and only gains by that.
+Where `talk` shares the user's master connection, ending it does not end that TCP connection.
+
 A second TCP stream alone is not enough (the narrow link has one queue, and what `ssh` has taken cannot be taken back), so what is on its way is limited,
 in both directions and by the same rules:
 

@@ -16,14 +16,15 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, Hasher};
-use std::io;
+use std::io::{self, BufRead, BufReader, Write};
 use std::sync::atomic::Ordering;
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::bridge::{cancelled, Cancel, Link, StartError, Traffic};
+use crate::bridge::{cancelled, Cancel, Channel, Link, Open, StartError, Traffic};
 use crate::endpoint::Machine;
 
 /// The first pause before a lane is dialled again; it doubles up to [`LONGEST_PAUSE`].
@@ -33,6 +34,8 @@ const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 const GOOD: Duration = Duration::from_secs(30);
 /// `feed` was refused, not lost: asking again soon only annoys the machine.
 const REFUSED_PAUSE: Duration = Duration::from_secs(600);
+/// `talk` is silent for this long, twice, while `feed` answers: it is deaf.
+const DEAF: Duration = Duration::from_secs(2);
 /// How often a waiting call looks whether it was cancelled.
 const GLANCE: Duration = Duration::from_millis(100);
 
@@ -386,8 +389,12 @@ impl Way {
         state.failed = Some((kind, why));
     }
 
+    fn up(&self) -> Option<Arc<Link>> {
+        self.lock().link.clone().filter(|link| link.alive())
+    }
+
     fn is_up(&self) -> bool {
-        self.lock().link.as_ref().is_some_and(|link| link.alive())
+        self.up().is_some()
     }
 
     /// Is `feed` replaced by `talk` now? From its first failure on, as long as
@@ -462,6 +469,18 @@ impl Way {
     }
 }
 
+fn ping(link: &Arc<Link>, socket: &str, how: Open) -> io::Result<Channel> {
+    let mut channel = link.open(socket, how)?;
+    channel.write_all(b"{\"id\":\"deck:there\",\"method\":\"ping\",\"params\":{}}\n")?;
+    Ok(channel)
+}
+
+fn answers(link: &Arc<Link>, socket: &str, how: Open) -> bool {
+    let mut line = String::new();
+    let read = ping(link, socket, how).and_then(|c| BufReader::new(c).read_line(&mut line));
+    read.is_ok_and(|n| n > 0)
+}
+
 /// The lanes of one machine.
 struct Ways {
     talk: Arc<Way>,
@@ -497,6 +516,72 @@ impl Ways {
         }
     }
 
+    /// Runs `call`, which goes through `talk`, and says whether `talk` was ended
+    /// meanwhile because it is deaf. After a cut TCP may wait half a minute
+    /// before it tries one connection again, while the other goes on.
+    fn watched<T>(
+        &self,
+        socket: &str,
+        deadline: Instant,
+        calm: Duration,
+        call: impl FnOnce() -> T,
+    ) -> (T, bool) {
+        let Some(feed) = &self.feed else {
+            return (call(), false);
+        };
+        let cancel = Cancel::default();
+        let (done, over) = mpsc::channel::<()>();
+        std::thread::scope(|threads| {
+            let how = Open {
+                prio: Prio::P0 as u8,
+                deadline: Some(deadline),
+                cancel: Some(&cancel),
+                ..Open::default()
+            };
+            let watch = threads.spawn(move || self.end_if_deaf(feed, socket, how, calm, over));
+            let result = call();
+            drop(done);
+            cancel.cancel();
+            (result, watch.join().unwrap_or(false))
+        })
+    }
+
+    fn end_if_deaf(
+        &self,
+        feed: &Way,
+        socket: &str,
+        how: Open,
+        calm: Duration,
+        over: Receiver<()>,
+    ) -> bool {
+        let still = |time| over.recv_timeout(time) == Err(RecvTimeoutError::Timeout);
+        if !still(calm) {
+            return false;
+        }
+        let (Some(talk), Some(feed)) = (self.talk.up(), feed.up()) else {
+            return false;
+        };
+        // It may be a cut of both: this one waits until it is over.
+        if !answers(&feed, socket, how) {
+            return false;
+        }
+        // The same is asked of both, so a server that is slow is no reason.
+        let heard = talk.frames();
+        let Ok(_asked) = ping(&talk, socket, how) else {
+            return false;
+        };
+        let began = Instant::now();
+        if heard.is_none() || !answers(&feed, socket, how) {
+            return false;
+        }
+        if !still(calm.max(began.elapsed() * 4)) || talk.frames() != heard {
+            return false;
+        }
+        tracing::warn!(machine = %self.talk.name, "talk is deaf while feed answers: ended");
+        talk.kill();
+        true
+    }
+
     fn each(&self) -> impl Iterator<Item = &Arc<Way>> {
         std::iter::once(&self.talk).chain(&self.feed)
     }
@@ -518,15 +603,29 @@ fn machines() -> MutexGuard<'static, HashMap<Machine, Arc<Ways>>> {
 
 /// The link of `machine` for `need`, brought up when needed.
 pub fn link(machine: &Machine, need: Need) -> io::Result<Arc<Link>> {
-    let ways = machines()
+    ways_of(machine).link(need)
+}
+
+/// Runs `call`, a request to `socket` that goes through `talk`. `true`: `talk`
+/// was deaf and is ended, so the call may not have got its answer.
+pub fn watched<T>(
+    machine: &Machine,
+    socket: &str,
+    deadline: Instant,
+    call: impl FnOnce() -> T,
+) -> (T, bool) {
+    ways_of(machine).watched(socket, deadline, DEAF, call)
+}
+
+fn ways_of(machine: &Machine) -> Arc<Ways> {
+    machines()
         .entry(machine.clone())
         .or_insert_with(|| {
             let at = machine.clone();
             let dial: Dial = Arc::new(move |lane, traffic| at.start_bridge(lane, traffic));
             Arc::new(Ways::new(&machine.name(), *machine != Machine::Local, dial))
         })
-        .clone();
-    ways.link(need)
+        .clone()
 }
 
 /// The user acts on `machine` (CONNECT, retry): no lane of it waits for the
@@ -684,6 +783,59 @@ mod tests {
         let next = ways.link(need("deck.agent.node", 0)).unwrap();
         assert!(!Arc::ptr_eq(&talk, &next) && !Arc::ptr_eq(&feed, &next));
         assert_eq!(ways.feed.as_ref().unwrap().info().connects, 2);
+    }
+
+    /// After a cut: the request arrives, the answer does not come.
+    #[test]
+    fn a_talk_that_is_deaf_while_feed_answers_is_ended() {
+        let calm = Duration::from_millis(100);
+        let deaf: [Arc<AtomicBool>; 2] = Default::default();
+        let [talk_deaf, feed_deaf] = deaf.clone();
+        let dialled = AtomicBool::new(false);
+        let dial: Dial = Arc::new(move |lane, traffic| {
+            Ok(match lane {
+                Lane::Feed => fake::deaf_link(traffic, feed_deaf.clone()),
+                Lane::Talk if dialled.swap(true, Ordering::SeqCst) => fake::link(traffic),
+                Lane::Talk => fake::deaf_link(traffic, talk_deaf.clone()),
+            })
+        });
+        let ways = Ways::new("m", true, dial);
+        let talk = ways.link(need("ping", 5000)).unwrap();
+        ways.link(need("deck.agent.node", 5000)).unwrap();
+        let call = |socket: &str, ms: u64, params: &str| {
+            let need = need("deck.agent.respond", ms);
+            let how = Open {
+                deadline: Some(need.deadline),
+                ..Open::default()
+            };
+            ways.watched(socket, need.deadline, calm, || {
+                let mut channel = ways.link(need)?.open(socket, how)?;
+                writeln!(channel, "{{\"id\":1,\"params\":{params}}}")?;
+                BufReader::new(channel).read_line(&mut String::new())
+            })
+        };
+        let set = |talk: bool, feed: bool| {
+            deaf[0].store(talk, Ordering::SeqCst);
+            deaf[1].store(feed, Ordering::SeqCst);
+        };
+        let (answer, ended) = call("/fine", 5000, "{}");
+        assert!(answer.unwrap() > 0 && !ended);
+        // The server is slow with it, and both connections are fine.
+        let (answer, ended) = call("/slow", 1000, "{\"hang\":true}");
+        assert!(answer.is_err() && !ended && talk.alive());
+        // The cut lasts: nothing says that one is worse than the other.
+        set(true, true);
+        let (answer, ended) = call("/cut", 1000, "{}");
+        assert!(answer.is_err() && !ended && talk.alive());
+        set(true, false);
+        let began = Instant::now();
+        let (answer, ended) = call("/deaf", 10_000, "{}");
+        assert!(ended && !talk.alive() && began.elapsed() < Duration::from_secs(5));
+        assert!(answer.map_or(true, |n| n == 0), "no answer came");
+        // It is dialled anew, and the same request gets its answer.
+        let (answer, ended) = call("/deaf", 5000, "{}");
+        assert!(answer.unwrap() > 0 && !ended);
+        set(false, false);
     }
 
     /// Not refused, only down: a call goes through `talk` from the first
