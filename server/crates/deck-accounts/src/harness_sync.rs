@@ -1240,6 +1240,38 @@ mod tests {
     }
 
     #[test]
+    fn what_a_machine_learned_stays_there() {
+        let pl = places("learned");
+        // Where the catalogue is, and where somebody might look for it.
+        for root in [&pl.data, &pl.claude_home, &pl.home] {
+            for file in [
+                "catalog/learned/l-1/item.json",
+                "catalog/curator.json",
+                "kits/k/a.md",
+            ] {
+                let path = root.join(file);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, r#"{"title": "LEARNED-HERE"}"#).unwrap();
+            }
+        }
+        std::fs::write(pl.claude_home.join("CLAUDE.md"), "# me").unwrap();
+        let repo = pl.home.join("repo");
+        let item = repo.join("catalog/learned/l-1");
+        std::fs::create_dir_all(&item).unwrap();
+        std::fs::write(item.join("item.json"), "LEARNED-HERE").unwrap();
+        let repo = Repo {
+            key: "app-1".into(),
+            root: repo,
+        };
+        let all = objects(&scopes(&pl, &[repo]).unwrap());
+        let ids: Vec<&str> = all.iter().map(|(o, _)| o.id.as_str()).collect();
+        assert_eq!(ids, ["instructions/CLAUDE.md"]);
+        for id in ["learned/l-1", "catalog/learned", "role/critic"] {
+            assert!(put(&[Scope::personal(&pl)], id, None).is_err(), "{id}");
+        }
+    }
+
+    #[test]
     fn objects_are_read_hashed_and_written_back_on_another_machine() {
         let a = places("a");
         let ch = &a.claude_home;

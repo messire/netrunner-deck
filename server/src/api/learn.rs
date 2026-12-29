@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError, TryLockError};
 use std::time::Duration;
 
+use deck_agent::guard::paths;
 use deck_catalog::check::{Ran, Sandbox};
 use deck_catalog::item::{Body, Kind, Origin, Role, State};
 use deck_catalog::ops::By;
@@ -23,7 +24,7 @@ use deck_constructs::{run, runs, sandbox};
 use deck_work::apply::{fit, hand, Around, Fit};
 use deck_work::curate::{self, Kept, Settings, OWN};
 use deck_work::learn::{self, Call, Cause, Event};
-use deck_work::policy::{Class, Decision};
+use deck_work::policy::{bound, Class, Who};
 use deck_work::task::{RoleRef, Task};
 use serde_json::{json, Value};
 
@@ -85,8 +86,10 @@ fn curator() -> Result<Value, Refused> {
     let now = now_ms();
     let shown = kept(|k| {
         // Time alone ends a trial too.
-        let settled = curate::settle(catalogue(), k, now);
-        settled.map(|()| k.shown(settings, now))
+        if settings.on {
+            curate::settle(catalogue(), k, now)?;
+        }
+        Ok::<_, deck_catalog::store::Error>(k.shown(settings, now))
     });
     let shown = shown.map_err(|e| ("disk", e))?;
     Ok(json!(shown.map_err(|e| (e.code(), e.to_string()))?))
@@ -120,22 +123,28 @@ fn limited() -> bool {
 }
 
 /// May the model read what is of this folder, and of this task's sessions?
-fn may_ask(folder: &str, task: Option<&Task>) -> Result<(), String> {
-    super::policy::may_send(folder, None)?;
-    let Some(task) = task.filter(|_| limited()) else {
+fn may_ask(folder: &str, task: Option<(&Task, &[Record])>) -> Result<(), String> {
+    if !limited() {
         return Ok(());
-    };
-    let session = task.attempt.as_ref().map(|a| a.session.as_str());
-    let asked = json!({
-        "what": "send", "task": task.id, "cwd": folder, "session": session, "provider": "claude",
-        "account": deck_accounts::machine::login_account(),
-    });
-    let said = super::policy::answer("check", &asked).map_err(|(_, why)| why)?;
-    match serde_json::from_value(said).map_err(|e| e.to_string())? {
-        Decision::Allowed { .. } => Ok(()),
-        Decision::Denied { why, .. } => Err(why),
-        Decision::Ask { risk, .. } => Err(risk),
     }
+    let ids = task.map_or(Vec::new(), |(t, records)| learn::sessions(t, records));
+    let mut sessions = Vec::new();
+    for id in ids {
+        let mut bound = bound::read(&crate::config::config_dir(), &id)?;
+        // It may have worked in another folder than the task has now.
+        let folders = deck_accounts::archive::folders_of(&id).unwrap_or_default();
+        bound.seen.extend(folders.iter().map(|f| paths::real(f, "")));
+        sessions.push((id, bound));
+    }
+    let task = task.map(|(t, _)| t.id.clone());
+    let who = Who {
+        task: task.clone(),
+        provider: Some("claude".into()),
+        account: deck_accounts::machine::login_account(),
+        ..Default::default()
+    };
+    let book = super::policy::book(task.as_deref());
+    learn::may_read(&book, &who, &paths::real(folder, ""), &sessions)
 }
 
 /// Counted before it is asked, within the limits of the day.
@@ -248,7 +257,9 @@ fn from(params: &Value, by: &By) -> Result<Value, Refused> {
         false => real.parent().unwrap_or(&real),
     };
     let folder = folder.to_string_lossy().into_owned();
-    may_ask(&folder, task.as_ref()).map_err(|why| ("denied", why))?;
+    let of = task.as_ref().map(|t| (t, records(engine, &t.id)));
+    let of = of.as_ref().map(|(t, records)| (*t, records.as_slice()));
+    may_ask(&folder, of).map_err(|why| ("denied", why))?;
     let (text, hash) = learn::chosen(&real).map_err(invalid)?;
     let scope = key_of(&folder).unwrap_or_else(|| format!("material/{}", &hash[..12]));
     let _one = match ASKING.try_lock() {
@@ -305,17 +316,10 @@ fn records(engine: &Engine, task: &str) -> Vec<Record> {
 
 /// The tool calls of all sessions that worked on it.
 fn calls(task: &Task, records: &[Record]) -> Vec<Call> {
-    let of = records.iter().filter(|r| r.kind == "run");
-    let mut sessions: Vec<&str> = of.filter_map(|r| r.data["session"].as_str()).collect();
-    sessions.extend(task.attempt.as_ref().map(|a| a.session.as_str()));
-    let mut seen = Vec::new();
     let mut all = Vec::new();
-    for session in sessions.into_iter().filter(|s| !s.is_empty()) {
-        if !seen.contains(&session) {
-            seen.push(session);
-            let text = super::transcript::tail(session).unwrap_or_default();
-            all.extend(learn::calls(&text, session));
-        }
+    for session in learn::sessions(task, records) {
+        let text = super::transcript::tail(&session).unwrap_or_default();
+        all.extend(learn::calls(&text, &session));
     }
     all
 }
@@ -357,14 +361,18 @@ pub(crate) fn look() {
 /// What ended since the last time. Without an event nothing is asked, read or
 /// written. `Err`: some of it is looked at again later.
 fn events(engine: &Engine, now: u64) -> Result<(), String> {
+    // Kept on disk too: what ended before a stop of days is read after it.
     static SINCE: AtomicU64 = AtomicU64::new(0);
+    let place = crate::session::data_dir().to_string_lossy().into_owned();
     let since = match SINCE.load(Ordering::Relaxed) {
-        0 => now.saturating_sub(BACK_MS),
+        0 => kept(|k| k.since.get(&place).copied())?.unwrap_or(now.saturating_sub(BACK_MS)),
         n => n,
     };
-    let ended = |t: &Task| t.at.over() || t.at == At::Failed;
+    // A failed one may go on in other hands.
+    let ended = |t: &Task| t.at.over();
     let tasks: Vec<Task> = changed_tasks(since).into_iter().filter(ended).collect();
     let on = settings()?.on;
+    let secrets = engine.known_secrets();
     let mut late = Ok(());
     for task in &tasks {
         let records = records(engine, &task.id);
@@ -376,14 +384,20 @@ fn events(engine: &Engine, now: u64) -> Result<(), String> {
                 noted.map_err(|e| e.to_string())?;
             }
         }
-        let allowed = may_ask(&task.cwd, Some(task));
+        let allowed = may_ask(&task.cwd, Some((task, &records)));
         let mut counted = task.clone();
-        if allowed.is_err() {
+        if allowed.is_err() || !on {
             // Its words are for nobody else: only that it ended counts.
             counted.class = Some(Class::Private);
         }
         let tokens = super::task::HANDS.get().and_then(|h| h.spent(task).tokens);
-        kept(|k| k.ended(&counted, tokens, project.as_deref(), now))?;
+        let end = curate::End {
+            tokens,
+            project: project.as_deref(),
+            secrets: &secrets,
+            now_ms: now,
+        };
+        kept(|k| k.ended(&counted, end))?;
         if on && task.at == At::Done && allowed.is_ok() {
             if let Err(why) = teach(engine, task, &records, project, now) {
                 late = Err(why);
@@ -393,7 +407,7 @@ fn events(engine: &Engine, now: u64) -> Result<(), String> {
     if on {
         late = late.and(postmortems(engine, since, now));
     }
-    if !tasks.is_empty() {
+    if on && !tasks.is_empty() {
         let open = open_tasks();
         let used = |role: &str| {
             let given = |t: &Task| t.attempt.as_ref()?.role.as_ref().map(|r| r.id == role);
@@ -405,13 +419,15 @@ fn events(engine: &Engine, now: u64) -> Result<(), String> {
                 .and_then(|()| curate::tidy(catalogue(), k, &used, now))
         })?;
         settled.map_err(|e| e.to_string())?;
-        if on {
-            late = late.and(mend(engine, now));
-        }
+        late = late.and(mend(engine, now));
     }
     late?;
     // A second back: a file may have been written while this began.
-    SINCE.store(now.saturating_sub(1000), Ordering::Relaxed);
+    let next = now.saturating_sub(1000);
+    if !tasks.is_empty() || SINCE.load(Ordering::Relaxed) == 0 {
+        kept(|k| k.since.insert(place, next))?;
+    }
+    SINCE.store(next, Ordering::Relaxed);
     Ok(())
 }
 
@@ -525,18 +541,16 @@ fn mend(engine: &Engine, now: u64) -> Result<(), String> {
         let (system, prompt) = curate::question(&curator, &id, &role, &faults);
         let prompt = deck_constructs::secrets::clean(&prompt, &secrets);
         let _one = asking();
-        let said = match ask(&system, &prompt) {
-            Ok(said) => said,
+        // Without an answer the remarks stay for the next time.
+        let said = ask(&system, &prompt)?;
+        match curate::changed(&said, &role, &faults, &secrets) {
+            Ok(None) => kept(|k| k.heard(&id, &faults))?,
             Err(why) => {
-                kept(|k| k.back(&id, faults))?;
-                return Err(why);
+                tracing::warn!(role = %id, %why, "the curator's answer was refused");
+                kept(|k| k.heard(&id, &faults))?;
             }
-        };
-        match curate::changed(&said, &role, &secrets) {
-            Ok(None) => {}
-            Err(why) => tracing::warn!(role = %id, %why, "the curator's answer was refused"),
             Ok(Some(new)) => {
-                let tried = kept(|k| curate::propose(catalogue(), k, &item, new, now))?;
+                let tried = kept(|k| curate::propose(catalogue(), k, &item, new, &faults, now))?;
                 if let Err(why) = tried {
                     // Somebody changed the role meanwhile: theirs counts.
                     tracing::info!(role = %id, %why, "no trial");
@@ -565,7 +579,12 @@ pub(crate) fn role_for(task: &Task) -> Result<Option<(RoleRef, Vec<String>)>, St
         whose = top;
     }
     let mut role = role.map_err(|e| e.to_string())?;
-    let n = kept(|k| k.version(id, role.version, task))?;
+    // Switched off, the version that counts is the one for everybody.
+    let mut n = role.version;
+    let item = catalogue().get(Kind::Role, id).map_err(|e| e.to_string())?;
+    if item.active == n && settings()?.on {
+        n = kept(|k| k.version(&item, task, project.as_deref()))?;
+    }
     if n != role.version {
         let new = on_trial(catalogue(), id, n, Some(whose), project.as_deref());
         role = new.map_err(|e| e.to_string())?;

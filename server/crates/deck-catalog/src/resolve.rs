@@ -187,7 +187,7 @@ pub fn on_trial(
 fn as_made(all: &dyn Catalogue, id: &str, version: &Version) -> Result<Resolved, Error> {
     resolve(id, version.n, role_of(version)?, &|up| {
         let then = version.parents.iter().filter_map(|p| p.split_once('@'));
-        let then = then.filter(|(name, _)| *name == up).last();
+        let then = then.filter(|(name, _)| *name == up).next_back();
         match then.and_then(|(_, n)| n.parse().ok()) {
             Some(n) => {
                 let v = all.version(Kind::Role, up, n)?;

@@ -129,11 +129,14 @@ const PICKED: [&str; 13] = [
     "agents-skill",
 ];
 
+/// How the files were when they were read, and what was in them.
+type Read = (u64, Arc<Vec<Item>>);
+
 /// The harness on this node's disk, for the personal scope and the projects a
 /// caller is in. Read again when one of its files changed.
 pub struct Live {
     places: Places,
-    kept: Mutex<BTreeMap<Vec<PathBuf>, (u64, Arc<Vec<Item>>)>>,
+    kept: Mutex<BTreeMap<Vec<PathBuf>, Read>>,
 }
 
 impl Live {
