@@ -113,6 +113,46 @@ pub const METHODS: &[&str] = &[
     "deck.persona.list",
     "deck.persona.set",
     "deck.persona.preview",
+    // Tasks on any provider (ADR 0018): what the screens ask. A node without a part says `unknown_method`.
+    "deck.providers.list",
+    "deck.providers.set",
+    "deck.providers.accounts",
+    "deck.providers.signin.start",
+    "deck.providers.signin.status",
+    "deck.providers.signin.cancel",
+    "deck.providers.signout",
+    "deck.policy.get",
+    "deck.task.list",
+    "deck.task.show",
+    "deck.task.route",
+    "deck.task.kit",
+    "deck.task.effect",
+    "deck.task.cancel",
+    "deck.task.handover",
+    "deck.task.holds",
+    "deck.task.hold.answer",
+    "deck.role.list",
+    "deck.role.show",
+    "deck.role.create",
+    "deck.role.edit",
+    "deck.role.clone",
+    "deck.role.diff",
+    "deck.role.import",
+    "deck.role.export",
+    "deck.role.pin",
+    "deck.role.archive",
+    "deck.role.delete",
+    "deck.role.rollback",
+    "deck.learn.list",
+    "deck.learn.show",
+    "deck.learn.from",
+    "deck.learn.edit",
+    "deck.learn.approve",
+    "deck.learn.delete",
+    "deck.learn.curator.get",
+    "deck.learn.curator.set",
+    "deck.harness.find",
+    "deck.harness.get",
 ];
 
 /// `server` meaning this computer itself, with or without a server on it:
@@ -140,14 +180,37 @@ pub fn allowed(method: &str) -> Result<(), String> {
     }
 }
 
+/// What leaves a machine names in `to` where it goes, and that machine's
+/// policy (ADR 0018) knows a node by the id it gave itself. The window has
+/// only Deck's id of the server; without the node's own there is no `to`, and
+/// a project kept to some nodes stays.
+fn name_target(method: &str, params: &mut Value, own: impl Fn(&str) -> Option<String>) {
+    if !matches!(
+        method,
+        "deck.transfer.export.start" | "deck.harness.sync.get"
+    ) {
+        return;
+    }
+    let Some(params) = params.as_object_mut() else {
+        return;
+    };
+    let to = params.remove("to");
+    if let Some(id) = to.as_ref().and_then(Value::as_str).and_then(own) {
+        params.insert("to".into(), json!(id));
+    }
+}
+
 /// `method` on `server`.
 pub fn call(
     app: &AppHandle,
     server: Option<&str>,
     method: &str,
-    params: Value,
+    mut params: Value,
 ) -> Result<Value, String> {
     allowed(method)?;
+    name_target(method, &mut params, |to| {
+        app.state::<crate::node::Nodes>().get(to)?.node_id()
+    });
     if server == Some(HERE) {
         return call_here(method, params);
     }
@@ -418,6 +481,24 @@ mod tests {
     }
 
     #[test]
+    fn what_leaves_names_its_target_by_the_nodes_own_id() {
+        let named = |method: &str, to: Value| {
+            let mut p = json!({ "ids": [], "to": to });
+            name_target(method, &mut p, |s| (s == "srv-1").then(|| "node-b".into()));
+            p.get("to").cloned()
+        };
+        for m in ["deck.transfer.export.start", "deck.harness.sync.get"] {
+            assert_eq!(named(m, json!("srv-1")), Some(json!("node-b")), "{m}");
+            assert_eq!(named(m, json!("srv-2")), None, "{m}: not a guess");
+            assert_eq!(named(m, Value::Null), None);
+        }
+        assert_eq!(
+            named("deck.git.clone.start", json!("srv-1")),
+            Some(json!("srv-1"))
+        );
+    }
+
+    #[test]
     fn only_machine_methods_pass() {
         for m in METHODS {
             assert!(allowed(m).is_ok());
@@ -428,6 +509,10 @@ mod tests {
         );
         assert!(allowed("pane.send_text").is_err());
         assert!(allowed("deck.accounts.list").is_err());
+        // A policy is changed by hand on the node; an agent's methods are not Deck's.
+        for m in ["deck.policy.set", "deck.task.done", "deck.harness.use"] {
+            assert!(allowed(m).is_err(), "{m}");
+        }
     }
 
     #[test]

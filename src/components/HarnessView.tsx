@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import Reveal from "./Reveal";
 import PromptBox from "./PromptBox";
 import { marked } from "marked";
@@ -9,6 +9,10 @@ import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHidde
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import HarnessSync, { type SyncMachine } from "./HarnessSync";
+import CuratorView from "./CuratorView";
+import CatalogView, { type CatalogMode, type CatalogPick } from "./CatalogView";
+import { createCatalog } from "../catalogStore";
+import { orch } from "../orchPart";
 import type { RepoRef } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -33,6 +37,12 @@ interface Props {
   machines: SyncMachine[];
   /** SYNC wrote to the harness of these servers' machines. */
   onApplied?: (servers: string[]) => void;
+  /** The shown nodes that may have a catalogue (#142). */
+  nodes: { id: string; name: string }[];
+  /** A role or a skill a task pointed at: it opens once. */
+  asked?: CatalogPick | null;
+  onAsked?: () => void;
+  onTask: (node: string, id: string) => void;
   /** The repositories Deck knows on a server's machine. */
   reposOf: (server: string) => RepoRef[];
 }
@@ -43,12 +53,25 @@ const when = (ms: number) => (ms ? new Date(ms).toLocaleString([], { day: "2-dig
 
 export default function HarnessView(p: Props) {
   // CATALOGUE (what is on a machine) or SYNC (two machines side by side), remembered.
-  const [mode, setModeRaw] = createSignal<"catalogue" | "sync">((() => { try { return localStorage.getItem("deck.harness.mode") === "sync" ? "sync" : "catalogue"; } catch { return "catalogue"; } })());
-  const setMode = (m: "catalogue" | "sync") => { setModeRaw(m); try { localStorage.setItem("deck.harness.mode", m); } catch { /* per-viewer convenience */ } };
+  type Mode = "catalogue" | "sync" | "curator" | CatalogMode;
+  const CATALOG: readonly CatalogMode[] = ["roles", "learned", "index"];
+  const [wanted, setModeRaw] = createSignal<Mode>((() => { try { const m = localStorage.getItem("deck.harness.mode") as Mode; return m === "sync" || m === "curator" || CATALOG.includes(m as CatalogMode) ? m : "catalogue"; } catch { return "catalogue"; } })());
+  // Roles, what was learned and the index (#142): offered where a node has them, or did not say.
+  const cat = createCatalog({ nodes: () => p.nodes, ask: orch });
+  const offered = createMemo(() => CATALOG.filter((m) => cat.offers(m)), undefined, { equals: (a, b) => a.join() === b.join() });
+  const catalogMode = createMemo(() => offered().find((m) => m === wanted()) ?? null);
+  const curated = createMemo(() => cat.offers("curator"));
+  const mode = () => (wanted() === "sync" ? "sync" : wanted() === "curator" && curated() ? "curator" : catalogMode() ?? "catalogue");
+  const [picked, setPicked] = createSignal<CatalogPick | null>(null);
+  const pick = (x: CatalogPick | null) => { setPicked(x); if (x) setMode(x.mode); };
+  createEffect(() => { const a = p.asked; if (a) untrack(() => { pick(a); p.onAsked?.(); }); });
+  const setMode = (m: Mode) => { setModeRaw(m); try { localStorage.setItem("deck.harness.mode", m); } catch { /* per-viewer convenience */ } };
   const ModeToggle = () => (
     <div class="hs-mode">
       <button class={mode() === "catalogue" ? "on" : ""} onClick={() => setMode("catalogue")} title={wording.loadout.catalogueHint}>{lexicon.sections.loadoutCatalogue}</button>
       <button class={mode() === "sync" ? "on" : ""} onClick={() => setMode("sync")} title={wording.loadout.syncHint}>{wording.loadout.sync}</button>
+      <For each={offered()}>{(m) => <button class={mode() === m ? "on" : ""} data-mode={m} onClick={() => setMode(m)} title={wording.catalog.modeHints[m]}>{wording.catalog.modes[m]}</button>}</For>
+      <Show when={curated()}><button class={mode() === "curator" ? "on" : ""} data-mode="curator" onClick={() => setMode("curator")} title={wording.curator.modeHint}>{wording.curator.mode}</button></Show>
     </div>
   );
   const [query, setQuery] = createSignal("");
@@ -195,7 +218,10 @@ export default function HarnessView(p: Props) {
   const ext = (path: string) => /\.([A-Za-z0-9]+)$/.exec(path)?.[1].toUpperCase() ?? "FILE";
 
   return (
-    <Show when={mode() === "catalogue"} fallback={<HarnessSync machines={p.machines} onApplied={p.onApplied} reposOf={p.reposOf} modeToggle={<ModeToggle />} />}>
+    <Show when={mode() === "catalogue"} fallback={
+      <Show when={catalogMode()} fallback={<Show when={mode() === "curator"} fallback={<HarnessSync machines={p.machines} onApplied={p.onApplied} reposOf={p.reposOf} modeToggle={<ModeToggle />} />}><CuratorView cat={cat} modeToggle={<ModeToggle />} onRole={(node, id, version) => pick({ mode: "roles", node, id, version })} /></Show>}>
+        {(m) => <CatalogView mode={m()} cat={cat} modeToggle={<ModeToggle />} picked={picked()} onPick={pick} onTask={p.onTask} />}
+      </Show>}>
     <section class="archive harness">
       <Reveal as="window" when={ask()}>{(q) => <PromptBox title={q().title} value={q().value} placeholder="group name" ok={q().ok} onClose={() => setAsk(null)} />}</Reveal>
       <div class="arc-head">

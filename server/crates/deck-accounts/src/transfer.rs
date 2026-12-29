@@ -1225,6 +1225,37 @@ fn place_repo(
     place_sessions(job, places, manifest, staging, target, &pairs)
 }
 
+/// Told of each session just before it is put here: its id, its last row and
+/// the time of the last row of all it comes with.
+pub static ON_SESSION: std::sync::OnceLock<fn(&str, Option<&str>, &str)> =
+    std::sync::OnceLock::new();
+
+fn last_row(transcript: &Path, side: &Path) -> (Option<String>, String) {
+    let (mut last, mut at) = (None, String::new());
+    let mut read = |path: &Path, own: bool| {
+        let text = std::fs::read_to_string(path).unwrap_or_default();
+        for row in text.lines() {
+            let Ok(v) = serde_json::from_str::<Value>(row) else {
+                continue;
+            };
+            if let (Some(uuid), true) = (v["uuid"].as_str(), own) {
+                last = Some(uuid.to_string());
+            }
+            // (Always UTC and written the same way: the later one is greater.)
+            if let Some(t) = v["timestamp"].as_str().filter(|t| *t > at.as_str()) {
+                at = t.to_string();
+            }
+        }
+    };
+    read(transcript, true);
+    for (rel, path) in pack::files_under(side).unwrap_or_default() {
+        if rel.ends_with(".jsonl") {
+            read(&path, false);
+        }
+    }
+    (last, at)
+}
+
 /// The sessions of a pack under their new folders, paths inside rewritten.
 fn place_sessions(
     job: &Job,
@@ -1259,6 +1290,10 @@ fn place_sessions(
         let dir = projects.join(project_dir_name(&new_cwd));
         std::fs::create_dir_all(&dir).map_err(io_err(dir.display()))?;
         let src = staging.join(format!("sessions/{id}.jsonl"));
+        if let Some(on) = ON_SESSION.get() {
+            let (last, at) = last_row(&src, &staging.join(format!("sessions/{id}")));
+            on(id, last.as_deref(), &at);
+        }
         if let Ok(text) = std::fs::read_to_string(&src) {
             std::fs::write(dir.join(format!("{id}.jsonl")), map.rewrite_jsonl(&text))
                 .map_err(io_err("cannot write the transcript"))?;

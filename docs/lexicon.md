@@ -294,6 +294,8 @@ Used where v1 has no exact term, or built from v1 words in a combination it does
 
 The sentences built with these words are in `copy.ts`: `constructs`, `decide`, `tasks`, `ledger`, `botArchive`, `migration`, `alerts.decision(s)`.
 
+Proposed, waiting for the owner (#142): the section `tasks` (GIGS / TASKS / TASKS, the approved word of the entity), and the working English of `copy.ts`: `providers` (whom work can run on), `work` (tasks that outlive a session), `catalog` (roles, what was learned, the index) and `curator` (what betters the roles by itself).
+
 | Slot | Netrunner | Standard | Zen | Why |
 | --- | --- | --- | --- | --- |
 | `entities.task` | GIG, GIGS | TASK, TASKS | TASK, TASKS | what a runner in Night City is hired for |

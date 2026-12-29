@@ -154,7 +154,7 @@ async function give(task, agents) {
   const text = message(task, `node "${ROOT}/reply.mjs" "${tasks.path(task.id).replaceAll("\\", "/")}"`, styled);
   try {
     // No `from`: only the user's own words get here, they count as theirs.
-    await server("deck.agent.send", { pane_id: main.pane_id, text });
+    await server("deck.agent.send", { pane_id: main.pane_id, text, origin: "slack" });
   } catch (e) {
     // Refused, so it did not arrive. A connection that broke off tells nothing.
     if (!e.gone) tasks.notGiven(task.id);

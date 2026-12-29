@@ -348,7 +348,6 @@ impl Gemini {
             fault,
             text,
             refused,
-            spent: None,
         }));
         self.turn = None;
         self.words.clear();

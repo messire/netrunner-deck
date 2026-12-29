@@ -231,7 +231,7 @@ pub(crate) fn start() {
 
 /// The open task that `pane` works on, for its host, which is about to start
 /// its program: one that had no mark has one from now on.
-pub(crate) fn of_pane(pane: &str) -> Result<Option<(String, Attempt)>, Refused> {
+pub(crate) fn of_pane(pane: &str) -> Result<Option<(Task, Attempt)>, Refused> {
     if !on() {
         return Ok(None);
     }
@@ -253,7 +253,7 @@ pub(crate) fn of_pane(pane: &str) -> Result<Option<(String, Attempt)>, Refused> 
         (a.unmarked, a.token) = (false, Fence::new());
         task = desk.put(&task)?;
     }
-    Ok(task.attempt.map(|a| (task.id, a)))
+    Ok(task.attempt.clone().map(|a| (task, a)))
 }
 
 /// The pane that works on the task above. (Not locked: it is asked for while
@@ -593,7 +593,6 @@ fn files_of(task: &str, n: u32) -> std::path::PathBuf {
 
 /// The kit of attempt `n` for the program that is about to take it. Only then
 /// it counts as given: `deck.task.kit` shows no kit that no session got.
-#[allow(dead_code)] // The pane's host asks for it when it starts the program.
 pub(crate) fn kit_files(task: &str, n: u32) -> Option<provider::KitFiles> {
     let files = serde_json::from_slice(&std::fs::read(files_of(task, n)).ok()?).ok()?;
     let attempt = deck_work::task::attempt_id(task, n);
@@ -635,7 +634,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
     };
     let works = |t: &Task| {
         let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
-        let open = !t.at.over() && t.at != deck_work::task::At::Starting && !a.pane.is_empty();
+        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
         (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
     };
     let now: Vec<_> = all.iter().filter_map(works).collect();

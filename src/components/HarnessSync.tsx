@@ -122,8 +122,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
 
   // The viewer: both sides' contents of the picked row.
   const [both] = createResource(() => { const r = row(); const pr = pair(); return r && pr ? { id: r.id, l: pr[0], r: pr[1], h: r.here, t: r.there } : false; }, async (q) => {
-    const get = (srv: string, has: string | null, repos: { key: string; root: string }[]) => (has ? api.machine<{ objects: Record<string, SyncContent> }>(srv, "deck.harness.sync.get", { ids: [q.id], repos }).then((x) => x.objects[q.id]) : Promise.resolve(null));
-    const [l, r] = await Promise.all([get(q.l, q.h, reposL()), get(q.r, q.t, reposR())]);
+    const get = (srv: string, to: string, has: string | null, repos: { key: string; root: string }[]) => (has ? api.machine<{ objects: Record<string, SyncContent> }>(srv, "deck.harness.sync.get", { ids: [q.id], repos, to }).then((x) => x.objects[q.id]) : Promise.resolve(null));
+    const [l, r] = await Promise.all([get(q.l, q.r, q.h, reposL()), get(q.r, q.l, q.t, reposR())]);
     return { left: textsOf(l), right: textsOf(r) };
   });
   const diffs = createMemo(() => {
@@ -154,7 +154,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       const rl = reposL(), rr = reposR();
       const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl) => {
         if (!ids.length) return;
-        const got = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf });
+        const got = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf, to });
         const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: got.objects, repos: rt });
         for (const o of res.objects) written[o.id] = o.hash;
       };

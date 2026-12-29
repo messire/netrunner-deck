@@ -169,7 +169,6 @@ fn roles(task: Option<&str>, project: Option<&str>) -> Vec<Whole> {
 /// The kit of attempt `n` of `task`, chosen and written: before its program
 /// starts, and again when provider or model change. `Task` and `KitFiles` are
 /// for whoever starts it.
-#[allow(dead_code)] // The start of an attempt calls it (#134); nothing does before that.
 pub(crate) fn kit_for(
     task: &Task,
     n: u32,

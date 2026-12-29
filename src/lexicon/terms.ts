@@ -11,7 +11,7 @@ export type EntityKey =
   | "run" | "identity" | "node" | "agent" | "daemon" | "construct" | "task" | "loadout" | "link" | "quickhack" | "archive" | "alert" | "message" | "request" | "quota" | "attachment";
 
 export type SectionKey =
-  | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks" | "constructs"
+  | "app" | "runs" | "activityMatrix" | "identities" | "nodes" | "loadout" | "loadoutSync" | "loadoutCatalogue" | "archives" | "quickhacks" | "constructs" | "tasks"
   | "uplink" | "daemons" | "deckConfig" | "commandInterface" | "keyVault" | "comms" | "connections" | "alerts" | "rigControl" | "updates"
   | "ice" | "cyberware" | "persona" | "appearance"
   /** In the bots' panel: what waits for the user's word, and what the bots noted. */

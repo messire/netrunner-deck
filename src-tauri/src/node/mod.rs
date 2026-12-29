@@ -747,6 +747,11 @@ impl Node {
         }
     }
 
+    /// The id the node gave itself, once it has told it.
+    pub fn node_id(&self) -> Option<String> {
+        lock(&self.state).fold.node_id().map(Into::into)
+    }
+
     /// Everything, for a webview that has just been loaded or has lost an
     /// event: they go on from here.
     pub fn whole(&self) -> Value {

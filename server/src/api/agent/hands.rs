@@ -5,10 +5,11 @@
 //!
 //! `deck.agent.attempt {pane_id}`, asked by a host each time before it starts
 //! a program → `null` (no task works here), or `{task, n, token, session,
-//! provider, model, rests}`; `rests`: that attempt is over and the next one
-//! has not begun, so nothing runs.
+//! provider, account, model, kit, rests}`; `rests`: that attempt is over and the
+//! next one has not begun, so nothing runs.
 
-use deck_work::task::{Attempt, Task};
+use deck_constructs::turn::At;
+use deck_work::task::{attempt_id, Attempt, Task};
 use deck_work::tree::{Left, Tree};
 use deck_work::wait::Hands;
 
@@ -28,10 +29,31 @@ pub(super) fn attempt(pane: &str) -> Reply {
     let Some((task, a)) = crate::api::task::of_pane(pane)? else {
         return Ok(Value::Null);
     };
+    let takes = takes_kit(&a) && a.ended_ms.is_none();
+    // Its kit is written after its pane is there: a host that asks before waits.
+    if takes && task.at == At::Starting && !begun().contains(&attempt_id(&task.id, a.n)) {
+        return Err(("not_ready", "its kit is not there yet".into()));
+    }
+    let kit = takes.then(|| crate::api::task::kit_files(&task.id, a.n));
     Ok(
-        json!({ "task": task, "n": a.n, "token": a.token.0, "session": a.session,
-        "provider": a.provider, "account": a.account, "model": a.model, "rests": a.ended_ms.is_some() }),
+        json!({ "task": task.id, "n": a.n, "token": a.token.0, "session": a.session,
+        "provider": a.provider, "account": a.account, "model": a.model, "kit": kit, "rests": a.ended_ms.is_some() }),
     )
+}
+
+/// The attempts that [`Hands::start`] was asked for: what they are
+/// given is written.
+fn begun() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<String>> {
+    static BEGUN: Mutex<std::collections::BTreeSet<String>> =
+        Mutex::new(std::collections::BTreeSet::new());
+    BEGUN
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Whether Claude takes one instead of the whole harness is not measured yet.
+fn takes_kit(a: &Attempt) -> bool {
+    a.provider != deck_agent::provider::CLAUDE
 }
 
 /// An answer that no provider's own program gives, so for Claude it is none:
@@ -53,12 +75,13 @@ pub(super) fn refused(pane: &str, fault: &'static str, until: Option<u64>, sessi
         return;
     };
     let tell = move || match crate::api::task::of_pane(&pane) {
-        Ok(Some((id, a))) if is_its(&a, &session) => {
-            let said = crate::api::task::stopped(&id, a.n, fault, until);
+        Ok(Some((task, a))) if is_its(&a, &session) => {
+            let id = &task.id;
+            let said = crate::api::task::stopped(id, a.n, fault, until);
             if let Err((_, why)) = said {
                 tracing::warn!(task = %id, %why, "a refused attempt");
             }
-            Panes.end_attempt(&id, &a);
+            Panes.end_attempt(id, &a);
         }
         _ => {}
     };
@@ -119,6 +142,7 @@ impl Hands for Panes {
 
     fn start(&self, task: &Task) -> Result<(), String> {
         let a = task.attempt.as_ref().ok_or("it has no attempt")?;
+        begun().insert(attempt_id(&task.id, a.n));
         let begun = Instant::now();
         while !is_up(&a.pane, &a.session) {
             // A new pane's host asks by itself; the one that is there waits for this.

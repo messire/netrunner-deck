@@ -265,7 +265,9 @@ export const api = {
    */
   command: async (paneKey: string, method: "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart", params: Record<string, unknown> = {}): Promise<unknown> => {
     const { server, id } = splitId(paneKey);
-    const r = await invoke<Outcome>("node_command", { server: srv(server), paneId: id, method, params });
+    // Whose words they are, for the usage report; an older server does not look at it.
+    const said = method === "send" || method === "rewind" ? { ...params, origin: "desktop" } : params;
+    const r = await invoke<Outcome>("node_command", { server: srv(server), paneId: id, method, params: said });
     if (r.state === "ok") return r.result;
     throw r.state === "not_confirmed" ? new NotConfirmed(r.error) : new Error(r.error);
   },
@@ -301,7 +303,7 @@ export const api = {
     return Object.fromEntries(Object.entries(r.reports ?? {}).map(([k, v]) => [k, { ...v, pane_id: v.pane_id && server ? tagId(server, v.pane_id) : v.pane_id }]));
   },
   reportReply: (chatKey: string, params: { event: string; text: string; images: unknown[]; quote?: string; reply_id: string }) =>
-    invoke<{ queued?: boolean; repeated?: boolean }>("agent_call", { server: srv(splitId(chatKey).server), method: "reply", params }),
+    invoke<{ queued?: boolean; repeated?: boolean }>("agent_call", { server: srv(splitId(chatKey).server), method: "reply", params: { ...params, origin: "desktop" } }),
   /** `working`: nothing was closed yet; ask the user, then call again with `stop`. */
   runClose: (chatKey: string, event: string, stop = false) =>
     invoke<{ state: "closed" | "working"; title?: string }>("agent_call", { server: srv(splitId(chatKey).server), method: "run_close", params: { event, stop } }),
