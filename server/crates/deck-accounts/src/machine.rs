@@ -131,8 +131,51 @@ pub fn is_machine_method(method: &str) -> bool {
         || method.starts_with("deck.archive.")
 }
 
+/// These send text of this machine's projects elsewhere, or bring a project here.
+const WAYS: [&str; 4] = [
+    "deck.transfer.export.start",
+    "deck.harness.sync.get",
+    "deck.git.clone.start",
+    "deck.archive.excerpt",
+];
+
+/// Says no for a reason: `(method, params)`.
+pub type Gate = fn(&str, &Value) -> crate::Result<()>;
+static GATE: OnceLock<Gate> = OnceLock::new();
+
+/// Who knows the policy of this machine (ADR 0018) is asked before each of
+/// [`WAYS`] once there is one.
+pub fn ask_first(gate: Gate) {
+    let _ = GATE.set(gate);
+}
+
+/// Is there a policy on this machine? One that cannot be looked at is one.
+pub fn has_policy() -> bool {
+    let file = data_dir().join("policy.json");
+    file.try_exists().unwrap_or(true)
+}
+
+fn may_leave(method: &str, params: &Value, policy: bool, gate: Option<&Gate>) -> crate::Result<()> {
+    if !policy || !WAYS.contains(&method) {
+        return Ok(());
+    }
+    let gate = gate.ok_or("this machine has a policy that nobody here can read")?;
+    gate(method, params)
+}
+
+/// The account a `claude` that starts here now runs on, as a policy names it.
+pub fn login_account() -> Option<String> {
+    let config = crate::Paths::from_env(data_dir().join("accounts")).global_config;
+    let v: Value = serde_json::from_slice(&std::fs::read(config).ok()?).ok()?;
+    let id = v.pointer("/oauthAccount/accountUuid")?.as_str()?;
+    (!id.is_empty()).then(|| format!("claude:{id}"))
+}
+
 /// One request: the result, or the error's words.
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
+    if WAYS.contains(&method) {
+        may_leave(method, params, has_policy(), GATE.get())?;
+    }
     if let Some(m) = method.strip_prefix("deck.git.clone.") {
         return match m {
             "start" => crate::clone::start(clones(), &text(params, "url")?, &text(params, "path")?),
@@ -231,6 +274,18 @@ pub fn answer(line: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_way_out_asks_the_policy_and_without_one_goes_as_ever() {
+        let no: Gate = |_, _| Err("no".into());
+        let p = json!({});
+        for method in WAYS {
+            assert!(may_leave(method, &p, false, Some(&no)).is_ok());
+            assert!(may_leave(method, &p, true, Some(&no)).is_err());
+            assert!(may_leave(method, &p, true, None).is_err(), "nobody to ask");
+        }
+        assert!(may_leave("deck.archive.scan", &p, true, Some(&no)).is_ok());
+    }
 
     #[test]
     fn the_worktrees_directory_is_read_from_the_config() {

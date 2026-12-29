@@ -978,11 +978,25 @@ pub fn excerpt(id: &str) -> Result<String, String> {
     Ok(excerpt)
 }
 
+/// Every folder a session worked in, from its whole transcript. `None`: there
+/// is none, or it says of none.
+pub fn folders_of(session: &str) -> Option<Vec<String>> {
+    let file = std::fs::File::open(&transcripts().get(session)?.path).ok()?;
+    let mut out = BTreeSet::new();
+    for line in BufReader::new(file).split(b'\n') {
+        let line = line.ok()?;
+        if let Ok(v) = serde_json::from_slice::<Value>(&line) {
+            out.extend(str_at(&v, &["cwd"]).map(plain_path));
+        }
+    }
+    (!out.is_empty()).then(|| out.into_iter().collect())
+}
+
 // ---- deck.archive.* --------------------------------------------------------------
 
 /// `deck.archive.scan {ScanInput}` → `{entries}`; `deck.archive.delete
 /// {entry, remove_worktree}` → `{removed_worktree, deleted_transcripts}`;
-/// `deck.archive.excerpt {id}` → `{text}`; `deck.archive.dir {path}` →
+/// `deck.archive.excerpt {id, account?, model?}` → `{text}`; `deck.archive.dir {path}` →
 /// `{exists}` (a restore checks the folder is still there).
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
     let text = |k: &str| {
