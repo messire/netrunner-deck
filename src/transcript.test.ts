@@ -201,6 +201,9 @@ describe("queued messages and edited messages (branches)", () => {
     const line = L({ type: "attachment", uuid: "q1", parentUuid: "snap", attachment: { type: "queued_command", prompt: "also say BANANA", source_uuid: "e1" } });
     const blocks = parseLine(line);
     expect(blocks).toMatchObject([{ kind: "user", text: "also say BANANA" }]);
+    // Its line has an id of its own; the message is known by the one it was sent with.
+    const b = new ChatBuilder(); b.push(blocks);
+    expect([b.state().items[0], b.has("e1"), b.has("q1")]).toMatchObject([{ key: "q1", sent: "e1" }, true, true]);
     expect(parseLine(L({ type: "attachment", uuid: "x", attachment: { type: "file" } }))).toEqual([]);
     expect(parseLine(L({ type: "queue-operation", operation: "enqueue", content: "also say BANANA" }))).toEqual([]);
   });
@@ -263,5 +266,23 @@ describe("a MAIN with nothing to add to a report", () => {
   it("is not shown while it is being written", () => {
     expect(["[", "[deck:not", TAG].every(maybeSilent)).toBe(true);
     expect(maybeSilent("") || maybeSilent("[1] first")).toBe(false);
+  });
+});
+
+describe("a message of the user that no block is made of", () => {
+  const has = (o: Record<string, unknown>, id: string) => { const b = new ChatBuilder(); b.push(parseLine(line(o))); return [b.has(id), b.state().items.length]; };
+  const said = (content: unknown) => ({ type: "user", uuid: "u1", message: { role: "user", content } });
+  it("is known to be there", () => {
+    const image = { type: "image", source: { type: "base64", media_type: "image/png", data: "AA" } };
+    const queued = { type: "attachment", uuid: "q1", attachment: { type: "queued_command", source_uuid: "e1", prompt: [image] } };
+    expect(has(queued, "e1")).toEqual([true, 0]);
+    expect(has(said("<b>bold</b> words"), "u1")).toEqual([true, 0]);
+    const note = "look: <task-notification><task-id>t</task-id><status>completed</status></task-notification>";
+    expect(has(said(note), "u1")).toEqual([true, 0]);
+    expect(has({ ...queued, attachment: { ...queued.attachment, prompt: note } }, "e1")).toEqual([true, 1]);
+  });
+  it("one that is shown is said once", () => {
+    expect(parseLine(line(said("go"))).map((b) => b.kind)).toEqual(["user"]);
+    expect(parseLine(line({ ...said("go"), isMeta: true }))).toEqual([]);
   });
 });

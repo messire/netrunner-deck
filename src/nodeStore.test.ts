@@ -258,6 +258,22 @@ describe("the chat on screen", () => {
     expect(d.opens).toHaveLength(3);
   });
 
+  it("one that was being opened when its server was linked anew is opened once more", async () => {
+    const d = await open();
+    d.store.showChat("a|p1");
+    d.says([whole("a", 1, [record("p1"), record("p2")])]);
+    d.node(event(1, { agents: { p1: record("p1") } }));
+    await d.run();
+    expect(d.opens).toHaveLength(1);
+    // The stream of the old link: nothing comes of it any more.
+    d.opens[0].ok(1); await settle();
+    expect(d.opens).toHaveLength(2);
+    d.opens[1].ok(2); await settle();
+    d.chat(chatLines(1, 1, [snapshot([said(1, "late")])]));
+    d.chat(chatLines(2, 1, [snapshot([said(1, "now")])]));
+    expect(texts(d)).toEqual(["now"]);
+  });
+
   it("what an older server's chat showed last stays until its list is newer", async () => {
     const older = { status: status("older") };
     const d = deck([whole("a", 1, [record("p1", { status: "working" }), record("p2")], older)]);

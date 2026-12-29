@@ -138,6 +138,7 @@ use deck_agent::courier::{
     Answers, Courier, Given, Inbox, Kind as OrderKind, Order, View, QUIET_MS,
 };
 use deck_agent::echoes::Echoes;
+use deck_agent::fates::{Fate, Fates};
 use deck_agent::hold::{Held as Locked, Timed};
 use deck_agent::hosts::{self, Gate, Incoming, Sending, Silence, Unsent, Workers};
 use deck_agent::links::{Next, Place};
@@ -189,6 +190,8 @@ struct Agent {
     answers: Answers,
     /// What a host of an older build was sent and its `claude` has not taken.
     echoes: Echoes,
+    /// What became of the messages it was given.
+    fates: Fates,
     /// It was asked to replace itself, and did not: a message waits there.
     upgrade_refused: bool,
     /// The number of its event connection.
@@ -239,6 +242,7 @@ impl Agent {
         self.answered.clear();
         self.answers = Answers::default();
         self.echoes = Echoes::default();
+        self.fates.new_host();
         self.upgrade_refused = false;
         // What the host before kept is gone with it.
         crate::api::orchestra::store().signals_lost(pane_id, None);
@@ -659,6 +663,7 @@ fn answer(
         ("replies", _) => crate::api::transcript::replies(&params),
         ("ask", Some(pane)) => ask(&pane, &params),
         ("dir", _) => directory(&params),
+        ("op", Some(pane)) if params.get("uuid").is_some() => message_fate(&pane, &params),
         ("op", _) => became_of(&params),
         ("node", _) => {
             let count = ops().count();
@@ -792,6 +797,25 @@ fn command(op: &Value, method: &str, pane_id: &str, params: &Value) -> Value {
 fn became_of(params: &Value) -> Reply {
     let (id, seen) = op_of(params)?;
     Ok(ops().look(id, seen))
+}
+
+/// `deck.agent.op` with a message's `uuid`: what became of it since the host
+/// was given it, and whether the conversation has it `written` down.
+fn message_fate(pane_id: &str, params: &Value) -> Reply {
+    let id = params["uuid"].as_str().unwrap_or_default();
+    let (fate, session, current) = {
+        let reg = registry();
+        let agent = reg.get(pane_id).ok_or_else(|| no_agent(pane_id))?;
+        let session = agent.tracker.session_id.clone();
+        (agent.fates.of(id), session, agent.host_current)
+    };
+    // (The line of a message has it as `uuid` or `source_uuid`.)
+    let line = [format!("uuid\":\"{id}\"")];
+    let written = session.is_some_and(|s| !crate::api::transcript::holds(&s, &line).is_empty());
+    if fate != Some(Fate::Taken) && !written && !current {
+        return Err(("host_older", "its host may not know messages by id".into()));
+    }
+    Ok(json!({ "state": fate.map_or("unknown", Fate::name), "written": written }))
 }
 
 /// `deck.agent.ask`: an open request with its whole input.
@@ -1665,6 +1689,9 @@ fn hand_over_op(
             "the agent host is not connected".into(),
         ));
     }
+    if let Op::Send { id: Some(id), .. } | Op::Rewind { id: Some(id), .. } = &op {
+        agent.fates.given(id);
+    }
     done["queued"] = json!(given == Given::Waits);
     Ok(done)
 }
@@ -1861,6 +1888,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         return;
     }
     agent.last_seq = Some(seq);
+    agent.fates.heard(&msg);
     if let Some(id) = deck_agent::closed_request_id(&msg) {
         agent.answered.remove(id);
         agent.answers.forget(id);

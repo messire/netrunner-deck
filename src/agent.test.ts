@@ -271,12 +271,13 @@ describe("the chat on screen (ADR 0017)", () => {
   });
 
   it("no echoed message is lost between two looks", () => {
-    const say = (a: AgentLive, text: string) => applyMsg(a, { type: "user", message: { role: "user", content: text } });
+    const say = (a: AgentLive, text: string) => applyMsg(a, { type: "user", uuid: `u-${text}`, message: { role: "user", content: text } });
+    const echo = (text: string) => ({ uuid: `u-${text}`, text });
     const one = say(emptyAgent("e"), "first");
     const three = say(say(one, "second"), "second");
-    expect(echoesSince(three, 1)).toEqual(["second", "second"]);
+    expect(echoesSince(three, 1)).toEqual([echo("second"), echo("second")]);
     expect(echoesSince(three, 3)).toEqual([]);
     // A new session's count begins anew.
-    expect(echoesSince(one, 3)).toEqual(["first"]);
+    expect(echoesSince(one, 3)).toEqual([echo("first")]);
   });
 });

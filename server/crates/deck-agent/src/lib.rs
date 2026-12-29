@@ -20,6 +20,7 @@ pub mod attach;
 pub mod chat;
 pub mod courier;
 pub mod echoes;
+pub mod fates;
 pub mod guard;
 pub mod handover;
 pub mod hold;

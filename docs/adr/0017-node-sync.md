@@ -166,6 +166,11 @@ host took the pane, and when the bounded queue (256 KB) overflows: it is dropped
 agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen. History comes from the
 transcript: Deck opens the stream first, then reads the page; what the page already has is dropped by message id, so nothing falls between them.
 
+An answer that ends while the stream is broken is in no snapshot any more, only in the transcript. Two things lead to a read of it, and neither is a
+timer: the transcript is longer than Deck's last read found it (so also when it grew between that read and the first look at its length), and the
+record names a `last_reply.id` that the chat does not have. A read that fails is owed: it is made again when the node is back, and with growing pauses
+(1 s to 30 s) while the node was never seen to go.
+
 Where each field of today's `AgentLive` comes from:
 
 | Field | Source | Used by |
@@ -266,6 +271,24 @@ When a link breaks before the answer came, Deck asks `deck.agent.op {id, epoch, 
 When it is not certain the message stays in the composer marked as not confirmed, next to the chat which shows whether it arrived, and the user sends it again
 or not. Deck never does that by itself.
 
+A reply says that the server took the message, not that `claude` did. So Deck gives each message a `uuid` of its own (`send` and `rewind` pass it on),
+and knows it by that in what `claude` says again and in the transcript; from a server or host that gives another one, by its whole text and nothing less.
+Once a host has called a message by Deck's uuid, the text alone tells nothing of the others it was given.
+
+Silence decides nothing while the node can be asked: when the agent has been at rest for 10 s and nothing is heard of a message, Deck asks
+`deck.agent.op {pane_id, uuid}` → `{state, written}`. `written`: the last 4 MB of the conversation have its line, so it arrived, wherever the page that
+Deck read begins. `state` is what the host's events said of it: `given` (nothing yet), `begun` (`claude` is at it: a `/compact` is echoed only at its end),
+`taken`, `passed` (done with it, and it is not in the conversation: a hook blocked it, or it was interrupted there), `dropped`, or `unknown`. Deck waits as
+long as it is `begun`; `dropped` is not delivered; `passed` is not confirmed at once. `given` and `unknown` are not confirmed after a while: 2 minutes, or
+30 s when the host or the server is not the one it was given to, counted anew with each change. An older server, or a host of an older build, cannot say (an
+error): then the same wait decides. There, and with `unknown`, the card says to look above: the message may have arrived.
+
+Messages that waited together are each echoed under their own uuid and go in as one line, which has the uuid of the last. When a hook blocks one of them none
+goes in and the last is not echoed: a `result` whose `user_message_uuid` is known and was not echoed makes all its `user_message_uuids` `passed`.
+
+A message is sent again with the same uuid, so that a host or `claude` that still knows it does not take it twice. Two get a new one: an edited message, as the
+conversation is cut back anew, and one that was `passed`, as it would be passed over again.
+
 ### Messages that claude has not taken
 
 `queued: false` means "given to the host's connection". From there to `claude` a command may still be lost in two places.
@@ -277,9 +300,11 @@ server then sends it again. A host of an older build takes a last line without i
 
 *Host to `claude`.* A message that `claude` has not taken into the conversation is only in its memory, and is lost when it is stopped. So the host gives
 each one a uuid (only a worker signal brings its own from the server, `signal_id`, ADR 0011) and keeps it until it is taken: `claude` says the message
-again with that uuid (`--replay-user-messages`), or `command_lifecycle {command_uuid, state: "completed"}`, the only sign of one that a hook blocked.
+again with that uuid (`--replay-user-messages`), or `command_lifecycle {command_uuid, state}` with `completed`, the only sign of one that a hook blocked,
+or `cancelled`, of one that was interrupted before its echo.
 `started` is no proof: stopped right after it, `claude` has not written the message down. What is left is given to the next `claude` first, in its
-order. `claude` takes no uuid twice, also after `--resume`, so sending again is safe. (Measured with 2.1.354.)
+order. `claude` takes no uuid twice that it has seen or finds in the conversation, also after `--resume`. A new `claude` does take one again whose line is
+before a compaction, or that went in under the uuid of another message. The host does not send those: they were echoed. (Measured with 2.1.354.)
 
 The next `claude` gets `--resume` as soon as the session's file exists, also when the last one ended before its first answer: it refuses to create a
 session that is there. An edited message goes before all others and keeps its cut point until it is taken, so each `claude` until then opens the

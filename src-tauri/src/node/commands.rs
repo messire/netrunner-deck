@@ -106,6 +106,21 @@ pub async fn node_command(
     blocking(move || Ok(node(&app, server)?.command(&pane_id, &method, params))).await
 }
 
+/// What became of a message the server took; `null`: it cannot say.
+#[tauri::command]
+pub async fn node_fate(
+    app: AppHandle,
+    server: Option<String>,
+    pane_id: String,
+    uuid: String,
+) -> Result<Option<Value>, String> {
+    blocking(move || {
+        let fate = node(&app, server)?.fate(&pane_id, &uuid);
+        fate.map_err(|e| e.to_string())
+    })
+    .await
+}
+
 // The next three only change memory, and run in the order they were called in:
 // a chat that was left must not come back over the one chosen after it.
 

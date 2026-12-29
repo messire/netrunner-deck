@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { markOf } from "./elided";
 import { withAttachments } from "./attach";
-import { createPendings, requestOf, seenAt, setState, settle, shows, taken, unsure, type Pending } from "./pending";
+import { createPendings, newUuid, requestOf, sending, seenAt, setState, settle, shows, taken, unsure, type Pending } from "./pending";
 import type { ChatItem } from "./transcript";
 
 const msg = (id: string, text: string, at = 1000, state: Pending["state"] = "queued"): Pending => ({ id, text, images: [], files: [], at, state });
+const echo = (text: string, uuid = "") => ({ uuid, text });
 const user = (key: string, text: string, ts = 1000): ChatItem => ({ kind: "user", key, ts, text, images: [], files: [] });
 
 describe("sent again", () => {
@@ -73,7 +74,85 @@ describe("pending messages", () => {
   });
   it("an echo marks the oldest waiting copy as taken", () => {
     const list = [msg("a", "go", 1000, "taken"), msg("b", "go")];
-    expect(taken(list, "go").map((m) => m.state)).toEqual(["taken", "taken"]);
-    expect(taken(list, "other")).toBe(list);
+    expect(taken(list, echo("go")).map((m) => m.state)).toEqual(["taken", "taken"]);
+    expect(taken(list, echo("other"))).toBe(list);
   });
+});
+
+describe("a message and its uuid", () => {
+  const named = (id: string, text: string, o: Partial<Pending> = {}): Pending => ({ ...msg(id, text), uuid: `uuid-${id}`, ...o });
+  it("goes with it, the same one when it is sent again; an edit gets a new one", () => {
+    expect(newUuid()).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+    const lost = named("a", "go", { state: "unsure", silent: true, given: { host: "h1" }, error: "x" });
+    const again = sending(lost, () => "new");
+    expect(again).toEqual({ ...named("a", "go"), state: "sending" });
+    expect(requestOf(again).params.uuid).toBe("uuid-a");
+    expect(requestOf(sending({ ...lost, edit: { key: "u1", at: null } }, () => "new"))).toMatchObject({ method: "rewind", params: { uuid: "new" } });
+  });
+  it("is found by it whatever the text, the clock or the kind of its line", () => {
+    const m = named("a", "go", { at: 900_000, seen: ["uuid-a"] });
+    expect(settle([m], [user("uuid-a", "something else", 1)])).toEqual([]);
+    expect(settle([m], [{ ...user("q1", "go"), sent: "uuid-a" } as ChatItem])).toEqual([]);
+    expect(settle([m], [], (u) => u === "uuid-a")).toEqual([]);
+  });
+  it("another message that has its words does not stand for one that is lost", () => {
+    const lost = named("a", "go");
+    for (const text of ["go on with it", "let it go", "first\ngo on"]) expect(settle([lost], [user("u9", text)])).toEqual([lost]);
+    expect(taken([lost], echo("let it go"))).toEqual([lost]);
+  });
+  it("of two alike the one that arrived goes, not the older one", () => {
+    const list = [named("a", "go"), named("b", "go")];
+    expect(taken(list, echo("go", "uuid-b")).map((m) => m.state)).toEqual(["queued", "taken"]);
+    const left = settle(list, [user("uuid-b", "go")]);
+    expect(left.map((m) => m.id)).toEqual(["a"]);
+    // The echo of the other, heard again with a new snapshot, is not this one's.
+    expect(taken(left, echo("go", "uuid-b"))).toBe(left);
+  });
+  it("two that waited and were taken as one are both there; one of them alone is not guessed", () => {
+    const list = [named("a", "first"), named("b", "second\nline")];
+    const one = [user("u5", "first\nsecond\nline")];
+    expect(settle(list, one)).toEqual([]);
+    expect(settle([list[0]], one)).toEqual([list[0]]);
+    expect(settle([{ ...list[0], state: "taken" }], one)).toEqual([]);
+    expect(taken(list, echo("first\nsecond\nline")).map((m) => m.state)).toEqual(["taken", "taken"]);
+  });
+  it("a picture alone is not found in any other message", () => {
+    const m = { ...named("a", ""), images: ["data:x"] };
+    expect(taken([m], echo("hello"))).toEqual([m]);
+    expect(settle([m], [{ ...user("u1", "hello"), images: ["blob:1"] } as ChatItem])).toEqual([m]);
+    expect(settle([m], [{ ...user("u1", ""), images: ["blob:1"] } as ChatItem])).toEqual([]);
+  });
+});
+
+describe("a host that knows messages by their uuid", () => {
+  const mine = (o: Partial<Pending> = {}): Pending => ({ ...msg("a", "yes"), uuid: "uuid-a", given: { host: "h1" }, ...o });
+  it("another client's same words are not the message that was lost", () => {
+    for (const m of [mine(), mine({ given: undefined })]) {
+      expect(settle([m], [user("other", "yes")], undefined, "h1")).toEqual([m]);
+      expect(taken([m], echo("yes", "other"), "h1")).toEqual([m]);
+    }
+    expect(settle([mine()], [user("uuid-a", "yes")], undefined, "h1")).toEqual([]);
+  });
+  it("words still count for one of the host before, and for one that was taken", () => {
+    const old = mine({ given: { host: "h0" } });
+    expect(settle([old], [user("other", "yes")], undefined, "h1")).toEqual([]);
+    expect(taken([old], echo("yes", "other"), "h1")[0].state).toBe("taken");
+    expect(settle([mine({ state: "taken" })], [user("other", "yes")], undefined, "h1")).toEqual([]);
+  });
+  it("those that went in together are there, under the uuid of one of them", () => {
+    const list = [mine(), { ...mine(), id: "b", uuid: "uuid-b", text: "and that" }], text = "yes\nand that";
+    expect(settle(list, [user("uuid-a", text)], undefined, "h1")).toEqual([]);
+    expect(taken(list, echo(text, "uuid-b"), "h1").map((m) => m.state)).toEqual(["taken", "taken"]);
+  });
+  it("is kept by pane", () => {
+    const book = createPendings();
+    book.named("p", "h1");
+    expect([book.names("p"), book.names("q")]).toEqual(["h1", ""]);
+  });
+});
+
+it("what Claude Code puts there itself is not a message without words", () => {
+  const picture = { ...msg("a", ""), images: ["data:x"] };
+  for (const text of ["<task-notification>x</task-notification>", "<system-reminder>x</system-reminder>"]) expect(taken([picture], echo(text, "u"))).toEqual([picture]);
+  expect(taken([picture], echo("", "u"))[0].state).toBe("taken");
 });

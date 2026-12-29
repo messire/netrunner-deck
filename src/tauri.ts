@@ -354,6 +354,8 @@ const fake = (() => {
     await new Promise((r) => setTimeout(r, 30));
     switch (cmd) {
       case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
+      // Test hook: `window.__deckFate` is what the node says of a message; else it is of an older build.
+      case "node_fate": return (window as any).__deckFate ?? null;
       case "node_ack": case "node_told": case "node_dir": case "node_ask": case "lanes_get": case "chat_open": case "chat_close": case "chat_ack": return nodeScene.call(cmd, args);
       case "node_command": {
         // `?send=unsure`: the link breaks before every other answer; that message did not arrive.

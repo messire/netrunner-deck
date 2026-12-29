@@ -4,8 +4,11 @@
 //! A host gives each message a uuid. `claude` says it again with that uuid
 //! when it takes it into the conversation (`--replay-user-messages`), and says
 //! `command_lifecycle` of it: `queued` when it has read it, `started`, and
-//! `completed`, the only sign of one that a hook blocked. It takes no uuid
-//! twice, also after `--resume`; so what may be lost is simply sent again.
+//! `completed`, the only sign of one that a hook blocked, or `cancelled`, of
+//! one that was interrupted before. It takes no uuid twice that it has seen or
+//! finds in the conversation, also after `--resume`; so what was not echoed is
+//! simply sent again. (After a compaction, or when it went in under the uuid
+//! of another message, a new `claude` does not know it.)
 //! (Measured with 2.1.354. `started` is no proof: stopped right after it,
 //! `claude` has not written the message down.)
 
@@ -120,7 +123,7 @@ impl Sends {
                             k.started = true;
                         }
                     }
-                    Some("completed") => {
+                    Some("completed" | "cancelled") => {
                         self.take(id);
                     }
                     _ => {}
@@ -323,6 +326,16 @@ mod tests {
             assert!(s.give(id, &format!("line {id}"), 0));
         }
         s
+    }
+
+    #[test]
+    fn one_that_was_interrupted_is_not_given_to_the_next_claude() {
+        let mut s = given(&["a", "b"]);
+        for state in ["queued", "started", "cancelled"] {
+            s.heard(&json!({ "type": "command_lifecycle", "command_uuid": "a", "state": state }));
+        }
+        assert_eq!(s.again(None, 0), ["line b"]);
+        assert!(!s.give("a", "line a", 0), "a new one needs a new uuid");
     }
 
     #[test]

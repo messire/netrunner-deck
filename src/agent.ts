@@ -70,6 +70,9 @@ export const MAX_TASKS = 300;
 /** A message of the agent that is written, until the transcript has it. Without words (only tool calls) it still says how far the transcript is. */
 export interface Said { uuid: string; id: string; text: string }
 
+/** A user message as `claude` said it again; `uuid`: the one it was sent with, when its server and host pass that on. */
+export interface Echo { uuid: string; text: string }
+
 export interface AgentLive {
   epoch: string;
   seq: number;
@@ -102,8 +105,10 @@ export interface AgentLive {
   tasks: Record<string, LiveTask>;
   /** What the stream says about limits (ADR 0007 meter): the model's context window and the plan's 5-hour use, when known. */
   meter: { contextWindow: number | null; fiveHourPct: number | null };
-  /** The user messages `claude` echoed back (it took them): how many so far, and the texts of the newest, newest last. */
-  echo: { n: number; texts: string[] };
+  /** The user messages `claude` echoed back (it took them): how many so far, and the newest, newest last. */
+  echo: { n: number; last: Echo[] };
+  /** The message `claude` began with and is not done with, "" when none (only the whole stream of an older server says it): `/compact` is echoed at its end. */
+  onto: string;
 }
 
 export const MAX_NOTES = 30;
@@ -114,7 +119,7 @@ export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, begun: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", said: [], thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    auth: null, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, texts: [] },
+    auth: null, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, last: [] }, onto: "",
   };
 }
 
@@ -305,9 +310,11 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       return next.busy && next.begun ? next : { ...next, busy: true, begun: true };
     // A message it had taken before was sent again: it is echoed, and no turn follows.
     case "command_lifecycle":
+      if (msg.state === "started") return { ...next, onto: str(msg.command_uuid) };
+      if ((msg.state === "completed" || msg.state === "cancelled") && next.onto === str(msg.command_uuid) && next.onto) next = { ...next, onto: "" };
       return !next.begun && next.busy && msg.state === "completed" ? { ...next, busy: false } : next;
     case "user":
-      return isUserTurn(msg) && !msg.parent_tool_use_id ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, texts: [...next.echo.texts, userMessageText(msg)].slice(-MAX_ECHOES) } } : next;
+      return isUserTurn(msg) && !msg.parent_tool_use_id ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, last: [...next.echo.last, { uuid: str(msg.uuid), text: userMessageText(msg) }].slice(-MAX_ECHOES) } } : next;
     case "rate_limit_event": {
       const info = rec(msg.rate_limit_info);
       const u = num(info?.utilization);
@@ -323,7 +330,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const text = str(msg.result) || str(msg.subtype);
       // The written text stays until the transcript shows it (the chat hides it then).
       return {
-        ...next, busy: false, begun: false, asks: [], thinking: false,
+        ...next, busy: false, begun: false, asks: [], thinking: false, onto: "",
         notes: failed && text ? note(next, { kind: "error", text }) : next.notes,
         auth: failed ? next.auth : null,
       };
@@ -339,8 +346,8 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const detail = typeof msg.detail === "string" ? msg.detail : null;
       if (state === "log") return detail ? { ...next, notes: note(next, { kind: "log", text: detail }) } : next;
       // A fresh `claude` (e.g. restarted after a sign-in) has not failed yet; its init says again if it has no login.
-      if (state === "running") return { ...next, host: { state: "running", detail: null }, auth: null };
-      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, begun: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
+      if (state === "running") return { ...next, host: { state: "running", detail: null }, onto: "", auth: null };
+      if (state === "exited") return { ...next, host: { state: "exited", detail }, onto: "", busy: false, begun: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
       return next;
     }
     default:
@@ -486,9 +493,9 @@ export function unread(said: readonly Said[], has: (s: Said) => boolean): Said[]
 }
 
 /** The user messages echoed since there were `seen`, oldest first; all of them once the count began anew. */
-export function echoesSince(a: AgentLive, seen: number): string[] {
+export function echoesSince(a: AgentLive, seen: number): Echo[] {
   const fresh = a.echo.n >= seen ? a.echo.n - seen : a.echo.n;
-  return a.echo.texts.slice(Math.max(0, a.echo.texts.length - fresh));
+  return a.echo.last.slice(Math.max(0, a.echo.last.length - fresh));
 }
 
 /** deck-server panes run `deck-server agent` and report this agent label. */

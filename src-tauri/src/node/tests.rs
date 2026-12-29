@@ -1360,6 +1360,27 @@ fn what_became_of_a_command() {
 }
 
 #[test]
+fn what_became_of_a_message() {
+    let temp = Temp::new("fate");
+    let deck = deck(&temp);
+    let _node = deck.connected();
+    let ask = |answer: Answer| {
+        deck.server.answer("deck.agent.op", answer);
+        deck.node.fate("w1:p1", "u-1")
+    };
+    let begun = json!({ "state": "begun", "written": false });
+    assert_eq!(ask(Ok(begun.clone())).unwrap(), Some(begun));
+    // An older server asks for `op.id`; one before that has no such method.
+    assert_eq!(ask(Err(unknown("deck.agent.op"))).unwrap(), None);
+    // (The answer about a command is none about a message.)
+    assert_eq!(ask(Ok(json!({ "state": "unknown" }))).unwrap(), None);
+    // The link says nothing of what the server knows.
+    assert!(ask(Err(broken())).is_err());
+    let asked = json!({ "pane_id": "w1:p1", "uuid": "u-1" });
+    assert_eq!(deck.server.called("deck.agent.op")[0], asked);
+}
+
+#[test]
 fn without_the_feature_a_broken_link_is_not_confirmed() {
     let temp = Temp::new("no-op");
     let deck = deck_at(&temp, AT, older_server(1, &[]), QUICK);
