@@ -214,6 +214,8 @@ struct Agent {
     login: Login,
     /// The id of the account its program itself named, for the policy.
     account: Option<String>,
+    /// The next login its host was asked about last, and answered.
+    asked: Option<String>,
     /// "continue"s sent in a row after turns that ended on an API or
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
@@ -525,6 +527,7 @@ pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     crate::api::orchestra::start()?;
     let _ = crate::api::task::HANDS.set(&hands::Panes);
     crate::api::task::start();
+    crate::api::accounts::before_login_changes(login_changes);
     crate::api::policy::host_is(crate::api::policy::Host {
         program: hands::program,
         raise: hands::raise,
@@ -1604,6 +1607,46 @@ pub(crate) fn restart_all() {
     }
 }
 
+/// The machine's login is about to become `account`: every program that may not
+/// go on there ends first. `Err`: one cannot be asked, and the login stays.
+fn login_changes(account: &str) -> Result<(), String> {
+    // (The accounts are locked: nothing here asks for them.)
+    if crate::api::policy::book(None).off() && !crate::api::task::on() {
+        return Ok(());
+    }
+    let mut panes = Vec::new();
+    for (pane, agent) in registry().iter_mut() {
+        if !agent.is_claudes() || !agent.host_connected {
+            continue;
+        }
+        if !agent.host_current {
+            return Err("a chat is still on the version before, and cannot be asked whether it may go on under another account".into());
+        }
+        agent.asked = None;
+        let account = account.to_string();
+        deliver(agent, &Op::LoginChanges { account });
+        panes.push(pane.clone());
+    }
+    let begun = Instant::now();
+    loop {
+        {
+            let reg = registry();
+            // (One whose host went has no program.)
+            panes.retain(|p| {
+                reg.get(p)
+                    .is_some_and(|a| a.host_connected && a.asked.as_deref() != Some(account))
+            });
+        }
+        if panes.is_empty() {
+            return Ok(());
+        }
+        if begun.elapsed() > Duration::from_secs(5) {
+            return Err("a chat did not say whether it may go on under another account".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The machine's login changed: every agent starts `claude` again on it once
 /// it is idle; a turn under way ends on the login it started with. If
 /// AUTO-SWITCH changed it, each agent whose last turn the limit cut gets one
@@ -2093,6 +2136,9 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     // turn the limit cut, once.
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
+    if let Some(account) = msg.get(deck_agent::ASKED).and_then(Value::as_str) {
+        agent.asked = Some(account.into());
+    }
     if running || deck_agent::host_exited(&msg) {
         agent.account = None;
     } else if let Some(account) = msg.get("account_id") {
@@ -2113,6 +2159,12 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     let refusal = ours
         .then(|| agent.login.observe(seq, &msg, &agent.tracker.meter))
         .flatten();
+    // (Those are of the machine's Claude login.)
+    let refusal = refusal.filter(|_| agent.provider.is_none());
+    let fault = hands::fault_of(&msg).filter(|_| ours);
+    let until = agent.tracker.meter.account_resets_at;
+    let until = until.map(|s| s.saturating_mul(1000));
+    let runs_on = agent.account.clone().filter(|_| agent.provider.is_some());
     // AUTO-SWITCH has already moved the machine: this turn goes on there.
     if ours && deck_agent::meter::limit_reached(&msg).is_some() && agent.login.left_behind() {
         agent.owed.continue_pending = true;
@@ -2147,8 +2199,11 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         pump_signals(reg);
     }
     drop(guard);
-    if let Some(fault) = hands::fault_of(&msg).filter(|_| ours) {
-        hands::refused(pane_id, fault, msg["session_id"].as_str());
+    if let (Some(account), Some("limit")) = (&runs_on, fault) {
+        crate::api::accounts::provider_limit(account, until);
+    }
+    if let Some(fault) = fault {
+        hands::refused(pane_id, fault, until, msg["session_id"].as_str());
     }
     if let Some(refusal) = refusal {
         crate::api::accounts::note_limit(refusal.account, refusal.until_ms);

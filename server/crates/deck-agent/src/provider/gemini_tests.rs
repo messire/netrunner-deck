@@ -180,6 +180,11 @@ fn a_refused_tool_stands_in_a_turn_that_ends_well() {
         values(&step.write)[0]["result"]["outcome"]["optionId"],
         "no"
     );
+    // The program calls it done: it was not.
+    let done =
+        json!({ "sessionUpdate": "tool_call_update", "toolCallId": "c", "status": "completed" });
+    let row = values(&update(&mut g, done).rows).remove(0);
+    assert_eq!(row["message"]["content"][0]["is_error"], true);
     let end = over(&mut g, ended());
     assert_eq!(
         (&end[OUTCOME], &end[REFUSED]),
@@ -413,7 +418,13 @@ fn a_look_at_the_program() {
         billing(r#"{"modelProvider":"gemini","useG1Credits":false}"#),
         Billing::Refused
     );
-    assert_eq!(billing("{ broken"), Billing::Unknown);
+    let key = looks("agy 1.6.5", Some(0), Some(r#"{"modelProvider":"gemini"}"#));
+    assert!(matches!(key.signed_in, Able::No { .. }) && key.models.is_empty());
+    // Nobody knows what the user's rules are.
+    let broken = looks("agy 1.6.5", Some(0), Some("{ broken"));
+    assert_eq!(broken.billing, Billing::Unknown);
+    assert_eq!(broken.can.get(Ability::Approvals), Able::Unknown);
+    assert_eq!(plain.can.get(Ability::Approvals), Able::Yes);
     // The user's own rule: calls run unasked, so nothing that needs asking goes there.
     let rule = looks(
         "agy 1.6.5",

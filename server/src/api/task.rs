@@ -38,7 +38,7 @@ pub(crate) static HANDS: OnceLock<&'static dyn Hands> = OnceLock::new();
 /// is looked at again, once.
 pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
 
-fn on() -> bool {
+pub(crate) fn on() -> bool {
     let path = crate::config::config_dir().join("orchestra.json");
     deck_work::tasks_on(std::fs::read_to_string(path).ok().as_deref())
 }
@@ -633,7 +633,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
     };
     let works = |t: &Task| {
         let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
-        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
+        let open = !t.at.over() && t.at != deck_work::task::At::Starting && !a.pane.is_empty();
         (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
     };
     let now: Vec<_> = all.iter().filter_map(works).collect();

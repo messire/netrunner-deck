@@ -30,7 +30,7 @@ pub(super) fn attempt(pane: &str) -> Reply {
     };
     Ok(
         json!({ "task": task, "n": a.n, "token": a.token.0, "session": a.session,
-        "provider": a.provider, "model": a.model, "rests": a.ended_ms.is_some() }),
+        "provider": a.provider, "account": a.account, "model": a.model, "rests": a.ended_ms.is_some() }),
     )
 }
 
@@ -48,13 +48,13 @@ pub(super) fn fault_of(msg: &Value) -> Option<&'static str> {
 /// The attempt in `pane` that `session` is was refused: a host that comes back
 /// repeats how the one before ended. On its own thread: it takes the tasks'
 /// lock, and ends the program.
-pub(super) fn refused(pane: &str, fault: &'static str, session: Option<&str>) {
+pub(super) fn refused(pane: &str, fault: &'static str, until: Option<u64>, session: Option<&str>) {
     let (pane, Some(session)) = (pane.to_string(), session.map(str::to_string)) else {
         return;
     };
     let tell = move || match crate::api::task::of_pane(&pane) {
         Ok(Some((id, a))) if is_its(&a, &session) => {
-            let said = crate::api::task::stopped(&id, a.n, fault, None);
+            let said = crate::api::task::stopped(&id, a.n, fault, until);
             if let Err((_, why)) = said {
                 tracing::warn!(task = %id, %why, "a refused attempt");
             }

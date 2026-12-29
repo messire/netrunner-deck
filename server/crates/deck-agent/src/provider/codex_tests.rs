@@ -620,3 +620,136 @@ fn a_probe_tells_account_models_billing_and_limits() {
     let (p, runs) = probe("0.1.2505172129", &[]);
     assert!(matches!(p.support, Able::No { .. }) && p.installed && runs == 1);
 }
+
+#[test]
+fn a_turn_that_is_over_before_the_answer_to_its_start() {
+    let mut codex = begun();
+    codex.op(&say("m-1")).unwrap();
+    let done = |id: &str| json!({ "turn": { "id": id, "status": "completed", "error": null, "items": [] } });
+    let step = told(&mut codex, "turn/completed", done("tu-1"));
+    let rows = values(&step.rows);
+    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        (&rows[0]["subtype"], &rows[1]["uuid"], &rows[2]["type"]),
+        (&json!("init"), &json!("m-1"), &json!("result"))
+    );
+    // The next one begins; what comes late is not taken for it.
+    codex.op(&say("m-2")).unwrap();
+    let late = codex.line(r#"{"id":5,"result":{"turn":{"id":"tu-1","status":"completed"}}}"#);
+    assert_eq!(late, Step::default());
+    assert_eq!(
+        told(&mut codex, "turn/completed", done("tu-1")),
+        Step::default()
+    );
+    let stop = Op::Interrupt { id: "i".into() };
+    assert!(
+        codex.op(&stop).unwrap().write.is_empty(),
+        "it has no name yet"
+    );
+    let step = codex.line(r#"{"id":6,"result":{"turn":{"id":"tu-2","status":"inProgress"}}}"#);
+    let wrote = &values(&step.write)[0];
+    assert_eq!(
+        (&wrote["method"], &wrote["params"]["turnId"]),
+        (&json!("turn/interrupt"), &json!("tu-2"))
+    );
+    assert_eq!(values(&step.rows)[1]["uuid"], "m-2");
+    // A message in between that the finished turn took: no turn follows for it.
+    codex.op(&say("m-3")).unwrap();
+    told(&mut codex, "turn/completed", done("tu-2"));
+    let step = codex.line(r#"{"id":8,"result":{"turnId":"tu-2"}}"#);
+    let rows = values(&step.rows);
+    assert_eq!(
+        (&rows[0]["uuid"], &rows[1]["state"]),
+        (&json!("m-3"), &json!("completed"))
+    );
+}
+
+#[test]
+fn another_provider_behind_codex_gets_no_message() {
+    let mut codex = Codex::default();
+    codex.launch(&start(new())).unwrap();
+    for line in [HELLO, ACCOUNT, MODELS] {
+        codex.line(line);
+    }
+    codex.line(&thread("user", json!([])).replace("\"openai\"", "\"mine\""));
+    assert_eq!(
+        codex.op(&say("m-1")).unwrap_err().code,
+        RefusalCode::Billing
+    );
+}
+
+#[test]
+fn a_message_is_looked_for_in_older_turns_and_not_sent_in_doubt() {
+    let resumed = || {
+        let mut codex = Codex::default();
+        let (id, native) = ("s-1".to_string(), "th-1".to_string());
+        codex
+            .launch(&start(Session::Resume { id, native }))
+            .unwrap();
+        for line in [HELLO, ACCOUNT, MODELS] {
+            codex.line(line);
+        }
+        codex.op(&say("m-1")).unwrap();
+        let mut reply: Value = serde_json::from_str(&thread("user", json!([]))).unwrap();
+        reply["result"]["turnsBackwardsCursor"] = json!("c-1");
+        let step = codex.line(&reply.to_string());
+        let wrote = values(&step.write);
+        assert_eq!(wrote.len(), 1);
+        assert_eq!(
+            (&wrote[0]["method"], &wrote[0]["params"]["cursor"]),
+            (&json!("thread/turns/list"), &json!("c-1"))
+        );
+        codex
+    };
+    let page = |id: u64, client: &str, next: Value| {
+        let item = json!({ "type": "userMessage", "id": "i", "clientId": client });
+        json!({ "id": id, "result": { "data": [{ "id": "t", "items": [item] }], "nextCursor": next } }).to_string()
+    };
+    // On the second page.
+    let mut codex = resumed();
+    let step = codex.line(&page(5, "m-0", json!("c-2")));
+    assert_eq!(values(&step.write)[0]["params"]["cursor"], "c-2");
+    let step = codex.line(&page(6, "m-1", Value::Null));
+    assert!(step.write.is_empty());
+    assert_eq!(values(&step.rows)[1]["command_uuid"], "m-1");
+    // On none: it is new.
+    let step = resumed().line(&page(5, "m-0", Value::Null));
+    assert_eq!(values(&step.write)[0]["method"], "turn/start");
+    // Nobody can say.
+    let mut codex = resumed();
+    let step = codex.line(r#"{"id":5,"error":{"code":-32600,"message":"no"}}"#);
+    assert!(step.write.is_empty());
+    let rows = values(&step.rows);
+    assert_eq!(rows.len(), 1, "no echo");
+    assert_eq!(Outcome::of(&rows[0]), Some(Outcome::Lost));
+    assert!(codex.op(&say("m-1")).is_err());
+    assert_eq!(codex.op(&say("m-2")).unwrap().write.len(), 1);
+}
+
+#[test]
+fn limits_that_were_not_told_are_no_news() {
+    let run = |ask: &Ask| {
+        let out = match ask.args[0].as_str() {
+            "--version" => "codex-cli 0.180.0".to_string(),
+            _ => [
+                HELLO,
+                ACCOUNT,
+                MODELS,
+                r#"{"id":4,"error":{"code":1,"message":"no"}}"#,
+            ]
+            .join("\n"),
+        };
+        Ok(crate::provider::Ran {
+            code: Some(0),
+            out,
+            err: String::new(),
+        })
+    };
+    let (probe, limits) = look(&ProbeEnv {
+        program: "codex".into(),
+        home: Some("/slot".into()),
+        now_ms: 5,
+        run: &run,
+    });
+    assert_eq!((probe.signed_in, limits), (Able::Yes, None));
+}

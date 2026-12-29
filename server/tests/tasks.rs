@@ -222,8 +222,8 @@ impl Drop for Server {
         }
         if cfg!(windows) {
             let pid = self.child.id().to_string();
-            let all = Command::new("taskkill").args(["/F", "/T", "/PID", &pid]);
-            drop(all.output());
+            let end = ["/F", "/T", "/PID", &pid];
+            drop(Command::new("taskkill").args(end).output());
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
