@@ -152,6 +152,18 @@ impl Node {
         outcome
     }
 
+    /// What became of a message the server took, by its uuid: `{state,
+    /// written}`. `None`: the server or the agent's host is of an older build
+    /// and cannot say.
+    pub fn fate(&self, pane: &str, uuid: &str) -> Result<Option<Value>, HerdrError> {
+        let params = json!({ "pane_id": pane, "uuid": uuid });
+        match self.wire.call("deck.agent.op", params, How::default()) {
+            Ok(reply) => Ok(reply.get("written").is_some().then_some(reply)),
+            Err(HerdrError::Api { .. }) => Ok(None),
+            Err(err) => Err(err),
+        }
+    }
+
     /// The link broke before the answer: asks until the server is back.
     fn became_of(&self, op: &Op, broke: &HerdrError) -> Outcome {
         let until = Instant::now() + self.pace.confirm;

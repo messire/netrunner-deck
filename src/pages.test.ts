@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { blankOf, createReads, isCancelled, joinOf, readsOn, type ReadEnd } from "./pages";
+import { ChatBuilder, parseLine } from "./transcript";
+import { blankOf, createReads, isCancelled, joinOf, newestOf, readsOn, type ReadEnd } from "./pages";
 
 const chunk = (start: number, end: number, o: { reset?: boolean; more?: boolean; stale?: boolean } = {}) => ({ start, end, ...o });
 
@@ -79,6 +80,28 @@ describe("the last answer that the node's record names", () => {
     expect(c.out.map((r) => r.id)).toEqual(["a", "b"]);
     await c.out[1].ok();
     expect(c.out).toHaveLength(2);
+  });
+});
+
+describe("which answer is looked for", () => {
+  const record = (id?: string, session = "s") => ({ session, last_reply: id ? { id } : null });
+  it("the one that the record of this very conversation names, once its transcript was read", () => {
+    expect(newestOf(record("m2"), "s", true)).toBe("m2");
+    expect([newestOf(record("m2"), "s", false), newestOf(record("m2", "before"), "s", true), newestOf(record(), "s", true), newestOf(undefined, "s", true), newestOf(record("m2", ""), "", true)]).toEqual(["", "", "", "", ""]);
+  });
+  it("is found in the transcript that the read brought", async () => {
+    const node = [["m1", "one"]], b = new ChatBuilder();
+    let from = 0;
+    const reads = createReads({ on: () => "s", read: async () => {
+      b.push(node.slice(from).flatMap(([id, text]) => parseLine(JSON.stringify({ type: "assistant", uuid: `u${id}`, message: { id, content: [{ type: "text", text }] } }))));
+      from = node.length;
+      return "ok" as ReadEnd;
+    } });
+    await reads.pull();
+    node.push(["m2", "two"]);
+    reads.names(() => b.hasReply(newestOf(record("m2"), "s", true)));
+    await settle();
+    expect(b.state().items.map((i) => (i.kind === "assistant" ? i.text : ""))).toEqual(["one", "two"]);
   });
 });
 

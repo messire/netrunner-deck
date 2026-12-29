@@ -273,9 +273,18 @@ or not. Deck never does that by itself.
 
 A reply says that the server took the message, not that `claude` did. So Deck gives each message a `uuid` of its own (`send` and `rewind` pass it on),
 and knows it by that in what `claude` says again and in the transcript; from a server or host that gives another one, by its whole text and nothing less.
-A message that was handed over and of which nothing is heard is marked as not confirmed too: the agent has been at rest and the transcript read for
-30 s, when the host or the server is not the one it was given to; for 2 minutes, when it is. It is sent again with the same uuid, which `claude` takes only
-once; an edited message gets a new one, as the conversation is cut back anew.
+Once a host has called a message by Deck's uuid, the text alone tells nothing of the others it was given.
+
+Silence decides nothing while the node can be asked: when the agent has been at rest for 10 s and nothing is heard of a message, Deck asks
+`deck.agent.op {pane_id, uuid}` → `{state, written}`. `written`: the last 4 MB of the conversation have its line, so it arrived, wherever the page that
+Deck read begins. `state` is what the host's events said of it: `given` (nothing yet), `begun` (`claude` is at it: a `/compact` is echoed only at its end),
+`taken`, `passed` (done with it and not echoed: a hook blocked it, or it went in with another message), `dropped`, or `unknown`. Deck waits as long as it
+is `begun`; `dropped` is not delivered; `passed` is not confirmed at once. `given` and `unknown` are not confirmed after a while: 2 minutes, or 30 s when the
+host or the server is not the one it was given to, counted anew with each change. An older server, or a host of an older build, cannot say (an error):
+then the same wait decides, and the card says to look above.
+
+A message is sent again with the same uuid, which `claude` takes only once. Two get a new one: an edited message, as the conversation is cut back anew, and
+one that was `passed`, as it would be passed over again.
 
 ### Messages that claude has not taken
 

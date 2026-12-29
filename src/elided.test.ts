@@ -53,7 +53,7 @@ describe("the beginning of a long text", () => {
     expect(hasMarks("\uE0D0text:1:x\uE0D1")).toBe(false);
   });
   it("says that a task ended", () => {
-    expect(parse("<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>u1</tool-use-id>\n<status>failed</status>\n<summary>it went")).toMatchObject([{ kind: "task_note", note: { taskId: "t1", toolUseId: "u1", status: "failed", summary: "it went…" } }]);
+    expect(parse("<task-notification>\n<task-id>t1</task-id>\n<tool-use-id>u1</tool-use-id>\n<status>failed</status>\n<summary>it went")).toMatchObject([{ kind: "task_note", note: { taskId: "t1", toolUseId: "u1", status: "failed", summary: "it went…" } }, { kind: "seen", ids: ["u1"] }]);
   });
   it("says whose message it is", () => {
     const [b] = parse("[deck:from atlas] please look at") as { kind: string; subtype: string; text: string }[];
@@ -63,7 +63,7 @@ describe("the beginning of a long text", () => {
     expect(parse("This session is being continued from a previous conversation that")).toMatchObject([{ kind: "compact" }]);
   });
   it("says what is not the user's, and how a command begins", () => {
-    expect(parse("<local-command-stdout>lots")).toEqual([]);
+    expect(parse("<local-command-stdout>lots")).toEqual([{ kind: "seen", ids: ["u1"] }]);
     const [b] = parse("<command-name>/review</command-name><command-args>all of") as { text: string }[];
     expect([b.text.startsWith("/review "), withoutMarks(b.text)]).toEqual([true, "/review all of…"]);
   });

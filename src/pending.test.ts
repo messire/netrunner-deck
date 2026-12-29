@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { markOf } from "./elided";
 import { withAttachments } from "./attach";
-import { REPLACED_MS, SILENT_MS, createPatience, createPendings, newUuid, requestOf, sending, seenAt, setState, settle, shows, taken, unsure, type Pending } from "./pending";
+import { createPendings, newUuid, requestOf, sending, seenAt, setState, settle, shows, taken, unsure, type Pending } from "./pending";
 import type { ChatItem } from "./transcript";
 
 const msg = (id: string, text: string, at = 1000, state: Pending["state"] = "queued"): Pending => ({ id, text, images: [], files: [], at, state });
@@ -124,36 +124,35 @@ describe("a message and its uuid", () => {
   });
 });
 
-describe("a message nobody says anything of", () => {
-  const given = (id: string, o: Partial<Pending> = {}): Pending => ({ ...msg(id, id), uuid: `uuid-${id}`, given: { server: "s1", host: "h1" }, ...o });
-  const wait = (list: Pending[], now: { server?: string; host?: string }, ms: number, p = createPatience()) => {
-    for (let t = 0; t < ms; t += 5000) list = p.look(list, now, 5000);
-    return list;
-  };
-  it("is not confirmed once its host or server was replaced and the agent is at rest", () => {
-    const list = [given("a")];
-    for (const now of [{ server: "s2", host: "h2" }, { server: "s1", host: "h2" }, { server: "s2" }]) {
-      expect(wait(list, now, REPLACED_MS - 5000)).toBe(list);
-      expect(wait(list, now, REPLACED_MS)).toEqual([{ ...list[0], state: "unsure", silent: true }]);
+describe("a host that knows messages by their uuid", () => {
+  const mine = (o: Partial<Pending> = {}): Pending => ({ ...msg("a", "yes"), uuid: "uuid-a", given: { host: "h1" }, ...o });
+  it("another client's same words are not the message that was lost", () => {
+    for (const m of [mine(), mine({ given: undefined })]) {
+      expect(settle([m], [user("other", "yes")], undefined, "h1")).toEqual([m]);
+      expect(taken([m], echo("yes", "other"), "h1")).toEqual([m]);
     }
+    expect(settle([mine()], [user("uuid-a", "yes")], undefined, "h1")).toEqual([]);
   });
-  it("of the same host has longer, and what is not known counts as the same", () => {
-    const list = [given("a")];
-    for (const now of [{ server: "s1", host: "h1" }, {}]) {
-      expect(wait(list, now, SILENT_MS - 5000)).toBe(list);
-      expect(wait(list, now, SILENT_MS)[0].state).toBe("unsure");
-    }
+  it("words still count for one of the host before, and for one that was taken", () => {
+    const old = mine({ given: { host: "h0" } });
+    expect(settle([old], [user("other", "yes")], undefined, "h1")).toEqual([]);
+    expect(taken([old], echo("yes", "other"), "h1")[0].state).toBe("taken");
+    expect(settle([mine({ state: "taken" })], [user("other", "yes")], undefined, "h1")).toEqual([]);
   });
-  it("waits anew when the agent worked, and only what was handed over does", () => {
-    const p = createPatience(), now = { server: "s2" }, list = [given("a"), given("b", { state: "sending" }), given("c", { state: "taken" }), given("d", { state: "failed" })];
-    expect(wait(list, now, REPLACED_MS - 5000, p)).toBe(list);
-    p.reset();
-    expect(wait(list, now, REPLACED_MS - 5000, p)).toBe(list);
-    expect(wait(list, now, 5000, p).map((m) => m.state)).toEqual(["unsure", "sending", "taken", "failed"]);
+  it("those that went in together are there, under the uuid of one of them", () => {
+    const list = [mine(), { ...mine(), id: "b", uuid: "uuid-b", text: "and that" }], text = "yes\nand that";
+    expect(settle(list, [user("uuid-a", text)], undefined, "h1")).toEqual([]);
+    expect(taken(list, echo(text, "uuid-b"), "h1").map((m) => m.state)).toEqual(["taken", "taken"]);
   });
-  it("is delivered after all when it is heard of late", () => {
-    const doubted = wait([given("a")], { host: "h2" }, REPLACED_MS);
-    expect(taken(doubted, echo("a", "uuid-a"))[0]).toMatchObject({ state: "taken", silent: undefined });
-    expect(settle(doubted, [user("uuid-a", "a")])).toEqual([]);
+  it("is kept by pane", () => {
+    const book = createPendings();
+    book.named("p", "h1");
+    expect([book.names("p"), book.names("q")]).toEqual(["h1", ""]);
   });
+});
+
+it("what Claude Code puts there itself is not a message without words", () => {
+  const picture = { ...msg("a", ""), images: ["data:x"] };
+  for (const text of ["<task-notification>x</task-notification>", "<system-reminder>x</system-reminder>"]) expect(taken([picture], echo(text, "u"))).toEqual([picture]);
+  expect(taken([picture], echo("", "u"))[0].state).toBe("taken");
 });

@@ -3,6 +3,7 @@ import { accountName, type AutoSwitch, type Switched } from "./accountPrefs";
 import { invoke, listen } from "./tauri";
 import type { Reports } from "./reports";
 import { splitId, tagDeep, tagId, type Probed, type ServersView } from "./servers";
+import type { Fate } from "./confirm";
 import { NotConfirmed, tagTree, type ChatEvent, type Directory, type LaneInfo, type NodeEvent, type NodeWhole, type Outcome, type Told } from "./node";
 
 export type AgentStatus = "idle" | "working" | "blocked" | "done" | "unknown";
@@ -279,6 +280,8 @@ export const api = {
   nodeDir: (server: string, hash: string) => invoke<Directory>("node_dir", { server, hash }),
   /** The input of a request that came without it; the chat's record brings it. */
   nodeAsk: (paneKey: string, requestId: string) => { const { server, id } = splitId(paneKey); return invoke<unknown>("node_ask", { server: srv(server), paneId: id, requestId }); },
+  /** What became of a message the server took (src/confirm.ts); null: it is of an older build and cannot say. */
+  nodeFate: (paneKey: string, uuid: string) => { const { server, id } = splitId(paneKey); return invoke<Fate | null>("node_fate", { server: srv(server), paneId: id, uuid }); },
   onNode: (cb: (e: NodeEvent) => void): Promise<UnlistenFn> => listen<NodeEvent>("deck://node", (e) => cb(e.payload)),
   /** The stream of the chat on screen: opening one ends the one before. Its events carry the number this returns. */
   chatOpen: (paneKey: string) => { const { server, id } = splitId(paneKey); return invoke<number>("chat_open", { server: srv(server), paneId: id }); },

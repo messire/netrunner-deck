@@ -90,6 +90,10 @@ export function createReads(io: {
   };
 }
 
+/** The last answer that the node's record names, once this chat's transcript was read: what `createReads().names` is told. */
+export const newestOf = (record: { session: string | null; last_reply?: { id: string } | null } | undefined, session: string, loaded: boolean): string =>
+  (loaded && session && record?.session === session ? record.last_reply?.id ?? "" : "");
+
 /**
  * What stands in a chat without messages: that it is `new` only when that is
  * known. `read`: its history was read; `known`: something was heard of the

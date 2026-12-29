@@ -9,9 +9,8 @@
  * Each is sent with a uuid of its own, which `claude` says again when it takes
  * the message and writes into the transcript: by that it is known for certain.
  * A server or host of before gives it another; then its whole text counts, and
- * nothing less. One that was handed over and of which nothing is heard, though
- * the agent is at rest, is `unsure` too: with the `claude` or the server it was
- * given to it may be gone (`createPatience`).
+ * nothing less. What becomes of one that was handed over and of which nothing
+ * is heard, `src/confirm.ts` asks the node.
  *
  * Pure but for the book, which holds the list of every pane.
  */
@@ -39,6 +38,10 @@ export interface Pending {
   given?: Holder;
   /** `unsure` because nothing was heard of it, not because a link broke. */
   silent?: true;
+  /** Its node could not be asked what became of it. */
+  hint?: true;
+  /** `claude` is done with its uuid and would take none like it again. */
+  spent?: true;
   /** The uploaded files behind `files`. */
   attached?: SentFile[];
   /** Turns of the user that were there when it was sent, or are another message's: none of them is this one. */
@@ -75,10 +78,11 @@ export function requestOf(m: Pending): { method: "send" | "rewind"; params: Reco
 /**
  * Pure. The message on its way, the first time or again. It keeps its uuid:
  * `claude` takes none twice, so one that did arrive is not said twice. An edit
- * gets a new one, as the conversation is cut back for it each time.
+ * gets a new one, as the conversation is cut back for it each time, and so does
+ * one that a hook blocked: under the old one it would be passed over.
  */
 export const sending = (m: Pending, uuid = newUuid): Pending =>
-  ({ ...m, uuid: (!m.edit && m.uuid) || uuid(), state: "sending", error: undefined, given: undefined, silent: undefined });
+  ({ ...m, uuid: (!m.edit && !m.spent && m.uuid) || uuid(), state: "sending", error: undefined, given: undefined, silent: undefined, hint: undefined, spent: undefined });
 
 /** The transcript's clock may be a little behind. */
 const EARLY_MS = 5_000;
@@ -109,6 +113,13 @@ export function shows(it: ChatItem, m: Pending): boolean {
   return texts(m).some((t) => a === norm(t));
 }
 
+/**
+ * Whether the words alone may tell that a turn is this message. Not when its
+ * host (`names`) has called a message by the uuid Deck gave it: then another
+ * client's with the same words is not this one.
+ */
+const byWords = (m: Pending, names: string) => !names || !m.uuid || (m.given?.host ?? names) !== names;
+
 /** Messages that follow each other in `list` and together are `text`: `claude` takes those that waited as one. */
 function together(list: Pending[], text: string): Pending[] {
   const all = lined(text);
@@ -125,13 +136,16 @@ function together(list: Pending[], text: string): Pending[] {
   return [];
 }
 
+/** Those that `text`, which has `m`, has besides. */
+const withIt = (list: Pending[], m: Pending, text: string): Pending[] => { const all = together(list, text); return all.includes(m) ? all : []; };
+
 /**
  * The list without what the transcript now shows; `has`: it has the message of
  * this uuid, shown or not. A turn that is one message's is then nobody else's:
  * the same text sent twice waits for its own copy, however many times the
- * transcript is looked at.
+ * transcript is looked at. `names`: the host that knows messages by uuid.
  */
-export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) => boolean = () => false): Pending[] {
+export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) => boolean = () => false, names = ""): Pending[] {
   if (!list.length) return list;
   const users = items.filter((it): it is User => it.kind === "user").reverse();
   const used = new Set<string>(), there = new Set<Pending>();
@@ -139,16 +153,19 @@ export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) =
   // Those that are certain first: none of theirs is taken for another's.
   for (const m of list) {
     const it = users.find((u) => isNamed(u, m));
-    if (it) is(it, m); else if (m.uuid && has(m.uuid)) there.add(m);
+    // (It may have gone in together with others, under the uuid of one of them.)
+    if (it) for (const x of hasMarks(it.text) ? [m] : [m, ...withIt(list, m, it.text)]) is(it, x); else if (m.uuid && has(m.uuid)) there.add(m);
   }
   for (const m of list) {
-    const it = there.has(m) ? undefined : users.find((u) => !used.has(u.key) && shows(u, m));
+    // (One that `claude` took is there, whatever its line is called.)
+    const it = there.has(m) || !(byWords(m, names) || m.state === "taken") ? undefined : users.find((u) => !used.has(u.key) && shows(u, m));
     if (it) is(it, m);
   }
   for (const it of users) {
     if (used.has(it.key) || hasMarks(it.text)) continue;
     const left = list.filter((m) => !there.has(m) && !isOther(it, m));
-    for (const m of together(left, it.text)) is(it, m);
+    const all = together(left, it.text);
+    if (all.length > 1 || all.every((m) => byWords(m, names))) for (const m of all) is(it, m);
     // `claude` took it, so where its lines stand is where it went.
     const lines = `\n${lined(it.text)}\n`;
     for (const m of left) if (m.state === "taken" && lined(m.text) && lines.includes(`\n${lined(m.text)}\n`)) is(it, m);
@@ -161,6 +178,7 @@ export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) =
 export function createPendings() {
   const [all, setAll] = createSignal<Readonly<Record<string, Pending[]>>>({});
   const NONE: Pending[] = [];
+  const named = new Map<string, string>();
   const of = (pane: string): Pending[] => all()[pane] ?? NONE;
   const change = (pane: string, f: (l: Pending[]) => Pending[]) => setAll((m) => {
     const had = m[pane] ?? NONE, next = f(had);
@@ -168,48 +186,29 @@ export function createPendings() {
     const { [pane]: _, ...rest } = m;
     return next.length ? { ...rest, [pane]: next } : rest;
   });
-  return { of, change };
-}
-
-/** The agent said a user message again (it took it): the one of that uuid, else the oldest waiting copy of that text. */
-export function taken(list: Pending[], echo: Echo): Pending[] {
-  const mark = (these: Pending[]) => (these.length ? list.map((m) => (these.includes(m) ? { ...m, state: "taken" as const, error: undefined, silent: undefined } : m)) : list);
-  const named = echo.uuid ? list.find((m) => m.uuid === echo.uuid) : undefined;
-  if (named) return named.state === "taken" ? list : mark([named]);
-  const waits = list.filter((m) => (m.state === "queued" || m.state === "sending" || m.state === "unsure") && !m.seen?.includes(echo.uuid));
-  const said = [echo.text, userText(echo.text)].map(norm);
-  const same = waits.find((m) => texts(m).some((t) => said.includes(norm(t))));
-  return mark(same ? [same] : together(waits, echo.text));
-}
-
-/** So long the agent is at rest and says nothing of a message: that may be lost with whoever had it ... */
-export const REPLACED_MS = 30_000;
-/** ... or, when that one is still there, is not going to be taken. (The host waits no longer for one that `claude` began with.) */
-export const SILENT_MS = 120_000;
-
-/**
- * Counts how long nothing is heard of the messages that were handed over.
- * `look`: `ms` more have passed, all of it with the agent at rest and the
- * transcript read; `reset` when that is no longer so. It never says that a
- * message is lost, only that nobody confirms it.
- */
-export function createPatience() {
-  const waited = new Map<string, number>();
   return {
-    reset: () => waited.clear(),
-    look(list: Pending[], now: Holder, ms: number): Pending[] {
-      const other = (a?: string, b?: string) => !!a && !!b && a !== b;
-      const over = new Set<string>();
-      for (const m of list) {
-        if (m.state !== "queued") { waited.delete(m.id); continue; }
-        const sum = (waited.get(m.id) ?? 0) + ms;
-        waited.set(m.id, sum);
-        const replaced = other(m.given?.server, now.server) || other(m.given?.host, now.host);
-        if (sum >= (replaced ? REPLACED_MS : SILENT_MS)) { over.add(m.id); waited.delete(m.id); }
-      }
-      return over.size ? list.map((m) => (over.has(m.id) ? { ...m, state: "unsure", silent: true } : m)) : list;
-    },
+    of, change,
+    /** The host of `pane` that calls messages by the uuid Deck gave them, "" when none did. */
+    names: (pane: string) => named.get(pane) ?? "",
+    named: (pane: string, host: string) => { named.set(pane, host); },
   };
+}
+
+/** The agent said a user message again (it took it): the one of that uuid, else the oldest waiting copy of that text (`names`: as in `settle`). */
+export function taken(list: Pending[], echo: Echo, names = ""): Pending[] {
+  const mark = (these: Pending[]) => (these.length ? list.map((m) => (these.includes(m) ? { ...m, state: "taken" as const, error: undefined, silent: undefined, hint: undefined, spent: undefined } : m)) : list);
+  const named = echo.uuid ? list.find((m) => m.uuid === echo.uuid) : undefined;
+  if (named) {
+    const all = [named, ...withIt(list, named, echo.text)].filter((m) => m.state !== "taken");
+    return mark(all);
+  }
+  const waits = list.filter((m) => (m.state === "queued" || m.state === "sending" || m.state === "unsure") && !m.seen?.includes(echo.uuid));
+  // (Of what Claude Code itself puts there no words are left, which is not a message without words.)
+  const said = [echo.text, userText(echo.text) || echo.text].map(norm);
+  const same = waits.find((m) => byWords(m, names) && texts(m).some((t) => said.includes(norm(t))));
+  if (same) return mark([same]);
+  const all = together(waits, echo.text);
+  return mark(all.length > 1 || all.every((m) => byWords(m, names)) ? all : []);
 }
 
 /** Nobody knows whether it was delivered; what the chat already said of it stands. */

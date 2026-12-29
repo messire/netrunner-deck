@@ -8,7 +8,7 @@ import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
 import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, written, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { hasMarks, piecesOf, wholeText, withoutMarks, type Elided } from "../elided";
-import { blankOf, createReads, isCancelled, joinOf, readsOn, type ReadEnd } from "../pages";
+import { blankOf, createReads, isCancelled, joinOf, newestOf, readsOn, type ReadEnd } from "../pages";
 import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
@@ -22,7 +22,8 @@ import { nodes } from "../nodeStore";
 import type { NodeNote } from "./Orchestrators";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
-import { bodyOf, createPatience, createPendings, newUuid, requestOf, seenAt, sending, setState as setPendingState, settle, taken, unsure, type Holder, type Pending, type SentFile } from "../pending";
+import { bodyOf, createPendings, newUuid, requestOf, seenAt, sending, setState as setPendingState, settle, taken, unsure, type Holder, type Pending, type SentFile } from "../pending";
+import { createConfirming, restsOf } from "../confirm";
 import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
@@ -230,12 +231,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
   const pend = createMemo(() => pendings.of(p.paneId));
   const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => { pendings.change(pane, f); };
-  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items, (uuid) => cur.builder.has(uuid)))));
+  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items, (uuid) => cur.builder.has(uuid), untrack(() => pendings.names(p.paneId))))));
   createEffect<{ pane: string; n: number }>((was) => {
     const a = live(), pane = p.paneId, n = a?.echo.n ?? 0;
     if (a && was.pane === pane && n !== was.n) {
       const echoes = echoesSince(a, was.n);
-      untrack(() => { if (echoes.length) setPend((l) => echoes.reduce(taken, l)); });
+      untrack(() => {
+        const host = holder(pane).host;
+        if (host && echoes.some((e) => e.uuid && pend().some((m) => m.uuid === e.uuid))) pendings.named(pane, host);
+        if (echoes.length) setPend((l) => echoes.reduce((all, e) => taken(all, e, pendings.names(pane)), l));
+      });
     }
     return { pane, n };
   }, untrack(() => ({ pane: p.paneId, n: live()?.echo.n ?? 0 })));
@@ -473,8 +478,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onCleanup(() => reads.stop());
   /** The last answer as the node's record names it. It comes by another stream than the chat, and may be there first. */
   const newest = createMemo(() => {
-    const r = headless() ? nodes.recordOf(p.paneId) : undefined;
-    return loaded() && r?.session === p.sessionId ? r.last_reply?.id ?? "" : "";
+    return newestOf(headless() ? nodes.recordOf(p.paneId) : undefined, p.sessionId, loaded());
   });
   createEffect(on(newest, (id) => { if (id) reads.names(() => cur.builder.hasReply(id)); }));
   /** One page may not fill the window, and what does not scroll cannot ask for more: read back until it does (or it has been enough). */
@@ -649,23 +653,19 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   /** The agent is at rest and its transcript read, and messages were handed over that nobody says anything of. */
   const waitsFor = createMemo(() => {
-    const a = live();
-    const rests = !!a && (agentStatus(a) === "idle" || !a.connected);
-    return headless() && rests && answers() && loaded() && !readError() && pend().some((m) => m.state === "queued") ? p.paneId : "";
+    const rests = headless() && restsOf({ agent: live(), answers: answers(), loaded: loaded(), failed: !!readError() });
+    return rests && pend().some((m) => m.state === "queued" || m.state === "taken") ? p.paneId : "";
   });
-  const patience = createPatience();
+  const confirming = createConfirming({ list: pendings.of, change: pendings.change, holder, ask: api.nodeFate, names: pendings.named });
   const LOOK_MS = 5000;
   createEffect(on(waitsFor, (pane) => {
-    patience.reset();
+    confirming.rests(pane);
     if (!pane) return;
-    const looks = setInterval(() => {
-      if (!reads.done()) return;
-      setPend((l) => patience.look(l, holder(pane), LOOK_MS), pane);
-      // The message an edit was to replace stands there again.
-      if (pendings.of(pane).some((m) => m.state === "unsure" && m.edit?.key === cut())) setCut(null);
-    }, LOOK_MS);
-    onCleanup(() => clearInterval(looks));
+    const looks = setInterval(() => { if (reads.done()) void confirming.look(LOOK_MS); }, LOOK_MS);
+    onCleanup(() => { clearInterval(looks); confirming.rests(""); });
   }));
+  // The message an edit was to replace stands there again.
+  createEffect(() => { if (pend().some((m) => (m.state === "unsure" || m.state === "failed") && m.edit?.key === cut())) setCut(null); });
   /** A sent message into the input, to be changed and sent again in its place. */
   const startEdit = async (it: ChatItem) => {
     if (it.kind !== "user" || it.at === undefined) return;
@@ -1177,7 +1177,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <For each={doubtful()}>{(m) => (
           <Notice tone="warning">
             <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}</div>
-            <CardActions align="end" note={m.silent ? undefined : <span class="micro">{wording.comms.unsureHint}</span>}>
+            <CardActions align="end" note={m.silent && !m.hint ? undefined : <span class="micro">{wording.comms.unsureHint}</span>}>
               <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
             </CardActions>
           </Notice>

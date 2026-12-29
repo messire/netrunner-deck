@@ -1333,6 +1333,7 @@ pub fn run() {
             node::commands::node_told,
             node::commands::node_dir,
             node::commands::node_ask,
+            node::commands::node_fate,
             node::commands::node_command,
             node::commands::chat_open,
             node::commands::chat_close,

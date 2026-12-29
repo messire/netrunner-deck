@@ -107,6 +107,8 @@ export interface AgentLive {
   meter: { contextWindow: number | null; fiveHourPct: number | null };
   /** The user messages `claude` echoed back (it took them): how many so far, and the newest, newest last. */
   echo: { n: number; last: Echo[] };
+  /** The message `claude` began with and is not done with, "" when none (only the whole stream of an older server says it): `/compact` is echoed at its end. */
+  onto: string;
 }
 
 export const MAX_NOTES = 30;
@@ -117,7 +119,7 @@ export function emptyAgent(epoch = ""): AgentLive {
   return {
     epoch, seq: 0, connected: false, linkError: null, busy: false, begun: false, asks: [], sessionId: null, model: null,
     permissionMode: null, streaming: "", said: [], thinking: false, commands: [], models: [], host: { state: "", detail: null }, notes: [],
-    auth: null, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, last: [] },
+    auth: null, tasks: {}, meter: { contextWindow: null, fiveHourPct: null }, echo: { n: 0, last: [] }, onto: "",
   };
 }
 
@@ -308,6 +310,8 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       return next.busy && next.begun ? next : { ...next, busy: true, begun: true };
     // A message it had taken before was sent again: it is echoed, and no turn follows.
     case "command_lifecycle":
+      if (msg.state === "started") return { ...next, onto: str(msg.command_uuid) };
+      if (msg.state === "completed" && next.onto === str(msg.command_uuid) && next.onto) next = { ...next, onto: "" };
       return !next.begun && next.busy && msg.state === "completed" ? { ...next, busy: false } : next;
     case "user":
       return isUserTurn(msg) && !msg.parent_tool_use_id ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, last: [...next.echo.last, { uuid: str(msg.uuid), text: userMessageText(msg) }].slice(-MAX_ECHOES) } } : next;
@@ -326,7 +330,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const text = str(msg.result) || str(msg.subtype);
       // The written text stays until the transcript shows it (the chat hides it then).
       return {
-        ...next, busy: false, begun: false, asks: [], thinking: false,
+        ...next, busy: false, begun: false, asks: [], thinking: false, onto: "",
         notes: failed && text ? note(next, { kind: "error", text }) : next.notes,
         auth: failed ? next.auth : null,
       };
@@ -342,8 +346,8 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
       const detail = typeof msg.detail === "string" ? msg.detail : null;
       if (state === "log") return detail ? { ...next, notes: note(next, { kind: "log", text: detail }) } : next;
       // A fresh `claude` (e.g. restarted after a sign-in) has not failed yet; its init says again if it has no login.
-      if (state === "running") return { ...next, host: { state: "running", detail: null }, auth: null };
-      if (state === "exited") return { ...next, host: { state: "exited", detail }, busy: false, begun: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
+      if (state === "running") return { ...next, host: { state: "running", detail: null }, onto: "", auth: null };
+      if (state === "exited") return { ...next, host: { state: "exited", detail }, onto: "", busy: false, begun: false, asks: [], streaming: "", thinking: false, tasks: stopAll(next.tasks, now) };
       return next;
     }
     default:

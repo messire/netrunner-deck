@@ -29,7 +29,9 @@ export type Block =
   | { kind: "title"; ts: number; text: string }
   | { kind: "task_note"; ts: number; note: TaskNote }
   /** Tokens in the context at this model call (input + cache), for the turn's meter. */
-  | { kind: "usage"; ts: number; ctx: number };
+  | { kind: "usage"; ts: number; ctx: number }
+  /** The transcript has these messages of the user, although no block is made of them. */
+  | { kind: "seen"; ids: string[] };
 
 /** One event of a `[deck:worker-events]` line: which run it is about is the server's to say (by `event`). */
 export interface WorkerNote { event: string; worker: string; label: string; turn: number; what: "completed" | "failed" | "blocked" | "closed" }
@@ -158,6 +160,14 @@ export function parseLine(line: string): Block[] {
   let o: Record<string, unknown> | null;
   try { o = rec(JSON.parse(line)); } catch { return []; }
   if (!o) return [];
+  const out = blocksOf(o, line);
+  if (o.isSidechain === true || o.isMeta === true) return out;
+  const at = rec(o.attachment);
+  const id = o.type === "user" ? str(o.uuid) : o.type === "attachment" && at?.type === "queued_command" ? str(at.source_uuid) : "";
+  const shown = out.some((b) => ("uuid" in b && b.uuid === id) || (b.kind === "user" && b.sent === id));
+  return id && !shown ? [...out, { kind: "seen", ids: [id] }] : out;
+}
+function blocksOf(o: Record<string, unknown>, line: string): Block[] {
   if (line.includes('"deck_elided"')) {
     // Too long as a whole: what it is shows once it is opened.
     const whole = elidedOf(o);
@@ -381,6 +391,7 @@ export class ChatBuilder {
 
   push(blocks: Block[]): void {
     for (const b of blocks) {
+      if (b.kind === "seen") { for (const id of b.ids) this.seen.add(id); continue; }
       // (A line with a tool result and text gives two blocks of one uuid: not a branch.)
       if (b.kind === "user" && b.parent && b.parent !== this.lastUuid && b.uuid !== this.lastUuid) this.fork(b.parent);
       this.add(b);
