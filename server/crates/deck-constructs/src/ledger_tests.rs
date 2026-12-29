@@ -335,6 +335,132 @@ fn a_bot_s_work_that_goes_on_and_the_last_next_stay_whole() {
     assert_eq!(l.nexts()["bot-round"], "the last next");
 }
 
+/// What a chat's task writes down: no bot, and an id of its own for each step.
+fn chat(l: &Ledger, task: &str) {
+    let of = |kind: &str, op: Option<&str>| Record {
+        op: op.map(|o| format!("{task}/{o}")),
+        kind: kind.into(),
+        task: Some(task.into()),
+        run: Some(format!("{task}/a1")),
+        text: format!("{kind} of {task}"),
+        ..Default::default()
+    };
+    for (kind, op) in [
+        ("fact", None),
+        ("task", Some("rev/1")),
+        ("task", Some("rev/2")),
+        ("effect", Some("effect/E1/begun")),
+        ("effect", Some("effect/E1/unknown")),
+        ("review", Some("review/R1")),
+        ("result", Some("a1/result")),
+    ] {
+        l.append(of(kind, op), &[]).unwrap();
+    }
+    let learnt = Record {
+        op: Some(format!("learn/{task}")),
+        ..of("hypothesis", None)
+    };
+    l.append(learnt, &[]).unwrap();
+}
+
+#[test]
+fn a_chat_s_task_shrinks_once_it_is_over_and_nothing_of_it_happens_twice() {
+    let full = || {
+        let d = dir();
+        let l = Ledger::open(d.0.clone());
+        for t in ["over", "open", "open/step", "opener"] {
+            chat(&l, t);
+        }
+        tasks(&l, "bot-gone", 0..150);
+        (d, l)
+    };
+    let of = |l: &Ledger, task: &str, kind: &str| {
+        let q = Query {
+            task: Some(task.into()),
+            kind: Some(kind.into()),
+            no_bot: true,
+            limit: 99,
+            ..Default::default()
+        };
+        let (found, _) = l.search(&q).unwrap();
+        found.iter().filter(|r| r.data["short"] != true).count()
+    };
+    // Nobody knows what is open: nothing of a chat goes.
+    let (_d, l) = full();
+    let had = l.bytes();
+    l.shrink(1, &Open::default(), &GO).unwrap();
+    assert!(l.bytes() < had);
+    assert_eq!((of(&l, "over", "fact"), of(&l, "over", "task")), (1, 2));
+    let (d, l) = full();
+    let open = Open {
+        chats: Some(["open".to_string()].into()),
+        ..Default::default()
+    };
+    l.shrink(1, &open, &GO).unwrap();
+    drop(l);
+    let l = Ledger::open(d.0.clone());
+    for (task, left) in [("over", 0), ("opener", 0), ("open", 1), ("open/step", 1)] {
+        assert_eq!(of(&l, task, "fact"), left, "{task}");
+        assert_eq!(of(&l, task, "hypothesis"), left, "{task}");
+        // The last state, what it did outside, what was found and what came out.
+        assert_eq!(of(&l, task, "task"), 1 + left, "{task}");
+        assert_eq!(of(&l, task, "effect"), 2, "{task}");
+        assert_eq!((of(&l, task, "review"), of(&l, task, "result")), (1, 1));
+        for op in ["rev/1", "rev/2", "effect/E1/begun", "effect/E1/unknown"] {
+            assert!(l.has(&format!("{task}/{op}")), "{task}/{op}");
+        }
+        let again = Record {
+            op: Some(format!("learn/{task}")),
+            ..fact("learnt again")
+        };
+        assert_eq!(l.append(again, &[]), Ok(None));
+    }
+    // Also of a bot that is gone.
+    assert!(l.has("bot-gone/task/T-1/1/running") && find(&l, "running1.").is_empty());
+}
+
+#[test]
+fn a_session_without_a_bot_notes_and_is_told_what_is_of_its_task() {
+    let d = dir();
+    let l = Ledger::open(d.0.clone());
+    let of = |bot: Option<&str>| Record {
+        bot: bot.map(Into::into),
+        task: Some("t-1".into()),
+        run: Some("t-1/a1".into()),
+        ..Default::default()
+    };
+    let note = |bot, v: Value| note_as(&l, &[], of(bot), &v);
+    note(None, json!({"kind": "fact", "text": "the port is taken"})).unwrap();
+    note(None, json!({"kind": "next", "text": "free the port"})).unwrap();
+    note(Some("bot-1"), json!({"kind": "fact", "text": "a bot's"})).unwrap();
+    let tried = json!({"kind": "attempt", "text": "no", "way": "Kill it", "conditions": "as user"});
+    // The same words under a bot's task of the same name are another's.
+    note(Some("bot-1"), tried.clone()).unwrap();
+    for _ in 0..2 {
+        note(None, tried.clone()).unwrap();
+    }
+    assert_eq!(note(None, tried).unwrap_err().0, "same_attempt");
+    let refused = |v| note(None, v).unwrap_err().0;
+    assert_eq!(
+        refused(json!({"kind": "effect", "text": "x"})),
+        "invalid_params"
+    );
+    let head = ["Task: t-1".to_string()];
+    let text = known(
+        &l,
+        None,
+        Some("t-1"),
+        &head,
+        vec![],
+        "deck-server task show t-1",
+    );
+    for part in ["Task: t-1", "the port is taken", "kill it", "task show t-1"] {
+        assert!(text.contains(part), "{part} in {text}");
+    }
+    assert!(!text.contains("a bot's") && !text.contains("free the port"));
+    assert!(l.nexts().is_empty());
+}
+
 #[test]
 fn a_crash_while_a_segment_is_written_anew_leaves_the_old_one() {
     let d = dir();

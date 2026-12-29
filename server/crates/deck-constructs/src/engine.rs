@@ -184,6 +184,11 @@ pub trait Host: Send + Sync + 'static {
     fn others(&self) -> migrate::Others {
         migrate::Others::default()
     }
+    /// The tasks of chats that are not over (ADR 0018), for the ledger's size;
+    /// `None`: nobody knows. Never called with the engine's lock held.
+    fn open_tasks(&self) -> Option<std::collections::HashSet<String>> {
+        None
+    }
     /// The nodes Deck told of (`relay`); none while there is no Deck.
     fn nodes(&self) -> Vec<Value> {
         Vec::new()
@@ -670,7 +675,12 @@ impl Engine {
 
     // ---- the ledger ----
 
-    pub(crate) fn known_secrets(&self) -> Vec<(String, String)> {
+    /// The node's one ledger, for tasks too. Never with the engine's lock held.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    pub fn known_secrets(&self) -> Vec<(String, String)> {
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

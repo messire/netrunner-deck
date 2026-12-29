@@ -1186,7 +1186,10 @@ impl Keeper {
 
 /// Everything that is not over, for `Ledger::shrink`.
 fn open_work(engine: &Engine) -> ledger::Open {
-    let mut open = ledger::Open::default();
+    let mut open = ledger::Open {
+        chats: engine.host.open_tasks(),
+        ..Default::default()
+    };
     // Nobody knows what is open of one that cannot be read: all of it stays.
     for (id, _) in engine.broken().iter() {
         open.bots.insert(id.clone());
