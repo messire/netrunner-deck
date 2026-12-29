@@ -773,6 +773,58 @@ export function buildWording(t: Terms) {
       openTask: `${verbs.open} ${entities.task.one}`, openBot: `${verbs.open} ${entities.construct.one}`, openRun: `${verbs.open} ${entities.run.one}`, openThread: `${verbs.open} THREAD`,
     },
 
+    /** Tasks that outlive a session (#142): the panel, one of them, its questions. */
+    work: {
+      groups: { you: sections.decisions, running: states.executing, waiting: "NOT YET", lost: "NO CONTACT", over: "OVER" } as Record<"you" | "running" | "waiting" | "lost" | "over", string>,
+      none: `no ${tasks} here`, noneHint: `A ${task} appears when a ${run} takes one on. It goes on by itself when that ${run} ends.`,
+      nAsking: (n: number) => `${plural(n, "answer", "answers")} needed`,
+      here: `this ${run}`, parts: (n: number) => plural(n, "part", "parts"), more: (n: number) => `${n} MORE`,
+      since: (ago: string) => `for ${ago}`,
+      /** Why it does not go on, when its node says no more. */
+      on: {
+        account: `its ${quota} is used up`, user: "your answer", room: `room on the ${node}`, steps: "the parts before it", review: "a review", tree: "the one before to let go of the files",
+        effect: "nobody knows whether something was done", limit: "a limit of its own is reached", outside: "something outside",
+      } as Record<string, string>,
+      someAccount: `an ${identity} without a name`,
+      stale: (why: string) => `No contact, this may be out of date: ${why}`,
+      tabs: { label: "what to show", now: "NOW", work: "WORK", means: "MEANS" },
+      // What the user is needed for.
+      needed: sections.decisions, answer: "ANSWER", putOff: (when: string | null) => (when ? `put off until ${when}` : "put off"),
+      stuck: `It stands still until you say how to go on: change who does it under MEANS, or call it off.`,
+      settleHint: "It began, and nobody saw how it ended. Look there, then say what you found.", settleProof: "What you saw, and where",
+      there: "IT IS THERE", notThere: "IT IS NOT THERE",
+      // How it comes back after a break.
+      recovery: "HOW IT GOES ON", stopped: (who: string, why: string) => `${who} stopped: ${why}`,
+      whys: { limit: `${quota} used up`, network: "no network", overloaded: "too busy", auth: "signed out", denied: "not allowed any more" } as Record<string, string>,
+      choosing: "Someone else is chosen", chosen: (who: string) => `Chosen: ${who}`, taking: "It takes over the work", going: "It goes on",
+      goal: "GOAL", result: "RESULT", next: "NEXT", accept: "DONE WHEN", inParts: "PARTS",
+      role: "ROLE", roleVersion: (id: string, n: number) => `${id}, version ${n}`, by: "DONE BY", node: entities.node.one, folder: "FOLDER", files: "ITS FILES", attempt: "ATTEMPT", limits: "MAY TAKE",
+      limitsOf: (minutes: number | null, attempts: number | null, workers: number | null, tokens: number | null) =>
+        [minutes !== null && plural(minutes, "minute", "minutes"), attempts !== null && plural(attempts, "attempt", "attempts"), workers !== null && `${workers} at once`, tokens !== null && plural(tokens, "token", "tokens")].filter(Boolean).join(" · "),
+      // The work itself.
+      plan: "PLAN", after: (steps: string) => `after ${steps}`, writes: "changes files", reviews: (of: string) => `reviews ${of}`, noWork: "Nothing planned, checked or sent out yet.",
+      review: "REVIEWS", verdicts: { passed: "PASSED", changes: "NEEDS CHANGES", unable: "COULD NOT JUDGE" } as Record<string, string>, blocks: "MUST BE FIXED", aside: "BY THE WAY", clean: "nothing found",
+      effects: "SENT OUTSIDE", effectKinds: { push: "PUSH", pr: "PULL REQUEST", merge: "MERGE", publish: "PUBLISH", deploy: "DEPLOY", tool: "OTHER TOOL" } as Record<string, string>,
+      effectStates: { begun: "BEGAN", refused: "REFUSED", done: "DONE", unknown: "END NOT KNOWN", not_done: "NOT DONE" } as Record<string, string>,
+      switches: "WHO DID IT BEFORE", switched: (from: string, to: string) => `${from} → ${to}`,
+      // What it is done with.
+      route: "WHO WOULD DO IT NOW", ways: { pick: "NOW", wait: "NOT YET", never: "NOBODY" } as Record<"pick" | "wait" | "never", string>, notThem: "WHY NOT THE OTHERS",
+      hand: "HAND IT OVER", handHint: "The one at work is stopped, the next one goes on from what is noted.", why: "why", whyDefault: "by hand", handTo: (who: string) => `TO ${who}`, handAny: "LET IT CHOOSE",
+      allowed: "THE FOLDER ALLOWS", prefers: "THE ROLE PREFERS", prefersHint: "In this order, among what is allowed.", prefersNone: "nothing in particular", noRole: "It has no role.",
+      levels: { node: `THIS ${entities.node.one}`, project: "FOLDER", task: `THIS ${entities.task.one}` } as Record<"node" | "project" | "task", string>,
+      notLimited: "Not limited: there are no rules.", notLimitedHere: "The rules say nothing about this folder.", brokenRules: (why: string) => `The rules cannot be read, so all they may limit is refused: ${why}`,
+      byWorkspace: "There are rules by workspace too; they may narrow it further.",
+      notCovered: "Not covered: a command that hides what it does in a script, an encoded path, a person who copies.",
+      rules: {
+        none: "none", providers: "PROVIDERS", accounts: entities.identity.many, models: "MODELS", nodes: entities.node.many, tools: "TOOLS", push: "PUSH FREELY TO", network: "NETWORK", data: "DATA CLASS",
+        effects: { push: "PUSH", pr: "PULL REQUEST", merge: "MERGE", publish: "PUBLISH", deploy: "DEPLOY", tool: "OTHER TOOLS" } as Record<string, string>,
+        words: { allow: "yes", ask: "asks you", deny: "no" } as Record<"allow" | "ask" | "deny", string>,
+      },
+      kit: "WHAT IT WAS GIVEN", kitNone: "nothing yet", insteadOf: (id: string) => `instead of ${id}`, kitMissing: "WHAT IT COULD NOT GET",
+      cancel: "CALL IT OFF", sure: "SURE?", openRun: `${verbs.open} ${entities.run.one}`,
+      alert: (where: string, what: string) => ({ title: states.inputRequired, body: `${where}: ${what}` }), alerts: (n: number) => ({ title: states.inputRequired, body: plural(n, `${task} needs you`, `${tasks} need you`) }),
+    },
+
     /** The queue of a bot (#121). */
     tasks: {
       none: `no ${tasks} now`,

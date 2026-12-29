@@ -7,8 +7,9 @@ import { createSignal } from "solid-js";
  * themselves (quickhacks.json). The DAEMONS panel of a chat gives way to an
  * open CONSTRUCTS unless it is pinned.
  */
-export type DockTab = "quickhacks" | "constructs";
-export const DOCK_TABS: readonly DockTab[] = ["quickhacks", "constructs"];
+/** `tasks` (#142) is there only while some node has them. */
+export type DockTab = "quickhacks" | "constructs" | "tasks";
+export const DOCK_TABS: readonly DockTab[] = ["quickhacks", "constructs", "tasks"];
 export interface Dock { open: DockTab | null; pinned: Record<DockTab, boolean> }
 
 export const DOCK_KEY = "deck.dock";
@@ -24,13 +25,15 @@ export function dockOf(saved: string | null, collapsed: boolean): Dock {
     if (x && typeof x === "object") {
       return {
         open: DOCK_TABS.includes(x.open as DockTab) ? x.open as DockTab : null,
-        pinned: { quickhacks: x.pinned?.quickhacks === true, constructs: x.pinned?.constructs === true },
+        pinned: { quickhacks: x.pinned?.quickhacks === true, constructs: x.pinned?.constructs === true, tasks: x.pinned?.tasks === true },
       };
     }
   } catch { /* not ours: as if nothing was saved */ }
-  return { open: collapsed ? null : "quickhacks", pinned: { quickhacks: true, constructs: false } };
+  return { open: collapsed ? null : "quickhacks", pinned: { quickhacks: true, constructs: false, tasks: false } };
 }
 
+/** Pure. A panel whose tab is not there now is closed; what was saved stays, it opens again with its tab. */
+export const shownDock = (d: Dock, tabs: readonly DockTab[]): Dock => (d.open && !tabs.includes(d.open) ? { ...d, open: null } : d);
 /** Pure. A click on a tab: opens its panel in place of the other, or closes it. */
 export const toggleTab = (d: Dock, tab: DockTab): Dock => ({ ...d, open: d.open === tab ? null : tab });
 export const togglePin = (d: Dock, tab: DockTab): Dock => ({ ...d, pinned: { ...d.pinned, [tab]: !d.pinned[tab] } });
@@ -88,7 +91,11 @@ const [dockRaw, setDockRaw] = createSignal<Dock>(dockOf(read(DOCK_KEY), true));
 const [daemonsRaw, setDaemonsRaw] = createSignal<Daemons>(daemonsOf(read(DAEMONS_KEY), read(OLD_KEY)));
 /** Px the DAEMONS panel of the shown chat takes now (0: not on screen). */
 export const [daemonsWidth, setDaemonsWidth] = createSignal(0);
-export const dock = dockRaw;
+const [withTasks, setWithTasks] = createSignal(false);
+/** Some node has tasks, or none has. */
+export const showTasksTab = setWithTasks;
+export const dockTabs = (): readonly DockTab[] => (withTasks() ? DOCK_TABS : DOCK_TABS.filter((t) => t !== "tasks"));
+export const dock = () => shownDock(dockRaw(), dockTabs());
 export const daemons = daemonsRaw;
 
 export function setDock(next: Dock) {

@@ -58,7 +58,7 @@ describe("canonical names", () => {
   it("sections, exactly as approved", () => {
     expect(lexicon.sections).toEqual({
       app: "NETRUNNER DECK", runs: "RUNS", activityMatrix: "ACTIVITY MATRIX", identities: "IDENTITIES", nodes: "NODES",
-      loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS",
+      loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS", tasks: "GIGS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
       ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY", telemetry: "TELEMETRY",
@@ -258,7 +258,7 @@ describe("two sets, one contract", () => {
     ]);
     expect(t.sections).toEqual({
       app: "NETRUNNER DECK", runs: "SESSIONS", activityMatrix: "SESSION MAP", identities: "ACCOUNTS", nodes: "SERVERS",
-      loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS",
+      loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS", tasks: "TASKS",
       uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
       ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS", telemetry: "STATISTICS",
