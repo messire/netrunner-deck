@@ -94,6 +94,14 @@ impl Gate {
         self.may(policy, account)
     }
 
+    /// Whether what this program works on may go to `account`, too.
+    pub fn may_go_to(&mut self, policy: &dyn Policy, account: &str) -> Says {
+        match self.bound {
+            true => self.may(policy, Some(account.into())),
+            false => Says::Go,
+        }
+    }
+
     /// Now and then: is it still the account that was asked about? `login`:
     /// that on disk, which is only read when it is time.
     pub fn look(
@@ -227,6 +235,9 @@ mod tests {
         let changed = || account("b");
         assert_eq!(g.look(&one, &free, unread, LOOK_MS - 1), Says::Go);
         assert!(matches!(g.look(&one, &free, changed, LOOK_MS), Says::No(_)));
+        // The login is about to change.
+        assert_eq!(g.may_go_to(&one, "a"), Says::Go);
+        assert_eq!(g.may_go_to(&one, "b"), not);
         // Access is withdrawn.
         *one.0.lock().unwrap() = "c";
         assert_eq!(g.before(&one, &free), not);

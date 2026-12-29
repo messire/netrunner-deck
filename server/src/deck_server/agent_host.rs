@@ -214,6 +214,8 @@ struct Host {
     halted: AtomicBool,
     /// The last attempt that was ended here: no message brings it back.
     ended: Mutex<Option<(String, u32)>>,
+    /// The provider's account this chat works on, if it has several here.
+    account: Mutex<Option<String>>,
     /// The model the pane was opened with is another provider's.
     moved: AtomicBool,
     /// What the server keeps of the tasks, and whether it has any.
@@ -874,6 +876,7 @@ impl Host {
                 self.moved.store(true, Ordering::Relaxed);
             }
             self.set_provider(provider);
+            *self.account() = word("account").map(Into::into);
             self.set_session(session.into());
             self.used.store(false, Ordering::Relaxed);
             self.turned.store(false, Ordering::Relaxed);
@@ -912,6 +915,25 @@ impl Host {
     fn over(&self, work: &Option<(Arc<Tree>, Fence, String, u32)>) -> bool {
         let ended = |(_, _, task, n): &(_, _, String, u32)| self.is_ended(task, *n);
         self.halted.load(Ordering::Relaxed) || work.as_ref().is_some_and(ended)
+    }
+
+    fn account(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+        self.account.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The account the next program takes: one it has already, as long as it
+    /// is there, or the provider's login of now.
+    fn works_on(&self) -> Option<String> {
+        let provider = self.provider();
+        if provider != provider::CODEX {
+            return login_id(&provider);
+        }
+        let slots = crate::api::accounts::codex_slots();
+        let mut own = self.account();
+        if own.as_ref().is_none_or(|a| slots.home(a).is_none()) {
+            *own = slots.active();
+        }
+        own.clone()
     }
 
     fn is_ended(&self, task: &str, n: u32) -> bool {
@@ -978,7 +1000,7 @@ impl Host {
             session: Some(self.session()),
             // (The policy finds its real path.)
             cwd: cwd.map(|c| c.to_string_lossy().into_owned()),
-            account: login_id(&provider),
+            account: self.works_on(),
             provider: Some(provider),
             model: self.current_settings().0,
             class: raised.class,
@@ -1054,9 +1076,35 @@ impl Host {
         if !runs || self.retired.load(Ordering::Relaxed) {
             return;
         }
-        let (raised, provider) = (self.raised(), self.provider());
-        let login = || login_id(&provider);
+        let raised = self.raised();
+        let login = || self.works_on();
         self.heed(|gate| gate.look(&*self.policy, &raised, login, now_ms()));
+    }
+
+    /// The login is about to become `account`: whoever may not work there ends first.
+    fn login_changes(&self, account: &str) {
+        if self.provider() == CLAUDE {
+            let says = self.gate().may_go_to(&*self.policy, account);
+            if let Says::No(why) = says {
+                self.sends().shut(true);
+                self.withhold(&why);
+                let begun = Instant::now();
+                while self.has_child() {
+                    if begun.elapsed() > Duration::from_secs(4) {
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            }
+        }
+        let mut note = proto::host_state("log", None);
+        note[deck_agent::ASKED] = json!(account);
+        self.emit(note);
+    }
+
+    fn has_child(&self) -> bool {
+        let child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        child.is_some()
     }
 
     /// Whether a program may be started: `Some(true)`: with its first question alone.
@@ -1304,6 +1352,13 @@ impl Host {
                 };
                 // (Beside the orders that come: it takes its time.)
                 std::thread::spawn(move || host.halt(&task, n));
+                return;
+            }
+            Op::LoginChanges { account } => {
+                let (Some(host), account) = (self.me.upgrade(), account.clone()) else {
+                    return;
+                };
+                std::thread::spawn(move || host.login_changes(&account));
                 return;
             }
             Op::Attempt { .. } => {
@@ -1625,12 +1680,15 @@ impl Tasks for Written {
 
 /// The id of the account a program names; `None`: it is none of this machine's.
 fn account_id(provider: &str, login: &str) -> Option<String> {
-    if provider == CLAUDE {
-        // The program names the e-mail, the policy the account's own id.
-        let on_disk = crate::api::accounts::login_email()? == login;
-        return deck_accounts::machine::login_account().filter(|_| on_disk);
+    match provider {
+        provider::DEMO => Some(format!("{provider}:{login}")),
+        // One that is not kept here yet may still be the machine's.
+        CLAUDE => crate::api::accounts::account_id(provider, login).or_else(|| {
+            let on_disk = crate::api::accounts::login_email()? == login;
+            deck_accounts::machine::login_account().filter(|_| on_disk)
+        }),
+        _ => crate::api::accounts::account_id(provider, login),
     }
-    (!login.is_empty()).then(|| format!("{provider}:{login}"))
 }
 
 /// No server of this user changes the login while this is held: the lock of
@@ -1647,12 +1705,13 @@ fn hold_login() -> io::Result<std::fs::File> {
 
 /// The login on disk, which a program started now would take.
 fn login_id(provider: &str) -> Option<String> {
-    let login = match provider {
-        CLAUDE => return deck_accounts::machine::login_account(),
-        provider::DEMO => provider::demo::LOGIN,
-        _ => return None,
-    };
-    account_id(provider, login)
+    match provider {
+        CLAUDE => deck_accounts::machine::login_account(),
+        provider::DEMO => account_id(provider, provider::demo::LOGIN),
+        provider::CODEX => crate::api::accounts::codex_slots().active(),
+        // (It has one for the user of the machine, and does not name it.)
+        _ => account_id(provider, ""),
+    }
 }
 
 fn write_all_lines(pipe: &mut ChildStdin, lines: &[String]) -> io::Result<()> {
@@ -1827,10 +1886,18 @@ fn adapt(host: &Host, session: &str) -> Result<Option<std::path::PathBuf>, Strin
     let cwd = std::env::current_dir().unwrap_or_default();
     let mut log = host.log.lock().unwrap_or_else(PoisonError::into_inner);
     log.open(&provider, session, &cwd, None);
-    Ok(file
+    let own = file
         .providers
         .get(&provider)
-        .and_then(|e| e.program.clone()))
+        .and_then(|e| e.program.clone());
+    Ok(own.or_else(|| {
+        let name = match provider.as_str() {
+            provider::CODEX => "codex",
+            provider::GEMINI => "agy",
+            _ => return None,
+        };
+        Some(crate::api::accounts::program(&provider, name))
+    }))
 }
 
 /// What the program is to be started with.
@@ -1878,7 +1945,10 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         cwd: std::env::current_dir().unwrap_or_default(),
         model,
         mode,
-        home: None,
+        home: (host.provider() == provider::CODEX)
+            .then(|| host.works_on())
+            .flatten()
+            .and_then(|a| crate::api::accounts::codex_slots().home(&a)),
         program: None,
         prompt: Some(prompt),
         // ICE: every tool call this `claude` makes is checked by its server
@@ -1954,7 +2024,10 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     }
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
-    let account = crate::api::accounts::login_email().filter(|_| ours);
+    let account = match ours {
+        true => crate::api::accounts::login_email(),
+        false => host.works_on(),
+    };
     let start = Start {
         program,
         ..start_of(host, session)
@@ -2152,6 +2225,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         work: Mutex::default(),
         halted: AtomicBool::new(false),
         ended: Mutex::default(),
+        account: Mutex::default(),
         moved: AtomicBool::new(false),
         tasks,
     });
@@ -2340,6 +2414,7 @@ mod tests {
             work: Mutex::default(),
             halted: AtomicBool::new(false),
             ended: Mutex::default(),
+            account: Mutex::default(),
             moved: AtomicBool::new(false),
             tasks: Written("no such folder".into()),
         }
@@ -2710,6 +2785,33 @@ mod tests {
         assert!(!h.continue_args().contains(&"--model".to_string()));
         // Over: a chat as any other.
         assert!(matches!(h.take_turn(&Value::Null), Turn::Runs) && h.work().is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn whoever_may_not_work_under_the_next_login_ends_first() {
+        let dir = test_dir("login");
+        let closed = Closed::default();
+        let h = Arc::new_cyclic(|me| Host {
+            policy: Box::new(closed.clone()),
+            bounds: dir.clone(),
+            me: me.clone(),
+            ..host(Options::default())
+        });
+        let asked = |h: &Host| {
+            h.login_changes("claude:next");
+            let all = events(h);
+            let is = |e: &&Value| e[deck_agent::ASKED] == "claude:next";
+            all.iter().filter(is).count()
+        };
+        // Nothing binds it: it goes on, and says so.
+        h.may_start();
+        assert!(asked(&h) == 1 && !h.is_withheld());
+        // Bound, and the next account may not have it.
+        bound::raise(&dir, "sid", Some(Class::Private), &[]).unwrap();
+        h.may_start();
+        closed.0.store(true, Ordering::Relaxed);
+        assert!(asked(&h) == 2 && h.is_withheld());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

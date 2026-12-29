@@ -16,7 +16,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use deck_agent::provider::catalog::{self, File, List, Set, Shown};
-use deck_agent::provider::{Able, Ask, Billing, Probe, ProbeEnv, Ran, CLAUDE};
+use deck_agent::provider::{Able, Ask, Billing, Probe, ProbeEnv, Ran, CLAUDE, CODEX, GEMINI};
 use serde_json::Value;
 
 use super::opt_in::{unknown, Refused};
@@ -50,6 +50,9 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             // Another program may answer now.
             looked().probes.remove(&set.provider);
             file
+        }
+        "accounts" | "signin.start" | "signin.status" | "signin.cancel" | "signout" => {
+            return super::accounts::provider_method(method, params);
         }
         _ => return Err(unknown("deck.providers.", method)),
     };
@@ -93,11 +96,20 @@ fn shown(file: &File, id: &str) -> Shown {
 }
 
 fn look(id: &str, program: Option<PathBuf>) -> Option<Probe> {
+    // Those whose accounts are kept here: a look at each of them.
+    if let Some(name) = [(CODEX, "codex"), (GEMINI, "agy")]
+        .iter()
+        .find_map(|(p, name)| (*p == id).then_some(name))
+    {
+        let program = program.unwrap_or_else(|| super::accounts::program(id, name));
+        let run = |ask: &Ask, home: Option<&std::path::Path>| ran(&program, ask, home);
+        return super::accounts::look(id, &program, &run);
+    }
     let program = program.unwrap_or_else(|| match id {
         CLAUDE => super::ask::claude().unwrap_or(CLAUDE).into(),
         other => other.into(),
     });
-    let run = |ask: &Ask| ran(&program, ask);
+    let run = |ask: &Ask| ran(&program, ask, None);
     Some(catalog::adapter(id)?.probe(&ProbeEnv {
         program: program.clone(),
         home: None,
@@ -106,8 +118,13 @@ fn look(id: &str, program: Option<PathBuf>) -> Option<Probe> {
     }))
 }
 
-/// Runs the program for one look, and ends it with all it started.
-fn ran(program: &std::path::Path, ask: &Ask) -> Result<Ran, String> {
+/// Runs the program for one look, and ends it with all it started. `home`: the
+/// folder with the login it is to use.
+fn ran(
+    program: &std::path::Path,
+    ask: &Ask,
+    home: Option<&std::path::Path>,
+) -> Result<Ran, String> {
     let until = Instant::now() + Duration::from_millis(ask.within_ms);
     let mut command = crate::noninteractive_process::command(program);
     command
@@ -120,6 +137,9 @@ fn ran(program: &std::path::Path, ask: &Ask) -> Result<Ran, String> {
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR);
     for var in deck_agent::meter::PROVIDER_ENV {
         command.env_remove(var);
+    }
+    if let Some(home) = home {
+        command.env("CODEX_HOME", home);
     }
     crate::platform::configure_status_command(&mut command);
     let mut child = command.spawn().map_err(|e| e.to_string())?;

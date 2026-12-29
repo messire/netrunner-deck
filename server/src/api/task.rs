@@ -38,7 +38,7 @@ pub(crate) static BOOK: OnceLock<&'static dyn Book> = OnceLock::new();
 /// is looked at again, once.
 pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
 
-fn on() -> bool {
+pub(crate) fn on() -> bool {
     let path = crate::config::config_dir().join("orchestra.json");
     deck_work::tasks_on(std::fs::read_to_string(path).ok().as_deref())
 }

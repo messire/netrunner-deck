@@ -290,6 +290,9 @@ pub mod proto {
     }
 }
 
+/// Of a `deck_host` row: the account that [`Op::LoginChanges`] asked about.
+pub const ASKED: &str = "asked";
+
 /// One operation a client asks the host to perform (the server forwards
 /// these over the host's inbox, one JSON line each).
 #[derive(Debug, Clone, PartialEq)]
@@ -333,6 +336,12 @@ pub enum Op {
         task: String,
         n: u32,
         end: bool,
+    },
+    /// The machine's login is about to become `account`: a program that may
+    /// not go on under it ends now. Answered by a `deck_host` row with
+    /// [`ASKED`], when none runs that may not.
+    LoginChanges {
+        account: String,
     },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
@@ -478,6 +487,9 @@ impl Op {
                 n: params["n"].as_u64().ok_or("n is required")? as u32,
                 end: params["end"] == true,
             }),
+            "login_changes" => Ok(Op::LoginChanges {
+                account: text("account").ok_or("account is required")?,
+            }),
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
             "leave" => Ok(Op::Leave {
@@ -522,6 +534,7 @@ impl Op {
             Op::Attempt { task, n, end } => {
                 json!({ "op": "attempt", "task": task, "n": n, "end": end })
             }
+            Op::LoginChanges { account } => json!({ "op": "login_changes", "account": account }),
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
             Op::Leave { go_on, claude_ms } => {
@@ -596,6 +609,7 @@ impl Op {
             Op::Resume { .. }
             | Op::Rewind { .. }
             | Op::Attempt { .. }
+            | Op::LoginChanges { .. }
             | Op::Restart
             | Op::Upgrade
             | Op::Leave { .. }

@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::{claude, demo};
+use super::{claude, codex, demo, gemini};
 use super::{
     Abilities, Ability, Able, Adapter, Billing, Model, Probe, CLAUDE, CODEX, DEMO, GEMINI,
 };
@@ -21,6 +21,8 @@ const FILE: &str = "providers.json";
 pub fn adapter(provider: &str) -> Option<Box<dyn Adapter>> {
     Some(match provider {
         CLAUDE => Box::new(claude::Claude::default()),
+        CODEX => Box::new(codex::Codex::default()),
+        GEMINI => Box::new(gemini::Gemini::default()),
         DEMO => Box::new(demo::Demo::default()),
         _ => return None,
     })
@@ -30,6 +32,8 @@ pub fn adapter(provider: &str) -> Option<Box<dyn Adapter>> {
 pub fn can(provider: &str) -> Abilities {
     match provider {
         CLAUDE => claude::can(),
+        CODEX => codex::can(),
+        GEMINI => gemini::can(),
         DEMO => demo::can(),
         _ => Abilities::default(),
     }
