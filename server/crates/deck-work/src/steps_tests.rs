@@ -126,9 +126,8 @@ impl Here {
     fn turn(&self, now: u64) -> (Vec<String>, Vec<String>) {
         let mut rests = Rests::open(&self.dir.0.join("rests.json"));
         let d = self.desk(now);
-        let t = d
-            .turn(&self.room, &self.node, route, &mut rests, false)
-            .unwrap();
+        let t = d.turn(&self.room, &self.node, route, &mut rests, false);
+        assert_eq!(t.error, None);
         let own = |t: &Task| t.id.strip_prefix("t/").unwrap().to_string();
         for b in &t.begun {
             d.up(&b.id, b.attempt.as_ref().unwrap().n).unwrap();
@@ -418,4 +417,80 @@ fn a_plan_cut_by_the_end_of_the_server_is_whole_at_the_next_look() {
     assert!(begin("t/a").is_err());
     assert!(h.turn(NOW).0.is_empty());
     assert!(h.step("b").wait.unwrap().what.contains("a is cancelled"));
+}
+
+#[test]
+fn a_step_that_is_held_again_and_again_is_told_once_an_attempt() {
+    let h = Here::new(Limits::default());
+    h.plan(NOW, of(vec![step("a", &[])])).unwrap();
+    h.turn(NOW);
+    let held = |n: u32, at: u64| {
+        let mut t = h.step("a");
+        t.attempt.as_mut().unwrap().n = n;
+        t.moved_ms = at;
+        h.desk(at).held(&mut t, On::Tree, format!("looked at {at}"));
+        t.moved_ms = at;
+        h.tasks.put(&t).unwrap();
+        let d = h.desk(at);
+        let told = d.to_tell().unwrap();
+        told.iter().for_each(|t| d.was_told(t));
+        told.len()
+    };
+    assert_eq!(held(1, NOW), 1);
+    assert_eq!((held(1, NOW + MIN), held(1, NOW + 2 * MIN)), (0, 0));
+    assert_eq!(held(2, NOW + 3 * MIN), 1);
+}
+
+/// `build`, and `check` that must say yes to it. (Put there by hand: a plan
+/// with a review asks for a repository.)
+fn reviewed(h: &Here, limits: Limits) {
+    let check = Step {
+        review: Some(crate::plan::ReviewOf {
+            of: "build".into(),
+            required: true,
+        }),
+        ..step("check", &[])
+    };
+    let mut t = h.tasks.get(ID).unwrap();
+    t.plan = Some(Plan {
+        limits,
+        ..of(vec![step("build", &[]), check])
+    });
+    t.children = vec!["t/build".into(), "t/check".into()];
+    h.tasks.put(&t).unwrap();
+    assert_eq!(h.turn(NOW).0, words(&["build"]));
+    h.done(NOW, "build");
+}
+
+#[test]
+fn a_reviewer_that_is_given_up_leaves_the_word_to_the_owner() {
+    let h = Here::new(Limits::default());
+    reviewed(&h, Limits::default());
+    assert_eq!(h.turn(NOW + 1).0, words(&["check"]));
+    assert_eq!(h.step("build").at, At::Waiting);
+    h.desk(NOW + 2).cancel("t/check", None, &main()).unwrap();
+    h.turn(NOW + 3);
+    let build = h.step("build");
+    assert_eq!((build.at, build.wait.unwrap().on), (At::Held, On::User));
+    let told = h.desk(NOW + 3).to_tell().unwrap();
+    assert!(told.iter().any(|t| t.step == "t/build"), "{told:?}");
+    h.done(NOW + 4, "build");
+    assert_eq!(h.step("build").at, At::Done);
+}
+
+#[test]
+fn no_more_rounds_of_a_review_than_the_plan_may_spend() {
+    let h = Here::new(Limits::default());
+    let tokens = Some(100);
+    reviewed(
+        &h,
+        Limits {
+            tokens,
+            ..Default::default()
+        },
+    );
+    h.node.spent.borrow_mut().insert("t/build".into(), 100);
+    assert!(h.turn(NOW + 1).0.is_empty());
+    let check = h.step("check");
+    assert_eq!((check.at, check.wait.unwrap().on), (At::Held, On::Limit));
 }

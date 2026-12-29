@@ -9,6 +9,7 @@ use deck_constructs::turn::At;
 
 use crate::desk::{By, Desk, Refused};
 use crate::plan::{check, Plan, Problem, Step};
+use crate::review::required;
 use crate::task::{Limits, On, StoreError, Task, Wait};
 use crate::wait::{works, Node};
 
@@ -205,8 +206,8 @@ impl Desk<'_> {
 
     /// What the plans and limits ask for now: steps whose turn has come are
     /// free to begin, what has spent its part is held, what stands still has
-    /// failed. The answer: whose programs are to be ended.
-    pub(crate) fn steps(&self, node: &dyn Node) -> Result<Vec<Task>, Refused> {
+    /// failed. `ended`: whose programs are to be ended.
+    pub(crate) fn steps(&self, node: &dyn Node, ended: &mut Vec<Task>) -> Result<(), Refused> {
         let all = self.tasks.all().map_err(crate::desk::refused)?;
         for t in all.iter().filter(|t| !t.at.over()) {
             self.grow(t)?;
@@ -242,9 +243,18 @@ impl Desk<'_> {
                 }
             }
         }
-        let mut ended = Vec::new();
         for t in all.iter().filter(|t| !t.at.over()) {
             let mut new = t.clone();
+            let up = t.parent.as_deref().and_then(|p| by_id.get(p));
+            if t.wait.as_ref().is_some_and(|w| w.on == On::Review) {
+                let by = up.and_then(|up| by_id.get(&*child(up, &required(up, t)?.id)));
+                if by.is_none_or(|by| by.at == At::Cancelled) {
+                    let what = "its reviewer was given up: say whether it is done";
+                    self.held(&mut new, On::User, what.into());
+                    self.put(&new)?;
+                    continue;
+                }
+            }
             if let Some((at, on, what)) = stop.remove(&*t.id) {
                 // Held for something else already, it begins nothing either.
                 let reviewed = t.wait.as_ref().is_some_and(|w| w.on == On::Review);
@@ -270,7 +280,6 @@ impl Desk<'_> {
             let Some(step) = step_of(&by_id, t).filter(|_| waits) else {
                 continue;
             };
-            let up = t.parent.as_deref().and_then(|p| by_id.get(p));
             let up = up.expect("it has a step");
             let open: Vec<(&str, At)> = comes_after(step)
                 .into_iter()
@@ -291,7 +300,7 @@ impl Desk<'_> {
             }
             self.put(&new)?;
         }
-        Ok(ended)
+        Ok(())
     }
 
     /// What the owners of steps were not told yet. After it was sent:
@@ -310,7 +319,11 @@ impl Desk<'_> {
         };
         let told = all.iter().filter(|t| matches!(t.at, At::Held | At::Failed));
         let told = told.filter_map(|t| {
-            let event = format!("{}/told/{}", t.id, t.moved_ms);
+            // One that is looked at again and again is told once.
+            let n = t.attempt.as_ref().map_or(0, |a| a.n);
+            let on = serde_json::json!(t.wait.as_ref().map(|w| w.on));
+            let on = on.as_str().unwrap_or("");
+            let event = format!("{}/told/a{n}/{}/{on}", t.id, t.at.word());
             let why = t.wait.as_ref().map_or("", |w| &w.what);
             Some(Told {
                 step: t.id.clone(),

@@ -115,7 +115,9 @@ fn turn(
     news: bool,
 ) -> Vec<(String, String)> {
     let d = desk(tasks, now);
-    let begun = d.turn(room, ways, route, rests, news).unwrap().begun;
+    let t = d.turn(room, ways, route, rests, news);
+    assert_eq!(t.error, None);
+    let begun = t.begun;
     let up = |t: Task| {
         let a = t.attempt.unwrap();
         assert_eq!(t.at, At::Starting);
@@ -214,10 +216,7 @@ fn used_up_restart_and_reset_make_one_attempt() {
     d.stopped(&mut rests, "t", 2, "lost", None).unwrap();
     let d = desk(&tasks, until + 20 * MIN);
     assert_eq!(
-        d.turn(&room, &ways, route, &mut rests, false)
-            .unwrap()
-            .begun
-            .len(),
+        d.turn(&room, &ways, route, &mut rests, false).begun.len(),
         1
     );
     drop(tasks);
@@ -298,19 +297,21 @@ fn it_changes_hands_three_times_an_hour_and_a_new_server_counts_on() {
         assert_ne!(begun[0].1, last);
         last = begun[0].1.clone();
         let d = desk(&tasks, now);
-        let until = Some(now + 20 * MIN);
+        let until = now + 20 * MIN;
         // Only where it was is used up at the next look.
         for p in ["claude", "codex"] {
             let used = n < 4 && p == last;
             ways.set(p, |c| {
                 c.limit = if used {
-                    Limit::UsedUp { until_ms: until }
+                    Limit::UsedUp {
+                        until_ms: Some(until),
+                    }
                 } else {
                     Limit::HasRoom
                 }
             });
         }
-        d.stopped(&mut rests, "t", n, "limit", until).unwrap();
+        d.stopped(&mut rests, "t", n, "limit", Some(until)).unwrap();
         now += MIN;
         if n < 4 {
             continue;
@@ -319,8 +320,8 @@ fn it_changes_hands_three_times_an_hour_and_a_new_server_counts_on() {
         // The other one has room, and it waits for its own.
         assert!(turn(&tasks, &room, &ways, &mut rests, now, false).is_empty());
         let t = tasks.get("t").unwrap();
-        assert_eq!((t.at, t.wait.unwrap().until_ms), (At::Waiting, until));
-        let begun = turn(&tasks, &room, &ways, &mut rests, until.unwrap(), false);
+        assert_eq!((t.at, t.wait.unwrap().until_ms), (At::Waiting, Some(until)));
+        let begun = turn(&tasks, &room, &ways, &mut rests, until, false);
         assert_eq!(begun, went("t", &last));
     }
 }
@@ -493,6 +494,7 @@ fn every_attempt_that_ended_is_seen_once() {
         task: "t".into(),
         n,
         cut,
+        stop: false,
     };
     let mut ends = Ends::default();
     let mut look = |t: Task| ends.look(&[t], NOW);
@@ -511,4 +513,144 @@ fn every_attempt_that_ended_is_seen_once() {
     assert_eq!(next.look(&[task(2, false, At::Done)], NOW), done);
     let old = Ends::default().look(&[task(2, false, At::Done)], NOW + 2 * LONG_OVER_MS);
     assert_eq!(old, (vec![], vec![]));
+}
+
+/// The disk is full for this one.
+struct FullFor<'a>(&'a MemoryTasks, &'a str);
+impl Tasks for FullFor<'_> {
+    fn all(&self) -> Result<Vec<Task>, crate::task::StoreError> {
+        self.0.all()
+    }
+    fn get(&self, id: &str) -> Result<Task, crate::task::StoreError> {
+        self.0.get(id)
+    }
+    fn put(&self, task: &Task) -> Result<Task, crate::task::StoreError> {
+        if task.id == self.1 {
+            return Err(crate::task::StoreError::Disk("no space left".into()));
+        }
+        self.0.put(task)
+    }
+}
+
+#[test]
+fn what_began_before_the_disk_was_full_begins() {
+    let (tasks, dir, room) = (MemoryTasks::default(), dir(), FakeRoom::of(9));
+    let mut rests = Rests::open(&dir.0.join("rests.json"));
+    let ways = Ways::of(&[("claude", Limit::HasRoom)]);
+    open(&tasks, "a", "/a");
+    open(&tasks, "b", "/b");
+    let full = FullFor(&tasks, "b");
+    let turn = desk(&full, NOW).turn(&room, &ways, route, &mut rests, false);
+    assert_eq!(turn.error.unwrap().0, "disk");
+    let begun: Vec<&str> = turn.begun.iter().map(|t| &*t.id).collect();
+    assert_eq!(begun, ["a"]);
+}
+
+#[test]
+fn a_folder_is_not_given_away_while_something_of_the_one_before_runs() {
+    let (tasks, dir, room) = (MemoryTasks::default(), dir(), FakeRoom::of(9));
+    let mut rests = Rests::open(&dir.0.join("rests.json"));
+    let ways = Ways::of(&[("claude", Limit::HasRoom)]);
+    open(&tasks, "t", "/w");
+    turn(&tasks, &room, &ways, &mut rests, NOW, false);
+    open(&tasks, "next", "/w");
+    let d = desk(&tasks, NOW);
+    d.cut("t", 1, "the program went", None).unwrap();
+    *ways.1.borrow_mut() = Left::Runs(1);
+    // Also for a server that has just started, whose room knows nobody.
+    for (room, at) in [(&room, NOW), (&room, NOW + 1), (&FakeRoom::of(9), NOW + 2)] {
+        assert!(turn(&tasks, room, &ways, &mut rests, at, false).is_empty());
+        let wait = tasks.get("next").unwrap().wait.unwrap();
+        assert_eq!((wait.on, wait.what.contains("task/t")), (On::Room, true));
+    }
+    *ways.1.borrow_mut() = Left::Gone;
+    let begun = turn(&tasks, &room, &ways, &mut rests, NOW + MIN, false);
+    assert_eq!(begun, went("t", "claude"));
+}
+
+#[test]
+fn a_step_does_not_wait_for_the_one_that_waits_for_it() {
+    let (tasks, dir, room) = (MemoryTasks::default(), dir(), FakeRoom::of(9));
+    let mut rests = Rests::open(&dir.0.join("rests.json"));
+    // Of what is not known one works at a time.
+    let ways = Ways::of(&[("claude", Limit::NotKnown)]);
+    open(&tasks, "m", "/m");
+    let begun = turn(&tasks, &room, &ways, &mut rests, NOW, false);
+    assert_eq!(begun, went("m", "claude"));
+    let mut step = open(&tasks, "s", "/s");
+    (step.id, step.rev, step.parent) = ("m/s".into(), 0, Some("m".into()));
+    tasks.put(&step).unwrap();
+    let begun = turn(&tasks, &room, &ways, &mut rests, NOW + 60 * MIN, false);
+    // `s` beside it is no step of `m`.
+    assert_eq!(begun, went("m/s", "claude"));
+}
+
+#[test]
+fn what_is_left_of_an_attempt_that_was_cut_is_ended_also_after_a_restart() {
+    let task = |at: At, on: Option<On>, unmarked| Task {
+        id: "t".into(),
+        at,
+        moved_ms: NOW,
+        wait: on.map(|on| Wait {
+            on,
+            what: String::new(),
+            until_ms: None,
+            looks: 0,
+        }),
+        attempt: Some(crate::task::Attempt {
+            n: 1,
+            ended_ms: Some(NOW),
+            unmarked,
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    // What a server that was killed right after its write left on disk.
+    let stops = |t: Task| Ends::default().look(&[t], NOW).0[0].stop;
+    assert!(stops(task(At::Interrupted, None, false)));
+    assert!(stops(task(At::Held, Some(On::Limit), false)));
+    assert!(stops(task(At::Failed, Some(On::User), false)));
+    assert!(stops(task(At::Cancelled, None, false)));
+    // The user's own chat, and who has said its word and ends by itself.
+    assert!(!stops(task(At::Cancelled, None, true)));
+    assert!(!stops(task(At::Done, None, false)));
+    assert!(!stops(task(At::Waiting, Some(On::Review), false)));
+}
+
+#[test]
+fn only_what_computes_moves() {
+    let mut still = Still::default();
+    let mut busy = 500;
+    let mut at = |ms: u64, more: u64| {
+        busy += more;
+        still.since("t/a1", busy, NOW + ms) - NOW
+    };
+    assert_eq!(at(0, 0), 0);
+    // It wakes up now and then: 20 ms in 5 s.
+    assert_eq!(at(5_000, 20), 0);
+    assert_eq!(at(10_000, 20), 0);
+    // Too soon to say; it is not lost.
+    assert_eq!(at(10_500, 300), 0);
+    assert_eq!(at(15_000, 0), 15_000);
+    assert_eq!(at(20_000, 0), 15_000);
+    assert_eq!(still.since("t/a2", 0, NOW + 20_000), NOW + 20_000);
+}
+
+#[test]
+fn calls_count_until_their_turn_is_told() {
+    let mut calls = Calls::new();
+    let call = |id: &str| serde_json::json!({ "type": "assistant", "message": { "id": id } });
+    // One call comes in several rows.
+    for id in ["m1", "m1", "sub", "m1"] {
+        calls.heard("s", &call(id));
+    }
+    calls.heard("other", &call("m1"));
+    assert_eq!(calls.of(["s", "before"].into_iter()), 2);
+    calls.heard("s", &serde_json::json!({ "type": "result" }));
+    assert_eq!(calls.of(["s"].into_iter()), 0);
+
+    let spent = |tokens, calls| Spent { tokens, calls }.tokens();
+    assert_eq!(spent(None, 2), 2 * crate::steps::CALL_TOKENS);
+    assert_eq!(spent(Some(70_000), 1), 70_000 + crate::steps::CALL_TOKENS);
+    assert_eq!(spent(Some(70_000), 0), 70_000);
 }

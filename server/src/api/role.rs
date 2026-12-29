@@ -4,8 +4,10 @@
 //! The methods are in `deck_work::api`, a sample of each reply in
 //! `server/fixtures/orch`.
 
+use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
+use deck_catalog::item::Resolved;
 use deck_catalog::ops::{Agent, By};
 use deck_catalog::{builtin, Disk};
 use deck_work::task::{read_mark, Task};
@@ -30,7 +32,28 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
     let reply = deck_catalog::ops::call(catalogue(), method, params, &by, &used_by, now_ms());
     match reply {
         None => Err(unknown("deck.role.", method)),
-        Some(r) => r.map_err(|e| (e.code(), e.to_string())),
+        Some(r) => {
+            let r = r.map_err(|e| (e.code(), e.to_string()))?;
+            if !matches!(method, "list" | "show" | "diff" | "export") {
+                // Who waits for a role that was not there is looked at again.
+                super::task::NEWS.store(true, Ordering::Relaxed);
+            }
+            Ok(r)
+        }
+    }
+}
+
+/// The role `id` for this task or its steps, and the task it is taken from: one that an agent made counts
+/// in the task it was made in, and in the steps of that.
+pub(crate) fn assigned<'a>(id: &str, task: &'a Task) -> Result<(Resolved, &'a str), String> {
+    let project = super::harness::key_of(&task.cwd);
+    let mut of = task.id.as_str();
+    loop {
+        let found = deck_catalog::resolve::assign(catalogue(), id, Some(of), project.as_deref());
+        match (found, of.rsplit_once('/')) {
+            (Err(_), Some((up, _))) => of = up,
+            (found, _) => return found.map(|r| (r, of)).map_err(|e| e.to_string()),
+        }
     }
 }
 

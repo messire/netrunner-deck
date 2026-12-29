@@ -1738,6 +1738,11 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
     continued
 }
 
+/// The limit cut Claude's turns, and there is no other account for them.
+pub(crate) fn no_account(until_ms: Option<u64>) {
+    hands::no_account(until_ms);
+}
+
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
     kept(|reg| operate(reg, method, pane_id, params))
 }
@@ -2240,6 +2245,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     // (What a host took over says nothing about the login it runs on.)
     let ours = deck_agent::handover::origin(&msg).is_none();
+    hands::heard(pane_id, &msg, ours);
     let refusal = ours
         .then(|| agent.login.observe(seq, &msg, &agent.tracker.meter))
         .flatten();

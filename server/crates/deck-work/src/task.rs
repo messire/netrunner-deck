@@ -78,6 +78,9 @@ pub struct Task {
     /// So long its attempts worked, but for the one of now.
     #[serde(skip_serializing_if = "is_none")]
     pub worked_ms: u64,
+    /// The sessions of its attempts that ended: whose tokens count as its own.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sessions: Vec<String>,
     /// How it ended, in the owner's words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
@@ -196,6 +199,13 @@ fn is_none(n: &u64) -> bool {
 }
 
 impl Task {
+    /// The sessions of all its attempts, each once.
+    pub fn all_sessions(&self) -> std::collections::BTreeSet<&str> {
+        let now = self.attempt.iter().map(|a| &a.session);
+        let all = self.sessions.iter().chain(now).map(String::as_str);
+        all.filter(|s| !s.is_empty()).collect()
+    }
+
     /// As it leaves the server: without the token.
     pub fn shown(&self) -> Task {
         let mut t = self.clone();
