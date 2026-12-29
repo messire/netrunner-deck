@@ -359,6 +359,38 @@ export function buildWording(t: Terms) {
       cut: (n: number) => `the first ${n} rows`,
     },
 
+    /** Whom work can run on (#142): the providers of a node and their sign-ins. */
+    providers: {
+      title: "PROVIDERS",
+      about: `on whose models this ${node} can work`,
+      yes: "yes", no: (why: string) => `no: ${why}`, unknown: "not known",
+      ready: "READY", off: "OFF", notInstalled: "NOT INSTALLED", notUsable: "NOT USABLE", signedOut: "SIGNED OUT",
+      installHint: (version: string | null) => `Install its program on the machine of this ${node}${version ? `, version ${version} or newer` : ""}.`,
+      use: (title: string, name: string) => `use ${title} on ${name}`,
+      pays: "PAID BY", models: "MODELS", cannot: "CANNOT",
+      billing: { confirmed: "SUBSCRIPTION", local: "COSTS NOTHING", unknown: "NOT KNOWN", refused: "MAY COST EXTRA" } as Record<"confirmed" | "local" | "unknown" | "refused", string>,
+      billingHint: {
+        confirmed: "work may start by itself", local: "work may start by itself",
+        unknown: "nobody knows who pays: work starts only when you start it", refused: "a key, or credits beyond the plan: work starts only when you start it",
+      } as Record<"confirmed" | "local" | "unknown" | "refused", string>,
+      abilities: {
+        approvals: "ask before a call", interrupt: "be interrupted", steer: "take words in mid-turn", resume: "go on after a break", rewind: "go back in a talk", model: "change its model",
+        mode: "change its mode", images: "read pictures", usage: "tell its usage", limits: "tell its limits", bound: "be held to a data class", kit: "take a chosen kit",
+      } as Record<string, string>,
+      noModels: "none named yet", usual: "the usual one", context: (n: string) => `${n} tokens`, noImages: "no pictures",
+      hasRoom: "has room", usedUp: "used up", limitUnknown: "how much is left is not known",
+      until: (when: string, left: string) => `until ${when} (${left})`,
+      resets: "until it starts anew",
+      signOut: "SIGN OUT", sure: "SURE?",
+      stale: (why: string) => `Not up to date: ${why}`,
+      signIn: {
+        title: (name: string) => `SIGN IN TO ${name.toUpperCase()}`,
+        intro: (name: string) => `The program of ${name} signs in on that machine and keeps it there. Deck sees no password.`,
+        go: "SIGN IN", starting: "ONE MOMENT…", page: "The page opened in your browser. Sign in there; Deck goes on by itself.", code: "The page opened in your browser. Enter this code there; Deck goes on by itself.",
+        copyCode: "COPY CODE", copyLink: "COPY ADDRESS", waiting: "open until you finish there", expired: "The time for this ran out. Start again.", failed: "The sign-in did not finish.",
+      },
+    },
+
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
       none: `▞ NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,

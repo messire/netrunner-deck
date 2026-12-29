@@ -15,6 +15,7 @@ import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
+import { isOrch, orchScene } from "./standin-orch";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -144,6 +145,8 @@ const fake = (() => {
   // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
   const usageKinds = q.get("telemetry") ?? "";
   const usage = telemetryScene(usageKinds);
+  // `?orch=on`: a deck-server with the parts of ADR 0018 (src/standin-orch.ts); without it they are unknown.
+  const orchestrated = q.has("orch") ? orchScene(q.get("orch")!) : null;
   if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
     ...n, kind: "deck-server", address: `${n.name}.sock`, connected: true, manual: false, found: true, new: false,
     status: usageKinds.split(",").includes("offline") && i === 2 ? { state: "offline", error: "no answer within 20s" } : { ...online },
@@ -534,6 +537,10 @@ const fake = (() => {
         if (m.startsWith("deck.construct.")) {
           if (!botScene) throw new Error("invalid request: unknown variant");
           return botScene(String(args.server), m, p);
+        }
+        if (isOrch(m)) {
+          if (!orchestrated || args.server !== "deck-server/try") throw new Error(`the server refused ${m}: unknown_method: unknown method ${m}`);
+          return orchestrated(m, p);
         }
         // `?persona=1`: a node with the Slack plugins; `persona=late`: the model does not answer in time.
         if (q.has("persona") && (m === "plugin.list" || m === "plugin.log.list" || m.startsWith("deck.persona."))) {

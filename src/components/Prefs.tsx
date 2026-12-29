@@ -4,6 +4,7 @@ import Reveal from "./Reveal";
 import { api } from "../api";
 import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, type Probed, type ServerView, type ServersView } from "../servers";
 import AddHostDialog from "./AddHostDialog";
+import Providers from "./Providers";
 import Connections from "./Connections";
 import Ice from "./Ice";
 import Cyberware from "./Cyberware";
@@ -328,6 +329,7 @@ export default function Prefs(p: {
                       </div>
                     </Show>
                   </Show>
+                  <Show when={pg.reachable}><Providers node={pg.id} name={pg.name} /></Show>
                 </NodeSection>
               );
             }}</For>

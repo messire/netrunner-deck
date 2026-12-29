@@ -1,0 +1,20 @@
+/* The screens of ADR 0018 (#142): providers, tasks, the catalogue. Tokens only, as everywhere (docs/theming.md); the lists, cards and facts read the bots' rules (.ct-*, .dc-*). */
+.pv{display:flex;flex-direction:column;gap:10px;margin:12px 0 4px;max-width:760px}
+.pv-h{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;min-width:0}
+.pv-h .sp{flex:1}
+.pv .lbl{font:var(--weight-strong) var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-heading);color:var(--text-label)}
+.pv-one{display:flex;flex-direction:column;align-items:stretch;gap:6px;min-width:0;padding:10px 12px;border:var(--border-hairline) solid var(--line-default);background:var(--surface-card)}
+.pv-one>.ui-btn{align-self:flex-start}
+.pv-one p{margin:0}
+.pv-one .ct-facts{margin:2px 0}
+.pv-t{font:var(--weight-strong) var(--size-name) var(--font-display);letter-spacing:var(--tracking-label);color:var(--text-accent)}
+.pv-one.off .pv-t{color:var(--text-muted)}
+.pv-accs{display:flex;flex-direction:column;gap:8px;margin:0;padding:0;list-style:none}
+.pv-accs:empty{display:none}
+.pv-acc{display:flex;flex-direction:column;gap:4px;min-width:0;padding:8px 0 2px 10px;border-left:2px solid var(--line-default)}
+.pv-n{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-highlight)}
+.pv-limit{font:var(--size-code-small) var(--font-mono);color:var(--text-default);overflow-wrap:anywhere}
+.pv-limit.bad{color:var(--text-warning)}
+.pv-bars{display:flex;flex-direction:column;gap:4px;max-width:460px}
+.pv-code{align-self:flex-start;border:0;background:none;text-align:left}
+.pv-code:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
