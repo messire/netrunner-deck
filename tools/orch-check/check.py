@@ -32,7 +32,8 @@ LEAK = {
 }
 # What a line that is ok does not say by its name.
 WHAT = {
-    "LEAK.transfer-and-sync": "keys that git does not have stay; by design committed history, uncommitted work, chosen transcripts and addresses of remotes go as they are, "
+    "LEAK.transfer-and-sync": "keys of the home folder and an ignored .env stay. Exceptions: a repository's own .claude settings travel with it, keys included: the owner's decision is open; "
+                              "by design committed history, uncommitted work, chosen transcripts and addresses of remotes go as they are, "
                               "and a secret in those goes with them",
     "LEAK.private-project": "the rules: what the policy decides and what the files have; what a server really answers is SERVER.private-project",
 }

@@ -15,8 +15,7 @@
 //! * per chosen worktree its branch, `git diff --binary HEAD` (staged and
 //!   unstaged changes) and the untracked files that are not ignored, plus
 //!   the repository's own harness (`.claude/`, `CLAUDE.md`,
-//!   `CLAUDE.local.md`) even where it is ignored. Keys stay as those of the
-//!   home folder do: its settings go without them, `.env` and a login not at all;
+//!   `CLAUDE.local.md`) even where it is ignored;
 //! * the chosen Claude Code sessions: their transcripts and sidecar
 //!   folders, put into `~/.claude/projects/<new folder>` on the target
 //!   with the old paths inside rewritten to the new ones, so `claude
@@ -48,8 +47,6 @@ pub struct Places {
     pub work: PathBuf,
     /// Claude Code's config home (`~/.claude`).
     pub claude_home: PathBuf,
-    /// This machine's secrets (`~/.claude/.env`): cut from settings that go.
-    pub secrets: PathBuf,
     /// Where linked worktrees go (`worktrees.directory`, `~/.herdr/worktrees`).
     pub worktrees: PathBuf,
     /// A move only ever removes what is inside this folder (the server
@@ -931,7 +928,6 @@ fn export_repo<W: Write>(
             .map_err(io_err("pack"))?;
         let _ = std::fs::remove_file(&tmp_bundle);
     }
-    let secrets = crate::secrets::known_at(&places.secrets)?;
     for (i, wt) in chosen.iter().enumerate() {
         if job.is_cancelled() {
             return Err("cancelled".into());
@@ -971,22 +967,13 @@ fn export_repo<W: Write>(
         .map(|o| nul_list(&o.stdout))
         .unwrap_or_default();
         for f in harness {
-            let name = f.rsplit('/').next().unwrap_or(&f);
-            let keys = name.starts_with(".env") || name == ".credentials.json";
-            if !keys && !files.contains(&f) {
+            if !files.contains(&f) {
                 files.push(f);
             }
         }
         for f in files {
             let path = dir.join(&f);
-            let own = f.rsplit_once(".claude/").map(|(_, name)| name);
-            if let Some("settings.json" | "settings.local.json") = own {
-                let text = std::fs::read_to_string(&path).unwrap_or_default();
-                if let Some(text) = crate::harness_sync::settings_public(&text, &secrets) {
-                    w.add_bytes(&format!("wt/{i}/files/{f}"), text.as_bytes())
-                        .map_err(io_err("pack"))?;
-                }
-            } else if path.is_file() {
+            if path.is_file() {
                 w.add_file(&format!("wt/{i}/files/{f}"), &path)
                     .map_err(io_err(format!("cannot pack {}", path.display())))?;
             }

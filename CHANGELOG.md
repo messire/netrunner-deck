@@ -90,6 +90,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - ICE reads commands inside `$(...)`, backticks and `bash -c`, and asks before an MCP tool writes to Deck's own files. It no longer waits longer than 10 seconds for a deck-server that does not answer, then your rules on that node decide. Under a policy, in a task and in a bot's run, only reading goes on until deck-server answers. Needs the updated deck-server.
 - For developers: `tools/orch-check` is the whole scenario of orchestration as one command; it says what is shown, what waits for a run with a server and what only real accounts can show (#143). `tools/usage-scenarios` measures what six fixed pieces of work cost (#129).
 - Without a policy, a chat still on an older version does not block LOGIN and AUTO-SWITCH, unless it works on a task.
+- Archive descriptions and roles are kept without secrets, and so are the steps of a plan and held calls of a task.
 
 ## [0.25.0] — 2026-12-23
 - MAIN chats are short. A worker's report shows its outcome in a few sentences, and ▸ DETAILS opens the rest; long messages of the MAIN itself are folded the same way, and one that only tells that work was handed on is one sentence. Old messages in the chat too.

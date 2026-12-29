@@ -27,12 +27,9 @@ fn home() -> crate::Result<PathBuf> {
 
 /// `deck.secrets.read` against `home`.
 pub fn read_in(home: &Path) -> crate::Result<Value> {
-    read_at(&env_path(home))
-}
-
-fn read_at(path: &Path) -> crate::Result<Value> {
+    let path = env_path(home);
     let shown = path.to_string_lossy().to_string();
-    match std::fs::metadata(path) {
+    match std::fs::metadata(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(json!({ "path": shown, "exists": false, "text": "" }))
         }
@@ -43,7 +40,7 @@ fn read_at(path: &Path) -> crate::Result<Value> {
         }
         Ok(_) => {}
     }
-    let bytes = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
+    let bytes = std::fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not UTF-8 text"))?;
     Ok(json!({ "path": shown, "exists": true, "text": text }))
 }
@@ -121,11 +118,7 @@ pub fn value(name: &str) -> crate::Result<String> {
 /// All that is in that file, to be cut from what leaves the machine. Of a
 /// short value only its name tells that it is a secret: `on` or `8080` are none.
 pub fn known() -> crate::Result<Known> {
-    known_at(&env_path(&home()?))
-}
-
-pub(crate) fn known_at(path: &Path) -> crate::Result<Known> {
-    let file = read_at(path)?;
+    let file = read_in(&home()?)?;
     Ok(known_in(file["text"].as_str().unwrap_or("")))
 }
 

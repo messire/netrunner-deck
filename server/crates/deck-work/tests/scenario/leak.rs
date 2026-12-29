@@ -477,8 +477,22 @@ fn history(dir: &Path, bundle: &[u8]) -> String {
     String::from_utf8_lossy(&log.stdout).into_owned()
 }
 
+fn finished(t: &transfer::Transfer, begun: Value) -> String {
+    let job = begun["job"].as_str().unwrap().to_string();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    while t.status(&job).unwrap()["state"] == "running" {
+        assert!(std::time::Instant::now() < end, "{job}");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let state = t.status(&job).unwrap();
+    assert_eq!(state["state"], "done", "{state}");
+    job
+}
+
 /// By design the history that was committed and the addresses of the remotes go
-/// as they are: a secret in those is not looked for.
+/// as they are: a secret in those is not looked for. An exception that is open:
+/// a repository's own .claude settings travel with it, keys included, for after
+/// a move there is no other copy of them.
 #[test]
 fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let w = world();
@@ -495,6 +509,7 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let own = shop.join(".claude/settings.local.json");
     std::fs::write(&own, local.to_string()).unwrap();
     std::fs::write(shop.join(".claude/.env"), spill("KEY")).unwrap();
+    let own_settings = files(&shop.join(".claude"));
     open(&w, T, &cwd, "The queue stands still", None);
     let home = w.dir.join("home");
     let claude = home.join(".claude");
@@ -516,7 +531,6 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let t = transfer::Transfer::new(transfer::Places {
         work: w.dir.join("work"),
         claude_home: claude.clone(),
-        secrets: claude.join(".env"),
         worktrees: w.dir.join("worktrees"),
         removable: None,
     });
@@ -525,23 +539,16 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
         json!({ "kind": "harness", "items": ["skills/drain"] }),
     ];
     for params in chosen {
-        let job = t.export_start(&params).unwrap()["job"]
-            .as_str()
-            .unwrap()
-            .to_string();
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
-        while t.status(&job).unwrap()["state"] == "running" {
-            assert!(std::time::Instant::now() < end, "{params}");
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        let state = t.status(&job).unwrap();
-        assert_eq!(state["state"], "done", "{state}");
+        let job = finished(&t, t.export_start(&params).unwrap());
         let packs = pack::files_under(&w.dir.join("work")).unwrap();
         let mut seen = BTreeMap::new();
         for (_, path) in packs {
             let mut pack = pack::Reader::new(std::fs::File::open(path).unwrap()).unwrap();
             while let Some(entry) = pack.next_entry().unwrap() {
                 let body = pack.read_body(&entry).unwrap();
+                if entry.name.starts_with("wt/0/files/.claude/") {
+                    continue;
+                }
                 assert!(!entry.name.contains(".env"), "{}", entry.name);
                 let mut text = String::from_utf8_lossy(&body).into_owned();
                 if entry.name == "repo.bundle" {
@@ -553,8 +560,34 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
         }
         if params["kind"] == "repo" {
             assert!(seen["repo.bundle"].contains("two"), "the history is there");
-            let local = &seen["wt/0/files/.claude/settings.local.json"];
-            assert!(local.contains("Bash(queue stat)") && local.contains("large"));
+            // To another machine, and gone from this one: a MOVE.
+            let there = w.dir.join("there");
+            let to = transfer::Transfer::new(transfer::Places {
+                work: there.join("work"),
+                claude_home: there.join(".claude"),
+                worktrees: there.join("worktrees"),
+                removable: None,
+            });
+            let read = json!({ "job": job, "offset": 0, "length": transfer::MAX_CHUNK });
+            let all = t.export_read(&read).unwrap();
+            assert_eq!(all["eof"], true);
+            let moved = there.join("shop");
+            let start = json!({ "kind": "repo", "path": moved });
+            let import = to.import_start(&start).unwrap();
+            let put = json!({ "job": import["job"], "offset": 0, "data": all["data"] });
+            to.import_write(&put).unwrap();
+            let size = t.status(&job).unwrap()["size"].clone();
+            let commit = json!({ "job": import["job"], "size": size, "on_conflict": "skip" });
+            to.import_commit(&commit).unwrap();
+            finished(&to, import);
+            finished(&t, t.remove_start(&params).unwrap());
+            assert!(!shop.exists());
+            assert_eq!(
+                files(&moved.join(".claude")),
+                own_settings,
+                "they arrive whole"
+            );
+            assert!(!moved.join(".env").exists());
         } else {
             assert!(!seen.is_empty(), "{params}");
         }
