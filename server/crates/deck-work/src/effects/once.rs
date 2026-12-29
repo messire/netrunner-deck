@@ -127,7 +127,7 @@ pub fn begin(
     })
 }
 
-fn end(
+pub(crate) fn end(
     task: &mut Task,
     state: State,
     proof: Option<&str>,

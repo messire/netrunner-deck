@@ -92,6 +92,54 @@ pub trait Hands: Send + Sync {
     }
 }
 
+/// Which attempts ended since the last look, however they did.
+#[derive(Default)]
+pub struct Ends(HashMap<String, (u32, bool)>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct End {
+    pub task: String,
+    pub n: u32,
+    /// Not in order: what it was told, the next one has to hear.
+    pub cut: bool,
+}
+
+/// What ended longer ago than this before the server started was seen by the one before.
+const LONG_OVER_MS: u64 = 24 * 3_600_000;
+
+impl Ends {
+    /// The attempts that ended, and the tasks that are over. After a restart the
+    /// last one of each once more.
+    pub fn look(&mut self, all: &[Task], now: u64) -> (Vec<End>, Vec<String>) {
+        let (mut ends, mut over) = (Vec::new(), Vec::new());
+        for t in all {
+            let last = t.attempt.as_ref().map_or(0, |a| {
+                let works = a.ended_ms.is_none();
+                a.n.saturating_sub(works.into())
+            });
+            let known = self.0.get(&t.id).copied();
+            let is = (last, t.at.over());
+            if known == Some(is) {
+                continue;
+            }
+            self.0.insert(t.id.clone(), is);
+            if known.is_none() && is.1 && t.moved_ms + LONG_OVER_MS < now {
+                continue;
+            }
+            let (had, was_over) = known.unwrap_or((last.saturating_sub(1), false));
+            ends.extend((had + 1..=last).map(|n| End {
+                task: t.id.clone(),
+                n,
+                cut: n < last || t.at != At::Done,
+            }));
+            if is.1 && !was_over {
+                over.push(t.id.clone());
+            }
+        }
+        (ends, over)
+    }
+}
+
 /// A way that refused, and until when it is left alone.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

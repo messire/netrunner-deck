@@ -530,3 +530,82 @@ fn ids_made_here_are_uuids() {
     assert_eq!(parts, [8, 4, 4, 4, 12], "{id}");
     assert_ne!(uuid(), id);
 }
+
+/// A task whose first attempt began something outside, up to `at`.
+fn begun(tasks: &MemoryTasks, up: bool) -> Task {
+    let d = desk(tasks, None);
+    let t = d.open(&wish("a"), &user(), None, None, None).unwrap();
+    let t = d.begin(&t.id, t.rev, &on("claude"), &Left::Gone).unwrap();
+    match up {
+        true => d.up(&t.id, 1).unwrap(),
+        false => t,
+    }
+}
+
+#[test]
+fn a_new_server_leaves_a_running_attempt_to_its_host_and_cuts_it_only_later() {
+    let tasks = MemoryTasks::default();
+    let t = begun(&tasks, true);
+    let d = desk(&tasks, None);
+    // Its host is about to start the program again.
+    assert!(d.loaded(|_| there(&Left::Gone, false)).unwrap().is_empty());
+    assert_eq!(d.get(&t.id).unwrap(), t);
+    assert!(d
+        .loaded(|_| there(&Left::Runs(1), false))
+        .unwrap()
+        .is_empty());
+    assert_eq!(d.get(&t.id).unwrap(), t);
+    // What cannot be told is never "gone".
+    let unknown = Left::CannotTell("x".into());
+    d.loaded(|_| there(&unknown, true)).unwrap();
+    assert_eq!(d.get(&t.id).unwrap(), t);
+    d.loaded(|_| there(&Left::Gone, true)).unwrap();
+    let cut = d.get(&t.id).unwrap();
+    assert_eq!(cut.at, At::Interrupted);
+    assert!(cut.attempt.unwrap().ended_ms.is_some());
+}
+
+#[test]
+fn a_program_that_was_never_told_its_task_is_told_by_the_next_server() {
+    let tasks = MemoryTasks::default();
+    let t = begun(&tasks, false);
+    let d = desk(&tasks, None);
+    // Also when this server dies before it said so.
+    for _ in 0..2 {
+        let untold = d.loaded(|_| there(&Left::Runs(1), false)).unwrap();
+        assert_eq!(untold, [t.clone()]);
+    }
+    d.up(&t.id, 1).unwrap();
+    assert!(d
+        .loaded(|_| there(&Left::Runs(1), true))
+        .unwrap()
+        .is_empty());
+    assert_eq!(d.get(&t.id).unwrap().at, At::Running);
+}
+
+#[test]
+fn what_a_cut_attempt_began_outside_waits_for_a_look() {
+    let tasks = MemoryTasks::default();
+    let mut t = begun(&tasks, true);
+    t.effects.push(effects::Effect {
+        id: "E1".into(),
+        state: effects::State::Begun,
+        attempt: attempt_id(&t.id, 1),
+        ..Default::default()
+    });
+    t.effects_open.push("E1".into());
+    tasks.put(&t).unwrap();
+    let d = desk(&tasks, None);
+    let t = d.cut(&t.id, 1, "the limit", None).unwrap();
+    assert_eq!(t.effects[0].state, effects::State::Unknown);
+    let said = EffectSaid {
+        id: t.id.clone(),
+        effect: "E1".into(),
+        done: true,
+        proof: "it is there".into(),
+    };
+    let t = d.effect(&said, &user()).unwrap();
+    assert_eq!(t.effects[0].state, effects::State::Done);
+    assert_eq!(t.effects[0].proof.as_deref(), Some("it is there"));
+    assert!(t.effects_open.is_empty());
+}

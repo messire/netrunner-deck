@@ -475,3 +475,40 @@ fn a_role_says_what_it_prefers_and_one_that_is_not_there_holds_the_task() {
     assert_eq!((role.id.as_str(), role.version), ("tester", 2));
     assert_eq!(tasks.get("b").unwrap().at, At::Held);
 }
+
+#[test]
+fn every_attempt_that_ended_is_seen_once() {
+    let task = |n: u32, live: bool, at: At| Task {
+        id: "t".into(),
+        at,
+        moved_ms: NOW,
+        attempt: Some(crate::task::Attempt {
+            n,
+            ended_ms: (!live).then_some(NOW),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let end = |n, cut| End {
+        task: "t".into(),
+        n,
+        cut,
+    };
+    let mut ends = Ends::default();
+    let mut look = |t: Task| ends.look(&[t], NOW);
+    assert_eq!(look(task(1, true, At::Running)), (vec![], vec![]));
+    // It ended and the next one began between two looks.
+    assert_eq!(
+        look(task(2, true, At::Starting)),
+        (vec![end(1, true)], vec![])
+    );
+    assert_eq!(look(task(2, true, At::Running)), (vec![], vec![]));
+    let done = (vec![end(2, false)], vec!["t".to_string()]);
+    assert_eq!(look(task(2, false, At::Done)), done);
+    assert_eq!(look(task(2, false, At::Done)), (vec![], vec![]));
+    // The next server: the last one once more, and not what is long over.
+    let mut next = Ends::default();
+    assert_eq!(next.look(&[task(2, false, At::Done)], NOW), done);
+    let old = Ends::default().look(&[task(2, false, At::Done)], NOW + 2 * LONG_OVER_MS);
+    assert_eq!(old, (vec![], vec![]));
+}
