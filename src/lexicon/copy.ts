@@ -174,6 +174,7 @@ export function buildWording(t: Terms) {
       mark: "BOOKMARK",
       unmark: "REMOVE BOOKMARK",
       markHint: `keep this ${run} at the top of the sidebar`,
+      closedHint: (until: string) => `kept until ${until}, back when the ${run} is restored`,
       offerHint: (name: string) => `${verbs.open.toLowerCase()} ${name}`,
       dropOffer: "dismiss",
       tabs: "tabs of this space",

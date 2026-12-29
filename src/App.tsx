@@ -284,7 +284,12 @@ export default function App() {
   const [marks, setMarksRaw] = createSignal<Bookmark[]>(loadMarks(markStore));
   const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
   const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
-  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), fullIndex())); }));
+  /** The tree of this server is what is there now: a session that is not in it is closed. */
+  const sureOf = (id: string) => !!treeOfServer(id) && !isDown(id) && !["stale", "syncing", "offline"].includes(nodes.statusOf(id)?.state ?? "");
+  const sureServers = createMemo(() => connected().map((s) => s.id).filter(sureOf).join("\n"));
+  createEffect(on([fullTree, sureServers], ([t]) => { if (t) setMarks(follow(marks(), fullIndex(), sureOf)); }));
+  /** With one server chosen, only its own. */
+  const shownMarks = createMemo(() => { const s = shown(); return s === "all" ? marks() : marks().filter((b) => serverOf(b.pane) === s); });
   const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
   /** What the sessions started by `pane` wait on: shown and answered in its chat. */
   const crewAsks = (pane: string) => crew(pane)
@@ -1434,8 +1439,9 @@ export default function App() {
         activity={activity()}
         now={mapNow()}
         gitSync={gitSync()}
-        bookmarks={marks()}
+        bookmarks={shownMarks()}
         onUnmark={toggleBookmark}
+        isOffline={isDown}
         onSelectPane={selectPane}
         onSwitchAccount={switchAccount}
         onRefreshAccounts={() => refetchAccounts()}

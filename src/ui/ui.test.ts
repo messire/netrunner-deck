@@ -271,9 +271,28 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
   it("a pane without an agent is no chat: its own status", () => {
     expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "u", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
   });
+  it("of a server that cannot be reached is told from a live one by its mark and a word (#113)", () => {
+    const t = tree("working", false);
+    const s = draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => true });
+    expect(markOf(s.match(/<i class="oc-mk[^>]*>/)![0])).toBe("u");
+    expect(s).toContain(">OFFLINE<");
+    expect(s).not.toContain("EXECUTING");
+    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · M · NODE-1 · OFFLINE");
+    expect(draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => false })).not.toContain("OFFLINE");
+  });
+  it("of a closed session stays in the list, says so and can be removed (#113)", () => {
+    const s = draw("Bookmarks", { tree: tree("idle", false), list: [{ pane: "gone", session: "s1", name: "report", closed: Date.UTC(2026, 0, 1, 12) }, { pane: "waits", session: null }], selectedPane: null, serverName: () => undefined });
+    expect(s.match(/class="bm-line"/g)).toHaveLength(1);
+    expect(s).toContain(">report<");
+    expect(s).toContain(">CLOSED<");
+    expect(s).toMatch(/title="report · CLOSED · kept until [^"]*2026[^"]*, back when the run is restored"/);
+    expect(s).toContain('aria-label="REMOVE BOOKMARK: report"');
+    expect(s).not.toMatch(/<button class="bm-it/);
+  });
   it("a new status shows on the same bookmark, not set again", () => {
     const next = tree("idle", true);
-    expect(follow(list, indexTree(next))).toBe(list);
+    const named = [{ pane: "w", session: null, name: "W" }, { pane: "sh", session: null, name: "SH" }];
+    expect(follow(named, indexTree(next))).toBe(named);
     expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["w", "f"]);
   });
 });

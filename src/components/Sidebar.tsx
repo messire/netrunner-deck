@@ -49,6 +49,8 @@ interface Props {
   selectedPane: string | null;
   /** Bookmarked sessions, and taking one off. */
   bookmarks?: Bookmark[];
+  /** Whether a server cannot be reached now: its bookmarks say so. */
+  isOffline?: (server: string) => boolean;
   onUnmark?: (paneId: string) => void;
   onSelectPane: (paneId: string) => void;
   onSwitchAccount: (number: number) => void;
@@ -330,7 +332,7 @@ export default function Sidebar(p: Props) {
 
   return (
     <aside class="side" ref={(el) => (aside = el)}>
-      <Bookmarks tree={p.tree} list={p.bookmarks ?? []} selectedPane={p.selectedPane} serverName={(id) => p.sections?.find((s) => s.id === id)?.name}
+      <Bookmarks tree={p.tree} list={p.bookmarks ?? []} selectedPane={p.selectedPane} serverName={(id) => p.sections?.find((s) => s.id === id)?.name} isOffline={p.isOffline}
         onSelect={p.onSelectPane} onRemove={(id) => p.onUnmark?.(id)} onMenu={p.onPaneMenu} />
       <section class={`spanel ${mode() !== "closed" ? "open" : ""}`}>
       <div class="plate-row">

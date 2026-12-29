@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Pane, Tree } from "./api";
-import { backTo, follow, loadMarks, paneName, revealAt, saveMarks, shownPane, toggleMark, visit } from "./nav";
+import { backTo, follow, loadMarks, paneName, revealAt, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 import { chatsOf } from "./orchestra";
 import { buildForest, indexTree } from "./tree";
 
@@ -53,29 +53,29 @@ describe("bookmarks", () => {
   it("are set and removed", () => {
     const panes = ix(pane("a", "s1"));
     const on = toggleMark([], "a", panes);
-    expect(on).toEqual([{ pane: "a", session: "s1" }]);
+    expect(on).toEqual([{ pane: "a", session: "s1", name: "tab a" }]);
     expect(toggleMark(on, "a", panes)).toEqual([]);
   });
 
   it("follow a session restored in another pane, but not its copy", () => {
-    const list = [{ pane: "a", session: "s1" }];
-    expect(follow(list, ix(pane("z", "s1")))).toEqual([{ pane: "z", session: "s1" }]);
+    const list = [{ pane: "a", session: "s1", name: "tab a" }];
+    expect(follow(list, ix(pane("z", "s1")))).toEqual([{ pane: "z", session: "s1", name: "tab z" }]);
     expect(follow(list, ix(pane("z", "s1"), pane("a", "s1")))).toBe(list);
   });
 
   it("take the new session of the same pane, and wait for one that is closed or offline", () => {
-    const list = [{ pane: "a", session: "s1" }];
-    expect(follow(list, ix(pane("a", "s2")))).toEqual([{ pane: "a", session: "s2" }]);
+    const list = [{ pane: "a", session: "s1", name: "tab a" }];
+    expect(follow(list, ix(pane("a", "s2")))).toEqual([{ pane: "a", session: "s2", name: "tab a" }]);
     expect(follow(list, ix())).toBe(list);
   });
 
   it("go to the first copy when their own pane is gone, on any server", () => {
     const list = [{ pane: "x|a", session: "s1" }, { pane: "y|a", session: "s2" }];
-    expect(follow(list, ix(pane("x|b", "s1"), pane("y|b", "s2"), pane("x|c", "s1"), pane("y|a")))).toEqual([{ pane: "x|b", session: "s1" }, { pane: "y|b", session: "s2" }]);
+    expect(follow(list, ix(pane("x|b", "s1"), pane("y|b", "s2"), pane("x|c", "s1"), pane("y|a")))).toEqual([{ pane: "x|b", session: "s1", name: "tab x|b" }, { pane: "y|b", session: "s2", name: "tab y|b" }]);
   });
 
   it("keep their order, and are one when they meet in a pane; others keep their objects", () => {
-    const list = [{ pane: "c", session: "s3" }, { pane: "a", session: "s1" }, { pane: "z", session: "s1" }, { pane: "b", session: null }];
+    const list: Bookmark[] = [{ pane: "c", session: "s3" }, { pane: "a", session: "s1" }, { pane: "z", session: "s1" }, { pane: "b", session: null }].map((b) => ({ ...b, name: `tab ${b.pane}` }));
     const next = follow(list, ix(pane("a", "s1"), pane("b"), pane("c", "s3")));
     expect(next.map((b) => b.pane)).toEqual(["c", "a", "b"]);
     expect([next[0], next[1], next[2]].map((b) => list.includes(b))).toEqual([true, true, true]);
@@ -84,7 +84,23 @@ describe("bookmarks", () => {
 
   it("of one server wait while it is offline; the others move on", () => {
     const list = [{ pane: "x|a", session: "s1" }, { pane: "y|a", session: "s2" }];
-    expect(follow(list, ix(pane("y|b", "s2")))).toEqual([list[0], { pane: "y|b", session: "s2" }]);
+    expect(follow(list, ix(pane("y|b", "s2")))).toEqual([list[0], { pane: "y|b", session: "s2", name: "tab y|b" }]);
+  });
+
+  it("of a closed session is kept for 30 days from when that was seen, and is itself again when the session is restored (#113)", () => {
+    const list = [{ pane: "x|a", session: "s1", name: "report" }, { pane: "y|a", session: "s2", name: "other" }];
+    const DAY = 86_400_000, only = (id: string) => (s: string) => s === id;
+    // y is offline: nobody knows what is closed there.
+    const shut = follow(list, ix(), only("x"), 1000);
+    expect(shut).toEqual([{ ...list[0], closed: 1000 }, list[1]]);
+    expect(follow(shut, ix(), only("x"), 1000 + 30 * DAY)).toBe(shut);
+    expect(follow(shut, ix(), only("x"), 1001 + 30 * DAY)).toEqual([list[1]]);
+    // Restored in another pane; closed again, its time begins anew.
+    const back = follow(shut, ix(pane("x|b", "s1")), only("x"), 5000);
+    expect(back[0]).toEqual({ pane: "x|b", session: "s1", name: "tab x|b" });
+    expect(follow(back, ix(), only("x"), 9000)[0].closed).toBe(9000);
+    // Taken off by hand.
+    expect(toggleMark(shut, "x|a", ix())).toEqual([list[1]]);
   });
 
   it("survive a restart and a damaged store", () => {
@@ -92,6 +108,9 @@ describe("bookmarks", () => {
     const store = { getItem: () => kept, setItem: (_: string, v: string) => { kept = v; } };
     saveMarks(store, [{ pane: "a", session: null }]);
     expect(loadMarks(store)).toEqual([{ pane: "a", session: null }]);
+    const closed = [{ pane: "a", session: "s1", name: "report", closed: 1000 }];
+    saveMarks(store, closed);
+    expect(loadMarks(store)).toEqual(closed);
     kept = "{nope";
     expect(loadMarks(store)).toEqual([]);
   });
