@@ -69,11 +69,127 @@ const SHELLS: &[&str] = &[
 ];
 const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"];
 
+/// The text with each `$(...)` and `` `...` `` taken out: in its place stands a
+/// sign (from [`TAKEN`] on) that counts them. What is in single quotes or in a
+/// here-document is text.
+fn opened(command: &str) -> (String, Vec<String>) {
+    let mut taken = Vec::new();
+    let mut out = String::new();
+    let mut at = 0;
+    while at < command.len() {
+        at = open(command, at, false, &mut out, &mut taken);
+    }
+    (out, taken)
+}
+
+const TAKEN: u32 = 0xE000;
+const TAKEN_MOST: usize = 256;
+
+/// Copies from `at` to the end, or with `inner` to the `)` that closes it.
+fn open(all: &str, mut at: usize, inner: bool, out: &mut String, taken: &mut Vec<String>) -> usize {
+    let (mut double, mut depth, mut ends) = (false, 0, Vec::<String>::new());
+    let take = |out: &mut String, taken: &mut Vec<String>, text: String| {
+        let sign = char::from_u32(TAKEN + taken.len() as u32).unwrap_or(' ');
+        out.push(sign);
+        taken.push(text);
+    };
+    while let Some(c) = all[at..].chars().next() {
+        let rest = &all[at..];
+        at += c.len_utf8();
+        match c {
+            '\\' => {
+                out.push(c);
+                let next = all[at..].chars().next();
+                out.extend(next);
+                at += next.map_or(0, char::len_utf8);
+                continue;
+            }
+            '\'' if !double => {
+                let end = all[at..].find('\'').map_or(all.len(), |i| at + i + 1);
+                out.push_str(&rest[..end + 1 - at]);
+                at = end;
+                continue;
+            }
+            '"' => double = !double,
+            '$' if all[at..].starts_with('(')
+                && !all[at..].starts_with("((")
+                && taken.len() < TAKEN_MOST =>
+            {
+                let mut text = String::new();
+                at = open(all, at + 1, true, &mut text, taken);
+                take(out, taken, text);
+                continue;
+            }
+            '`' if taken.len() < TAKEN_MOST => {
+                let end = all[at..].find('`').map_or(all.len(), |i| at + i);
+                let text = all[at..end].to_string();
+                at = (end + 1).min(all.len());
+                take(out, taken, text);
+                continue;
+            }
+            '(' if !double => depth += 1,
+            ')' if !double && depth > 0 => depth -= 1,
+            ')' if !double && inner => return at,
+            '<' if !double && rest.starts_with("<<") && !rest.starts_with("<<<") => {
+                let found = HERE.captures(rest).filter(|m| m[0].len() > 2);
+                if let Some(m) = found.filter(|m| m.get(0).is_some_and(|m| m.start() == 0)) {
+                    let word = m.iter().skip(1).flatten().next();
+                    ends.push(word.map_or("", |w| w.as_str()).into());
+                    out.push_str(&m[0]);
+                    at = at - 1 + m[0].len();
+                    continue;
+                }
+            }
+            '\n' if !double => {
+                out.push(c);
+                for end in ends.drain(..) {
+                    for line in all[at..].split_inclusive('\n') {
+                        at += line.len();
+                        out.push_str(line);
+                        if line.trim() == end {
+                            break;
+                        }
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    at
+}
+
+/// [`pipelines`], and before each those that run to make its words.
+pub(super) fn all_pipelines(command: &str) -> Vec<Pipeline> {
+    fn add(text: &str, taken: &[String], out: &mut Vec<Pipeline>) {
+        for p in pipelines(text) {
+            for c in p.parts.iter().flat_map(|part| part.chars()) {
+                let n = (c as u32).checked_sub(TAKEN).map(|n| n as usize);
+                if let Some(text) = n.and_then(|n| taken.get(n)) {
+                    add(text, taken, out);
+                }
+            }
+            out.push(p);
+        }
+    }
+    let (text, taken) = opened(command);
+    let mut out = Vec::new();
+    add(&text, &taken, &mut out);
+    out
+}
+
+/// Is a word, or a part of it, made while the command runs?
+pub(super) fn made(word: &str) -> bool {
+    let sign = |c: char| (TAKEN..TAKEN + TAKEN_MOST as u32).contains(&(c as u32));
+    word.contains('$') || word.contains(sign)
+}
+
 /// Its programs one after the other, each with its words; what is fed to one by
 /// a here-document is left out unless it is read as a program.
 pub(super) fn parts(command: &str) -> Vec<String> {
     let mut out = Vec::new();
-    for p in pipelines(command) {
+    for p in all_pipelines(command) {
         let runs = p.parts.iter().any(|x| runs_text(program(x)));
         out.extend(p.parts);
         if runs && !p.fed.is_empty() {
@@ -404,6 +520,31 @@ mod tests {
     }
 
     #[test]
+    fn what_makes_a_word_is_a_command_too() {
+        let programs = |command: &str| {
+            let all = parts(command);
+            let all = all.iter().map(|p| program(p).to_string());
+            all.filter(|p| !p.is_empty()).collect::<Vec<_>>()
+        };
+        for (command, want) in [
+            ("URL=$(gh pr create --fill)", &["gh"][..]),
+            ("x=`git push`; echo $x", &["git", "echo"]),
+            (
+                "echo \"a $(curl -s \"$(cat u)\") b\"",
+                &["cat", "curl", "echo"],
+            ),
+            ("echo '$(git push)'", &["echo"]),
+            ("echo $((1 + 2)) \\$(x)", &["echo"]),
+            (
+                "git commit -m \"$(cat <<'EOF'\nDon't `git push`) $(x)\nEOF\n)\" && ls",
+                &["cat", "git", "ls"],
+            ),
+        ] {
+            assert_eq!(programs(command), want, "{command}");
+        }
+    }
+
+    #[test]
     fn a_line_nobody_can_read_ends_too() {
         for command in [
             "",
@@ -413,8 +554,11 @@ mod tests {
             "a |& b &> c 2>&1 &",
             "\\",
             "echo \"é\\",
+            "$(",
+            "a $(b `c",
+            "'é",
         ] {
-            let _ = pipelines(command);
+            let _ = parts(command);
             assert!(!does_the_users_part("Bash", command));
         }
     }
