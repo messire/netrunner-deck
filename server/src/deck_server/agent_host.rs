@@ -218,13 +218,21 @@ struct Host {
     /// The last attempt that was ended here: no message brings it back.
     ended: Mutex<Option<(String, u32)>>,
     waiting: Mutex<HashMap<String, Call>>,
+    running: Mutex<HashMap<String, Call>>,
     /// The provider's account this chat works on, if it has several here.
     account: Mutex<Option<String>>,
     /// The model the pane was opened with is another provider's.
     moved: AtomicBool,
     /// What the server keeps of the tasks, and whether it has any.
     tasks: Written,
+    /// The user took another conversation: the attempt here goes on with it.
+    chosen: AtomicBool,
+    /// The question to the server that has no answer yet.
+    question: Mutex<Option<mpsc::Receiver<Replied>>>,
 }
+
+/// The connection and the first line of the reply.
+type Replied = io::Result<(LocalStream, String)>;
 
 struct Work {
     task: String,
@@ -308,6 +316,13 @@ impl Host {
     /// Whose the conversation on disk is.
     fn provider_of(&self, session: &str) -> String {
         session::head(&self.sessions(), session).map_or(CLAUDE.into(), |h| h.provider)
+    }
+
+    /// The chat goes on with that conversation, on the account it was on.
+    fn goes_on_with(&self, session: &str) {
+        self.set_provider(&self.provider_of(session));
+        let head = session::head(&self.sessions(), session);
+        *self.account() = head.and_then(|h| h.account);
     }
 
     /// Does what an adapter wants beside lines that are written at once. On
@@ -415,12 +430,20 @@ impl Host {
 
     /// The server hears of an attempt's call that it did not run after all.
     fn not_run(&self, call: Call) {
+        self.ended_so(call, json!({ "refused": true }));
+    }
+
+    /// The server hears how a call of an attempt ended.
+    fn ended_so(&self, call: Call, how: Value) {
         let Some(mark) = self.mark() else {
             return;
         };
-        let told = json!({ "id": "deck-agent:guard", "method": "deck.guard.ended", "params": {
-            "mark": mark, "tool_name": call.tool, "tool_input": call.input,
-            "tool_use_id": call.id, "refused": true } });
+        let mut told =
+            json!({ "id": "deck-agent:guard", "method": "deck.guard.ended", "params": how });
+        told["params"]["mark"] = json!(mark);
+        told["params"]["tool_name"] = json!(call.tool);
+        told["params"]["tool_input"] = call.input;
+        told["params"]["tool_use_id"] = json!(call.id);
         let socket = self.socket.clone();
         std::thread::spawn(move || said_to(&socket, &told));
     }
@@ -428,6 +451,41 @@ impl Host {
     /// The calls of an attempt that wait for the user, by the request's id.
     fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
         self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The calls of an attempt that were let go, by their id. Claude's own tell
+    /// their end by the hook.
+    fn running(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
+        self.running.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn goes(&self, call: &Call) {
+        if self.speaks() != CLAUDE && self.work().is_some() {
+            self.running().insert(call.id.clone(), call.clone());
+        }
+    }
+
+    /// `msg` was told: is it how a call ended, or the end of all?
+    fn calls_ended(&self, msg: &Value) {
+        let blocks = msg["message"]["content"].as_array().into_iter().flatten();
+        for block in blocks.filter(|b| b["type"] == "tool_result") {
+            let id = block["tool_use_id"].as_str().unwrap_or_default();
+            let Some(call) = self.running().remove(id) else {
+                continue;
+            };
+            let said = json!({ "is_error": block["is_error"], "stdout": block["content"] });
+            if let Some(how) = guard::ended("PostToolUse", &call.input, &said) {
+                let how = json!({ "ok": how.ok, "left": how.left, "url": how.url });
+                self.ended_so(call, how);
+            }
+        }
+        if msg["type"] == "result" || deck_agent::host_exited(msg) {
+            // What became of these nobody said.
+            let open = std::mem::take(&mut *self.running());
+            for call in open.into_values() {
+                self.ended_so(call, json!({ "left": true }));
+            }
+        }
     }
 
     /// `msg` was told, and `open` are the cards since. One that went with an
@@ -467,7 +525,10 @@ impl Host {
         let verdict = self.verdict(&call, GUARD_WITHIN);
         let mode = self.current_settings().1;
         let answer = match asks::goes(verdict.as_ref(), mode.as_deref(), &call.tool) {
-            asks::Goes::Now => provider::Answer::Allow { input: None },
+            asks::Goes::Now => {
+                self.goes(&call);
+                provider::Answer::Allow { input: None }
+            }
             asks::Goes::No(why) => {
                 // (The server may have let it go: this mode does not, or its
                 // answer came too late.)
@@ -581,6 +642,7 @@ impl Host {
         }
         let ended = msg["type"] == "result";
         self.cards_left(&msg, &open);
+        self.calls_ended(&msg);
         // (`claude` also writes a line of the user's that says it was interrupted.)
         let taken = deck_agent::is_user_turn(&msg) && msg["isReplay"] == true;
         if ended || taken {
@@ -887,15 +949,35 @@ impl Host {
         if !self.is_a_tasks() {
             return Turn::Runs;
         }
-        // (It may hang: beside this, which waits for so long.)
+        // (It may hang: beside this, which waits for so long. One at a time: the
+        // next is asked when the last has ended, whose answer may be old.)
+        let mut question = self.question.lock().unwrap_or_else(PoisonError::into_inner);
+        let hangs = |asked: &mpsc::Receiver<_>| {
+            matches!(
+                asked.recv_timeout(SAYS_WITHIN),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            )
+        };
+        if question.as_ref().is_some_and(hangs) {
+            return Turn::Unknown;
+        }
         let (tx, rx) = mpsc::channel();
         if let Some(host) = self.me.upgrade() {
             std::thread::spawn(move || tx.send(host.ask("deck.agent.attempt")));
         }
-        let said = rx.recv_timeout(SAYS_WITHIN).ok().and_then(Result::ok);
+        let said = rx.recv_timeout(SAYS_WITHIN);
+        *question = matches!(said, Err(mpsc::RecvTimeoutError::Timeout)).then_some(rx);
+        drop(question);
+        let said = said.ok().and_then(Result::ok);
         let said = said.and_then(|(_, line)| serde_json::from_str::<Value>(&line).ok());
         match said {
-            Some(said) if said.get("result").is_some() => self.take_turn(&said["result"]),
+            Some(said) if said.get("result").is_some() => {
+                let said = &said["result"];
+                if said.is_null() || said["session"] == self.session() {
+                    self.chosen.store(false, Ordering::Relaxed);
+                }
+                self.take_turn(said)
+            }
             _ => Turn::Unknown,
         }
     }
@@ -947,6 +1029,10 @@ impl Host {
             tree: Arc::new(Tree::of(&data, task, &attempt)),
         });
         drop(work);
+        // (Also if the conversation is known: this host may be a new one.)
+        if let Some(account) = word("account") {
+            *self.account() = Some(account.into());
+        }
         let Some(session) = word("session").filter(|s| deck_agent::valid_session_id(s)) else {
             return Turn::Runs;
         };
@@ -1269,6 +1355,7 @@ impl Host {
         if at.is_none() {
             // The first message was edited: nothing before it to keep.
             self.set_session(new_session_id());
+            self.chosen.store(true, Ordering::Relaxed);
         }
         self.used.store(at.is_some(), Ordering::Relaxed);
         self.stop_claude();
@@ -1291,7 +1378,7 @@ impl Host {
         let now = now_ms();
         if first {
             if let Some(session) = left.opens(self.options.resume.as_deref(), now) {
-                self.set_provider(&self.provider_of(session));
+                self.goes_on_with(session);
                 self.set_session(session.to_string());
                 self.used.store(true, Ordering::Relaxed);
             }
@@ -1387,8 +1474,9 @@ impl Host {
             Op::Resume { session_id } => {
                 let left = {
                     let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-                    self.set_provider(&self.provider_of(session_id));
+                    self.goes_on_with(session_id);
                     self.set_session(session_id.clone());
+                    self.chosen.store(true, Ordering::Relaxed);
                     self.used.store(true, Ordering::Relaxed);
                     self.stop_claude();
                     // What was meant for the conversation of before.
@@ -1504,6 +1592,20 @@ impl Host {
             Op::Interrupt => self.interrupt(&lines),
             _ => self.write_stdin(&lines),
         };
+        // Before it is told: its end may be here at once.
+        let answered = match &op {
+            Op::Respond {
+                request_id,
+                response,
+            } => {
+                let call = self.waiting().get(request_id).cloned();
+                if let Some(call) = call.as_ref().filter(|_| response["behavior"] != "deny") {
+                    self.goes(call);
+                }
+                call
+            }
+            _ => None,
+        };
         let result = if self.speaks() == CLAUDE {
             claude::ops(&op, n)
                 .and_then(|ops| self.lines_for(ops))
@@ -1526,10 +1628,16 @@ impl Host {
                 self.emit(proto::resolved(request_id));
             }
             (Ok(()), _) => {}
-            (Err(err), _) => self.emit(proto::host_state(
-                "log",
-                Some(&format!("not delivered: {err}")),
-            )),
+            (Err(err), _) => {
+                // (Its card is open still.)
+                if let Some(call) = answered {
+                    self.running().remove(&call.id);
+                }
+                self.emit(proto::host_state(
+                    "log",
+                    Some(&format!("not delivered: {err}")),
+                ))
+            }
         }
     }
 
@@ -1703,14 +1811,28 @@ impl Host {
             "method": method,
             "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
                 "started_by": started_by, "account": self.gate().account(), "sent_seq": self.lock().sent, "whole_lines": true,
-                "leaves": true },
+                "leaves": true, "chosen": self.chosen() },
         })
         .to_string()
     }
 
+    /// The conversation the user took in the chat of an attempt, for the server.
+    fn chosen(&self) -> Option<Value> {
+        if !self.chosen.load(Ordering::Relaxed) {
+            return None;
+        }
+        let of = |w: &Work| json!({ "task": w.task, "n": w.n, "token": w.token.0 });
+        let attempt = self.work().as_ref().map(of);
+        let account = self.account().clone();
+        Some(
+            json!({ "session": self.session(), "provider": self.provider(),
+            "account": account, "attempt": attempt }),
+        )
+    }
+
     /// Opens a connection, sends `method` and reads its one-line reply
     /// (byte by byte, so nothing after it is taken from the stream).
-    fn ask(&self, method: &str) -> io::Result<(LocalStream, String)> {
+    fn ask(&self, method: &str) -> Replied {
         let mut stream = connect_local_stream(&self.socket)?;
         write_line(&mut stream, &self.request_line(method))?;
         let mut reply = Vec::new();
@@ -1990,8 +2112,9 @@ fn adapt(host: &Host, session: &str) -> Result<Option<std::path::PathBuf>, Strin
     owed.clear();
     drop(owed);
     let cwd = std::env::current_dir().unwrap_or_default();
+    let account = host.works_on();
     let mut log = host.log.lock().unwrap_or_else(PoisonError::into_inner);
-    log.open(&provider, session, &cwd, None);
+    log.open(&provider, session, &cwd, account.as_deref());
     let own = file
         .providers
         .get(&provider)
@@ -2350,13 +2473,16 @@ pub(crate) fn run(args: &[String]) -> i32 {
         ended: Mutex::default(),
         account: Mutex::default(),
         waiting: Mutex::default(),
+        running: Mutex::default(),
         moved: AtomicBool::new(false),
         tasks,
+        chosen: AtomicBool::new(false),
+        question: Mutex::default(),
     });
     let named = options.provider.clone();
     let named = named.or_else(|| std::env::var(PROVIDER_ENV).ok().filter(|p| !p.is_empty()));
     match (&options.resume, named) {
-        (Some(session), _) => host.set_provider(&host.provider_of(session)),
+        (Some(session), _) => host.goes_on_with(session),
         (None, Some(provider)) => host.set_provider(&provider),
         (None, None) => {}
     }
@@ -2540,6 +2666,9 @@ mod tests {
             ended: Mutex::default(),
             account: Mutex::default(),
             waiting: Mutex::default(),
+            running: Mutex::default(),
+            chosen: AtomicBool::new(false),
+            question: Mutex::default(),
             moved: AtomicBool::new(false),
             tasks: Written("no such folder".into()),
         }
@@ -2752,6 +2881,21 @@ mod tests {
         says("c-1", json!({ "behavior": "deny", "message": "no" }));
         refused("c-1");
         says("c-2", json!({ "behavior": "allow", "updatedInput": {} }));
+        // How it ended is told once; of one that ends with the turn nobody knows.
+        h.goes(&call("c-6"));
+        let row = json!({ "type": "user", "message": { "role": "user", "content": [{
+            "type": "tool_result", "tool_use_id": "c-2", "is_error": false,
+            "content": "made\nhttps://example.com/pull/1" }] } });
+        h.emit(row.clone());
+        h.emit(row);
+        let end = next()["params"].take();
+        assert!(end["tool_use_id"] == "c-2" && end["mark"] == mark && end["tool_name"] == "Bash");
+        assert!(end["ok"] == true && end["left"] == false && end["refused"].is_null());
+        assert_eq!(end["url"], "https://example.com/pull/1");
+        assert!(none());
+        h.calls_ended(&json!({ "type": "result", "result": "" }));
+        let end = next()["params"].take();
+        assert!(end["tool_use_id"] == "c-6" && end["left"] == true && end["ok"].is_null());
         // Taken back by itself: another hook may have let it go.
         h.emit(cancel("c-3"));
         assert!(none());
@@ -3047,6 +3191,63 @@ mod tests {
         h.may_start();
         closed.0.store(true, Ordering::Relaxed);
         assert!(asked(&h) == 2 && h.is_withheld());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_new_host_keeps_the_account_and_tells_what_the_user_took() {
+        let dir = test_dir("chosen");
+        let h = demo(&dir);
+        hears(&h, r#"{"hello":"sid"}"#);
+        // As its session's file has it, and as the attempt does.
+        let mut log = session::Log::new(&h.sessions(), "e2");
+        log.open("demo", "old", &dir, Some("demo:b"));
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "old" });
+        log.row(init, 1).unwrap();
+        h.goes_on_with("old");
+        assert_eq!(h.account().as_deref(), Some("demo:b"));
+        let said = json!({ "task": "t", "n": 1, "token": "x", "session": "sid",
+            "provider": "demo", "account": "demo:a" });
+        assert!(matches!(h.take_turn(&said), Turn::Runs));
+        assert_eq!(h.account().as_deref(), Some("demo:a"), "a session it knows");
+        // Another conversation is the attempt's from now on.
+        assert!(h.chosen().is_none());
+        h.apply(Op::Resume {
+            session_id: "old".into(),
+        });
+        let line: Value = serde_json::from_str(&h.request_line("x")).unwrap();
+        let chosen = &line["params"]["chosen"];
+        assert!(chosen["session"] == "old" && chosen["account"] == "demo:b");
+        assert_eq!(
+            chosen["attempt"],
+            json!({ "task": "t", "n": 1, "token": "x" })
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_hangs_is_asked_once() {
+        use interprocess::local_socket::traits::Listener as _;
+        let dir = test_dir("hangs");
+        let h = demo(&dir);
+        h.take_turn(&json!({ "task": "t", "n": 1, "token": "x", "session": "sid" }));
+        let server = crate::ipc::bind_local_listener(&h.socket).unwrap();
+        let (tx, asked) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(stream) = server.accept() {
+                if tx.send(stream).is_err() {
+                    return;
+                }
+            }
+        });
+        assert!(matches!(h.turn(), Turn::Unknown));
+        assert!(matches!(h.turn(), Turn::Unknown));
+        let first = asked.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(asked.try_recv().is_err(), "one question");
+        // It ended: asked again.
+        drop(first);
+        assert!(matches!(h.turn(), Turn::Unknown));
+        assert!(asked.recv_timeout(Duration::from_secs(5)).is_ok());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

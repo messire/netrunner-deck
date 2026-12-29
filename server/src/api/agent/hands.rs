@@ -27,9 +27,10 @@ const DOWN: Duration = Duration::from_secs(5);
 
 pub(super) struct Panes;
 
-/// What the host is told of `pane`'s attempt.
-pub(super) fn attempt(pane: &str) -> Reply {
-    let Some((task, a)) = crate::api::task::of_pane(pane)? else {
+/// What the host is told of `pane`'s attempt. `chosen`: the conversation the
+/// user took there since.
+pub(super) fn attempt(pane: &str, chosen: &Value) -> Reply {
+    let Some((task, a)) = crate::api::task::of_pane(pane, chosen)? else {
         return Ok(Value::Null);
     };
     let takes = takes_kit(&a) && a.ended_ms.is_none();
@@ -66,7 +67,7 @@ pub(super) fn refused(pane: &str, fault: &'static str, until: Option<u64>, sessi
     let (pane, Some(session)) = (pane.to_string(), session.map(str::to_string)) else {
         return;
     };
-    let tell = move || match crate::api::task::of_pane(&pane) {
+    let tell = move || match crate::api::task::of_pane(&pane, &Value::Null) {
         Ok(Some((task, a))) if is_its(&a, &session) => {
             let id = &task.id;
             let said = crate::api::task::stopped(id, a.n, fault, until);
@@ -302,6 +303,14 @@ pub(super) fn raise(pane: &str, _: Class) -> Result<(), String> {
     match registry().get(pane) {
         Some(a) if a.host_connected && a.host_current && a.account.is_some() => Ok(()),
         _ => Err("it is not known which account this chat runs on".into()),
+    }
+}
+
+/// Whether every chat here asks the policy: a host of the version before does not.
+pub(super) fn limits() -> Result<(), String> {
+    match registry().values().any(|a| a.host_connected && !a.host_current) {
+        true => Err("a chat is still on the version before and would not keep to it: reopen its tab, then set it again".into()),
+        false => Ok(()),
     }
 }
 

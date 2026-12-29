@@ -686,6 +686,7 @@ pub enum ShownState {
 
 /// The parameters of `deck.policy.set`. `rules` `None`: nothing about it any more.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Set {
     pub rev: u64,
     /// The project's folder or the workspace's name; neither: the node.

@@ -79,7 +79,7 @@ jobs:
           DECK_NEEDS_WALLS: "1"
 
   server:
-    name: deck-server and the bench client (check, ${{ matrix.system }})
+    name: deck-server and the bench client (check, end tests of tasks, ${{ matrix.system }})
     if: github.event_name != 'push' || github.ref_name != 'stage'
     runs-on: ${{ matrix.system }}
     strategy:
@@ -102,6 +102,11 @@ jobs:
             tools/sync-bench/client
           key: check
       - run: cargo check --locked --bin deck-server
+        working-directory: server
+      # A real server with the provider `demo`: no account, no network. Not in `crates`: the binary needs Zig.
+      - run: cargo build --locked -p deck-agent --example fake_agent
+        working-directory: server
+      - run: cargo test --locked -p deck-server --test tasks -- --test-threads=1
         working-directory: server
       - if: matrix.system == 'ubuntu-latest'
         run: cargo check --manifest-path tools/sync-bench/client/Cargo.toml

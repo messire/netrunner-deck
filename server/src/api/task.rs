@@ -231,7 +231,8 @@ pub(crate) fn start() {
 
 /// The open task that `pane` works on, for its host, which is about to start
 /// its program: one that had no mark has one from now on.
-pub(crate) fn of_pane(pane: &str) -> Result<Option<(Task, Attempt)>, Refused> {
+/// `chosen`: see [`takes`].
+pub(crate) fn of_pane(pane: &str, chosen: &Value) -> Result<Option<(Task, Attempt)>, Refused> {
     if !on() {
         return Ok(None);
     }
@@ -248,12 +249,55 @@ pub(crate) fn of_pane(pane: &str) -> Result<Option<(Task, Attempt)>, Refused> {
     let Some(mut task) = open.filter(|t| its(t).is_some()).max_by_key(its) else {
         return Ok(None);
     };
+    if task
+        .attempt
+        .as_mut()
+        .is_some_and(|a| takes(a, &task.id, chosen))
+    {
+        task = desk.put(&task)?;
+    }
     let bare = |a: &&mut Attempt| a.unmarked && a.ended_ms.is_none();
     if let Some(a) = task.attempt.as_mut().filter(bare) {
         (a.unmarked, a.token) = (false, Fence::new());
         task = desk.put(&task)?;
     }
     Ok(task.attempt.clone().map(|a| (task, a)))
+}
+
+/// The user took another conversation in the attempt's chat, `{session,
+/// provider, account, attempt?}`: it is the attempt's from now on. Not if the
+/// task changed hands meanwhile.
+fn takes(a: &mut Attempt, id: &str, chosen: &Value) -> bool {
+    let word = |k: &str| chosen[k].as_str().filter(|w| !w.is_empty());
+    let Some(session) = word("session").filter(|s| deck_agent::valid_session_id(s)) else {
+        return false;
+    };
+    let by = &chosen["attempt"];
+    let its = match by.is_null() {
+        true => a.unmarked,
+        false => by["task"] == id && by["n"] == a.n && by["token"] == a.token.0.as_str(),
+    };
+    if !its || a.ended_ms.is_some() || a.session == session {
+        return false;
+    }
+    a.session = session.into();
+    if let Some(provider) = word("provider") {
+        a.provider = provider.into();
+        a.account = word("account").map(Into::into);
+    }
+    true
+}
+
+/// The panes in which an attempt works.
+pub(crate) fn panes() -> Result<Vec<String>, String> {
+    if !on() {
+        return Ok(Vec::new());
+    }
+    let all = files().map_err(|(_, why)| why)?.all();
+    let all = all.map_err(|e| deck_work::desk::refused(e).1)?;
+    let open = all.into_iter().filter(|t| !t.at.over());
+    let works = open.filter_map(|t| t.attempt.filter(|a| a.ended_ms.is_none()));
+    Ok(works.map(|a| a.pane).collect())
 }
 
 /// The pane that works on the task above. (Not locked: it is asked for while
@@ -999,4 +1043,41 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
     };
     let _alone = alone();
     shown(&desk()?, &task.id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_attempt_goes_on_with_the_conversation_the_user_took() {
+        let of = |n: u32, unmarked: bool| Attempt {
+            n,
+            unmarked,
+            session: "s-1".into(),
+            provider: "claude".into(),
+            token: Fence("x".into()),
+            ..Attempt::default()
+        };
+        let by = json!({ "task": "t", "n": 2, "token": "x" });
+        let chosen = |attempt: Value| {
+            json!({ "session": "s-2", "provider": "codex",
+                "account": "codex:a", "attempt": attempt })
+        };
+        let mut a = of(2, false);
+        assert!(!takes(&mut a, "t", &Value::Null));
+        assert!(takes(&mut a, "t", &chosen(by.clone())));
+        assert_eq!((&*a.session, &*a.provider), ("s-2", "codex"));
+        assert_eq!(a.account.as_deref(), Some("codex:a"));
+        assert!(!takes(&mut a, "t", &chosen(by.clone())), "it has it");
+        // It changed hands meanwhile, is over, or is not this host's.
+        assert!(!takes(&mut of(3, false), "t", &chosen(by.clone())));
+        assert!(!takes(&mut of(2, false), "other", &chosen(by.clone())));
+        let mut over = of(2, false);
+        over.ended_ms = Some(1);
+        assert!(!takes(&mut over, "t", &chosen(by)));
+        // A chat that became a task's, whose host does not know of it yet.
+        assert!(!takes(&mut of(1, false), "t", &chosen(Value::Null)));
+        assert!(takes(&mut of(1, true), "t", &chosen(Value::Null)));
+    }
 }

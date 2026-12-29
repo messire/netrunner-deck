@@ -49,6 +49,13 @@ describe("which checks a change needs", () => {
     }
     expect(plan("standard", "src/node.ts").open.join()).not.toContain("sync-bench");
   });
+  it("the end tests of tasks run for what they go through", () => {
+    for (const f of ["server/tests/tasks.rs", "server/src/deck_server/agent_host.rs", "server/src/api/agent/runs.rs", "server/crates/deck-work/src/desk.rs", "server/crates/deck-agent/examples/fake_agent.rs"]) {
+      expect(plan("standard", f).ids, f).toContain("server test");
+      expect(plan("fast", f).ids, f).not.toContain("server test");
+    }
+    expect(plan("standard", "server/src/config.rs").ids).not.toContain("server test");
+  });
   it("a mixed change is the sum of its parts, each check once", () => {
     const p = plan("standard", "src/reports.ts", "src/api.ts", "server/crates/deck-constructs/src/queue.rs");
     expect(new Set(p.ids).size).toBe(p.ids.length);
@@ -151,7 +158,7 @@ describe("the tables follow the sources", () => {
     for (const { id } of plan("full", "README.md").checks) {
       const [p, step] = id.split(" ");
       const has = npm[id] ? (l) => l === npm[id]
-        : p === "server" ? (l) => l === "cargo check --locked --bin deck-server"
+        : p === "server" ? (l) => l === (step === "check" ? "cargo check --locked --bin deck-server" : "cargo test --locked -p deck-server --test tasks -- --test-threads=1")
         : p === "bench" ? (l) => l === "cargo check --manifest-path tools/sync-bench/client/Cargo.toml"
         : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(" $CRATES"));
       expect(ci.some(has), `${id} is not in build.yml`).toBe(true);

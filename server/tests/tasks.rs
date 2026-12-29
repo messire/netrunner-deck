@@ -339,6 +339,13 @@ fn a_chat_becomes_a_task_and_changes_hands() {
         assert_ne!(its, pane);
         pane = its;
     }
+    // The user goes back to the first conversation in it: it is the attempt's now.
+    let back = json!({ "pane_id": pane, "session_id": first });
+    s.told("deck.agent.resume", back);
+    until("the conversation the user took", || {
+        let there = s.chat(&pane)?["session_id"] == first;
+        (there && s.task(&id)["attempt"]["session"] == first).then_some(())
+    });
     let all = s.told("pane.list", json!({}))["panes"].take();
     assert_eq!(
         all.as_array().unwrap().len(),

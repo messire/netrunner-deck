@@ -625,6 +625,11 @@ fn before_the_login_changes_the_old_one_still_stands_and_may_hold_it() {
         Some("claude:u-1")
     );
     assert_eq!(accounts.id_of("three@example.com"), None);
+    // Nobody waits for it while a request holds the accounts.
+    {
+        let _held = accounts.locked();
+        assert!(accounts.id_of("one@example.com").is_some());
+    }
 
     let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
     let (log, creds) = (seen.clone(), p.credentials());

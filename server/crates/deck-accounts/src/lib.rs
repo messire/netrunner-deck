@@ -666,9 +666,9 @@ impl<H: Http> Accounts<H> {
     }
 
     /// The id of the stored account with this email; `None` also when two
-    /// have it.
+    /// have it. (Not locked, as [`Accounts::identities`]: a chat's start waits
+    /// for it, and the lock may be held over a request.)
     pub fn id_of(&self, email: &str) -> Option<String> {
-        let _guard = self.locked();
         let slots = self.load().ok()?.1;
         let mut of = slots
             .iter()
