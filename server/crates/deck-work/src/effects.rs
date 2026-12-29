@@ -137,9 +137,139 @@ pub fn before<'a>(all: &'a [Effect], kind: Kind, target: Option<&Target>) -> Opt
     })
 }
 
+/// What a call says of an effect, before git is asked for the rest.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Named {
+    pub kind: Kind,
+    /// Remote or repository; branch, number or package.
+    pub place: Option<String>,
+    pub what: Option<String>,
+    pub version: Option<String>,
+    pub dir: String,
+}
+
+/// `owner/name` of a repository's address, or of what is one already.
+fn repo_of(address: &str) -> Option<String> {
+    let plain = address
+        .trim()
+        .trim_end_matches('/')
+        .trim_end_matches(".git");
+    let mut parts = plain.rsplit(['/', ':', '\\']).filter(|p| !p.is_empty());
+    let (name, owner) = (parts.next()?, parts.next()?);
+    Some(format!("{owner}/{name}").to_lowercase())
+}
+
+/// The target as it is before the call runs. `git`: its answer in a folder,
+/// one line. `None`: it cannot be read.
+pub fn target(said: &Named, git: &dyn Fn(&str, &[&str]) -> Option<String>) -> Option<Target> {
+    let ask = |args: &[&str]| git(&said.dir, args).filter(|a| !a.is_empty());
+    let branch = || ask(&["symbolic-ref", "--short", "HEAD"]);
+    let remote = || {
+        let of = |key: String| ask(&["config", "--get", &key]);
+        let own = branch().and_then(|b| {
+            of(format!("branch.{b}.pushRemote"))
+                .or_else(|| of("remote.pushDefault".into()))
+                .or_else(|| of(format!("branch.{b}.remote")))
+        });
+        own.unwrap_or("origin".into())
+    };
+    let address = |name: &str| ask(&["remote", "get-url", "--push", name]);
+    let repo = || match &said.place {
+        Some(p) => repo_of(p),
+        None => repo_of(&address("origin")?),
+    };
+    match said.kind {
+        Kind::Push => {
+            let name = match said.what.as_deref() {
+                Some("*") => return None,
+                Some(w) => w.to_string(),
+                None => branch()?,
+            };
+            let to = said.place.clone().unwrap_or_else(remote);
+            // The same place under another name, or from another worktree.
+            let to = address(&to).unwrap_or(to);
+            let remote = repo_of(&to).unwrap_or(to);
+            Some(Target::Ref { remote, name })
+        }
+        Kind::Pr => Some(Target::Head {
+            branch: said.what.clone().or_else(branch)?,
+            repo: repo()?,
+        }),
+        Kind::Merge => Some(Target::Number {
+            number: said.what.as_ref()?.parse().ok()?,
+            repo: repo()?,
+        }),
+        Kind::Publish => {
+            let name = match said.what.as_deref()? {
+                "release" => format!("release {}", repo()?),
+                name => name.to_lowercase(),
+            };
+            let version = said.version.clone()?;
+            Some(Target::Package { name, version })
+        }
+        Kind::Deploy | Kind::Tool => Some(Target::Named {
+            name: said.what.clone()?,
+        }),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_target_is_the_same_from_any_folder_and_in_any_words() {
+        let git = |dir: &str, args: &[&str]| -> Option<String> {
+            if dir == "/none" {
+                return None;
+            }
+            Some(match args {
+                ["symbolic-ref", ..] => "work/a".into(),
+                ["remote", _, _, "origin"] if dir == "/w/b" => {
+                    "https://github.com/Acme/App.git".into()
+                }
+                ["remote", _, _, "origin"] => "git@github.com:acme/app.git".into(),
+                _ => return None,
+            })
+        };
+        let of = |kind, place: Option<&str>, what: Option<&str>, dir: &str| {
+            let said = Named {
+                kind,
+                place: place.map(Into::into),
+                what: what.map(Into::into),
+                version: None,
+                dir: dir.into(),
+            };
+            target(&said, &git)
+        };
+        let push = of(Kind::Push, None, None, "/w/a");
+        assert_eq!(push, of(Kind::Push, Some("origin"), Some("work/a"), "/w/b"));
+        assert_eq!(
+            push,
+            of(
+                Kind::Push,
+                Some("https://github.com/acme/app"),
+                Some("work/a"),
+                "/w/a"
+            )
+        );
+        assert_ne!(push, of(Kind::Push, None, Some("main"), "/w/a"));
+        let pr = of(Kind::Pr, None, None, "/w/a");
+        assert!(pr.is_some());
+        assert_eq!(pr, of(Kind::Pr, Some("acme/app"), Some("work/a"), "/none"));
+        assert_eq!(
+            of(Kind::Merge, None, Some("12"), "/w/a"),
+            of(Kind::Merge, Some("acme/app"), Some("12"), "/none")
+        );
+        for none in [
+            of(Kind::Push, None, None, "/none"),
+            of(Kind::Push, None, Some("*"), "/w/a"),
+            of(Kind::Merge, None, None, "/w/a"),
+            of(Kind::Publish, None, Some("thing"), "/w/a"),
+        ] {
+            assert_eq!(none, None);
+        }
+    }
 
     fn effect(kind: Kind, state: State, branch: Option<&str>) -> Effect {
         let head = |b: &str| Target::Head {

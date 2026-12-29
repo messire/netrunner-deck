@@ -29,6 +29,7 @@
 //! has no lock, and one rule less). No rule ever asks more of a chat
 //! than those of ADR 0009: what was added since only refuses.
 
+pub mod deeds;
 pub mod paths;
 mod shell;
 
