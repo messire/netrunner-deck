@@ -340,6 +340,7 @@ fn a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on() {
 fn held(command: &str) -> (Result<String, String>, Vec<(String, String)>) {
     let w = world();
     let book = TaskBook::open(&w.data(), paths::files).unwrap();
+    let book = book.knowing(|| vec![("vault:QUEUE".into(), KNOWN.into())]);
     let input = json!({ "command": command });
     let ask = Ask {
         subject: Subject::Task {
@@ -367,9 +368,9 @@ fn a_call_with_a_token_in_it_is_not_held() {
 }
 
 #[test]
-#[ignore = "open: a hold of a task knows no value of the server's list (hold/tasks.rs, `has_secret(&input, &[])`)"]
 fn a_call_with_a_value_of_the_servers_list_is_not_held() {
-    let (_, on_disk) = held(&format!("deploy --with {KNOWN}"));
+    let (said, on_disk) = held(&format!("deploy --with {KNOWN}"));
+    clean("the refusal", &said.unwrap_err());
     on_disk.iter().for_each(|(name, text)| clean(name, text));
 }
 

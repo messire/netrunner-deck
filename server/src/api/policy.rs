@@ -149,6 +149,8 @@ pub(crate) fn holds() -> Result<&'static TaskBook, String> {
         return Ok(book);
     }
     let book = TaskBook::open(&crate::api::socket_path().with_file_name(""), paths::files)?;
+    let secrets = || super::construct::engine().map_or(Vec::new(), |e| e.known_secrets());
+    let book = book.knowing(secrets);
     Ok(BOOK.get_or_init(|| book))
 }
 

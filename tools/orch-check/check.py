@@ -23,6 +23,7 @@ SAID = ["A1.contract", "A2.change-of-provider", "A2.no-double-actions", "A2.goes
 # By the names of tests: all of them passed.
 LEAK = {
     "LEAK.secret": ("leak::a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on", "leak::a_call_with_a_token_in_it_is_not_held",
+                    "leak::a_call_with_a_value_of_the_servers_list_is_not_held",
                     "leak::an_address_without_an_owner_keeps_its_password_to_itself"),
     "LEAK.transfer-and-sync": ("leak::a_transfer_and_sync_leave_the_keys_where_they_are",),
     "LEAK.private-project": ("leak::a_private_project_is_in_nothing_of_another_one",),
