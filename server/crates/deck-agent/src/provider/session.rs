@@ -30,6 +30,28 @@ pub fn head(dir: &Path, session: &str) -> Option<SessionHead> {
     (head.kind == KIND).then_some(head)
 }
 
+/// The data class a session has by what it read (`deck_work::policy::Class`'s
+/// word): it stays with it, whatever host and provider run it.
+pub fn class(dir: &Path, session: &str) -> io::Result<Option<String>> {
+    let file = file(dir, session).ok_or(io::ErrorKind::InvalidInput)?;
+    match fs::read_to_string(file.with_extension("class")) {
+        Ok(text) => Ok(Some(text.trim().to_string())),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(err),
+    }
+}
+
+/// On disk when it returns: the call that raises it runs only then.
+pub fn raise(dir: &Path, session: &str, class: &str) -> io::Result<()> {
+    let file = file(dir, session).ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let new = file.with_extension("class-new");
+    let mut out = File::create(&new)?;
+    out.write_all(class.as_bytes())?;
+    out.sync_all()?;
+    fs::rename(&new, file.with_extension("class"))
+}
+
 /// The rows of one session as they come.
 #[derive(Debug, Default)]
 pub struct Log {
@@ -273,6 +295,19 @@ mod tests {
         assert_eq!(head(&dir, "s-1").unwrap().native, "n-2");
         let text = fs::read_to_string(file(&dir, "s-1").unwrap()).unwrap();
         assert_eq!(text.lines().count(), lines);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_class_stays_with_the_session() {
+        let dir = dir("class");
+        assert_eq!(class(&dir, "s-1").unwrap(), None);
+        raise(&dir, "s-1", "internal").unwrap();
+        raise(&dir, "s-1", "private").unwrap();
+        assert_eq!(class(&dir, "s-1").unwrap().as_deref(), Some("private"));
+        assert_eq!(class(&dir, "s-2").unwrap(), None);
+        assert!(class(&dir, "../s-1").is_err() && raise(&dir, "../x", "private").is_err());
+        assert!(head(&dir, "s-1").is_none());
         fs::remove_dir_all(dir).unwrap();
     }
 

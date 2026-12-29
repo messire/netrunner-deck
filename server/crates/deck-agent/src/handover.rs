@@ -32,6 +32,8 @@ pub struct Message {
     pub go_on: Option<u32>,
     /// The user interrupted it before its turn had begun.
     pub stopped: bool,
+    /// No `claude` was allowed to have it yet.
+    pub held: bool,
 }
 
 /// The end of the newest turn: which event of which host it was.
@@ -297,6 +299,9 @@ impl Left {
                 if m.stopped {
                     v["stopped"] = json!(true);
                 }
+                if m.held {
+                    v["held"] = json!(true);
+                }
                 v
             })
             .collect();
@@ -336,6 +341,7 @@ impl Left {
                 at: string(m, "at"),
                 go_on: m["go_on"].as_u64().map(|n| n as u32),
                 stopped: m["stopped"] == true,
+                held: m["held"] == true,
             })
         });
         let messages = messages.collect();

@@ -132,6 +132,13 @@ impl Adapter for Claude {
     }
 
     fn launch(&mut self, start: &Start) -> Result<Launch, Refusal> {
+        if start.bound && start.settings.is_none() {
+            // Nobody would be asked about what it does.
+            return Err(Refusal {
+                code: RefusalCode::Policy,
+                message: "the ICE hook could not be written".into(),
+            });
+        }
         if start.kit.is_some() {
             can().need(CLAUDE, Ability::Kit)?;
         }
@@ -257,6 +264,17 @@ mod tests {
             assert_eq!(gone, meter::PROVIDER_ENV);
             assert!(launch.env.iter().all(|(_, v)| v.is_none()));
         }
+    }
+
+    #[test]
+    fn closed_work_never_runs_without_ice() {
+        let bound = |settings: Option<&str>| {
+            let mut start = start(Session::New { id: "s".into() });
+            (start.bound, start.settings) = (true, settings.map(Into::into));
+            Claude::default().launch(&start)
+        };
+        assert_eq!(bound(None).unwrap_err().code, RefusalCode::Policy);
+        assert!(bound(Some("/data/x")).is_ok());
     }
 
     #[test]

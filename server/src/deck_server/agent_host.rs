@@ -43,6 +43,8 @@ use deck_agent::provider::{
     self, asks, catalog, claude, session, Adapter, Call, Launch, Start, Step, CLAUDE,
 };
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
+use deck_work::gate::{Gate, Says};
+use deck_work::policy::{Class, Policy, Who};
 use serde_json::{json, Value};
 
 use crate::ipc::{connect_local_stream, LocalStream};
@@ -185,6 +187,13 @@ struct Host {
     /// and lines that wait for whoever writes.
     owed: Mutex<VecDeque<String>>,
     me: Weak<Host>,
+    /// Whether the messages may go to the program, and what decides that (#133).
+    gate: Mutex<Gate>,
+    policy: Box<dyn Policy>,
+    /// Why no program is started now: none that may have the messages.
+    withheld: Mutex<Option<String>>,
+    /// The machine's login stays as it is until the program has named its own.
+    login: Mutex<Option<std::fs::File>>,
 }
 
 fn not_running() -> io::Error {
@@ -701,6 +710,11 @@ impl Host {
             if !self.due(idle) {
                 return;
             }
+            let raised = self.raised();
+            let says = self.gate().before(&*self.policy, raised);
+            if !self.heed(says) {
+                return;
+            }
             let next = self.sends().next(idle, now_ms());
             let ops = match next {
                 None => return,
@@ -730,6 +744,127 @@ impl Host {
                 host.feed(&mut stdin);
             });
         }
+    }
+
+    fn gate(&self) -> std::sync::MutexGuard<'_, Gate> {
+        self.gate.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The class the session has on disk. One that cannot be read is the strictest.
+    fn raised(&self) -> Option<Class> {
+        let class = session::class(&self.sessions(), &self.session()).transpose()?;
+        let read = |c: String| serde_json::from_value(Value::String(c)).ok();
+        Some(class.ok().and_then(read).unwrap_or(Class::Private))
+    }
+
+    /// What the session became by its folder or by what it was given stays with
+    /// it, also where it is opened next.
+    fn keep_class(&self) -> Result<(), String> {
+        let class = self.gate().class();
+        if class <= self.raised() {
+            return Ok(());
+        }
+        let word = serde_json::to_value(class).unwrap_or_default();
+        let word = word.as_str().unwrap_or_default();
+        session::raise(&self.sessions(), &self.session(), word)
+            .map_err(|err| format!("how closed this chat is cannot be kept: {err}"))
+    }
+
+    /// Who asks: `account` is the login on disk.
+    fn who(&self) -> Who {
+        let provider = self.provider();
+        let cwd = std::env::current_dir().ok();
+        let cwd = cwd.map(|c| std::fs::canonicalize(&c).unwrap_or(c));
+        Who {
+            session: Some(self.session()),
+            cwd: cwd.map(|c| plain(&c.to_string_lossy()).to_string()),
+            account: login_id(&provider),
+            provider: Some(provider),
+            model: self.current_settings().0,
+            class: self.raised(),
+            ..Who::default()
+        }
+    }
+
+    /// Does what the gate says. `true`: messages may be written.
+    fn heed(&self, says: Says) -> bool {
+        let says = match says {
+            Says::Go => self.keep_class().map_or_else(Says::No, |()| Says::Go),
+            other => other,
+        };
+        self.sends().shut(says != Says::Go);
+        if let Says::No(why) = &says {
+            self.withhold(why);
+        }
+        says == Says::Go
+    }
+
+    /// The program is ended, and none is started until one may have the
+    /// messages. They are kept.
+    fn withhold(&self, why: &str) {
+        let mut withheld = self.withheld.lock().unwrap_or_else(PoisonError::into_inner);
+        let new = withheld.as_deref() != Some(why);
+        *withheld = Some(why.into());
+        drop(withheld);
+        *self.login.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        self.stop_claude();
+        if new {
+            let text = format!("held: {why}. Messages are kept until this chat may go on");
+            let mut note = proto::host_state("log", Some(&text));
+            note["held"] = json!("account");
+            self.emit(note);
+        }
+    }
+
+    fn is_withheld(&self) -> bool {
+        let withheld = self.withheld.lock().unwrap_or_else(PoisonError::into_inner);
+        withheld.is_some()
+    }
+
+    /// The program said which account it uses.
+    fn named(&self, msg: &Value) {
+        if deck_agent::control_success_id(msg) != Some(deck_agent::INIT_REQUEST_ID) {
+            return;
+        }
+        *self.login.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        let login = msg.pointer("/response/response/account/email");
+        let login = login.and_then(Value::as_str);
+        let account = login.and_then(|l| account_id(&self.speaks(), l));
+        let says = self.gate().named(&*self.policy, account);
+        if self.heed(says) {
+            self.feed_when_ready();
+        }
+    }
+
+    /// Every second: whether the program may still have what is sent.
+    fn look_again(&self) {
+        let runs = self
+            .child
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if !runs || self.retired.load(Ordering::Relaxed) {
+            return;
+        }
+        let (raised, provider) = (self.raised(), self.provider());
+        let login = || login_id(&provider);
+        let says = self.gate().look(&*self.policy, raised, login, now_ms());
+        self.heed(says);
+    }
+
+    /// Whether a program may be started: `Some(true)`: with its first question alone.
+    fn may_start(&self) -> Option<bool> {
+        let says = self.gate().begin(&*self.policy, self.who(), now_ms());
+        if let Says::No(why) = &says {
+            self.sends().shut(true);
+            self.withhold(why);
+            // (Nothing was stopped.)
+            self.restarting.store(false, Ordering::Relaxed);
+            return None;
+        }
+        self.sends().shut(says != Says::Go);
+        *self.withheld.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        Some(self.gate().is_bound())
     }
 
     /// The user's interrupt. While no turn runs it is for the messages before it.
@@ -1240,6 +1375,45 @@ impl Host {
     }
 }
 
+/// A real path as the policy's file has it, without Windows' `\\?\`.
+fn plain(path: &str) -> &str {
+    path.strip_prefix(r"\\?\").unwrap_or(path)
+}
+
+/// The policy as it is now. (#133: `api::policy` gives the one over
+/// `policy.json`; until that is there, there is none.)
+fn policy() -> Box<dyn Policy> {
+    Box::new(deck_work::fake::Allows)
+}
+
+/// The id of the account a program names; `None`: it is none of this machine's.
+fn account_id(provider: &str, login: &str) -> Option<String> {
+    // (#133: the accounts' own ids; until then the login stands for them.)
+    (!login.is_empty()).then(|| format!("{provider}:{login}"))
+}
+
+/// No server of this user changes the login while this is held: the lock of
+/// `deck_accounts::Accounts`.
+fn hold_login() -> io::Result<std::fs::File> {
+    let store = crate::config::config_dir().join("accounts");
+    std::fs::create_dir_all(&store)?;
+    let mut options = std::fs::OpenOptions::new();
+    let options = options.create(true).truncate(false).write(true);
+    let file = options.open(store.join("accounts.lock"))?;
+    file.lock()?;
+    Ok(file)
+}
+
+/// The login on disk, which a program started now would take.
+fn login_id(provider: &str) -> Option<String> {
+    let login = match provider {
+        CLAUDE => crate::api::accounts::login_email()?,
+        provider::DEMO => provider::demo::LOGIN.into(),
+        _ => return None,
+    };
+    account_id(provider, &login)
+}
+
 fn write_all_lines(pipe: &mut ChildStdin, lines: &[String]) -> io::Result<()> {
     for line in lines {
         pipe.write_all(line.as_bytes())?;
@@ -1274,6 +1448,7 @@ fn keep_events_linked(host: Arc<Host>) {
             }
         }
         host.take_left(false);
+        host.look_again();
         host.feed_when_ready();
         host.restart_when_free();
         std::thread::sleep(Duration::from_secs(1));
@@ -1466,7 +1641,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         // ICE: every tool call this `claude` makes is checked by its server
         // first (`deck-server guard`, ADR 0009), in every permission mode.
         settings: ice_settings_file().map(Into::into),
-        bound: false,
+        bound: host.gate().is_bound(),
         kit: None,
         args,
     }
@@ -1518,6 +1693,13 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     | proto::Session::ResumeAt(opens, _)) = session;
     let program = adapt(host, opens).map_err(io::Error::other)?;
     let ours = host.speaks() == CLAUDE;
+    let Some(bound) = host.may_start() else {
+        return Ok(-1);
+    };
+    if bound {
+        let hold = hold_login()?;
+        *host.login.lock().unwrap_or_else(PoisonError::into_inner) = Some(hold);
+    }
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
     let account = crate::api::accounts::login_email().filter(|_| ours);
@@ -1567,6 +1749,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     for line in said.chain(last).flat_map(|step| host.rows(step)) {
         match serde_json::from_str::<Value>(&line) {
             Ok(msg) if msg.is_object() => {
+                host.named(&msg);
                 let confirmed = deck_agent::control_success_id(&msg).and_then(|id| {
                     host.settings
                         .lock()
@@ -1687,6 +1870,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
         cards: Mutex::default(),
         owed: Mutex::default(),
         me: me.clone(),
+        gate: Mutex::default(),
+        policy: policy(),
+        withheld: Mutex::default(),
+        login: Mutex::default(),
     });
     let named = options.provider.clone();
     let named = named.or_else(|| std::env::var(PROVIDER_ENV).ok().filter(|p| !p.is_empty()));
@@ -1728,6 +1915,8 @@ pub(crate) fn run(args: &[String]) -> i32 {
             None => proto::Session::New(&session_id),
         };
         let ran = run_claude(&host, session);
+        // (It may have ended before it named its account, or not begun.)
+        *host.login.lock().unwrap_or_else(PoisonError::into_inner) = None;
         if host.retired.load(Ordering::Relaxed) {
             continue;
         }
@@ -1737,6 +1926,19 @@ pub(crate) fn run(args: &[String]) -> i32 {
                 "exited",
                 Some(&format!("could not run {provider}: {err}")),
             ));
+        }
+        if host.is_withheld() {
+            // A change of login or policy asks for a restart, or is seen here.
+            host.restarting.store(false, Ordering::Relaxed);
+            let ended = Instant::now();
+            while ended.elapsed() < Duration::from_secs(30)
+                && !host.retired.load(Ordering::Relaxed)
+                && !host.restart_pending.load(Ordering::Relaxed)
+            {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            pause = Duration::from_secs(1);
+            continue;
         }
         if host.restarting.swap(false, Ordering::Relaxed) {
             pause = Duration::from_secs(1);
@@ -1756,6 +1958,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use deck_work::policy::{Decision, Questions, What};
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -1821,6 +2024,10 @@ mod tests {
             cards: Mutex::default(),
             owed: Mutex::default(),
             me: Weak::new(),
+            gate: Mutex::default(),
+            policy: Box::new(deck_work::fake::Allows),
+            withheld: Mutex::default(),
+            login: Mutex::default(),
         }
     }
 
@@ -1916,7 +2123,12 @@ mod tests {
 
     /// A chat on the demo provider, without its program.
     fn demo(dir: &std::path::Path) -> Arc<Host> {
+        demo_under(dir, Box::new(deck_work::fake::Allows))
+    }
+
+    fn demo_under(dir: &std::path::Path, policy: Box<dyn Policy>) -> Arc<Host> {
         let h = Arc::new_cyclic(|me| Host {
+            policy,
             socket: dir.join("s.sock"),
             log: Mutex::new(session::Log::new(&dir.join("sessions"), "e")),
             speaks: Mutex::new("demo".into()),
@@ -2050,6 +2262,77 @@ mod tests {
         assert!(h.due(false));
         h.sends().next(false, now_ms());
         assert!(!h.due(false));
+    }
+
+    /// A policy whose file is changed.
+    #[derive(Clone, Default)]
+    struct Closed(Arc<AtomicBool>);
+
+    impl Closed {
+        fn now(&self) -> Box<dyn Policy> {
+            match self.0.load(Ordering::Relaxed) {
+                true => Box::new(deck_work::fake::Denies("not this account".into())),
+                false => Box::new(deck_work::fake::Allows),
+            }
+        }
+    }
+
+    impl Policy for Closed {
+        fn decide(&self, who: &Who, what: &What) -> Decision {
+            self.now().decide(who, what)
+        }
+        fn class_of(&self, path: &str) -> Option<Class> {
+            self.now().class_of(path)
+        }
+        fn questions(&self, who: &Who) -> Questions {
+            self.now().questions(who)
+        }
+    }
+
+    #[test]
+    fn what_may_not_go_out_is_kept_and_no_program_starts() {
+        let dir = test_dir("closed");
+        let send = |h: &Host| {
+            h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": "m-1" })).unwrap())
+        };
+        let closed = Closed::default();
+        let h = demo_under(&dir, Box::new(closed.clone()));
+        // Without a policy: started as ever, and nothing is held.
+        assert_eq!(h.may_start(), Some(false));
+        closed.0.store(true, Ordering::Relaxed);
+        send(&h);
+        assert_eq!(h.may_start(), None);
+        assert!(h.is_withheld() && !h.restarting.load(Ordering::Relaxed));
+        assert_eq!(h.may_start(), None);
+        let held = events(&h);
+        let held: Vec<_> = held.iter().filter(|e| e["held"] == "account").collect();
+        assert_eq!(held.len(), 1, "said once");
+        assert!(held[0]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("not this account"));
+        // The next host is given it, and asks for itself.
+        assert!(h
+            .left(false)
+            .messages
+            .iter()
+            .all(|m| m.held && m.id == "m-1"));
+        closed.0.store(false, Ordering::Relaxed);
+        assert_eq!(h.may_start(), Some(false));
+        assert!(!h.is_withheld() && h.left(false).messages.iter().all(|m| !m.held));
+        // Closed by its folder, and so wherever it is opened next.
+        let shut = Box::new(deck_work::fake::Denies(String::new()));
+        let who = h.who();
+        h.gate().begin(&*shut, who, 0);
+        assert!(h.heed(Says::Go));
+        let class = session::class(&h.sessions(), "sid").unwrap();
+        assert_eq!(class.as_deref(), Some("private"));
+        // A class that cannot be read is the strictest.
+        session::raise(&h.sessions(), "sid", "of a newer server").unwrap();
+        assert_eq!(h.raised(), Some(Class::Private));
+        assert_eq!(h.may_start(), Some(true));
+        assert!(h.left(false).messages.iter().all(|m| m.held));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

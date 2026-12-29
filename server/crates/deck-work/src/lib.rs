@@ -8,6 +8,7 @@ pub mod brief;
 pub mod curate;
 pub mod effects;
 pub mod fake;
+pub mod gate;
 pub mod kit;
 pub mod learn;
 pub mod plan;

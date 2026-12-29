@@ -101,6 +101,9 @@ pub struct Sends {
     cutting: Vec<Cutting>,
     /// ... but this.
     interrupt: bool,
+    /// Nobody has said yet that this `claude` may have them (`deck_work::gate`):
+    /// they are held, not given.
+    shut: bool,
     /// Since when nothing was heard of what the held ones wait for.
     quiet_ms: u64,
     taken: VecDeque<String>,
@@ -154,6 +157,11 @@ impl Sends {
         };
         self.kept.insert(0, message);
         ids(old)
+    }
+
+    /// Nothing more goes to this `claude`, or everything again.
+    pub fn shut(&mut self, shut: bool) {
+        self.shut = shut;
     }
 
     /// Where the next `claude` opens the conversation, until it has taken the
@@ -217,7 +225,7 @@ impl Sends {
 
     /// Whether there is something for `claude` now ([`Self::next`]).
     pub fn ready(&mut self, idle: bool, now_ms: u64) -> bool {
-        if !self.open {
+        if !self.open || self.shut {
             return false;
         }
         // (One that is in the conversation has a turn, unless an earlier `claude`
@@ -367,7 +375,8 @@ impl Sends {
         let began = self.kept.iter().any(|k| k.started);
         let wait = if began { SILENT_MS } else { TAKE_MS };
         // (What was forgotten may wait there all the same.)
-        let nothing = self.kept.is_empty() && (self.names || !self.turned);
+        let nothing = self.kept.is_empty() && (self.names || !self.turned)
+            || self.shut && self.kept.iter().all(|k| !k.written);
         nothing || now_ms >= self.last_ms + wait
     }
 
@@ -438,6 +447,7 @@ impl Sends {
             at: k.at.clone(),
             go_on: None,
             stopped: k.stopped,
+            held: self.shut && !k.written,
         };
         self.kept.iter().map(message).collect()
     }
@@ -815,6 +825,26 @@ mod tests {
         // It may have got one from the server as well.
         let mut next = given(&["b"]);
         assert!(!next.give("b", "line b", 0));
+    }
+
+    #[test]
+    fn nothing_is_given_before_it_may_be() {
+        let mut s = given(&["a"]);
+        s.shut(true);
+        assert!(s.begin(("x", None), "x", 0).unwrap().0.is_empty());
+        s.give("b", "line b", 0);
+        assert!(!s.ready(true, SILENT_MS) && lines(&mut s, true, SILENT_MS).is_empty());
+        assert!(s.may_stop(0), "it takes nothing");
+        assert!(s.waiting().iter().all(|m| m.held), "the next host is told");
+        s.shut(false);
+        assert_eq!(lines(&mut s, true, 0), ["line a", "line b"]);
+        assert!(s.waiting().iter().all(|m| !m.held) && !s.may_stop(0));
+        // Shut while one is being taken: that one is out.
+        s.shut(true);
+        s.give("c", "line c", 0);
+        assert!(lines(&mut s, true, 0).is_empty());
+        let held: Vec<bool> = s.waiting().iter().map(|m| m.held).collect();
+        assert_eq!(held, [false, false, true]);
     }
 
     fn kept(s: &Sends) -> Vec<&str> {
