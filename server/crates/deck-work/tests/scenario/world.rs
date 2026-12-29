@@ -101,7 +101,8 @@ impl World {
     pub fn turn(&self) -> Vec<(String, String)> {
         let mut rests = self.rests();
         let (d, room) = (self.desk(), FakeRoom::of(9));
-        let begun = d.turn(&room, &self.ways, route, &mut rests, false).unwrap();
+        let begun = d.turn(&room, &self.ways, route, &mut rests, false);
+        assert_eq!(begun.error, None);
         let up = |t: Task| {
             let a = t.attempt.unwrap();
             d.up(&t.id, a.n).unwrap();

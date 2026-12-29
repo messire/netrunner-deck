@@ -39,12 +39,12 @@ export const CRATES = (() => { try { return readdirSync(new URL("../../server/cr
 const PACKAGES = [
   [/^server\/crates\/deck-agent\/fixtures\/node-sync\.json$/, ["deck-agent", "deck-work", "tauri", "server"]],
   [/^server\/crates\/deck-agent\/src\/orchestra\.rs$/, ["deck-agent", "deck-constructs", "deck-work", "server"]],
-  [/^server\/crates\/deck-accounts\//, ["deck-accounts", "tauri", "server", "bench"]],
+  [/^server\/crates\/deck-accounts\//, ["deck-accounts", "deck-work", "tauri", "server", "bench"]],
   [/^server\/crates\/deck-agent\//, ["deck-agent", "deck-work", "server"]],
   [/^server\/crates\/deck-constructs\//, ["deck-constructs", "deck-work", "server"]],
   [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
   [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
-  [/^server\/crates\/deck-usage\//, ["deck-usage", "server"]],
+  [/^server\/crates\/deck-usage\//, ["deck-usage", "deck-work", "server"]],
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
@@ -68,7 +68,7 @@ const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|hand
 const EVERYTHING = /^(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|index\.html|rust-toolchain\.toml|\.github\/.*|scripts\/check(\.mjs|\/.*)|(server|src-tauri)\/(Cargo\.(toml|lock)|build\.rs|clippy\.toml|rust-toolchain\.toml)|server\/crates\/[^/]+\/(Cargo\.toml|build\.rs))$/;
 const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|scripts\/visual\/README\.md|tools\/.*\.md)$/;
 /** Checked by no command: looked at or tried by hand. */
-const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bots-acceptance|usage-scenarios)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
+const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bots-acceptance|usage-scenarios|orch-check)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
 
 const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */
