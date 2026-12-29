@@ -8,8 +8,9 @@ use std::sync::atomic::Ordering;
 use std::sync::OnceLock;
 
 use deck_catalog::item::Resolved;
-use deck_catalog::ops::{Agent, By};
+use deck_catalog::ops::{Agent, By, Clean};
 use deck_catalog::{builtin, Disk};
+use deck_constructs::secrets;
 use deck_work::task::{read_mark, Task};
 use serde_json::Value;
 
@@ -29,17 +30,24 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
         tasks.map(|t| t.id).collect()
     };
     let by = by(params);
-    let known = std::cell::OnceCell::new();
-    let clean = |text: &str| {
-        let known = known.get_or_init(|| {
-            let mut all = super::construct::engine().map_or(Vec::new(), |e| e.known_secrets());
-            all.extend(deck_accounts::secrets::known().unwrap_or_default());
-            all
-        });
-        deck_constructs::secrets::clean(text, known)
+    // Of the vault only what its name calls a secret counts in a name: a
+    // provider or a project may be called as another value is.
+    let (mut known, mut sure) = (Vec::new(), Vec::new());
+    if matches!(method, "create" | "edit" | "clone" | "import") {
+        // One that cannot be read is no empty one.
+        known = deck_accounts::secrets::known().map_err(|e| ("not_ready", e))?;
+        sure = known.clone();
+        sure.retain(|(name, _)| deck_accounts::secrets::says_secret(name));
+        let used = super::construct::engine().map_or(Vec::new(), |e| e.known_secrets());
+        known.extend(used.iter().cloned());
+        sure.extend(used);
+    }
+    let clean = Clean {
+        text: &|text| secrets::clean(text, &known),
+        secret: &|text| secrets::clean(text, &sure) != text,
     };
     let all = catalogue();
-    let reply = deck_catalog::ops::call(all, method, params, &by, &used_by, &clean, now_ms());
+    let reply = deck_catalog::ops::call(all, method, params, &by, &used_by, clean, now_ms());
     match reply {
         None => Err(unknown("deck.role.", method)),
         Some(r) => {

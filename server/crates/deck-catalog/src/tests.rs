@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use serde_json::{json, Value};
 
 use crate::item::{Body, Kind, Origin, Role, Version};
-use crate::ops::{call, Agent, By};
+use crate::ops::{call, Agent, By, Clean};
 use crate::resolve::{assign, resolved};
 use crate::store::{Catalogue, Error, Put};
 use crate::{builtin, Disk};
@@ -44,8 +44,14 @@ fn agent(task: &str) -> By {
 }
 
 fn ask(all: &Disk, by: &By, method: &str, params: Value) -> Result<Value, Error> {
-    let clean = |text: &str| text.replace("hunter2", "[secret]");
-    call(all, method, &params, by, &|_| Vec::new(), &clean, 7).expect(method)
+    let clean = Clean {
+        text: &|text| {
+            text.replace("hunter2", "[secret]")
+                .replace("backend", "[team]")
+        },
+        secret: &|text| text.contains("hunter2"),
+    };
+    call(all, method, &params, by, &|_| Vec::new(), clean, 7).expect(method)
 }
 
 #[test]
@@ -59,6 +65,26 @@ fn a_new_version_is_kept_without_the_secrets_in_it() {
     };
     ask(&all, &me, "create", said("sql")).unwrap();
     assert!(ask(&all, &me, "create", said("sql-hunter2")).is_err());
+    for (field, bad) in [
+        ("prefer", json!(["one/hunter2"])),
+        ("needs", json!(["user/skill/hunter2"])),
+        ("scope", json!("hunter2")),
+        ("parent", json!("hunter2")),
+    ] {
+        let mut new = said("bad");
+        new["role"][field] = bad;
+        let Err(Error::Invalid(why)) = ask(&all, &me, "create", new) else {
+            panic!("{field}");
+        };
+        assert!(why.starts_with(field) && !why.contains("hunter2"), "{why}");
+    }
+    // What is no secret stays in a name, also where it goes out of a text.
+    let mut names = said("names");
+    names["role"]["prefer"] = json!(["one/backend"]);
+    names["role"]["scope"] = json!("backend");
+    let kept = ask(&all, &By::User, "create", names).unwrap();
+    assert_eq!(kept["version"]["body"]["prefer"], json!(["one/backend"]));
+    assert_eq!(kept["version"]["body"]["scope"], "backend");
     let mut edit = said("sql");
     edit["revision"] = json!(all.get(Kind::Role, "sql").unwrap().revision);
     ask(&all, &me, "edit", edit).unwrap();
@@ -298,7 +324,10 @@ fn circles_long_chains_and_a_used_parent_are_refused() {
         &json!({"id": "c", "revision": 1}),
         &By::User,
         &|_| vec!["t1".into()],
-        &|t| t.into(),
+        Clean {
+            text: &|t| t.into(),
+            secret: &|_| false,
+        },
         7,
     );
     assert_eq!(by_task, Some(Err(Error::Used(vec!["t1".into()]))));
