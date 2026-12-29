@@ -129,7 +129,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 532 tokens in 26
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 550 tokens in 26
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
@@ -155,8 +155,9 @@ groups. The kind is `color` unless shown.
 | type | 50 | `size-*` (length, 41 roles: text, message, document, heading, title, name, label, control, badge, field, meta, caption, micro, code, figure, glyph, markdown heading and code), `leading-*` (number, 9: body, field, message, message-dense, code, code-dense, diff, dense, loose) |
 | control | 12 | `control-height`, `control-height-compact`, `control-pad`, `control-pad-compact`, `control-gap`, `control-gap-compact`, `mark-height`, `mark-height-compact`, `mark-pad`, `mark-pad-compact`, `mark-gap`, `mark-gap-compact` (all length) |
 | brush | 38 | `mask-plate`, `mask-plate-selected`, `mask-control`, `mask-mark`, `mask-mark-frame`, `mask-segment`, `mask-segment-2`, `mask-segment-3`, `rule-side`, `rule-bar`, `stroke-heading`, `stroke-active`, `brand-mark`, `backdrop-aside-mist` (image); `rule-side-width`, `rule-bar-width`, `stroke-heading-height`, `stroke-active-height`, `brand-mark-size`, `brand-mark-gap`, `backdrop-aside-mist-height` (length); `plate-line`, `plate-fill`, `logo-ink`, `tab-current-ink`, `view-current-ink`, `chat-question-line`; `logo-fill`, `tab-current-fill`, `view-current-fill` (paint); `mask-message`, `mask-message-rim`, `mask-step`, `mask-step-rim` (any: whole `mask` values), `backdrop-side-place`, `backdrop-main-place`, `backdrop-aside-place`, `motion-blink` (any) |
-| mark | 60 | ZEN-FIX (#31–#36) and `tree-mark-*` (#40), see [Marks and outlines](#marks-and-outlines): `view-glyph`, `seal-*`, `arrow-clip*`, `mask-arrow*`, `mask-connector`, `connector-height`, `rule-connector*`, `create-edge`, `mask-outline`, `outline-weight`, `plate-weight`, `create-*-ink`, `create-session-fill*`, `status-active-*`, `text-on-status-active`, `text-*-on-tint`, `mask-state-*`, `state-mark-border`, `state-ink`, `cell-frame-weight*`, `status-run-idle-label`, `tab-overlap`, `tab-fill*`, `rule-tab*`, `dialog-*`, `mask-dialog`, `scroll-edge` |
+| mark | 61 | ZEN-FIX (#31–#36) and `tree-mark-*` (#40), see [Marks and outlines](#marks-and-outlines): `view-glyph`, `seal-*`, `arrow-clip*`, `mask-arrow*`, `mask-connector`, `connector-height`, `rule-connector*`, `create-edge`, `mask-outline`, `outline-weight`, `plate-weight`, `create-*-ink`, `create-session-fill*`, `status-active-*`, `text-on-status-active`, `text-*-on-tint`, `mask-state-*`, `state-mark-border`, `state-ink`, `cell-frame-weight*`, `status-run-idle-label`, `tab-overlap`, `tab-fill*`, `rule-tab*`, `dialog-*`, `mask-dialog`, `scroll-edge` |
 | decoration | 8 | `backdrop-pattern` (image), `backdrop-side` (image), `backdrop-main` (image), `backdrop-aside` (image), `glyph-working` (image), `frame-corner` (length), `frame-bracket` (length), `frame-dash` (length) |
+| chart | 3 | `chart-fill`, `chart-empty`, `chart-mark`: the usage chart, see [UsageChart](ui.md#sharebar-usagechart) |
 | quota | 6 | `quota-segment`, `quota-gap`, `quota-segment-min`, `quota-height`, `quota-height-compact` (length), `quota-glow` (number) |
 
 What the groups are for:
@@ -302,7 +303,9 @@ that share a size today are two names, so a family can move one without the
 other. `DECK_TYPE` (`src/theme/shared.ts`) holds Deck's scale as v0.21.1 drew
 it; a family spreads it and overrides roles. `hardcoded.test.ts` refuses a
 literal `font-size`, `line-height` or size in a `font` shorthand outside its
-listed exceptions, and px heights, paddings and gaps on `.ui-btn` / `.ui-mark`.
+listed exceptions, in a stylesheet or a style object, and px heights, paddings and
+gaps on the shared controls. The map of the roles is in
+[theming-inventory.md](theming-inventory.md#15-type-and-control-roles-th-08-25).
 
 Stay literal, on purpose: line heights that fit text into a fixed box (`20px`,
 `1`, `normal`, the 22px caret, the 18px tag) and the few exceptions listed in
@@ -369,7 +372,7 @@ Where each backdrop sits is a brush token (`backdrop-side-place`,
 `backdrop-main-place`, `backdrop-aside-place`: position/size, repeat and
 attachment; Netrunner's are the v0.21.1 values). A backdrop may be several
 layers: the place applies to the last one, earlier layers carry their own
-(Zen's aside is the landscape at the bottom over a tiled paper).
+(Zen's aside is a picture of its own per mode, placed like the others).
 
 ### Brush and ink
 
@@ -416,7 +419,7 @@ it drew before; no screen knows which family is on.
 
 | Slot | Laid on | Without brushwork |
 | --- | --- | --- |
-| `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
+| `view-glyph`; `seal-deck`, `seal-loadout`, `seal-uplink`, `seal-archive`, `seal-telemetry`, `seal-size`, `seal-lift`, `seal-ink` | the sign before a view tab's name (`.vseal`, chosen by the view's id in `data-view`): text `content`, or a seal picture painted in `seal-ink` | `"▞"`, `none`, `0px`, `transparent` |
 | `arrow-clip`, `arrow-clip-filter`; `mask-arrow`, `mask-arrow-filter` | the fold arrows (`.arr`: closed, open = turned 90°, the "active only" filter) | the clip-path triangle and diamond, `none` |
 | `mask-connector`, `connector-height`; `rule-connector`, `rule-connector-width` | the worktree rule and the create buttons' lines; the worktree's vertical guide (`border-image`) | `none`, `1px`; `none`, `0px` |
 | `create-edge`, `mask-outline`, `outline-weight`, `plate-weight` | the create buttons (+ NEW RUN, + NEW WORKTREE, + OPEN REPOSITORY, + ADD ACCOUNT): their dashed border style, the frame layer (`.cp`: a solid plate, or an open brush outline) and how much of the outline and of the drawn hover frame shows | `dashed`, `none`, `0`, `1` |
@@ -463,7 +466,8 @@ The decor is two pseudo-elements under the content and takes no clicks.
 
 The `key` group (#38) draws `KeyButton` (src/ui): `key-height`, `key-cut` (the
 control's cut corners), `key-line`, `key-fill` and `key-label` for the frame and the
-action; `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
+action, `key-fill-hover` and `key-fill-pressed` for the fill under the pointer and while pressed
+(`NO_BRUSH`: the contour mixed into the fill, 16 and 32 %; Zen: a wetter and a darker stroke); `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
 `key-cap-tilt` for the key cap. `NO_BRUSH`: 28px, 6px cuts, an `accent-primary`
 contour on `surface-field`, a solid `accent-primary` cap with `text-on-solid`, 3px
 cuts, no mask, no tilt. Zen: a `rule-quiet` rim under the control's brush mask on
@@ -565,7 +569,7 @@ the contrast check with no exception (`theme.test.ts`).
   by day and moon by night, `bg-right-*`: a pagoda among pines, its windows lit
   at night), placed exactly as Netrunner's pictures (`backdrop-*-place` from
   `NO_BRUSH`: fixed to the window, sides `33.334vw` wide, the centre `cover`);
-  no mist layer. Washi stays on dialogs only. The ensō sprite is the working
+  no mist layer (the landscape and mist of #26 are gone). Washi stays on dialogs only. The ensō sprite is the working
   glyph, the seal the brand mark (provenance of these in `scripts/zen-art/README.md`).
 - Motion: `pulse`, `cycle`, `ink`, `drift`, `scroll` on; `glitch`, `breathe`, `glow`,
   `scan`, `reveal` off. `ink` also lets a working session's map mark breathe and
@@ -831,6 +835,9 @@ strings left out), it fails on:
   custom property) or inside `color-mix()`;
 - a font family in `font` / `font-family` (anything left once `var()`, sizes,
   weights and keywords such as `inherit` and the generic families are gone);
+- a literal size or leading: `font-size`, `line-height`, a size in a `font` shorthand
+  (exceptions with their reasons: `TYPE_ALLOWED`); a px height, padding or gap on a shared
+  control (`.ui-btn`, `.ui-tag`, `.ui-mark`, `.ui-key`), wherever the rule stands;
 - a `var()` with a fallback, a custom property that no token and no local
   component variable defines, the old short names (`--red`, `--cy`, `--fh`, …).
 
@@ -850,6 +857,8 @@ their own) and fails on:
   object (`color`, `backgroundColor`, `textShadow`, …), or as the value given to
   `setProperty("--x", …)`;
 - a font family in a `fontFamily:` value;
+- a literal size or leading in CSS text or as the value of `fontSize`, `lineHeight` or `font`
+  in a style object, quoted or a number;
 - a `var()` with a fallback, an unknown custom property, an old short name;
 - a 24-bit SGR colour with literal numbers (`"\x1b[38;2;255;246;168m"`): the
   tints Deck writes into the terminal come from `term-*` tokens.
@@ -863,13 +872,13 @@ Exceptions (`ALLOWED`; each entry must still match, or the test fails):
 | File | What | Why |
 | --- | --- | --- |
 | `src/styles.css` | `font:0/0 a` on the account card / map frame layer | the zero-size font hack on an empty decoration layer; it draws no text |
+| `src/components/TerminalView.tsx` | `lineHeight: 1.25` | the row height of xterm's character grid: terminal geometry |
 
 Outside `src/`: `src-tauri/tauri.conf.json` `backgroundColor`, pinned to
 Netrunner Dark's `surface-app` by `terminal.test.ts` and `acceptance.test.ts`,
 and xterm's own stylesheet (`node_modules/@xterm/xterm/css/xterm.css`: `#000` /
 `#FFF` of the composition view and the viewport background), overridden in
-`styles.css` by `term-*` tokens. Not checked by this test: font sizes, line
-heights, layout; chamfer geometry and decorative layers are tokens
+`styles.css` by `term-*` tokens. Not checked by this test: layout; chamfer geometry and decorative layers are tokens
 ([Shapes](#shapes-cuts-and-slants), [Decoration](#decoration-and-pictures)),
 motion is the effects policy ([Effects and motion](#effects-and-motion)). The
 other structural checks (no theme branch in a screen, no screen-level override

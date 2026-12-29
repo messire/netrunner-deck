@@ -35,6 +35,7 @@ export const zen: Vocabulary = {
     commandInterface: "RITUALS",
     keyVault: "SEALS",
     comms: "DIALOGUE",
+    telemetry: "ABACUS",
     /** Standard's SERVER RESTARTS, said with this set's word for a server. */
     rigControl: `${e.node.one} RESTARTS`,
   }),

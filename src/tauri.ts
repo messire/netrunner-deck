@@ -14,6 +14,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
+import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -140,6 +141,13 @@ const fake = (() => {
     { id: "herdr-dev/decktest", name: "herdr-dev · decktest", kind: "herdr", address: "\\\\.\\pipe\\C:\\Users\\me\\AppData\\Roaming\\herdr-dev\\sessions\\decktest\\herdr.sock", connected: false, manual: false, found: true, new: true, status: { ...online } },
     { id: "dev@build-box.example.com/deck-server", name: "deck-server @ dev@build-box.example.com", kind: "deck-server", address: "dev@build-box.example.com:/home/dev/.config/deck-server/herdr.sock", connected: q.get("xfer") === "1", manual: true, found: true, new: false, remote: true, machine: "dev@build-box.example.com", status: { state: "online", version: "0.4.0", protocol: 22 } },
   ];
+  // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
+  const usageKinds = q.get("telemetry") ?? "";
+  const usage = telemetryScene(usageKinds);
+  if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
+    ...n, kind: "deck-server", address: `${n.name}.sock`, connected: true, manual: false, found: true, new: false,
+    status: usageKinds.split(",").includes("offline") && i === 2 ? { state: "offline", error: "no answer within 20s" } : { ...online },
+  })));
   // Saved machines the last scan could not reach (`?servers=0` has none).
   const unreachable: { machine: string; error: string }[] = q.get("servers") === "0" ? [] : [{ machine: "dev@old-box.example.com:2222", error: "ssh dev@old-box.example.com:2222: no answer within 20s" }];
   const view = () => ({ servers: servers.filter((s) => s.connected || s.found || s.manual).map((s) => ({ ...s })), scanned: true, unreachable: unreachable.map((m) => ({ ...m })) });
@@ -291,6 +299,7 @@ const fake = (() => {
     session: (pane) => (scene ? `fake-${pane}` : null),
   });
   const agentEmit = (msg: Record<string, unknown>) => nodeScene.say(msg);
+  (window as any).__deckSession = (id: string) => agentEmit({ type: "system", subtype: "init", session_id: id, model: "claude-opus-5-5", permissionMode: "default" });
   const history = historyScene(q.get("history"), "fake-session", (len) => emit("deck://transcript", { session_id: "fake-session", len }));
   const agentAsk = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     agentEmit({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: `tu-${id}`, ...extra } });
@@ -358,16 +367,23 @@ const fake = (() => {
       case "node_fate": return (window as any).__deckFate ?? null;
       case "node_ack": case "node_told": case "node_dir": case "node_ask": case "lanes_get": case "chat_open": case "chat_close": case "chat_ack": return nodeScene.call(cmd, args);
       case "node_command": {
+        // Test hooks: `window.__deckSent` is every message the page gave to a chat; `window.__deckSession(id)`
+        // puts the talking chat into another session.
+        if (args.method === "send" || args.method === "rewind") ((window as any).__deckSent ??= []).push({ pane: args.paneId, method: args.method, ...(args.params as object) });
+        // `?send=refused`: every other message is refused, the first one too.
+        if (args.method === "send" && q.get("send") === "refused" && ++sends % 2) return { state: "refused", error: "the disk is full" };
         // `?send=unsure`: the link breaks before every other answer; that message did not arrive.
         if (args.method === "send" && q.get("send") === "unsure" && ++sends % 2) { await new Promise((r) => setTimeout(r, 1200)); return { state: "not_confirmed", error: "the link broke before the answer" }; }
-        try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }) }; }
+        // `?send=confirmed`: the link breaks after the server took it; asked again, it says so (src-tauri/src/node/ops.rs).
+        const broke = args.method === "send" && q.get("send") === "confirmed" ? 1500 : 0;
+        try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }).then(async (r) => { if (broke) await new Promise((f) => setTimeout(f, broke)); return r; }) }; }
         catch (e) { return { state: "refused", error: String(e) }; }
       }
-      case "transcript_part": if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
+      case "transcript_part": if ((window as any).__deckPart) return (window as any).__deckPart(Number(args.offset)); if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
       case "agent_call": if (scene && ["reports", "reply", "run_close", "run_restore"].includes(String(args.method))) return scene.call(String(args.method), args.params as Record<string, unknown>); return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": if (history) return history.before(Number(args.before)); return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
-      case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if ((window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: lines.length, len: lines.length, lines: lines.slice(Number(args.from ?? 0)) }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);
@@ -505,6 +521,8 @@ const fake = (() => {
         }
       }
       // `?xfer=1`: clone, GitHub sign-in and COPY TO / MOVE TO answer like a deck-server would.
+      case "usage_call": return usage(String(args.server), String(args.method), args.params as Record<string, unknown>);
+      case "usage_cancel": return null;
       case "machine_call": {
         const m = String(args.method), p = (args.params ?? {}) as Record<string, unknown>;
         const jobs = ((window as any).__deckJobs ??= new Map<string, { kind: string; at: number; extra: Record<string, unknown> }>()) as Map<string, { kind: string; at: number; extra: Record<string, unknown> }>;
@@ -665,7 +683,7 @@ const fake = (() => {
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [
-          { sha: "c41d09a1", title: "feat(ui): archive and harness on the session tree's shapes, one column grid for every level, stable widths while deleting", pr: 214, url: "https://example.invalid/pull/214", author: "khagen", at_ms: Date.now() - 900_000 },
+          { sha: "c41d09a1", title: "feat(ui): archive and harness on the session tree's shapes, one column grid for every level, stable widths while deleting", pr: 214, url: "https://example.invalid/pull/214", author: "octo", at_ms: Date.now() - 900_000 },
           { sha: "b77e2c03", title: "fix(server): pulls run outside Deck are logged from the reflog", pr: null, url: null, author: "someone-with-a-very-long-name", at_ms: Date.now() - 3600_000 },
         ] },
         { id: "u1", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "1db958d", to: "2ab34cd", at_ms: Date.now() - 86400_000, commits: [], seen: true, server: "deck-server/try" }] };

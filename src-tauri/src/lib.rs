@@ -14,6 +14,7 @@ mod servers;
 mod transcript;
 mod transcript_cache;
 mod uplink;
+mod usage;
 
 use std::path::PathBuf;
 
@@ -617,6 +618,25 @@ async fn agent_call(
     params: Value,
 ) -> Result<Value, String> {
     blocking(move || agent::call(&app, server.as_deref(), &method, params)).await
+}
+
+// ---- usage (what the nodes' model calls cost) -------------------------------
+
+/// `deck.usage.<method>` of `server`; `ticket` is what `usage_cancel` ends it by.
+#[tauri::command]
+async fn usage_call(
+    app: AppHandle,
+    server: String,
+    method: String,
+    params: Value,
+    ticket: String,
+) -> Result<Value, String> {
+    blocking(move || usage::call(&app, &server, &method, params, ticket)).await
+}
+
+#[tauri::command]
+fn usage_cancel(ticket: String) {
+    usage::cancel(&ticket);
 }
 
 // ---- external links ---------------------------------------------------------
@@ -1328,6 +1348,8 @@ pub fn run() {
             transcript_mtimes,
             transcript_watch,
             agent_call,
+            usage_call,
+            usage_cancel,
             node::commands::node_state,
             node::commands::node_ack,
             node::commands::node_told,

@@ -24,6 +24,8 @@ export const ICONS = {
   uplink: lines("<path d='M12 4v10M8 10l4 4 4-4M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3'/>"),
   /** ARCHIVE: a box with a lid. */
   archive: lines("<rect x='3' y='4' width='18' height='5' rx='1'/><path d='M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4'/>"),
+  /** STATISTICS: three columns on a line. */
+  telemetry: lines("<path d='M4 20h16M7 16v-4M12 16V5M17 16V9'/>"),
   /** A fold chevron pointing right (the CSS turns it down when open). */
   chevron: lines("<path d='M9 5l7 7-7 7'/>", 2.5),
   /** The tree's "active only" mode: a funnel. */

@@ -40,6 +40,7 @@ import { createNewsTeller, type Item } from "./newsTeller";
 import { createMtimeReads } from "./mtimeReads";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
+import TelemetryView from "./components/TelemetryView";
 import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
@@ -47,7 +48,7 @@ import SideDock from "./components/SideDock";
 import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
 import { createConstructs } from "./constructStore";
 import { news, noteOf } from "./decisions";
-import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
+import { STRIP, adoptDock, daemonsWidth, dock, liesOver, setDock } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
 import HarnessView from "./components/HarnessView";
@@ -63,6 +64,8 @@ import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
+import { createOnce } from "./once";
+import { cardOf, linkedBot, placed } from "./constructs";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
@@ -283,7 +286,12 @@ export default function App() {
   const [marks, setMarksRaw] = createSignal<Bookmark[]>(loadMarks(markStore));
   const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
   const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
-  createEffect(on(fullTree, (t) => { if (t) setMarks(follow(marks(), fullIndex())); }));
+  /** The tree of this server is what is there now: a session that is not in it is closed. */
+  const sureOf = (id: string) => connected().some((s) => s.id === id) && !!treeOfServer(id) && !isDown(id) && !["stale", "syncing", "offline"].includes(nodes.statusOf(id)?.state ?? "");
+  const sureServers = createMemo(() => connected().map((s) => s.id).filter(sureOf).join("\n"));
+  createEffect(on([fullTree, sureServers], ([t]) => { if (t) setMarks(follow(marks(), fullIndex(), sureOf)); }));
+  /** With one server chosen, only its own. */
+  const shownMarks = createMemo(() => { const s = shown(); return s === "all" ? marks() : marks().filter((b) => serverOf(b.pane) === s); });
   const markItems = (id: string | undefined) => (id ? [{ get label() { return isMarked(marks(), id) ? wording.nav.unmark : wording.nav.mark; }, get hint() { return isMarked(marks(), id) ? "" : wording.nav.markHint; }, run: () => toggleBookmark(id) }] : []);
   /** What the sessions started by `pane` wait on: shown and answered in its chat. */
   const crewAsks = (pane: string) => crew(pane)
@@ -454,8 +462,8 @@ export default function App() {
   // ---- ARCHIVE (cold storage): closed spaces that can be restored ----------
   // HARNESS, UPLINK, ARCHIVE and QUICKHACKS follow the deck tab's scope: the
   // data of each server comes from its own machine (sources.ts).
-  type View = "deck" | "harness" | "archive" | "uplink";
-  const [view, setViewRaw] = createSignal<View>((["harness", "archive", "uplink"] as const).find((v) => v === remembered("deck.view")) ?? "deck");
+  type View = "deck" | "harness" | "archive" | "uplink" | "telemetry";
+  const [view, setViewRaw] = createSignal<View>((["harness", "archive", "uplink", "telemetry"] as const).find((v) => v === remembered("deck.view")) ?? "deck");
   const setView = (v: View) => { setViewRaw(v); remember("deck.view", v); };
   /** The servers HARNESS / UPLINK / ARCHIVE / QUICKHACKS show. */
   const viewServers = createMemo(() => shownServers(connected(), shown()));
@@ -695,13 +703,13 @@ export default function App() {
     await api.sendText(paneId, command);
     await api.sendKeys(paneId, ["enter"]);
   };
+  const createTab = createOnce();
   const openTab = async (target: { workspaceId: string; pane?: string; main?: boolean }, kind: TabKind | null) => {
     if (kind) remember("deck.newTabKind", kind.id === "custom" ? "claude" : kind.id);
     try {
       let paneId = target.pane;
       if (!paneId) {
-        const r = (await api.action("tab.create", target.workspaceId)) as { root_pane?: { pane_id?: string } } | null;
-        refetchTree();
+        const r = (await createTab(target.workspaceId, () => api.action("tab.create", target.workspaceId).finally(() => { void refetchTree(); }))) as { root_pane?: { pane_id?: string } } | null | undefined;
         paneId = r?.root_pane?.pane_id;
       }
       if (!paneId) return;
@@ -728,7 +736,7 @@ export default function App() {
       try { await api.agentCall(paneId, "main", { on: true }); refetchTree(); return; } catch (e) { last = String(e); }
       await sleep(1500);
     }
-    const name = fullTree()?.tabs.find((t) => t.tab_id === fullTree()?.panes.find((x) => x.pane_id === paneId)?.tab_id)?.label ?? paneId;
+    const name = paneName(fullIndex(), paneId) || paneId;
     setMainRetry({ pane: paneId, name, error: last });
     showError(wording.sidebar.orchestra.mainFailed(name, last));
   };
@@ -736,7 +744,7 @@ export default function App() {
   const [moveAsked, setMoveAsked] = createSignal<{ name: string; from: string; to: string; answer: (yes: boolean) => void } | null>(null);
   const bots = createConstructs({
     servers: connected,
-    chatName: (id) => { const pane = fullTree()?.panes.find((x) => x.pane_id === id); return pane ? fullTree()?.tabs.find((t) => t.tab_id === pane.tab_id)?.label ?? pane.label ?? id : null; },
+    chatName: (id) => (fullIndex().panes.has(id) ? paneName(fullIndex(), id) || id : null),
     // An agent wants a bot on another node: the user says yes or no, then it goes like a move of their own.
     askMove: async (id, from, to) => {
       const at = (n: string) => bots.nodes().find((x) => x.id === n);
@@ -746,11 +754,18 @@ export default function App() {
       await bots.move(id, from, to);
     },
   });
-  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => {
-    const pane = fullIndex().panes.get(r.pane_id);
-    const tab = pane && fullIndex().tabs.get(pane.tab_id);
-    return { pane: r.pane_id, name: tab?.label ?? pane?.label ?? r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" };
-  }));
+  /** The bot whose card a link in a chat asked for; CONSTRUCTS opens it. */
+  const [askedBot, setAskedBot] = createSignal<string | null>(null);
+  const showBot = (id: string) => {
+    const pane = currentPane(), x = cardOf(id, placed(bots.nodes()), pane && serverOf(pane));
+    if (!x) { showError(wording.constructs.strayed.gone(id)); return; }
+    setView("deck");
+    setDock({ ...dock(), open: "constructs" });
+    setAskedBot(x.id);
+  };
+  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => (
+    { pane: r.pane_id, name: paneName(fullIndex(), r.pane_id) || r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" }
+  )));
   const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
   const newRunIn = (server: string) => { setMainIntent(false); newRepo(server); };
   // "+" next to SESSIONS: open a repository as a space, then ask what to run in it.
@@ -1144,7 +1159,9 @@ export default function App() {
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
-    if (/^https?:\/\//i.test(href)) api.openExternal(href).catch((er) => showError(String(er)));
+    const bot = linkedBot(href);
+    if (bot) showBot(bot);
+    else if (/^https?:\/\//i.test(href)) api.openExternal(href).catch((er) => showError(String(er)));
   };
   onMount(() => { document.addEventListener("click", onLinkClick, true); onCleanup(() => document.removeEventListener("click", onLinkClick, true)); });
 
@@ -1396,6 +1413,7 @@ export default function App() {
           <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}><span class="vname"><i class="vseal" data-view="loadout" aria-hidden="true" /> {lexicon.sections.loadout}</span></button>
           <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}><span class="vname"><i class="vseal" data-view="uplink" aria-hidden="true" /> {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</span></button>
           <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}><span class="vname"><i class="vseal" data-view="archive" aria-hidden="true" /> {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</span></button>
+          <button class={`vtab ${view() === "telemetry" ? "on" : ""}`} onClick={() => setView("telemetry")} title={wording.title.telemetry}><span class="vname"><i class="vseal" data-view="telemetry" aria-hidden="true" /> {lexicon.sections.telemetry}</span></button>
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
@@ -1424,6 +1442,9 @@ export default function App() {
       <Show when={view() === "archive"}>
         <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
       </Show>
+      <Show when={view() === "telemetry"}>
+        <TelemetryView servers={viewServers()} />
+      </Show>
       <Show when={view() === "deck"}>
       <Sidebar
         tree={tree()}
@@ -1435,8 +1456,9 @@ export default function App() {
         activity={activity()}
         now={mapNow()}
         gitSync={gitSync()}
-        bookmarks={marks()}
+        bookmarks={shownMarks()}
         onUnmark={toggleBookmark}
+        isOffline={isDown}
         onSelectPane={selectPane}
         onSwitchAccount={switchAccount}
         onRefreshAccounts={() => refetchAccounts()}
@@ -1503,7 +1525,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} asked={askedBot()} onAsked={() => setAskedBot(null)} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.command(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}

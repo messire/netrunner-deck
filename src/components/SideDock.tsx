@@ -10,15 +10,20 @@ export interface TabNote { count: number; alarms?: { kind: "failed" | "input"; c
 /** A press here is not "outside the panel": the strip and its grip, and what opens over the window. */
 const INSIDE = ".dock,.side-grip,.veil,.menu,.ui-tip,[role=dialog],[role=menu]";
 
+const tabs: Partial<Record<DockTab, HTMLButtonElement>> = {};
+/** Closes the open panel; the focus goes back to its tab. */
+function closePanel() {
+  const t = dock().open;
+  setDock({ ...dock(), open: null });
+  if (t) tabs[t]?.focus();
+}
+
 /**
  * The window's right side (#74): the strip with its tabs, always there, and the open
  * panel at its left. `over`: the panel lies over the chat (no room beside it).
  */
 export default function SideDock(p: { width: number; over: boolean; notes: Record<DockTab, TabNote>; children: (tab: DockTab) => JSX.Element }) {
-  const tabs: Partial<Record<DockTab, HTMLButtonElement>> = {};
   const name = (t: DockTab) => lexicon.sections[t];
-  /** Closes the panel; the focus goes back to its tab. */
-  const close = () => { const t = dock().open; setDock({ ...dock(), open: null }); if (t) tabs[t]?.focus(); };
   createEffect(() => {
     if (!dock().open) return;
     onCleanup(listenOutsidePress(window, (t) => !!t.closest?.(INSIDE), () => setDock(pressedOutside(dock(), p.over))));
@@ -27,7 +32,7 @@ export default function SideDock(p: { width: number; over: boolean; notes: Recor
     if (e.key !== "Escape" || e.defaultPrevented || (e.target as Element).closest("[role=dialog],[role=menu]")) return;
     e.preventDefault();
     e.stopPropagation();
-    close();
+    closePanel();
   };
   const label = (t: DockTab) => { const n = p.notes[t]; return `${name(t)} · ${[n.count, ...(n.alarms ?? []).map((a) => a.text)].join(" · ")}`; };
   return (
@@ -61,7 +66,7 @@ export function DockHead(p: { tab: DockTab; children?: JSX.Element }) {
       <IconButton size="compact" variant={pinned() ? "secondary" : "quiet"} class="dock-pin" aria-pressed={pinned()} label={wording.dock.pin} title={pinned() ? wording.dock.unpinHint : wording.dock.pinHint}
         onClick={() => setDock(togglePin(dock(), p.tab))}><PinGlyph /></IconButton>
       <IconButton size="compact" variant="quiet" label={wording.dock.close} title={wording.dock.close}
-        onClick={() => setDock({ ...dock(), open: null })}>▶</IconButton>
+        onClick={closePanel}>▶</IconButton>
     </div>
   );
 }

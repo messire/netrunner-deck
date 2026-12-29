@@ -19,6 +19,10 @@ impl SessionWriter {
         }
     }
 
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
     fn preserve_unloaded(&mut self) -> io::Result<()> {
         if self.protect_unloaded && preserve_existing(&self.path)? {
             self.protect_unloaded = false;
@@ -35,19 +39,15 @@ impl SessionWriter {
         }
     }
 
+    /// An error is for the caller to log: it tries again and again.
     pub(crate) fn save(
         &mut self,
         snapshot: &SessionSnapshot,
         history: Option<&SessionHistorySnapshot>,
-    ) {
-        let result = self.preserve_unloaded().and_then(|()| {
-            self.preserve_snapshot_history();
-            super::io::save_to_path(&self.path, snapshot)
-        });
-        if let Err(err) = result {
-            crate::logging::session_save_failed(&self.path, &err.to_string());
-            return;
-        }
+    ) -> io::Result<()> {
+        self.preserve_unloaded()?;
+        self.preserve_snapshot_history();
+        super::io::save_to_path(&self.path, snapshot)?;
         // Optional history failure must not reclassify our committed layout as unloaded.
         self.protect_unloaded = false;
         self.preserve_snapshot_history();
@@ -56,22 +56,19 @@ impl SessionWriter {
             crate::logging::session_save_failed(&history_path, &err.to_string());
         }
         crate::logging::session_saved(&self.path, snapshot.workspaces.len());
+        Ok(())
     }
 
-    pub(crate) fn clear(&mut self) {
-        let result = self.preserve_unloaded().and_then(|()| {
-            self.preserve_snapshot_history();
-            super::io::clear_path(&self.path)
-        });
-        if let Err(err) = result {
-            crate::logging::session_clear_failed(&self.path, &err.to_string());
-            return;
-        }
+    pub(crate) fn clear(&mut self) -> io::Result<()> {
+        self.preserve_unloaded()?;
+        self.preserve_snapshot_history();
+        super::io::clear_path(&self.path)?;
         let history_path = self.path.with_file_name("session-history.json");
         if let Err(err) = super::io::clear_path(&history_path) {
             crate::logging::session_clear_failed(&history_path, &err.to_string());
         }
         crate::logging::session_cleared(&self.path);
+        Ok(())
     }
 }
 

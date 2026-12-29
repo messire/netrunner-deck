@@ -224,6 +224,12 @@ From the first failure of `feed` on, whatever the reason, its new channels go th
 `feed` is dialled again behind them, and nobody waits for that; when it is up, new channels take it, and a stream that was opened through `talk` stays there
 until it ends. A `feed` that was refused at sign-in is tried again only after 10 minutes, or when the user connects the server anew.
 
+After a cut one of the two connections can stay silent much longer than the other, as TCP waits ever longer before it sends again. A command with an `op` id
+(and the question what became of it) does not wait for that: with no reply after 2 s Deck pings through both. If `feed` answers twice and not one frame came
+through `talk` meanwhile and 2 s after (or four times what the ping took), `talk` is ended and dialled anew, and the same request is sent once more under
+the same id, so it is done once. Other calls through `talk` end with it. A bot's HOLD (`deck.construct.hold.answer`) has no such id and only gains by that.
+Where `talk` shares the user's master connection, ending it does not end that TCP connection.
+
 A second TCP stream alone is not enough (the narrow link has one queue, and what `ssh` has taken cannot be taken back), so what is on its way is limited,
 in both directions and by the same rules:
 
@@ -313,9 +319,13 @@ conversation cut back to there. A `claude` that was being started on the convers
 
 *An interrupt right after a message.* The server and the host give `claude` both in the order they came in. (An interrupt goes before other orders that wait
 only while a turn runs.) Between Deck and the server an interrupt is more urgent than a message, so while the chat is at rest Deck gives it only after the
-message on its way was answered. And while no turn runs it is for the messages that `claude` has not begun: the host notes that, also for the next `claude`
+messages on their way at that time were answered, and what is sent after it goes after it. And while no turn runs it is for the messages that `claude` has not begun: the host notes that, also for the next `claude`
 and the next host, and interrupts again when `claude` begins with one of them. So such a message may begin, and is stopped; it is not taken back. One that is
-sent after the interrupt runs. (What `claude` itself does with an interrupt that it reads before it has begun is not measured; none of this depends on it.)
+sent after the interrupt runs. As `claude` takes all that waits into one turn, and an interrupt ends all of it, the host holds back what came after the
+interrupt until the turn of the stopped message is over, or `claude` says that there is none; a `claude` that ends, and the next host, get the stopped one
+first again. After two minutes without a word from an idle `claude` the held ones are given all the same, and the message is no longer stopped. Reports of
+workers and the host's own "go on" are not the user's: an interrupt while no turn runs does not stop them. (One that `claude` was given beside the message
+before the interrupt came can still share its turn, and end with it.) (What `claude` itself does with an interrupt that it reads before it has begun is not measured; none of this depends on it.)
 
 What a host cannot deliver or tell, it says in a `deck_host` event:
 
@@ -456,7 +466,8 @@ is lost depends on the system and on how old the older version is:
 
 * On Linux and macOS a live handover leaves the hosts running, and nothing of this is lost.
 * On Windows, and wherever the server was stopped and started, the panes start again. The model and the permission mode stay: the session is saved
-  with the command that starts a pane again, and they are in it. An older version tells the mode again only with the agent's next turn; until then the
+  with the command that starts a pane again, and they are in it. Except BYPASS (`bypassPermissions`): that is only in the file a host leaves at a clean
+  stop, so after a kill, or under an older version, the chat asks again. An older version tells the mode again only with the agent's next turn; until then the
   chat shows none. Its own hosts save a command without them, so there both are lost at the next stop.
 * A version that does not know the files a host leaves loses, at that stop, the messages that `claude` had not taken, open questions and running turns,
   as it does at each stop of its own. The files stay, and a server of this version that runs there later delivers their messages: look through the

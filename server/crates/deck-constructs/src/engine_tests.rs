@@ -878,6 +878,41 @@ fn new_code_runs_only_after_its_trial_and_the_old_one_can_come_back() {
 }
 
 #[test]
+fn two_versions_show_what_differs_in_their_files_and_fields() {
+    let n = node();
+    let id = n.started(spec());
+    assert_eq!(n.refused("diff", json!({ "id": id })), "not_found");
+    let r = n.get(&id)["revision"].clone();
+    n.call(
+        "update",
+        json!({ "id": id, "revision": r, "files": { "check.py": "pass\nprint(1)\n", "lib.py": "x = 1\n" }, "set": { "about": "Another." } }),
+    );
+    // The running one is 1: that is what the newest is compared with.
+    let d = n.call("diff", json!({ "id": id }));
+    assert_eq!((&d["from"], &d["version"]), (&json!(1), &json!(2)));
+    assert_eq!(
+        d["spec"],
+        json!([{ "field": "about", "from": n.get(&id)["spec"]["about"], "to": "Another." }])
+    );
+    let of = |path: &str| {
+        let all = d["files"].as_array().unwrap();
+        all.iter().find(|f| f["path"] == path).cloned().unwrap()
+    };
+    assert_eq!(of("lib.py")["change"], "added");
+    assert_eq!(of("check.py")["change"], "changed");
+    assert!((of("check.py")["lines"].as_array().unwrap()).contains(&json!("+print(1)")));
+    // The other way round, and with itself.
+    let back = n.call("diff", json!({ "id": id, "from": 2, "version": 1 }));
+    assert_eq!(back["spec"][0]["from"], "Another.");
+    let same = n.call("diff", json!({ "id": id, "from": 1, "version": 1 }));
+    assert_eq!((&same["files"], &same["spec"]), (&json!([]), &json!([])));
+    assert_eq!(
+        n.refused("diff", json!({ "id": id, "version": 9 })),
+        "not_found"
+    );
+}
+
+#[test]
 fn more_rights_wait_for_the_user() {
     let n = node();
     let id = n.started(spec());

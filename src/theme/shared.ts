@@ -44,7 +44,7 @@ export const NO_BRUSH = {
   "backdrop-aside-place": "right top/33.334vw auto no-repeat fixed",
   "backdrop-aside-mist": "none", "backdrop-aside-mist-height": "0px", "motion-blink": "1.2s steps(2,start) infinite",
   // marks (ZEN-FIX): the glyph, clip-path arrows, 1px rules, dashed and solid frames, square marks, overlapping tabs
-  "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none",
+  "view-glyph": '"▞"', "seal-deck": "none", "seal-loadout": "none", "seal-uplink": "none", "seal-archive": "none", "seal-telemetry": "none",
   "seal-size": "0px", "seal-lift": "0px", "seal-ink": "transparent",
   "arrow-clip": "polygon(2px 0,12px 6px,2px 12px)", "arrow-clip-filter": "polygon(6px 1px,11px 6px,6px 11px,1px 6px)",
   "mask-arrow": "none", "mask-arrow-filter": "none",
@@ -76,6 +76,7 @@ export const NO_BRUSH = {
   "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)", "panel-seal-runs": "none", "panel-seal-identities": "none", "panel-seal-map": "none", "panel-seal-size": "0px", "card-active-frame": "var(--accent-primary)", "create-side-weight": ".35",
   // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap
   "key-height": "28px", "key-cut": "6px", "key-line": "var(--accent-primary)", "key-fill": "var(--surface-field)",
+  "key-fill-hover": "color-mix(in srgb,var(--key-line) 16%,var(--key-fill))", "key-fill-pressed": "color-mix(in srgb,var(--key-line) 32%,var(--key-fill))",
   "key-label": "var(--text-accent)", "key-cap-fill": "var(--accent-primary)", "key-cap-ink": "var(--text-on-solid)",
   "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg", "key-mask": "var(--mask-control) 0 0/100% 100% no-repeat",
   // the chat's field (#55) has no frame of its own; no quota ring (#56)

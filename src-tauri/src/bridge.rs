@@ -127,10 +127,19 @@ pub struct Link {
     alive: AtomicBool,
     /// The bridge gives and takes credit (its hello said so).
     flow: AtomicBool,
+    /// Frames that came.
+    frames: AtomicU64,
     traffic: Arc<Traffic>,
 }
 
 impl Link {
+    /// How many frames came so far. `None`: this bridge is of an older build,
+    /// which says nothing while it takes a long request.
+    pub fn frames(&self) -> Option<u64> {
+        let tells = self.flow.load(Ordering::SeqCst);
+        tells.then(|| self.frames.load(Ordering::SeqCst))
+    }
+
     pub fn alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
             && self
@@ -280,6 +289,7 @@ fn link(
         next: AtomicU64::new(1),
         alive: AtomicBool::new(true),
         flow: AtomicBool::new(false),
+        frames: AtomicU64::new(0),
         traffic: traffic.clone(),
     });
     let out = link.out.clone();
@@ -444,6 +454,7 @@ fn read_frames(stdout: impl Read, link: std::sync::Weak<Link>, hello: Sender<boo
         let Some(link) = link.upgrade() else {
             break;
         };
+        link.frames.fetch_add(1, Ordering::SeqCst);
         link.traffic
             .received
             .fetch_add(line.len() as u64, Ordering::Relaxed);
@@ -718,6 +729,27 @@ pub mod fake {
             server::serve_with(input, output, dial)
         })
         .unwrap()
+    }
+
+    /// The same, and nothing comes back while `deaf` is set.
+    pub fn deaf_link(traffic: Arc<Traffic>, deaf: Arc<AtomicBool>) -> Arc<Link> {
+        start_here(traffic, Duration::from_secs(10), move |input, output| {
+            server::serve_with(input, Box::new(Deaf(output, deaf)), dial)
+        })
+        .unwrap()
+    }
+
+    struct Deaf(Box<dyn Write + Send>, Arc<AtomicBool>);
+    impl Write for Deaf {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            while self.1.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.0.write(buf)
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
     }
 
     /// The same over a link of any width where everything arrives `late`, both
