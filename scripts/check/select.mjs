@@ -68,7 +68,7 @@ const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|hand
 const EVERYTHING = /^(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|index\.html|rust-toolchain\.toml|\.github\/.*|scripts\/check(\.mjs|\/.*)|(server|src-tauri)\/(Cargo\.(toml|lock)|build\.rs|clippy\.toml|rust-toolchain\.toml)|server\/crates\/[^/]+\/(Cargo\.toml|build\.rs))$/;
 const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|scripts\/visual\/README\.md|tools\/.*\.md)$/;
 /** Checked by no command: looked at or tried by hand. */
-const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/bots-acceptance\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
+const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bots-acceptance|usage-scenarios)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
 
 const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */

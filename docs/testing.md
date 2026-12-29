@@ -23,6 +23,7 @@ is kept in the git folder for all worktrees and used again only for the same fil
 **OPEN** is what the checks do not show; say it when you hand over:
 
 - `tools/sync-bench`: for the node protocol and what lives through a cut or a restart (ADR 0017). Started by hand, on Linux as root or in WSL, with ip and sshd.
+- `tools/usage-scenarios`: what fixed pieces of work cost, before and after a saving (ADR 0019). Started by hand, on Linux or in WSL.
 - The tests inside `server/src`: they came with the fork and do not build in it (fixtures and the client were left out). They would need Linux and Zig. Changes there
   are covered by `cargo check` and by the tests of the crates only.
 - The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server only.
