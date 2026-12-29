@@ -15,7 +15,7 @@
  * and starts no read, subscription or command of its own (the stand-in counts them:
  * `window.__deckCalls`, src/tauri.ts).
  * The tab strip (#105) runs in real time with the browser's own ResizeObserver.
- * Prints one line per check and exits 1 if any failed.
+ * Prints one line per check and exits 1 if any failed, 2 if --only names an unknown test or nothing was checked.
  */
 import { FIXED_TIME } from "./scenarios.mjs";
 import { PageErrors, launchChrome, loadScenario, newScenarioPage, settle, warmUp } from "./standin.mjs";
@@ -47,7 +47,7 @@ const countKeyListeners = () => {
   window.__keydownListeners = () => [...live.values()].reduce((n, c) => n + c.size, 0);
 };
 
-const results = [];
+const results = [], known = new Set();
 const emit = ({ name, ok, detail }) => { results.push({ name, ok }); console.log(`${ok ? "ok  " : "FAIL"} ${name}${!ok && detail ? `  (${detail})` : ""}`); };
 // A test's checks are held until its attempt counts (see run).
 let held = null;
@@ -68,6 +68,7 @@ const lookers = (page) => ({
  * its checks are dropped and the test runs again from scratch (up to 3 times; the last one counts).
  */
 async function run(name, sc, body) {
+  known.add(name);
   if (only && !only.has(name)) return;
   for (let attempt = 1; attempt <= 3; attempt++) {
     held = [];
@@ -108,6 +109,7 @@ async function runOnce(name, sc, body, last) {
 
 /** One test in real time, on a page without the stand-in's fake clock and observers. */
 async function runReal(name, sc, body) {
+  known.add(name);
   if (only && !only.has(name)) return;
   const { context, page, errors } = await newScenarioPage(browser, 1);
   try {
@@ -1018,4 +1020,7 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);
-process.exit(failed.length ? 1 : 0);
+// A name that no test has, or no check at all, is not a success.
+const unknown = [...(only ?? [])].filter((n) => !known.has(n));
+if (unknown.length) console.error(`unknown test: ${unknown.join(", ")}`);
+process.exit(unknown.length || !results.length ? 2 : failed.length ? 1 : 0);

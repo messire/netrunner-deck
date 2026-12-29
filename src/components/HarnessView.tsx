@@ -10,7 +10,7 @@ import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import HarnessSync, { type SyncMachine } from "./HarnessSync";
 import type { RepoRef } from "../harness-sync";
-import { lexicon } from "../lexicon";
+import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, Tag } from "../ui";
 
@@ -225,11 +225,11 @@ export default function HarnessView(p: Props) {
                 <Show when={layout().personal}>{(r) => <Repo r={r()} group={null} src={src} />}</Show>
                 <For each={layout().sections}>{(sec) => (
                   <Show when={sec.group ? groupShownHere(sec.group, sec.repos.length) : sec.repos.length}>
-                    <Show when={sec.group} fallback={<div class="hsec">MAIN <span class="mono">{sec.repos.length} repos</span></div>}>
+                    <Show when={sec.group} fallback={<div class="hsec">MAIN <span class="mono">{plural(sec.repos.length, "repo")}</span></div>}>
                       {(g) => (
                         <div class="hsec click" classList={{ hid: hidden().has(g().id) }} onClick={() => toggleGroup(g().id)}
                           title={hidden().has(g().id) ? "hidden on this tab · click to show" : "click to hide on this tab"}>
-                          {g().name.toUpperCase()} <span class="mono">{sec.repos.length} repos{hidden().has(g().id) ? " · hidden" : ""}</span>
+                          {g().name.toUpperCase()} <span class="mono">{plural(sec.repos.length, "repo")}{hidden().has(g().id) ? " · hidden" : ""}</span>
                         </div>
                       )}
                     </Show>

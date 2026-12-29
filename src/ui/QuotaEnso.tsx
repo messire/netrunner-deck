@@ -16,7 +16,7 @@ export interface QuotaEnsoProps {
 export function QuotaEnso(p: QuotaEnsoProps) {
   const pct = () => (p.pct == null ? null : Math.max(0, Math.min(100, Math.round(p.pct))));
   return (
-    <span class={`ui-enso ${pct() == null ? "is-none" : quotaTier(pct()!)}`} aria-hidden="true" style={{ "--pct": String(pct() ?? 0) }}>
+    <span class={`ui-enso ${pct() == null ? "is-none" : quotaTier(pct()!)}${pct() === 100 ? " is-full" : ""}`} aria-hidden="true" style={{ "--pct": String(pct() ?? 0) }}>
       <b class="ui-enso-n">{pct() ?? "—"}<small>{pct() == null ? "" : "%"}</small></b>
       <span class="ui-enso-w">{p.label}</span>
     </span>

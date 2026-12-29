@@ -364,7 +364,7 @@ completeness, grammar, case and search checks.
 | DECK CONFIG: all subsections, ADD NODE | `Prefs.tsx`, `AddHostDialog.tsx`, `Connections.tsx`, `Secrets.tsx`, `RigControl.tsx` | done |
 | DECK CONFIG › OPTICS (#22) | `Appearance.tsx`, `appearanceView.ts` | done; its Netrunner words approved 2026-12-16 |
 | Sign-in, new tab, worktree, repository | `SignInCard.tsx`, `GitHubSignInCard.tsx`, `New*.tsx` | done |
-| Bots: decisions, queue, records, archive, update report (#121) | `BotDecisions.tsx`, `BotDetails.tsx`, `BotArchive.tsx`, `decisions.ts` | done; its Netrunner words wait for approval |
+| Bots: decisions, queue, records, archive, update report (#121) | `BotDecisions.tsx`, `BotDetails.tsx`, `BotArchive.tsx`, `decisions.ts` | done; its Netrunner words approved 2026-12-26 |
 | System alerts | `notify.ts`, `App.tsx` | done; the native side shows the text it is given |
 | Native errors | `src-tauri` through `native.ts` | Deck's own are reworded, the rest is raw diagnostics |
 | Windows installer | `src-tauri/windows/installer.nsi` | not changed: plain words for people who have not seen Deck yet |

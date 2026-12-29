@@ -1,6 +1,6 @@
 import { Show, createMemo, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import { wording } from "../lexicon/copy";
-import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, listenOutsidePress } from "../ui";
+import { MenuRow, cursorAfter, cursorOn, digitPick, focusSoon, holdFocus, listenOutsidePress } from "../ui";
 import { Rows } from "../rows";
 
 /** One palette entry; `keys` are extra words the filter matches (ids, agent names). */
@@ -20,6 +20,8 @@ export interface PaletteItem {
  */
 export default function Palette(p: { title: string; items: PaletteItem[]; digits?: boolean; onClose: () => void }) {
   let input!: HTMLInputElement;
+  let box: HTMLDivElement | undefined;
+  holdFocus(() => box);
   const [q, setQ] = createSignal("");
   /** The entry the cursor was put on; null: the first one. */
   const [on, setOn] = createSignal<string | null>(null);
@@ -57,7 +59,7 @@ export default function Palette(p: { title: string; items: PaletteItem[]; digits
 
   return (
     <div class="palette-backdrop">
-      <div class="palette" onKeyDown={onKey}>
+      <div ref={box} class="palette" onKeyDown={onKey}>
         <div class="palette-head"><span class="plate" style="margin:0">{p.title}</span><span class="micro">{wording.commands.help(!!p.digits)}</span></div>
         <input ref={input} class="ui-field palette-input" value={q()} onInput={(e) => type(e.currentTarget.value)} placeholder="type to filter…" spellcheck={false} />
         <div class="palette-list">

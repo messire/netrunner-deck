@@ -129,7 +129,7 @@ inverting the other one: give it its own palette and tokens.
 
 ## Token catalogue
 
-`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 532 tokens in 26
+`TOKEN_GROUPS` in `src/theme/contract.ts` is the source; 550 tokens in 26
 groups. The kind is `color` unless shown.
 
 | Group | Tokens | Names |
@@ -303,7 +303,9 @@ that share a size today are two names, so a family can move one without the
 other. `DECK_TYPE` (`src/theme/shared.ts`) holds Deck's scale as v0.21.1 drew
 it; a family spreads it and overrides roles. `hardcoded.test.ts` refuses a
 literal `font-size`, `line-height` or size in a `font` shorthand outside its
-listed exceptions, and px heights, paddings and gaps on `.ui-btn` / `.ui-mark`.
+listed exceptions, in a stylesheet or a style object, and px heights, paddings and
+gaps on the shared controls. The map of the roles is in
+[theming-inventory.md](theming-inventory.md#15-type-and-control-roles-th-08-25).
 
 Stay literal, on purpose: line heights that fit text into a fixed box (`20px`,
 `1`, `normal`, the 22px caret, the 18px tag) and the few exceptions listed in
@@ -370,7 +372,7 @@ Where each backdrop sits is a brush token (`backdrop-side-place`,
 `backdrop-main-place`, `backdrop-aside-place`: position/size, repeat and
 attachment; Netrunner's are the v0.21.1 values). A backdrop may be several
 layers: the place applies to the last one, earlier layers carry their own
-(Zen's aside is the landscape at the bottom over a tiled paper).
+(Zen's aside is a picture of its own per mode, placed like the others).
 
 ### Brush and ink
 
@@ -464,7 +466,8 @@ The decor is two pseudo-elements under the content and takes no clicks.
 
 The `key` group (#38) draws `KeyButton` (src/ui): `key-height`, `key-cut` (the
 control's cut corners), `key-line`, `key-fill` and `key-label` for the frame and the
-action; `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
+action, `key-fill-hover` and `key-fill-pressed` for the fill under the pointer and while pressed
+(`NO_BRUSH`: the contour mixed into the fill, 16 and 32 %; Zen: a wetter and a darker stroke); `key-cap-fill`, `key-cap-ink`, `key-cap-cut`, `key-cap-mask` and
 `key-cap-tilt` for the key cap. `NO_BRUSH`: 28px, 6px cuts, an `accent-primary`
 contour on `surface-field`, a solid `accent-primary` cap with `text-on-solid`, 3px
 cuts, no mask, no tilt. Zen: a `rule-quiet` rim under the control's brush mask on
@@ -566,7 +569,7 @@ the contrast check with no exception (`theme.test.ts`).
   by day and moon by night, `bg-right-*`: a pagoda among pines, its windows lit
   at night), placed exactly as Netrunner's pictures (`backdrop-*-place` from
   `NO_BRUSH`: fixed to the window, sides `33.334vw` wide, the centre `cover`);
-  no mist layer. Washi stays on dialogs only. The ensō sprite is the working
+  no mist layer (the landscape and mist of #26 are gone). Washi stays on dialogs only. The ensō sprite is the working
   glyph, the seal the brand mark (provenance of these in `scripts/zen-art/README.md`).
 - Motion: `pulse`, `cycle`, `ink`, `drift`, `scroll` on; `glitch`, `breathe`, `glow`,
   `scan`, `reveal` off. `ink` also lets a working session's map mark breathe and
@@ -832,6 +835,9 @@ strings left out), it fails on:
   custom property) or inside `color-mix()`;
 - a font family in `font` / `font-family` (anything left once `var()`, sizes,
   weights and keywords such as `inherit` and the generic families are gone);
+- a literal size or leading: `font-size`, `line-height`, a size in a `font` shorthand
+  (exceptions with their reasons: `TYPE_ALLOWED`); a px height, padding or gap on a shared
+  control (`.ui-btn`, `.ui-tag`, `.ui-mark`, `.ui-key`), wherever the rule stands;
 - a `var()` with a fallback, a custom property that no token and no local
   component variable defines, the old short names (`--red`, `--cy`, `--fh`, …).
 
@@ -851,6 +857,8 @@ their own) and fails on:
   object (`color`, `backgroundColor`, `textShadow`, …), or as the value given to
   `setProperty("--x", …)`;
 - a font family in a `fontFamily:` value;
+- a literal size or leading in CSS text or as the value of `fontSize`, `lineHeight` or `font`
+  in a style object, quoted or a number;
 - a `var()` with a fallback, an unknown custom property, an old short name;
 - a 24-bit SGR colour with literal numbers (`"\x1b[38;2;255;246;168m"`): the
   tints Deck writes into the terminal come from `term-*` tokens.
@@ -864,13 +872,13 @@ Exceptions (`ALLOWED`; each entry must still match, or the test fails):
 | File | What | Why |
 | --- | --- | --- |
 | `src/styles.css` | `font:0/0 a` on the account card / map frame layer | the zero-size font hack on an empty decoration layer; it draws no text |
+| `src/components/TerminalView.tsx` | `lineHeight: 1.25` | the row height of xterm's character grid: terminal geometry |
 
 Outside `src/`: `src-tauri/tauri.conf.json` `backgroundColor`, pinned to
 Netrunner Dark's `surface-app` by `terminal.test.ts` and `acceptance.test.ts`,
 and xterm's own stylesheet (`node_modules/@xterm/xterm/css/xterm.css`: `#000` /
 `#FFF` of the composition view and the viewport background), overridden in
-`styles.css` by `term-*` tokens. Not checked by this test: font sizes, line
-heights, layout; chamfer geometry and decorative layers are tokens
+`styles.css` by `term-*` tokens. Not checked by this test: layout; chamfer geometry and decorative layers are tokens
 ([Shapes](#shapes-cuts-and-slants), [Decoration](#decoration-and-pictures)),
 motion is the effects policy ([Effects and motion](#effects-and-motion)). The
 other structural checks (no theme branch in a screen, no screen-level override

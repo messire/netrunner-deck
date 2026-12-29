@@ -67,7 +67,7 @@ describe("canonical names", () => {
   });
 
   it("one-off wording the owner approved", () => {
-    // Still to be approved (docs/lexicon.md, #121).
+    // Approved later than the others (docs/lexicon.md, #121).
     const { allQuiet, ...approved } = lexicon.flavor;
     expect(allQuiet).toBe("ALL QUIET, CHOOM");
     expect(approved).toEqual({ later: "LATER, CHOOM", memoryDefrag: "MEMORY DEFRAG", afterlife: "AFTERLIFE" });

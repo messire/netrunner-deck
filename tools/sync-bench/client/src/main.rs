@@ -409,6 +409,10 @@ fn transport(address: &str, agents: Vec<(String, String, u64)>, seconds: u64) ->
     })
 }
 
+/// The exit status of a run that measured less than it should. The report is
+/// whole all the same.
+const TOO_FEW: i32 = 3;
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [mode, address, state, seconds] = args.as_slice() else {
@@ -434,5 +438,9 @@ fn main() {
     };
     println!("{report}");
     lanes::close_all();
-    std::process::exit(0);
+    let too_few = report["reached"] == false;
+    if too_few {
+        eprintln!("fewer probes were answered than wanted: give it more SECONDS");
+    }
+    std::process::exit(if too_few { TOO_FEW } else { 0 });
 }

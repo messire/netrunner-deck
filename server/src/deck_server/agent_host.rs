@@ -36,7 +36,7 @@ use std::sync::mpsc;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use deck_agent::echoes::Sends;
+use deck_agent::echoes::{Next, Sends};
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
@@ -152,6 +152,8 @@ struct Host {
     /// The messages this `claude` has not taken yet: the next one gets them if
     /// this one is stopped or ends.
     sends: Mutex<Sends>,
+    /// A thread is about to write what is due of them.
+    feeding: AtomicBool,
     /// The user interrupted the turn that runs.
     interrupted: AtomicBool,
     /// The message that goes on with a turn a stop of the server had cut, and
@@ -162,6 +164,10 @@ struct Host {
     retired: AtomicBool,
     /// ... and the last one ended, with all it said read.
     over: AtomicBool,
+}
+
+fn not_running() -> io::Error {
+    io::Error::new(io::ErrorKind::NotConnected, "claude is not running")
 }
 
 impl Host {
@@ -199,6 +205,8 @@ impl Host {
             self.going_on().1 = 0;
         }
         let line = deck_agent::event_line(seq, &msg);
+        // The pane's command to come back names them.
+        let set = (msg["type"] == "deck_settings").then(|| s.tracker.status());
         if let Some(out) = s.out.as_mut() {
             if write_line(out, &line).is_ok() {
                 s.sent = seq;
@@ -207,8 +215,10 @@ impl Host {
             }
         }
         drop(s);
-        if let Some(status) = changed {
+        if let Some(status) = changed.or(set) {
             let _ = self.reports.send(status);
+        }
+        if let Some(status) = changed {
             if self.retired.load(Ordering::Relaxed) {
                 return;
             }
@@ -404,9 +414,7 @@ impl Host {
 
     fn write_stdin(&self, lines: &[String]) -> io::Result<()> {
         let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        let pipe = stdin
-            .as_mut()
-            .ok_or_else(|| io::Error::new(io::ErrorKind::NotConnected, "claude is not running"))?;
+        let pipe = stdin.as_mut().ok_or_else(not_running)?;
         write_all_lines(pipe, lines)
     }
 
@@ -415,13 +423,65 @@ impl Host {
         // Under this lock no `claude` ends or starts, so exactly one is given
         // it. (Its reader takes the other lock only, and is never held up.)
         let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-        if !self.sends().give(id, &line, now_ms()) {
+        if self.sends().give(id, &line, now_ms()) {
+            self.feed(&mut stdin);
+        }
+    }
+
+    /// Writes what `claude` is to be given now. Under the lock of `stdin`, so an
+    /// interrupt never comes behind the message that waited for that turn's end.
+    fn feed(&self, stdin: &mut Option<ChildStdin>) {
+        let Some(pipe) = stdin.as_mut() else {
             return;
+        };
+        while !self.retired.load(Ordering::Relaxed) {
+            let idle = self.idle();
+            let next = self.sends().next(idle, now_ms());
+            let lines = match next {
+                None => return,
+                Some(Next::Lines(lines)) => lines,
+                Some(Next::Interrupt) => {
+                    let n = self.ops.fetch_add(1, Ordering::Relaxed);
+                    Op::Interrupt.stdin_lines(n).unwrap_or_default()
+                }
+            };
+            // Should it fail, this `claude` is gone, and the next one is given
+            // what it had not taken.
+            let _ = write_all_lines(pipe, &lines);
         }
-        if let Some(pipe) = stdin.as_mut() {
-            // Should it fail, this `claude` is gone.
-            let _ = write_all_lines(pipe, &[line]);
+    }
+
+    /// The same when `claude` said something, or was silent for long. Beside the
+    /// reading: it may have to be read before it takes more.
+    fn feed_when_ready(self: &Arc<Self>) {
+        let idle = self.idle();
+        if self.sends().ready(idle, now_ms()) && !self.feeding.swap(true, Ordering::Relaxed) {
+            let host = Arc::clone(self);
+            std::thread::spawn(move || {
+                let mut stdin = host.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                host.feeding.store(false, Ordering::Relaxed);
+                host.feed(&mut stdin);
+            });
         }
+    }
+
+    /// The user's interrupt. While no turn runs it is for the messages before it.
+    fn interrupt(&self, lines: &[String]) -> io::Result<()> {
+        let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut kept = false;
+        if self.idle() {
+            let go_on = self.going_on().0.clone();
+            kept = self.sends().stop(&go_on, now_ms());
+        } else {
+            self.interrupted.store(true, Ordering::Relaxed);
+        }
+        let told = match stdin.as_mut() {
+            Some(pipe) => write_all_lines(pipe, lines),
+            None => Err(not_running()),
+        };
+        self.feed(&mut stdin);
+        // (Each of them is stopped when it begins.)
+        told.or_else(|err| if kept { Ok(()) } else { Err(err) })
     }
 
     /// The first lines of a new `claude`: with what the last one did not take.
@@ -528,7 +588,6 @@ impl Host {
             }
         }
         let mut lost = Vec::new();
-        let mut edited = false;
         let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
         for m in left.messages {
             // An edit would end what this chat has begun since.
@@ -541,13 +600,17 @@ impl Host {
                 lost.push(m.id);
             } else if m.edit {
                 self.edit(&m.id, &m.line, m.at.as_deref());
-                edited = true;
-            } else if self.sends().give(&m.id, &m.line, now_ms()) && !edited {
-                if let Some(pipe) = stdin.as_mut() {
-                    let _ = write_all_lines(pipe, &[m.line]);
+                if m.stopped {
+                    self.sends().stop_one(&m.id);
+                }
+            } else {
+                self.sends().give(&m.id, &m.line, now_ms());
+                if m.stopped {
+                    self.sends().stop_one(&m.id);
                 }
             }
         }
+        self.feed(&mut stdin);
         drop(stdin);
         self.note_dropped(&lost, "the chat was opened anew before Claude took them");
     }
@@ -641,17 +704,18 @@ impl Host {
                 return;
             }
         }
-        if op == Op::Interrupt && !self.idle() {
-            self.interrupted.store(true, Ordering::Relaxed);
-        }
         let n = self.ops.fetch_add(1, Ordering::Relaxed);
         self.settings
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .extend(op.settings_requests(n));
+        let write = |lines: Vec<String>| match op {
+            Op::Interrupt => self.interrupt(&lines),
+            _ => self.write_stdin(&lines),
+        };
         let result = op
             .stdin_lines(n)
-            .and_then(|lines| self.write_stdin(&lines).map_err(|e| e.to_string()));
+            .and_then(|lines| write(lines).map_err(|e| e.to_string()));
         match (result, &op) {
             (Ok(()), Op::Respond { request_id, .. }) => self.emit(proto::resolved(request_id)),
             (Ok(()), _) => {}
@@ -914,6 +978,7 @@ fn keep_events_linked(host: Arc<Host>) {
             }
         }
         host.take_left(false);
+        host.feed_when_ready();
         host.restart_when_free();
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -975,7 +1040,8 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
         // that there is nothing to archive or resume.
         if host.used.load(Ordering::Relaxed) {
             params["agent_session_id"] = json!(session);
-            params["resume_argv"] = json!(["deck-server", "agent", "--resume", session]);
+            let argv = handover::resume_argv(&session, host.current_settings());
+            params["resume_argv"] = json!(argv);
         }
         let request = json!({
             "id": format!("deck-agent:report:{}", now_ns()),
@@ -1144,7 +1210,14 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
                 host.sends().alive(now_ms());
                 let said = msg.clone();
                 host.emit(msg);
-                let unsure = host.sends().heard(&said);
+                let (stopped, unsure) = {
+                    let mut sends = host.sends();
+                    (sends.is_stopped(&said), sends.heard(&said))
+                };
+                if stopped {
+                    host.interrupted.store(true, Ordering::Relaxed);
+                }
+                host.feed_when_ready();
                 host.note_unsure(&unsure);
                 if let Some(note) = confirmed {
                     host.emit(note);
@@ -1237,6 +1310,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         options: options.clone(),
         upgrade_noted: AtomicBool::new(false),
         sends: Mutex::default(),
+        feeding: AtomicBool::new(false),
         interrupted: AtomicBool::new(false),
         going_on: Mutex::default(),
         retired: AtomicBool::new(false),
@@ -1350,6 +1424,7 @@ mod tests {
             options,
             upgrade_noted: AtomicBool::new(false),
             sends: Mutex::default(),
+            feeding: AtomicBool::new(false),
             interrupted: AtomicBool::new(false),
             going_on: Mutex::default(),
             retired: AtomicBool::new(false),

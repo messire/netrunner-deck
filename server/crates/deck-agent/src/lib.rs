@@ -19,6 +19,7 @@
 pub mod attach;
 pub mod chat;
 pub mod courier;
+pub mod disk;
 pub mod echoes;
 pub mod fates;
 pub mod guard;
@@ -26,6 +27,7 @@ pub mod handover;
 pub mod hold;
 pub mod hosts;
 pub mod links;
+pub mod listeners;
 pub mod loops;
 pub mod meter;
 pub mod node;

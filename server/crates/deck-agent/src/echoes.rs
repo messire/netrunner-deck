@@ -11,6 +11,10 @@
 //! of another message, a new `claude` does not know it.)
 //! (Measured with 2.1.354. `started` is no proof: stopped right after it,
 //! `claude` has not written the message down.)
+//!
+//! Messages that wait together go into one turn, and an interrupt ends all of
+//! it. So one that was interrupted before it began is with `claude` alone: what
+//! was given after it is written only when its turn is over ([`Sends::next`]).
 
 use std::collections::VecDeque;
 
@@ -28,10 +32,12 @@ const TRIES: u8 = 3;
 /// How many of the messages that were taken a host remembers.
 const TAKEN: usize = 256;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Kept {
     id: String,
     line: String,
+    /// This `claude` was given it.
+    written: bool,
     /// An edited message: `claude` opens the conversation cut back to `at`
     /// for it (`None`: a new one).
     edit: bool,
@@ -40,13 +46,43 @@ struct Kept {
     started: bool,
     /// The `claude`s that ended on it.
     ended: u8,
+    /// The user interrupted it before its turn had begun ...
+    stopped: bool,
+    /// ... and has begun since: this `claude` is told.
+    cut: bool,
+    /// Its turn is over, and it did not go into the conversation.
+    passed: bool,
+}
+
+/// The turn of a message that the user had interrupted before.
+#[derive(Debug, Clone)]
+struct Cutting {
+    id: String,
+    /// `claude` has said that it is done with the message.
+    done: bool,
+}
+
+/// What is to be written to `claude`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Next {
+    Interrupt,
+    Lines(Vec<String>),
 }
 
 /// A host's messages that its `claude` has not taken, oldest first: the next
 /// one gets them.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Sends {
     kept: Vec<Kept>,
+    /// A `claude` takes messages, in the conversation cut back to `at`.
+    open: bool,
+    at: Option<String>,
+    /// These turns run, and nothing is written until they are over ...
+    cutting: Vec<Cutting>,
+    /// ... but this.
+    interrupt: bool,
+    /// Since when nothing was heard of what the held ones wait for.
+    quiet_ms: u64,
     taken: VecDeque<String>,
     /// When something was sent or heard last.
     last_ms: u64,
@@ -66,7 +102,7 @@ pub struct Left {
 }
 
 impl Sends {
-    /// A message for `claude`; `false`: it was given before.
+    /// A message for `claude`, for [`Self::next`]; `false`: it was given before.
     pub fn give(&mut self, id: &str, line: &str, now_ms: u64) -> bool {
         if self.kept.iter().any(|k| k.id == id) || self.taken.iter().any(|t| t == id) {
             return false;
@@ -87,6 +123,8 @@ impl Sends {
             .into_iter()
             .partition(|k| k.edit);
         self.kept = rest;
+        // The `claude` that runs is stopped for it.
+        self.open = false;
         let message = Kept {
             id: id.into(),
             line: line.into(),
@@ -104,9 +142,126 @@ impl Sends {
         self.kept.iter().find_map(|k| k.at.clone())
     }
 
+    /// The user interrupts, and no turn runs: that is for what `claude` has not
+    /// begun with. It may read the interrupt too early, or not at all while it is
+    /// started again; so it is told once it begins with one of these. Says whether
+    /// there are any. Not for what the user did not send: worker signals, and
+    /// `go_on`, the host's own message.
+    pub fn stop(&mut self, go_on: &str, now_ms: u64) -> bool {
+        self.quiet_ms = now_ms;
+        let mut any = false;
+        for k in &mut self.kept {
+            if k.id == go_on || is_signal(&k.line) {
+                continue;
+            }
+            (k.stopped, any) = (true, true);
+            // It has begun: this interrupt reaches it. (An edit counts as begun
+            // before `claude` says so.)
+            if k.started && k.at.is_none() && !std::mem::replace(&mut k.cut, true) {
+                let id = k.id.clone();
+                self.cutting.push(Cutting { id, done: false });
+            }
+        }
+        any
+    }
+
+    /// The same for one that another host was given.
+    pub fn stop_one(&mut self, id: &str) {
+        self.kept
+            .iter_mut()
+            .filter(|k| k.id == id)
+            .for_each(|k| k.stopped = true);
+    }
+
+    /// What `claude` is to be given now, noted as given. `idle`: no turn runs. To
+    /// be written before anything else is, so in this order.
+    pub fn next(&mut self, idle: bool, now_ms: u64) -> Option<Next> {
+        if !self.ready(idle, now_ms) {
+            return None;
+        }
+        if std::mem::take(&mut self.interrupt) {
+            return Some(Next::Interrupt);
+        }
+        let stopped = self.which(idle)?;
+        self.quiet_ms = now_ms;
+        let at = self.at.as_deref();
+        let its = |k: &&mut Kept| !k.written && k.stopped == stopped && fits(k, at);
+        let lines = self.kept.iter_mut().filter(its).map(|k| {
+            k.written = true;
+            k.line.clone()
+        });
+        Some(Next::Lines(lines.collect()))
+    }
+
+    /// Whether there is something for `claude` now ([`Self::next`]).
+    pub fn ready(&mut self, idle: bool, now_ms: u64) -> bool {
+        if !self.open {
+            return false;
+        }
+        // (One that is in the conversation has a turn, unless an earlier `claude`
+        // had it there.)
+        if idle && self.cutting.iter().all(|c| c.done) {
+            self.cutting.clear();
+        }
+        // It says nothing of what the others wait for: better that one runs than
+        // that the others are never given.
+        let holds = self.kept.iter().any(|k| !k.written) && self.which(idle).is_none();
+        if idle && holds && now_ms >= self.quiet_ms + SILENT_MS {
+            self.cutting.clear();
+            self.kept.iter_mut().for_each(|k| k.stopped = false);
+        }
+        // Its turn was over before it was told: the next one is not to be hit.
+        self.interrupt &= !self.cutting.is_empty();
+        self.interrupt || self.which(idle).is_some()
+    }
+
+    /// Which are to be written: those that the user interrupted (`true`), always
+    /// first and never beside others, or the others.
+    fn which(&self, idle: bool) -> Option<bool> {
+        if !self.cutting.is_empty() {
+            return None;
+        }
+        let at = self.at.as_deref();
+        let waits = |s: bool| {
+            let mut all = self.kept.iter();
+            all.any(|k| !k.written && k.stopped == s && fits(k, at))
+        };
+        let given = |s: bool| {
+            let mut all = self.kept.iter();
+            all.any(|k| k.written && !k.passed && k.stopped == s)
+        };
+        if waits(true) {
+            (idle && !given(false)).then_some(true)
+        } else {
+            (waits(false) && !given(true)).then_some(false)
+        }
+    }
+
+    /// Whether what it says (before [`Self::heard`]) is that it begins with a
+    /// message the user had interrupted. The interrupt is [`Self::next`] then.
+    pub fn is_stopped(&mut self, msg: &Value) -> bool {
+        let id = match msg_type(msg) {
+            "command_lifecycle" if msg["state"] == "started" => &msg["command_uuid"],
+            // (An older one says no more than this.)
+            "user" if msg["isReplay"] == true => &msg["uuid"],
+            _ => return false,
+        };
+        let stopped = |k: &&mut Kept| k.stopped && *id == k.id;
+        let Some(k) = self.kept.iter_mut().find(stopped) else {
+            return false;
+        };
+        if !std::mem::replace(&mut k.cut, true) {
+            let id = k.id.clone();
+            self.cutting.push(Cutting { id, done: false });
+            self.interrupt = true;
+        }
+        true
+    }
+
     /// `claude` said something. (Told before anyone acts on what it said.)
     pub fn alive(&mut self, now_ms: u64) {
         self.last_ms = now_ms;
+        self.quiet_ms = now_ms;
     }
 
     /// What it said. Returns the messages that are forgotten, as it does not
@@ -124,7 +279,12 @@ impl Sends {
                         }
                     }
                     Some("completed" | "cancelled") => {
-                        self.take(id);
+                        if self.take(id) {
+                            // Not in the conversation: there is no turn.
+                            self.cutting.retain(|c| c.id != id);
+                        }
+                        let its = self.cutting.iter_mut().filter(|c| c.id == id);
+                        its.for_each(|c| c.done = true);
                     }
                     _ => {}
                 }
@@ -135,6 +295,15 @@ impl Sends {
             ("system", "init") => self.turned = true,
             ("result", _) => {
                 self.turned = true;
+                self.cutting.clear();
+                let ids = msg["user_message_uuids"].as_array();
+                let names = |k: &Kept| {
+                    msg["user_message_uuid"] == k.id
+                        || ids.is_some_and(|ids| ids.iter().any(|id| *id == k.id))
+                };
+                for k in &mut self.kept {
+                    k.passed |= k.cut || (k.written && names(k));
+                }
                 return self.forget();
             }
             _ => {}
@@ -143,11 +312,13 @@ impl Sends {
     }
 
     fn forget(&mut self) -> Vec<String> {
-        if self.turned && !self.names {
-            self.clear()
-        } else {
-            Vec::new()
+        if !self.turned || self.names {
+            return Vec::new();
         }
+        let kept = std::mem::take(&mut self.kept).into_iter();
+        let (given, held) = kept.partition(|k| k.written);
+        self.kept = held;
+        ids(given)
     }
 
     fn take(&mut self, id: &str) -> bool {
@@ -176,6 +347,7 @@ impl Sends {
         let unsure = self.forget();
         // (The next one may be of another version.)
         (self.turned, self.names) = (false, false);
+        self.close();
         for k in &mut self.kept {
             k.ended += u8::from(std::mem::take(&mut k.started));
         }
@@ -189,17 +361,29 @@ impl Sends {
         }
     }
 
+    /// Nothing is for this `claude` any more, nor was given to the next.
+    fn close(&mut self) {
+        (self.open, self.interrupt) = (false, false);
+        self.cutting.clear();
+        for k in &mut self.kept {
+            (k.written, k.cut, k.passed) = (false, false, false);
+        }
+    }
+
     /// What the next `claude`, opened at `at`, is given first. (An edit that
     /// came after it was started is not for it.)
     pub fn again(&mut self, at: Option<&str>, now_ms: u64) -> Vec<String> {
+        self.close();
         self.last_ms = now_ms;
-        let its = |k: &&mut Kept| k.at.is_none() || k.at.as_deref() == at;
-        let lines = self.kept.iter_mut().filter(its).map(|k| {
+        (self.open, self.at) = (true, at.map(str::to_string));
+        for k in self.kept.iter_mut().filter(|k| fits(k, at)) {
             // It may end because it knows no such place.
             k.started = k.at.is_some();
-            k.line.clone()
-        });
-        lines.collect()
+        }
+        match self.next(true, now_ms) {
+            Some(Next::Lines(lines)) => lines,
+            _ => Vec::new(),
+        }
     }
 
     /// The first lines for a `claude` that was opened on `opened`, and whether
@@ -216,7 +400,7 @@ impl Sends {
         }
         let again = self.again(at, now_ms);
         // Edited while it was started.
-        let more = again.len() < self.kept.len();
+        let more = self.kept.iter().any(|k| !fits(k, at));
         Some((again, more))
     }
 
@@ -228,12 +412,14 @@ impl Sends {
             edit: k.edit,
             at: k.at.clone(),
             go_on: None,
+            stopped: k.stopped,
         };
         self.kept.iter().map(message).collect()
     }
 
     /// Another conversation: what was for the one before.
     pub fn clear(&mut self) -> Vec<String> {
+        self.close();
         ids(std::mem::take(&mut self.kept))
     }
 
@@ -244,6 +430,17 @@ impl Sends {
     pub fn is_empty(&self) -> bool {
         self.kept.is_empty()
     }
+}
+
+/// Whether it is for a `claude` that was opened at `at`.
+fn fits(k: &Kept, at: Option<&str>) -> bool {
+    k.at.is_none() || k.at.as_deref() == at
+}
+
+/// Whether a line for `claude` is of the server, not of the user.
+pub(crate) fn is_signal(line: &str) -> bool {
+    let msg: Value = serde_json::from_str(line).unwrap_or_default();
+    orchestra::user_text(&msg).is_some_and(|text| orchestra::is_signal(&text))
 }
 
 fn ids(kept: Vec<Kept>) -> Vec<String> {
@@ -336,6 +533,201 @@ mod tests {
         }
         assert_eq!(s.again(None, 0), ["line b"]);
         assert!(!s.give("a", "line a", 0), "a new one needs a new uuid");
+    }
+
+    #[test]
+    fn one_that_was_interrupted_before_it_began_is_stopped_when_it_begins() {
+        let mut s = given(&["a", "b"]);
+        assert!(s.stop("", 0));
+        s.give("c", "line c", 0);
+        // `claude` ends, or was not there: the next one is given it all the same,
+        // as only `claude` can say what became of it.
+        s.ended();
+        assert_eq!(s.again(None, 0), ["line a", "line b"]);
+        let stopped: Vec<bool> = s.waiting().iter().map(|m| m.stopped).collect();
+        assert_eq!(stopped, [true, true, false], "the next host knows it too");
+        assert!(!hears(&mut s, state("a", "queued")));
+        assert_eq!(s.next(true, 0), None);
+        assert!(hears(&mut s, state("a", "started")));
+        assert_eq!(s.next(true, 0), Some(Next::Interrupt));
+        assert_eq!(s.next(true, 0), None, "once");
+        // It had begun: the interrupt itself reaches it, unless `claude` ends.
+        let mut s = given(&["a"]);
+        s.again(None, 0);
+        hears(&mut s, state("a", "started"));
+        s.stop("", 0);
+        hears(&mut s, echo("a", "x"));
+        assert_eq!(s.next(false, 0), None);
+        let mut s = given(&["a"]);
+        s.again(None, 0);
+        hears(&mut s, state("a", "started"));
+        s.stop("", 0);
+        s.ended();
+        s.again(None, 0);
+        hears(&mut s, state("a", "started"));
+        assert_eq!(s.next(true, 0), Some(Next::Interrupt));
+        assert!(!Sends::default().stop("", 0));
+        // An edit, which `claude` opens the conversation for.
+        let mut s = Sends::default();
+        s.edit("e", "line e", Some("at"));
+        s.again(Some("at"), 0);
+        s.stop("", 0);
+        hears(&mut s, state("e", "started"));
+        assert_eq!(s.next(true, 0), Some(Next::Interrupt));
+    }
+
+    /// Before and after, as the host's reader does it.
+    fn hears(s: &mut Sends, msg: Value) -> bool {
+        let stopped = s.is_stopped(&msg);
+        s.heard(&msg);
+        stopped
+    }
+
+    fn lines(s: &mut Sends, idle: bool, now_ms: u64) -> Vec<String> {
+        match s.next(idle, now_ms) {
+            Some(Next::Lines(lines)) => lines,
+            Some(Next::Interrupt) => panic!("an interrupt"),
+            None => Vec::new(),
+        }
+    }
+
+    fn result() -> Value {
+        json!({ "type": "result", "subtype": "success" })
+    }
+
+    /// A `claude` as it is: all that waits goes into one turn, and an interrupt
+    /// ends all of that. Returns the turns, and whether each was interrupted.
+    fn runs(s: &mut Sends, mut waits: Vec<String>) -> Vec<(Vec<String>, bool)> {
+        let mut turns = Vec::new();
+        while !waits.is_empty() {
+            let turn = std::mem::take(&mut waits);
+            let mut cut = false;
+            let mut given = |s: &mut Sends, idle: bool| {
+                while let Some(next) = s.next(idle, 0) {
+                    match next {
+                        Next::Interrupt => cut = true,
+                        Next::Lines(more) => waits.extend(more),
+                    }
+                }
+            };
+            for line in &turn {
+                let id = line.trim_start_matches("line ");
+                hears(s, state(id, "started"));
+                given(s, true);
+                hears(s, echo(id, "x"));
+                given(s, false);
+            }
+            hears(s, result());
+            given(s, true);
+            for line in &turn {
+                hears(s, state(line.trim_start_matches("line "), "completed"));
+            }
+            given(s, true);
+            turns.push((turn, cut));
+        }
+        turns
+    }
+
+    #[test]
+    fn what_is_sent_after_an_interrupt_is_not_stopped_by_it() {
+        let turn = |ids: &[&str], cut: bool| {
+            let lines: Vec<String> = ids.iter().map(|id| format!("line {id}")).collect();
+            (lines, cut)
+        };
+        // `claude` is down or starting, or has them and has not begun.
+        for down in [true, false] {
+            let mut s = Sends::default();
+            let mut waits = Vec::new();
+            if !down {
+                s.again(None, 0);
+            }
+            for id in ["a", "b"] {
+                s.give(id, &format!("line {id}"), 0);
+                waits.extend(lines(&mut s, true, 0));
+            }
+            assert!(s.stop("", 0));
+            for id in ["c", "d"] {
+                s.give(id, &format!("line {id}"), 0);
+                waits.extend(lines(&mut s, true, 0));
+            }
+            if down {
+                waits = s.again(None, 0);
+            }
+            assert_eq!(waits, ["line a", "line b"]);
+            let turns = runs(&mut s, waits);
+            assert_eq!(turns, [turn(&["a", "b"], true), turn(&["c", "d"], false)]);
+            assert!(s.is_empty());
+        }
+    }
+
+    /// `a` was interrupted before it began, `c` came after that.
+    fn holding() -> Sends {
+        let mut s = given(&["a"]);
+        s.stop("", 0);
+        s.give("c", "line c", 0);
+        assert_eq!(s.again(None, 0), ["line a"]);
+        assert!(lines(&mut s, true, 0).is_empty());
+        s
+    }
+
+    #[test]
+    fn what_is_held_back_is_given_in_the_end() {
+        // The turn ended, and `claude` was not told yet: the interrupt would
+        // hit the next one.
+        let mut s = holding();
+        hears(&mut s, state("a", "started"));
+        hears(&mut s, echo("a", "x"));
+        assert_eq!(s.clone().next(false, 0), Some(Next::Interrupt));
+        hears(&mut s, result());
+        assert_eq!(lines(&mut s, true, 0), ["line c"]);
+        // No turn came of it.
+        for end in ["completed", "cancelled"] {
+            let mut s = holding();
+            hears(&mut s, state("a", "started"));
+            hears(&mut s, state("a", end));
+            assert_eq!(lines(&mut s, true, 0), ["line c"], "{end}");
+        }
+        // `claude` ends in the turn, or before it.
+        let mut s = holding();
+        s.ended();
+        assert_eq!(s.again(None, 0), ["line a"]);
+        hears(&mut s, state("a", "started"));
+        hears(&mut s, echo("a", "x"));
+        s.ended();
+        assert_eq!(s.again(None, 0), ["line c"]);
+        // The next host gets both.
+        let left = holding().waiting();
+        let ids: Vec<&str> = left.iter().map(|m| m.id.as_str()).collect();
+        assert_eq!(ids, ["a", "c"]);
+        // One that names no message: only what it was given is forgotten.
+        let mut s = holding();
+        s.heard(&json!({ "type": "system", "subtype": "init" }));
+        assert_eq!(s.heard(&result()), ["a"]);
+        assert_eq!(lines(&mut s, true, 0), ["line c"]);
+        // It says nothing more.
+        let mut s = holding();
+        assert!(lines(&mut s, true, SILENT_MS - 1).is_empty());
+        assert_eq!(lines(&mut s, true, SILENT_MS), ["line c"]);
+    }
+
+    #[test]
+    fn an_interrupt_is_not_for_what_the_user_did_not_send() {
+        let line =
+            |text: &str| json!({ "type": "user", "message": { "content": text } }).to_string();
+        let signal = line("[deck:worker-events] w1 done (event e1)");
+        let mut s = Sends::default();
+        s.give("signal", &signal, 0);
+        s.give("go on", &line("go on"), 0);
+        assert!(!s.stop("go on", 0));
+        s.give("a", &line("a"), 0);
+        assert!(s.stop("go on", 0));
+        let stopped: Vec<bool> = s.waiting().iter().map(|m| m.stopped).collect();
+        assert_eq!(stopped, [false, false, true]);
+        // Nor are they in the turn that it ends.
+        assert_eq!(s.again(None, 0), [line("a")]);
+        hears(&mut s, state("a", "started"));
+        hears(&mut s, state("a", "cancelled"));
+        assert_eq!(lines(&mut s, true, 0), [signal, line("go on")]);
     }
 
     #[test]
@@ -476,24 +868,29 @@ mod tests {
     fn a_claude_that_names_no_message_is_given_none_again() {
         let init = json!({ "type": "system", "subtype": "init" });
         let mut s = given(&["a", "b"]);
+        s.again(None, 0);
         // One that has begun no turn has taken none.
         s.heard(&json!({ "type": "control_response" }));
         assert_eq!(s.ended(), Left::default());
+        s.again(None, 0);
         s.heard(&init);
         s.heard(&echo("its own", "x"));
         assert_eq!(s.heard(&json!({ "type": "result" })), ["a", "b"]);
         assert!(s.is_empty() && !s.may_stop(TAKE_MS - 1) && s.may_stop(TAKE_MS));
         s.give("c", "line c", 0);
+        assert_eq!(lines(&mut s, true, 0), ["line c"]);
         s.heard(&init);
         assert_eq!(s.ended().unsure, ["c"]);
         // One that names them needs no such guess.
         s.give("d", "line d", 0);
+        s.again(None, 0);
         s.heard(&state("d", "queued"));
         s.heard(&init);
         assert!(s.heard(&json!({ "type": "result" })).is_empty());
         assert_eq!(s.ended(), Left::default());
         assert_eq!(kept(&s), ["d"]);
         // An older one after it does.
+        s.again(None, 0);
         s.heard(&init);
         assert_eq!(s.heard(&json!({ "type": "result" })), ["d"]);
     }

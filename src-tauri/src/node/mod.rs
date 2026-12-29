@@ -552,6 +552,9 @@ pub struct Node {
     sent: Mutex<Sent>,
     bell: Mutex<Bell>,
     rung: Condvar,
+    /// Messages on their way and interrupts that wait for them, oldest first.
+    sending: Mutex<Vec<ops::OnItsWay>>,
+    sent_one: Condvar,
     leash: Leash,
     /// For `deck.agent.replies`.
     counting: Leash,
@@ -579,6 +582,8 @@ impl Node {
             sent: Mutex::default(),
             bell: Mutex::default(),
             rung: Condvar::new(),
+            sending: Mutex::default(),
+            sent_one: Condvar::new(),
             leash: Leash::default(),
             counting: Leash::default(),
         });

@@ -17,6 +17,7 @@ export { NodeSection, type NodeSectionKind } from "./NodeSection";
 export { listenOutsidePress } from "./outside";
 export { listenWindowKeys } from "./dialogRules";
 export { focusSoon } from "./focus";
+export { holdFocus } from "./modalFocus";
 export { TaskProgress } from "./TaskProgress";
 export { InlineEdit, type InlineEditBlur } from "./InlineEdit";
 export { RUN_MARK, RunMark } from "./RunMark";
