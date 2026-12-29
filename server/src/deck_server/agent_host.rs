@@ -1935,6 +1935,10 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         prompt.push(' ');
         prompt.push_str(&deck_agent::orchestra::worker_prompt());
     }
+    // (Not in the literal: what it locks stays locked until its end.)
+    let is_attempt = host.work().is_some();
+    let kit = host.work().as_ref().and_then(|w| w.kit.clone());
+    let bound = host.gate().is_bound();
     Start {
         session: match session {
             proto::Session::New(id) => provider::Session::New { id: id.into() },
@@ -1960,7 +1964,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         // ICE: every tool call this `claude` makes is checked by its server
         // first (`deck-server guard`, ADR 0009), in every permission mode.
         // An attempt's hook also hears how its calls ended.
-        settings: match host.work().is_some() {
+        settings: match is_attempt {
             true => ice_settings(
                 ".ice-hook-task.json",
                 deck_agent::guard::hook_settings_of_a_task,
@@ -1968,8 +1972,8 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
             false => ice_settings_file(),
         }
         .map(Into::into),
-        bound: host.gate().is_bound(),
-        kit: host.work().as_ref().and_then(|w| w.kit.clone()),
+        bound,
+        kit,
         args,
     }
 }
