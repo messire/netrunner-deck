@@ -44,6 +44,7 @@ import TelemetryView from "./components/TelemetryView";
 import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
+import type { CatalogPick } from "./components/CatalogView";
 import SideDock from "./components/SideDock";
 import Tasks from "./components/Tasks";
 import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
@@ -762,6 +763,16 @@ export default function App() {
   // Tasks that outlive a session (#142); their tab is there only while a node has the part.
   const work = createTasks({ servers: connected, ask: orch });
   createEffect(() => showTasksTab(work.nodes().length > 0));
+  // From a task to the role or the skill it used, and back.
+  const [askedTask, setAskedTask] = createSignal<string | null>(null);
+  const [askedItem, setAskedItem] = createSignal<CatalogPick | null>(null);
+  const [askedNode, setAskedNode] = createSignal<string | null>(null);
+  const catalogNodes = createMemo(() => { const n = askedNode(), all = viewServers(); return [...all, ...connected().filter((s) => s.id === n && !all.some((x) => x.id === n))].filter((s) => s.kind === "deck-server").map((s) => ({ id: s.id, name: s.name })); });
+  const showItem = (x: CatalogPick) => { setAskedNode(x.node); setAskedItem(x); setView("harness"); };
+  const showTask = (node: string, id: string) => {
+    if (!work.nodes().some((n) => n.id === node)) { showError(wording.work.notHere); return; }
+    setView("deck"); setDock({ ...dock(), open: "tasks" }); setAskedTask(`${node}|${id}`);
+  };
   const [askedBot, setAskedBot] = createSignal<string | null>(null);
   const showBot = (id: string) => {
     const pane = currentPane(), x = cardOf(id, placed(bots.nodes()), pane && serverOf(pane));
@@ -1455,7 +1466,7 @@ export default function App() {
       </header>
 
       <Show when={view() === "harness"}>
-        <HarnessView sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
+        <HarnessView nodes={catalogNodes()} asked={askedItem()} onAsked={() => setAskedItem(null)} onTask={showTask} sources={harnessSources()} groups={groups()} onGroups={saveGroups} onRefresh={() => refetchHarness()} onPersonalMenu={harnessMenu} machines={syncMachines()} onApplied={harnessApplied} reposOf={(id) => (harnessOf(id) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ key: r.key, name: r.name, root: r.root }))} />
       </Show>
       <Show when={view() === "uplink"}>
         <UplinkView sources={uplinkSources()} fresh={freshPulls()} error={uplinkError()} onRemove={(id) => api.uplinkRemove(id).then((r) => setUplink(r.updates)).catch((e) => setUplinkError(String(e)))} onRefresh={() => { void scanPulls().then(() => refetchUplink()); }} />
@@ -1546,7 +1557,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()), tasks: taskNote(work.nodes()) }}>{(tab) => (
-      <Show when={tab !== "tasks"} fallback={<Tasks store={work} pane={currentPane() ?? undefined} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} />}>
+      <Show when={tab !== "tasks"} fallback={<Tasks store={work} asked={askedTask()} onAsked={() => setAskedTask(null)} onItem={showItem} pane={currentPane() ?? undefined} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} />}>
       <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} asked={askedBot()} onAsked={() => setAskedBot(null)} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.command(pane, "send", { text }); selectPane(pane); }} />}>

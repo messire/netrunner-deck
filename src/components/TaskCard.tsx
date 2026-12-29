@@ -11,13 +11,14 @@ import type { Tasks } from "../taskStore";
 import type { Choice, Handover, PolicyShown, Routed, Task, TaskHold, TaskKit, TaskShort, TaskShow } from "../tasks";
 import { tagId } from "../servers";
 import { Badge, Button, ChoiceGroup, Dialog, Notice, createArmed, type BadgeTone } from "../ui";
+import type { CatalogPick } from "./CatalogView";
 
 type Page = "now" | "work" | "means";
 const PAGES: readonly Page[] = ["now", "work", "means"];
 export const AT_TONE: Record<TaskShort["at"], BadgeTone> = { queued: "neutral", starting: "info", running: "success", held: "warning", waiting: "neutral", interrupted: "warning", done: "success", failed: "danger", cancelled: "neutral" };
 
 /** One task, opened (#142): where it stands and what it needs, the work itself, and what it is done with. */
-export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; onHold: (h: TaskHold) => void; onTask: (id: string) => void; onOpenPane: (pane: string) => void; hasPane: (pane: string) => boolean; onClose: () => void }) {
+export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; onHold: (h: TaskHold) => void; onItem: (x: CatalogPick) => void; onTask: (id: string) => void; onOpenPane: (pane: string) => void; hasPane: (pane: string) => boolean; onClose: () => void }) {
   const w = () => wording.work;
   const node = () => p.x.node, id = p.x.t.id;
   const [page, setPage] = createSignal<Page>("now");
@@ -27,7 +28,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
   const names = createMemo((): Names => ({ providers: Object.fromEntries((providers.data()?.providers ?? []).map((x) => [x.id, x.title])), accounts: Object.fromEntries((accounts.data()?.accounts ?? []).map((x) => [x.id, x.title])) }));
   const task = () => show.data()?.task;
   const role = () => p.x.t.attempt?.role;
-  const roleShow = createPart(() => (role() ? on("means", `${role()!.id}@${role()!.version}`) : null), () => orch<RoleShow>(node(), "role.show", { id: role()!.id, version: role()!.version }));
+  const roleShow = createPart(() => (role() ? `${node()}|${role()!.id}@${role()!.version}` : null), () => orch<RoleShow>(node(), "role.show", { id: role()!.id, version: role()!.version }));
   const route = createPart(() => (isOver(p.x.t) ? null : on("means", p.x.t.at)), () => orch<Routed>(node(), "task.route", { id }));
   const kit = createPart(() => on("means", String(p.x.t.attempt?.n)), () => orch<TaskKit>(node(), "task.kit", { id }));
   const policy = createPart(() => on("means"), () => orch<PolicyShown>(node(), "policy.get"));
@@ -53,6 +54,9 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
 
   const Fact = (q: { k: string; children: JSX.Element }) => <><dt>{q.k}</dt><dd>{q.children}</dd></>;
   const Part = (q: { title: string; children: JSX.Element }) => <section aria-label={q.title}><h4>{q.title}</h4>{q.children}</section>;
+
+  /** Its role at the version it works with; a way there where the node has a catalogue. */
+  const RoleName = (q: { r: { id: string; version: number } }) => <Show when={roleShow.data()} fallback={w().roleVersion(q.r.id, q.r.version)}><button type="button" class="tk-link" onClick={() => p.onItem({ mode: "roles", node: node(), id: q.r.id, version: q.r.version })}>{w().roleVersion(q.r.id, q.r.version)}</button></Show>;
 
   const Now = (q: { t: Task }) => {
     const recovery = () => recoveryOf(q.t);
@@ -89,7 +93,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
         <dl class="ct-facts">
           <Show when={q.t.attempt}>{(a) => <>
             <Fact k={w().by}>{who(a())}</Fact>
-            <Show when={a().role}>{(r) => <Fact k={w().role}>{w().roleVersion(r().id, r().version)}</Fact>}</Show>
+            <Show when={a().role}>{(r) => <Fact k={w().role}><RoleName r={r()} /></Fact>}</Show>
             <Fact k={w().attempt}>{a().n} · {time(a().since_ms)}</Fact>
           </>}</Show>
           <Show when={w().limitsOf(q.t.limits.minutes, q.t.limits.attempts, q.t.limits.workers, q.t.limits.tokens)}>{(l) => <Fact k={w().limits}>{l()}</Fact>}</Show>
@@ -168,7 +172,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
         <Show when={!role() || roleShow.part().is !== "absent"}>
           <Part title={w().prefers}>
             <Show when={role()} fallback={<p class="ct-text">{w().noRole}</p>}>{(r) => <>
-              <p class="micro">{w().roleVersion(r().id, r().version)}</p>
+              <p class="micro"><RoleName r={r()} /></p>
               <Show when={needs()}>{(n) => <Show when={n().prefer.length} fallback={<p class="ct-text">{w().prefersNone}</p>}><ol class="tk-prefer"><For each={n().prefer}>{(x) => <li>{x}</li>}</For></ol><p class="micro">{w().prefersHint}</p></Show>}</Show>
               <Show when={(() => { const x = roleShow.part(); return x.is === "lost" ? x.why : null; })()}>{(e) => <p class="micro">{e()}</p>}</Show>
             </>}</Show>
@@ -177,7 +181,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
         <Show when={kit.data()}>{(k) => (
           <Part title={w().kit}>
             <Show when={k().kit} fallback={<p class="ct-text">{w().kitNone}</p>}>{(x) => <>
-              <ul class="ct-lines"><For each={x().items}>{(i) => <li>{i.id}<Show when={i.instead_of}>{(o) => <span class="micro"> · {w().insteadOf(o())}</span>}</Show></li>}</For></ul>
+              <ul class="ct-lines"><For each={x().items}>{(i) => <li><button type="button" class="tk-link" onClick={() => p.onItem({ mode: "index", node: node(), id: i.id })}>{i.id}</button><Show when={i.instead_of}>{(o) => <span class="micro"> · {w().insteadOf(o())}</span>}</Show></li>}</For></ul>
               <Show when={x().missing.length}><p class="micro">{w().kitMissing}</p><ul class="ct-log"><For each={x().missing}>{(m) => <li class="is-hold">{m.id}<p class="micro">{m.why}</p></li>}</For></ul></Show>
             </>}</Show>
           </Part>
