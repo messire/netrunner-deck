@@ -370,7 +370,7 @@ Over the link of "What went wrong":
 | Agents on the server | All of them up to date after | Pings that failed, slowest | Memory of the server |
 |---|---|---|---|
 | 127 | 6.5 s | 0 of 59, 0.7 s | 56 MB |
-| 1000 | 11 s | 0 of 59, 1.3 s | 416 MB |
+| 1000 (before #152) | 11 s | 0 of 59, 1.3 s | 416 MB |
 | 5000, idle (before #152) | 45 s | 0 of 59, 2.2 s | 175 MB |
 | 7500, idle | 59 s | 0 of 149, 2.7 s | 79 MB |
 | 10,000, idle | 80 s | 0 of 149, 1.5 s | 88 MB |
