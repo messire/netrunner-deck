@@ -44,6 +44,7 @@ pub mod room;
 pub mod state;
 pub mod tree;
 pub mod work;
+pub mod worktrees;
 
 pub use meter::Meter;
 pub use state::{said, turn_error, AgentState, Ask, Directory, Facts, Reply, Said};
