@@ -75,7 +75,7 @@ function paneOf(b: Bookmark, ix: TreeIndex): Pane | undefined {
 /**
  * Bookmarks follow their sessions to where these are now. One that is not open
  * is kept for CLOSED_KEEP_MS from when that was first seen; `sure` says whether
- * a server's tree is what is there now (one that is offline closes nothing).
+ * a server's tree is what is there now (one that is offline closes nothing and drops nothing).
  * The same list when nothing changed.
  */
 export function follow(list: Bookmark[], ix: TreeIndex, sure: (server: string) => boolean = () => false, at = Date.now()): Bookmark[] {
@@ -85,7 +85,7 @@ export function follow(list: Bookmark[], ix: TreeIndex, sure: (server: string) =
     const p = paneOf(b, ix);
     const closed = p ? undefined : b.closed ?? (sure(serverOf(b.pane)) ? at : undefined);
     const now: Bookmark = p ? { pane: p.pane_id, session: sessionOf(p) ?? b.session, name: labelOf(ix, p) } : { ...b, closed };
-    if (seen.has(now.pane) || (closed !== undefined && at - closed > CLOSED_KEEP_MS)) { moved = true; return []; }
+    if (seen.has(now.pane) || (closed !== undefined && at - closed > CLOSED_KEEP_MS && sure(serverOf(b.pane)))) { moved = true; return []; }
     seen.add(now.pane);
     if (now.pane === b.pane && now.session === b.session && now.name === b.name && now.closed === b.closed) return [b];
     moved = true;

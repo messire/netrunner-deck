@@ -41,6 +41,8 @@ describe("+ makes one session at a time (#114)", () => {
   it("App creates its tabs through it", () => {
     const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
     expect(app.match(/api\.action\("tab\.create"/g)).toHaveLength(1);
+    // The new session is shown at once: a slow server's tree is not waited for.
+    expect(app).not.toMatch(/\.finally\(refetchTree\)/);
     expect(app).toMatch(/createTab\(target\.workspaceId, \(\) => api\.action\("tab\.create"/);
   });
 });

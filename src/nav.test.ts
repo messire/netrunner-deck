@@ -95,6 +95,8 @@ describe("bookmarks", () => {
     expect(shut).toEqual([{ ...list[0], closed: 1000 }, list[1]]);
     expect(follow(shut, ix(), only("x"), 1000 + 30 * DAY)).toBe(shut);
     expect(follow(shut, ix(), only("x"), 1001 + 30 * DAY)).toEqual([list[1]]);
+    // Its server is offline by then: it may have been restored there.
+    expect(follow(shut, ix(), only("y"), 1001 + 30 * DAY)[0]).toBe(shut[0]);
     // Restored in another pane; closed again, its time begins anew.
     const back = follow(shut, ix(pane("x|b", "s1")), only("x"), 5000);
     expect(back[0]).toEqual({ pane: "x|b", session: "s1", name: "tab x|b" });

@@ -286,7 +286,7 @@ export default function App() {
   const setMarks = (list: Bookmark[]) => { if (list !== marks()) { setMarksRaw(list); saveMarks(markStore, list); } };
   const toggleBookmark = (id: string) => setMarks(toggleMark(marks(), id, fullIndex()));
   /** The tree of this server is what is there now: a session that is not in it is closed. */
-  const sureOf = (id: string) => !!treeOfServer(id) && !isDown(id) && !["stale", "syncing", "offline"].includes(nodes.statusOf(id)?.state ?? "");
+  const sureOf = (id: string) => connected().some((s) => s.id === id) && !!treeOfServer(id) && !isDown(id) && !["stale", "syncing", "offline"].includes(nodes.statusOf(id)?.state ?? "");
   const sureServers = createMemo(() => connected().map((s) => s.id).filter(sureOf).join("\n"));
   createEffect(on([fullTree, sureServers], ([t]) => { if (t) setMarks(follow(marks(), fullIndex(), sureOf)); }));
   /** With one server chosen, only its own. */
@@ -708,7 +708,7 @@ export default function App() {
     try {
       let paneId = target.pane;
       if (!paneId) {
-        const r = (await createTab(target.workspaceId, () => api.action("tab.create", target.workspaceId).finally(refetchTree))) as { root_pane?: { pane_id?: string } } | null | undefined;
+        const r = (await createTab(target.workspaceId, () => api.action("tab.create", target.workspaceId).finally(() => { void refetchTree(); }))) as { root_pane?: { pane_id?: string } } | null | undefined;
         paneId = r?.root_pane?.pane_id;
       }
       if (!paneId) return;
