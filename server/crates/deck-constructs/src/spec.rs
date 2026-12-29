@@ -744,7 +744,14 @@ pub(crate) mod tests {
     #[test]
     fn the_bots_of_the_acceptance_are_valid() {
         let text = include_str!("../../../../tools/bots-acceptance/bots.json");
-        let text = text.replace("@FOLDER", "/home/me/work");
+        let text = text.replace(
+            "@FOLDER",
+            if cfg!(windows) {
+                "C:/work"
+            } else {
+                "/home/me/work"
+            },
+        );
         let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).unwrap();
         for (name, spec) in all {
             let old = name.starts_with("old-");
