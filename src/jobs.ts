@@ -36,6 +36,7 @@ export interface TransferRun {
   to: string;
   fromName: string;
   toName: string;
+  /** `to` goes with them: the source asks its policy whether this may go there. */
   exportParams: Record<string, unknown>;
   /** A repository's new folder on the target (`~/name`). */
   path?: string;
@@ -63,7 +64,7 @@ export async function runTransfer(o: TransferRun): Promise<MachineJob> {
   const t = "deck.transfer.";
   const step = (phase: string, percent: number | null) => o.onStep({ phase, percent });
   step(`Packing on ${o.fromName}`, 0);
-  const { job: exportJob } = await api.machine<{ job: string }>(o.from, `${t}export.start`, o.exportParams);
+  const { job: exportJob } = await api.machine<{ job: string }>(o.from, `${t}export.start`, { ...o.exportParams, to: o.to });
   let importJob: string | null = null;
   try {
     const packed = ended(await waitJob(() => api.machine(o.from, `${t}status`, { job: exportJob }),

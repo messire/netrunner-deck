@@ -147,6 +147,8 @@ pub struct Codex {
     limits: Limits,
     /// Tokens of the turn, and the window.
     spent: Tokens,
+    /// All since the program started, by model: as `claude` tells them.
+    totals: BTreeMap<String, Tokens>,
     calls: u64,
     /// The message that is being written.
     said: Option<String>,
@@ -244,12 +246,6 @@ impl Rows {
                 row["result"] = json!(format!("connection error: {}", end.text));
             }
         }
-        if let Some((spent, window)) = end.spent {
-            row["modelUsage"] = json!({ self.model.clone(): {
-                "inputTokens": spent.input, "outputTokens": spent.out,
-                "cacheReadInputTokens": spent.cached, "cacheCreationInputTokens": spent.written,
-                "contextWindow": window } });
-        }
         row.to_string()
     }
 }
@@ -259,8 +255,6 @@ pub(super) struct End {
     pub fault: Option<Fault>,
     pub text: String,
     pub refused: Vec<String>,
-    /// Tokens, and the window if it is known.
-    pub spent: Option<(Tokens, Option<u64>)>,
 }
 
 /// Tokens of a call: `input` without those from the cache and to it.
@@ -271,6 +265,14 @@ pub(super) struct Tokens {
     pub written: u64,
     pub out: u64,
     pub window: u64,
+}
+
+impl Tokens {
+    fn usage(&self) -> Value {
+        json!({ "inputTokens": self.input, "outputTokens": self.out,
+            "cacheReadInputTokens": self.cached, "cacheCreationInputTokens": self.written,
+            "contextWindow": Some(self.window).filter(|w| *w > 0) })
+    }
 }
 
 fn status(fault: &Fault) -> Option<u16> {
@@ -773,10 +775,23 @@ impl Codex {
             fault,
             text,
             refused,
-            spent: (self.calls > 0).then_some((spent, Some(spent.window).filter(|w| *w > 0))),
         });
-        if let (Some(ms), Ok(mut v)) = (ms, serde_json::from_str::<Value>(&row)) {
-            v["duration_ms"] = json!(ms);
+        if self.calls > 0 {
+            let all = self.totals.entry(self.rows.model.clone()).or_default();
+            all.input += spent.input;
+            all.cached += spent.cached;
+            all.written += spent.written;
+            all.out += spent.out;
+            all.window = spent.window;
+        }
+        if let Ok(mut v) = serde_json::from_str::<Value>(&row) {
+            if let Some(ms) = ms {
+                v["duration_ms"] = json!(ms);
+            }
+            if self.calls > 0 {
+                let all = self.totals.iter().map(|(m, t)| (m.clone(), t.usage()));
+                v["modelUsage"] = Value::Object(all.collect());
+            }
             row = v.to_string();
         }
         step.rows.push(row);

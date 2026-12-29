@@ -41,6 +41,7 @@ export const standard: Vocabulary = {
     archives: e.archive.one,
     quickhacks: e.quickhack.many,
     constructs: e.construct.many,
+    tasks: e.task.many,
     uplink: "PULL LOG",
     daemons: e.daemon.many,
     deckConfig: "PREFERENCES",

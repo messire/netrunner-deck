@@ -753,3 +753,31 @@ fn limits_that_were_not_told_are_no_news() {
     });
     assert_eq!((probe.signed_in, limits), (Able::Yes, None));
 }
+
+/// As `claude` tells them: what the program spent since it started, and what
+/// an earlier turn spent is not in the next one's calls again.
+#[test]
+fn the_totals_of_a_result_are_those_of_the_program() {
+    let mut codex = working();
+    let mut turn = |id: u64| {
+        let used = json!({ "last": { "inputTokens": 100, "cachedInputTokens": 60, "outputTokens": 7 },
+            "modelContextWindow": 1000 });
+        told(
+            &mut codex,
+            "thread/tokenUsage/updated",
+            json!({ "turnId": "tu-1", "tokenUsage": used }),
+        );
+        let end = over(&mut codex, "completed", Value::Null);
+        codex.op(&say(&format!("m-{}", id + 1))).unwrap();
+        codex.line(
+            &json!({ "id": 5 + id, "result": { "turn": { "id": "tu-1", "status": "inProgress" } } })
+                .to_string(),
+        );
+        let all = end["modelUsage"].as_object().unwrap();
+        assert_eq!(all.len(), 1);
+        let one = all.values().next().unwrap().clone();
+        (one["inputTokens"].clone(), one["outputTokens"].clone())
+    };
+    assert_eq!(turn(1), (json!(40), json!(7)));
+    assert_eq!(turn(2), (json!(80), json!(14)));
+}

@@ -42,6 +42,7 @@ export const netrunner: Vocabulary = {
     archives: e.archive.many,
     quickhacks: e.quickhack.many,
     constructs: e.construct.many,
+    tasks: e.task.many,
     uplink: "UPLINK",
     daemons: e.daemon.many,
     deckConfig: "DECK CONFIG",

@@ -358,9 +358,18 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
         let b = &l.bot;
         engine.pass_of(b, b.spec.clone(), b.meta.version, stop.clone())
     });
-    let asked = pass
-        .map_or(Ok(()), |p| engine.count(&p))
-        .and_then(|()| engine.host.ask_cost(SYSTEM, &prompt, None, stop));
+    let run = crate::RunRef {
+        bot: cause.bot.clone(),
+        ..Default::default()
+    };
+    let asker = crate::Asker {
+        run: &run,
+        checks: false,
+    };
+    let asked = pass.map_or(Ok(()), |p| engine.count(&p)).and_then(|()| {
+        let host = &engine.host;
+        host.ask_for(&asker, SYSTEM, &prompt, None, stop)
+    });
     let (answer, cost) = match asked {
         Ok((a, cost)) if !a.trim().is_empty() => (a, cost),
         other => {

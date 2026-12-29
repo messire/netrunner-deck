@@ -47,7 +47,7 @@ jobs:
 
   # The walls round a bot's programs are the system's own: only real programs show that they stand.
   crates:
-    name: deck-agent · deck-accounts · deck-constructs (${{ matrix.system }})
+    name: crates of deck-server (${{ matrix.system }})
     if: github.event_name != 'push' || github.ref_name != 'stage'
     runs-on: ${{ matrix.system }}-latest
     strategy:
@@ -56,6 +56,7 @@ jobs:
         system: [windows, ubuntu]
     defaults:
       run:
+        shell: bash
         working-directory: server
     steps:
       - uses: actions/checkout@v4
@@ -67,11 +68,13 @@ jobs:
         with:
           workspaces: server
           key: crates
+      # All of Deck's own, so that a new one is not forgotten.
+      - run: echo "CRATES=$(ls crates | sed -n 's/^deck-/-p deck-/p' | tr '\n' ' ')" >> "$GITHUB_ENV"
       - if: matrix.system == 'ubuntu'
-        run: cargo fmt -p deck-agent -p deck-accounts -p deck-constructs -- --check
+        run: cargo fmt $CRATES -- --check
       - if: matrix.system == 'ubuntu'
-        run: cargo clippy --locked -p deck-agent -p deck-accounts -p deck-constructs --all-targets -- -D warnings
-      - run: cargo test --locked -p deck-agent -p deck-accounts -p deck-constructs
+        run: cargo clippy --locked $CRATES --all-targets -- -D warnings
+      - run: cargo test --locked $CRATES
         env:
           DECK_NEEDS_WALLS: "1"
 
