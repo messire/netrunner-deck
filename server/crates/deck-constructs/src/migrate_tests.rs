@@ -707,6 +707,48 @@ fn a_bot_that_waits_for_the_users_yes_is_taken_after_it_and_a_late_one_too() {
     assert_eq!(n.copies(), 2, "one before each time something was taken in");
 }
 
+/// The user has just allowed a change: its trial is still to come. The
+/// migration must not put the old words over it.
+#[test]
+fn a_change_that_waits_for_its_trial_is_not_written_over() {
+    let n = home();
+    sorts(&n);
+    let id = n.claude("Reviews", "/review");
+    let mut work = n.get(&id)["spec"]["work"].clone();
+    work["agent"]["prompt"] = json!("/review --all");
+    let revision = n.get(&id)["revision"].clone();
+    n.call(
+        "update",
+        json!({ "id": id, "revision": revision, "set": { "work": work } }),
+    );
+    n.e().lock().get_mut(&id).unwrap().bot.state.asks.clear();
+    n.migrates();
+    n.through(5);
+    assert_eq!(n.moved(&id)["step"], "kept");
+    assert_eq!(
+        (&n.get(&id)["version"], &n.get(&id)["last_version"]),
+        (&json!(1), &json!(2))
+    );
+    n.call("trial", json!({ "id": id, "version": 2 }));
+    n.settle(&id);
+    if n.get(&id)["version"] == 1 {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "use",
+            json!({ "id": id, "version": 2, "revision": revision }),
+        );
+    }
+    n.pass(1);
+    n.pass(700);
+    assert_eq!(n.moved(&id)["step"], "done");
+    let is = n.get(&id);
+    assert_eq!(
+        (&is["version"], &is["desired"]),
+        (&json!(3), &json!("active"))
+    );
+    assert_eq!(is["spec"]["work"]["agent"]["prompt"], "/review --all");
+}
+
 #[test]
 fn a_node_without_bots_is_through_at_once_and_tells_nothing() {
     let n = home();
