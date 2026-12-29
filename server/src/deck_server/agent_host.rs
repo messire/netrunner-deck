@@ -23,9 +23,10 @@
 //! server, so `work list` and Deck can show who started it.
 //!
 //! If `claude` exits, it is started again on the same session (with a
-//! growing pause when it keeps failing). If the server goes away (restart,
-//! self-update) the host reconnects and replays the events the server may
-//! have missed.
+//! growing pause when it keeps failing). If the server hands over to another
+//! one (a self-update on Linux) the host reconnects and replays the events it
+//! may have missed. If the server stops, it asks its hosts first to leave what
+//! they have to the hosts of the next one (`Host::leave`, ADR 0017).
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -36,6 +37,8 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deck_agent::echoes::Sends;
+use deck_agent::handover::{self, Cut, GoOn, Last, Left};
+use deck_agent::owed::went_on_note;
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use serde_json::{json, Value};
 
@@ -149,7 +152,13 @@ struct Host {
     /// The messages this `claude` has not taken yet: the next one gets them if
     /// this one is stopped or ends.
     sends: Mutex<Sends>,
-    /// A newer host runs this pane: no `claude` is started any more ...
+    /// The user interrupted the turn that runs.
+    interrupted: AtomicBool,
+    /// The message that goes on with a turn a stop of the server had cut, and
+    /// how often in a row that happened: 0 once a turn came to its end.
+    going_on: Mutex<(String, u32)>,
+    /// This host ends (the server stops, or a newer one runs this pane): no
+    /// `claude` is started any more ...
     retired: AtomicBool,
     /// ... and the last one ended, with all it said read.
     over: AtomicBool,
@@ -164,6 +173,10 @@ impl Host {
         self.sends.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn going_on(&self) -> std::sync::MutexGuard<'_, (String, u32)> {
+        self.going_on.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Numbers one event, keeps it for replay and sends it to the server.
     fn emit(&self, mut msg: Value) {
         let mut s = self.lock();
@@ -175,6 +188,13 @@ impl Host {
         if changed == Some(Status::Working) {
             self.used.store(true, Ordering::Relaxed);
             self.turned.store(true, Ordering::Relaxed);
+        }
+        let ended = msg["type"] == "result";
+        if ended || deck_agent::is_user_turn(&msg) {
+            self.interrupted.store(false, Ordering::Relaxed);
+        }
+        if ended && handover::origin(&msg).is_none() {
+            self.going_on().1 = 0;
         }
         let line = deck_agent::event_line(seq, &msg);
         if let Some(out) = s.out.as_mut() {
@@ -441,17 +461,64 @@ impl Host {
     }
 
     /// Takes over what the pane's last host had for `claude`, if it left
-    /// something.
-    fn take_left(&self) {
-        let file = deck_agent::handover::file(&self.socket, &self.pane_id);
-        if !file.exists() {
+    /// something. `first`: before this one's first `claude`.
+    fn take_left(&self, first: bool) {
+        let file = handover::file(&self.socket, &self.pane_id);
+        if self.retired.load(Ordering::Relaxed) || !file.exists() {
             return;
         }
-        let Some(left) = deck_agent::handover::take(&file) else {
+        let Some(mut left) = handover::take(&file) else {
             return;
         };
+        let now = now_ms();
+        if first {
+            if let Some(session) = left.opens(self.options.resume.as_deref(), now) {
+                self.set_session(session.to_string());
+                self.used.store(true, Ordering::Relaxed);
+            }
+        }
         let session = self.session();
-        let (same, ours) = (left.session == session, left.is_for(&session, now_ms()));
+        let (same, ours) = (left.session == session, left.is_for(&session, now));
+        if first && ours {
+            let model = left.model.as_deref().filter(|m| !m.is_empty());
+            let model = model.map(|m| proto::settings(Some(Some(m)), None));
+            let mode = left.mode.as_deref();
+            let mode = mode.map(|m| proto::settings(None, Some(m)));
+            for setting in model.into_iter().chain(mode) {
+                self.emit(setting);
+            }
+        }
+        // How the last turn ended, if none began here since.
+        let untouched = || !self.turned.load(Ordering::Relaxed) && self.idle();
+        let late = left.is_late(now);
+        if let Some(last) = left.last.take().filter(|_| same && untouched()) {
+            self.emit(last.event(late));
+        }
+        let cut = left.messages.iter().position(|m| m.go_on.is_some());
+        if let Some(at) = cut {
+            let cuts = left.messages[at].go_on.unwrap_or_default();
+            let why = match left.goes_on(cuts, now) {
+                _ if !same || !untouched() => None,
+                GoOn::Yes => {
+                    *self.going_on() = (left.messages[at].id.clone(), cuts);
+                    self.emit(went_on_note());
+                    None
+                }
+                GoOn::TooLate => Some("that was too long ago"),
+                GoOn::TooOften => Some("that happened several times in a row"),
+            };
+            if let Some(why) = why {
+                let last = Last {
+                    epoch: left.messages[at].id.clone(),
+                    seq: 0,
+                    msg: handover::cut_result(&session, why),
+                };
+                self.emit(last.event(true));
+            }
+            if self.going_on().0 != left.messages[at].id {
+                left.messages.remove(at);
+            }
+        }
         let mut lost = Vec::new();
         let mut edited = false;
         let mut stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
@@ -529,6 +596,7 @@ impl Host {
                 self.restart_when_free();
                 return;
             }
+            Op::Leave { go_on, claude_ms } => self.leave(*go_on, Duration::from_millis(*claude_ms)),
             Op::Note { text } => {
                 self.emit(proto::host_state("log", Some(text)));
                 return;
@@ -565,6 +633,9 @@ impl Host {
                 return;
             }
         }
+        if op == Op::Interrupt && !self.idle() {
+            self.interrupted.store(true, Ordering::Relaxed);
+        }
         let n = self.ops.fetch_add(1, Ordering::Relaxed);
         self.settings
             .lock()
@@ -587,33 +658,154 @@ impl Host {
     /// again): stop `claude` and end, so one session never runs twice. What it
     /// has not taken is for the newer one.
     fn retire(&self) -> ! {
+        self.end_once();
+        self.end_claude(Duration::from_secs(5), false);
+        let mut left = self.left(false);
+        // (The newer one has its own.)
+        (left.model, left.mode) = (None, None);
+        if !left.is_empty() {
+            let file = handover::file(&self.socket, &self.pane_id);
+            self.write_left(&file, left.after(handover::look(&file)), true);
+        }
+        eprintln!("deck-server agent: a newer host runs this pane; ending");
+        std::process::exit(0);
+    }
+
+    /// The server stops, and its panes with it: ends `claude` in good time and
+    /// leaves what the pane's next host needs.
+    fn leave(&self, go_on: bool, claude: Duration) -> ! {
+        self.end_once();
+        let file = handover::file(&self.socket, &self.pane_id);
+        // What a host before left and this one has not taken stays in there.
+        let before = handover::look(&file);
+        // At once, in case the server does not wait.
+        self.write_left(&file, self.left(go_on).after(before.clone()), false);
+        self.end_claude(claude, true);
+        self.write_left(&file, self.left(go_on).after(before), false);
+        eprintln!("deck-server agent: the server stops; ending");
+        self.await_end();
+        std::process::exit(0);
+    }
+
+    /// From now on this host only ends; the first thread that says so does it.
+    fn end_once(&self) {
         if self.retired.swap(true, Ordering::Relaxed) {
-            // The other connection's thread does it.
             loop {
                 std::thread::park();
             }
         }
-        // (What it said last may be that it took a message.)
+    }
+
+    /// Stops `claude` (`tree`: and what it started) and reads what it still
+    /// said: that may be that it took a message.
+    fn end_claude(&self, within: Duration, tree: bool) {
         let begun = Instant::now();
-        while !self.over.load(Ordering::Relaxed) && begun.elapsed() < Duration::from_secs(5) {
-            self.stop_claude();
+        while !self.over.load(Ordering::Relaxed) && begun.elapsed() < within {
+            if tree {
+                self.stop_tree();
+            } else {
+                self.stop_claude();
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let left = deck_agent::handover::Left {
-            session: self.session(),
-            exists: self.exists(),
-            at_ms: now_ms(),
-            messages: self.sends().hand_over(),
-        };
-        let count = left.messages.len();
-        if count > 0 {
-            let file = deck_agent::handover::file(&self.socket, &self.pane_id);
-            if let Err(err) = deck_agent::handover::leave(&file, left) {
-                eprintln!("deck-server agent: {count} message(s) are lost: {err}");
+    }
+
+    /// On Unix the server ends the rest of the pane's session; on Windows it
+    /// finds those by their parent only, which is this host.
+    fn stop_tree(&self) {
+        #[cfg(windows)]
+        {
+            let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(child) = child.as_mut() {
+                self.restarting.store(true, Ordering::Relaxed);
+                // (Its handle is open: nobody else has its pid.)
+                crate::platform::end_descendants(child.id(), || drop(child.kill()));
             }
         }
-        eprintln!("deck-server agent: a newer host runs this pane; ending");
-        std::process::exit(0);
+        #[cfg(not(windows))]
+        self.stop_claude();
+    }
+
+    /// What the next host needs of this one. `go_on`: it is to go on with the
+    /// last turn, although that ended.
+    fn left(&self, go_on: bool) -> Left {
+        let (model, mode) = self.current_settings();
+        let session = self.session();
+        let interrupted = self.interrupted.load(Ordering::Relaxed);
+        let (cut, mut last, next) = {
+            let s = self.lock();
+            let last = Last::of(s.backlog.last_result(), &self.epoch, &s.tracker);
+            (Cut::of(&s.tracker, interrupted), last, s.seq + 1)
+        };
+        let mut messages = self.sends().waiting();
+        let (id, cuts) = self.going_on().clone();
+        // Not taken yet: it is still the same cut.
+        for m in messages.iter_mut().filter(|m| m.id == id) {
+            m.go_on = Some(cuts);
+        }
+        let text = match cut {
+            Cut::Interrupted => {
+                last = Some(Last {
+                    epoch: self.epoch.clone(),
+                    seq: next,
+                    msg: handover::cut_result(&session, "you had interrupted it"),
+                });
+                None
+            }
+            Cut::GoOn(text) => Some(text),
+            Cut::No if go_on => Some("continue".to_string()),
+            Cut::No => None,
+        };
+        // (An edit cuts the conversation back to before all that.)
+        let edited = messages.iter().any(|m| m.edit);
+        if let Some(text) = text.filter(|_| !edited) {
+            messages.retain(|m| m.go_on.is_none());
+            messages.insert(0, handover::go_on(&new_session_id(), &text, cuts + 1));
+        }
+        Left {
+            exists: self.exists(),
+            at_ms: now_ms(),
+            session,
+            messages,
+            last,
+            open: false,
+            model,
+            mode,
+        }
+    }
+
+    fn write_left(&self, file: &std::path::Path, left: Left, sync: bool) {
+        if let Err(err) = handover::leave(file, &left, sync) {
+            let count = left.messages.len();
+            eprintln!("deck-server agent: {count} message(s) are lost: {err}");
+        }
+    }
+
+    /// Until the server has saved its panes: one whose host is gone before
+    /// would not come back. Nor does a host stay that no server has.
+    fn await_end(&self) {
+        const GONE: Duration = Duration::from_secs(3);
+        let mut silent: Option<Instant> = None;
+        loop {
+            let reply = self.ask("deck.agent.left").ok();
+            let reply = reply.and_then(|(_, r)| serde_json::from_str::<Value>(&r).ok());
+            let pause = match reply {
+                Some(r) if r["result"].is_object() => {
+                    if r["result"]["saved"] == true {
+                        return;
+                    }
+                    silent = None;
+                    r["result"]["again_ms"].as_u64().unwrap_or(1_000)
+                }
+                // Another server is there by now.
+                Some(r) if r["error"]["code"] != "server_busy" => return,
+                _ if silent.get_or_insert_with(Instant::now).elapsed() >= GONE => return,
+                _ => 500,
+            };
+            // Not all hosts of a server at once.
+            let apart = u64::from(std::process::id() / 4 % 16) * pause / 32;
+            std::thread::sleep(Duration::from_millis(pause + apart));
+        }
     }
 
     fn request_line(&self, method: &str) -> String {
@@ -622,15 +814,15 @@ impl Host {
             "id": format!("deck-agent:{method}"),
             "method": method,
             "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
-                "started_by": started_by, "sent_seq": self.lock().sent, "whole_lines": true },
+                "started_by": started_by, "sent_seq": self.lock().sent, "whole_lines": true,
+                "leaves": true },
         })
         .to_string()
     }
 
     /// Opens a connection, sends `method` and reads its one-line reply
-    /// (byte by byte, so nothing after it is taken from the stream). Says
-    /// whether the server knows that this host takes whole lines only.
-    fn open(&self, method: &str) -> io::Result<(LocalStream, bool)> {
+    /// (byte by byte, so nothing after it is taken from the stream).
+    fn ask(&self, method: &str) -> io::Result<(LocalStream, String)> {
         let mut stream = connect_local_stream(&self.socket)?;
         write_line(&mut stream, &self.request_line(method))?;
         let mut reply = Vec::new();
@@ -650,7 +842,13 @@ impl Host {
                 return Err(io::Error::new(io::ErrorKind::InvalidData, "reply too long"));
             }
         }
-        let reply = String::from_utf8_lossy(&reply);
+        Ok((stream, String::from_utf8_lossy(&reply).into_owned()))
+    }
+
+    /// The same for a connection that stays. Says whether the server knows
+    /// that this host takes whole lines only.
+    fn open(&self, method: &str) -> io::Result<(LocalStream, bool)> {
+        let (stream, reply) = self.ask(method)?;
         if reply.contains(deck_agent::SUPERSEDED) {
             self.retire();
         }
@@ -699,7 +897,7 @@ fn keep_events_linked(host: Arc<Host>) {
                 Err(err) => note_link_error(&err),
             }
         }
-        host.take_left();
+        host.take_left(false);
         host.restart_when_free();
         std::thread::sleep(Duration::from_secs(1));
     }
@@ -970,6 +1168,10 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     };
     let status = child.wait()?;
     let _ = errors.join();
+    // Not its own end: how the turn stood is what counts now.
+    if host.retired.load(Ordering::Relaxed) {
+        return Ok(-1);
+    }
     let code = status.code().unwrap_or(-1);
     host.emit(proto::host_state("exited", Some(&format!("code {code}"))));
     Ok(code)
@@ -1009,7 +1211,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         ops: AtomicU64::new(1),
         used: AtomicBool::new(resumed),
         turned: AtomicBool::new(false),
-        session_id: Mutex::new(session_id.clone()),
+        session_id: Mutex::new(session_id),
         reports,
         settings: Mutex::new(HashMap::new()),
         child: Mutex::new(None),
@@ -1019,11 +1221,15 @@ pub(crate) fn run(args: &[String]) -> i32 {
         options: options.clone(),
         upgrade_noted: AtomicBool::new(false),
         sends: Mutex::default(),
+        interrupted: AtomicBool::new(false),
+        going_on: Mutex::default(),
         retired: AtomicBool::new(false),
         over: AtomicBool::new(false),
     });
     println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
-    println!("session {session_id}");
+    // Before anybody else speaks for this chat.
+    host.take_left(true);
+    println!("session {}", host.session());
     for task in [keep_events_linked, keep_inbox_linked] {
         let host = Arc::clone(&host);
         std::thread::spawn(move || task(host));
@@ -1050,7 +1256,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
             None if host.exists() => proto::Session::Resume(&session_id),
             None => proto::Session::New(&session_id),
         };
-        if let Err(err) = run_claude(&host, session) {
+        let ran = run_claude(&host, session);
+        if host.retired.load(Ordering::Relaxed) {
+            continue;
+        }
+        if let Err(err) = ran {
             host.emit(proto::host_state(
                 "exited",
                 Some(&format!("could not run claude: {err}")),
@@ -1124,9 +1334,94 @@ mod tests {
             options,
             upgrade_noted: AtomicBool::new(false),
             sends: Mutex::default(),
+            interrupted: AtomicBool::new(false),
+            going_on: Mutex::default(),
             retired: AtomicBool::new(false),
             over: AtomicBool::new(false),
         }
+    }
+
+    fn test_dir(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("deck-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn lines(left: &Left) -> Vec<(bool, String)> {
+        let text = |l: &str| {
+            let v: Value = serde_json::from_str(l).unwrap();
+            deck_agent::orchestra::user_text(&v).unwrap()
+        };
+        let all = left.messages.iter();
+        all.map(|m| (m.go_on.is_some(), text(&m.line))).collect()
+    }
+
+    #[test]
+    fn the_next_host_goes_on_where_this_one_was_cut() {
+        let dir = test_dir("leave");
+        let new = |options| Host {
+            socket: dir.join("s.sock"),
+            ..host(options)
+        };
+        let send = |h: &Host, text: &str| {
+            let op = Op::from_request("send", &json!({ "text": text })).unwrap();
+            h.apply(op);
+        };
+        let h = new(Options {
+            permission_mode: Some("plan".into()),
+            ..Options::default()
+        });
+        h.emit(json!({ "type": "user", "message": { "content": "do" }, "uuid": "u" }));
+        h.emit(json!({ "type": "control_request", "request_id": "r",
+            "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } }));
+        send(&h, "later");
+        let file = handover::file(&h.socket, &h.pane_id);
+        h.write_left(&file, h.left(false), false);
+
+        // It was not told which conversation: the file says.
+        let next = new(Options::default());
+        *next.session_id.lock().unwrap() = "another".into();
+        next.take_left(true);
+        assert_eq!(next.session(), "sid");
+        assert_eq!(next.current_settings().1.as_deref(), Some("plan"));
+        assert!(!file.exists());
+        // Stopped again before `claude` took anything: the same, once.
+        let left = next.left(false);
+        let all = lines(&left);
+        assert_eq!(all.len(), 2, "{all:?}");
+        assert!(all[0].0 && all[0].1.contains("with Bash was not answered"));
+        assert_eq!(all[1], (false, "later".to_string()));
+        assert_eq!(left.messages[0].go_on, Some(1));
+        // It began, and was cut once more.
+        let id = left.messages[0].id.clone();
+        next.emit(json!({ "type": "user", "message": { "content": "go" }, "uuid": id }));
+        next.sends()
+            .heard(&json!({ "type": "user", "message": { "content": "go" }, "uuid": id }));
+        let left = next.left(false);
+        assert_eq!(left.messages[0].go_on, Some(2));
+        assert_eq!(lines(&left).len(), 2);
+        // A turn that ends sets it back.
+        next.emit(json!({ "type": "result", "result": "done" }));
+        let left = next.left(false);
+        assert_eq!(lines(&left), [(false, "later".to_string())]);
+        assert_eq!(left.last.as_ref().unwrap().msg["result"], "done");
+        assert_eq!(next.left(true).messages[0].go_on, Some(1));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_interrupted_turn_is_over() {
+        let h = host(Options::default());
+        h.emit(json!({ "type": "user", "message": { "content": "do" }, "uuid": "u" }));
+        h.apply(Op::Interrupt);
+        let left = h.left(false);
+        assert!(left.messages.is_empty());
+        assert_eq!(left.last.unwrap().msg["is_error"], true);
+        // The next turn is another matter.
+        h.emit(json!({ "type": "result", "result": "stopped" }));
+        h.emit(json!({ "type": "user", "message": { "content": "more" }, "uuid": "v" }));
+        assert_eq!(h.left(false).messages.len(), 1);
     }
 
     #[test]

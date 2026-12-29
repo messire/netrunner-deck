@@ -218,15 +218,15 @@ impl Sends {
     }
 
     /// All of them, for the next host.
-    pub fn hand_over(&mut self) -> Vec<Message> {
-        let kept = std::mem::take(&mut self.kept).into_iter();
-        kept.map(|k| Message {
-            id: k.id,
-            line: k.line,
+    pub fn waiting(&self) -> Vec<Message> {
+        let message = |k: &Kept| Message {
+            id: k.id.clone(),
+            line: k.line.clone(),
             edit: k.edit,
-            at: k.at,
-        })
-        .collect()
+            at: k.at.clone(),
+            go_on: None,
+        };
+        self.kept.iter().map(message).collect()
     }
 
     /// Another conversation: what was for the one before.
@@ -344,8 +344,7 @@ mod tests {
         let mut s = given(&["a", "b"]);
         s.edit("c", "line c", Some("cut"));
         s.heard(&json!({ "type": "command_lifecycle", "command_uuid": "a", "state": "completed" }));
-        let left = s.hand_over();
-        assert!(s.is_empty());
+        let left = s.waiting();
         let ids: Vec<&str> = left.iter().map(|m| m.id.as_str()).collect();
         assert_eq!(ids, ["c", "b"]);
         assert!(left[0].edit && left[0].at.as_deref() == Some("cut") && !left[1].edit);

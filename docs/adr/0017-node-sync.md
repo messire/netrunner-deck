@@ -310,10 +310,36 @@ What a host cannot deliver or tell, it says in a `deck_host` event:
   take days, nor for a "continue" after an account switch, which comes when the next `claude` runs. `restart` waits for none of these.
 * Whatever replaces the host, a crash too, the server keeps what it owes: the held result, the "continue"s, and how the last turn ended (failed, or cut
   by the limit). It ends with the next turn, or when the host has another conversation; a held result is told before that.
-* A host that finds a newer one in its pane (on Windows hosts outlive the server, which then starts the pane anew) stops `claude` and leaves the messages
+* A host that finds a newer one in its pane (the server was killed, and the next one started the pane anew) stops `claude` and leaves the messages
   that were not taken in a file beside the socket, `<socket>.left-<pane>`, readable only by the user. The newer host looks for it every second, takes it
   once and gives them to its `claude` with the same uuids. An edited message goes too if the newer host is idle and has nothing of its own, as it would
   end what was begun there. Those for another conversation, or edits that no longer fit, are `dropped`. The server removes the file with the pane.
+
+*When the server stops* (every update and restart on Windows, `deck-server stop` everywhere; not a live handover, where the hosts stay). Its panes end
+with it, and their processes. So first, while its connections are up:
+
+1. The server refuses new orders and new workers (`agent_unavailable`), sends no signals, and gives each host that knows it (`leaves: true` in its
+   `inbox` request) a last order, `leave`. The orders before it are written first, nothing after it.
+2. The host writes its file, ends `claude` (on Windows also what that started), reads what it still said and writes the file again. Besides the messages
+   the file has the end of the last turn, if none began since, under the epoch and `seq` it had; the model and the permission mode; and, if a turn was
+   cut, a first message that tells `claude` to go on, and which question of its was not answered and must be asked again. A turn the user had interrupted
+   does not go on: it is left as a failed one.
+3. The host says `deck.agent.left` and repeats it until the reply has `saved: true`: a pane whose host is gone before the session is saved would not
+   come back. The server waits 10 s after the last host that was ready, 60 s in all, and 3 s when the machine goes down.
+4. After the panes have ended, the server adds the orders that no host read to the same files.
+
+The next host takes the file before its first `claude`. The end of the last turn is an event with `deck_from: {epoch, seq, late}`, so a worker's result
+has the same id as before and is told once. Until the turn that goes on has begun, its worker's owner is told nothing and the chat gets no signal
+(`went_on: true` in a `deck_host` event). Nothing goes on by itself when the server was away for more than 10 minutes, or when that turn was cut more than
+three times in a row; it has then failed, and the chat and the owner are told. Messages are delivered in any case. `leave` writes the whole file under
+another name and puts it in place, so a stop in between leaves the one before.
+
+What this does not cover: a server that is killed, or a machine that loses power, leaves what its hosts had written before, if anything; on Windows the
+hosts of a killed server run on and hand over as above. A tool call that ran when the turn was cut may have done part of its work: `claude` is told to
+check. The next `claude` gets a cut turn's question anew, with another id.
+
+Because a stop now takes longer, `__respawn` waits as long as the old server's process lives or answers (15 minutes at most; after that it starts the
+new one if the old one does not answer), and `deck-server stop` waits 85 s.
 
 ## Deck's own copy
 

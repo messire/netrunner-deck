@@ -1,16 +1,22 @@
-//! The messages a host still has when a newer host runs its pane (the server
-//! was started again and began the pane anew): a file beside the socket, which
-//! the newer one takes. Their uuids stay, so none is taken twice.
+//! What a host still has when it ends before its pane does (the server was
+//! stopped, or a newer host runs the pane): a file beside the socket, which the
+//! pane's next host takes. Messages keep their uuids, so none is taken twice.
 
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-/// A conversation that was not on disk has no successor to know it by: for so
-/// long the pane's next host is taken for it.
+use crate::courier::{Kind, Order};
+use crate::{message_id, proto, Op, Status, Tracker};
+
+/// The next host soon after the last one: a conversation that was not on disk
+/// has no other sign to be known by, and nothing goes on by itself later.
 const SOON_MS: u64 = 10 * 60 * 1000;
+/// A turn that was cut so often in a row is not begun again: it may be what
+/// stops the server.
+const CUTS: u32 = 3;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Message {
@@ -20,9 +26,20 @@ pub struct Message {
     /// The edited message, and where the conversation is cut for it.
     pub edit: bool,
     pub at: Option<String>,
+    /// Not of a user: it goes on with a turn that was cut, so many times in a
+    /// row by now.
+    pub go_on: Option<u32>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// The end of the newest turn: which event of which host it was.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Last {
+    pub epoch: String,
+    pub seq: u64,
+    pub msg: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Left {
     pub session: String,
     /// The conversation is on disk.
@@ -30,25 +47,241 @@ pub struct Left {
     pub at_ms: u64,
     /// Oldest first.
     pub messages: Vec<Message>,
+    /// If no turn began since.
+    pub last: Option<Last>,
+    /// The next host is to open `session`, whatever it was started with.
+    pub open: bool,
+    pub model: Option<String>,
+    pub mode: Option<String>,
+}
+
+/// What became of the turn when its `claude` was stopped.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Cut {
+    /// It had ended.
+    No,
+    /// The user had interrupted it.
+    Interrupted,
+    /// It goes on with these words.
+    GoOn(String),
+}
+
+impl Cut {
+    pub fn of(tracker: &Tracker, interrupted: bool) -> Cut {
+        let runs = tracker.status() != Status::Idle || tracker.turn_begun();
+        if !runs && tracker.helpers() == 0 {
+            return Cut::No;
+        }
+        if interrupted {
+            return Cut::Interrupted;
+        }
+        Cut::GoOn(go_on_text(&tracker.open_tools()))
+    }
+}
+
+/// `asked`: the tools it waited for an answer about.
+pub fn go_on_text(asked: &[&str]) -> String {
+    let mut text = String::from(
+        "deck-server was restarted and cut your turn off. Go on where you were. \
+A tool call without a result may have run in part: check before you repeat it.",
+    );
+    if !asked.is_empty() {
+        text.push_str(&format!(
+            " What you asked the user with {} was not answered and is closed: make that call again to ask.",
+            asked.join(", ")
+        ));
+    }
+    text
+}
+
+/// The end of a turn that was cut and does not go on.
+pub fn cut_result(session: &str, why: &str) -> Value {
+    json!({ "type": "result", "subtype": "error_during_execution", "is_error": true,
+        "session_id": session,
+        "result": format!("deck-server was restarted and cut this turn off. It does not go on by itself: {why}.") })
+}
+
+/// The message that goes on with a turn cut for the `cuts`th time in a row.
+pub fn go_on(id: &str, text: &str, cuts: u32) -> Message {
+    Message {
+        id: id.into(),
+        line: proto::user_message(text, &[], Some(id)).unwrap_or_default(),
+        go_on: Some(cuts),
+        ..Message::default()
+    }
+}
+
+/// What the next host does with a "go on".
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GoOn {
+    Yes,
+    TooLate,
+    TooOften,
 }
 
 impl Left {
     /// Whether the host that has `session` now is the one they are for.
     pub fn is_for(&self, session: &str, now_ms: u64) -> bool {
-        self.session == session || (!self.exists && now_ms < self.at_ms + SOON_MS)
+        self.session == session || (!self.exists && !self.is_late(now_ms))
+    }
+
+    /// Whether so much time went by that nothing goes on by itself. (Not if
+    /// the clock was set back.)
+    pub fn is_late(&self, now_ms: u64) -> bool {
+        now_ms >= self.at_ms.saturating_add(SOON_MS)
+    }
+
+    pub fn goes_on(&self, cuts: u32, now_ms: u64) -> GoOn {
+        if self.is_late(now_ms) {
+            GoOn::TooLate
+        } else if cuts > CUTS {
+            GoOn::TooOften
+        } else {
+            GoOn::Yes
+        }
+    }
+
+    /// The conversation a host opens that was started for `resume`. Without
+    /// one its pane was saved before the first turn had begun.
+    pub fn opens(&self, resume: Option<&str>, now_ms: u64) -> Option<&str> {
+        let first = resume.is_none() && self.exists && !self.is_late(now_ms);
+        (self.open || first)
+            .then_some(self.session.as_str())
+            .filter(|s| crate::valid_session_id(s))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.messages.is_empty()
+            && self.last.is_none()
+            && !self.open
+            && self.model.is_none()
+            && self.mode.is_none()
+    }
+
+    /// The same after what an earlier host left and nobody took.
+    pub fn after(mut self, before: Option<Left>) -> Left {
+        let Some(before) = before.filter(|b| b.is_for(&self.session, self.at_ms)) else {
+            return self;
+        };
+        let mut messages = before.messages;
+        messages.retain(|m| self.messages.iter().all(|l| l.id != m.id));
+        if self.messages.iter().any(|m| m.edit || m.go_on.is_some()) {
+            // One of each is enough: the later.
+            messages.retain(|m| !m.edit && m.go_on.is_none());
+        }
+        messages.append(&mut self.messages);
+        // The conversation is opened for an edit before anything is said.
+        messages.sort_by_key(|m| (!m.edit, m.go_on.is_none()));
+        self.messages = messages;
+        self.last = self.last.or(before.last);
+        self.open |= before.open;
+        self.model = self.model.or(before.model);
+        self.mode = self.mode.or(before.mode);
+        self
+    }
+
+    /// Adds an order that never reached the pane's host.
+    pub fn order(&mut self, order: &Order) {
+        if order.kind != Kind::Lasting {
+            return;
+        }
+        let id = |id: Option<String>, line: &str, n: usize| {
+            id.unwrap_or_else(|| message_id(&format!("order {} {n} {line}", self.at_ms)))
+        };
+        let n = self.messages.len();
+        match Op::from_line(&order.line) {
+            Ok(Op::Send {
+                text,
+                images,
+                id: i,
+            }) => {
+                let id = id(i, &order.line, n);
+                if let Ok(line) = proto::user_message(&text, &images, Some(&id)) {
+                    self.messages.push(Message {
+                        id,
+                        line,
+                        ..Message::default()
+                    });
+                }
+            }
+            Ok(Op::Rewind {
+                at,
+                text,
+                images,
+                id: i,
+            }) => {
+                let id = id(i, &order.line, n);
+                if let Ok(line) = proto::user_message(&text, &images, Some(&id)) {
+                    self.messages.retain(|m| !m.edit && m.go_on.is_none());
+                    let edit = Message {
+                        id,
+                        line,
+                        edit: true,
+                        at,
+                        go_on: None,
+                    };
+                    self.messages.insert(0, edit);
+                }
+            }
+            Ok(Op::Resume { session_id }) => {
+                let (at_ms, model, mode) = (self.at_ms, self.model.take(), self.mode.take());
+                *self = Left {
+                    session: session_id,
+                    exists: true,
+                    at_ms,
+                    open: true,
+                    model,
+                    mode,
+                    ..Left::default()
+                };
+            }
+            Ok(Op::Set {
+                model,
+                permission_mode,
+            }) => {
+                if let Some(model) = model {
+                    self.model = model;
+                }
+                self.mode = permission_mode.or(self.mode.take());
+            }
+            _ => {}
+        }
     }
 
     fn to_json(&self) -> Value {
         let messages: Vec<Value> = self
             .messages
             .iter()
-            .map(|m| json!({ "id": m.id, "line": m.line, "edit": m.edit, "at": m.at }))
+            .map(|m| {
+                let mut v = json!({ "id": m.id, "line": m.line, "edit": m.edit, "at": m.at });
+                if let Some(cuts) = m.go_on {
+                    v["go_on"] = json!(cuts);
+                }
+                v
+            })
             .collect();
-        json!({ "session": self.session, "exists": self.exists, "at_ms": self.at_ms, "messages": messages })
+        let mut v = json!({ "session": self.session, "exists": self.exists, "at_ms": self.at_ms, "messages": messages });
+        let mut more = Map::new();
+        if let Some(l) = &self.last {
+            let last = json!({ "epoch": l.epoch, "seq": l.seq, "msg": l.msg });
+            more.insert("last".into(), last);
+        }
+        for (key, text) in [("model", &self.model), ("mode", &self.mode)] {
+            if let Some(text) = text {
+                more.insert(key.into(), json!(text));
+            }
+        }
+        if self.open {
+            more.insert("open".into(), json!(true));
+        }
+        if let Some(fields) = v.as_object_mut() {
+            fields.append(&mut more);
+        }
+        v
     }
 
     fn from_json(text: &str) -> Option<Left> {
-        let v: Value = serde_json::from_str(text).ok()?;
+        let mut v: Value = serde_json::from_str(text).ok()?;
         let string = |v: &Value, k: &str| v[k].as_str().map(str::to_string);
         let messages = v["messages"].as_array()?.iter().filter_map(|m| {
             Some(Message {
@@ -56,15 +289,66 @@ impl Left {
                 line: string(m, "line")?,
                 edit: m["edit"] == true,
                 at: string(m, "at"),
+                go_on: m["go_on"].as_u64().map(|n| n as u32),
+            })
+        });
+        let messages = messages.collect();
+        let last = v.get_mut("last").map(Value::take).and_then(|mut l| {
+            Some(Last {
+                epoch: string(&l, "epoch")?,
+                seq: l["seq"].as_u64()?,
+                msg: Some(l["msg"].take()).filter(Value::is_object)?,
             })
         });
         Some(Left {
             session: string(&v, "session")?,
             exists: v["exists"] == true,
             at_ms: v["at_ms"].as_u64()?,
-            messages: messages.collect(),
+            messages,
+            last,
+            open: v["open"] == true,
+            model: string(&v, "model"),
+            mode: string(&v, "mode"),
         })
     }
+}
+
+/// The key under which a `result` that a host took over names its event.
+const FROM: &str = "deck_from";
+
+impl Last {
+    /// The newest turn's end in what a host kept, unless another turn began.
+    pub fn of(entry: Option<(u64, Value)>, epoch: &str, tracker: &Tracker) -> Option<Last> {
+        if tracker.status() != Status::Idle || tracker.turn_begun() {
+            return None;
+        }
+        let (seq, mut msg) = entry?;
+        // It may have been taken over itself.
+        let from = origin(&msg).map(|(e, s)| (e.to_string(), s));
+        if let Some(fields) = msg.as_object_mut() {
+            fields.remove(FROM);
+        }
+        let (epoch, seq) = from.unwrap_or_else(|| (epoch.to_string(), seq));
+        Some(Last { epoch, seq, msg })
+    }
+
+    /// As an event of the next host. `late`: nothing goes on from it.
+    pub fn event(self, late: bool) -> Value {
+        let mut msg = self.msg;
+        msg[FROM] = json!({ "epoch": self.epoch, "seq": self.seq, "late": late });
+        msg
+    }
+}
+
+/// The host and event a `result` came from, if another host took it over.
+pub fn origin(msg: &Value) -> Option<(&str, u64)> {
+    let from = msg.get(FROM)?;
+    Some((from["epoch"].as_str()?, from["seq"].as_u64()?))
+}
+
+/// Whether it was taken over so late that nothing goes on by itself.
+pub fn is_late(msg: &Value) -> bool {
+    msg.pointer("/deck_from/late") == Some(&Value::Bool(true))
 }
 
 /// The file of one pane; the server removes it with the pane.
@@ -81,15 +365,12 @@ pub fn file(socket: &Path, pane_id: &str) -> PathBuf {
     socket.with_file_name(name)
 }
 
-/// Leaves them there, after those another host left that nobody took.
-pub fn leave(file: &Path, mut left: Left) -> io::Result<()> {
-    if let Some(before) = take(file).filter(|b| b.is_for(&left.session, left.at_ms)) {
-        let mut messages = before.messages;
-        messages.retain(|m| left.messages.iter().all(|l| l.id != m.id));
-        messages.append(&mut left.messages);
-        left.messages = messages;
-    }
+/// Leaves it there, in place of what there was: at every moment there is one
+/// whole file. (`Left::after` first, if that is not this host's own.) `sync`:
+/// also for a machine that goes down.
+pub fn leave(file: &Path, left: &Left, sync: bool) -> io::Result<()> {
     let tmp = own(file, "new");
+    let _ = fs::remove_file(&tmp);
     let mut options = fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -99,13 +380,21 @@ pub fn leave(file: &Path, mut left: Left) -> io::Result<()> {
     }
     let written = options.open(&tmp).and_then(|mut out| {
         out.write_all(left.to_json().to_string().as_bytes())?;
-        out.sync_all()
+        if sync {
+            out.sync_all()?;
+        }
+        Ok(())
     });
     let done = written.and_then(|()| fs::rename(&tmp, file));
     if done.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     done
+}
+
+/// What is there, without taking it.
+pub fn look(file: &Path) -> Option<Left> {
+    Left::from_json(&fs::read_to_string(file).ok()?)
 }
 
 /// What was left, for whoever comes first.
@@ -140,6 +429,7 @@ mod tests {
                     ..Message::default()
                 })
                 .collect(),
+            ..Left::default()
         }
     }
 
@@ -158,7 +448,7 @@ mod tests {
         let mut one = left("s", &["a"]);
         one.messages[0].edit = true;
         one.messages[0].at = Some("cut".into());
-        leave(&file, one.clone()).unwrap();
+        leave(&file, &one, true).unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -173,13 +463,194 @@ mod tests {
         fs::remove_dir_all(dir).unwrap();
     }
 
+    fn ids(left: &Left) -> Vec<&str> {
+        left.messages.iter().map(|m| m.id.as_str()).collect()
+    }
+
     #[test]
     fn a_second_host_adds_its_own() {
         let (dir, file) = place("second");
-        leave(&file, left("s", &["a", "b"])).unwrap();
-        leave(&file, left("s", &["b", "c"])).unwrap();
-        assert_eq!(take(&file), Some(left("s", &["a", "b", "c"])));
+        leave(&file, &left("s", &["a", "b"]), false).unwrap();
+        let before = look(&file);
+        // Its first look, and what is still true later: what was taken since
+        // is gone, what the host before it left is not.
+        leave(
+            &file,
+            &left("s", &["b", "c", "d"]).after(before.clone()),
+            false,
+        )
+        .unwrap();
+        assert_eq!(ids(&look(&file).unwrap()), ["a", "b", "c", "d"]);
+        leave(&file, &left("s", &["d"]).after(before), false).unwrap();
+        assert_eq!(ids(&take(&file).unwrap()), ["a", "b", "d"]);
+        // Of another conversation.
+        let other = left("other", &["x"]).after(Some(left("s", &["a"])));
+        assert_eq!(ids(&other), ["x"]);
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_edit_taken_in_between_is_not_left_again() {
+        let (dir, file) = place("edit");
+        let mut first = left("s", &["edit", "a"]);
+        first.messages[0].edit = true;
+        first.messages[0].at = Some("cut".into());
+        leave(&file, &first, false).unwrap();
+        leave(&file, &left("s", &["a"]), false).unwrap();
+        assert_eq!(take(&file), Some(left("s", &["a"])));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_file_is_read_by_older_and_newer_hosts() {
+        let old = r#"{"session":"s","exists":true,"at_ms":1000,"messages":[{"id":"a","line":"line a","edit":false,"at":null}]}"#;
+        assert_eq!(Left::from_json(old), Some(left("s", &["a"])));
+        assert_eq!(
+            left("s", &["a"]).to_json(),
+            serde_json::from_str::<Value>(old).unwrap()
+        );
+        let mut full = left("s", &["a"]);
+        full.messages.insert(0, go_on("g", "go", 2));
+        full.last = Some(Last {
+            epoch: "1-2".into(),
+            seq: 7,
+            msg: json!({ "type": "result" }),
+        });
+        full.open = true;
+        full.model = Some("m".into());
+        full.mode = Some("plan".into());
+        assert_eq!(
+            Left::from_json(&full.to_json().to_string()),
+            Some(full.clone())
+        );
+        // An older host gives `claude` the "go on" like any other message.
+        let v = full.to_json();
+        let line = v["messages"][0]["line"].as_str().unwrap();
+        assert!(line.contains("\"uuid\":\"g\""), "{line}");
+    }
+
+    fn tracker(msgs: &[Value]) -> Tracker {
+        let mut t = Tracker::default();
+        for msg in msgs {
+            t.observe(msg);
+        }
+        t
+    }
+
+    fn asks() -> Value {
+        json!({ "type": "control_request", "request_id": "r",
+            "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } })
+    }
+
+    #[test]
+    fn a_turn_that_was_cut_goes_on() {
+        let user = json!({ "type": "user", "message": { "content": "do" }, "uuid": "u" });
+        let result = json!({ "type": "result", "result": "done" });
+        assert_eq!(Cut::of(&tracker(&[]), false), Cut::No);
+        assert_eq!(
+            Cut::of(&tracker(&[user.clone(), result.clone()]), false),
+            Cut::No
+        );
+        assert_eq!(
+            Cut::of(&tracker(std::slice::from_ref(&user)), false),
+            Cut::GoOn(go_on_text(&[]))
+        );
+        let asked = Cut::of(&tracker(&[user.clone(), asks()]), false);
+        assert_eq!(asked, Cut::GoOn(go_on_text(&["Bash"])));
+        assert!(go_on_text(&["Bash"]).contains("with Bash was not answered"));
+        // Never what the user had stopped.
+        assert_eq!(
+            Cut::of(&tracker(std::slice::from_ref(&user)), true),
+            Cut::Interrupted
+        );
+        assert_eq!(
+            Cut::of(&tracker(&[user.clone(), result.clone()]), true),
+            Cut::No
+        );
+        // A subagent works on after the turn.
+        let helper = json!({ "type": "system", "subtype": "task_started", "task_id": "h", "task_type": "local_agent" });
+        let t = tracker(&[user, helper, result]);
+        assert!(matches!(Cut::of(&t, false), Cut::GoOn(_)));
+    }
+
+    #[test]
+    fn nothing_goes_on_by_itself_late_or_for_ever() {
+        let l = left("s", &[]);
+        assert_eq!(l.goes_on(1, 2_000), GoOn::Yes);
+        assert_eq!(l.goes_on(CUTS, 2_000), GoOn::Yes);
+        assert_eq!(l.goes_on(CUTS + 1, 2_000), GoOn::TooOften);
+        assert_eq!(l.goes_on(1, 1_000 + SOON_MS), GoOn::TooLate);
+        // The clock was set back.
+        assert_eq!(l.goes_on(1, 0), GoOn::Yes);
+    }
+
+    #[test]
+    fn a_turn_that_does_not_go_on_has_failed() {
+        let msg = cut_result("s", "you had interrupted it");
+        let t = tracker(&[json!({ "type": "assistant" }), msg.clone()]);
+        assert_eq!(t.status(), Status::Idle);
+        assert!(t.meter.turn_failed && !t.meter.api_failed && !t.meter.limit_hit);
+        let end = crate::orchestra::transition(&msg, None, &t.meter, false);
+        assert_eq!(
+            end.map(|(kind, _)| kind),
+            Some(crate::orchestra::Kind::Failed)
+        );
+    }
+
+    #[test]
+    fn the_end_of_the_last_turn_keeps_its_name() {
+        let result = json!({ "type": "result", "result": "done" });
+        let t = tracker(std::slice::from_ref(&result));
+        let last = Last::of(Some((9, result.clone())), "1-1", &t).unwrap();
+        let event = last.event(false);
+        assert_eq!(origin(&event), Some(("1-1", 9)));
+        assert!(!is_late(&event));
+        // Handed on once more by a host that only had it from there.
+        let again = Last::of(Some((1, event)), "2-2", &t).unwrap();
+        assert_eq!((again.epoch.as_str(), again.seq), ("1-1", 9));
+        assert_eq!(again.msg, result);
+        assert!(is_late(&again.event(true)));
+        assert_eq!(origin(&result), None);
+        let runs = tracker(&[json!({ "type": "assistant" })]);
+        assert_eq!(Last::of(Some((9, result)), "1-1", &runs), None);
+    }
+
+    #[test]
+    fn orders_no_host_read_are_left_too() {
+        let order =
+            |method: &str, params: Value| Order::new(&Op::from_request(method, &params).unwrap());
+        let mut l = Left {
+            at_ms: 5,
+            ..Left::default()
+        };
+        l.order(&order("send", json!({ "text": "one" })));
+        l.order(&order("send", json!({ "text": "one" })));
+        l.order(&order(
+            "set",
+            json!({ "model": "opus", "permission_mode": "plan" }),
+        ));
+        l.order(&order("interrupt", json!({})));
+        l.order(&order("rewind", json!({ "at": "cut", "text": "edited" })));
+        assert_eq!(l.messages.len(), 3);
+        assert!(l.messages[0].edit && l.messages[0].line.contains("edited"));
+        assert_ne!(l.messages[1].id, l.messages[2].id);
+        assert_eq!(
+            (l.model.as_deref(), l.mode.as_deref()),
+            (Some("opus"), Some("plan"))
+        );
+        // Another conversation is wanted: what was for this one is not for it.
+        l.order(&order("resume", json!({ "session_id": "other" })));
+        l.order(&order("send", json!({ "text": "two" })));
+        assert_eq!(l.messages.len(), 1);
+        assert_eq!(l.opens(Some("s"), 5), Some("other"));
+    }
+
+    #[test]
+    fn a_pane_saved_before_its_first_turn_finds_its_conversation() {
+        let l = left("s", &[]);
+        assert_eq!(l.opens(None, 2_000), Some("s"));
+        assert_eq!(l.opens(Some("other"), 2_000), None);
+        assert_eq!(l.opens(None, 1_000 + SOON_MS), None);
     }
 
     #[test]

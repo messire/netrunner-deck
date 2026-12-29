@@ -2763,6 +2763,48 @@ pub fn signal_processes(pids: &[u32], signal: Signal) {
     }
 }
 
+/// Ends what the process `root` started, and `root` in between by `stop`. The
+/// caller holds a handle of `root`, so that its pid is nobody else's.
+pub fn end_descendants(root: u32, stop: impl FnOnce()) {
+    let end = |processes: Vec<ProcessHandle>| {
+        for process in processes {
+            unsafe {
+                TerminateProcess(process.0, 1);
+            }
+        }
+    };
+    // (Their parents name them only while those run.)
+    let before = open_descendants(root);
+    stop();
+    end(before);
+    end(open_descendants(root));
+}
+
+/// A process names its parent by a pid, which another one may have by now:
+/// only those count that started after the parent they name.
+fn open_descendants(root: u32) -> Vec<ProcessHandle> {
+    let snapshot = ProcessSnapshot::new(snapshot_processes());
+    let access = PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+    let started = |process: &ProcessHandle| process_creation_time(process.0);
+    let root_started = ProcessHandle::open(root, access).and_then(|p| started(&p));
+    let mut times: HashMap<u32, u64> = root_started.map(|t| (root, t)).into_iter().collect();
+    let mut found = Vec::new();
+    // (Parents come first.)
+    for entry in descendant_entries(root, &snapshot) {
+        let Some(process) = ProcessHandle::open(entry.pid, access) else {
+            continue;
+        };
+        let parent = times.get(&entry.parent_pid).copied();
+        if let (Some(parent), Some(own)) = (parent, started(&process)) {
+            if own >= parent {
+                times.insert(entry.pid, own);
+                found.push(process);
+            }
+        }
+    }
+    found
+}
+
 pub fn process_exists(pid: u32) -> bool {
     let Some(process) = ProcessHandle::open(pid, PROCESS_QUERY_LIMITED_INFORMATION) else {
         return false;

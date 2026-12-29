@@ -1,9 +1,9 @@
 //! What the server still owes about an agent's last turn. It stays when another
 //! host takes the pane (an upgrade, a crash, a start of the pane anew).
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
-use crate::{Meter, Tracker};
+use crate::{handover, is_user_turn, message_ids, msg_type, Meter, Tracker};
 
 /// A worker's reply that is not known to be its last word yet.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +23,12 @@ pub struct Owed {
     pub retry_scheduled: bool,
     /// After an account switch: send "continue" when `claude` runs again.
     pub continue_pending: bool,
+    /// Its host has a message for `claude` that goes on with a turn a stop of
+    /// the server had cut: that turn is not over.
+    pub goes_on: bool,
+    /// The last turn ended long before this server started: nothing goes on
+    /// from it by itself.
+    pub late: bool,
 }
 
 impl Owed {
@@ -30,17 +36,46 @@ impl Owed {
     /// replace itself. (`continue_pending` waits for just that, and the
     /// plan's limit may take days: neither holds it up, and both stay.)
     pub fn lets_go(&self, helpers: usize) -> bool {
-        self.held.is_none() && !self.retry_scheduled && helpers == 0
+        !self.is_working() && helpers == 0
+    }
+
+    /// Whether the idle agent is about to go on by itself, or its result is
+    /// still to be told.
+    fn is_working(&self) -> bool {
+        self.held.is_some() || self.retry_scheduled || self.goes_on
+    }
+
+    /// The same with the "continue" after an account switch.
+    pub fn is_unfinished(&self) -> bool {
+        self.is_working() || self.continue_pending
     }
 
     /// The "continue" after a switch is for the turn that the limit cut: not
     /// for another conversation (`left`), nor when a turn has ended well since.
     pub fn observe(&mut self, left: bool, msg: &Value) {
-        let went_on = msg["type"] == "result" && msg["is_error"] != true;
-        if left || went_on {
+        let ended = msg["type"] == "result";
+        if left || (ended && msg["is_error"] != true) {
             self.continue_pending = false;
         }
+        let begun = is_user_turn(msg);
+        if left || ended || begun || !message_ids(msg, "dropped").is_empty() {
+            self.goes_on = false;
+        }
+        if left || ended || begun {
+            self.late = ended && handover::is_late(msg);
+        }
+        self.goes_on |= went_on(msg);
     }
+}
+
+/// A host's note that it goes on with a turn that a stop of the server cut.
+pub fn went_on_note() -> Value {
+    json!({ "type": "deck_host", "state": "log", "went_on": true,
+        "detail": "the server was restarted and cut this turn off: Claude goes on with it. A question that waited for your answer is closed; Claude will ask it again" })
+}
+
+pub fn went_on(msg: &Value) -> bool {
+    msg_type(msg) == "deck_host" && msg["went_on"] == true
 }
 
 impl Tracker {
@@ -67,8 +102,6 @@ impl Tracker {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
-
     use super::*;
     use crate::courier::{Courier, Kind, View};
     use crate::{proto, Status};
@@ -176,6 +209,41 @@ mod tests {
             assert!(!m.limit_hit && !m.api_failed && !m.turn_failed);
             assert_eq!(next.failed_turn, None);
         }
+    }
+
+    #[test]
+    fn a_turn_that_goes_on_is_not_over() {
+        let mut owed = Owed::default();
+        owed.observe(false, &went_on_note());
+        assert!(owed.goes_on && owed.is_unfinished() && !owed.lets_go(0));
+        owed.observe(false, &proto::running("s", None));
+        assert!(owed.goes_on);
+        let taken = json!({ "type": "user", "message": { "content": "go on" }, "uuid": "g" });
+        owed.observe(false, &taken);
+        assert!(!owed.is_unfinished());
+        // Or it is not to be after all.
+        owed.observe(false, &went_on_note());
+        owed.observe(false, &proto::dropped(&["g".into()], "why"));
+        assert!(!owed.goes_on);
+    }
+
+    #[test]
+    fn nothing_goes_on_from_a_turn_of_long_ago() {
+        let mut owed = Owed::default();
+        let last = |late| {
+            let last = handover::Last {
+                epoch: "1-1".into(),
+                seq: 3,
+                msg: failed(429),
+            };
+            last.event(late)
+        };
+        owed.observe(false, &last(false));
+        assert!(!owed.late);
+        owed.observe(false, &last(true));
+        assert!(owed.late);
+        owed.observe(false, &json!({ "type": "result", "result": "done" }));
+        assert!(!owed.late);
     }
 
     #[test]

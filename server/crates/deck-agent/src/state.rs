@@ -172,6 +172,10 @@ impl Ask {
         })
     }
 
+    pub fn tool(&self) -> &str {
+        self.record["tool"].as_str().unwrap_or("a tool")
+    }
+
     /// The same whatever its size (`deck.agent.ask`).
     pub fn whole(msg: &Value) -> Option<Value> {
         let id = permission_request_id(msg)?;

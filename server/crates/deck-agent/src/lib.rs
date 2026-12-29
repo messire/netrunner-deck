@@ -325,6 +325,14 @@ pub enum Op {
     /// server's current binary, on the same conversation (Unix: exec, so the
     /// pane keeps its process and terminal).
     Upgrade,
+    /// The server stops: the host ends its `claude`, waiting for its last
+    /// words no longer than `claude_ms`, and leaves what it has to the pane's
+    /// next host (`handover`). `go_on`: the last turn is to go on there,
+    /// although it ended.
+    Leave {
+        go_on: bool,
+        claude_ms: u64,
+    },
     /// A line from the server for the user, shown in the chat as a host
     /// note; `claude` does not get it.
     Note {
@@ -343,13 +351,13 @@ fn epoch_started_ms(epoch: &str) -> Option<u64> {
     epoch.rsplit_once('-')?.1.parse().ok()
 }
 
-/// `epoch` started before `current`: an older host of the same pane. On
-/// Windows a restarted server starts the pane's host again while the old
-/// one, cut from its terminal, keeps running and reconnects; the server
-/// refuses it ([`SUPERSEDED`]) so one session never runs `claude` twice.
-/// On Linux the host lives through a restart (or re-execs itself on an
-/// update, keeping its pid with a later time), so it is never older than
-/// the pane's current host.
+/// `epoch` started before `current`: an older host of the same pane. A host
+/// ends with its server, except when that was killed: then the next server
+/// starts the pane's host again while the old one, cut from its terminal, may
+/// run on and reconnect; the server refuses it ([`SUPERSEDED`]) so one session
+/// never runs `claude` twice. In a live handover (Linux) the host lives on
+/// (or re-execs itself, keeping its pid with a later time), so it is never
+/// older than the pane's current host.
 pub fn older_epoch(epoch: &str, current: &str) -> bool {
     matches!((epoch_started_ms(epoch), epoch_started_ms(current)), (Some(a), Some(b)) if a < b)
 }
@@ -450,6 +458,13 @@ impl Op {
             }
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
+            "leave" => Ok(Op::Leave {
+                go_on: params.get("go_on") == Some(&Value::Bool(true)),
+                claude_ms: params
+                    .get("claude_ms")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(1_000),
+            }),
             "note" => Ok(Op::Note {
                 text: text("text")
                     .filter(|t| !t.trim().is_empty())
@@ -484,6 +499,9 @@ impl Op {
             }
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
+            Op::Leave { go_on, claude_ms } => {
+                json!({ "op": "leave", "go_on": go_on, "claude_ms": claude_ms })
+            }
             Op::Note { text } => json!({ "op": "note", "text": text }),
         }
         .to_string()
@@ -550,9 +568,12 @@ impl Op {
                 lines
             }
             // The host handles these itself; nothing goes to `claude`.
-            Op::Resume { .. } | Op::Rewind { .. } | Op::Restart | Op::Upgrade | Op::Note { .. } => {
-                Vec::new()
-            }
+            Op::Resume { .. }
+            | Op::Rewind { .. }
+            | Op::Restart
+            | Op::Upgrade
+            | Op::Leave { .. }
+            | Op::Note { .. } => Vec::new(),
         })
     }
 }
@@ -632,7 +653,7 @@ pub fn closed_request_id(msg: &Value) -> Option<&str> {
 }
 
 /// A user turn echoed back (`--replay-user-messages`), not a tool result.
-fn is_user_turn(msg: &Value) -> bool {
+pub fn is_user_turn(msg: &Value) -> bool {
     if msg_type(msg) != "user" {
         return false;
     }
@@ -784,6 +805,11 @@ impl Tracker {
 
     pub fn open_requests(&self) -> Vec<&str> {
         self.open.iter().map(|a| a.id.as_str()).collect()
+    }
+
+    /// The tools it waits for an answer about.
+    pub fn open_tools(&self) -> Vec<&str> {
+        self.open.iter().map(|a| a.tool()).collect()
     }
 
     /// The agent's record as far as its events say it. A request that is in
@@ -1094,6 +1120,13 @@ impl Backlog {
     /// Whether every event after `seq` is still here.
     pub fn has_all_after(&self, seq: u64) -> bool {
         seq >= self.dropped
+    }
+
+    /// The newest turn's `result`.
+    pub fn last_result(&self) -> Option<(u64, Value)> {
+        let pin = Pin::Meta("result");
+        let (entry, _) = self.entries.iter().rev().find(|(_, p)| *p == pin)?;
+        Some((entry.seq, serde_json::from_str(&entry.msg).ok()?))
     }
 
     pub fn is_open(&self, request_id: &str) -> bool {
