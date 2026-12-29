@@ -749,11 +749,12 @@ mod tests {
             assert_eq!(s.ended().given_up, given_up);
             s.again(None, 0);
         }
-        // Interrupted as well: with them.
+        // Interrupted as well: first all the same.
         let mut s = given(&["a"]);
         s.edit("e", "line e", Some("at"));
         s.stop("", 0);
-        assert_eq!(s.again(Some("at"), 0), ["line e", "line a"]);
+        assert_eq!(s.again(Some("at"), 0), ["line e"]);
+        assert_eq!(lines(&mut s, true, 0), ["line a"]);
         // One whose line was not written is not begun.
         let mut s = given(&["a"]);
         s.edit("e", "line e", Some("at"));
