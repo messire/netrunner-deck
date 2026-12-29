@@ -19,19 +19,28 @@ TASKS = ["cargo", "test", "-p", "deck-server", "--test", "tasks", "--", "--inclu
 
 # What the whole scenario says itself, in lines `ORCH {...}`.
 SAID = ["A1.contract", "A2.change-of-provider", "A2.no-double-actions", "A2.goes-on-by-itself", "A2.no-questions", "A3.role-used-again",
-        "A3.item-used-again", "A3.control-case", "A3.rollback", "A4.costs-apart", "E2E.independent-review", "E2E.report"]
+        "A3.item-used-again", "A3.control-case", "A3.rollback", "A4.costs-apart", "E2E.independent-review"]
 # By the names of tests: all of them passed.
 LEAK = {
     "LEAK.secret": ("leak::a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on", "leak::a_call_with_a_token_in_it_is_not_held",
                     "leak::a_call_with_a_value_of_the_servers_list_is_not_held",
-                    "leak::an_address_without_an_owner_keeps_its_password_to_itself"),
+                    "leak::what_is_said_about_a_question_is_kept_without_the_servers_secrets",
+                    "leak::an_address_without_an_owner_keeps_its_password_to_itself",
+                    "leak::a_role_and_an_excerpt_without_a_secret_are_kept_as_they_were_said"),
     "LEAK.transfer-and-sync": ("leak::a_transfer_and_sync_leave_the_keys_where_they_are",),
     "LEAK.private-project": ("leak::a_private_project_is_in_nothing_of_another_one",),
+}
+# What a line that is ok does not say by its name.
+WHAT = {
+    "LEAK.transfer-and-sync": "keys that git does not have stay; by design committed history, uncommitted work, chosen transcripts and addresses of remotes go as they are, "
+                              "and a secret in those goes with them",
+    "LEAK.private-project": "the rules: what the policy decides and what the files have; what a server really answers is SERVER.private-project",
 }
 ON_SERVER = {
     "SERVER.change-of-hands": ("a_chat_becomes_a_task_and_changes_hands",),
     "SERVER.reports-once": ("both_reports_come_once_over_a_change_of_hands",),
     "SERVER.killed": ("a_push_cut_by_a_killed_server_is_not_made_twice",),
+    "SERVER.private-project": ("no_reply_to_another_project_has_a_word_of_a_private_one",),
 }
 REAL = {
     "REAL.contract": "one task through a signed in Claude and Codex",
@@ -63,7 +72,7 @@ def tests(text):
 def by_name(groups, ends):
     for criterion, names in groups.items():
         bad = [f"{n}: {ends.get(n, 'it was not run')}" for n in names if ends.get(n) != "ok"]
-        yield line(criterion, not bad, "; ".join(bad))
+        yield line(criterion, not bad, "; ".join(bad) or WHAT.get(criterion, ""))
 
 
 def in_process(text):

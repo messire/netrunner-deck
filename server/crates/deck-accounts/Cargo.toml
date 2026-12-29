@@ -7,6 +7,8 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+# What cuts secrets out of a text that leaves the machine.
+deck-constructs = { path = "../deck-constructs" }
 base64 = "0.22.1"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }

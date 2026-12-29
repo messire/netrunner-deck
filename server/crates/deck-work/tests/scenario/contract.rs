@@ -35,7 +35,8 @@ fn demo() -> String {
     lines.map(|l| l.to_string()).join("\n")
 }
 
-fn begun(name: &str, session: Session) -> Box<dyn Adapter> {
+/// And all it was told so far: its arguments and lines.
+fn begun(name: &str, session: Session) -> (Box<dyn Adapter>, String) {
     let mut adapter = catalog::adapter(name).unwrap();
     let start = Start {
         session,
@@ -57,8 +58,9 @@ fn begun(name: &str, session: Session) -> Box<dyn Adapter> {
         id: "m-1".into(),
         row: row.to_string(),
     };
-    adapter.op(&say).unwrap();
-    adapter
+    let said = adapter.op(&say).unwrap();
+    let told = [launch.args, launch.lines, said.write].concat().join("\n");
+    (adapter, told)
 }
 
 fn is(row: &Value, kind: &str) -> bool {
@@ -91,7 +93,7 @@ pub fn holds() {
     ];
     for (name, lines) in all {
         let new = || Session::New { id: "s-1".into() };
-        let mut adapter = begun(name, new());
+        let (mut adapter, _) = begun(name, new());
         let rows = rows(&mut *adapter, &lines);
         let ends: Vec<&Value> = rows.iter().filter(|r| is(r, "result")).collect();
         assert_eq!(ends.len(), 1, "{name}: a turn has one end");
@@ -103,7 +105,7 @@ pub fn holds() {
         assert_eq!(Outcome::of(ends[0]), word, "{name}");
 
         // Gone in the middle: nobody says that it was done.
-        let mut adapter = begun(name, new());
+        let (mut adapter, _) = begun(name, new());
         let most = lines.lines().count() - 1;
         let part: Vec<&str> = lines.lines().take(most).collect();
         self::rows(&mut *adapter, &part.join("\n"));
@@ -117,8 +119,21 @@ pub fn holds() {
         let lost = (name != "claude").then_some(Some(Outcome::Lost));
         assert_eq!(ends, Vec::from_iter(lost), "{name}");
 
-        // A conversation of before is opened again.
-        let (id, native) = ("s-1".to_string(), "th-1".to_string());
-        begun(name, Session::Resume { id, native });
+        // A conversation of before is opened again: by its own name, or for
+        // the demo, which has none, by Deck's.
+        let opens = |session| {
+            let (mut adapter, mut told) = begun(name, session);
+            for line in lines.lines().take(3) {
+                told += &adapter.line(line).write.join("\n");
+            }
+            told
+        };
+        let (id, native) = ("s-0".to_string(), "old-1".to_string());
+        let old = if name == "demo" { "s-0" } else { "old-1" };
+        assert!(
+            opens(Session::Resume { id, native }).contains(old),
+            "{name}"
+        );
+        assert!(!opens(new()).contains(old), "{name}");
     }
 }

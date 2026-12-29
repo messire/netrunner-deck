@@ -27,9 +27,12 @@ fn home() -> crate::Result<PathBuf> {
 
 /// `deck.secrets.read` against `home`.
 pub fn read_in(home: &Path) -> crate::Result<Value> {
-    let path = env_path(home);
+    read_at(&env_path(home))
+}
+
+fn read_at(path: &Path) -> crate::Result<Value> {
     let shown = path.to_string_lossy().to_string();
-    match std::fs::metadata(&path) {
+    match std::fs::metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(json!({ "path": shown, "exists": false, "text": "" }))
         }
@@ -40,7 +43,7 @@ pub fn read_in(home: &Path) -> crate::Result<Value> {
         }
         Ok(_) => {}
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
+    let bytes = std::fs::read(path).map_err(|e| format!("{shown}: {e}"))?;
     let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not UTF-8 text"))?;
     Ok(json!({ "path": shown, "exists": true, "text": text }))
 }
@@ -115,6 +118,34 @@ pub fn value(name: &str) -> crate::Result<String> {
         .ok_or_else(|| format!("{name} is not in this machine's KEY VAULT"))
 }
 
+/// All that is in that file, to be cut from what leaves the machine. Of a
+/// short value only its name tells that it is a secret: `on` or `8080` are none.
+pub fn known() -> crate::Result<Known> {
+    known_at(&env_path(&home()?))
+}
+
+pub(crate) fn known_at(path: &Path) -> crate::Result<Known> {
+    let file = read_at(path)?;
+    Ok(known_in(file["text"].as_str().unwrap_or("")))
+}
+
+/// `(vault:<name>, value)`
+pub type Known = Vec<(String, String)>;
+
+pub fn known_in(text: &str) -> Known {
+    let names = text.lines().filter_map(|line| {
+        let line = line.trim();
+        let name = line
+            .strip_prefix("export ")
+            .unwrap_or(line)
+            .split_once('=')?;
+        Some(name.0.trim()).filter(|n| !n.is_empty() && !n.starts_with('#'))
+    });
+    let all = names.filter_map(|n| Some((n, value_in(text, n)?)));
+    let all = all.filter(|(n, v)| v.len() >= 8 || deck_constructs::secrets::secret_name(n));
+    all.map(|(n, v)| (format!("vault:{n}"), v)).collect()
+}
+
 /// One `deck.secrets.<method>` request on this machine.
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
     match method {
@@ -133,6 +164,19 @@ pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_is_cut_from_texts_is_told_by_its_name_or_length() {
+        let text =
+            "# A=commented-out-1\nexport KEY='long-enough-1'\nDB_PASSWORD=ab12\nPORT=8080\nX=\n";
+        let known = known_in(text);
+        let known: Vec<_> = known.iter().map(|(n, v)| (&**n, &**v)).collect();
+        let want = [
+            ("vault:KEY", "long-enough-1"),
+            ("vault:DB_PASSWORD", "ab12"),
+        ];
+        assert_eq!(known, want);
+    }
 
     #[test]
     fn one_secret_by_its_name() {

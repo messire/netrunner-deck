@@ -105,6 +105,7 @@ fn transfer() -> &'static Transfer {
         Transfer::new(Places {
             work: data_dir().join("transfer"),
             claude_home: crate::Paths::from_env(data_dir().join("accounts")).claude_home,
+            secrets: crate::secrets::env_path(&crate::home_dir().unwrap_or_default()),
             worktrees: worktrees_dir("deck-server"),
             // On a server machine a move removes nothing outside the home.
             removable: if cfg!(unix) { crate::home_dir() } else { None },
