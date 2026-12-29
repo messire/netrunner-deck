@@ -30,6 +30,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::provider_accounts::Limit;
 use crate::{lock_file, reset_due_ms, resets, usage_ttl, Accounts, Changed, Http};
 
 /// At or above this use (percent) an account counts as at its limit.
@@ -125,7 +126,7 @@ fn email(a: &Value) -> String {
         .to_lowercase()
 }
 
-fn usage(a: &Value) -> &Value {
+pub(crate) fn usage(a: &Value) -> &Value {
     match a.get("usage") {
         Some(u) if u.is_object() => u,
         _ => a.get("lastGoodUsage").unwrap_or(&Value::Null),
@@ -189,6 +190,28 @@ fn has_room(a: &Value, now: u64) -> bool {
 fn usable(a: &Value) -> bool {
     let status = a.get("usageStatus").and_then(Value::as_str).unwrap_or("");
     !(status.contains("relogin") || status.contains("expired"))
+}
+
+/// In three words how much room the account (an entry of a list) has. Old
+/// figures show no room, and a full window whose reset has passed shows
+/// nothing any more.
+fn limit_of(a: &Value, auto: &Auto, now: u64) -> Limit {
+    let due = |w: &Value| w.get("resetsAt")?.as_str().and_then(reset_due_ms);
+    let full: Vec<Option<u64>> = full_windows(usage(a)).map(due).collect();
+    let full = full.into_iter().filter(|at| at.is_none_or(|at| at > now));
+    let barred = auto.barred(a).map(|r| r.until_ms);
+    let over = barred.flatten().is_some_and(|at| at <= now);
+    let until: Vec<Option<u64>> = full.chain(barred.filter(|_| !over)).collect();
+    if !until.is_empty() {
+        let until: Option<Vec<u64>> = until.into_iter().collect();
+        return Limit::UsedUp {
+            until_ms: until.and_then(|all| all.into_iter().max()),
+        };
+    }
+    match has_room(a, now) && !over {
+        true => Limit::HasRoom,
+        false => Limit::NotKnown,
+    }
 }
 
 /// The account's place in the order the user set; those not in it share the
@@ -528,6 +551,14 @@ impl AutoSwitch {
 
     pub fn paused_until(&self, now: u64) -> Option<u64> {
         self.state().paused_until(now)
+    }
+
+    /// How much room each account of `list` has, refusals of sessions
+    /// counted in.
+    pub(crate) fn limits(&self, list: &Value, now: u64) -> Vec<Limit> {
+        let state = self.state();
+        let accounts = accounts_of(list).iter();
+        accounts.map(|a| limit_of(a, &state, now)).collect()
     }
 
     /// How long until the next check: at an account's reset and at the end of

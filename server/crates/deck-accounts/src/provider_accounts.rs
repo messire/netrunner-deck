@@ -6,9 +6,14 @@
 //! `deck_agent::provider`, which this crate does not know; the samples in
 //! `server/fixtures/orch` hold both to the same ones.
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::autoswitch::AutoSwitch;
+use crate::{Accounts, Http};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -95,6 +100,71 @@ pub struct SignIn {
     pub why: Option<String>,
 }
 
+/// Claude's accounts as those of a provider: each is `confirmed`, as ever, and
+/// what is not known of its limit is said to be not known.
+pub fn claude<H: Http>(
+    accounts: &Accounts<H>,
+    auto: &AutoSwitch,
+    now: u64,
+) -> Result<Vec<Account>, String> {
+    let list = accounts.list_at(now)?;
+    let plans: HashMap<u32, (String, Option<String>)> = accounts.identities()?;
+    let limits = auto.limits(&list, now);
+    let shown = list["accounts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .zip(limits);
+    Ok(shown
+        .filter_map(|(a, limit)| {
+            let (uuid, plan) = plans.get(&(a["number"].as_u64()? as u32))?;
+            let status = a["usageStatus"].as_str().unwrap_or_default();
+            let active = a["active"] == true;
+            Some(Account {
+                id: format!("claude:{uuid}"),
+                provider: "claude".into(),
+                title: a["email"].as_str().unwrap_or_default().into(),
+                plan: plan.clone(),
+                active,
+                // The login in use is refreshed by Claude Code itself.
+                signed_in: !(status.contains("relogin") || (status.contains("expired") && !active)),
+                billing: Billing::Confirmed,
+                billing_why: Some("extra usage: not known".into()),
+                limit,
+                windows: windows(a),
+                at_ms: a["usageAt"].as_u64(),
+            })
+        })
+        .collect())
+}
+
+fn windows(a: &Value) -> Vec<Window> {
+    let usage = crate::autoswitch::usage(a);
+    let window = |name: &str, w: &Value| Window {
+        name: name.into(),
+        used: w["pct"].as_f64(),
+        until_ms: w["resetsAt"].as_str().and_then(crate::reset_due_ms),
+    };
+    let own = [("fiveHour", "5 h"), ("sevenDay", "7 d")];
+    let own = own
+        .iter()
+        .filter_map(|(key, name)| Some(window(name, usage.get(key)?)));
+    let scoped = usage["scoped"].as_array().into_iter().flatten();
+    own.chain(scoped.map(|w| window(w["name"].as_str().unwrap_or_default(), w)))
+        .collect()
+}
+
+/// Is there something new for work that waits for an account: another login in
+/// use, or an account that has just become of use (signed in, or its limit is
+/// over)? Said once: the same accounts again are no news.
+pub fn news(before: &[Account], now: &[Account]) -> bool {
+    let of_use = |a: &Account| a.signed_in && !matches!(a.limit, Limit::UsedUp { .. });
+    now.iter().any(|a| {
+        let old = before.iter().find(|b| b.id == a.id);
+        (of_use(a) && !old.is_some_and(of_use)) || (a.active && !old.is_some_and(|b| b.active))
+    })
+}
+
 /// The boundary to the accounts of one provider.
 pub trait ProviderAccounts: Send + Sync {
     fn list(&self) -> Result<Vec<Account>, String>;
@@ -173,7 +243,6 @@ impl ProviderAccounts for FakeAccounts {
 mod tests {
     use super::*;
     use serde::de::DeserializeOwned;
-    use serde_json::Value;
 
     fn same<T: Serialize + DeserializeOwned>(sample: &str) {
         let v: Value = serde_json::from_str(sample).unwrap();
@@ -195,6 +264,36 @@ mod tests {
         same::<List>(include_str!(
             "../../../fixtures/orch/deck.providers.signout.json"
         ));
+    }
+
+    #[test]
+    fn a_reset_and_a_new_login_are_news_once() {
+        let account = |id: &str, active, limit| Account {
+            id: id.into(),
+            active,
+            signed_in: true,
+            limit,
+            ..Account::default()
+        };
+        let full = || Limit::UsedUp { until_ms: Some(9) };
+        let before = [
+            account("claude:a", true, full()),
+            account("codex:b", false, full()),
+        ];
+        assert!(!news(&before, &before));
+        // Over, though nobody has looked yet; the look that follows is no news.
+        let reset = [
+            before[0].clone(),
+            account("codex:b", false, Limit::NotKnown),
+        ];
+        let looked = [before[0].clone(), account("codex:b", false, Limit::HasRoom)];
+        assert!(news(&before, &reset) && !news(&reset, &looked));
+        assert!(!news(&looked, &before), "used up again");
+        let mut moved = before.clone();
+        (moved[0].active, moved[1].active) = (false, true);
+        assert!(news(&before, &moved));
+        // After a restart what is of use is told once.
+        assert!(news(&[], &looked) && !news(&[], &[account("x", false, full())]));
     }
 
     #[test]
