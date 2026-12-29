@@ -65,7 +65,7 @@ pub(crate) fn by(params: &Value) -> By {
                 project: cwd
                     .or_else(|| params["cwd"].as_str())
                     .and_then(super::harness::key_of),
-                hidden: super::harness::hidden(),
+                hidden: !super::harness::sees(params, task.as_ref()),
                 task: task.map(|t| t.id),
             })
         }
@@ -86,10 +86,23 @@ pub(crate) fn task_of(params: &Value) -> Option<Task> {
 }
 
 /// The tasks that are not over, from their files.
-fn open_tasks() -> Vec<Task> {
+pub(crate) fn open_tasks() -> Vec<Task> {
+    let mut tasks = changed_tasks(0);
+    tasks.retain(|t| !t.at.over());
+    tasks
+}
+
+/// Those whose files were written since then, whatever their state.
+pub(crate) fn changed_tasks(since_ms: u64) -> Vec<Task> {
+    let since = std::time::UNIX_EPOCH + std::time::Duration::from_millis(since_ms);
     let dir = std::fs::read_dir(crate::session::data_dir().join("tasks"));
     let files = dir.into_iter().flatten().flatten().map(|e| e.path());
     let files = files.filter(|p| p.extension().is_some_and(|x| x == "json"));
-    let tasks = files.filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok());
-    tasks.filter(|t: &Task| !t.at.over()).collect()
+    let fresh = |p: &std::path::PathBuf| {
+        let changed = p.metadata().and_then(|m| m.modified());
+        since_ms == 0 || changed.is_ok_and(|t| t >= since)
+    };
+    let tasks = files.filter(fresh);
+    let tasks = tasks.filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok());
+    tasks.collect()
 }

@@ -191,11 +191,14 @@ impl Live {
                     .flat_map(crate::harness_clients::objects),
             );
             if let Some((o, c)) = all.into_iter().find(|(o, _)| id_of(o) == id) {
-                let c = match c {
-                    Content::Json(v) => Content::Json(harness_sync::tokens_in(&v, &scope.tokens)),
-                    c => c,
-                };
-                return Some((o.hash, c));
+                return Some(match c {
+                    // By the same part of it as in the index.
+                    Content::Json(v) => (
+                        harness_sync::hash(&Content::Json(harness_sync::mcp_public(&v))),
+                        Content::Json(harness_sync::tokens_in(&v, &scope.tokens)),
+                    ),
+                    c => (o.hash, c),
+                });
             }
         }
         None

@@ -542,6 +542,7 @@ pub(crate) fn start() {
             ends.iter().for_each(|end| engine.worker_ended(end));
             engine.tick(Server.now_ms());
             super::task::look(engine);
+            super::learn::look();
             std::thread::sleep(Duration::from_secs(1));
         }
     });

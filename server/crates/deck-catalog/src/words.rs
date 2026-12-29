@@ -88,9 +88,12 @@ pub const HARNESS: &str = "usage: deck-server harness <command>
   find WORDS... [--kind K] [--limit N]  what there is for your task, the nearest first; without WORDS: all of a kind.
                                         K: skill, agent, command, mcp, role, learned
   get ID                                one in full, to read
-  use ID                                the same, and you work with it";
+  use ID [--seen TEXT]                  the same, and you work with it. A learned item is whole only when all its signs and
+                                        versions are in what your task noted or called; --seen: what you see besides
+  use ID --worked | --failed            how it ended: two failures take a learned item out
+  learn --from PATH                     takes from a file or folder what is worth knowing again; it waits for the user's yes";
 
-/// The same for the index.
+/// The same for the index; the whole name of the method.
 pub fn harness(args: &[String]) -> Result<(&'static str, Value), String> {
     let (command, rest) = args.split_first().ok_or("which command?")?;
     match command.as_str() {
@@ -110,14 +113,31 @@ pub fn harness(args: &[String]) -> Result<(&'static str, Value), String> {
                 }
             }
             params["words"] = json!(words.join(" "));
-            Ok(("find", params))
+            Ok(("deck.harness.find", params))
         }
-        "get" | "use" => match rest {
-            [id] => Ok((
-                if command == "get" { "get" } else { "use" },
-                json!({ "id": id }),
-            )),
-            _ => Err(format!("harness {command} takes: ID")),
+        "get" => match rest {
+            [id] => Ok(("deck.harness.get", json!({ "id": id }))),
+            _ => Err("harness get takes: ID".into()),
+        },
+        "use" => {
+            let takes = "harness use takes: ID [--seen TEXT | --worked | --failed]";
+            let mut params = match rest.first() {
+                Some(id) if !id.starts_with('-') => json!({ "id": id }),
+                _ => return Err(takes.into()),
+            };
+            match &rest[1..] {
+                [] => {}
+                [how] if how == "--worked" || how == "--failed" => {
+                    params["worked"] = json!(how == "--worked");
+                }
+                [seen, text] if seen == "--seen" => params["seen"] = json!(text),
+                _ => return Err(takes.into()),
+            }
+            Ok(("deck.harness.use", params))
+        }
+        "learn" => match rest {
+            [from, path] if from == "--from" => Ok(("deck.learn.from", json!({ "path": path }))),
+            _ => Err("harness learn takes: --from PATH".into()),
         },
         _ => Err(format!("unknown command {command}\n{HARNESS}")),
     }
@@ -183,15 +203,33 @@ mod tests {
         assert_eq!(
             ask("find slow query --kind skill --limit 3"),
             Ok((
-                "find",
+                "deck.harness.find",
                 json!({"words": "slow query", "kind": "skill", "limit": 3})
             ))
         );
         assert_eq!(
             ask("use user/skill/a"),
-            Ok(("use", json!({"id": "user/skill/a"})))
+            Ok(("deck.harness.use", json!({"id": "user/skill/a"})))
         );
-        for bad in ["get", "find --limit x", "frob"] {
+        assert_eq!(
+            ask("use user/learned/l-1 --failed"),
+            Ok((
+                "deck.harness.use",
+                json!({"id": "user/learned/l-1", "worked": false})
+            ))
+        );
+        assert_eq!(
+            ask("learn --from notes"),
+            Ok(("deck.learn.from", json!({"path": "notes"})))
+        );
+        for bad in [
+            "get",
+            "use",
+            "use a --x",
+            "learn notes",
+            "find --limit x",
+            "frob",
+        ] {
             assert!(ask(bad).is_err(), "{bad}");
         }
     }

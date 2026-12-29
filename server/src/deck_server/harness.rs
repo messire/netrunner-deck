@@ -12,8 +12,11 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
     let reply = words::harness(args).and_then(|(method, mut params)| {
         let cwd = std::env::current_dir().ok();
+        if let (Some(cwd), Some(path)) = (&cwd, params["path"].as_str()) {
+            params["path"] = json!(cwd.join(path).to_string_lossy());
+        }
         params["cwd"] = json!(cwd.map(|d| d.to_string_lossy().into_owned()));
-        super::role::send(&format!("deck.harness.{method}"), params)
+        super::role::send(method, params)
     });
     match reply {
         Ok(v) => {

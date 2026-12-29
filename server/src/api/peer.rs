@@ -54,8 +54,7 @@ fn nameless(line: &str) -> Option<Value> {
     SHARED.iter().find(|m| line.contains(*m))?;
     let request: Value = serde_json::from_str(line).ok()?;
     let method = request.get("method")?.as_str()?;
-    nameless(method, &request["params"])
-        .then(|| request.get("id").cloned().unwrap_or(Value::Null))
+    nameless(method, &request["params"]).then(|| request.get("id").cloned().unwrap_or(Value::Null))
 }
 
 /// The refusal for a line that is not this client's to send; `None`: go on.
