@@ -70,6 +70,8 @@ struct Server {
     unread: Mutex<Vec<Arc<AtomicUsize>>>,
     /// How long the link takes for a line.
     slow: Mutex<Duration>,
+    /// These are on their way until it is taken out.
+    held: Mutex<HashSet<&'static str>>,
 }
 
 fn unknown(method: &str) -> HerdrError {
@@ -82,6 +84,9 @@ fn unknown(method: &str) -> HerdrError {
 impl Wire for Server {
     fn call(&self, method: &str, params: Value, _: How) -> Result<Value> {
         lock(&self.calls).push((method.into(), params));
+        while lock(&self.held).contains(method) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
         self.has_room(method)?;
         let mut answers = lock(&self.answers);
         let answer = answers.get_mut(method).and_then(VecDeque::pop_front);
@@ -1289,6 +1294,57 @@ fn no_connection(kind: io::ErrorKind) -> HerdrError {
         source: kind.into(),
         hint: "",
     }
+}
+
+#[test]
+fn an_interrupt_does_not_overtake_the_message_it_is_for() {
+    let temp = Temp::new("interrupt");
+    let deck = deck(&temp);
+    let stream = deck.connected();
+    stream.batch(8, json!([second_chat(8, json!({}))]));
+    let status = |wanted: &str| {
+        until(wanted, || {
+            let state = lock(&deck.node.state);
+            let agent = state.fold.agent("w1:p2")?;
+            (agent.set["status"] == wanted).then_some(())
+        });
+    };
+    status("idle");
+    let (send, interrupt) = ("deck.agent.send", "deck.agent.interrupt");
+    lock(&deck.server.always).extend([(send, json!({})), (interrupt, json!({}))]);
+    let interrupts = || deck.server.called(interrupt).len();
+    lock(&deck.server.held).insert(send);
+    std::thread::scope(|threads| {
+        threads.spawn(|| deck.node.command("w1:p2", "send", json!({ "text": "hi" })));
+        until("sent", || {
+            (!deck.server.called(send).is_empty()).then_some(())
+        });
+        // Another chat's has nothing to wait for.
+        deck.node.command("w1:p1", "interrupt", json!({}));
+        let others = interrupts();
+        threads.spawn(|| deck.node.command("w1:p2", "interrupt", json!({})));
+        a_while();
+        let before = interrupts();
+        lock(&deck.server.held).remove(send);
+        assert_eq!((others, before), (1, 1), "it would come before the message");
+        until("the interrupt", || (interrupts() == 2).then_some(()));
+
+        // A turn runs: it is for that one, and goes at once.
+        lock(&deck.server.held).insert(send);
+        stream.batch(9, json!([second_chat(9, json!({ "status": "working" }))]));
+        status("working");
+        threads.spawn(|| {
+            deck.node
+                .command("w1:p2", "send", json!({ "text": "more" }))
+        });
+        until("sent", || {
+            (deck.server.called(send).len() == 2).then_some(())
+        });
+        deck.node.command("w1:p2", "interrupt", json!({}));
+        let at_once = interrupts();
+        lock(&deck.server.held).remove(send);
+        assert_eq!(at_once, 3);
+    });
 }
 
 #[test]

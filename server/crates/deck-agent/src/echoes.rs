@@ -40,6 +40,10 @@ struct Kept {
     started: bool,
     /// The `claude`s that ended on it.
     ended: u8,
+    /// The user interrupted it before its turn had begun ...
+    stopped: bool,
+    /// ... and this `claude` has been told since it began.
+    cut: bool,
 }
 
 /// A host's messages that its `claude` has not taken, oldest first: the next
@@ -102,6 +106,40 @@ impl Sends {
     /// edited message.
     pub fn resume_at(&self) -> Option<String> {
         self.kept.iter().find_map(|k| k.at.clone())
+    }
+
+    /// The user interrupts, and no turn runs: that is for what `claude` has not
+    /// begun with. It may read the interrupt too early, or not at all while it is
+    /// started again; so it is told once it begins with one of these. Says whether
+    /// there are any.
+    pub fn stop(&mut self) -> bool {
+        for k in &mut self.kept {
+            // (An edit counts as begun before `claude` says so.)
+            (k.stopped, k.cut) = (true, k.started && k.at.is_none());
+        }
+        !self.kept.is_empty()
+    }
+
+    /// The same for one that another host was given.
+    pub fn stop_one(&mut self, id: &str) {
+        self.kept
+            .iter_mut()
+            .filter(|k| k.id == id)
+            .for_each(|k| k.stopped = true);
+    }
+
+    /// Whether what it says (before [`Self::heard`]) is of a message that the user
+    /// had interrupted. `Some(true)`: `claude` is to be told, once.
+    pub fn is_stopped(&mut self, msg: &Value) -> Option<bool> {
+        let id = match msg_type(msg) {
+            "command_lifecycle" if msg["state"] == "started" => &msg["command_uuid"],
+            // (An older one says no more than this.)
+            "user" if msg["isReplay"] == true => &msg["uuid"],
+            _ => return None,
+        };
+        let stopped = |k: &&mut Kept| k.stopped && *id == k.id;
+        let k = self.kept.iter_mut().find(stopped)?;
+        Some(!std::mem::replace(&mut k.cut, true))
     }
 
     /// `claude` said something. (Told before anyone acts on what it said.)
@@ -178,6 +216,7 @@ impl Sends {
         (self.turned, self.names) = (false, false);
         for k in &mut self.kept {
             k.ended += u8::from(std::mem::take(&mut k.started));
+            k.cut = false;
         }
         let (over, rest) = std::mem::take(&mut self.kept)
             .into_iter()
@@ -228,6 +267,7 @@ impl Sends {
             edit: k.edit,
             at: k.at.clone(),
             go_on: None,
+            stopped: k.stopped,
         };
         self.kept.iter().map(message).collect()
     }
@@ -336,6 +376,43 @@ mod tests {
         }
         assert_eq!(s.again(None, 0), ["line b"]);
         assert!(!s.give("a", "line a", 0), "a new one needs a new uuid");
+    }
+
+    #[test]
+    fn one_that_was_interrupted_before_it_began_is_stopped_when_it_begins() {
+        let mut s = given(&["a", "b"]);
+        assert!(s.stop());
+        s.give("c", "line c", 0);
+        // `claude` ends, or was not there: the next one is given it all the same,
+        // as only `claude` can say what became of it.
+        s.ended();
+        assert_eq!(s.again(None, 0), ["line a", "line b", "line c"]);
+        let stopped: Vec<bool> = s.waiting().iter().map(|m| m.stopped).collect();
+        assert_eq!(stopped, [true, true, false], "the next host knows it too");
+        let begins = |s: &mut Sends, msg: Value| {
+            let stopped = s.is_stopped(&msg);
+            s.heard(&msg);
+            stopped
+        };
+        assert_eq!(begins(&mut s, state("a", "queued")), None);
+        assert_eq!(begins(&mut s, state("a", "started")), Some(true));
+        // Once: by its echo another one may be next.
+        assert_eq!(begins(&mut s, echo("a", "x")), Some(false));
+        assert_eq!(begins(&mut s, echo("b", "x")), Some(true));
+        // Sent after the interrupt.
+        assert_eq!(begins(&mut s, state("c", "started")), None);
+        // It had begun: the interrupt itself reaches it, unless `claude` ends.
+        s.stop();
+        assert_eq!(s.is_stopped(&echo("c", "x")), Some(false));
+        s.ended();
+        assert_eq!(s.is_stopped(&state("c", "started")), Some(true));
+        assert!(!Sends::default().stop());
+        // An edit, which `claude` opens the conversation for.
+        let mut s = Sends::default();
+        s.edit("e", "line e", Some("at"));
+        s.again(Some("at"), 0);
+        s.stop();
+        assert_eq!(s.is_stopped(&state("e", "started")), Some(true));
     }
 
     #[test]

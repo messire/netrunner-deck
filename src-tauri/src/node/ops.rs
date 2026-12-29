@@ -4,6 +4,7 @@
 
 use std::hash::{BuildHasher, Hasher, RandomState};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::PoisonError;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -63,6 +64,22 @@ fn never_sent(err: &HerdrError) -> bool {
         if source.kind() != std::io::ErrorKind::ConnectionAborted)
 }
 
+/// A message that is on its way to a pane, until this is dropped.
+struct Sending<'a> {
+    node: &'a Node,
+    pane: &'a str,
+}
+
+impl Drop for Sending<'_> {
+    fn drop(&mut self) {
+        let mut sending = lock(&self.node.sending);
+        if let Some(at) = sending.iter().position(|p| p == self.pane) {
+            sending.swap_remove(at);
+        }
+        self.node.sent_one.notify_all();
+    }
+}
+
 /// A command as the server notes it.
 struct Op {
     id: String,
@@ -99,6 +116,36 @@ impl State {
 }
 
 impl Node {
+    fn sends<'a>(&'a self, pane: &'a str) -> Sending<'a> {
+        lock(&self.sending).push(pane.into());
+        Sending { node: self, pane }
+    }
+
+    /// An interrupt is more urgent than a message and would overtake it. While
+    /// the chat is at rest it can only be for the message on its way, so it goes
+    /// after that; else it would stop nothing, and the message would run.
+    fn waits_for_the_message(&self, pane: &str) {
+        let idle = || {
+            let state = lock(&self.state);
+            let agent = state.fold.agent(pane);
+            agent.is_some_and(|a| text(a.set, "status") == Some("idle"))
+        };
+        let mut sending = lock(&self.sending);
+        // (A turn that begins meanwhile is not to wait for: looked at twice a second.)
+        while sending.iter().any(|p| p == pane) && !self.leash.ended() {
+            drop(sending);
+            if !idle() {
+                return;
+            }
+            sending = lock(&self.sending);
+            if sending.iter().any(|p| p == pane) {
+                let half = Duration::from_millis(500);
+                let woken = self.sent_one.wait_timeout(sending, half);
+                sending = woken.unwrap_or_else(PoisonError::into_inner).0;
+            }
+        }
+    }
+
     /// `deck.agent.<method>` for a pane, once. Blocks until its outcome is
     /// known, or that it will not be.
     pub fn command(&self, pane: &str, method: &str, params: Value) -> Outcome {
@@ -111,6 +158,10 @@ impl Node {
             _ => return refused("the params are not an object"),
         };
         params["pane_id"] = json!(pane);
+        let _sending = matches!(method, "send" | "rewind").then(|| self.sends(pane));
+        if method == "interrupt" {
+            self.waits_for_the_message(pane);
+        }
         let answers = text(&params, "request_id")
             .filter(|_| method == "respond")
             .map(|id| (pane.to_string(), id.to_string()));

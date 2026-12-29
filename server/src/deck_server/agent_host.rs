@@ -545,9 +545,16 @@ impl Host {
                 lost.push(m.id);
             } else if m.edit {
                 self.edit(&m.id, &m.line, m.at.as_deref());
+                if m.stopped {
+                    self.sends().stop_one(&m.id);
+                }
                 edited = true;
-            } else if self.sends().give(&m.id, &m.line, now_ms()) && !edited {
-                if let Some(pipe) = stdin.as_mut() {
+            } else {
+                let given = self.sends().give(&m.id, &m.line, now_ms());
+                if m.stopped {
+                    self.sends().stop_one(&m.id);
+                }
+                if let Some(pipe) = stdin.as_mut().filter(|_| given && !edited) {
                     let _ = write_all_lines(pipe, &[m.line]);
                 }
             }
@@ -645,8 +652,14 @@ impl Host {
                 return;
             }
         }
-        if op == Op::Interrupt && !self.idle() {
-            self.interrupted.store(true, Ordering::Relaxed);
+        // While no turn runs it is for the messages before it.
+        let mut kept = false;
+        if op == Op::Interrupt {
+            if self.idle() {
+                kept = self.sends().stop();
+            } else {
+                self.interrupted.store(true, Ordering::Relaxed);
+            }
         }
         let n = self.ops.fetch_add(1, Ordering::Relaxed);
         self.settings
@@ -659,6 +672,8 @@ impl Host {
         match (result, &op) {
             (Ok(()), Op::Respond { request_id, .. }) => self.emit(proto::resolved(request_id)),
             (Ok(()), _) => {}
+            // (Each of them is stopped when it begins.)
+            (Err(_), _) if kept => {}
             (Err(err), _) => self.emit(proto::host_state(
                 "log",
                 Some(&format!("not delivered: {err}")),
@@ -1149,7 +1164,24 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
                 host.sends().alive(now_ms());
                 let said = msg.clone();
                 host.emit(msg);
-                let unsure = host.sends().heard(&said);
+                let (stopped, unsure) = {
+                    let mut sends = host.sends();
+                    (sends.is_stopped(&said), sends.heard(&said))
+                };
+                if let Some(now) = stopped {
+                    host.interrupted.store(true, Ordering::Relaxed);
+                    if now {
+                        // Beside the reading: `claude` may have to be read before
+                        // it takes more.
+                        let host = Arc::clone(host);
+                        std::thread::spawn(move || {
+                            let n = host.ops.fetch_add(1, Ordering::Relaxed);
+                            let lines = Op::Interrupt.stdin_lines(n).unwrap_or_default();
+                            // Should it fail, the next one is told.
+                            let _ = host.write_stdin(&lines);
+                        });
+                    }
+                }
                 host.note_unsure(&unsure);
                 if let Some(note) = confirmed {
                     host.emit(note);

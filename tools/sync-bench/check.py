@@ -28,7 +28,8 @@ OLDER = "an older build"
 # measured (2.1.354): it says of a message by its uuid that it has read it, that
 # it began, that it is done, and echoes it once it has written it down. It takes
 # no uuid twice, also when it is started again. A hook may block one: no echo.
-# One that is interrupted before its echo is `cancelled`.
+# One that is interrupted before its echo is `cancelled`. An interrupt it reads
+# while no turn runs does nothing (not measured: the worst that could be).
 # It makes the session's file when it reads the first message, and refuses to
 # make that session again; one without a file it does not resume.
 # `down`, `older` in its folder: it does not start; it names no message.
@@ -50,7 +51,10 @@ if new and os.path.exists(file):
     sys.exit(f"Error: Session ID {new} is already in use.")
 if resumed and not os.path.exists(file):
     sys.exit(f"No conversation found with session ID: {resumed}")
+with open(os.path.join(HERE, "began.jsonl"), "a") as f:
+    f.write(json.dumps(sys.argv[1:]) + "\n")
 lock, todo = threading.Lock(), queue.Queue()
+stop = threading.Event()
 def say(**msg):
     with lock:
         print(json.dumps(msg), flush=True)
@@ -64,6 +68,8 @@ def read():
     for line in sys.stdin:
         msg = json.loads(line)
         if msg["type"] == "control_request":
+            if msg["request"]["subtype"] == "interrupt":
+                stop.set()
             say(type="control_response",
                 response={"subtype": "success", "request_id": msg["request_id"], "response": {}})
         if msg["type"] == "user":
@@ -87,6 +93,7 @@ while True:
             of(msg, "completed")
         continue
     time.sleep(0.3)
+    stop.clear()
     of(msg, "started")
     if text == "crash early" and not there("crashed"):
         open(os.path.join(HERE, "crashed"), "w").close()
@@ -105,7 +112,12 @@ while True:
         echo(msg)
         if text == "crash":
             os._exit(1)
-        time.sleep(5 if "slow" in text else 0.1)
+        if stop.wait(5 if "slow" in text else 0.1):
+            with open(os.path.join(HERE, "cut.jsonl"), "a") as f:
+                f.write(json.dumps(text) + "\n")
+            say(type="result", subtype="error_during_execution", is_error=True)
+            of(msg, "completed")
+            continue
         say(type="assistant", message={"id": f"msg-{os.getpid()}-{n}", "role": "assistant",
             "content": [{"type": "text", "text": "done"}]})
     say(type="result", subtype="success", is_error=False, result="done")
@@ -688,6 +700,53 @@ def restarted(b, build):
     b.stop(b.agent)
 
 
+def interrupted(b, build):
+    """An interrupt right after a message, before `claude` has begun with it."""
+    pane = "check:interrupted"
+    b.start_agent(pane)
+
+    def wait(test, seconds=20):
+        end = time.monotonic() + seconds
+        while not test() and time.monotonic() < end:
+            time.sleep(0.05)
+        return test()
+
+    def cut():
+        path = os.path.join(b.claude, "cut.jsonl")
+        return [json.loads(line) for line in open(path)] if os.path.exists(path) else []
+
+    send = lambda text: b.call("deck.agent.send", pane_id=pane, text=text)
+    stop = lambda: b.call("deck.agent.interrupt", pane_id=pane)
+    texts = lambda: [t for _, t, _ in b.takes()]
+    agent = lambda: next((a for a in b.call("deck.agent.list")["result"]["agents"] if a["pane_id"] == pane), {})
+    idle = lambda: agent().get("status") == "idle"
+    check("a real host links", wait(agent))
+    send("hello")
+    wait(lambda: texts() == ["hello"] and idle())
+    time.sleep(1)
+    want = []
+    for n in range(5):
+        want.append(f"slow {n}")
+        send(want[-1])
+        stop()
+        wait(lambda: cut() == want, 4)
+    check("a message is stopped by an interrupt right after it", cut() == want, cut())
+    # Its claude is started again meanwhile.
+    b.set_claude("down", True)
+    b.call("deck.agent.main", pane_id=pane, on=True)
+    time.sleep(6)
+    send("slow, while claude is down")
+    stop()
+    send("then")
+    b.set_claude("down", False)
+    want.append("slow, while claude is down")
+    check("also when the next claude is given it", wait(lambda: cut() == want, 45), cut())
+    check("and what was sent after the interrupt runs", wait(lambda: texts()[-1] == "then"), texts())
+    time.sleep(1)
+    check("to its end", cut() == want, cut())
+    b.stop(b.agent)
+
+
 def owed(b, build):
     """What the server still owes when a host is replaced."""
     owner = Host(b, "check:owner", build)
@@ -897,6 +956,41 @@ def fates(b, build):
     old.close()
 
 
+def killed(b, build):
+    """A pane whose server is killed comes back as it was set in the chat."""
+    pane = b.call("workspace.create", cwd=b.work, focus=True, label="check")["result"]["root_pane"]["pane_id"]
+    saved = os.path.join(os.path.dirname(b.socket), "session.json")
+
+    def wait(test, seconds=30):
+        end = time.monotonic() + seconds
+        while not test() and time.monotonic() < end:
+            time.sleep(0.1)
+        return test()
+
+    def began():
+        path = os.path.join(b.claude, "began.jsonl")
+        return [json.loads(line) for line in open(path)] if os.path.exists(path) else []
+
+    def has(args, *pair):
+        return any(tuple(two) == pair for two in zip(args, args[1:]))
+
+    wait(began)
+    b.call("deck.agent.send", pane_id=pane, text="hello")
+    wait(b.takes)
+    time.sleep(1)
+    b.call("deck.agent.set", pane_id=pane, permission_mode="plan", model="bench[1m]")
+    kept = lambda: os.path.exists(saved) and all(f'"{a}"' in open(saved).read() for a in ("plan", "bench[1m]"))
+    check("the saved session has the model and the mode", wait(kept))
+    before = len(began())
+    b.server.kill()
+    b.server.wait()
+    b.start_server()
+    wait(lambda: len(began()) > before)
+    last = began()[-1]
+    check("its claude is started again", len(began()) > before and "--resume" in last, last[:20])
+    check("with both", has(last, "--permission-mode", "plan") and has(last, "--model", "bench[1m]"), last)
+
+
 def stream(b, build):
     b.start_hosts(build)
     b.wait_for_hosts()
@@ -974,7 +1068,7 @@ def update(b, build):
             os.killpg(os.getpgid(new), signal.SIGKILL)
 
 
-CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, owed, handed_over, workers, fates, update)}
+CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, interrupted, owed, handed_over, workers, fates, killed, update)}
 
 
 def main():

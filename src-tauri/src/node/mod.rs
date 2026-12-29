@@ -552,6 +552,9 @@ pub struct Node {
     sent: Mutex<Sent>,
     bell: Mutex<Bell>,
     rung: Condvar,
+    /// The panes whose message is on its way, once for each message.
+    sending: Mutex<Vec<String>>,
+    sent_one: Condvar,
     leash: Leash,
     /// For `deck.agent.replies`.
     counting: Leash,
@@ -579,6 +582,8 @@ impl Node {
             sent: Mutex::default(),
             bell: Mutex::default(),
             rung: Condvar::new(),
+            sending: Mutex::default(),
+            sent_one: Condvar::new(),
             leash: Leash::default(),
             counting: Leash::default(),
         });

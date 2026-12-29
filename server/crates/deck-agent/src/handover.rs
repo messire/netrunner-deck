@@ -30,6 +30,8 @@ pub struct Message {
     /// Not of a user: it goes on with a turn that was cut, so many times in a
     /// row by now.
     pub go_on: Option<u32>,
+    /// The user interrupted it before its turn had begun.
+    pub stopped: bool,
 }
 
 /// The end of the newest turn: which event of which host it was.
@@ -201,6 +203,13 @@ impl Left {
 
     /// Adds an order that never reached the pane's host.
     pub fn order(&mut self, order: &Order) {
+        if order.kind == Kind::Interrupt {
+            // For the turn that was cut, else for all that waits.
+            let cut = self.messages.iter().any(|m| m.go_on.is_some());
+            let its = |m: &&mut Message| !cut || m.go_on.is_some();
+            let all = self.messages.iter_mut().filter(its);
+            all.for_each(|m| m.stopped = true);
+        }
         if order.kind != Kind::Lasting {
             return;
         }
@@ -237,7 +246,7 @@ impl Left {
                         line,
                         edit: true,
                         at,
-                        go_on: None,
+                        ..Message::default()
                     };
                     self.messages.insert(0, edit);
                 }
@@ -276,6 +285,9 @@ impl Left {
                 if let Some(cuts) = m.go_on {
                     v["go_on"] = json!(cuts);
                 }
+                if m.stopped {
+                    v["stopped"] = json!(true);
+                }
                 v
             })
             .collect();
@@ -309,6 +321,7 @@ impl Left {
                 edit: m["edit"] == true,
                 at: string(m, "at"),
                 go_on: m["go_on"].as_u64().map(|n| n as u32),
+                stopped: m["stopped"] == true,
             })
         });
         let messages = messages.collect();
@@ -558,6 +571,7 @@ mod tests {
         );
         let mut full = left("s", &["a"]);
         full.messages.insert(0, go_on("g", "go", 2));
+        full.messages[1].stopped = true;
         full.last = Some(Last {
             epoch: "1-2".into(),
             seq: 7,

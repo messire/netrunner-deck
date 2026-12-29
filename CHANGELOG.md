@@ -16,6 +16,7 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - An update of the deck-server no longer cuts off what a run still owes: a worker's result that waits for its subagents reaches MAIN, and a run stopped by a passing failure or by the limit still goes on by itself. Needs the updated deck-server.
 - A slow disk on a node no longer holds up all of its chats: what the deck-server writes at the end of a worker's turn is written while the others go on. MAIN is told of a result only once it is on disk. Needs the updated deck-server (#149).
 - An older Deck or a plugin that reads a chat too slowly no longer fills the memory of the deck-server: above 1 MB its stream ends, and it goes on from where it was. Needs the updated deck-server (#149).
+- ABORT right after a message stops that message. It could come too early and do nothing, and the message ran. Needs the updated deck-server (#152).
 - A run keeps its model and permission mode also when its node goes back to an older deck-server, or its server was killed. ADR 0017 says what else a way back costs. Needs the updated deck-server (#152).
 - A chat whose Claude ended before its first answer starts again; until now it could stay stuck, as Claude refused to create a session that was there. Needs the updated deck-server.
 - Chats open with their newest messages and read older ones as you scroll. A long text loads with a click, a picture when it comes into view. Needs the updated deck-server. Deck keeps its copy of the history in a new form, so each chat is read from its node once more.

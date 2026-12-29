@@ -200,9 +200,15 @@ fn with_orders(
     at_ms: u64,
 ) -> Option<Left> {
     let orders: Vec<&Order> = (orders.iter())
-        .filter(|o| o.kind == OrderKind::Lasting)
+        .filter(|o| match o.kind {
+            OrderKind::Lasting => true,
+            // For what was sent before it.
+            OrderKind::Interrupt => true,
+            _ => false,
+        })
         .collect();
-    if orders.is_empty() {
+    let lasting = orders.iter().any(|o| o.kind == OrderKind::Lasting);
+    if !lasting && (orders.is_empty() || left.is_none()) {
         return None;
     }
     let mut left = left.unwrap_or_else(|| {

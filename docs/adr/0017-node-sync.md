@@ -311,6 +311,12 @@ The next `claude` gets `--resume` as soon as the session's file exists, also whe
 session that is there. An edited message goes before all others and keeps its cut point until it is taken, so each `claude` until then opens the
 conversation cut back to there. A `claude` that was being started on the conversation of before is stopped and given nothing.
 
+*An interrupt right after a message.* The server and the host give `claude` both in the order they came in. (An interrupt goes before other orders that wait
+only while a turn runs.) Between Deck and the server an interrupt is more urgent than a message, so while the chat is at rest Deck gives it only after the
+message on its way was answered. And while no turn runs it is for the messages that `claude` has not begun: the host notes that, also for the next `claude`
+and the next host, and interrupts again when `claude` begins with one of them. So such a message may begin, and is stopped; it is not taken back. One that is
+sent after the interrupt runs. (What `claude` itself does with an interrupt that it reads before it has begun is not measured; none of this depends on it.)
+
 What a host cannot deliver or tell, it says in a `deck_host` event:
 
 * `dropped: [uuid]`, with a line for the chat: no `claude` gets these any more. Three `claude`s ended on the message, as it may be what ends them;
