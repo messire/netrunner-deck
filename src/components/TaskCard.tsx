@@ -97,6 +97,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
             <Show when={a().role}>{(r) => <Fact k={w().role}><RoleName r={r()} /></Fact>}</Show>
             <Fact k={w().attempt}>{a().n} · {time(a().since_ms)}</Fact>
           </>}</Show>
+          <Show when={!role() && q.t.role}>{(r) => <Fact k={w().role}>{r()}</Fact>}</Show>
           <Show when={w().limitsOf(q.t.limits.minutes, q.t.limits.attempts, q.t.limits.workers, q.t.limits.tokens)}>{(l) => <Fact k={w().limits}>{l()}</Fact>}</Show>
           <Show when={p.x.t.class}>{(c) => <Fact k={w().rules.data}>{c()}</Fact>}</Show>
           <Fact k={w().node}>{p.x.nodeName}</Fact>

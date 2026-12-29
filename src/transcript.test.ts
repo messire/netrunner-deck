@@ -33,6 +33,12 @@ describe("parseLine", () => {
         { kind: "report", uuid: "d1", ts: 0, mid: false, note: { event: "w1:p2/9-1/6", worker: "w1:p2", label: "api", turn: 1, what: "completed" } },
         { kind: "report", uuid: "d1", ts: 0, mid: false, note: { event: "w1:p3/9-2/4", worker: "w1:p3", label: "", turn: 2, what: "blocked" } },
       ]);
+    // A task's step that shares the line with them is said too, once.
+    const step = "task t1/fix needs a look: deck-server task show t1/fix (event t1/fix/2)";
+    for (const both of [`${step}; w1:p2 [api] turn 1 completed (event a/1)`, `w1:p2 [api] turn 1 completed (event a/1); ${step}`]) {
+      expect(parseLine(line({ type: "user", uuid: "d4", message: { content: `[deck:worker-events] ${both}. Read a turn with: deck-server work result ID --turn N` } })))
+        .toMatchObject([{ kind: "report", note: { worker: "w1:p2" } }, { kind: "system", subtype: "workers", text: step }]);
+    }
     // A signal in words this Deck does not know stays readable.
     expect(parseLine(line({ type: "user", uuid: "d3", message: { content: "[deck:worker-events] something new" } }))).toMatchObject([{ kind: "system", subtype: "workers", text: "something new" }]);
     expect(parseLine(line({ type: "user", uuid: "d2", message: { content: [{ type: "text", text: "[deck:from MAIN session w1:p1] shared finding" }] } })))

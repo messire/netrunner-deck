@@ -54,6 +54,8 @@ export interface Task {
   effects_open: string[]; effects: Effect[]; reviews: Review[];
   switches: { at_ms: number; from: Choice; to: Choice; why: string }[];
   next?: string; result?: string;
+  /** The role its attempts take, by its id. */ role?: string; /** Asked for by name: never replaced. */ fixed?: Choice;
+  /** The commit it began on. */ base?: string; /** So long its attempts worked, but for the one of now. */ worked_ms?: number;
 }
 /** `show`, and whatever changes one task: `open`, `plan`, `note`, `effect`, `review`, `done`, `cancel`, `handover`. */
 export interface TaskShow { task: Task; children: TaskShort[] }

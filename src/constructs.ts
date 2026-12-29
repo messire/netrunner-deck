@@ -55,7 +55,7 @@ export interface NodeLoad { cpu: number | null; memory: number | null; io: numbe
 /** What `list` says besides the bots. `migration`: null while the node has none. */
 export interface ListSays { contract?: number; seq: number; now_ms: number; bots: Construct[]; broken: Broken[]; features?: string[]; /** The open ones of every bot. */ holds?: Hold[]; /** `false`: ICE is switched off, so no call is held. */ ice?: boolean; archived?: number; migration?: MigrationShort | null }
 
-export type RecordKind = "run" | "task" | "fact" | "hypothesis" | "attempt" | "decision" | "result" | "next" | "hold" | "end" | "postmortem" | "migration";
+export type RecordKind = "run" | "task" | "fact" | "hypothesis" | "attempt" | "decision" | "result" | "next" | "hold" | "end" | "postmortem" | "migration" | "effect" | "review" | "role";
 export interface LedgerRecord {
   seq: number; op?: string; at_ms: number; kind: RecordKind; bot?: string; bot_name?: string; bot_version?: number; task?: string; run?: string; worker?: string; parent?: string;
   thread?: string; artifact?: string; action?: string; text?: string; data?: unknown; cost?: Record<string, unknown>;
