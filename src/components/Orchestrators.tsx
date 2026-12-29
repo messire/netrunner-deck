@@ -174,7 +174,7 @@ function ChatRow(q: { c: Chat; p: Props }) {
         <span class="nm">{q.c.label}</span>
         <span class="kd">{kind()}</span>
       </div>
-      <span class={`ss-st ${RUN_MARK[q.c.state] === "w" || RUN_MARK[q.c.state] === "b" ? RUN_MARK[q.c.state] : ""}`} title={chatState(q.c.state)} />
+      <span class={`ss-st ${RUN_MARK[q.c.state]}`} title={chatState(q.c.state)} />
     </div>
   );
 }
@@ -189,7 +189,6 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
   const [problemsOnly, setProblemsOnly] = createSignal(false);
   const name = () => q.k.chat?.label ?? wording.sidebar.orchestra.orphans;
   const sel = () => !!q.k.chat && q.k.chat.id === p.selectedPane;
-  const own = () => (q.k.chat ? RUN_MARK[q.k.chat.state] : "");
   return (
     <div class={`oc-card ${open() ? "open" : ""} ${q.plain ? "plain" : ""} ${sel() ? "sel" : ""}`}>
       <div class="ss-line">
@@ -205,7 +204,7 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
           </Show>
         </div>
         <Show when={q.k.chat} fallback={<span class="ss-st oc-nost" aria-hidden="true" />}>
-          <span class={`ss-st ${own() === "w" || own() === "b" ? own() : ""}`} title={chatState(q.k.chat!.state)} />
+          <span class={`ss-st ${RUN_MARK[q.k.chat!.state]}`} title={chatState(q.k.chat!.state)} />
         </Show>
       </div>
       <Reveal when={open()}>

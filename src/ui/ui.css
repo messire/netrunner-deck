@@ -209,3 +209,10 @@ button.ui-tag[aria-pressed=true]:hover:not(:disabled){--ui-line:var(--ui-hue);--
 /* ---- Tip (one tooltip per group of things: src/ui/Tip.tsx; placed by script, so hidden until then) ---- */
 .ui-tip{position:fixed;z-index:60;visibility:hidden;left:0;top:0;box-sizing:border-box;width:max-content;max-width:min(360px,calc(100vw - 16px));max-height:calc(100vh - 16px);overflow:hidden;padding:9px 12px;pointer-events:none;
   background:var(--surface-panel);color:var(--text-default);border:var(--border-hairline) solid var(--line-accent);border-radius:var(--radius-block);box-shadow:var(--shadow-menu);font:var(--size-text-small)/var(--leading-dense) var(--font-text);overflow-wrap:anywhere}
+
+/* ---- A run's row mark (.ss-st, styles.css) when it failed or its state is not known: the shapes of RunMark, a cross and a dashed box ---- */
+.ss-st.f{--c:var(--danger)}
+.ss-st.u{--c:var(--text-muted)}
+.ss-st:is(.f,.u):after{background:none;box-shadow:none;clip-path:none;mask:none}
+.ss-st.f:after{border:0;background:linear-gradient(45deg,transparent 41%,var(--c) 41% 59%,transparent 59%),linear-gradient(-45deg,transparent 41%,var(--c) 41% 59%,transparent 59%)}
+.ss-st.u:after{border:var(--border-marker) dashed var(--c)}

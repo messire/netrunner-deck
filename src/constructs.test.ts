@@ -16,8 +16,9 @@ describe("a wish that was not confirmed", () => {
     for (const v of [null, "", "{}", "[1]", "{\"pane\":1}"]) expect(parseDoubt(v)).toBeNull();
   });
 });
+import { marked } from "marked";
 import { wording } from "./lexicon/copy";
-import { aimAt, brokenOf, callText, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
+import { aimAt, brokenOf, callText, cardOf, linkedBot, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Shop PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -26,6 +27,27 @@ const bot = (o: Partial<Construct> = {}): Construct => ({
 });
 const node = (o: Partial<ConstructNode> = {}): ConstructNode => ({ id: "a", name: "Remote", at: 90_000, error: null, old: false, bots: [bot()], broken: [], skew: 0, features: [], holds: [], archived: 0, migration: null, ice: true, ...o });
 const at = (b: Partial<Construct>, n: Partial<ConstructNode> = {}): Placed => ({ id: "k", bot: bot(b), node: node(n) });
+
+describe("a link to a bot's card (#71)", () => {
+  it("is written as the instruction of the bots says, and survives the chat's markdown", () => {
+    const help = readFileSync(new URL("../docs/constructs.md", import.meta.url), "utf8");
+    const link = /`(\[NAME\]\(#construct\/ID\))`/.exec(help)![1].replace("ID", "bot-1");
+    const href = /href="([^"]*)"/.exec(marked.parse(link, { async: false }) as string)![1];
+    expect(linkedBot(href)).toBe("bot-1");
+    for (const other of ["https://example.com/#construct/bot-1", "#construct/", "#construct/a/b", "#top", ""]) expect(linkedBot(other)).toBeNull();
+  });
+  it("leads to the bot on the chat's node, else to where it is now", () => {
+    const here = { ...at({}, { id: "a" }), id: "a|bot-1" }, there = { ...at({}, { id: "b" }), id: "b|bot-1" };
+    expect(cardOf("bot-1", [here, there], "b")).toBe(there);
+    expect(cardOf("bot-1", [{ ...here, bot: bot({ leaving: "B" }) }, there], "c")).toBe(there);
+    expect(cardOf("bot-2", [here, there], "a")).toBeUndefined();
+  });
+  it("is opened by App in CONSTRUCTS", () => {
+    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+    expect(app).toMatch(/const bot = linkedBot\(href\);\s*if \(bot\) showBot\(bot\);/);
+    expect(app).toMatch(/<Constructs [^\n]*asked=\{askedBot\(\)\}/);
+  });
+});
 
 describe("groups", () => {
   it("a bot between two runs is active; the same name on two nodes stays two", () => {

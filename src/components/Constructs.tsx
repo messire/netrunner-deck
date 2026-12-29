@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
 import { DockGlyph, DockHead } from "./SideDock";
 import Reveal from "./Reveal";
 import type { MenuItem } from "./ContextMenu";
@@ -36,6 +36,9 @@ interface Props {
   /** Shows the chat of a bot that is one. */
   onOpenPane: (pane: string) => void;
   hasPane: (pane: string) => boolean;
+  /** The card (`Placed.id`) that a link in a chat asked for: its details open once. */
+  asked?: string | null;
+  onAsked?: () => void;
 }
 type View = "list" | "decisions" | "archive";
 
@@ -90,6 +93,7 @@ export default function Constructs(p: Props) {
   const [keptBot, setKeptBot] = createSignal<Kept | null>(null);
   const [report, setReport] = createSignal<string | null>(null);
   const details = (id: string, part?: Part, task?: string | null) => { const x = find(id); if (x) setOpen({ aim: aimAt(x), part, task }); };
+  createEffect(on(() => p.asked, (id) => { if (id) { details(id); p.onAsked?.(); } }));
   const press = (x: Placed, a: Act) => { if (x.bot.chat) p.onOpenPane(x.bot.chat.pane); else if (a === "details") details(x.id); else void act(aimAt(x), a); };
   /** A command from the details: what changed under them is said once, then they stand for what is shown now. */
   const actOpen = async (method: string, params: Record<string, unknown> = {}) => {

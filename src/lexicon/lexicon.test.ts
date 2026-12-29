@@ -61,7 +61,7 @@ describe("canonical names", () => {
       loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
-      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY",
+      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY", telemetry: "TELEMETRY",
     });
     expect(Object.values(lexicon.sections).join("|")).not.toMatch(/RUN (MAP|MATRIX)/);
   });
@@ -162,7 +162,7 @@ describe("search", () => {
 const DELIVERED: [file: RegExp, text: RegExp, why: string][] = [
   [/^App\.tsx:/, /setActionError\(nativeError\(m\)\)/, "an error line"],
   [/^App\.tsx:/, /set(Xfer|Hx)State\(\{ step: \{ phase: wording\.transfer\.phase\.complete/, "the last step of a finished transfer, with its result"],
-  [/^components\/ChatView\.tsx:/, /setError\(wording\.comms\.(uploadFailed|deckOnly)\)/, "an error line"],
+  [/^components\/ChatView\.tsx:/, /setError\(wording\.comms\.(uploadFailed|deckOnly|replyMoved)\)/, "an error line"],
   [/^components\/HarnessSync\.tsx:/, /setNotice\(wording\.loadoutSync\.(applied|failed)\(/, "the result line of a sync"],
 ];
 
@@ -261,7 +261,7 @@ describe("two sets, one contract", () => {
       loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS",
       uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
-      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS",
+      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS", telemetry: "STATISTICS",
     });
     expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "", allQuiet: "NOTHING TO DECIDE" });
     expect(t.appearance).toEqual({ name: "STANDARD", theme: "THEME", mode: "COLOR MODE", lexicon: "TERMINOLOGY", dark: "DARK", light: "LIGHT", system: "SYSTEM" });
@@ -313,7 +313,7 @@ describe("two sets, one contract", () => {
       ...s.sections,
       app: "ZEN DECK", runs: "PATHS", activityMatrix: "GARDEN", identities: "AVATARS", nodes: "TEMPLES",
       loadout: "DISCIPLINE", loadoutSync: "DISCIPLINE SYNC", loadoutCatalogue: "DISCIPLINE CATALOGUE", archives: "SCROLLS", quickhacks: "TALISMANS", constructs: "SHIKIGAMI",
-      uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE",
+      uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE", telemetry: "ABACUS",
       rigControl: "TEMPLE RESTARTS",
     });
     expect(t.appearance).toEqual({ ...s.appearance, name: "ZEN" });

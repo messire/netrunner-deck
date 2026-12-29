@@ -16,6 +16,8 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
                                 --prefer A,B: keep this order of the user's
   list                          the bots of this one node (--node NAME: of that one)
   show ID | history ID | files ID [--version N]
+  diff ID [--from N] [--version N]
+                                what differs in files and bot.json; alone: from the running version to the newest
   check DIR                     is the bot in DIR (bot.json + its files) valid, can the node run it, and which
                                 bots of that node do some of the same (`similar`)?
   create DIR [--request KEY]    keep it there, stopped. The same again, or the same KEY: the same bot
@@ -261,6 +263,19 @@ fn answer(a: &Args) -> Result<Value, String> {
         "show" => call(node, "get", json!({ "id": id()? })),
         "history" => call(node, "history", json!({ "id": id()? })),
         "files" => call(node, "files", json!({ "id": id()?, "version": a.version })),
+        "diff" => {
+            let from = (a.from.as_deref())
+                .map(|n| {
+                    n.parse::<u64>()
+                        .map_err(|_| "--from needs a version's number")
+                })
+                .transpose()?;
+            call(
+                node,
+                "diff",
+                json!({ "id": id()?, "from": from, "version": a.version }),
+            )
+        }
         "check" => {
             let (spec, _) = package(&word(1, "DIR")?)?;
             call(node, "check", json!({ "spec": spec }))

@@ -223,6 +223,13 @@ fn a_node_of_ten_goes_on_with_nobody_doing_anything() {
         l.bot.note_done("old");
         l.bot.state.next_ms = Some(u64::MAX);
     }).unwrap();
+    // Where each has read to: the migration moves none of it.
+    let going = [&f.reviews, &f.waits, &f.paused, &f.riddle, &f.one, &f.partial];
+    for (i, id) in going.iter().enumerate() {
+        n.e()
+            .with(id, |l| l.bot.state.cursor = json!({ "at": i }))
+            .unwrap();
+    }
     let before = n.get(&f.reviews);
     let prompts = n.asked();
     let acts = n.ran("act");
@@ -250,6 +257,10 @@ fn a_node_of_ten_goes_on_with_nobody_doing_anything() {
         assert!(!b["reason"].as_str().unwrap().is_empty());
         b
     };
+    for (i, id) in going.iter().enumerate() {
+        let cursor = n.e().read(id, |b| b.state.cursor.clone()).unwrap();
+        assert_eq!(cursor, json!({ "at": i }), "{id}");
+    }
     // Whole Claude Codes: the same rights, no new question, they run on.
     let b = is(&f.reviews, "permanent", "done");
     assert_eq!(
@@ -519,6 +530,21 @@ fn the_same_bot_on_another_node_ends_here_only_when_that_one_answers() {
     let mine = n.claude("Reviews", "/review");
     far.pass(60);
     n.pass(60);
+    let owes = |f: &Home, id: &str| {
+        let (b, s) = (
+            f.get(id),
+            f.e().read(id, |b| b.state.cursor.clone()).unwrap(),
+        );
+        let same = ["permissions", "secrets", "work", "limits", "trigger"];
+        json!([s, b["desired"], same.map(|k| b["spec"][k].clone())])
+    };
+    for (f, id) in [(&far, &elder), (&n, &mine)] {
+        f.e()
+            .with(id, |l| l.bot.state.cursor = json!({ "of": id }))
+            .unwrap();
+    }
+    let had = (owes(&far, &elder), owes(&n, &mine));
+    let wrote = (far.ran("act"), n.ran("act"));
     *n.host.peer.lock().unwrap() = Some(far.e().clone());
     n.migrates();
     n.through(20);
@@ -544,6 +570,9 @@ fn the_same_bot_on_another_node_ends_here_only_when_that_one_answers() {
     );
     assert_eq!(n.get(&id)["life"]["ended"]["outcome"], "replaced");
     assert_eq!(n.get(&mine)["state"], "active");
+    // What goes on owes what it owed, and nothing was written on the way.
+    assert_eq!((owes(&far, &elder), owes(&n, &mine)), had);
+    assert_eq!((far.ran("act"), n.ran("act")), wrote);
     n.call("migration.undo", json!({ "id": id }));
     n.pass(700);
     assert_eq!(n.get(&id)["state"], "active");
@@ -705,6 +734,48 @@ fn a_bot_that_waits_for_the_users_yes_is_taken_after_it_and_a_late_one_too() {
     }
     assert_eq!(n.get(&asks)["desired"], "stopped", "nobody started it");
     assert_eq!(n.copies(), 2, "one before each time something was taken in");
+}
+
+/// The user has just allowed a change: its trial is still to come. The
+/// migration must not put the old words over it.
+#[test]
+fn a_change_that_waits_for_its_trial_is_not_written_over() {
+    let n = home();
+    sorts(&n);
+    let id = n.claude("Reviews", "/review");
+    let mut work = n.get(&id)["spec"]["work"].clone();
+    work["agent"]["prompt"] = json!("/review --all");
+    let revision = n.get(&id)["revision"].clone();
+    n.call(
+        "update",
+        json!({ "id": id, "revision": revision, "set": { "work": work } }),
+    );
+    n.e().lock().get_mut(&id).unwrap().bot.state.asks.clear();
+    n.migrates();
+    n.through(5);
+    assert_eq!(n.moved(&id)["step"], "kept");
+    assert_eq!(
+        (&n.get(&id)["version"], &n.get(&id)["last_version"]),
+        (&json!(1), &json!(2))
+    );
+    n.call("trial", json!({ "id": id, "version": 2 }));
+    n.settle(&id);
+    if n.get(&id)["version"] == 1 {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "use",
+            json!({ "id": id, "version": 2, "revision": revision }),
+        );
+    }
+    n.pass(1);
+    n.pass(700);
+    assert_eq!(n.moved(&id)["step"], "done");
+    let is = n.get(&id);
+    assert_eq!(
+        (&is["version"], &is["desired"]),
+        (&json!(3), &json!("active"))
+    );
+    assert_eq!(is["spec"]["work"]["agent"]["prompt"], "/review --all");
 }
 
 #[test]

@@ -930,6 +930,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .dc-own h4{margin-top:4px}
 .dc-own .micro{margin:0}
 .dlgbox.wiz.ct-box{width:min(780px,70vw)}
+.ct-box .dlgt{padding-right:var(--dialog-seal-size)}
 .dc-go{margin:10px 0 12px;gap:6px}
 .dc-words{display:block}
 .dlgbox.wiz .dc-words textarea.arc-q{font-size:var(--size-text)}
@@ -950,7 +951,8 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct-task-h .ui-btn{margin-left:auto;flex:none}
 .ct-task-r.bad{color:var(--text-danger)}
 .ct-task .ct-row{gap:6px;margin-top:6px}
-.ct-prio{display:inline-flex;align-items:center;gap:2px;margin-left:auto}
+.ct-prio{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
+.ct-body .xfer-warn p+.ui-btn{margin-top:6px}
 .ct-over summary{cursor:pointer;color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
 .mg .ct-facts{margin:6px 0 0}
 .ct-find{flex:none;min-width:0;margin:8px 0}
@@ -1705,7 +1707,19 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .chat-reply{flex-wrap:wrap;align-items:center;color:var(--entity-agent)}
 .chat-reply .rt{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-reply .rq{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
-.chat-reply .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
+.chat-reply .ra{flex:none;color:var(--text-muted)}
+.chat-edit{flex-wrap:wrap}
+/* A long quote is cut at the chat's width; it does not make the chat wider. */
+.chat-reply,.chat-edit{min-width:0}
+.chat-reply .re,.chat-edit .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
+.chat-edit .eq{flex:0 0 100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
+/* The button to answer a message keeps its place in the header, and makes it no higher. */
+.msg .who .msg-reply{margin:-8px 0 -8px 10px;vertical-align:middle;opacity:0}
+.who.feed .msg-reply{flex:none;align-self:center;margin-left:0}
+.msg:hover .who .msg-reply,.msg:focus-within .who .msg-reply,.msg.answering .who .msg-reply{opacity:1}
+@media (hover:none){.msg .who .msg-reply{opacity:1}}
+.msg.answering .bub{outline:var(--border-hairline) dashed var(--entity-agent);outline-offset:3px}
+.uq-who{font:var(--size-meta-compact) var(--font-mono);color:var(--text-label)}
 .uquote{margin-bottom:6px;padding-left:10px;border-left:var(--border-marker) solid var(--entity-agent);color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
 
 /* Moving between sessions: bookmarks above the sidebar, BACK and the star beside the tabs, LATEST over a chat. */

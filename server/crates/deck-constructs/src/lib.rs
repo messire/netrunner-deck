@@ -7,6 +7,7 @@
 
 pub mod backup;
 pub mod book;
+pub mod diff;
 pub mod engine;
 pub mod heavy;
 pub mod hold;

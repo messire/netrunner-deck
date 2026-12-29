@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type Report, type RunFailures, type ReplyDraft, type ReplyDrafts } from "./reports";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type Report, type RunFailures, type ReplyDraft, type ReplyDrafts, headOfReply, messageId, quotable, quoteHead, type LocalReply, type ReportReply } from "./reports";
 import type { Tree } from "./api";
-import { ChatBuilder, parseLine, type ChatItem } from "./transcript";
+import { ChatBuilder, parseLine, type ChatItem, buildChat } from "./transcript";
 
 const report = (o: Partial<Report> = {}): Report => ({ run: "s1", title: "Тесты CI", state: "open", restorable: false, pane_id: "w1:p4", turn: 1, type: "completed", at: 0, ...o });
-const draft = (event: string, o: Partial<ReplyDraft> = {}): ReplyDraft => ({ event, quote: "q", own: false, ...o });
+const draft = (event: string, o: Partial<ReportReply> = {}): ReportReply => ({ event, quote: "q", own: false, ...o });
 const M = "w1:p1";
 
 describe("what a report offers (#58, #59)", () => {
@@ -67,21 +67,21 @@ describe("the answer being written (#58)", () => {
   it("is bound to the event: two runs of one title stay apart, A → B → A", () => {
     let all: ReplyDrafts = withReply({}, M, draft("a/1"));
     all = withReply(all, M, draft("b/1"));
-    expect(all[M].event).toBe("b/1");
+    expect((all[M] as ReportReply).event).toBe("b/1");
     all = withReply(all, M, draft("a/1"));
-    expect(all[M].event).toBe("a/1");
+    expect((all[M] as ReportReply).event).toBe("a/1");
     expect(withReply(all, M, null)).toEqual({});
   });
   it("delivered: the chat sends to its own run again; another chat's answer is untouched", () => {
     const all = withReply(withReply({}, M, draft("a/1")), "w1:p9", draft("c/1"));
-    expect(afterReply(all, M, all[M])).toEqual({ "w1:p9": draft("c/1") });
+    expect(afterReply(all, M, all[M] as ReportReply)).toEqual({ "w1:p9": draft("c/1") });
   });
   it("not delivered: stays bound, with the reason, and the same answer keeps its id", () => {
     const sent = draft("a/1", { tried: { id: "r1", body: "да" } });
     const all = afterReply(withReply({}, M, draft("a/1")), M, sent, "closed");
     expect(all[M]).toMatchObject({ event: "a/1", error: "closed", tried: { id: "r1" } });
-    expect(attemptOf(all[M], "да", () => "r2").id).toBe("r1");
-    expect(attemptOf(all[M], "нет", () => "r2").id).toBe("r2");
+    expect(attemptOf(all[M] as ReportReply, "да", () => "r2").id).toBe("r1");
+    expect(attemptOf(all[M] as ReportReply, "нет", () => "r2").id).toBe("r2");
   });
   it("an answer to B begun while A's was on its way is left alone", () => {
     const all = withReply({}, M, draft("b/1"));
@@ -168,5 +168,38 @@ describe("the user's answers in the owner's chat", () => {
     const known = new Map();
     const one = repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0];
     expect(repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0]).toBe(one);
+  });
+});
+
+describe("an answer to a message of the chat itself (#145)", () => {
+  const user = (uuid: string, content: string) => JSON.stringify({ type: "user", uuid, message: { content } });
+  const at = Date.parse("2026-12-28T18:32:05.120Z");
+  const d = (quote: string, o: Partial<LocalReply> = {}): LocalReply => ({ message: "m1@1", session: "s1", by: "assistant", at, quote, ...o });
+  const read = (text: string) => buildChat(parseLine(user("1", text))).items[0];
+  it("the quote goes whole, before the user's words, and is read back as it was", () => {
+    for (const [quote, by, words] of [["one\n\n  two", "assistant", "yes"], ["> old\n```\n# x\n```", "user", "> mine\n\nmore"], ["[deck:details]\nx", "assistant", "ok"], ["x".repeat(5000), "user", "-"]] as const) {
+      const head = quoteHead(d(quote, { by }));
+      expect(read(head + words)).toMatchObject({ kind: "user", text: words, reply: { head, quote, by, at } });
+    }
+    expect(read(quoteHead(d("a\r\nb\rc")) + "x")).toMatchObject({ reply: { quote: "a\nb\nc" } });
+  });
+  it("without a known time none is said", () => {
+    expect(quoteHead(d("a", { at: 0 }))).toMatch(/^\[deck:reply-to message by=assistant\] /);
+    expect(headOfReply(d("a", { at: 0 }))).not.toHaveProperty("at");
+  });
+  it("only words of the user and the agent can be answered; an answer to an answer quotes that one only", () => {
+    const kinds = [read(quoteHead(d("first")) + "second"), ...buildChat([
+      ...parseLine(user("2", "[deck:worker-events] p4 turn 1 completed (event a/1)")),
+      ...parseLine(JSON.stringify({ type: "assistant", uuid: "a2", message: { id: "m2", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "done" }] } })),
+    ]).items, read("[Request interrupted by user]")];
+    expect(kinds.map((it) => quotable(it))).toEqual([true, false, false, true, false]);
+    const it_ = kinds[0];
+    expect(quoteHead(d(it_.kind === "user" ? it_.text : ""))).not.toContain("first");
+  });
+  it("two messages of one text are two; a report's answer that ends meanwhile leaves it alone", () => {
+    const [a, b] = buildChat([...parseLine(user("1", "go")), ...parseLine(user("2", "go"))]).items;
+    expect(messageId(a)).not.toBe(messageId(b));
+    const all = withReply({}, M, d("a"));
+    expect(afterReply(all, M, draft("a/1"))).toBe(all);
   });
 });

@@ -800,6 +800,14 @@ fn gate(engine: &Engine, id: &str) -> Option<(Class, &'static str)> {
             Class::Unclear,
             "It has not passed a trial on this node yet; then it is brought up to date by itself.",
         ))
+    } else if (m.version + 1..=m.last_version)
+        .any(|v| !s.tested.contains(&v) && !l.bot.as_before_mark(v).is_file())
+    {
+        // What the migration writes comes after it, so it would be lost.
+        Some((
+            Class::Waiting,
+            "A newer version of it is written, but not tried yet; once that one runs, it is brought up to date by itself.",
+        ))
     } else {
         None
     }
@@ -1360,6 +1368,10 @@ fn second(engine: &Arc<Engine>, id: &str, e: &Entry, now: u64) -> Go {
 // ---- the new version ----
 
 fn prepare(engine: &Engine, id: &str, e: &Entry) -> Go {
+    // Changed while it was looked at.
+    if let Some((class, why)) = gate(engine, id) {
+        return keep(engine, id, class, why.into(), Value::Null, true);
+    }
     let written = {
         let mut bots = engine.lock();
         let Some(l) = bots.get_mut(id) else {

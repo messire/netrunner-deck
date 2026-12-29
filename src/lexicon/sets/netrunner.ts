@@ -64,6 +64,7 @@ export const netrunner: Vocabulary = {
     decisions: "YOUR CALL",
     /** What the bots did and why, kept by their node. */
     ledger: "MEMORY",
+    telemetry: "TELEMETRY",
   }),
 
   verbs: {

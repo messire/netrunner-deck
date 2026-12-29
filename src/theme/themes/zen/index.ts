@@ -466,6 +466,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "frame-bracket": "0px",
     "frame-dash": "0px",
     // quota bar: discrete flat-brush prints
+    "chart-fill": p("vermilion-ink"),
+    "chart-empty": a("ink", dark ? ".13" : ".1"),
+    "chart-mark": p("ink-strong"),
     "quota-segment": "9px",
     "quota-gap": "3px",
     "quota-segment-min": "6px",
@@ -536,6 +539,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "seal-loadout": asset("seal-loadout.svg"),
     "seal-uplink": asset("seal-uplink.svg"),
     "seal-archive": asset("seal-archive.svg"),
+    "seal-telemetry": asset("seal-telemetry.svg"),
     "seal-size": "15px",
     "seal-lift": "-2px",
     "seal-ink": dark ? p("vermilion-soft") : p("vermilion"),

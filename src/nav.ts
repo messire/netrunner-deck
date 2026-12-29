@@ -1,4 +1,5 @@
 import type { Pane, Tree } from "./api";
+import { serverOf } from "./servers";
 import { labelOf, sessionOf, type TreeIndex } from "./tree";
 
 /**
@@ -50,7 +51,17 @@ export function paneName(ix: TreeIndex, id: string): string {
 }
 
 /** A bookmarked session. Its Claude session finds it again when it was closed and restored in another pane. */
-export interface Bookmark { pane: string; session: string | null }
+export interface Bookmark {
+  pane: string;
+  session: string | null;
+  /** Its name when it was last there. */
+  name?: string;
+  /** Since when it is known to be closed (ms). */
+  closed?: number;
+}
+
+/** So long the bookmark of a closed session is kept: restored by then, it is back. */
+export const CLOSED_KEEP_MS = 30 * 86_400_000;
 
 const KEY = "deck.bookmarks";
 
@@ -61,16 +72,22 @@ function paneOf(b: Bookmark, ix: TreeIndex): Pane | undefined {
   return ix.sessions.get(b.session) ?? own;
 }
 
-/** Bookmarks follow their sessions to where these are now; one that is not open is kept as it is. The same list when nothing moved. */
-export function follow(list: Bookmark[], ix: TreeIndex): Bookmark[] {
+/**
+ * Bookmarks follow their sessions to where these are now. One that is not open
+ * is kept for CLOSED_KEEP_MS from when that was first seen; `sure` says whether
+ * a server's tree is what is there now (one that is offline closes nothing and drops nothing).
+ * The same list when nothing changed.
+ */
+export function follow(list: Bookmark[], ix: TreeIndex, sure: (server: string) => boolean = () => false, at = Date.now()): Bookmark[] {
   let moved = false;
   const seen = new Set<string>();
   const next = list.flatMap((b) => {
     const p = paneOf(b, ix);
-    const now = p ? { pane: p.pane_id, session: sessionOf(p) ?? b.session } : b;
-    if (seen.has(now.pane)) { moved = true; return []; }
+    const closed = p ? undefined : b.closed ?? (sure(serverOf(b.pane)) ? at : undefined);
+    const now: Bookmark = p ? { pane: p.pane_id, session: sessionOf(p) ?? b.session, name: labelOf(ix, p) } : { ...b, closed };
+    if (seen.has(now.pane) || (closed !== undefined && at - closed > CLOSED_KEEP_MS && sure(serverOf(b.pane)))) { moved = true; return []; }
     seen.add(now.pane);
-    if (now.pane === b.pane && now.session === b.session) return [b];
+    if (now.pane === b.pane && now.session === b.session && now.name === b.name && now.closed === b.closed) return [b];
     moved = true;
     return [now];
   });
@@ -82,13 +99,16 @@ export const isMarked = (list: readonly Bookmark[], pane: string | null): boolea
 export function toggleMark(list: Bookmark[], pane: string, ix: TreeIndex): Bookmark[] {
   if (isMarked(list, pane)) return list.filter((b) => b.pane !== pane);
   const p = ix.panes.get(pane);
-  return [...list, { pane, session: p ? sessionOf(p) : null }];
+  return [...list, p ? { pane, session: sessionOf(p), name: labelOf(ix, p) } : { pane, session: null }];
 }
 
 export function loadMarks(storage: Pick<Storage, "getItem"> | undefined): Bookmark[] {
   try {
     const v = JSON.parse(storage?.getItem(KEY) ?? "[]");
-    return Array.isArray(v) ? v.filter((b) => typeof b?.pane === "string").map((b) => ({ pane: b.pane, session: typeof b.session === "string" ? b.session : null })) : [];
+    return Array.isArray(v) ? v.filter((b) => typeof b?.pane === "string").map((b) => ({
+      pane: b.pane, session: typeof b.session === "string" ? b.session : null,
+      ...(typeof b.name === "string" ? { name: b.name } : {}), ...(Number.isFinite(b.closed) ? { closed: b.closed } : {}),
+    })) : [];
   } catch { return []; }
 }
 export function saveMarks(storage: Pick<Storage, "setItem"> | undefined, list: Bookmark[]): void {
