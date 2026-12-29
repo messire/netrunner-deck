@@ -47,6 +47,7 @@ pub mod pack;
 pub mod proc;
 pub mod provider_accounts;
 pub mod secrets;
+pub mod slots;
 pub mod transfer;
 pub mod uplink;
 pub use http::{Curl, Http, HttpRequest, HttpResponse};
