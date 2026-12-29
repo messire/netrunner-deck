@@ -95,6 +95,8 @@ while True:
     say(type="system", subtype="init", session_id=session, model="bench-model",
         permissionMode="default")
     if text != "blocked":
+        with open(file, "a") as f:
+            f.write(json.dumps({"type": "user", "uuid": ident}, separators=(",", ":")) + "\n")
         echo(msg)
         if text == "crash":
             os._exit(1)
@@ -833,6 +835,54 @@ def ends(b):
     check("the server stops with a stream open", time.monotonic() - begun < 10)
 
 
+def fates(b, build):
+    """What the server says became of a message, by the uuid a client gave it."""
+    pane = "check:fates"
+    b.start_agent(pane)
+    ids = {n: f"00000000-0000-4000-8000-{i:012d}" for i, n in enumerate(("told", "blocked", "slow", "next", "never"))}
+    send = lambda name, text: b.call("deck.agent.send", pane_id=pane, text=text, uuid=ids[name])
+    fate = lambda name: b.call("deck.agent.op", pane_id=pane, uuid=ids[name]).get("result")
+
+    def wait(name, state, written, seconds=20):
+        end = time.monotonic() + seconds
+        want = {"state": state, "written": written}
+        while fate(name) != want and time.monotonic() < end:
+            time.sleep(0.05)
+        return fate(name) == want
+
+    linked = lambda: any(a["pane_id"] == pane for a in b.call("deck.agent.list")["result"]["agents"])
+
+    def link():
+        end = time.monotonic() + 30
+        while not linked() and time.monotonic() < end:
+            time.sleep(0.1)
+        time.sleep(1)
+
+    link()
+    send("told", "hello")
+    check("a message that was taken is written", wait("told", "taken", True), fate("told"))
+    check("under the uuid it was sent with", [i for _, _, i in b.takes()] == [ids["told"]], b.takes())
+    send("blocked", "blocked")
+    check("one that a hook blocked was passed over", wait("blocked", "passed", False), fate("blocked"))
+    send("slow", "a slow one")
+    wait("slow", "taken", True)
+    send("next", "queued")
+    check("one that waits for the turn is with claude", wait("next", "begun", False, 4), fate("next"))
+    check("and is taken after it", wait("next", "taken", True), fate("next"))
+    check("one that never came is not known", fate("never") == {"state": "unknown", "written": False}, fate("never"))
+    b.stop(b.server)
+    b.start_server()
+    link()
+    check("a new server finds it in the conversation", (fate("told") or {}).get("written") is True, fate("told"))
+    old = Host(b, "check:older", OLDER)
+    old.begin("a turn")
+    pane = old.pane
+    send("never", "hello")
+    got = b.call("deck.agent.op", pane_id=pane, uuid=ids["never"])
+    check("a host of an older build cannot say", got.get("error", {}).get("code") == "host_older", got)
+    old.close()
+
+
 def stream(b, build):
     b.start_hosts(build)
     b.wait_for_hosts()
@@ -846,7 +896,7 @@ def stream(b, build):
     ends(b)
 
 
-CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, owed, handed_over, workers)}
+CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, owed, handed_over, workers, fates)}
 
 
 def main():
