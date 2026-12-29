@@ -1107,6 +1107,18 @@ fn a_reader_told_to_stop_goes_on_later() {
 }
 
 #[test]
+fn before_the_first_reading_nothing_looks_complete() {
+    let n = real();
+    let r = n.day();
+    assert_eq!(
+        (r.coverage.importing, f(&r.total, "calls")),
+        (true, Some(0))
+    );
+    n.pass(true);
+    assert!(!n.day().coverage.importing);
+}
+
+#[test]
 fn a_base_is_only_proven_after_a_clean_end() {
     let dir = temp();
     let file = |text: &str| {

@@ -38,12 +38,23 @@ impl Default for Limits {
 }
 
 /// How far the reader is; for whoever answers.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Status {
     pub importing: bool,
     pub behind: u64,
     pub undecided: u64,
+}
+
+/// Nobody has read anything yet: what there is is not all.
+impl Default for Status {
+    fn default() -> Self {
+        Status {
+            importing: true,
+            behind: 0,
+            undecided: 0,
+        }
+    }
 }
 
 #[derive(Debug)]

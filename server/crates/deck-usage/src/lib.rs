@@ -51,7 +51,7 @@ pub fn ms_of(text: &str) -> Option<u64> {
 }
 
 /// The first `n` bytes of the hash of `bytes`, as hex.
-pub(crate) fn hash(bytes: &[u8], n: usize) -> String {
+pub fn hash(bytes: &[u8], n: usize) -> String {
     use sha2::{Digest as _, Sha256};
     let hash = Sha256::digest(bytes);
     hash[..n].iter().map(|b| format!("{b:02x}")).collect()
