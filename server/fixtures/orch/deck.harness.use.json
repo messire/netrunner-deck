@@ -1,0 +1,25 @@
+{
+  "request": {
+    "method": "deck.harness.use",
+    "params": {
+      "id": "user/skill/review"
+    }
+  },
+  "result": {
+    "item": {
+      "id": "user/skill/review",
+      "kind": "skill",
+      "scope": "user",
+      "name": "review",
+      "about": "Reviews a change",
+      "hash": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b"
+    },
+    "works": {
+      "is": "yes"
+    },
+    "text": "# Review\nRead the change, then judge it.\n",
+    "files": [
+      "checklist.md"
+    ]
+  }
+}

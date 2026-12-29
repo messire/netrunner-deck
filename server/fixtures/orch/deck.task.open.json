@@ -1,0 +1,53 @@
+{
+  "request": {
+    "method": "deck.task.open",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "accept": [
+        "the tests pass"
+      ],
+      "limits": {
+        "minutes": 240
+      },
+      "cwd": "/work/acme",
+      "here": true
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 1,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": null,
+        "workers": null,
+        "tokens": null
+      },
+      "accept": [
+        "the tests pass"
+      ],
+      "cwd": "/work/acme",
+      "children": [],
+      "at": "running",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560000000,
+      "attempt": {
+        "n": 1,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "since_ms": 1798560000000
+      },
+      "effects_open": [],
+      "effects": [],
+      "reviews": [],
+      "switches": []
+    },
+    "children": []
+  }
+}

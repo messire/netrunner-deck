@@ -1,0 +1,42 @@
+{
+  "request": {
+    "method": "deck.harness.find",
+    "params": {
+      "words": "review change",
+      "limit": 8
+    }
+  },
+  "result": {
+    "items": [
+      {
+        "id": "user/skill/review",
+        "kind": "skill",
+        "scope": "user",
+        "name": "review",
+        "about": "Reviews a change",
+        "hash": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+        "works": {
+          "is": "yes"
+        },
+        "score": 3.5
+      },
+      {
+        "id": "user/mcp/docs",
+        "kind": "mcp",
+        "scope": "user",
+        "name": "docs",
+        "about": "Searches the documentation",
+        "words": [
+          "search",
+          "read"
+        ],
+        "hash": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+        "works": {
+          "is": "no",
+          "why": "it did not start"
+        },
+        "score": 1.0
+      }
+    ]
+  }
+}

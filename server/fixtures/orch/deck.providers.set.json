@@ -1,0 +1,176 @@
+{
+  "request": {
+    "method": "deck.providers.set",
+    "params": {
+      "provider": "codex",
+      "enabled": true
+    }
+  },
+  "result": {
+    "providers": [
+      {
+        "id": "claude",
+        "title": "Claude Code",
+        "enabled": true,
+        "installed": true,
+        "version": "2.1.354",
+        "min_version": null,
+        "support": {
+          "is": "yes"
+        },
+        "signed_in": {
+          "is": "yes"
+        },
+        "billing": "confirmed",
+        "billing_why": "extra usage: not known",
+        "models": [
+          {
+            "id": "opus",
+            "title": "Opus",
+            "context": 200000,
+            "images": true,
+            "usual": true
+          },
+          {
+            "id": "haiku",
+            "title": "Haiku",
+            "context": 200000,
+            "images": true,
+            "usual": false
+          }
+        ],
+        "can": {
+          "approvals": {
+            "is": "yes"
+          },
+          "interrupt": {
+            "is": "yes"
+          },
+          "steer": {
+            "is": "yes"
+          },
+          "resume": {
+            "is": "yes"
+          },
+          "rewind": {
+            "is": "yes"
+          },
+          "model": {
+            "is": "yes"
+          },
+          "mode": {
+            "is": "yes"
+          },
+          "images": {
+            "is": "yes"
+          },
+          "usage": {
+            "is": "yes"
+          },
+          "limits": {
+            "is": "yes"
+          },
+          "bound": {
+            "is": "yes"
+          },
+          "kit": {
+            "is": "unknown"
+          }
+        },
+        "at_ms": 1798560000000
+      },
+      {
+        "id": "codex",
+        "title": "Codex",
+        "enabled": true,
+        "installed": true,
+        "version": "0.99.0",
+        "min_version": "0.180.0",
+        "support": {
+          "is": "no",
+          "why": "it needs at least version 0.180.0"
+        },
+        "signed_in": {
+          "is": "unknown"
+        },
+        "billing": "unknown",
+        "billing_why": null,
+        "models": [],
+        "can": {
+          "rewind": {
+            "is": "no",
+            "why": "not in its protocol"
+          }
+        },
+        "at_ms": 1798560000000
+      },
+      {
+        "id": "gemini",
+        "title": "Gemini",
+        "enabled": false,
+        "installed": false,
+        "version": null,
+        "min_version": "1.6.5",
+        "support": {
+          "is": "unknown"
+        },
+        "signed_in": {
+          "is": "unknown"
+        },
+        "billing": "unknown",
+        "billing_why": null,
+        "models": [],
+        "can": {},
+        "at_ms": null
+      },
+      {
+        "id": "demo",
+        "title": "demo",
+        "enabled": true,
+        "installed": true,
+        "version": "1.0.0",
+        "min_version": "1.0.0",
+        "support": {
+          "is": "yes"
+        },
+        "signed_in": {
+          "is": "yes"
+        },
+        "billing": "local",
+        "billing_why": null,
+        "models": [
+          {
+            "id": "demo-large",
+            "title": "Demo Large",
+            "context": 200000,
+            "images": false,
+            "usual": true
+          },
+          {
+            "id": "demo-small",
+            "title": "Demo Small",
+            "context": 32000,
+            "images": false,
+            "usual": false
+          }
+        ],
+        "can": {
+          "approvals": {
+            "is": "yes"
+          },
+          "resume": {
+            "is": "yes"
+          },
+          "bound": {
+            "is": "yes"
+          },
+          "mode": {
+            "is": "no",
+            "why": "the demo has one mode"
+          }
+        },
+        "at_ms": 1798560000000
+      }
+    ]
+  }
+}

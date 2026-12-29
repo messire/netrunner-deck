@@ -1,0 +1,40 @@
+{
+  "request": {
+    "method": "deck.policy.get",
+    "params": {}
+  },
+  "result": {
+    "state": "read",
+    "why": null,
+    "file": {
+      "v": 1,
+      "rev": 3,
+      "projects": {
+        "/work/acme": {
+          "data": "private",
+          "providers": [
+            "claude",
+            "codex"
+          ],
+          "accounts": [
+            "claude:7a0c1d52-0000-4000-8000-000000000001",
+            "codex:7a0c1d52-0000-4000-8000-000000000002"
+          ],
+          "nodes": [
+            "node-a"
+          ],
+          "effects": {
+            "merge": "deny",
+            "pr": "ask",
+            "push": "allow"
+          },
+          "push": [
+            "work/*"
+          ],
+          "network": "ask",
+          "questions": "hold"
+        }
+      }
+    }
+  }
+}

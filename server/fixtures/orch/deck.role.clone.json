@@ -1,0 +1,105 @@
+{
+  "request": {
+    "method": "deck.role.clone",
+    "params": {
+      "id": "reviewer",
+      "as": "reviewer-sql"
+    }
+  },
+  "result": {
+    "item": {
+      "v": 1,
+      "id": "reviewer-sql",
+      "kind": "role",
+      "title": "Reviewer of SQL",
+      "active": 1,
+      "last": 1,
+      "revision": 1,
+      "state": "active",
+      "why": null,
+      "pinned": false,
+      "tombstone": false,
+      "uses": []
+    },
+    "version": {
+      "n": 1,
+      "at_ms": 1798560000000,
+      "origin": {
+        "by": "agent",
+        "task": "5b2f7c1e-0000-4000-8000-0000000000aa"
+      },
+      "note": "",
+      "from": null,
+      "hash": "0101010101010101010101010101010101010101010101010101010101010101",
+      "body": {
+        "kind": "role",
+        "purpose": "Reviews queries",
+        "instructions": "Read the change, then judge it.",
+        "result": "A verdict with findings",
+        "accept": [
+          "every finding has a proof"
+        ],
+        "needs": [
+          "skill/review"
+        ],
+        "limits": {
+          "minutes": 60,
+          "attempts": 2,
+          "workers": null,
+          "tokens": null
+        },
+        "may_delegate": false,
+        "prefer": [
+          "claude/opus",
+          "codex"
+        ],
+        "parent": "reviewer",
+        "scope": null
+      }
+    },
+    "resolved": {
+      "id": "reviewer-sql",
+      "version": 1,
+      "parents": [
+        "reviewer@1"
+      ],
+      "hash": "4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e",
+      "role": {
+        "purpose": "Reviews queries",
+        "instructions": "Read the change, then judge it.",
+        "result": "A verdict with findings",
+        "accept": [
+          "every finding has a proof"
+        ],
+        "needs": [
+          "skill/review"
+        ],
+        "limits": {
+          "minutes": 60,
+          "attempts": 2,
+          "workers": null,
+          "tokens": null
+        },
+        "may_delegate": false,
+        "prefer": [
+          "claude/opus",
+          "codex"
+        ],
+        "parent": "reviewer",
+        "scope": null
+      }
+    },
+    "versions": [
+      {
+        "n": 1,
+        "at_ms": 1798560000000,
+        "origin": {
+          "by": "agent",
+          "task": "5b2f7c1e-0000-4000-8000-0000000000aa"
+        },
+        "note": "",
+        "hash": "0101010101010101010101010101010101010101010101010101010101010101"
+      }
+    ]
+  }
+}

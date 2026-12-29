@@ -1,0 +1,19 @@
+{
+  "request": {
+    "method": "deck.providers.signin.start",
+    "params": {
+      "provider": "codex",
+      "account": null
+    }
+  },
+  "result": {
+    "job": "job-1",
+    "provider": "codex",
+    "state": "open",
+    "url": "https://example.com/device",
+    "code": "ABCD-1234",
+    "until_ms": 1798560900000,
+    "account": null,
+    "why": null
+  }
+}

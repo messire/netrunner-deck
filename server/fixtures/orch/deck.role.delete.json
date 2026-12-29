@@ -1,0 +1,41 @@
+{
+  "request": {
+    "method": "deck.role.delete",
+    "params": {
+      "id": "reviewer-sql",
+      "revision": 1
+    }
+  },
+  "result": {
+    "roles": [
+      {
+        "id": "reviewer",
+        "title": "Reviewer",
+        "purpose": "Reviews a change",
+        "active": 2,
+        "last": 2,
+        "revision": 4,
+        "state": "active",
+        "pinned": false,
+        "origin": {
+          "by": "user"
+        },
+        "parent": null
+      },
+      {
+        "id": "analyst",
+        "title": "Analyst",
+        "purpose": "Finds out what is asked",
+        "active": 1,
+        "last": 1,
+        "revision": 2,
+        "state": "archived",
+        "pinned": true,
+        "origin": {
+          "by": "builtin"
+        },
+        "parent": null
+      }
+    ]
+  }
+}
