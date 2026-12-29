@@ -4,7 +4,7 @@
 //! the files of this computer.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, Manager};
@@ -113,9 +113,19 @@ pub fn classify(app: AppHandle, key: String, items: Vec<Item>) -> bool {
     }
     std::thread::spawn(move || {
         let result = (|| -> Result<usize, String> {
-            let todo: Vec<&Item> = items.iter().filter(|i| taggable(i)).collect();
+            let mut todo: Vec<&Item> = items.iter().filter(|i| taggable(i)).collect();
             if todo.is_empty() {
                 return Ok(0);
+            }
+            // What the policy keeps from this account stays without tags.
+            let mut kept = None;
+            todo.retain(|i| {
+                let folder = Path::new(&i.path).parent().unwrap_or(Path::new(""));
+                let said = crate::archive::may_send(folder);
+                said.map_err(|why| kept = Some(why)).is_ok()
+            });
+            if let (true, Some(why)) = (todo.is_empty(), kept) {
+                return Err(why);
             }
             let workdir = crate::archive::shadow_workdir(&app).ok_or("no app data dir")?;
             let mut written = 0;

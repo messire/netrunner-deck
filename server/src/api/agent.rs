@@ -212,6 +212,8 @@ struct Agent {
     provider: Option<String>,
     /// The account its `claude` runs on, for the limits it reports.
     login: Login,
+    /// The id of the account its program itself named, for the policy.
+    account: Option<String>,
     /// "continue"s sent in a row after turns that ended on an API or
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
@@ -254,6 +256,7 @@ impl Agent {
         self.last_seq = None;
         self.not_yet = None;
         self.login = Login::default();
+        self.account = None;
         self.provider = None;
         self.answered.clear();
         self.answers = Answers::default();
@@ -521,6 +524,11 @@ pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     links::start(running)?;
     crate::api::orchestra::start()?;
     let _ = crate::api::task::HANDS.set(&hands::Panes);
+    crate::api::task::start();
+    crate::api::policy::host_is(crate::api::policy::Host {
+        program: hands::program,
+        raise: hands::raise,
+    });
     let (tx, rx) = mpsc::channel();
     if LOOKUPS.set(tx).is_err() {
         return Ok(());
@@ -722,7 +730,8 @@ fn answer(
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
                 let sent = params.get("sent_seq").and_then(Value::as_u64);
-                let link = (started_by, sent.unwrap_or(0));
+                let account = params.get("account").and_then(Value::as_str);
+                let link = (started_by, sent.unwrap_or(0), account.map(str::to_string));
                 return host(&id, &pane, &epoch, link, stream, slot);
             }
             None => missing("epoch"),
@@ -1813,7 +1822,7 @@ fn host(
     id: &str,
     pane_id: &str,
     epoch: &str,
-    (started_by, sent_seq): (Option<String>, u64),
+    (started_by, sent_seq, account): (Option<String>, u64, Option<String>),
     stream: LocalStream,
     slot: Option<Place>,
 ) -> io::Result<()> {
@@ -1828,6 +1837,8 @@ fn host(
         agent.host_connected = true;
         agent.linked_ms = now_ms();
         agent.login.linked(sent_seq);
+        // (Its program may have named it before this server was there.)
+        agent.account = account.or(agent.account.take());
         // Nothing to wait for if this server has all it sent before.
         let has_all = agent.gate.linked(sent_seq, agent.last_seq);
         // Who started it: said by a new worker's host, else known from the
@@ -2077,6 +2088,11 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     // turn the limit cut, once.
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
+    if running || deck_agent::host_exited(&msg) {
+        agent.account = None;
+    } else if let Some(account) = msg.get("account_id") {
+        agent.account = account.as_str().map(str::to_string);
+    }
     if running {
         agent.provider = msg["provider"].as_str().map(str::to_string);
         runs::came_up(pane_id, agent.tracker.session_id.as_deref());

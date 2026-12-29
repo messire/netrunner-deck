@@ -490,6 +490,7 @@ fn main() -> io::Result<()> {
     raise_open_files_limit();
     // Before the env is cleaned: a hook call targets the server in HERDR_SOCKET_PATH.
     let raw: Vec<String> = std::env::args().collect();
+    deck_accounts::machine::ask_first(api::policy::may_leave);
     if let Some(code) = hook_call(&raw) {
         std::process::exit(code);
     }

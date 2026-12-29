@@ -7,7 +7,7 @@
 //! says `"tasks": true`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use deck_accounts::provider_accounts as accounts;
 use deck_agent::provider::{self as provider, catalog};
@@ -45,7 +45,7 @@ fn on() -> bool {
 
 /// The tasks of this server. An error is said each time and tried again.
 fn files() -> Result<&'static FileTasks, Refused> {
-    static FILES: OnceLock<FileTasks> = OnceLock::new();
+    static FILES: OnceLock<Arc<FileTasks>> = OnceLock::new();
     if let Some(files) = FILES.get() {
         return Ok(files);
     }
@@ -54,7 +54,10 @@ fn files() -> Result<&'static FileTasks, Refused> {
     for (path, why) in files.broken() {
         tracing::warn!(path = %path.display(), %why, "a task that cannot be read");
     }
-    Ok(FILES.get_or_init(|| files))
+    let files = FILES.get_or_init(|| Arc::new(files));
+    // Their rules limit what their attempts do.
+    super::policy::tasks_are(files.clone());
+    Ok(files)
 }
 
 /// One change at a time: what is read stays true until it is written.
@@ -199,6 +202,13 @@ fn open(params: &Value, by: &By) -> Result<Task, Refused> {
         let _ = super::construct::ask_self("deck.agent.restart", json!({ "pane_id": a.pane }));
     }
     Ok(task)
+}
+
+/// The attempts of before may call something as soon as the server is up.
+pub(crate) fn start() {
+    if let (true, Err((_, why))) = (on(), files()) {
+        tracing::warn!(%why, "the tasks cannot be read");
+    }
 }
 
 /// The open task that `pane` works on, for its host, which is about to start

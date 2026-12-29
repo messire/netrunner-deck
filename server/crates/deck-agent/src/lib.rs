@@ -748,7 +748,7 @@ pub fn task_ended(msg: &Value) -> Option<&str> {
     ended.then(|| msg.get("task_id").and_then(Value::as_str))?
 }
 
-fn host_exited(msg: &Value) -> bool {
+pub fn host_exited(msg: &Value) -> bool {
     msg_type(msg) == "deck_host" && msg.get("state").and_then(Value::as_str) == Some("exited")
 }
 

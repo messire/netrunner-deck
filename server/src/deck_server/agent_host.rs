@@ -43,9 +43,11 @@ use deck_agent::provider::{
     self, asks, catalog, claude, session, Adapter, Call, Launch, Start, Step, CLAUDE,
 };
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
+use deck_work::files::FileTasks;
 use deck_work::gate::{Gate, Says};
-use deck_work::policy::{Class, Policy, Who};
-use deck_work::task::{Attempt, Fence};
+use deck_work::policy::bound::{self, Bound};
+use deck_work::policy::{strictest, Class, Policy, Who};
+use deck_work::task::{Attempt, Fence, StoreError, Task, Tasks};
 use deck_work::tree::Tree;
 use serde_json::{json, Value};
 
@@ -192,6 +194,11 @@ struct Host {
     /// Whether the messages may go to the program, and what decides that (#133).
     gate: Mutex<Gate>,
     policy: Box<dyn Policy>,
+    /// Where the policy keeps what a session is bound by.
+    bounds: std::path::PathBuf,
+    /// The conversation the program itself names, if that is another one: ICE
+    /// is asked under it.
+    names: Mutex<Option<String>>,
     /// Why no program is started now: none that may have the messages.
     withheld: Mutex<Option<String>>,
     /// The machine's login stays as it is until the program has named its own.
@@ -733,7 +740,7 @@ impl Host {
                 return;
             }
             let raised = self.raised();
-            let says = self.gate().before(&*self.policy, raised);
+            let says = self.gate().before(&*self.policy, &raised);
             if !self.heed(says) {
                 return;
             }
@@ -816,11 +823,7 @@ impl Host {
             n,
             ..Attempt::default()
         };
-        let data = self
-            .socket
-            .parent()
-            .map(Into::into)
-            .unwrap_or_else(std::path::PathBuf::new);
+        let data = self.socket.parent().map(Into::into).unwrap_or_default();
         // (The tree of the one before goes here: nothing of it runs any more.)
         *work = Some(Work {
             task: task.into(),
@@ -870,23 +873,52 @@ impl Host {
         }
     }
 
-    /// The class the session has on disk. One that cannot be read is the strictest.
-    fn raised(&self) -> Option<Class> {
-        let class = session::class(&self.sessions(), &self.session()).transpose()?;
-        let read = |c: String| serde_json::from_value(Value::String(c)).ok();
-        Some(class.ok().and_then(read).unwrap_or(Class::Private))
+    /// What the session is bound by, on disk. If that cannot be read: the strictest.
+    fn raised(&self) -> Bound {
+        let read = |session: &str| {
+            bound::read(&self.bounds, session).unwrap_or(Bound {
+                class: Some(Class::Private),
+                seen: Vec::new(),
+            })
+        };
+        let mut raised = read(&self.session());
+        let names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(other) = names.as_deref().map(read) {
+            raised.class = strictest([raised.class, other.class]);
+            raised.seen.extend(other.seen);
+        }
+        raised
+    }
+
+    /// The program goes on in a conversation of another name (a fork): what
+    /// binds this one binds that one too, before it calls anything there.
+    fn goes_on_as(&self, msg: &Value) {
+        if msg["type"] != "system" || msg["subtype"] != "init" {
+            return;
+        }
+        let ours = self.session();
+        let other = msg["session_id"].as_str().filter(|s| *s != ours);
+        let mut names = self.names.lock().unwrap_or_else(PoisonError::into_inner);
+        if names.as_deref() == other {
+            return;
+        }
+        *names = other.map(Into::into);
+        drop(names);
+        let carried = other.map_or(Ok(()), |s| bound::carry(&self.bounds, &ours, s));
+        if let Err(why) = carried {
+            self.withhold(&format!("how closed this chat is cannot be kept: {why}"));
+        }
     }
 
     /// What the session became by its folder or by what it was given stays with
     /// it, also where it is opened next.
     fn keep_class(&self) -> Result<(), String> {
         let class = self.gate().class();
-        if class <= self.raised() {
+        if class <= self.raised().class {
             return Ok(());
         }
-        let word = serde_json::to_value(class).unwrap_or_default();
-        let word = word.as_str().unwrap_or_default();
-        session::raise(&self.sessions(), &self.session(), word)
+        bound::raise(&self.bounds, &self.session(), class, &[])
+            .map(drop)
             .map_err(|err| format!("how closed this chat is cannot be kept: {err}"))
     }
 
@@ -894,14 +926,17 @@ impl Host {
     fn who(&self) -> Who {
         let provider = self.provider();
         let cwd = std::env::current_dir().ok();
-        let cwd = cwd.map(|c| std::fs::canonicalize(&c).unwrap_or(c));
+        let raised = self.raised();
         Who {
             session: Some(self.session()),
-            cwd: cwd.map(|c| plain(&c.to_string_lossy()).to_string()),
+            // (The policy finds its real path.)
+            cwd: cwd.map(|c| c.to_string_lossy().into_owned()),
             account: login_id(&provider),
             provider: Some(provider),
             model: self.current_settings().0,
-            class: self.raised(),
+            class: raised.class,
+            seen: raised.seen,
+            task: self.work().as_ref().map(|w| w.task.clone()),
             ..Who::default()
         }
     }
@@ -941,8 +976,8 @@ impl Host {
         withheld.is_some()
     }
 
-    /// The program said which account it uses.
-    fn named(&self, msg: &Value) {
+    /// The program said which account it uses. Its row gets the id, for the server.
+    fn named(&self, msg: &mut Value) {
         if deck_agent::control_success_id(msg) != Some(deck_agent::INIT_REQUEST_ID) {
             return;
         }
@@ -950,6 +985,7 @@ impl Host {
         let login = msg.pointer("/response/response/account/email");
         let login = login.and_then(Value::as_str);
         let account = login.and_then(|l| account_id(&self.speaks(), l));
+        msg["account_id"] = json!(account);
         let says = self.gate().named(&*self.policy, account);
         if self.heed(says) {
             self.feed_when_ready();
@@ -968,7 +1004,7 @@ impl Host {
         }
         let (raised, provider) = (self.raised(), self.provider());
         let login = || login_id(&provider);
-        let says = self.gate().look(&*self.policy, raised, login, now_ms());
+        let says = self.gate().look(&*self.policy, &raised, login, now_ms());
         self.heed(says);
     }
 
@@ -1461,7 +1497,7 @@ impl Host {
             "id": format!("deck-agent:{method}"),
             "method": method,
             "params": { "pane_id": self.pane_id, "epoch": self.epoch, "build": deck_agent::build_id(),
-                "started_by": started_by, "sent_seq": self.lock().sent, "whole_lines": true,
+                "started_by": started_by, "account": self.gate().account(), "sent_seq": self.lock().sent, "whole_lines": true,
                 "leaves": true },
         })
         .to_string()
@@ -1511,20 +1547,34 @@ impl Host {
     }
 }
 
-/// A real path as the policy's file has it, without Windows' `\\?\`.
-fn plain(path: &str) -> &str {
-    path.strip_prefix(r"\\?\").unwrap_or(path)
+/// The tasks as the server wrote them, for their rules: read each time.
+struct Written(std::path::PathBuf);
+
+impl Written {
+    fn now(&self) -> Result<FileTasks, StoreError> {
+        FileTasks::open(self.0.clone()).map_err(StoreError::Disk)
+    }
 }
 
-/// The policy as it is now. (#133: `api::policy` gives the one over
-/// `policy.json`; until that is there, there is none.)
-fn policy() -> Box<dyn Policy> {
-    Box::new(deck_work::fake::Allows)
+impl Tasks for Written {
+    fn all(&self) -> Result<Vec<Task>, StoreError> {
+        self.now()?.all()
+    }
+    fn get(&self, id: &str) -> Result<Task, StoreError> {
+        self.now()?.get(id)
+    }
+    fn put(&self, _: &Task) -> Result<Task, StoreError> {
+        Err(StoreError::Invalid("only the server writes tasks".into()))
+    }
 }
 
 /// The id of the account a program names; `None`: it is none of this machine's.
 fn account_id(provider: &str, login: &str) -> Option<String> {
-    // (#133: the accounts' own ids; until then the login stands for them.)
+    if provider == CLAUDE {
+        // The program names the e-mail, the policy the account's own id.
+        let on_disk = crate::api::accounts::login_email()? == login;
+        return deck_accounts::machine::login_account().filter(|_| on_disk);
+    }
     (!login.is_empty()).then(|| format!("{provider}:{login}"))
 }
 
@@ -1543,7 +1593,7 @@ fn hold_login() -> io::Result<std::fs::File> {
 /// The login on disk, which a program started now would take.
 fn login_id(provider: &str) -> Option<String> {
     let login = match provider {
-        CLAUDE => crate::api::accounts::login_email()?,
+        CLAUDE => return deck_accounts::machine::login_account(),
         provider::DEMO => provider::demo::LOGIN.into(),
         _ => return None,
     };
@@ -1670,15 +1720,17 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
 /// and quotes do not survive its command line. `None` when it cannot be
 /// written: the session then runs without ICE, as before.
 pub(crate) fn ice_settings_file() -> Option<String> {
+    ice_settings(".ice-hook.json", deck_agent::guard::hook_settings)
+}
+
+fn ice_settings(name: &str, body: fn(&str) -> String) -> Option<String> {
     let exe = std::env::current_exe().ok()?;
     let exe = exe.to_string_lossy();
     // A binary replaced by an update reads "<path> (deleted)": the hook
     // runs the new one at <path>.
     let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
-    let path = deck_agent::attach::ensure_dir()
-        .ok()?
-        .join(".ice-hook.json");
-    let body = deck_agent::guard::hook_settings(exe);
+    let path = deck_agent::attach::ensure_dir().ok()?.join(name);
+    let body = body(exe);
     if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
         std::fs::write(&path, body).ok()?;
     }
@@ -1776,7 +1828,15 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         prompt: Some(prompt),
         // ICE: every tool call this `claude` makes is checked by its server
         // first (`deck-server guard`, ADR 0009), in every permission mode.
-        settings: ice_settings_file().map(Into::into),
+        // An attempt's hook also hears how its calls ended.
+        settings: match host.work().is_some() {
+            true => ice_settings(
+                ".ice-hook-task.json",
+                deck_agent::guard::hook_settings_of_a_task,
+            ),
+            false => ice_settings_file(),
+        }
+        .map(Into::into),
         bound: host.gate().is_bound(),
         kit: None,
         args,
@@ -1899,8 +1959,9 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     });
     for line in said.chain(last).flat_map(|step| host.rows(step)) {
         match serde_json::from_str::<Value>(&line) {
-            Ok(msg) if msg.is_object() => {
-                host.named(&msg);
+            Ok(mut msg) if msg.is_object() => {
+                host.named(&mut msg);
+                host.goes_on_as(&msg);
                 let confirmed = deck_agent::control_success_id(&msg).and_then(|id| {
                     host.settings
                         .lock()
@@ -1984,8 +2045,12 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let epoch = format!("{}-{}", std::process::id(), now_ns() / 1_000_000);
     let socket = std::path::PathBuf::from(socket);
     let log = session::Log::new(&socket.with_file_name("sessions"), &epoch);
+    let tasks = Written(crate::session::data_dir().join("tasks"));
+    crate::api::policy::tasks_are(Arc::new(tasks));
     let host = Arc::new_cyclic(|me| Host {
         pane_id,
+        bounds: crate::config::config_dir(),
+        names: Mutex::default(),
         socket,
         epoch,
         stream: Mutex::new(Stream {
@@ -2022,7 +2087,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         owed: Mutex::default(),
         me: me.clone(),
         gate: Mutex::default(),
-        policy: policy(),
+        policy: Box::new(crate::api::policy::Now),
         withheld: Mutex::default(),
         login: Mutex::default(),
         work: Mutex::default(),
@@ -2193,6 +2258,8 @@ mod tests {
             me: Weak::new(),
             gate: Mutex::default(),
             policy: Box::new(deck_work::fake::Allows),
+            bounds: std::path::PathBuf::new(),
+            names: Mutex::default(),
             withheld: Mutex::default(),
             login: Mutex::default(),
             work: Mutex::default(),
@@ -2298,6 +2365,7 @@ mod tests {
     fn demo_under(dir: &std::path::Path, policy: Box<dyn Policy>) -> Arc<Host> {
         let h = Arc::new_cyclic(|me| Host {
             policy,
+            bounds: dir.into(),
             socket: dir.join("s.sock"),
             log: Mutex::new(session::Log::new(&dir.join("sessions"), "e")),
             speaks: Mutex::new("demo".into()),
@@ -2494,11 +2562,21 @@ mod tests {
         let who = h.who();
         h.gate().begin(&*shut, who, 0);
         assert!(h.heed(Says::Go));
-        let class = session::class(&h.sessions(), "sid").unwrap();
-        assert_eq!(class.as_deref(), Some("private"));
-        // A class that cannot be read is the strictest.
-        session::raise(&h.sessions(), "sid", "of a newer server").unwrap();
-        assert_eq!(h.raised(), Some(Class::Private));
+        assert_eq!(
+            bound::read(&dir, "sid").unwrap().class,
+            Some(Class::Private)
+        );
+        // Also if the program goes on under another name.
+        let init = json!({ "type": "system", "subtype": "init", "session_id": "fork" });
+        h.goes_on_as(&init);
+        assert_eq!(bound::read(&dir, "fork"), bound::read(&dir, "sid"));
+        // What ICE raised there counts here; one that cannot be read is the strictest.
+        bound::raise(&dir, "fork", None, &["/w/acme".into()]).unwrap();
+        assert_eq!(h.raised().seen, ["/w/acme"]);
+        for file in std::fs::read_dir(dir.join(bound::FOLDER)).unwrap() {
+            std::fs::write(file.unwrap().path(), "of a newer server").unwrap();
+        }
+        assert_eq!(h.raised().class, Some(Class::Private));
         assert_eq!(h.may_start(), Some(true));
         assert!(h.left(false).messages.iter().all(|m| m.held));
         std::fs::remove_dir_all(dir).unwrap();

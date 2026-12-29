@@ -6,6 +6,7 @@
 //! it uses itself, and only then the messages go out. No class and no rule
 //! that asks for the account: nothing of this runs.
 
+use crate::policy::bound::Bound;
 use crate::policy::{strictest, Class, Decision, Policy, What, Who};
 
 /// So long a program may take to name its account.
@@ -44,7 +45,7 @@ impl Gate {
             looked_ms: now_ms,
             ..Gate::default()
         };
-        self.classify(policy, None);
+        self.classify(policy, &Bound::default());
         let (on_disk, nobody) = (
             self.who.account.take(),
             policy.decide(&self.who, &What::Send),
@@ -63,6 +64,11 @@ impl Gate {
         self.who.class
     }
 
+    /// The account the program named.
+    pub fn account(&self) -> Option<String> {
+        self.who.account.clone()
+    }
+
     /// Whether what must hold under a class must hold here.
     pub fn is_bound(&self) -> bool {
         self.bound
@@ -71,12 +77,12 @@ impl Gate {
     /// The program named the account it uses; `None`: it named none.
     pub fn named(&mut self, policy: &dyn Policy, account: Option<String>) -> Says {
         (self.who.account, self.named) = (account, true);
-        self.before(policy, None)
+        self.before(policy, &Bound::default())
     }
 
-    /// Before a message is written. `raised`: the class the session has on
+    /// Before a message is written. `raised`: what the session is bound by on
     /// disk, which grows with what it reads.
-    pub fn before(&mut self, policy: &dyn Policy, raised: Option<Class>) -> Says {
+    pub fn before(&mut self, policy: &dyn Policy, raised: &Bound) -> Says {
         self.classify(policy, raised);
         if self.bound && !self.named {
             return Says::Wait;
@@ -93,7 +99,7 @@ impl Gate {
     pub fn look(
         &mut self,
         policy: &dyn Policy,
-        raised: Option<Class>,
+        raised: &Bound,
         login: impl FnOnce() -> Option<String>,
         now_ms: u64,
     ) -> Says {
@@ -115,10 +121,13 @@ impl Gate {
         self.before(policy, raised)
     }
 
-    /// A class is never lowered here: a new session has a gate of its own.
-    fn classify(&mut self, policy: &dyn Policy, raised: Option<Class>) {
+    /// Nothing is lowered here: a new session has a gate of its own.
+    fn classify(&mut self, policy: &dyn Policy, raised: &Bound) {
         let folder = self.who.cwd.as_deref().and_then(|c| policy.class_of(c));
-        self.who.class = strictest([self.who.class, folder, raised]);
+        self.who.class = strictest([self.who.class, folder, raised.class]);
+        self.who.seen.extend(raised.seen.iter().cloned());
+        self.who.seen.sort();
+        self.who.seen.dedup();
     }
 
     fn may(&mut self, policy: &dyn Policy, account: Option<String>) -> Says {
@@ -185,11 +194,12 @@ mod tests {
 
     #[test]
     fn without_a_policy_nothing_is_waited_for() {
+        let free = Bound::default();
         let mut g = Gate::default();
         assert_eq!(g.begin(&Allows, who("/x", "a"), 0), Says::Go);
         assert!(!g.is_bound());
-        assert_eq!(g.before(&Allows, None), Says::Go);
-        assert_eq!(g.look(&Allows, None, unread, 1), Says::Go);
+        assert_eq!(g.before(&Allows, &free), Says::Go);
+        assert_eq!(g.look(&Allows, &free, unread, 1), Says::Go);
         // Not even for a program that names no account.
         assert_eq!(g.named(&Allows, None), Says::Go);
         let no = Denies("closed".into());
@@ -198,39 +208,43 @@ mod tests {
 
     #[test]
     fn the_account_is_the_one_the_program_names() {
-        let one = One(Mutex::new("a"));
+        let (one, free) = (One(Mutex::new("a")), Bound::default());
         let not = Says::No("not this account".into());
         let mut g = Gate::default();
         assert_eq!(g.begin(&one, who("/closed", "b"), 0), not, "not started");
         // The login was changed between the look and the start.
         assert_eq!(g.begin(&one, who("/closed", "a"), 0), Says::Wait);
-        assert_eq!(g.before(&one, None), Says::Wait);
+        assert_eq!(g.before(&one, &free), Says::Wait);
         assert_eq!(g.named(&one, account("b")), not);
         assert_eq!(g.begin(&one, who("/closed", "a"), 0), Says::Wait);
         assert!(matches!(g.named(&one, None), Says::No(_)));
         assert_eq!(g.begin(&one, who("/closed", "a"), 0), Says::Wait);
-        assert_eq!(g.look(&one, None, unread, NAMES_MS - 1), Says::Wait);
-        assert!(matches!(g.look(&one, None, unread, NAMES_MS), Says::No(_)));
+        assert_eq!(g.look(&one, &free, unread, NAMES_MS - 1), Says::Wait);
+        assert!(matches!(g.look(&one, &free, unread, NAMES_MS), Says::No(_)));
         assert_eq!(g.named(&one, account("a")), Says::Go);
-        assert_eq!(g.before(&one, None), Says::Go);
+        assert_eq!(g.before(&one, &free), Says::Go);
         // Changed between the check and the next message, and seen in time.
         let changed = || account("b");
-        assert_eq!(g.look(&one, None, unread, LOOK_MS - 1), Says::Go);
-        assert!(matches!(g.look(&one, None, changed, LOOK_MS), Says::No(_)));
+        assert_eq!(g.look(&one, &free, unread, LOOK_MS - 1), Says::Go);
+        assert!(matches!(g.look(&one, &free, changed, LOOK_MS), Says::No(_)));
         // Access is withdrawn.
         *one.0.lock().unwrap() = "c";
-        assert_eq!(g.before(&one, None), not);
+        assert_eq!(g.before(&one, &free), not);
     }
 
     #[test]
     fn a_session_that_read_something_closed_stays_closed() {
-        let one = One(Mutex::new("a"));
+        let (one, free) = (One(Mutex::new("a")), Bound::default());
+        let private = Bound {
+            class: Some(Class::Private),
+            seen: vec!["/closed".into()],
+        };
         let mut g = Gate::default();
         assert_eq!(g.begin(&one, who("/open", "b"), 0), Says::Go);
         g.named(&one, account("b"));
-        assert_eq!(g.before(&one, None), Says::Go);
-        assert!(matches!(g.before(&one, Some(Class::Private)), Says::No(_)));
-        assert!(matches!(g.before(&one, None), Says::No(_)), "not lowered");
+        assert_eq!(g.before(&one, &free), Says::Go);
+        assert!(matches!(g.before(&one, &private), Says::No(_)));
+        assert!(matches!(g.before(&one, &free), Says::No(_)), "not lowered");
         assert_eq!(g.class(), Some(Class::Private));
         // The next program of the session, with what is on disk.
         let again = Who {

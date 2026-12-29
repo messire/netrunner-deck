@@ -802,10 +802,47 @@ fn summary_worker(app: AppHandle) {
     }
 }
 
+/// Who will read it is said with it: the machine that has the text may keep it
+/// to some accounts.
+fn excerpt_params(id: &str) -> Value {
+    json!({ "id": id, "account": deck_accounts::machine::login_account(), "model": SUMMARY_MODEL })
+}
+
+/// This computer's own server, which knows its policy (ADR 0018).
+fn ask_policy(params: Value) -> Result<(), String> {
+    let socket = deck_accounts::machine::data_dir().join("herdr.sock");
+    let server = crate::endpoint::Endpoint::Local(socket);
+    let said = crate::herdr::call(&server, "deck.policy.check", params).map_err(|e| {
+        format!("this computer has a policy, and its server does not say what it allows: {e}")
+    })?;
+    if said["decision"] == "allowed" {
+        return Ok(());
+    }
+    let why = said["why"].as_str().or(said["risk"].as_str());
+    Err(why.unwrap_or("the policy does not allow it").into())
+}
+
+/// Asked before text of this computer's projects leaves by Deck's own hand
+/// (`deck_accounts::machine::ask_first`).
+pub fn may_leave(method: &str, params: &Value) -> Result<(), String> {
+    ask_policy(json!({ "what": "leave", "method": method, "params": params }))
+}
+
+/// May the shadow `claude -p` have what is in this folder of this computer?
+pub(crate) fn may_send(folder: &Path) -> Result<(), String> {
+    if !deck_accounts::machine::has_policy() {
+        return Ok(());
+    }
+    ask_policy(json!({
+        "what": "send", "cwd": folder.to_string_lossy(), "model": SUMMARY_MODEL,
+        "account": deck_accounts::machine::login_account(),
+    }))
+}
+
 fn write_description(app: &AppHandle, server: &str, id: &str) -> Result<String, String> {
     let rt = crate::servers::runtime_for(app, Some(server))?;
     let reply = rt
-        .machine_call("deck.archive.excerpt", json!({ "id": id }))
+        .machine_call("deck.archive.excerpt", excerpt_params(id))
         .map_err(|e| e.to_string())?;
     let excerpt = reply
         .get("text")

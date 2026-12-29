@@ -13,6 +13,8 @@ use deck_work::tree::{Left, Tree};
 use deck_work::wait::Hands;
 
 use super::*;
+use crate::api::policy::Program;
+use deck_work::policy::Class;
 
 /// So long a host has to come up with the attempt's program.
 const UP: Duration = Duration::from_secs(60);
@@ -138,6 +140,40 @@ impl Hands for Panes {
             Some(a) => self.end_attempt(&task.id, a),
             None => Left::Gone,
         }
+    }
+}
+
+/// What the program in `pane` runs on, for the policy.
+pub(super) fn program(pane: &str) -> Program {
+    let found = registry().get(pane).filter(|a| a.host_connected).map(|a| {
+        let claude = Some(deck_agent::provider::CLAUDE.to_string());
+        (
+            a.provider.clone().or(claude),
+            a.account.clone(),
+            a.tracker.model.clone(),
+        )
+    });
+    let Some((provider, account, model)) = found else {
+        return Program::default();
+    };
+    let list = runs::call("workspace.list", json!({})).unwrap_or(Value::Null);
+    let id = &place_of(pane)["workspace_id"];
+    let mut all = list["workspaces"].as_array().into_iter().flatten();
+    let its = all.find(|w| w["workspace_id"] == *id);
+    Program {
+        provider,
+        account,
+        model,
+        workspace: its.and_then(|w| w["label"].as_str().map(Into::into)),
+    }
+}
+
+/// The class of the chat in `pane` went up, on disk: its host reads it there
+/// before each message, and every second. One that would not is not told.
+pub(super) fn raise(pane: &str, _: Class) -> Result<(), String> {
+    match registry().get(pane) {
+        Some(a) if a.host_connected && a.host_current && a.account.is_some() => Ok(()),
+        _ => Err("it is not known which account this chat runs on".into()),
     }
 }
 
