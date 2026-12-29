@@ -360,7 +360,15 @@ impl Node for Here {
                         },
                         signed_in: a.map_or(p.signed_in == provider::Able::Yes, |a| a.signed_in),
                         billing: a.map_or(own_billing(p.billing), |a| billing(a.billing)),
-                        limit: a.map_or(route::Limit::NotKnown, |a| limit(&a.limit)),
+                        limit: match (a, &p.limit) {
+                            (Some(a), _) => limit(&a.limit),
+                            // It has no accounts: its program says it.
+                            (None, provider::Limit::HasRoom) => route::Limit::HasRoom,
+                            (None, provider::Limit::UsedUp { until_ms }) => route::Limit::UsedUp {
+                                until_ms: *until_ms,
+                            },
+                            (None, provider::Limit::NotKnown) => route::Limit::NotKnown,
+                        },
                         can: can(&p.can),
                         context: about.and_then(|m| m.context),
                         images: about.is_some_and(|m| m.images),

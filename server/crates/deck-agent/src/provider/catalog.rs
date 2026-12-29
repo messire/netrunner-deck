@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{claude, codex, demo, gemini};
 use super::{
-    Abilities, Ability, Able, Adapter, Billing, Model, Probe, CLAUDE, CODEX, DEMO, GEMINI,
+    Abilities, Ability, Able, Adapter, Billing, Limit, Model, Probe, CLAUDE, CODEX, DEMO, GEMINI,
 };
 
 const FILE: &str = "providers.json";
@@ -150,6 +150,7 @@ impl File {
             signed_in: looked.signed_in,
             billing: looked.billing,
             billing_why: looked.billing_why,
+            limit: looked.limit,
             models,
             can: match probe {
                 Some(_) => looked.can,
@@ -163,6 +164,10 @@ impl File {
     pub fn enabled(&self, provider: &str) -> bool {
         provider == CLAUDE || self.providers.get(provider).is_some_and(|e| e.enabled)
     }
+}
+
+fn unknown(limit: &Limit) -> bool {
+    *limit == Limit::NotKnown
 }
 
 /// One provider of `deck.providers.list`.
@@ -179,6 +184,9 @@ pub struct Shown {
     pub signed_in: Able,
     pub billing: Billing,
     pub billing_why: Option<String>,
+    /// What its program says of itself; an account's own is with the accounts.
+    #[serde(skip_serializing_if = "unknown")]
+    pub limit: Limit,
     pub models: Vec<Model>,
     pub can: Abilities,
     /// When it was looked at; `None`: not yet.

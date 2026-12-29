@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::PathBuf;
 use std::process::Stdio;
+use std::sync::atomic::Ordering;
 use std::sync::mpsc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -76,7 +77,15 @@ fn shown(file: &File, id: &str) -> Shown {
             let mut all = looked();
             all.at_it.remove(&name);
             if let Some(probe) = probe {
-                all.probes.insert(name, probe);
+                let what = |p: &Probe| Probe {
+                    at_ms: 0,
+                    ..p.clone()
+                };
+                let now = what(&probe);
+                // A task that found no provider meanwhile waits for one.
+                if all.probes.insert(name, probe).as_ref().map(what) != Some(now) {
+                    super::task::NEWS.store(true, Ordering::Relaxed);
+                }
             }
         });
         if looks.is_err() {

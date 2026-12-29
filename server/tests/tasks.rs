@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
+use deck_work::task;
 use serde_json::{json, Value};
 
 struct Server {
@@ -162,13 +163,32 @@ impl Server {
         rows.map(|r| r["message"]["content"].to_string()).collect()
     }
 
+    /// The mark that the shells of the task's attempt have.
+    fn mark(&self, id: &str) -> String {
+        let file = self.data().join("tasks").join(task::file_name(id));
+        let text = std::fs::read(file).unwrap();
+        let task: task::Task = serde_json::from_slice(&text).unwrap();
+        let a = task.attempt.unwrap();
+        task::mark(&self.data(), id, a.n, &a.token)
+    }
+
     /// The task's attempt `n` works.
     fn works(&self, id: &str, n: u64) -> Value {
-        until(&format!("attempt {n} of {id}"), || {
+        let running = || {
             let task = self.task(id);
+            // Nothing new starts on a machine that is short of memory.
+            let full = task["wait"]["on"] == "room";
             let a = &task["attempt"];
-            (task["at"] == "running" && a["n"] == n).then(|| a.clone())
-        })
+            let there = task["at"] == "running" && a["n"] == n;
+            (there || full).then(|| there.then(|| a.clone()))
+        };
+        for _ in 0..600 {
+            if let Some(a) = until(&format!("attempt {n} of {id}"), running) {
+                return a;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        panic!("this machine is too full to test on");
     }
 
     /// A chat on the demo that became a task: its pane and the task.
@@ -188,7 +208,8 @@ impl Server {
         until("its words", || {
             (!self.given(&first).is_empty()).then_some(())
         });
-        let open = json!({ "pane": pane, "here": true, "title": "Main", "goal": goal });
+        let cwd = self.dir.join("work");
+        let open = json!({ "pane": pane, "here": true, "cwd": cwd, "title": "Main", "goal": goal });
         let id = self.told("deck.task.open", open);
         let id = id["task"]["id"].as_str().unwrap().to_string();
         // The same conversation, and its program under a mark.
@@ -264,15 +285,15 @@ fn a_chat_becomes_a_task_and_changes_hands() {
     let (_, second) = s.hand_over(&id, "demo-small");
     assert!(!runs(&shell), "what the attempt before left is gone");
     assert_eq!(std::fs::read_to_string(draft).unwrap(), "half done");
-    let rows = until("its answer", || {
+    let rows = until("an answer of the model it was given to", || {
         let rows = s.rows(&second);
-        rows.iter().any(|r| r["type"] == "result").then_some(rows)
+        let said = json!(rows).to_string().contains("demo-small: ");
+        said.then_some(rows)
     });
     let given = s.given(&second);
     assert_eq!(given.len(), 1, "{given:?}");
     assert!(given[0].contains("ship the goal"), "{}", given[0]);
     let all = json!(rows).to_string();
-    assert!(all.contains("demo-small: "), "on the model it was given to");
     assert!(
         !all.contains("planted-in-the-chat"),
         "not what the one before heard"
@@ -297,7 +318,8 @@ fn both_reports_come_once_over_a_change_of_hands() {
     let mut panes = Vec::new();
     for name in ["one", "two"] {
         let goal = format!("goal-{name}");
-        let open = json!({ "pane": pane, "id": name, "title": name, "goal": goal, "fixed": demo });
+        let open = json!({ "mark": s.mark(&id), "id": name, "cwd": s.dir.join("work"),
+            "title": name, "goal": goal, "fixed": demo });
         s.told("deck.task.open", open);
         let a = s.works(&format!("{id}/{name}"), 1);
         let (own, session) = (a["pane"].as_str().unwrap(), a["session"].as_str().unwrap());
