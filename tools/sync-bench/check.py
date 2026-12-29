@@ -15,6 +15,7 @@ import os
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tempfile
@@ -846,7 +847,71 @@ def stream(b, build):
     ends(b)
 
 
-CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, owed, handed_over, workers)}
+def update(b, build):
+    """A live update that fails when the new server has the panes, then one that does not."""
+    b.start_hosts(build)
+    b.wait_for_hosts()
+    client = Client(b.socket).connect().sync()
+
+    def works(name, pane):
+        """An order gets to the host of a pane, and its events to the node's stream."""
+        said = (client.agent(pane) or {}).get("last_reply")
+        b.call("deck.agent.send", pane_id=pane, text="still there?")
+        check(name, client.until(lambda: (client.agent(pane) or {}).get("last_reply") != said, 15), client.agent(pane))
+
+    def serves():
+        with socket.socket(socket.AF_UNIX) as s:
+            s.connect(b.socket)
+            return struct.unpack("3i", s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))[0]
+
+    def live(exe):
+        line = Lines(b.socket, "server.live_handoff", {"import_exe": exe}, 90)
+        try:
+            return line.read()[0]
+        except EOFError:
+            return {}
+        finally:
+            line.close()
+
+    works("before the update", "bench0:p3")
+    server = os.path.join(b.bin, "deck-server")
+    fails = os.path.join(b.work, "fails")
+    with open(fails, "w") as f:
+        f.write(f'#!/bin/sh\nHERDR_TEST_HANDOFF_IMPORT_FAIL=after_restored exec {server} "$@"\n')
+    os.chmod(fails, 0o755)
+    said = live(fails)
+    check("a new server that never is ready is refused", "ready" in str(said.get("error")), said)
+    check("the old one goes on", serves() == b.server.pid, serves())
+    client.connect().sync()
+    works("its hosts too", "bench0:p4")
+    b.stop(b.hosts)
+    b.start_hosts(build)
+    time.sleep(2)
+    works("and hosts that come new", "bench0:p5")
+
+    client.line.close()
+    said = live(server)
+    new = None
+    for _ in range(200):
+        try:
+            new = serves()
+        except OSError:
+            pass
+        if new not in (None, b.server.pid):
+            break
+        time.sleep(0.1)
+    try:
+        check("the next update brings another server", new not in (None, b.server.pid), (said, new))
+        b.wait_for_hosts()
+        client.connect().sync()
+        works("which has the hosts", "bench0:p6")
+        check("the old one ended", b.server.wait(20) == 0, b.server.returncode)
+    finally:
+        if new not in (None, b.server.pid):
+            os.killpg(os.getpgid(new), signal.SIGKILL)
+
+
+CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, owed, handed_over, workers, update)}
 
 
 def main():

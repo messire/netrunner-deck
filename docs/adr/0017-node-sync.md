@@ -343,7 +343,8 @@ so that of the 513th was not seen. Now:
 * The hosts' connections wait in one place (epoll). A few threads (two to eight) take turns: read what is there, or write what is owed, never waiting for
   the other side. One turn at a time per connection, and a wake during a turn means another one, so the order of events and orders is as before
   (`deck_agent::links`). A host that takes nothing of an order for 5 s is let go, as before, and holds up nobody. On Windows, where a pipe can be neither
-  waited for nor written without blocking, each connection keeps its thread; the turns are the same code.
+  waited for nor written without blocking, each connection keeps its thread; the turns are the same code. On macOS they
+  wait as on Linux (kqueue), but that was never run, neither its tests nor a server.
 * At most 256 new connections are read at once. The rest wait in the system's queue: after a restart all hosts come back in the same second.
 * Before a thread starts, the memory maps are counted. Fewer than about 2000 left: the thread is refused, with a line in the log. A new pane then fails
   with that reason, a new request is dropped, and all that is there goes on. (Counted, not tried: a try takes maps from a thread that just begins.) What
@@ -369,7 +370,7 @@ Over the link of "What went wrong":
 | Agents on the server | All of them up to date after | Pings that failed, slowest | Memory of the server |
 |---|---|---|---|
 | 127 | 6.5 s | 0 of 59, 0.7 s | 56 MB |
-| 1000 (before #152) | 11 s | 0 of 59, 1.3 s | 416 MB |
+| 1000 | 11 s | 0 of 59, 1.3 s | 416 MB |
 | 5000, idle (before #152) | 45 s | 0 of 59, 2.2 s | 175 MB |
 | 7500, idle | 59 s | 0 of 149, 2.7 s | 79 MB |
 | 10,000, idle | 80 s | 0 of 149, 1.5 s | 88 MB |
