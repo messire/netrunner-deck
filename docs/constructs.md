@@ -456,6 +456,7 @@ A round cannot approve rights, answer for the user or switch ICE, and a bot it m
 * Another period, name or limit: `construct set ID 'trigger={...}'`. It holds at once.
 * Other programs: change a copy of its files (`construct files ID`), `construct update ID DIR`, then
   `construct trial ID --apply`. The old version runs until the new one passed.
+  `construct diff ID` shows what the new one changes in the files and in `bot.json` (`--from N --version N`: any two).
 * More rights than before wait for the user's ALLOW on the card.
 * Back: `construct use ID --version N`. What was written outside stays written. A version of
   another `state_format` is refused.

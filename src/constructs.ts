@@ -36,7 +36,7 @@ export interface Construct {
 // ---- the life of a bot (ADR 0016, "Settled after the second review") ----
 
 /** A part of ADR 0016 a node does. Clients go by this alone: what is not named is not offered. */
-export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup";
+export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup" | "diff";
 export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
 /** What a source says about the end: `work.done`, or a session's `[done]`. */
 export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
@@ -125,6 +125,8 @@ export interface ConstructDetails extends Construct {
   versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
   events: ConstructEvent[];
 }
+/** `diff`: from one version of a bot to another. `lines`: a unified diff; `null`: the field is not there. */
+export interface VersionDiff { from: number; version: number; files: { path: string; change: "added" | "removed" | "changed"; lines: string[] }[]; spec: { field: string; from: unknown; to: unknown }[] }
 export interface ConstructRun { n: number; run?: string; task?: string; at_ms: number; ms: number; kind: string; ok: boolean; reason?: string; events: number; ai: number; log?: string; notes?: string[]; times: number; version: number; /** What claude said it cost: `ai`, `in`, `out`, `usd` (list price), ... */ cost?: Record<string, unknown> }
 
 /** A record of a bot that its node could not load: it has no card. */

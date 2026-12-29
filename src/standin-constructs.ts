@@ -83,6 +83,7 @@ export function constructsScene(kind: string) {
         { n: 8, at_ms: ago(900), ms: 21400, kind: "work", ok: true, events: 1, ai: 1, times: 1, version: x.version, notes: ["acme/wallet#12@77ab01c:review: written to acme/wallet"] },
       ] : [] };
       case "files": return { version: 1, files: {}, spec };
+      case "diff": return { from: p.from, version: p.version, files: [{ path: "check.py", change: "changed", lines: ["@@ -1,2 +1,2 @@", " import json", "-LIMIT = 10", "+LIMIT = 50"] }], spec: [{ field: "limits.timeout_s", from: 30, to: 60 }] };
       case "pause": x.desired = x.state = "paused"; x.listening = x.next_ms = null; break;
       case "stop": x.desired = x.state = "stopped"; x.listening = x.next_ms = null; break;
       case "start": case "retry": x.desired = x.state = "active"; x.reason = null; x.next_ms = Date.now() + 1000; if (x.trigger.kind === "live") x.listening = true; break;

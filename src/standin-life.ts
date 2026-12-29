@@ -10,7 +10,7 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const ago = (ms: number) => Date.now() - ms;
 const LONG = "a path with a name that does not end where one would like it to, ".repeat(4);
 
-export const FEATURES = ["life", "ledger", "holds", "queue", "migration", "postmortem"];
+export const FEATURES = ["life", "ledger", "holds", "queue", "migration", "postmortem", "diff"];
 
 export function lifeScene(kinds: string[], nodes: Record<string, Obj[]>, bot: (id: string, name: string, trigger: object, o?: Obj) => Obj) {
   const on = (k: string) => kinds.includes(k);

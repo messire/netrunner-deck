@@ -297,6 +297,29 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
   });
 });
 
+describe("the diff between two versions of a bot (#73)", () => {
+  const draw = async (d: unknown) => {
+    const BotDiff = (await vite.ssrLoadModule("/src/components/BotDiff.tsx")).default as (p: never) => never;
+    return web.renderToString(() => web.createComponent(BotDiff, { d } as never)).replace(/<!--.*?-->/g, "");
+  };
+  it("shows the fields of bot.json and the lines of each file, what goes and what comes", async () => {
+    const s = await draw({
+      from: 1, version: 3,
+      files: [{ path: "check.py", change: "changed", lines: ["@@ -1,2 +1,2 @@", " import json", "-LIMIT = 10", "+LIMIT = 50"] }, { path: "lib.py", change: "added", lines: ["@@ -0,0 +1,1 @@", "+x = 1 < 2"] }],
+      spec: [{ field: "limits.timeout_s", from: 30, to: 60 }, { field: "goal", from: null, to: "less noise" }],
+    });
+    expect(s).toContain("VERSION 1 → 3");
+    expect([...s.matchAll(/<div class="(\w+)\s*">([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
+      ["del", "-limits.timeout_s: 30"], ["add", "+limits.timeout_s: 60"], ["add", "+goal: less noise"],
+      ["f", "@@ -1,2 +1,2 @@"], ["same", " import json"], ["del", "-LIMIT = 10"], ["add", "+LIMIT = 50"],
+      ["f", "@@ -0,0 +1,1 @@"], ["add", "+x = 1 &lt; 2"],
+    ]);
+    expect(s).toContain("check.py · changed");
+    expect(s).toContain("lib.py · added");
+  });
+  it("says so when nothing differs", async () => expect(await draw({ from: 1, version: 2, files: [], spec: [] })).toContain("no differences"));
+});
+
 // ---- Source scans -------------------------------------------------------------------
 // They read the source as text, so each one is proved on a planted sample first: a scan
 // that cannot fire is no check.

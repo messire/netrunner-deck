@@ -1,7 +1,8 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { constructCall } from "../constructStore";
-import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind } from "../constructs";
+import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind, type VersionDiff } from "../constructs";
 import type { Decision } from "../decisions";
+import BotDiff from "./BotDiff";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -38,6 +39,8 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
   const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && w().wholeIn(whole), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
   // Asked again after a press; its node knows whether there is anything new to read.
   const [asks, setAsks] = createSignal(0);
+  /** The version shown beside the running one. */
+  const [compared, setCompared] = createSignal<number | null>(null);
   const [mortem] = createResource(() => (part() === "ledger" && can("postmortem") && stamp() !== null ? [stamp(), asks()] as const : null), async () => (await constructCall(p.x.node.id, "postmortem", { id: b().id, look: true })) as Postmortem);
   const mortemSays = () => (mortem.state === "errored" ? undefined : mortem.latest);
   const mortemIs = () => { const m = mortemSays(); return !m ? w().postmortemHint : m.state === "queued" || m.state === "running" ? w().postmortemAsked : m.state === "nothing_new" ? w().postmortemNothing : m.error ?? w().postmortemHint; };
@@ -94,9 +97,16 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
                     <Button size="compact" disabled={off()} onClick={() => void p.onAct("use", { version: v.version, revision: b().revision })}>{w().useVersion(v.version)}</Button>
                   </Show>
                 )}</For></dd>
+                <Show when={can("diff") && m().d.versions.length > 1}>
+                  <dt>{w().diff}</dt>
+                  <dd class="ct-row"><For each={m().d.versions.slice(-6).filter((v) => !v.runs).map((v) => v.version)}>{(v) => (
+                    <Button size="compact" variant="quiet" aria-pressed={compared() === v} disabled={lost()} onClick={() => setCompared(compared() === v ? null : v)}>{w().diffWith(v)}</Button>
+                  )}</For></dd>
+                </Show>
               </>
             )}</Show>
           </dl>
+          <Show when={compared() !== null && compared() !== b().version && can("diff") ? compared() : null}>{(v) => <Compared node={p.x.node.id} bot={b().id} from={Math.min(v(), b().version)} to={Math.max(v(), b().version)} />}</Show>
         </Show>
         <Show when={more.state === "errored"}><Notice tone="danger">{plain(more.error)}</Notice></Show>
         <Show when={shows("tasks")}><Tasks node={p.x.node} bot={b().id} stamp={stamp()} now={p.now} off={off()} mark={p.task ?? null} decisions={p.decisions} onDecision={p.onDecision} onAct={p.onAct} /></Show>
@@ -107,6 +117,16 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
         <Show when={shows("runs") && seen()}>{(m) => <><Show when={!paged()}><h4>{w().history}</h4></Show><Runs runs={m().runs} skew={p.x.node.skew} /></>}</Show>
       </div>
     </Dialog>
+  );
+}
+
+/** What differs between two versions, as the bot's node says. */
+function Compared(p: { node: string; bot: string; from: number; to: number }) {
+  const [diff] = createResource(() => [p.node, p.bot, p.from, p.to] as const, async ([node, id, from, version]) => (await constructCall(node, "diff", { id, from, version })) as VersionDiff);
+  return (
+    <Show when={diff.state !== "errored"} fallback={<Notice tone="danger">{plain(diff.error)}</Notice>}>
+      <Show when={diff.latest}>{(d) => <BotDiff d={d()} />}</Show>
+    </Show>
   );
 }
 

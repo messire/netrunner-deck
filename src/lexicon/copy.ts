@@ -597,6 +597,8 @@ export function buildWording(t: Terms) {
       kinds: { check: "check", live: "listener", work: "work" } as Record<string, string>,
       events: (n: number) => (n === 1 ? "1 event" : `${n} events`),
       useVersion: (v: number) => `USE VERSION ${v}`, runsNow: "runs", untestedVersion: "not tried",
+      diff: "DIFF", diffWith: (v: number) => `WITH VERSION ${v}`, diffOf: (from: number, to: number) => `VERSION ${from} → ${to}`, diffNone: "no differences",
+      diffKinds: { added: "added", removed: "removed", changed: "changed" } as Record<"added" | "removed" | "changed", string>,
       // A new one.
       newHint: `a MAIN hands the work to a ${run} that builds it`,
       wish: "What to watch, what to do then, how often",

@@ -6,6 +6,7 @@
 //! `migrate`), and one ledger for all of them.
 
 pub mod backup;
+pub mod diff;
 pub mod engine;
 pub mod heavy;
 pub mod hold;

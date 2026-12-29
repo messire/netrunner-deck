@@ -22,6 +22,7 @@ pub const FEATURES: &[&str] = &[
     "migration",
     "postmortem",
     "backup",
+    "diff",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
