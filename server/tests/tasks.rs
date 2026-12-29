@@ -177,7 +177,8 @@ impl Server {
         let running = || {
             let task = self.task(id);
             // Nothing new starts on a machine that is short of memory.
-            let full = task["wait"]["on"] == "room";
+            let why = task["wait"]["what"].as_str();
+            let full = why.is_some_and(|w| w.contains("overloaded"));
             let a = &task["attempt"];
             let there = task["at"] == "running" && a["n"] == n;
             (there || full).then(|| there.then(|| a.clone()))
@@ -318,7 +319,10 @@ fn both_reports_come_once_over_a_change_of_hands() {
     let mut panes = Vec::new();
     for name in ["one", "two"] {
         let goal = format!("goal-{name}");
-        let open = json!({ "mark": s.mark(&id), "id": name, "cwd": s.dir.join("work"),
+        // (Two do not write in one folder at a time.)
+        let own = s.dir.join(name);
+        std::fs::create_dir(&own).unwrap();
+        let open = json!({ "mark": s.mark(&id), "id": name, "cwd": own,
             "title": name, "goal": goal, "fixed": demo });
         s.told("deck.task.open", open);
         let a = s.works(&format!("{id}/{name}"), 1);
@@ -333,10 +337,10 @@ fn both_reports_come_once_over_a_change_of_hands() {
     }
     let (first, second) = s.hand_over(&id, "demo-large");
     let given = || [s.given(&first), s.given(&second)].concat();
-    // (`<pane> [<title>] turn <n> completed (event <id>)`, several in a line.)
+    // (`<pane> turn <n> completed (event <id>)`, several in a line.)
     let reports = |of: &str| {
         let all = given().join(" ").replace(';', " ");
-        all.matches(&format!(" {of} [")).count()
+        all.matches(&format!(" {of} ")).count()
     };
     for own in &panes {
         until("its report", || (reports(own) > 0).then_some(()));
