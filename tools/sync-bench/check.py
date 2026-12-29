@@ -83,8 +83,12 @@ before = {json.loads(line)[2] for line in open(path)} if os.path.exists(path) el
 known = set(before)
 threading.Thread(target=read, daemon=True).start()
 n = 0
+later = []
+alone = ("crash early", "crash", "interrupted", "blocked")
+def joins(msg):
+    return msg["message"]["content"] not in alone and (older or msg.get("uuid") not in known)
 while True:
-    msg = todo.get()
+    msg = later.pop() if later else todo.get()
     n += 1
     text, ident = msg["message"]["content"], msg.get("uuid")
     if ident in known and not older:
@@ -101,27 +105,40 @@ while True:
     if text == "interrupted":
         of(msg, "cancelled")
         continue
-    known.add(ident)
-    with open(path, "a") as f:
-        f.write(json.dumps([os.getpid(), text, ident]) + "\n")
+    # What waits by now goes into the same turn, as one line with the uuid of the last.
+    turn = [msg]
+    while joins(msg) and not later and not todo.empty():
+        more = todo.get()
+        if joins(more):
+            turn.append(more)
+            of(more, "started")
+        else:
+            later.append(more)
+    for one in turn:
+        known.add(one.get("uuid"))
+        with open(path, "a") as f:
+            f.write(json.dumps([os.getpid(), one["message"]["content"], one.get("uuid")]) + "\n")
     say(type="system", subtype="init", session_id=session, model="bench-model",
         permissionMode="default")
     if text != "blocked":
         with open(file, "a") as f:
-            f.write(json.dumps({"type": "user", "uuid": ident}, separators=(",", ":")) + "\n")
-        echo(msg)
+            f.write(json.dumps({"type": "user", "uuid": turn[-1].get("uuid")}, separators=(",", ":")) + "\n")
+        for one in turn:
+            echo(one)
         if text == "crash":
             os._exit(1)
-        if stop.wait(5 if "slow" in text else 0.1):
+        if stop.wait(5 if any("slow" in one["message"]["content"] for one in turn) else 0.1):
             with open(os.path.join(HERE, "cut.jsonl"), "a") as f:
-                f.write(json.dumps(text) + "\n")
+                f.writelines(json.dumps(one["message"]["content"]) + "\n" for one in turn)
             say(type="result", subtype="error_during_execution", is_error=True)
-            of(msg, "completed")
+            for one in turn:
+                of(one, "completed")
             continue
         say(type="assistant", message={"id": f"msg-{os.getpid()}-{n}", "role": "assistant",
             "content": [{"type": "text", "text": "done"}]})
     say(type="result", subtype="success", is_error=False, result="done")
-    of(msg, "completed")
+    for one in turn:
+        of(one, "completed")
 """
 BATCH = 32 * 1024
 failed = 0

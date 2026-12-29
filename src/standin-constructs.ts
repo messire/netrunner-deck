@@ -26,13 +26,13 @@ export function constructsScene(kind: string) {
       bot("bot-3", "Release Tracker", { kind: "interval", every_s: 3600 }, { desired: "paused", state: "paused", next_ms: null, last_run: { at_ms: ago(7300), ms: 900, ok: true, reason: null, kind: "check", events: 1 } }),
     ],
     vps: [
-      bot("bot-1", "Wallet PR Reviewer", min(1), { about: "Reviews every new revision of the pull requests in acme/wallet", version: 2, last_version: 3 }),
+      bot("bot-1", "Shop PR Reviewer", min(1), { about: "Reviews every new revision of the pull requests in acme/shop", version: 2, last_version: 3 }),
       bot("bot-4", "Log Watcher", min(5), { state: "failed", reason: "Connection timeout", failures: 5, next_ms: null, last_run: { at_ms: ago(200), ms: 30000, ok: false, reason: "Connection timeout", kind: "check", events: 0 } }),
     ],
   };
   if (kind === "asks") {
     nodes.local.push(bot("bot-5", "Issue Sorter", { kind: "cron", cron: "0 9 * * 1-5", tz: "Europe/Belgrade" }, { state: "stopped", desired: "stopped", tested: false, last_run: null, asks: [{ version: 1, wants: ["network", "github.label in acme/app", "secret github"] }] }));
-    Object.assign(nodes.vps[0], { attention: 1, pending: 1, events: [{ key: "acme/wallet#12@9f3c2e1:review", target: "acme/wallet", at_ms: ago(400), stage: "unknown", attempts: 5, error: "the write took longer than 120 s", due_ms: null, yours: true }] });
+    Object.assign(nodes.vps[0], { attention: 1, pending: 1, events: [{ key: "acme/shop#12@9f3c2e1:review", target: "acme/shop", at_ms: ago(400), stage: "unknown", attempts: 5, error: "the write took longer than 120 s", due_ms: null, yours: true }] });
   }
   if (kind === "whole") nodes.vps.push(bot("bot-6", "PR Review Bot", min(1), { about: "Answers review requests in #team", workspace: "/home/me/project", state: "stopped", desired: "stopped", tested: false, last_run: null, next_ms: null, ai_per_day: 1440, asks: [{ version: 1, wants: ["Claude Code with every tool and connector in /home/me/project", "1440 AI calls a day"] }] }));
   const kinds = kind.split(","), life = lifeScene(kinds, nodes, bot);
@@ -74,13 +74,13 @@ export function constructsScene(kind: string) {
     if (!x) throw new Error(`there is no bot ${p.id} on this node`);
     // Long enough to see that a button waits for its answer.
     await new Promise((r) => setTimeout(r, 250));
-    const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/wallet" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
+    const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/shop" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
     Object.assign(spec, x.spec);
     if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/review", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
     switch (m) {
       case "history": return { runs: x.last_run ? [
         { n: 9, ...x.last_run, ai: 0, times: x.last_run.ok ? 14 : 1, version: x.version, log: x.last_run.ok ? "" : "socket: timed out after 30 s\nretrying is up to the node" },
-        { n: 8, at_ms: ago(900), ms: 21400, kind: "work", ok: true, events: 1, ai: 1, times: 1, version: x.version, notes: ["acme/wallet#12@77ab01c:review: written to acme/wallet"] },
+        { n: 8, at_ms: ago(900), ms: 21400, kind: "work", ok: true, events: 1, ai: 1, times: 1, version: x.version, notes: ["acme/shop#12@77ab01c:review: written to acme/shop"] },
       ] : [] };
       case "files": return { version: 1, files: {}, spec };
       case "pause": x.desired = x.state = "paused"; x.listening = x.next_ms = null; break;

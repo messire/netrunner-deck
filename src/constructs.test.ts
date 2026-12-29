@@ -20,7 +20,7 @@ import { wording } from "./lexicon/copy";
 import { aimAt, brokenOf, callText, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
-  id: "bot-1", name: "Wallet PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
+  id: "bot-1", name: "Shop PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
   reason: null, waiting: null, running: null, listening: null, next_ms: null, last_ok_ms: null, failures: 0, last_run: { at_ms: 88_000, ms: 5, ok: true, reason: null, kind: "check", events: 0 },
   pending: 0, attention: 0, asks: [], ai_today: 0, ai_total: 0, ai_per_day: 50, trial: "ok", tested: true, leaving: null, arriving: false, ...o,
 });
