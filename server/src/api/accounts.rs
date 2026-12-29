@@ -128,7 +128,6 @@ pub(crate) fn provider_accounts() -> Result<Vec<Account>, String> {
 
 /// The account a program names by its e-mail, by the id that stands in
 /// policies; `None`: not known, or two have it.
-#[allow(dead_code)] // Called where `deck.providers.*` is answered.
 pub(crate) fn account_id(provider: &str, email: &str) -> Option<String> {
     match provider {
         provider::CLAUDE => accounts().id_of(email),
@@ -144,7 +143,6 @@ pub(crate) type Run<'a> = &'a dyn Fn(&Ask, Option<&Path>) -> Result<Ran, String>
 /// A look at the program of a provider whose accounts are kept here; what it
 /// shows of each account is kept. The answer is that of the account new
 /// sessions take.
-#[allow(dead_code)] // Called where `deck.providers.*` is answered.
 pub(crate) fn look(provider: &str, program: &Path, run: Run) -> Option<Probe> {
     let probe = |home: Option<PathBuf>| {
         let run = |ask: &Ask| run(ask, home.as_deref());
@@ -282,7 +280,6 @@ fn seen_of(probe: &Probe, limits: &codex::Limits) -> slots::Seen {
 
 /// A session on this account of another provider than Claude was refused at its
 /// limit; Claude's go to [`limit_reached`].
-#[allow(dead_code)] // The host's track calls it.
 pub(crate) fn provider_limit(account: &str, until_ms: Option<u64>) {
     if account == GOOGLE {
         // (Until the next look: when it is over it does not say.)
@@ -299,7 +296,6 @@ pub(crate) fn provider_limit(account: &str, until_ms: Option<u64>) {
 /// `f` ends the programs that may not work under the account it is given,
 /// before the machine's login becomes that account; if it fails, the login
 /// stays. It must not ask for the accounts: they are locked meanwhile.
-#[allow(dead_code)] // The host's track sets it.
 pub(crate) fn before_login_changes(f: fn(&str) -> Result<(), String>) {
     accounts().before_login_changes(Box::new(f));
 }
@@ -329,7 +325,6 @@ fn tell_news() {
 }
 
 /// `deck.providers.accounts`, `.signin.*` and `.signout`.
-#[allow(dead_code)] // Called where `deck.providers.*` is answered.
 pub(crate) fn provider_method(method: &str, params: &Value) -> Result<Value, Refused> {
     let text = |key: &str| {
         let value = params.get(key).and_then(Value::as_str);

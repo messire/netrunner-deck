@@ -40,7 +40,7 @@ use deck_agent::echoes::{Next, Sends};
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
 use deck_agent::provider::{
-    self, asks, catalog, claude, session, Adapter, Call, Launch, Start, Step, CLAUDE,
+    self, asks, catalog, claude, session, Adapter, Call, KitFiles, Launch, Start, Step, CLAUDE,
 };
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use deck_work::files::FileTasks;
@@ -226,6 +226,8 @@ struct Work {
     task: String,
     n: u32,
     token: Fence,
+    /// What it gets of the harness; `None`: all, as ever.
+    kit: Option<KitFiles>,
     /// On Windows its processes live no longer than this.
     tree: Arc<Tree>,
 }
@@ -860,6 +862,7 @@ impl Host {
             task: task.into(),
             n,
             token: Fence(word("token").unwrap_or_default().into()),
+            kit: serde_json::from_value(said["kit"].clone()).unwrap_or_default(),
             tree: Arc::new(Tree::of(&data, task, &attempt)),
         });
         drop(work);
@@ -1963,7 +1966,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         }
         .map(Into::into),
         bound: host.gate().is_bound(),
-        kit: None,
+        kit: host.work().as_ref().and_then(|w| w.kit.clone()),
         args,
     }
 }

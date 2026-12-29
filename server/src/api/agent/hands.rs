@@ -5,9 +5,12 @@
 //!
 //! `deck.agent.attempt {pane_id}`, asked by a host each time before it starts
 //! a program → `null` (no task works here), or `{task, n, token, session,
-//! provider, model, rests}`; `rests`: that attempt is over and the next one
-//! has not begun, so nothing runs.
+//! provider, account, model, kit, rests}`; `rests`: that attempt is over and the
+//! next one has not begun, so nothing runs.
 
+use deck_agent::provider::KitFiles;
+use deck_constructs::turn::At;
+use deck_work::kit;
 use deck_work::task::{Attempt, Task};
 use deck_work::tree::{Left, Tree};
 use deck_work::wait::Hands;
@@ -28,10 +31,60 @@ pub(super) fn attempt(pane: &str) -> Reply {
     let Some((task, a)) = crate::api::task::of_pane(pane)? else {
         return Ok(Value::Null);
     };
+    let kit = match std::fs::read(kit_file(&task.id, a.n)) {
+        Ok(text) => serde_json::from_slice(&text).unwrap_or_default(),
+        // [`Hands::start`] is about to write it.
+        Err(_) if takes_kit(&a) && task.at == At::Starting => {
+            return Err(("not_ready", "its kit is not there yet".into()))
+        }
+        Err(_) => Value::Null,
+    };
     Ok(
-        json!({ "task": task, "n": a.n, "token": a.token.0, "session": a.session,
-        "provider": a.provider, "account": a.account, "model": a.model, "rests": a.ended_ms.is_some() }),
+        json!({ "task": task.id, "n": a.n, "token": a.token.0, "session": a.session,
+        "provider": a.provider, "account": a.account, "model": a.model, "kit": kit, "rests": a.ended_ms.is_some() }),
     )
+}
+
+/// Whether Claude takes one instead of the whole harness is not measured yet.
+fn takes_kit(a: &Attempt) -> bool {
+    a.provider != deck_agent::provider::CLAUDE
+}
+
+/// How the attempt's program takes its kit, beside the kit itself.
+fn kit_file(id: &str, n: u32) -> std::path::PathBuf {
+    let attempt = deck_work::task::attempt_id(id, n);
+    kit::folder(&crate::session::data_dir(), &attempt).join("start.json")
+}
+
+/// The kit of an attempt that is about to start. One that cannot be had is
+/// said to the session, not left out in silence.
+fn make_kit(task: &Task, a: &Attempt) -> Result<(), String> {
+    let role = a.role.as_ref().map(|role| {
+        let shown = crate::api::role::answer("show", &json!({ "id": role.id }));
+        let shown = shown.map_err(|(_, why)| why)?;
+        serde_json::from_value::<deck_catalog::store::RoleShow>(shown).map_err(|e| e.to_string())
+    });
+    let made = role.transpose().and_then(|role| {
+        let role = role.as_ref().map(|r| &r.resolved);
+        crate::api::harness::kit_for(task, a.n, &a.provider, a.model.as_deref(), role)
+    });
+    let files = made.map(|(_, files)| files).unwrap_or_else(|why| {
+        tracing::warn!(task = %task.id, %why, "an attempt without its kit");
+        KitFiles {
+            instructions: Some(format!(
+                "What this task was to be given is not there: {why}"
+            )),
+            ..KitFiles::default()
+        }
+    });
+    let file = kit_file(&task.id, a.n);
+    let write = || {
+        std::fs::create_dir_all(file.with_file_name(""))?;
+        let new = file.with_extension("new");
+        std::fs::write(&new, json!(files).to_string())?;
+        std::fs::rename(new, &file)
+    };
+    write().map_err(|e| format!("{}: {e}", file.display()))
 }
 
 /// An answer that no provider's own program gives, so for Claude it is none:
@@ -53,12 +106,13 @@ pub(super) fn refused(pane: &str, fault: &'static str, until: Option<u64>, sessi
         return;
     };
     let tell = move || match crate::api::task::of_pane(&pane) {
-        Ok(Some((id, a))) if is_its(&a, &session) => {
-            let said = crate::api::task::stopped(&id, a.n, fault, until);
+        Ok(Some((task, a))) if is_its(&a, &session) => {
+            let id = &task.id;
+            let said = crate::api::task::stopped(id, a.n, fault, until);
             if let Err((_, why)) = said {
                 tracing::warn!(task = %id, %why, "a refused attempt");
             }
-            Panes.end_attempt(&id, &a);
+            Panes.end_attempt(id, &a);
         }
         _ => {}
     };
@@ -86,6 +140,17 @@ fn is_up(pane: &str, session: &str) -> bool {
 
 impl Panes {
     fn end_attempt(&self, id: &str, a: &Attempt) -> Left {
+        let left = self.end_programs(id, a);
+        if left == Left::Gone {
+            let run = deck_work::task::attempt_id(id, a.n);
+            if let Err(err) = kit::clear(&crate::session::data_dir(), &run) {
+                tracing::warn!(%run, %err, "the kit of an attempt stays");
+            }
+        }
+        left
+    }
+
+    fn end_programs(&self, id: &str, a: &Attempt) -> Left {
         // (Without a host its program went with it, or is ended below.)
         let _ = tell_host(&a.pane, id, a.n, true);
         let tree = Tree::of(&crate::session::data_dir(), id, a);
@@ -119,6 +184,9 @@ impl Hands for Panes {
 
     fn start(&self, task: &Task) -> Result<(), String> {
         let a = task.attempt.as_ref().ok_or("it has no attempt")?;
+        if takes_kit(a) {
+            make_kit(task, a)?;
+        }
         let begun = Instant::now();
         while !is_up(&a.pane, &a.session) {
             // A new pane's host asks by itself; the one that is there waits for this.
