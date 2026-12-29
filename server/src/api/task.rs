@@ -7,19 +7,23 @@
 //! says `"tasks": true`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use deck_accounts::provider_accounts as accounts;
 use deck_agent::provider::{self as provider, catalog};
-use deck_constructs::book::{Answer as Said, Book, List as Holds};
+use deck_constructs::book::{Answer as Said, Book, List as Holds, Subject};
 use deck_constructs::engine::Engine;
+use deck_constructs::turn::At;
 use deck_work::brief::{self, Of};
-use deck_work::desk::{By, Desk};
+use deck_work::desk::{there, By, Desk};
 use deck_work::files::FileTasks;
 use deck_work::plan::Plan;
 use deck_work::policy::{Policy, What, Who};
 use deck_work::route::{self, Candidate, Choice};
-use deck_work::task::{Attempt, EffectSaid, Handover, List, Note, Open, RoleRef, Task, Tasks};
+use deck_work::task::{
+    Attempt, EffectSaid, Fence, Handover, List, Note, Open, RoleRef, Task, Tasks,
+};
 use deck_work::tree::{Left, Tree};
 use deck_work::wait::{self, Hands, Node, Rests};
 use serde::de::DeserializeOwned;
@@ -30,20 +34,18 @@ use super::opt_in::{unknown, Refused};
 /// Who starts and ends the programs of attempts: set once by the pane's side.
 /// Until then no task begins by itself, and none changes hands.
 pub(crate) static HANDS: OnceLock<&'static dyn Hands> = OnceLock::new();
-/// The holds of tasks, once there is a book of them.
-pub(crate) static BOOK: OnceLock<&'static dyn Book> = OnceLock::new();
 /// An account, a login, a limit or the policy changed: whoever waits for one
 /// is looked at again, once.
 pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
 
-fn on() -> bool {
+pub(crate) fn on() -> bool {
     let path = crate::config::config_dir().join("orchestra.json");
     deck_work::tasks_on(std::fs::read_to_string(path).ok().as_deref())
 }
 
 /// The tasks of this server. An error is said each time and tried again.
 fn files() -> Result<&'static FileTasks, Refused> {
-    static FILES: OnceLock<FileTasks> = OnceLock::new();
+    static FILES: OnceLock<Arc<FileTasks>> = OnceLock::new();
     if let Some(files) = FILES.get() {
         return Ok(files);
     }
@@ -52,7 +54,10 @@ fn files() -> Result<&'static FileTasks, Refused> {
     for (path, why) in files.broken() {
         tracing::warn!(path = %path.display(), %why, "a task that cannot be read");
     }
-    Ok(FILES.get_or_init(|| files))
+    let files = FILES.get_or_init(|| Arc::new(files));
+    // Their rules limit what their attempts do.
+    super::policy::tasks_are(files.clone());
+    Ok(files)
 }
 
 /// One change at a time: what is read stays true until it is written.
@@ -73,17 +78,32 @@ fn desk() -> Result<Desk<'static>, Refused> {
     };
     // Not before there is a ledger to tell.
     if engine.is_some() && !LOADED.swap(true, Ordering::Relaxed) {
-        let runs = |t: &Task| match tree(t)?.look() {
-            Left::Gone => Some(false),
-            Left::Runs(_) => Some(true),
-            Left::CannotTell(_) => None,
-        };
-        if let Err(e) = desk.loaded(runs) {
+        if let Err(e) = desk.loaded(|t| there(&tree(t)?.look(), late())) {
             LOADED.store(false, Ordering::Relaxed);
             return Err(e);
         }
     }
     Ok(desk)
+}
+
+/// So long the hosts of before have to come back with their programs.
+fn late() -> bool {
+    static SINCE: OnceLock<Instant> = OnceLock::new();
+    SINCE.get_or_init(Instant::now).elapsed() >= Duration::from_secs(60)
+}
+
+/// The attempts of before the server, until all are known: those to start once more.
+fn before() -> Result<Vec<Task>, Refused> {
+    static KNOWN: AtomicBool = AtomicBool::new(false);
+    if KNOWN.load(Ordering::Relaxed) {
+        return Ok(Vec::new());
+    }
+    let _alone = alone();
+    let desk = desk()?;
+    let last = late();
+    let untold = desk.loaded(|t| there(&tree(t)?.look(), last))?;
+    KNOWN.store(last, Ordering::Relaxed);
+    Ok(untold)
 }
 
 /// The tasks that are not over, for the ledger's size; `None`: not known.
@@ -97,9 +117,8 @@ pub(crate) fn open_ids() -> Option<std::collections::HashSet<String>> {
     Some(all.map(|t| t.id).collect())
 }
 
-/// Until `api/policy.rs` reads the file: there is none, and nothing is limited.
 fn policy() -> &'static dyn Policy {
-    &deck_work::fake::Allows
+    &super::policy::Now
 }
 
 fn read<T: DeserializeOwned>(params: &Value) -> Result<T, Refused> {
@@ -188,8 +207,61 @@ fn open(params: &Value, by: &By) -> Result<Task, Refused> {
     // It asks the registry: before anything is locked.
     let first = o.here.then(|| here(by.pane.as_deref())).transpose()?;
     let class = o.cwd.as_deref().and_then(|c| policy().class_of(c));
+    let task = {
+        let _alone = alone();
+        desk()?.open(&o, by, first, class, None)?
+    };
+    if let Some(a) = task.attempt.as_ref().filter(|a| a.unmarked) {
+        // Once it is idle its program starts again, under a mark.
+        let _ = super::construct::ask_self("deck.agent.restart", json!({ "pane_id": a.pane }));
+    }
+    Ok(task)
+}
+
+/// The attempts of before may call something as soon as the server is up.
+pub(crate) fn start() {
+    if let (true, Err((_, why))) = (on(), files()) {
+        tracing::warn!(%why, "the tasks cannot be read");
+    }
+    late();
+    if on() {
+        super::accounts::on_news(|| NEWS.store(true, Ordering::Relaxed));
+    }
+}
+
+/// The open task that `pane` works on, for its host, which is about to start
+/// its program: one that had no mark has one from now on.
+pub(crate) fn of_pane(pane: &str) -> Result<Option<(String, Attempt)>, Refused> {
+    if !on() {
+        return Ok(None);
+    }
     let _alone = alone();
-    desk()?.open(&o, by, first, class, None)
+    let desk = desk()?;
+    let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+    let its = |t: &Task| {
+        t.attempt
+            .as_ref()
+            .filter(|a| a.pane == pane)
+            .map(|a| a.since_ms)
+    };
+    let open = all.into_iter().filter(|t| !t.at.over());
+    let Some(mut task) = open.filter(|t| its(t).is_some()).max_by_key(its) else {
+        return Ok(None);
+    };
+    let bare = |a: &&mut Attempt| a.unmarked && a.ended_ms.is_none();
+    if let Some(a) = task.attempt.as_mut().filter(bare) {
+        (a.unmarked, a.token) = (false, Fence::new());
+        task = desk.put(&task)?;
+    }
+    Ok(task.attempt.map(|a| (task.id, a)))
+}
+
+/// The pane that works on the task above. (Not locked: it is asked for while
+/// the tasks are.)
+pub(crate) fn pane_above(task: &Task) -> Option<String> {
+    let above = files().ok()?.get(task.parent.as_ref()?).ok()?;
+    let a = above.attempt.filter(|a| a.ended_ms.is_none())?;
+    Some(a.pane).filter(|p| !p.is_empty())
 }
 
 // ---- whose turn it is ----
@@ -303,19 +375,7 @@ impl Node for Here {
     }
 
     fn role(&self, task: &Task) -> Result<Option<(RoleRef, Vec<String>)>, String> {
-        let Some(id) = &task.role else {
-            return Ok(None);
-        };
-        let shown = super::role::answer("show", &json!({ "id": id })).map_err(|(_, why)| why)?;
-        let shown: deck_catalog::store::RoleShow =
-            serde_json::from_value(shown).map_err(|e| e.to_string())?;
-        let r = shown.resolved;
-        let role = RoleRef {
-            id: r.id,
-            version: r.version,
-            hash: r.hash,
-        };
-        Ok(Some((role, r.role.prefer)))
+        super::learn::role_for(task)
     }
 
     fn spent(&self, task: &Task) -> u64 {
@@ -342,7 +402,9 @@ impl Node for Here {
 
     fn pane(&self, task: &Task) -> Result<String, String> {
         match (&task.attempt, HANDS.get()) {
-            (Some(a), _) if !a.pane.is_empty() => Ok(a.pane.clone()),
+            (Some(a), _) if !a.pane.is_empty() && !super::agent::pane_gone(&a.pane) => {
+                Ok(a.pane.clone())
+            }
             (_, Some(hands)) => hands.pane(task),
             _ => Err("nobody starts programs here".into()),
         }
@@ -365,13 +427,16 @@ pub(crate) fn look(engine: &Engine) {
         return;
     };
     let now = deck_accounts::now_ms();
-    let news = NEWS.swap(false, Ordering::Relaxed);
+    let news = NEWS.swap(false, Ordering::Relaxed) | policy_changed();
     {
         let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
         if !news && now.abs_diff(*last) < 5_000 {
             return;
         }
         *last = now;
+    }
+    if let Err((_, why)) = closed(*hands) {
+        tracing::warn!(%why, "attempts without a pane");
     }
     let begun = {
         let _alone = alone();
@@ -389,22 +454,201 @@ pub(crate) fn look(engine: &Engine) {
     if let Err((_, why)) = tell() {
         tracing::warn!(%why, "steps that need a look");
     }
-    for task in turn.begun {
+    if let Err((_, why)) = ended() {
+        tracing::warn!(%why, "attempts that ended");
+    }
+    let untold = before().unwrap_or_else(|(_, why)| {
+        tracing::warn!(%why, "attempts of before");
+        Vec::new()
+    });
+    // Its session has heard nothing yet, whatever was written down.
+    untold.iter().for_each(|t| drop(is_over(t, true)));
+    let again = untold.len();
+    for (i, task) in untold.into_iter().chain(turn.begun).enumerate() {
         let n = task.attempt.as_ref().map_or(0, |a| a.n);
-        let done = match hands.start(&task) {
+        answered(&task);
+        // One that runs already has its kit.
+        let kit = if i < again { Ok(()) } else { equip(&task) };
+        let done = match kit.and_then(|()| hands.start(&task)) {
             Ok(()) => {
                 let _alone = alone();
                 desk().and_then(|d| d.up(&task.id, n)).map(drop)
             }
             Err(why) => {
                 tracing::warn!(task = %task.id, %why, "an attempt did not start");
-                stopped(&task.id, n, "lost", None)
+                let pane = task.attempt.as_ref().map_or("", |a| &a.pane);
+                match super::agent::pane_gone(pane) {
+                    // That says nothing about who was to work there.
+                    true => cut(&task.id, n),
+                    false => stopped(&task.id, n, "lost", None),
+                }
             }
         };
         if let Err((_, why)) = done {
             tracing::warn!(task = %task.id, %why, "an attempt");
         }
     }
+}
+
+/// Not the contents: who waits for a decision is looked at again.
+fn policy_changed() -> bool {
+    static SEEN: Mutex<Option<String>> = Mutex::new(None);
+    let text = std::fs::read(crate::config::config_dir().join("policy.json"));
+    let now = deck_constructs::digest(&text.unwrap_or_default());
+    let mut seen = SEEN.lock().unwrap_or_else(PoisonError::into_inner);
+    seen.replace(now.clone())
+        .is_some_and(|before| before != now)
+}
+
+fn subject(task: &Task) -> Option<Subject> {
+    Some(Subject::Task {
+        task: task.id.clone(),
+        attempt: task.run()?,
+    })
+}
+
+fn is_over(task: &Task, cut: bool) -> Result<(), String> {
+    match subject(task) {
+        Some(s) => super::policy::holds()?.over(&s, cut),
+        None => Ok(()),
+    }
+}
+
+/// What ended since the last look gives back what it had: its copies of the
+/// kit, the grants it did not use; and what the user was asked is written down.
+fn ended() -> Result<(), Refused> {
+    static ENDS: Mutex<Option<wait::Ends>> = Mutex::new(None);
+    let book = super::policy::holds().map_err(|e| ("disk", e))?;
+    let (ends, over) = {
+        let _alone = alone();
+        let desk = desk()?;
+        book.open(None).iter().for_each(|h| desk.held_so(h));
+        let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+        let mut ends = ENDS.lock().unwrap_or_else(PoisonError::into_inner);
+        ends.get_or_insert_default().look(&all, desk.now)
+    };
+    let told = |what: Result<(), String>| {
+        if let Err(why) = what {
+            tracing::warn!(%why, "an attempt that ended");
+        }
+    };
+    for e in ends {
+        let attempt = deck_work::task::attempt_id(&e.task, e.n);
+        let data = crate::session::data_dir();
+        told(deck_work::kit::clear(&data, &attempt).map_err(|e| e.to_string()));
+        let task = e.task;
+        told(book.over(&Subject::Task { task, attempt }, e.cut));
+    }
+    over.iter().for_each(|t| told(book.withdraw(t)));
+    Ok(())
+}
+
+/// The user's answers that the brief of an attempt has, so that it can be read twice.
+static ANSWERS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
+
+/// Takes what the next session of a task has to hear of them.
+fn answered(task: &Task) {
+    let (Some(subject), Some(run)) = (subject(task), task.run()) else {
+        return;
+    };
+    let told = super::policy::holds().map(|b| b.told(&subject));
+    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(told) = told.ok().filter(|t| !t.is_empty()) {
+        answers.push((run, told));
+    }
+}
+
+/// The kit of an attempt that is about to start, where its program finds it.
+fn equip(task: &Task) -> Result<(), String> {
+    let a = task.attempt.as_ref().ok_or("it has no attempt")?;
+    // The version it began with, on trial or not.
+    let role = a.role.as_ref().map(|r| {
+        let all = super::role::catalogue();
+        deck_catalog::resolve::resolved(all, &r.id, r.version).map_err(|e| e.to_string())
+    });
+    let role = role.transpose()?;
+    let kit = || {
+        let model = a.model.as_deref();
+        super::harness::kit_for(task, a.n, &a.provider, model, role.as_ref())
+    };
+    // An item may change between the choice and the copy: then it is chosen anew.
+    let (kit, files) = match kit().or_else(|_| kit()) {
+        Ok(kit) => kit,
+        // Without the role it is another worker; without the rest it is one with less.
+        Err(why) if role.is_some() => return Err(why),
+        Err(why) => {
+            tracing::warn!(task = %task.id, %why, "it starts without a kit");
+            return Ok(());
+        }
+    };
+    let text = serde_json::to_vec(&files).map_err(|e| e.to_string())?;
+    let path = files_of(&task.id, a.n);
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
+    let hash = deck_constructs::digest(json!(kit).to_string().as_bytes());
+    let _alone = alone();
+    let desk = desk().map_err(|(_, why)| why)?;
+    let given = desk.given(&task.id, a.n, &hash);
+    given.map(drop).map_err(|(_, why)| why)
+}
+
+fn files_of(task: &str, n: u32) -> std::path::PathBuf {
+    let attempt = deck_work::task::attempt_id(task, n);
+    deck_work::kit::folder(&crate::session::data_dir(), &attempt).join("files.json")
+}
+
+/// The kit of attempt `n` as its program takes it.
+#[allow(dead_code)] // The pane's host asks for it when it starts the program.
+pub(crate) fn kit_files(task: &str, n: u32) -> Option<provider::KitFiles> {
+    serde_json::from_slice(&std::fs::read(files_of(task, n)).ok()?).ok()
+}
+
+/// May this role be given in this task or its steps? One that an agent made counts in the task it was
+/// made in, and in the steps of that.
+fn assigned(id: &str, task: &Task) -> Result<deck_catalog::item::Resolved, String> {
+    let project = super::harness::key_of(&task.cwd);
+    let mut of = task.id.as_str();
+    loop {
+        let role = super::role::catalogue();
+        let found = deck_catalog::resolve::assign(role, id, Some(of), project.as_deref());
+        match (found, of.rsplit_once('/')) {
+            (Err(_), Some((up, _))) => of = up,
+            (found, _) => return found.map_err(|e| e.to_string()),
+        }
+    }
+}
+
+fn cut(id: &str, n: u32) -> Result<(), Refused> {
+    let _alone = alone();
+    desk()?.cut(id, n, "its tab was closed", None).map(drop)
+}
+
+/// Attempts whose tab was closed do not work any more, and give their place
+/// back. Seen twice: a server that just started may not have all its panes.
+fn closed(hands: &dyn Hands) -> Result<(), Refused> {
+    static GONE: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+    let all = {
+        let _alone = alone();
+        let all = desk()?.tasks.all();
+        all.map_err(deck_work::desk::refused)?
+    };
+    let works = |t: &Task| {
+        let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
+        let open = !t.at.over() && t.at != deck_work::task::At::Starting && !a.pane.is_empty();
+        (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
+    };
+    let now: Vec<_> = all.iter().filter_map(works).collect();
+    let before = {
+        let mut gone = GONE.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *gone, now.clone())
+    };
+    for t in &all {
+        let its = |(id, _): &&(String, u32)| *id == t.id;
+        if let Some((id, n)) = now.iter().find(its).filter(|g| before.contains(g)) {
+            cut(id, *n)?;
+            hands.end(t);
+        }
+    }
+    Ok(())
 }
 
 /// Whoever made a plan hears of its steps the way they hear of their workers.
@@ -445,7 +689,9 @@ fn seen(desk: &Desk, by: &By, params: &Value) -> Result<Task, Refused> {
 
 /// What waits for the user, a line each.
 fn waiting(task: &str) -> Vec<String> {
-    let open = BOOK.get().map(|b| b.open(Some(task))).unwrap_or_default();
+    let open = super::policy::holds()
+        .map(|b| b.open(Some(task)))
+        .unwrap_or_default();
     let line = |h: deck_constructs::book::Shown| match h.call["question"].as_str() {
         Some(q) => format!("{}: {q}", h.id),
         None => format!("{} ({}): {}", h.id, h.rule, h.risk),
@@ -475,10 +721,24 @@ fn told(desk: &Desk, id: &str) -> Result<String, Refused> {
         above.push(t);
     }
     let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+    let of = desk.reviewed(&task)?;
+    let review = of.map(|of| {
+        let folder = std::path::Path::new(of.worktree.as_ref().unwrap_or(&of.cwd));
+        deck_work::review::told(&of, &deck_work::review::tree(folder))
+    });
     let of = Of {
+        review,
         above: &above,
         children: &children,
-        holds: waiting(id),
+        holds: {
+            let answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+            let its = answers
+                .iter()
+                .filter(|(run, _)| Some(run) == task.run().as_ref());
+            its.flat_map(|(_, l)| l.clone())
+                .chain(waiting(id))
+                .collect()
+        },
         now: Some(brief::look(std::path::Path::new(folder))),
     };
     Ok(brief::brief(desk.ledger, &task, of))
@@ -534,14 +794,28 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             let _alone = alone();
             desk()?.effect(&read::<EffectSaid>(params)?, &by)?
         }
+        "review" => {
+            let said: deck_work::review::Said = read(params)?;
+            let task = {
+                let _alone = alone();
+                desk()?.get(&said.id)?
+            };
+            // It may take a while: nobody waits for it.
+            let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+            let now = deck_work::review::tree(std::path::Path::new(folder));
+            let now = now.map_err(|e| ("not_ready", e))?;
+            let _alone = alone();
+            desk()?.review(said, &by, &now)?
+        }
         "plan" => {
             let plan: Plan = read(&params["plan"])?;
             let rev = params["rev"].as_u64();
             let rev = rev.ok_or(("invalid_params", "rev is required".to_string()))?;
-            let role = |id: &str| {
-                let shown = super::role::answer("show", &json!({ "id": id }));
-                shown.map(drop).map_err(|(_, why)| why)
+            let of = {
+                let _alone = alone();
+                desk()?.get(id(params)?)?
             };
+            let role = |role: &str| assigned(role, &of).map(drop);
             let _alone = alone();
             desk()?.plan(id(params)?, rev, plan, &by, &role)?
         }
@@ -580,7 +854,7 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             return Ok(json!(kit(&seen(&desk()?, &by, params)?)));
         }
         "holds" | "hold.answer" => {
-            let book = BOOK.get().ok_or_else(|| unknown("deck.task.", method))?;
+            let book = super::policy::holds().map_err(|e| ("disk", e))?;
             let task = {
                 let _alone = alone();
                 seen(&desk()?, &by, params)?
@@ -593,8 +867,27 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
                     return Err(("not_found", format!("the task asks nothing under {hold}")));
                 }
                 let seq = params["seq"].as_u64().unwrap_or(0);
-                book.answer(hold, seq, &said, deck_accounts::now_ms())
-                    .map_err(|e| ("conflict", e))?;
+                let shown = book.answer(hold, seq, &said, deck_accounts::now_ms());
+                let shown = shown.map_err(|e| ("conflict", e))?;
+                {
+                    let _alone = alone();
+                    desk()?.held_so(&shown);
+                }
+                // To the session that works on it now, else with the next brief.
+                let live = task.attempt.as_ref().filter(|a| a.ended_ms.is_none());
+                let live = live.filter(|_| task.at == At::Running);
+                if let (Some(a), Some(subject)) = (live, subject(&task)) {
+                    let text = book.told(&subject).join("\n");
+                    if !text.is_empty() {
+                        let id = format!("answer {}/{hold}/{seq}", task.id);
+                        let id = deck_agent::message_id(&id);
+                        let send =
+                            json!({ "pane_id": a.pane, "text": text, "uuid": id, "from": "agent" });
+                        if let Err(why) = super::construct::ask_self("deck.agent.send", send) {
+                            tracing::warn!(task = %task.id, %why, "the user's answer");
+                        }
+                    }
+                }
             }
             let holds = book.open(Some(&task.id));
             return Ok(json!(Holds { holds }));

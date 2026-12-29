@@ -299,6 +299,17 @@ fn it_changes_hands_three_times_an_hour_and_a_new_server_counts_on() {
         last = begun[0].1.clone();
         let d = desk(&tasks, now);
         let until = Some(now + 20 * MIN);
+        // Only where it was is used up at the next look.
+        for p in ["claude", "codex"] {
+            let used = n < 4 && p == last;
+            ways.set(p, |c| {
+                c.limit = if used {
+                    Limit::UsedUp { until_ms: until }
+                } else {
+                    Limit::HasRoom
+                }
+            });
+        }
         d.stopped(&mut rests, "t", n, "limit", until).unwrap();
         now += MIN;
         if n < 4 {
@@ -463,4 +474,41 @@ fn a_role_says_what_it_prefers_and_one_that_is_not_there_holds_the_task() {
     let role = tasks.get("a").unwrap().attempt.unwrap().role.unwrap();
     assert_eq!((role.id.as_str(), role.version), ("tester", 2));
     assert_eq!(tasks.get("b").unwrap().at, At::Held);
+}
+
+#[test]
+fn every_attempt_that_ended_is_seen_once() {
+    let task = |n: u32, live: bool, at: At| Task {
+        id: "t".into(),
+        at,
+        moved_ms: NOW,
+        attempt: Some(crate::task::Attempt {
+            n,
+            ended_ms: (!live).then_some(NOW),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let end = |n, cut| End {
+        task: "t".into(),
+        n,
+        cut,
+    };
+    let mut ends = Ends::default();
+    let mut look = |t: Task| ends.look(&[t], NOW);
+    assert_eq!(look(task(1, true, At::Running)), (vec![], vec![]));
+    // It ended and the next one began between two looks.
+    assert_eq!(
+        look(task(2, true, At::Starting)),
+        (vec![end(1, true)], vec![])
+    );
+    assert_eq!(look(task(2, true, At::Running)), (vec![], vec![]));
+    let done = (vec![end(2, false)], vec!["t".to_string()]);
+    assert_eq!(look(task(2, false, At::Done)), done);
+    assert_eq!(look(task(2, false, At::Done)), (vec![], vec![]));
+    // The next server: the last one once more, and not what is long over.
+    let mut next = Ends::default();
+    assert_eq!(next.look(&[task(2, false, At::Done)], NOW), done);
+    let old = Ends::default().look(&[task(2, false, At::Done)], NOW + 2 * LONG_OVER_MS);
+    assert_eq!(old, (vec![], vec![]));
 }

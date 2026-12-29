@@ -16,6 +16,8 @@ const USAGE: &str = r#"usage: deck-server task <command>
                                 "review"?:{"of":id,"required":bool}}],"limits":{"minutes","attempts","workers","tokens"}}
                                 limits: of the whole plan, but attempts: of each step. You hear of a step that is held
                                 or failed; it is not mended
+  review ID --tree TREE --verdict passed|changes|unable [--findings FILE]
+                                the word of the step that reviews ID; its `brief` says how
   route [ID]                    which provider and model it would go to now, and why no other
   kit [ID]                      what its last attempt got of the harness, and what is missing
   holds [ID]                    what of it waits for the user
@@ -30,7 +32,7 @@ const USAGE: &str = r#"usage: deck-server task <command>
 Without ID: the task this session works on. Prints JSON (brief: text)."#;
 
 /// Each takes a value; the second half are numbers.
-const WORDS: [&str; 11] = [
+const WORDS: [&str; 14] = [
     "--goal",
     "--id",
     "--cwd",
@@ -42,6 +44,9 @@ const WORDS: [&str; 11] = [
     "--role",
     "--to",
     "--why",
+    "--tree",
+    "--verdict",
+    "--findings",
 ];
 const NUMBERS: [&str; 6] = [
     "--priority",
@@ -99,6 +104,11 @@ fn call(method: &str, mut params: Map<String, Value>) -> Result<Value, String> {
     )
 }
 
+fn file_json(file: &str) -> Result<Value, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))
+}
+
 /// `<provider>` or `<provider>/<model>`
 fn choice(word: &str) -> Value {
     match word.split_once('/') {
@@ -143,14 +153,16 @@ fn answer(args: &[String]) -> Result<Value, String> {
             }
         }
         "list" => drop(more.insert("from_cwd".into(), json!(here()?))),
+        "review" => {
+            if let Some(file) = more.remove("findings") {
+                more.insert("findings".into(), file_json(file.as_str().unwrap_or(""))?);
+            }
+            more.insert("id".into(), json!(word(1, "ID")?));
+        }
         "handover" | "plan" => {
             let plan = command == "plan";
             if plan {
-                let file = word(1, "FILE")?;
-                let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
-                let plan: Value =
-                    serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
-                more.insert("plan".into(), plan);
+                more.insert("plan".into(), file_json(&word(1, "FILE")?)?);
             }
             let id = named(if plan { 2 } else { 1 }, &more)?;
             if !more.contains_key("rev") {

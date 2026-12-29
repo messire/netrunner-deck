@@ -104,6 +104,17 @@ pub fn check(plan: &Plan, task: &Task, role: &dyn Fn(&str) -> Result<(), String>
         if s.writes {
             say(own, "a review changes no files".into());
         }
+        let same = |o: &&Step| {
+            o.review
+                .as_ref()
+                .is_some_and(|o| o.required && o.of == r.of)
+        };
+        if r.required && plan.steps.iter().filter(same).count() > 1 {
+            say(
+                own,
+                format!("one step says whether {} is done, not two", r.of),
+            );
+        }
     }
     let round = circle(plan);
     if !round.is_empty() {

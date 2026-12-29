@@ -17,6 +17,7 @@ use crate::tree::Left;
 
 /// What an attempt left running is looked for again after this.
 const TREE_AGAIN_MS: u64 = 60_000;
+const TREE_SOON_MS: u64 = 5_000;
 
 /// What this crate cannot know by itself.
 pub trait Node {
@@ -88,6 +89,54 @@ pub trait Hands: Send + Sync {
     fn quiet_ms(&self, task: &Task) -> Option<u64> {
         let _ = task;
         None
+    }
+}
+
+/// Which attempts ended since the last look, however they did.
+#[derive(Default)]
+pub struct Ends(HashMap<String, (u32, bool)>);
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct End {
+    pub task: String,
+    pub n: u32,
+    /// Not in order: what it was told, the next one has to hear.
+    pub cut: bool,
+}
+
+/// What ended longer ago than this before the server started was seen by the one before.
+const LONG_OVER_MS: u64 = 24 * 3_600_000;
+
+impl Ends {
+    /// The attempts that ended, and the tasks that are over. After a restart the
+    /// last one of each once more.
+    pub fn look(&mut self, all: &[Task], now: u64) -> (Vec<End>, Vec<String>) {
+        let (mut ends, mut over) = (Vec::new(), Vec::new());
+        for t in all {
+            let last = t.attempt.as_ref().map_or(0, |a| {
+                let works = a.ended_ms.is_none();
+                a.n.saturating_sub(works.into())
+            });
+            let known = self.0.get(&t.id).copied();
+            let is = (last, t.at.over());
+            if known == Some(is) {
+                continue;
+            }
+            self.0.insert(t.id.clone(), is);
+            if known.is_none() && is.1 && t.moved_ms + LONG_OVER_MS < now {
+                continue;
+            }
+            let (had, was_over) = known.unwrap_or((last.saturating_sub(1), false));
+            ends.extend((had + 1..=last).map(|n| End {
+                task: t.id.clone(),
+                n,
+                cut: n < last || t.at != At::Done,
+            }));
+            if is.1 && !was_over {
+                over.push(t.id.clone());
+            }
+        }
+        (ends, over)
     }
 }
 
@@ -216,7 +265,7 @@ impl Desk<'_> {
         news: bool,
     ) -> Result<Turn, Refused> {
         let now = self.now;
-        let ended = self.steps(node)?;
+        let mut ended = self.steps(node)?;
         if news {
             rests.news()?;
         }
@@ -300,10 +349,14 @@ impl Desk<'_> {
                 None => Left::Gone,
             };
             if left != Left::Gone {
+                // Its attempt is over, so its program has to go; mostly that
+                // is a matter of seconds.
+                ended.push(t.clone());
+                let again = t.wait.as_ref().is_some_and(|w| w.on == On::Tree);
                 let wait = Wait {
                     on: On::Tree,
                     what: crate::desk::left_words(&left),
-                    until_ms: Some(now + TREE_AGAIN_MS),
+                    until_ms: Some(now + if again { TREE_AGAIN_MS } else { TREE_SOON_MS }),
                     looks: 0,
                 };
                 self.waits(&mut t, At::Held, wait)?;
@@ -404,6 +457,15 @@ impl Desk<'_> {
             kit: None,
             why,
         };
+        let mut t = t.clone();
+        if t.base.is_none() && t.attempt.is_none() {
+            let folder = Path::new(t.worktree.as_ref().unwrap_or(&t.cwd));
+            let head = crate::brief::git(folder, &["rev-parse", "HEAD"]);
+            t.base = head.map(|h| String::from_utf8_lossy(&h).trim().to_string());
+            if t.base.is_some() {
+                t = self.put(&t)?;
+            }
+        }
         self.begin(&t.id, t.rev, &start, &Left::Gone)
     }
 

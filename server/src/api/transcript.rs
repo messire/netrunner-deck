@@ -99,16 +99,19 @@ fn projects_dir() -> Option<PathBuf> {
 }
 
 /// `<projects>/<any dir>/<id>.jsonl`: the project directory name is a
-/// mangled cwd, so the file is found by its name.
+/// mangled cwd, so the file is found by its name. Else that of a session of
+/// another provider, which Deck keeps itself (ADR 0018).
 fn find(session_id: &str) -> Option<PathBuf> {
     if !looks_like_session_id(session_id) {
         return None;
     }
     let name = format!("{session_id}.jsonl");
-    std::fs::read_dir(projects_dir()?)
-        .ok()?
-        .flatten()
+    let projects = projects_dir().and_then(|d| std::fs::read_dir(d).ok());
+    let projects = projects.into_iter().flatten().flatten();
+    let own = super::socket_path().with_file_name("sessions").join(&name);
+    projects
         .map(|dir| dir.path().join(&name))
+        .chain([own])
         .find(|candidate| candidate.is_file())
 }
 

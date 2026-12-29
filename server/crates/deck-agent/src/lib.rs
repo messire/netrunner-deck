@@ -290,6 +290,9 @@ pub mod proto {
     }
 }
 
+/// Of a `deck_host` row: the account that [`Op::LoginChanges`] asked about.
+pub const ASKED: &str = "asked";
+
 /// One operation a client asks the host to perform (the server forwards
 /// these over the host's inbox, one JSON line each).
 #[derive(Debug, Clone, PartialEq)]
@@ -325,6 +328,20 @@ pub enum Op {
         text: String,
         images: Vec<proto::Image>,
         id: Option<String>,
+    },
+    /// The attempt `n` of a task in this pane (ADR 0018). `end`: its program
+    /// and all it started are ended, and none runs until the next attempt
+    /// begins. Else the host asks the server which one works here now.
+    Attempt {
+        task: String,
+        n: u32,
+        end: bool,
+    },
+    /// The machine's login is about to become `account`: a program that may
+    /// not go on under it ends now. Answered by a `deck_host` row with
+    /// [`ASKED`], when none runs that may not.
+    LoginChanges {
+        account: String,
     },
     /// Start `claude` again on the same conversation once it is idle (it
     /// reads the account's credentials only when it starts; the server asks
@@ -465,6 +482,14 @@ impl Op {
                     id,
                 })
             }
+            "attempt" => Ok(Op::Attempt {
+                task: text("task").ok_or("task is required")?,
+                n: params["n"].as_u64().ok_or("n is required")? as u32,
+                end: params["end"] == true,
+            }),
+            "login_changes" => Ok(Op::LoginChanges {
+                account: text("account").ok_or("account is required")?,
+            }),
             "restart" => Ok(Op::Restart),
             "upgrade" => Ok(Op::Upgrade),
             "leave" => Ok(Op::Leave {
@@ -506,6 +531,10 @@ impl Op {
             Op::Rewind { at, text, images, id } => {
                 json!({ "op": "rewind", "uuid": id, "at": at, "text": text, "images": images.iter().map(|i| json!({"media_type": i.media_type, "data": i.data})).collect::<Vec<_>>() })
             }
+            Op::Attempt { task, n, end } => {
+                json!({ "op": "attempt", "task": task, "n": n, "end": end })
+            }
+            Op::LoginChanges { account } => json!({ "op": "login_changes", "account": account }),
             Op::Restart => json!({ "op": "restart" }),
             Op::Upgrade => json!({ "op": "upgrade" }),
             Op::Leave { go_on, claude_ms } => {
@@ -579,6 +608,8 @@ impl Op {
             // The host handles these itself; nothing goes to `claude`.
             Op::Resume { .. }
             | Op::Rewind { .. }
+            | Op::Attempt { .. }
+            | Op::LoginChanges { .. }
             | Op::Restart
             | Op::Upgrade
             | Op::Leave { .. }
@@ -731,7 +762,7 @@ pub fn task_ended(msg: &Value) -> Option<&str> {
     ended.then(|| msg.get("task_id").and_then(Value::as_str))?
 }
 
-fn host_exited(msg: &Value) -> bool {
+pub fn host_exited(msg: &Value) -> bool {
     msg_type(msg) == "deck_host" && msg.get("state").and_then(Value::as_str) == Some("exited")
 }
 

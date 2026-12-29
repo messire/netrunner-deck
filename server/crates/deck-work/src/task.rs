@@ -72,6 +72,9 @@ pub struct Task {
     pub switches: Vec<Switch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// The commit it began on: what a reviewer compares with.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub base: Option<String>,
     /// So long its attempts worked, but for the one of now.
     #[serde(skip_serializing_if = "is_none")]
     pub worked_ms: u64,

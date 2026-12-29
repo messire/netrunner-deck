@@ -158,6 +158,7 @@ use crate::ipc::{
 };
 use crate::thread_spawn::{spawn_named, spawn_named_with};
 
+mod hands;
 pub(crate) mod leave;
 mod runs;
 mod watch;
@@ -207,8 +208,14 @@ struct Agent {
     idle_ms: u64,
     /// Stays when another host takes the pane.
     owed: Owed,
+    /// Whose program it is, if not Claude's.
+    provider: Option<String>,
     /// The account its `claude` runs on, for the limits it reports.
     login: Login,
+    /// The id of the account its program itself named, for the policy.
+    account: Option<String>,
+    /// The next login its host was asked about last, and answered.
+    asked: Option<String>,
     /// "continue"s sent in a row after turns that ended on an API or
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
@@ -233,6 +240,11 @@ struct Agent {
 }
 
 impl Agent {
+    /// It has a host, and that runs on the machine's Claude login.
+    fn is_claudes(&self) -> bool {
+        !self.epoch.is_empty() && self.provider.is_none()
+    }
+
     /// A different host process took the pane: start its stream afresh.
     fn adopt(&mut self, pane_id: &str, epoch: &str) {
         if self.epoch == epoch {
@@ -246,6 +258,8 @@ impl Agent {
         self.last_seq = None;
         self.not_yet = None;
         self.login = Login::default();
+        self.account = None;
+        self.provider = None;
         self.answered.clear();
         self.answers = Answers::default();
         self.echoes = Echoes::default();
@@ -330,7 +344,7 @@ impl Agent {
         let (info, by_bot) = (store.info(pane_id), store.started_by_bot(pane_id));
         drop(store);
         let owner = self.started_by.as_deref();
-        json!({
+        let mut v = json!({
             "pane_id": pane_id,
             "epoch": self.epoch,
             "connected": self.host_connected,
@@ -349,7 +363,11 @@ impl Agent {
             "failed": self.tracker.meter.turn_failed,
             "last_activity_ms": self.last_activity_ms,
             "meter": self.tracker.meter.to_json(self.tracker.model.as_deref()),
-        })
+        });
+        if let Some(provider) = &self.provider {
+            v["provider"] = json!(provider);
+        }
+        v
     }
 }
 
@@ -507,6 +525,13 @@ pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
     const READERS: usize = 3;
     links::start(running)?;
     crate::api::orchestra::start()?;
+    let _ = crate::api::task::HANDS.set(&hands::Panes);
+    crate::api::task::start();
+    crate::api::accounts::before_login_changes(login_changes);
+    crate::api::policy::host_is(crate::api::policy::Host {
+        program: hands::program,
+        raise: hands::raise,
+    });
     let (tx, rx) = mpsc::channel();
     if LOOKUPS.set(tx).is_err() {
         return Ok(());
@@ -708,7 +733,8 @@ fn answer(
                     .filter(|s| !s.is_empty())
                     .map(str::to_string);
                 let sent = params.get("sent_seq").and_then(Value::as_u64);
-                let link = (started_by, sent.unwrap_or(0));
+                let account = params.get("account").and_then(Value::as_str);
+                let link = (started_by, sent.unwrap_or(0), account.map(str::to_string));
                 return host(&id, &pane, &epoch, link, stream, slot);
             }
             None => missing("epoch"),
@@ -730,6 +756,7 @@ fn answer(
             let after = params.get("after_seq").and_then(Value::as_u64);
             return subscribe(&id, &pane, epoch.as_deref(), after, &mut stream, running);
         }
+        ("attempt", Some(pane)) => hands::attempt(&pane),
         (
             "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart",
             Some(pane),
@@ -1132,6 +1159,11 @@ fn admit(params: &Value) -> Reply {
         working_workers(&reg),
         crate::api::construct::overload,
     )
+}
+
+/// Whether the pane is closed. (Not if nobody can say.)
+pub(crate) fn pane_gone(pane: &str) -> bool {
+    runs::pane_gone(pane)
 }
 
 /// `deck.agent.adopt {pane_id, owner}`: that pane's session is `owner`'s
@@ -1570,8 +1602,48 @@ fn tell_user(reg: &mut HashMap<String, Agent>, pane_id: &str, text: &str) {
 /// machine's account changed; `claude` reads its login when it starts).
 pub(crate) fn restart_all() {
     let mut reg = registry();
-    for agent in reg.values_mut().filter(|a| !a.epoch.is_empty()) {
+    for agent in reg.values_mut().filter(|a| a.is_claudes()) {
         deliver(agent, &Op::Restart);
+    }
+}
+
+/// The machine's login is about to become `account`: every program that may not
+/// go on there ends first. `Err`: one cannot be asked, and the login stays.
+fn login_changes(account: &str) -> Result<(), String> {
+    // (The accounts are locked: nothing here asks for them.)
+    if crate::api::policy::book(None).off() && !crate::api::task::on() {
+        return Ok(());
+    }
+    let mut panes = Vec::new();
+    for (pane, agent) in registry().iter_mut() {
+        if !agent.is_claudes() || !agent.host_connected {
+            continue;
+        }
+        if !agent.host_current {
+            return Err("a chat is still on the version before, and cannot be asked whether it may go on under another account".into());
+        }
+        agent.asked = None;
+        let account = account.to_string();
+        deliver(agent, &Op::LoginChanges { account });
+        panes.push(pane.clone());
+    }
+    let begun = Instant::now();
+    loop {
+        {
+            let reg = registry();
+            // (One whose host went has no program.)
+            panes.retain(|p| {
+                reg.get(p)
+                    .is_some_and(|a| a.host_connected && a.asked.as_deref() != Some(account))
+            });
+        }
+        if panes.is_empty() {
+            return Ok(());
+        }
+        if begun.elapsed() > Duration::from_secs(5) {
+            return Err("a chat did not say whether it may go on under another account".into());
+        }
+        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -1584,7 +1656,7 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
     let mut continued = 0;
     // One look at them all: a limit reported meanwhile comes before it (its
     // turn is among the cut ones) or after it (`Login::left_behind`).
-    for agent in registry().values_mut().filter(|a| !a.epoch.is_empty()) {
+    for agent in registry().values_mut().filter(|a| a.is_claudes()) {
         agent.login.changed(by_auto_switch);
         let cut = agent.tracker.meter.limit_hit && !agent.owed.late;
         if by_auto_switch && cut && !agent.owed.continue_pending {
@@ -1798,7 +1870,7 @@ fn host(
     id: &str,
     pane_id: &str,
     epoch: &str,
-    (started_by, sent_seq): (Option<String>, u64),
+    (started_by, sent_seq, account): (Option<String>, u64, Option<String>),
     stream: LocalStream,
     slot: Option<Place>,
 ) -> io::Result<()> {
@@ -1813,6 +1885,8 @@ fn host(
         agent.host_connected = true;
         agent.linked_ms = now_ms();
         agent.login.linked(sent_seq);
+        // (Its program may have named it before this server was there.)
+        agent.account = account.or(agent.account.take());
         // Nothing to wait for if this server has all it sent before.
         let has_all = agent.gate.linked(sent_seq, agent.last_seq);
         // Who started it: said by a new worker's host, else known from the
@@ -2062,7 +2136,16 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     // turn the limit cut, once.
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
+    if let Some(account) = msg.get(deck_agent::ASKED).and_then(Value::as_str) {
+        agent.asked = Some(account.into());
+    }
+    if running || deck_agent::host_exited(&msg) {
+        agent.account = None;
+    } else if let Some(account) = msg.get("account_id") {
+        agent.account = account.as_str().map(str::to_string);
+    }
     if running {
+        agent.provider = msg["provider"].as_str().map(str::to_string);
         runs::came_up(pane_id, agent.tracker.session_id.as_deref());
     }
     if running && agent.owed.continue_pending {
@@ -2076,6 +2159,12 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     let refusal = ours
         .then(|| agent.login.observe(seq, &msg, &agent.tracker.meter))
         .flatten();
+    // (Those are of the machine's Claude login.)
+    let refusal = refusal.filter(|_| agent.provider.is_none());
+    let fault = hands::fault_of(&msg).filter(|_| ours);
+    let until = agent.tracker.meter.account_resets_at;
+    let until = until.map(|s| s.saturating_mul(1000));
+    let runs_on = agent.account.clone().filter(|_| agent.provider.is_some());
     // AUTO-SWITCH has already moved the machine: this turn goes on there.
     if ours && deck_agent::meter::limit_reached(&msg).is_some() && agent.login.left_behind() {
         agent.owed.continue_pending = true;
@@ -2110,6 +2199,12 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         pump_signals(reg);
     }
     drop(guard);
+    if let (Some(account), Some("limit")) = (&runs_on, fault) {
+        crate::api::accounts::provider_limit(account, until);
+    }
+    if let Some(fault) = fault {
+        hands::refused(pane_id, fault, until, msg["session_id"].as_str());
+    }
     if let Some(refusal) = refusal {
         crate::api::accounts::note_limit(refusal.account, refusal.until_ms);
     }

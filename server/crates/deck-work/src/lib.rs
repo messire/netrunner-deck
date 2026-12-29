@@ -10,6 +10,7 @@ pub mod desk;
 pub mod effects;
 pub mod fake;
 pub mod files;
+pub mod gate;
 pub mod kit;
 pub mod learn;
 pub mod plan;

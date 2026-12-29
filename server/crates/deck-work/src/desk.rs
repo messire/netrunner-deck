@@ -5,6 +5,7 @@
 //! A task goes on after a turn, a session and a server. Only its owner's word
 //! ends it. What an earlier attempt still says is kept as late and changes nothing.
 
+use deck_constructs::book::{Shown, Subject};
 use deck_constructs::ledger::{clean, note_as, Ledger, Record};
 use deck_constructs::turn::At;
 use serde_json::{json, Value};
@@ -377,14 +378,12 @@ impl Desk<'_> {
         if effects::again(effect) != effects::Again::AfterProof {
             return Err(("not_open", format!("{} has a clear end already", e.effect)));
         }
-        effect.state = if e.done {
-            effects::State::Done
-        } else {
-            effects::State::NotDone
+        let state = match e.done {
+            true => effects::State::Done,
+            false => effects::State::NotDone,
         };
-        effect.proof = Some(proof);
-        effect.ended_ms = Some(self.now);
-        task.effects_open.retain(|id| *id != e.effect);
+        let of = |known: &effects::Effect| known.id == e.effect;
+        effects::once::end(&mut task, state, Some(&proof), self.now, of);
         let waits = task.wait.as_ref().is_some_and(|w| w.on == On::Effect);
         if waits && task.effects_open.is_empty() {
             self.goes_on(&mut task);
@@ -447,8 +446,32 @@ impl Desk<'_> {
             return Err(("not_ready", why));
         }
         self.ends(&mut task);
-        self.moves(&mut task, At::Done, None);
         task.result = Some(result);
+        let user = self.is(&task, by)? == Is::User;
+        if let Some((up, step)) = self.in_plan(&task)?.filter(|_| !user) {
+            if step.review.is_some() {
+                let what = "say what you found: task review";
+                return Err(("not_ready", what.into()));
+            }
+            // With its yes it is done, and with its findings it goes on. A
+            // reviewer that was given up says neither.
+            let asked = crate::review::required(&up, &task);
+            let there = asked.filter(|s| {
+                let of = self.tasks.get(&format!("{}/{}", up.id, s.id));
+                !of.is_ok_and(|t| t.at == At::Cancelled)
+            });
+            if let Some(s) = there {
+                let wait = Wait {
+                    on: On::Review,
+                    what: format!("{} says whether it is done", s.id),
+                    until_ms: None,
+                    looks: 0,
+                };
+                self.moves(&mut task, At::Waiting, Some(wait));
+                return self.put(&task);
+            }
+        }
+        self.moves(&mut task, At::Done, None);
         self.put(&task)
     }
 
@@ -476,7 +499,12 @@ impl Desk<'_> {
     pub(crate) fn ends(&self, task: &mut Task) {
         if let Some(a) = task.attempt.as_mut().filter(|a| a.ended_ms.is_none()) {
             a.ended_ms = Some(self.now);
-            task.worked_ms += self.now.saturating_sub(a.since_ms);
+            let (n, since) = (a.n, a.since_ms);
+            // Of what it had begun outside nobody knows the end.
+            let run = attempt_id(&task.id, n);
+            let of = |e: &effects::Effect| e.state == effects::State::Begun && e.attempt == run;
+            effects::once::end(task, effects::State::Unknown, None, self.now, of);
+            task.worked_ms += self.now.saturating_sub(since);
         }
     }
 
@@ -537,7 +565,7 @@ impl Desk<'_> {
         let on = task.wait.as_ref().map(|w| w.on);
         let other = matches!(on, Some(On::Effect | On::Review | On::Steps));
         if matches!(task.at, At::Held | At::Waiting | At::Failed) && !other {
-            self.goes_on(&mut task);
+            self.again(&mut task)?;
             task = self.put(&task)?;
         }
         Ok(task)
@@ -614,11 +642,14 @@ impl Desk<'_> {
         self.moves(task, At::Held, Some(wait));
     }
 
-    /// At the start of the server. `runs`: is this attempt's program still
-    /// there (`None`: not known yet, it is asked again)? What the ledger lacks
-    /// is appended, a step whose parent does not know it is put there, and one
-    /// that was to start and has no program goes back to the queue.
-    pub fn loaded(&self, runs: impl Fn(&Task) -> Option<bool>) -> Result<(), Refused> {
+    /// At the start of the server, and again until all is known. `runs`: is
+    /// this attempt's program there ([`there`])? What the ledger lacks is
+    /// appended, a step whose parent does not know it is put there, and one that
+    /// was to start and has no program goes back to the queue. The answer: those
+    /// whose program is there and which may never have been told what to do. They
+    /// are started once more, which starts nothing twice and says it once.
+    pub fn loaded(&self, runs: impl Fn(&Task) -> Option<bool>) -> Result<Vec<Task>, Refused> {
+        let mut untold = Vec::new();
         for mut task in self.tasks.all().map_err(refused)? {
             self.tell(&task);
             if let Some(mut up) = task.parent.as_ref().and_then(|p| self.tasks.get(p).ok()) {
@@ -636,7 +667,7 @@ impl Desk<'_> {
                 continue;
             };
             match (runs(&task), task.at) {
-                (Some(true), At::Starting) => drop(self.up(&task.id, a.n)?),
+                (Some(true), At::Starting) => untold.push(task),
                 (Some(false), At::Starting) => {
                     self.ends(&mut task);
                     self.moves(
@@ -661,7 +692,55 @@ impl Desk<'_> {
                 _ => {}
             }
         }
-        Ok(())
+        Ok(untold)
+    }
+
+    /// What was asked of the user or answered by them, once in each state.
+    pub fn held_so(&self, h: &Shown) {
+        let Subject::Task { task, attempt } = &h.subject else {
+            return;
+        };
+        let state = json!(h.state);
+        let state = state.as_str().unwrap_or("");
+        let words = h.text.as_ref().map_or(String::new(), |t| format!(": {t}"));
+        self.append(Record {
+            op: Some(format!("{task}/hold/{}/{state}", h.id)),
+            at_ms: self.now,
+            kind: "hold".into(),
+            task: Some(task.clone()),
+            run: Some(attempt.clone()),
+            text: self.clean(&format!(
+                "{} is {state}{words}. {}: {}",
+                h.id, h.rule, h.risk
+            )),
+            data: json!({ "hold": h.id, "state": state, "rule": h.rule, "tool": h.tool }),
+            ..Default::default()
+        });
+    }
+
+    /// What attempt `n` was given, by its hash.
+    pub fn given(&self, id: &str, n: u32, kit: &str) -> Result<Task, Refused> {
+        let mut task = self.get(id)?;
+        match task
+            .attempt
+            .as_mut()
+            .filter(|a| a.n == n && a.ended_ms.is_none())
+        {
+            Some(a) => a.kit = Some(kit.into()),
+            None => return Ok(task),
+        }
+        self.put(&task)
+    }
+}
+
+/// Does an attempt of before the server run? A host that comes back starts the
+/// program again by itself, with its conversation: only when it is `late` is
+/// "gone" the truth.
+pub fn there(left: &Left, late: bool) -> Option<bool> {
+    match left {
+        Left::Runs(_) => Some(true),
+        Left::Gone => late.then_some(false),
+        Left::CannotTell(_) => None,
     }
 }
 
@@ -787,18 +866,13 @@ pub fn history(t: &Task) -> Vec<Record> {
         });
     }
     for r in &t.reviews {
-        let text = r
-            .findings
-            .iter()
-            .map(|f| f.text.as_str())
-            .collect::<Vec<_>>();
         out.push(Record {
             run: Some(r.by.clone()),
             ..of(
                 format!("review/{}", r.id),
                 "review",
                 r.at_ms,
-                text.join("\n"),
+                crate::review::words(r),
                 json!(r),
             )
         });

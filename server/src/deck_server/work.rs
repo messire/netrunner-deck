@@ -5,8 +5,8 @@
 //! (`DECK_CONSTRUCT_RUN`, ADR 0016: its sessions are the bot's). A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
-//! * `work start --title T [--key K] [--worktree] [--cwd DIR] [--model M]
-//!   TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
+//! * `work start --title T [--key K] [--worktree] [--cwd DIR] [--provider P]
+//!   [--model M] TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
 //!   (default: the caller's workspace and cwd), TASK as its first message;
 //!   prints the new id. T names the task for the user (1-3 words; an agent
 //!   must give it, ADR 0012). With `--key`, a live session the caller started
@@ -49,6 +49,7 @@
 use std::io::Read;
 use std::time::{Duration, Instant};
 
+use deck_agent::provider::{catalog::List, CLAUDE};
 use deck_agent::work::{
     heavy_args, isolation_conflict, limits_text, list_text, loop_problem, meter_text, parse,
     same_dir, session_with_key, state_of, task_file_name, task_record, task_text, title_of,
@@ -245,10 +246,41 @@ fn await_pickup(id: &str, turns: u64) {
     }
 }
 
+/// The provider that was asked for, if it is another than Claude: whether it
+/// can take a session with that model now.
+fn other_provider(a: &Args) -> Result<Option<String>, String> {
+    let Some(id) = a.provider.as_deref().filter(|p| *p != CLAUDE) else {
+        return Ok(None);
+    };
+    if a.worktree {
+        return Err("--worktree works with Claude only so far. Nothing was started.".into());
+    }
+    // (The first look at its program takes a moment.)
+    let until = Instant::now() + Duration::from_secs(45);
+    loop {
+        let list = call("deck.providers.list", json!({}))?;
+        let list: List = serde_json::from_value(list).map_err(|e| e.to_string())?;
+        let shown = list.providers.iter().find(|p| p.id == id);
+        let shown = shown.ok_or_else(|| format!("no provider {id} is known here"))?;
+        if shown.enabled && shown.at_ms.is_none() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(500));
+            continue;
+        }
+        let alone = caller().is_some() || me().1.is_some();
+        return match shown.refuses(a.model.as_deref(), &[], alone) {
+            Some(why) => Err(format!("{why}. Nothing was started.")),
+            None => Ok(Some(id.to_string())),
+        };
+    }
+}
+
 fn start(a: &Args) -> Result<Value, String> {
-    let accounts = call("deck.accounts.list", json!({}))?;
-    if accounts.get("signedIn").and_then(Value::as_bool) != Some(true) {
-        return Err("this machine has no signed-in Claude subscription account".into());
+    let provider = other_provider(a)?;
+    if provider.is_none() {
+        let accounts = call("deck.accounts.list", json!({}))?;
+        if accounts.get("signedIn").and_then(Value::as_bool) != Some(true) {
+            return Err("this machine has no signed-in Claude subscription account".into());
+        }
     }
     let mut task = a.words.join(" ");
     if task == "-" {
@@ -607,6 +639,9 @@ fn open_shared(
     // A pane says so itself when it is up; for a bot the token has to (below).
     if let (Some(me), None) = (me, run) {
         env.insert(crate::agent_host::STARTED_BY_ENV.into(), json!(me));
+    }
+    if let Some(provider) = a.provider.as_deref().filter(|p| *p != CLAUDE) {
+        env.insert(crate::agent_host::PROVIDER_ENV.into(), json!(provider));
     }
     // The workspace: the caller's (no --cwd), else one showing DIR.
     let list = panes();
