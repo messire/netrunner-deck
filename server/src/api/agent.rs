@@ -76,7 +76,7 @@
 //!   turn starts), and `orchestra: true` at its top.
 //! * `deck.agent.admit {parent?}` → `{depth, working, limits}` or an error
 //!   (`depth_limit`, `worker_limit`): asked by `work start` before it opens
-//!   anything; a yes holds a slot until the new session connects.
+//!   anything; a yes holds a slot until the new session works.
 //! * `deck.agent.adopt {pane_id, owner}`: that session is `owner`'s worker
 //!   (a worktree's pane, which `work start` did not open itself).
 //! * `run` in both, instead of `parent` and `owner`: the token of a bot's run
@@ -1154,7 +1154,14 @@ fn adopt(pane_id: &str, params: &Value) -> Reply {
         .filter(|o| !o.is_empty() && *o != pane_id)
         .ok_or(("invalid_params", "owner is required".to_string()))?;
     let owner = kept(|reg| {
-        let owner = crate::api::orchestra::store().adopt_owner(pane_id, Some(owner));
+        let mut store = crate::api::orchestra::store();
+        let owner = if params.get("restored").and_then(Value::as_bool) == Some(true) {
+            store.own(pane_id, owner);
+            Some(owner.to_string())
+        } else {
+            store.adopt_owner(pane_id, Some(owner))
+        };
+        drop(store);
         reg.set_owner(pane_id, owner.clone());
         if let Some(agent) = reg.get(pane_id) {
             publish(pane_id, agent);
@@ -1659,6 +1666,8 @@ fn hand_over_op(
     // A message from the user (Deck; `work send` says `from: agent`) lifts
     // the ICE lock of that session and replaces any automatic retry.
     let mut op = op;
+    // A slot was taken for the turn that is to begin.
+    let mut held = false;
     if method == "send" || method == "rewind" {
         let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
         let sender = params
@@ -1671,8 +1680,11 @@ fn hand_over_op(
             // One more worker would start working: is there a slot?
             if owner.is_some() && !first && agent.tracker.status() == deck_agent::Status::Idle {
                 let working = working_workers(reg);
-                crate::api::orchestra::store()
-                    .slot_free(working, crate::api::construct::overload)?;
+                held = crate::api::orchestra::store().slot_for(
+                    pane_id,
+                    working,
+                    crate::api::construct::overload,
+                )?;
             }
             match (sender, owner.as_deref()) {
                 // The owner writes to its own worker: an automatic round,
@@ -1681,6 +1693,9 @@ fn hand_over_op(
                     if !first {
                         let round = crate::api::orchestra::store().cycle(owner, pane_id);
                         if let Err(stop) = round {
+                            if held {
+                                crate::api::orchestra::store().slot_over(pane_id);
+                            }
                             let text = deck_agent::orchestra::cycle_pause_text(pane_id, stop.limit);
                             if stop.first {
                                 tell_user(reg, owner, &text);
@@ -1744,6 +1759,9 @@ fn hand_over_op(
     }
     let given = deliver(agent, &op);
     if given == Given::Full {
+        if held {
+            crate::api::orchestra::store().slot_over(pane_id);
+        }
         if let Op::Respond { request_id, .. } = &op {
             agent.answered.remove(request_id);
             publish(pane_id, agent);
@@ -1981,6 +1999,10 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         crate::api::orchestra::store().settle(pane_id);
     }
     let changed = agent.tracker.observe_at(seq, &msg, facts);
+    if changed.is_some_and(|status| status != deck_agent::Status::Idle) {
+        // Counted from now on, so its slot is not.
+        crate::api::orchestra::store().slot_over(pane_id);
+    }
     agent.last_activity_ms = now_ms();
     let is_result = msg.get("type").and_then(Value::as_str) == Some("result");
     // As an owner: its `claude` took a signal in (the echo names the
