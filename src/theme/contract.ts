@@ -271,7 +271,7 @@ export const TOKEN_GROUPS = {
   },
   /** KeyButton (#38): a key cap and its action, [ENTER] SEND (docs/ui.md › KeyButton). */
   key: {
-    "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-label": "color",
+    "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-fill-hover": "color", "key-fill-pressed": "color", "key-label": "color",
     "key-cap-fill": "color", "key-cap-ink": "color", "key-cap-cut": "length", "key-cap-mask": "image", "key-cap-tilt": "any",
     "key-mask": "any"
   },

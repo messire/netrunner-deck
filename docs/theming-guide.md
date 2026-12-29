@@ -85,6 +85,8 @@ Everything a family may draw differently is a token; a value of `none` or `0px` 
 | frame ornaments | `frame-corner`, `frame-bracket`, `frame-dash` | `0px` for none |
 | borders, radii | `border-hairline`, `border-marker`, `border-bar`, `radius-*` | |
 | type | `font-display`, `font-text`, `font-mono`, `weight-*`, `tracking-*`, `case-display` | a font the family ships is imported once (the `@fontsource…` imports at the top of `styles.css`) and named in the stack |
+| text sizes, line heights | `size-*`, `leading-*` | spread `DECK_TYPE` (`src/theme/shared.ts`) and override by role: two roles of one size move apart. The map of roles: [theming-inventory.md](theming-inventory.md#15-type-and-control-roles-th-08-25) |
+| heights, paddings and gaps of the shared controls | `control-*` (Button), `mark-*` (Tag, Badge), each also `-compact` | change them together with `size-control*` / `size-badge*` |
 | shadows, glows | `shadow-*` (whole values), `glow-*` | `none` / transparent where the family has no glow |
 | QuotaBar | `quota-segment`, `quota-gap`, `quota-segment-min`, `quota-height`, `quota-height-compact`, `quota-glow`, `slant-segment` | the bar re-counts its whole segments on a switch, at the same width ([ui.md › QuotaBar](ui.md#quotabar)) |
 | effect colours | `fx-*` | only read while the effect runs; a family without it gives anything valid |

@@ -132,7 +132,7 @@ describe("theme contract", () => {
     v.tokens["shadow-menu"] = "0 8px 24px rgba(0,0,0,.6)";
     v.tokens["font-mono"] = '"JetBrains Mono Variable",monospace';
     // term-font reads font-mono, so the copied font shows up there too; the ACTIVE mark's line, the active card, the panel rule and the key button read them.
-    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line", "panel-rule", "card-active-frame", "key-line", "key-cap-fill"]);
+    expect(leaks(v)).toEqual(["line-frame", "accent-primary", "danger", "font-mono", "shadow-menu", "term-font", "status-active-line", "panel-rule", "card-active-frame", "key-line", "key-fill-hover", "key-fill-pressed", "key-cap-fill"]);
   });
 
   /**
@@ -334,8 +334,15 @@ describe("contrast", () => {
       check("panel-title-ink", "panel-title-fill");
       check("text-on-selected", "tree-session-fill-selected");
       check("key-label", "key-fill");
+      check("key-label", "key-fill-hover");
+      check("key-label", "key-fill-pressed");
       check("key-cap-ink", "key-cap-fill");
       expect(out).toEqual([]);
+      // At rest, under the pointer and pressed are told apart by eye (#38).
+      const steps = (["key-fill", "key-fill-hover", "key-fill-pressed"] as TokenName[]).map(solid);
+      for (const i of [1, 2]) expect(contrast(steps[i - 1], steps[i]), `${mode} step ${i}`).toBeGreaterThan(1.25);
+      // The last fifth of the stroke is bare bristles: it ends before the row's padding (10px) does (#32).
+      expect(Number(/right top\/(\d+)px/.exec(v.tokens["mask-plate-selected"])![1]) / 5).toBeLessThan(10);
     }
   });
 

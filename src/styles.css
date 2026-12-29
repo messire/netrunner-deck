@@ -233,14 +233,15 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ss-line{display:flex;align-items:center;gap:4px;margin:0 0 5px}
 .ss-kids{margin-left:14px}
 /* RUNS › ORCHESTRATORS / REPOSITORIES (#50): two equal tabs under the RUNS header. */
-.rv-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px;container-type:inline-size}
+.rv-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:0 0 10px}
 .rv-tab{position:relative;isolation:isolate;height:28px;min-width:0;padding:0 6px;border:0;background:none;cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font:var(--weight-heavy) var(--size-caption) var(--font-display);letter-spacing:var(--tracking-display);text-transform:var(--case-display);color:var(--text-accent);--pc:var(--line-frame);--pf:var(--surface-plate)}
 .rv-tab:before{content:"";position:absolute;inset:0;z-index:-1;border:1px solid var(--pc);background:var(--pf);clip-path:polygon(0 0,calc(100% - var(--cut-row)) 0,100% var(--cut-row),100% 100%,0 100%);mask:var(--mask-plate) 0 0/100% 100% no-repeat;border-radius:var(--radius-inline)}
 .rv-tab:hover{--pc:var(--line-frame-hover);--pf:var(--tree-session-fill-hover)}
 .rv-tab.on{color:var(--text-on-selected);--pc:var(--line-selected);--pf:var(--tree-session-fill-selected)}
 .rv-tab:focus-visible{outline:2px solid var(--focus-ring);outline-offset:1px}
-.rv-tab .short{display:none}
-@container (max-width:240px){.rv-tab .long{display:none}.rv-tab .short{display:inline}}
+/* The full name while both fit (Sidebar measures: its width is the theme's font and the words'), else the short one. */
+.rv-tab .long{display:inline-block}.rv-tab .short{display:none}
+.rv-tabs.tight .long{position:absolute;visibility:hidden}.rv-tabs.tight .short{display:inline}
 .rv-repos[hidden],.oc-view[hidden]{display:none}
 /* ORCHESTRATORS (#51): per server a MAIN header, a row per MAIN, then the standalone chats. */
 .oc{margin:0 0 6px}

@@ -28,7 +28,7 @@ import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
 import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
-import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type RunDoing, type RunFailures, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { ActionCard, Button, CardActions, Dialog, KeyButton, Notice, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
@@ -302,7 +302,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     try {
       const got = await api.reports(pane, ids, p.sessionId);
       knownReports.set(pane, got);
-      if (!disposed && pane === p.paneId) setReports(got);
+      if (!disposed && pane === p.paneId) { setReports(got); setRunError((m) => stillFailed(m, got)); }
     } catch { /* an older server, or no link: the last answer stays, without one there are no actions */ }
   };
   const readReportsSoon = debounceTrailing(() => { void readReports(); }, 200);
@@ -312,23 +312,20 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const mine = createMemo(() => {
     const t = p.tree;
     if (!t || (!events().length && !handing())) return "";
-    const runs = new Set([...(t.roles ?? []).filter((r) => r.started_by === p.paneId).map((r) => r.pane_id), ...Object.values(reports()).map((r) => r.pane_id)]);
-    const panes = t.panes.filter((x) => runs.has(x.pane_id));
-    const tabs = new Set(panes.map((x) => x.tab_id));
-    return JSON.stringify([panes.map((x) => [x.pane_id, x.label, x.agent_session?.value]), t.tabs.filter((x) => tabs.has(x.tab_id)).map((x) => x.label)]);
+    return runsSeen(t, p.paneId, reports());
   });
   createEffect(on(() => [events(), handing(), mine()], () => readReportsSoon()));
 
   /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
-  const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, "closing" | "restoring">>>({});
-  const [runError, setRunError] = createSignal<Readonly<Record<string, string>>>({});
+  const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, RunDoing>>>({});
+  const [runError, setRunError] = createSignal<RunFailures>({});
   const [stopAsk, setStopAsk] = createSignal<{ event: string; title: string } | null>(null);
-  const onRun = async (event: string, doing: "closing" | "restoring", work: () => Promise<void>) => {
+  const onRun = async (event: string, doing: RunDoing, work: () => Promise<void>) => {
     const run = report(event)?.run;
     if (!run || runBusy()[run]) return;
     setRunBusy((m) => ({ ...m, [run]: doing }));
     setRunError(({ [run]: _, ...rest }) => rest);
-    try { await work(); } catch (e) { setRunError((m) => ({ ...m, [run]: reasonOf(e) })); }
+    try { await work(); } catch (e) { setRunError((m) => ({ ...m, [run]: { doing, why: reasonOf(e) } })); }
     await readReports();
     p.onRunsChanged?.();
     setRunBusy(({ [run]: _, ...rest }) => rest);
@@ -399,7 +396,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** The row of actions for a message about the report `event`; `words`: the owner's own message, quoted instead of the report; `named`: one of several runs under it. */
   const acts = (event: string, words?: string, named = () => false) => (
     <Show when={report(event)}>{(r) => (
-      <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
+      <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]?.why} on={{
         onReply: () => startReply(event, words !== undefined ? withoutMarks(words) : (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
         onClose: () => void closeRun(event),

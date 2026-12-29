@@ -25,6 +25,10 @@ describe("the right strip (#74)", () => {
     expect(liesOver(1920, 320, 320, 340)).toBe(false);
     expect(liesOver(1280, 320, 320, 0)).toBe(false);
     expect(liesOver(1280, 320, 320, 340)).toBe(true);
+    // 1280 with DAEMONS and CONSTRUCTS both pinned: DAEMONS stay, CONSTRUCTS lie over the chat and give way to a press outside.
+    const both = togglePin(toggleTab(dockOf(null, true), "constructs"), "constructs");
+    expect(daemonsShown({ ...daemonsOf(null, null), pinned: true }, "a", both.open === "constructs")).toBe(true);
+    expect(pressedOutside(both, true)).toMatchObject({ open: null, pinned: { constructs: true } });
     expect(liesOver(320 + STRIP + 320 + CHAT_MIN, 320, 320, 0)).toBe(false);
   });
 });
