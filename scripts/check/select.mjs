@@ -37,10 +37,10 @@ export const CRATES = (() => { try { return readdirSync(new URL("../../server/cr
  * A test compares it with every include_str!, #[path] and Cargo path that crosses from one package to another.
  */
 const PACKAGES = [
-  [/^server\/crates\/deck-agent\/fixtures\/node-sync\.json$/, ["deck-agent", "tauri", "server"]],
-  [/^server\/crates\/deck-agent\/src\/orchestra\.rs$/, ["deck-agent", "deck-constructs", "server"]],
+  [/^server\/crates\/deck-agent\/fixtures\/node-sync\.json$/, ["deck-agent", "deck-work", "tauri", "server"]],
+  [/^server\/crates\/deck-agent\/src\/orchestra\.rs$/, ["deck-agent", "deck-constructs", "deck-work", "server"]],
   [/^server\/crates\/deck-accounts\//, ["deck-accounts", "tauri", "server", "bench"]],
-  [/^server\/crates\/deck-agent\//, ["deck-agent", "server"]],
+  [/^server\/crates\/deck-agent\//, ["deck-agent", "deck-work", "server"]],
   [/^server\/crates\/deck-constructs\//, ["deck-constructs", "deck-work", "server"]],
   [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
   [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
