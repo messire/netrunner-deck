@@ -184,13 +184,15 @@ fn send_line(line: &str) -> Option<String> {
     Some(line)
 }
 
-/// [`send_line`] for one that cannot wait: a server that takes the line and
-/// says nothing is as good as none.
-fn send_line_within(line: &str, within: std::time::Duration) -> Option<String> {
+/// It took the line, or may have, and said nothing in time.
+struct Silent;
+
+/// [`send_line`] for one that cannot wait. `Ok(None)`: there is no server.
+fn send_line_within(line: &str, within: std::time::Duration) -> Result<Option<String>, Silent> {
     let (tell, told) = std::sync::mpsc::channel();
     let line = line.to_string();
     std::thread::spawn(move || tell.send(send_line(&line)));
-    told.recv_timeout(within).ok()?
+    told.recv_timeout(within).map_err(|_| Silent)
 }
 
 fn running() -> bool {

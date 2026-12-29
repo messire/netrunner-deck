@@ -323,7 +323,10 @@ impl Rulebook {
         };
         let main = (self.trees.main)(path);
         let below = |root: &str| {
-            within(root, path) || (self.trees.of)(root).iter().any(|t| within(t, path))
+            within(root, path)
+                // From the root of a worktree: what is below its main folder.
+                || main.as_ref().is_some_and(|m| within(root, m))
+                || (self.trees.of)(root).iter().any(|t| within(t, path))
         };
         let has = |root: &&String| {
             within(path, root)

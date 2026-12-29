@@ -5,7 +5,8 @@
 //! matched: nothing is printed, so Claude Code decides as it would anyway.
 //!
 //! If the server cannot be reached the same rules are read from this
-//! machine's `guards.json` and applied without the lock. The hook never
+//! machine's `guards.json` and applied without the lock. A server that is there
+//! and says nothing in time: only what reads goes on. The hook never
 //! fails the call by itself: a broken input lets it pass. A bot's call that
 //! needs the user is refused then, and written down for the engine of the
 //! bots (`deck_constructs::hold::spool`). What `policy.json` limits, and what a
@@ -41,19 +42,27 @@ fn tell_end(how: guard::Ended, call: &Value) {
     let _ = crate::send_line_within(&line.to_string(), WITHIN);
 }
 
-fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) -> Option<Value> {
+/// `Ok(None)`: there is no server.
+fn ask_server(
+    pane: Option<&str>,
+    run: Option<&(String, String)>,
+    call: &Value,
+) -> Result<Option<Value>, crate::Silent> {
+    // A second for the answer to come back.
+    let until = deck_accounts::now_ms() + WITHIN.as_millis() as u64 - 1000;
     let line = json!({
         "id": "deck-guard",
         "method": "deck.guard.check",
         "params": {
             "pane_id": pane, "bot": run.map(|r| &r.0), "run": run.map(|r| &r.1), "tool_name": call["tool_name"], "tool_input": call["tool_input"],
             "cwd": call["cwd"], "session_id": call["session_id"],
-            "mark": attempt_mark(), "tool_use_id": call["tool_use_id"],
+            "mark": attempt_mark(), "tool_use_id": call["tool_use_id"], "until_ms": until,
         },
     })
     .to_string();
-    let reply: Value = serde_json::from_str(&crate::send_line_within(&line, WITHIN)?).ok()?;
-    reply.get("result").cloned()
+    let reply = crate::send_line_within(&line, WITHIN)?;
+    let reply = reply.and_then(|r| serde_json::from_str::<Value>(&r).ok());
+    Ok(reply.and_then(|r| r.get("result").cloned()))
 }
 
 /// The verdict a server reply stands for.
@@ -125,7 +134,12 @@ pub(crate) fn run() -> i32 {
         .ok()
         .filter(|p| !p.is_empty());
     let run = deck_constructs::runs::here();
-    let verdict = match ask_server(pane.as_deref(), run.as_ref(), &call) {
+    let asked = ask_server(pane.as_deref(), run.as_ref(), &call);
+    if let Some(no) = asked.is_err().then(|| guard::unanswered(tool)).flatten() {
+        println!("{}", guard::hook_output(&no).unwrap_or_default());
+        return 0;
+    }
+    let verdict = match asked.ok().flatten() {
         Some(reply) => {
             let verdict = verdict_of(&reply);
             if reply["spool"] == json!(true) {

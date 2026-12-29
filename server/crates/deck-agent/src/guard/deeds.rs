@@ -92,7 +92,7 @@ pub fn deeds(tool: &str, input: &Value, cwd: &str) -> Vec<Deed> {
     match tool {
         "Bash" | "PowerShell" => {
             let left = input["run_in_background"].as_bool() == Some(true);
-            in_shell(input["command"].as_str().unwrap_or(""), cwd, !left, 0)
+            in_shell(&shell::line(tool, input), cwd, !left, 0)
         }
         _ if tool.starts_with("mcp__") && writes(tool) => vec![of_tool(tool, input, cwd)],
         _ => Vec::new(),
@@ -162,7 +162,7 @@ fn plain<'a>(all: &'a [String], valued: &[&str]) -> Vec<&'a str> {
     out
 }
 
-fn in_shell(command: &str, cwd: &str, ends: bool, depth: u8) -> Vec<Deed> {
+fn in_shell(command: &str, cwd: &str, ends: bool, depth: usize) -> Vec<Deed> {
     let mut out: Vec<Deed> = Vec::new();
     let mut dir = paths::real(cwd, cwd);
     let ends = ends && !command.trim_end().ends_with('&');
@@ -192,7 +192,7 @@ fn in_shell(command: &str, cwd: &str, ends: bool, depth: u8) -> Vec<Deed> {
                 }
                 continue;
             }
-            if shell::is_shell(&program) && depth < 4 {
+            if shell::is_shell(&program) && depth < shell::DEEP {
                 let text = rest.iter().find(|w| w.contains(char::is_whitespace));
                 let text = text.cloned().unwrap_or_else(|| line.fed.clone());
                 out.extend(in_shell(&text, &dir, last, depth + 1));
@@ -398,7 +398,7 @@ pub fn network(tool: &str, input: &Value) -> Option<Option<String>> {
                 "invoke-webrequest",
                 "invoke-restmethod",
             ];
-            let all = shell::parts(input["command"].as_str().unwrap_or(""));
+            let (all, _) = paths::all_parts(&shell::line(tool, input));
             let part = all
                 .iter()
                 .find(|p| GO.contains(&shell::program(p).to_lowercase().as_str()))?;
@@ -415,22 +415,15 @@ pub fn starts_model(tool: &str, input: &Value) -> bool {
     if !matches!(tool, "Bash" | "PowerShell") {
         return false;
     }
-    let asks = |line: &str| {
-        shell::parts(line).iter().any(|part| {
-            let has = |all: &[&str]| part.split_whitespace().any(|w| all.contains(&w));
-            match shell::program(part) {
-                "claude" | "gemini" => has(&["-p", "--print", "--prompt"]),
-                "codex" => has(&["exec", "e"]),
-                _ => false,
-            }
-        })
-    };
-    let command = input["command"].as_str().unwrap_or("");
-    asks(command)
-        || shell::parts(command).iter().any(|part| {
-            shell::is_shell(shell::program(part))
-                && paths::words(part).iter().any(|w| asks(&w.text))
-        })
+    let (all, _) = paths::all_parts(&shell::line(tool, input));
+    all.iter().any(|part| {
+        let has = |all: &[&str]| part.split_whitespace().any(|w| all.contains(&w));
+        match shell::program(part) {
+            "claude" | "gemini" => has(&["-p", "--print", "--prompt"]),
+            "codex" => has(&["exec", "e"]),
+            _ => false,
+        }
+    })
 }
 
 #[cfg(test)]
@@ -634,6 +627,13 @@ mod tests {
         );
         assert_eq!(network("Bash", &bash("echo https://x.example")), None);
         assert!(network("Bash", &bash("x=$(curl https://x.example)")).is_some());
+        for c in [
+            "bash -c 'curl -s https://x.example/a'",
+            "sh -c \"cd /w && bash -c 'curl https://x.example'\"",
+        ] {
+            let host = Some(Some("x.example".into()));
+            assert_eq!(network("Bash", &bash(c)), host, "{c}");
+        }
         for c in [
             "claude -p hi",
             "cat a | claude --print",

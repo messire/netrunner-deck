@@ -49,7 +49,7 @@ impl Rulebook {
         let limits = self.read().is_some_and(|f| !f.projects.is_empty());
         if call.strange && limits {
             out.decision = Decision::denied(
-                "a path of this call names a device or a share, and nobody can tell whose it is: write it from its drive on".into(),
+                "a path of this call names a device or a share, or its commands stand too deep in each other, and nobody can tell what it reads: write it simpler, a path from its drive on".into(),
             );
         }
         for root in who.cwd.iter().flat_map(|c| self.projects(c, false)) {
@@ -276,6 +276,19 @@ mod tests {
             .decision,
             Decision::Ask { .. }
         ));
+    }
+
+    #[test]
+    fn a_project_below_the_repository_is_found_from_a_worktree() {
+        let file = r#"{"projects":{"/w/acme/sub":{"data":"private"}}}"#;
+        let mut b = Rulebook::new(Loaded::of(Ok(Some(file.into()))));
+        b.trees.main = |p| {
+            p.strip_prefix("/trees/a")
+                .map(|rest| format!("/w/acme{rest}"))
+        };
+        assert_eq!(b.projects("/trees/a", true), ["/w/acme/sub"]);
+        assert!(b.projects("/trees/a", false).is_empty());
+        assert!(b.projects("/trees/a/other", true).is_empty());
     }
 
     #[test]
