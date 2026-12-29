@@ -26,3 +26,5 @@ windows-sys = { version = "0.61.2", features = [
 
 [dev-dependencies]
 deck-agent = { path = "../deck-agent" }
+deck-accounts = { path = "../deck-accounts" }
+deck-usage = { path = "../deck-usage" }
