@@ -358,10 +358,7 @@ struct Asked<'a> {
 }
 
 fn of_bot(run: &deck_constructs::RunRef) -> Who {
-    let task = match &run.task {
-        Some(task) => format!("bot/{}/{task}", run.bot),
-        None => format!("bot/{}", run.bot),
-    };
+    let task = crate::api::usage::bot_task(&run.bot, run.task.as_deref());
     Who {
         cons: Some(format!("construct/{}", run.bot)),
         task: Some(task),

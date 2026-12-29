@@ -230,6 +230,14 @@ pub(crate) fn cons_of(is_main: bool, bot: Option<&str>, is_worker: bool) -> Stri
     }
 }
 
+/// The id of what a bot does: one of its tasks, or its rounds.
+pub(crate) fn bot_task(bot: &str, task: Option<&str>) -> String {
+    match task {
+        Some(task) => format!("bot/{bot}/{task}"),
+        None => format!("bot/{bot}"),
+    }
+}
+
 /// What a run without a transcript spent.
 pub(crate) fn note(lines: Vec<Line>) {
     if !lines.is_empty() {

@@ -149,6 +149,7 @@ use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::owed::{Held, Owed};
 use deck_agent::refusal::Login;
 use deck_agent::{Backlog, Facts, Op, Reply as LastReply, Tracker};
+use deck_usage::stage::{From, Passed};
 use serde_json::{json, Value};
 
 use crate::api::links::{self, is_running};
@@ -1280,13 +1281,22 @@ fn signal(owner: &str, agent: &Agent, again: bool) {
         return;
     };
     let (owner, epoch) = (owner.to_string(), agent.epoch.clone());
+    let about: Vec<String> = {
+        let store = crate::api::orchestra::store();
+        let events = deck_agent::orchestra::signal_ids(&text);
+        let of = events.iter().filter_map(|e| store.reports.session_of(e));
+        of.map(str::to_string).collect()
+    };
     crate::api::orchestra::disk().then(move || {
         let mut reg = registry();
         let agent = reg
             .get_mut(&owner)
             .filter(|a| a.epoch == epoch && a.takes_signal(now_ms()) && !leave::is_on());
         let op = Op::from_request("send", &json!({ "text": text, "uuid": id })).ok();
-        let given = agent.zip(op).map(|(agent, op)| deliver(agent, &op));
+        let given = agent.zip(op).map(|(agent, mut op)| {
+            let told = origin_of(&owner, agent, &mut op, From::Signal(about), false);
+            deliver_from(agent, &op, told)
+        });
         if given.is_none_or(|given| given == Given::Full) {
             let mut store = crate::api::orchestra::store();
             if again {
@@ -1530,7 +1540,7 @@ fn schedule_api_retry(agent: &mut Agent) {
 /// every agent with one: they cost no thread.)
 fn retry_after_failures(reg: &mut HashMap<String, Agent>) {
     let now = now_ms();
-    for agent in reg.values_mut() {
+    for (pane_id, agent) in reg.iter_mut() {
         if agent.retry_due_ms.is_none_or(|due| now < due) {
             continue;
         }
@@ -1538,10 +1548,69 @@ fn retry_after_failures(reg: &mut HashMap<String, Agent>) {
         agent.owed.retry_scheduled = false;
         let idle = agent.tracker.status() == deck_agent::Status::Idle;
         if idle && agent.tracker.meter.api_failed && !leave::is_on() {
-            if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
-                deliver(agent, &op);
-            }
+            go_on(pane_id, agent);
         }
+    }
+}
+
+/// What the usage counts a session as.
+fn cons_of(pane_id: &str, started_by: Option<&str>) -> String {
+    let store = crate::api::orchestra::store();
+    let bot = store.bot_of(pane_id).map(|b| b.bot);
+    crate::api::usage::cons_of(store.is_main(pane_id), bot.as_deref(), started_by.is_some())
+}
+
+/// Whose message `op` is, for the usage. It gets a uuid if it has none: by
+/// that the calls it leads to are found.
+fn origin_of(
+    pane_id: &str,
+    agent: &Agent,
+    op: &mut Op,
+    from: From,
+    review: bool,
+) -> Option<Passed> {
+    let (Op::Send { id, .. } | Op::Rewind { id, .. }) = op else {
+        return None;
+    };
+    let id = id.get_or_insert_with(crate::agent_host::new_session_id);
+    Some(Passed {
+        msg: id.clone(),
+        sess: agent.tracker.session_id.clone()?,
+        at: now_ms(),
+        cons: cons_of(pane_id, agent.started_by.as_deref()),
+        from,
+        review,
+    })
+}
+
+/// [`deliver`], and the usage is told of it.
+fn deliver_from(agent: &mut Agent, op: &Op, told: Option<Passed>) -> Given {
+    let given = deliver(agent, op);
+    if let Some(told) = told.filter(|_| given != Given::Full) {
+        crate::api::usage::passed(told);
+    }
+    given
+}
+
+/// The server itself makes a chat go on.
+fn go_on(pane_id: &str, agent: &mut Agent) {
+    if let Ok(mut op) = Op::from_request("send", &json!({ "text": "continue" })) {
+        let told = origin_of(pane_id, agent, &mut op, From::GoOn, false);
+        deliver_from(agent, &op, told);
+    }
+}
+
+/// Who a message comes from, as far as its sender says.
+fn sender_of(reg: &HashMap<String, Agent>, pane_id: &str, params: &Value) -> From {
+    let word = |k: &str| params.get(k).and_then(Value::as_str);
+    if word("from") != Some("agent") {
+        let origin = crate::api::usage::word(params.get("origin"));
+        return From::Person(origin.unwrap_or_else(|| "api".into()));
+    }
+    let sender = word("sender").and_then(|s| reg.get(s));
+    match (sender, crate::api::orchestra::store().bot_of(pane_id)) {
+        (None, Some(run)) => From::Bot(crate::api::usage::bot_task(&run.bot, run.task.as_deref())),
+        (sender, _) => From::Agent(sender.and_then(|a| a.tracker.session_id.clone())),
     }
 }
 
@@ -1616,6 +1685,7 @@ fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params
     if leave::is_on() {
         return Err(leave::refused());
     }
+    let _sending = crate::api::usage::Sending::new();
     let done = hand_over_op(reg, method, pane_id, params)?;
     let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
     if method == "send" && from_agent {
@@ -1727,6 +1797,8 @@ fn hand_over_op(
         agent.retry_due_ms = None;
         agent.owed.retry_scheduled = false;
     }
+    let from =
+        matches!(op, Op::Send { .. } | Op::Rewind { .. }).then(|| sender_of(reg, pane_id, params));
     let agent = reg.get_mut(pane_id).expect("looked up above");
     let mut done = json!({ "queued": false });
     if let Op::Respond { request_id, .. } = &op {
@@ -1742,7 +1814,9 @@ fn hand_over_op(
             done["rev"] = json!(rev);
         }
     }
-    let given = deliver(agent, &op);
+    let review = params.get("for").and_then(Value::as_str) == Some("review");
+    let told = from.and_then(|from| origin_of(pane_id, agent, &mut op, from, review));
+    let given = deliver_from(agent, &op, told);
     if given == Given::Full {
         if let Op::Respond { request_id, .. } = &op {
             agent.answered.remove(request_id);
@@ -1982,6 +2056,16 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     let changed = agent.tracker.observe_at(seq, &msg, facts);
     agent.last_activity_ms = now_ms();
+    crate::api::usage::heard(
+        crate::api::usage::Heard {
+            sess: agent.tracker.session_id.as_deref(),
+            before: session.as_deref(),
+            epoch,
+            seq,
+            cons: &|| cons_of(pane_id, agent.started_by.as_deref()),
+        },
+        &msg,
+    );
     let is_result = msg.get("type").and_then(Value::as_str) == Some("result");
     // As an owner: its `claude` took a signal in (the echo names the
     // events), or finished the turn that had them.
@@ -2039,9 +2123,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     if running && agent.owed.continue_pending {
         agent.owed.continue_pending = false;
-        if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
-            deliver(agent, &op);
-        }
+        go_on(pane_id, agent);
     }
     // (What a host took over says nothing about the login it runs on.)
     let ours = deck_agent::handover::origin(&msg).is_none();
