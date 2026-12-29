@@ -63,6 +63,8 @@ pub(crate) const PROVIDER_ENV: &str = "DECK_PROVIDER";
 pub(crate) const TASK_ENV: &str = "DECK_TASK";
 /// So long the server may take to say it.
 const SAYS_WITHIN: Duration = Duration::from_secs(2);
+/// So long a tool call waits for ICE and the policy; then it is refused.
+const GUARD_WITHIN: Duration = Duration::from_secs(10);
 
 /// The machine name the runtime paragraph gives.
 fn server_name() -> String {
@@ -214,6 +216,7 @@ struct Host {
     halted: AtomicBool,
     /// The last attempt that was ended here: no message brings it back.
     ended: Mutex<Option<(String, u32)>>,
+    waiting: Mutex<HashMap<String, Call>>,
     /// The provider's account this chat works on, if it has several here.
     account: Mutex<Option<String>>,
     /// The model the pane was opened with is another provider's.
@@ -385,13 +388,70 @@ impl Host {
     fn verdict(&self, call: &Call) -> Option<Value> {
         let asked = json!({ "id": "deck-agent:guard", "method": "deck.guard.check", "params": {
             "pane_id": self.pane_id, "tool_name": call.tool, "tool_input": call.input,
-            "cwd": call.cwd, "session_id": self.session() } });
-        let mut stream = connect_local_stream(&self.socket).ok()?;
-        write_line(&mut stream, &asked.to_string()).ok()?;
-        let mut reply = String::new();
-        BufReader::new(stream).read_line(&mut reply).ok()?;
-        let mut reply: Value = serde_json::from_str(&reply).ok()?;
-        reply.get_mut("result").map(Value::take)
+            "cwd": call.cwd, "session_id": self.session(),
+            "mark": self.mark(), "tool_use_id": call.id } });
+        // (It may hang: beside this, which waits for so long.)
+        let (tx, rx) = mpsc::channel();
+        let socket = self.socket.clone();
+        std::thread::spawn(move || tx.send(said_to(&socket, &asked)));
+        rx.recv_timeout(GUARD_WITHIN).ok()?
+    }
+
+    /// The mark of the attempt that works here, as its processes have it.
+    fn mark(&self) -> Option<String> {
+        let work = self.work();
+        let data = self.socket.with_file_name("");
+        let of = |w: &Work| deck_work::task::mark(&data, &w.task, w.n, &w.token);
+        work.as_ref().map(of)
+    }
+
+    /// The server hears of an attempt's call that it did not run after all.
+    fn not_run(&self, call: Call) {
+        let Some(mark) = self.mark() else {
+            return;
+        };
+        let told = json!({ "id": "deck-agent:guard", "method": "deck.guard.ended", "params": {
+            "mark": mark, "tool_name": call.tool, "tool_input": call.input,
+            "tool_use_id": call.id, "refused": true } });
+        let socket = self.socket.clone();
+        std::thread::spawn(move || said_to(&socket, &told));
+    }
+
+    /// The calls of an attempt that wait for the user, by the request's id.
+    fn waiting(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
+        self.waiting.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `msg` was told, and `open` are the cards since. One that went with an
+    /// interrupt, a turn or the program had no answer: its call did not run.
+    fn cards_left(&self, msg: &Value, open: &[String]) {
+        let request = &msg["request"];
+        if let Some(id) = open.iter().find(|id| msg["request_id"] == ***id) {
+            if request["subtype"] == "can_use_tool" && self.work().is_some() {
+                let call = Call {
+                    id: request["tool_use_id"].as_str().unwrap_or(id).into(),
+                    tool: request["tool_name"].as_str().unwrap_or_default().into(),
+                    input: request["input"].clone(),
+                    cwd: None,
+                };
+                self.waiting().insert(id.clone(), call);
+            }
+        }
+        let mut waiting = self.waiting();
+        let gone: Vec<String> = waiting
+            .keys()
+            .filter(|id| !open.contains(id))
+            .cloned()
+            .collect();
+        let gone: Vec<Call> = gone.iter().filter_map(|id| waiting.remove(id)).collect();
+        drop(waiting);
+        // (Another hook may have answered one that `claude` takes back.)
+        let over = msg["type"] == "result"
+            || deck_agent::host_exited(msg)
+            || self.interrupted.load(Ordering::Relaxed);
+        if over && msg["type"] != "deck_resolved" {
+            gone.into_iter().for_each(|call| self.not_run(call));
+        }
     }
 
     /// A tool call that the program waits with: ICE first, then the user.
@@ -400,7 +460,13 @@ impl Host {
         let mode = self.current_settings().1;
         let answer = match asks::goes(verdict.as_ref(), mode.as_deref(), &call.tool) {
             asks::Goes::Now => provider::Answer::Allow { input: None },
-            asks::Goes::No(why) => provider::Answer::Deny { why },
+            asks::Goes::No(why) => {
+                // (The server may have let it go: this mode does not.)
+                if verdict.is_none_or(|v| v["decision"] != "deny") {
+                    self.not_run(call.clone());
+                }
+                provider::Answer::Deny { why }
+            }
             asks::Goes::Card => {
                 let card = asks::card(&call);
                 self.cards().insert(call.id.clone(), call);
@@ -498,11 +564,14 @@ impl Host {
         let changed = s.tracker.observe(&msg);
         deck_agent::stamp_reply(&mut msg, &s.tracker);
         s.backlog.push(seq, &msg);
+        let open = s.tracker.open_requests();
+        let open: Vec<String> = open.into_iter().map(str::to_string).collect();
         if changed == Some(Status::Working) {
             self.used.store(true, Ordering::Relaxed);
             self.turned.store(true, Ordering::Relaxed);
         }
         let ended = msg["type"] == "result";
+        self.cards_left(&msg, &open);
         // (`claude` also writes a line of the user's that says it was interrupted.)
         let taken = deck_agent::is_user_turn(&msg) && msg["isReplay"] == true;
         if ended || taken {
@@ -1434,7 +1503,19 @@ impl Host {
             self.apply_other(&op, n)
         };
         match (result, &op) {
-            (Ok(()), Op::Respond { request_id, .. }) => self.emit(proto::resolved(request_id)),
+            (
+                Ok(()),
+                Op::Respond {
+                    request_id,
+                    response,
+                },
+            ) => {
+                let call = self.waiting().remove(request_id);
+                if let Some(call) = call.filter(|_| response["behavior"] == "deny") {
+                    self.not_run(call);
+                }
+                self.emit(proto::resolved(request_id));
+            }
             (Ok(()), _) => {}
             (Err(err), _) => self.emit(proto::host_state(
                 "log",
@@ -1695,6 +1776,16 @@ fn account_id(provider: &str, login: &str) -> Option<String> {
         }),
         _ => crate::api::accounts::account_id(provider, login),
     }
+}
+
+/// One request to the server and the result of its reply.
+fn said_to(socket: &std::path::Path, asked: &Value) -> Option<Value> {
+    let mut stream = connect_local_stream(socket).ok()?;
+    write_line(&mut stream, &asked.to_string()).ok()?;
+    let mut reply = String::new();
+    BufReader::new(stream).read_line(&mut reply).ok()?;
+    let mut reply: Value = serde_json::from_str(&reply).ok()?;
+    reply.get_mut("result").map(Value::take)
 }
 
 /// No server of this user changes the login while this is held: the lock of
@@ -2196,7 +2287,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let epoch = format!("{}-{}", std::process::id(), now_ns() / 1_000_000);
     let socket = std::path::PathBuf::from(socket);
     let log = session::Log::new(&socket.with_file_name("sessions"), &epoch);
-    let tasks = Written(crate::session::data_dir().join("tasks"));
+    let tasks = Written(socket.with_file_name("tasks"));
     crate::api::policy::tasks_are(Arc::new(tasks.clone()));
     let host = Arc::new_cyclic(|me| Host {
         pane_id,
@@ -2245,6 +2336,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
         halted: AtomicBool::new(false),
         ended: Mutex::default(),
         account: Mutex::default(),
+        waiting: Mutex::default(),
         moved: AtomicBool::new(false),
         tasks,
     });
@@ -2434,6 +2526,7 @@ mod tests {
             halted: AtomicBool::new(false),
             ended: Mutex::default(),
             account: Mutex::default(),
+            waiting: Mutex::default(),
             moved: AtomicBool::new(false),
             tasks: Written("no such folder".into()),
         }
@@ -2568,6 +2661,91 @@ mod tests {
         all.iter()
             .map(|e| serde_json::from_str(&e.msg).unwrap())
             .collect()
+    }
+
+    /// An attempt's calls: asked about under its mark, and told when they did
+    /// not run after all.
+    #[test]
+    fn a_call_that_did_not_run_is_told() {
+        use interprocess::local_socket::traits::Listener as _;
+        let dir = test_dir("calls");
+        let h = demo(&dir);
+        let server = crate::ipc::bind_local_listener(&h.socket).unwrap();
+        let (tx, told) = mpsc::channel();
+        std::thread::spawn(move || {
+            while let Ok(stream) = server.accept() {
+                let mut line = String::new();
+                let mut stream = BufReader::new(stream);
+                stream.read_line(&mut line).unwrap();
+                let _ = write_line(
+                    stream.get_mut(),
+                    r#"{"id":"x","result":{"decision":"ask"}}"#,
+                );
+                if tx
+                    .send(serde_json::from_str::<Value>(&line).unwrap())
+                    .is_err()
+                {
+                    return;
+                }
+            }
+        });
+        let next = || told.recv_timeout(Duration::from_secs(5)).unwrap();
+        let none = || told.recv_timeout(Duration::from_millis(200)).is_err();
+        let call = |id: &str| Call {
+            id: id.into(),
+            tool: "Bash".into(),
+            input: json!({ "command": "git push" }),
+            cwd: None,
+        };
+        let cancel = |id: &str| json!({ "type": "control_cancel_request", "request_id": id });
+        // Of no attempt: no mark, and nothing is told.
+        h.decide(call("c-0"));
+        assert!(next()["params"]["mark"].is_null());
+        h.emit(json!({ "type": "result", "result": "" }));
+        assert!(none());
+
+        let token = "0123456789abcdef0123456789abcdef";
+        h.take_turn(&json!({ "task": "t", "n": 1, "token": token, "session": "sid" }));
+        let mark = h.mark().unwrap();
+        assert!(deck_work::task::read_mark(&mark).is_some());
+        for id in ["c-1", "c-2", "c-3", "c-4"] {
+            h.decide(call(id));
+            let asked = next();
+            assert_eq!(asked["method"], "deck.guard.check");
+            assert_eq!(asked["params"]["mark"], mark);
+            assert_eq!(asked["params"]["tool_use_id"], id);
+        }
+        let refused = |id: &str| {
+            let said = next();
+            assert_eq!(said["method"], "deck.guard.ended");
+            let p = &said["params"];
+            assert!(p["refused"] == true && p["mark"] == mark && p["tool_name"] == "Bash");
+            assert_eq!(p["tool_use_id"], id);
+            assert_eq!(p["tool_input"]["command"], "git push");
+        };
+        // The user says no, and yes.
+        let mut child = Command::new("sort")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        *h.stdin.lock().unwrap() = child.stdin.take();
+        let says = |id: &str, response: Value| {
+            let request = json!({ "request_id": id, "response": response });
+            h.apply(Op::from_request("respond", &request).unwrap());
+        };
+        says("c-1", json!({ "behavior": "deny", "message": "no" }));
+        refused("c-1");
+        says("c-2", json!({ "behavior": "allow", "updatedInput": {} }));
+        // Taken back by itself: another hook may have let it go.
+        h.emit(cancel("c-3"));
+        assert!(none());
+        h.interrupted.store(true, Ordering::Relaxed);
+        h.emit(cancel("c-4"));
+        refused("c-4");
+        h.stdin.lock().unwrap().take();
+        child.wait().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

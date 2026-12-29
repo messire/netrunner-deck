@@ -178,11 +178,13 @@ impl Server {
             json!({ "cwd": self.dir.join("work"), "label": "w", "env": { "DECK_PROVIDER": "demo" } }),
         );
         let pane = made["root_pane"]["pane_id"].as_str().unwrap().to_string();
-        let first = until("the chat", || {
+        until("the chat", || self.chat(&pane));
+        self.send(&pane, "planted-in-the-chat");
+        // (It has a name for others from its first turn on.)
+        let first = until("its session", || {
             let chat = self.chat(&pane)?;
             chat["session_id"].as_str().map(str::to_string)
         });
-        self.send(&pane, "planted-in-the-chat");
         until("its words", || {
             (!self.given(&first).is_empty()).then_some(())
         });

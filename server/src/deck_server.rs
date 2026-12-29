@@ -510,6 +510,8 @@ fn main() -> io::Result<()> {
     // `deck-server agent` in a pane: Claude Code without a terminal. Before
     // the env is cleaned, it talks to the server in HERDR_SOCKET_PATH.
     if raw.get(1).map(String::as_str) == Some("agent") {
+        // (The policy, the providers and the accounts are read there.)
+        config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(agent_host::run(&raw[2..]));
     }
     // `deck-server guard`: the PreToolUse hook of a headless `claude` (ICE).
