@@ -156,6 +156,7 @@ use crate::ipc::{
 };
 use crate::thread_spawn::{spawn_named, spawn_named_with};
 
+pub(crate) mod leave;
 mod runs;
 mod watch;
 
@@ -215,6 +216,8 @@ struct Agent {
     retry_due_ms: Option<u64>,
     /// The host runs this server's build (it knows every operation).
     host_current: bool,
+    /// The host can be asked to leave what it has (`leave`).
+    leaves: bool,
     /// When the host's event connection last came up (unix ms): it replays
     /// its buffer first, so nothing is concluded from the state right then.
     linked_ms: u64,
@@ -280,6 +283,7 @@ impl Agent {
             && self.tracker.open_requests().is_empty()
             && !self.owed.continue_pending
             && !self.owed.retry_scheduled
+            && !self.owed.goes_on
             && !self.tracker.meter.limit_hit
     }
 
@@ -675,6 +679,7 @@ fn answer(
             let from = epoch.zip(after);
             return closed_is_fine(watch::chat(&id, &pane, from, &mut stream, running));
         }
+        ("left", Some(pane)) => leave::left(&pane, epoch.as_deref()),
         ("host" | "inbox", Some(pane))
             if epoch.as_deref().is_some_and(|e| superseded(&pane, e)) =>
         {
@@ -700,7 +705,8 @@ fn answer(
                 let current =
                     params.get("build").and_then(Value::as_str) == Some(deck_agent::build_id());
                 let whole = params.get("whole_lines").and_then(Value::as_bool) == Some(true);
-                let build = (!current, whole);
+                let leaves = params.get("leaves").and_then(Value::as_bool) == Some(true);
+                let build = (!current, whole, leaves);
                 return inbox(&id, &pane, &epoch, build, stream, slot);
             }
             None => missing("epoch"),
@@ -1052,10 +1058,7 @@ pub(crate) fn children_of(bot: &str) -> Vec<deck_constructs::Child> {
                     deck_agent::Status::Blocked => "blocked",
                     deck_agent::Status::Working => "working",
                     deck_agent::Status::Idle => {
-                        let more = a.owed.held.is_some()
-                            || a.owed.retry_scheduled
-                            || a.owed.continue_pending
-                            || a.helpers(now_ms()) > 0;
+                        let more = a.owed.is_unfinished() || a.helpers(now_ms()) > 0;
                         // `owes`: its result has not been seen to be the last
                         // word. A turn that failed for good is one, too.
                         if !more && (!owes || a.tracker.meter.turn_failed) {
@@ -1105,6 +1108,9 @@ fn admit(params: &Value) -> Reply {
     if params.get("release").and_then(Value::as_bool) == Some(true) {
         crate::api::orchestra::store().release(parent);
         return Ok(json!({}));
+    }
+    if leave::is_on() {
+        return Err(leave::refused());
     }
     crate::api::orchestra::store().admit(
         parent,
@@ -1182,6 +1188,10 @@ const SIGNAL_TICK: Duration = Duration::from_secs(10);
 /// Hands every waiting signal to its owner, if that owner can take one now.
 /// One line per owner, whatever number of events waits for it.
 fn pump_signals(reg: &mut HashMap<String, Agent>) {
+    // (They stay in the journal for the next server.)
+    if leave::is_on() {
+        return;
+    }
     let now = now_ms();
     // (Each call takes the store's lock for itself: never held over the loop.)
     let due = crate::api::orchestra::store().owners_due();
@@ -1273,18 +1283,21 @@ fn note_worker(
     if agent.started_by.is_none() {
         return;
     }
+    // A turn that ended under the host before this one keeps its name.
+    let from = deck_agent::handover::origin(msg);
+    let (epoch, seq) = from.unwrap_or((&agent.epoch, seq));
     let meter = &agent.tracker.meter;
     // The turn's number comes from the results kept on disk, not from this
     // run's meter: that one starts again at every server restart.
     let ended = (msg.get("type").and_then(Value::as_str) == Some("result")).then(|| {
         crate::api::orchestra::store().keep_result(
             pane_id,
-            &format!("{}/{seq}", agent.epoch),
+            &format!("{epoch}/{seq}"),
             msg.get("result").and_then(Value::as_str),
             msg.get("is_error").and_then(Value::as_bool) == Some(true),
         )
     });
-    let will_retry = meter.api_failed && agent.api_retries < MAX_API_RETRIES;
+    let will_retry = meter.api_failed && !agent.owed.late && agent.api_retries < MAX_API_RETRIES;
     if ended.is_some() {
         agent.owed.held = None;
     }
@@ -1300,7 +1313,7 @@ fn note_worker(
     }
     if let Some((kind, _)) = deck_agent::orchestra::transition(msg, changed, meter, will_retry) {
         let turn = ended.unwrap_or_else(|| crate::api::orchestra::store().next_turn(pane_id));
-        let id = deck_agent::orchestra::event_id(pane_id, &agent.epoch, seq);
+        let id = deck_agent::orchestra::event_id(pane_id, epoch, seq);
         let text = msg.get("result").and_then(Value::as_str);
         if kind == Kind::Completed {
             // Replayed, and told before the server restarted: what is owed
@@ -1414,10 +1427,7 @@ fn release_results(reg: &mut Registry) {
             match a.tracker.status() {
                 deck_agent::Status::Blocked => session_blocked = true,
                 deck_agent::Status::Working => sessions = true,
-                deck_agent::Status::Idle => {
-                    sessions |=
-                        a.owed.held.is_some() || a.owed.retry_scheduled || a.owed.continue_pending;
-                }
+                deck_agent::Status::Idle => sessions |= a.owed.is_unfinished(),
             }
         }
         sessions |= crate::api::orchestra::store().has_unread(&pane);
@@ -1475,7 +1485,7 @@ fn retry_after_failures(reg: &mut HashMap<String, Agent>) {
         agent.retry_due_ms = None;
         agent.owed.retry_scheduled = false;
         let idle = agent.tracker.status() == deck_agent::Status::Idle;
-        if idle && agent.tracker.meter.api_failed {
+        if idle && agent.tracker.meter.api_failed && !leave::is_on() {
             if let Ok(op) = Op::from_request("send", &json!({ "text": "continue" })) {
                 deliver(agent, &op);
             }
@@ -1517,7 +1527,8 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
     // turn is among the cut ones) or after it (`Login::left_behind`).
     for agent in registry().values_mut().filter(|a| !a.epoch.is_empty()) {
         agent.login.changed(by_auto_switch);
-        if by_auto_switch && agent.tracker.meter.limit_hit && !agent.owed.continue_pending {
+        let cut = agent.tracker.meter.limit_hit && !agent.owed.late;
+        if by_auto_switch && cut && !agent.owed.continue_pending {
             agent.owed.continue_pending = true;
             continued += 1;
         }
@@ -1550,6 +1561,9 @@ fn ask_for_owner(reg: &mut HashMap<String, Agent>, pane_id: &str, params: &Value
 /// [`operation`] with the registry held by the caller. Work an owner gave
 /// its worker is noted, so the owner's chat leads to that run at once.
 fn operate(reg: &mut HashMap<String, Agent>, method: &str, pane_id: &str, params: &Value) -> Reply {
+    if leave::is_on() {
+        return Err(leave::refused());
+    }
     let done = hand_over_op(reg, method, pane_id, params)?;
     let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
     if method == "send" && from_agent {
@@ -1647,10 +1661,8 @@ fn hand_over_op(
                 // matter with it. (One from before results were settled.)
                 let mut store = crate::api::orchestra::store();
                 if agent.tracker.status() == deck_agent::Status::Idle
-                    && agent.owed.held.is_none()
                     && agent.helpers(now_ms()) == 0
-                    && !agent.owed.retry_scheduled
-                    && !agent.owed.continue_pending
+                    && !agent.owed.is_unfinished()
                     && agent.inbox.nothing_waits()
                     && store.ended_well(pane_id)
                 {
@@ -1933,6 +1945,10 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     if is_result {
         crate::api::orchestra::store().owner_turn_ended(pane_id);
     }
+    if deck_agent::owed::went_on(&msg) {
+        // No second line that makes it go on.
+        crate::api::orchestra::store().resumed(pane_id);
+    }
     // As a worker: what its owner is to hear of.
     note_worker(pane_id, agent, seq, &msg, changed);
     let dropped = deck_agent::message_ids(&msg, "dropped");
@@ -1975,13 +1991,17 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
             deliver(agent, &op);
         }
     }
-    let refusal = agent.login.observe(seq, &msg, &agent.tracker.meter);
+    // (What a host took over says nothing about the login it runs on.)
+    let ours = deck_agent::handover::origin(&msg).is_none();
+    let refusal = ours
+        .then(|| agent.login.observe(seq, &msg, &agent.tracker.meter))
+        .flatten();
     // AUTO-SWITCH has already moved the machine: this turn goes on there.
-    if deck_agent::meter::limit_reached(&msg).is_some() && agent.login.left_behind() {
+    if ours && deck_agent::meter::limit_reached(&msg).is_some() && agent.login.left_behind() {
         agent.owed.continue_pending = true;
     }
     if msg.get("type").and_then(Value::as_str) == Some("result") {
-        if agent.tracker.meter.api_failed {
+        if agent.tracker.meter.api_failed && !agent.owed.late {
             schedule_api_retry(agent);
         } else {
             agent.api_retries = 0;
@@ -2020,12 +2040,13 @@ static LINKS: AtomicU64 = AtomicU64::new(1);
 
 /// The host's command connection: write operations to it as they come.
 /// `outdated`: it is of another build, and replaces itself when asked;
-/// `whole`: it drops a last line without its line break.
+/// `whole`: it drops a last line without its line break; `leaves`: it can be
+/// asked to leave what it has.
 fn inbox(
     id: &str,
     pane_id: &str,
     epoch: &str,
-    (outdated, whole): (bool, bool),
+    (outdated, whole, leaves): (bool, bool, bool),
     stream: LocalStream,
     slot: Option<Place>,
 ) -> io::Result<()> {
@@ -2036,9 +2057,13 @@ fn inbox(
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
         agent.host_current = !outdated;
+        agent.leaves = leaves;
         let rx = agent
             .inbox
             .link(number, Box::new(move || links::wake(number)));
+        if leave::is_on() {
+            leave::ask(pane_id, agent);
+        }
         agent.reopen();
         publish(pane_id, agent);
         rx

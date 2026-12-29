@@ -697,6 +697,7 @@ impl HeadlessServer {
         if self.app.policy.persist_session {
             self.app.save_session_on_shutdown();
         }
+        api::agent::leave::saved();
 
         info!("headless server exiting");
         Ok(())

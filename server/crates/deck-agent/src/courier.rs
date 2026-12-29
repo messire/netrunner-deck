@@ -27,6 +27,8 @@ pub enum Kind {
     Answer(String),
     Upgrade,
     Restart,
+    /// The last one of all: nothing is written after it.
+    Leave,
     /// Lost, or done for nothing, if the host goes meanwhile.
     Lasting,
     /// Means something only now.
@@ -50,6 +52,7 @@ impl Order {
                 Op::Respond { request_id, .. } => Kind::Answer(request_id.clone()),
                 Op::Upgrade => Kind::Upgrade,
                 Op::Restart => Kind::Restart,
+                Op::Leave { .. } => Kind::Leave,
                 Op::Interrupt | Op::Note { .. } => Kind::AtOnce,
                 Op::Send { .. } | Op::Set { .. } | Op::Resume { .. } | Op::Rewind { .. } => {
                     Kind::Lasting
@@ -155,6 +158,26 @@ impl Inbox {
         }
     }
 
+    /// The last order. It has room always.
+    pub fn leave(&mut self, order: Order) {
+        self.waiting.push_back(order);
+        self.flush();
+    }
+
+    /// Lets the connections go. Says whether all have ended, and given back
+    /// what they did not send.
+    pub fn close(&mut self) -> bool {
+        self.link = None;
+        self.open.is_empty()
+    }
+
+    /// What no host was given and none will be.
+    pub fn rest(&mut self) -> Vec<Order> {
+        self.link = None;
+        let back = std::mem::take(&mut self.back).into_values().flatten();
+        back.chain(std::mem::take(&mut self.waiting)).collect()
+    }
+
     /// The host connected; `wake` is called after each order.
     pub fn link(&mut self, number: u64, wake: Wake) -> mpsc::Receiver<Order> {
         let (tx, rx) = mpsc::channel();
@@ -233,6 +256,7 @@ pub struct Courier {
     /// When it was asked to replace itself, until it is clear that it stays.
     asked_ms: Option<u64>,
     wrote_ms: u64,
+    left: bool,
     queue: VecDeque<Order>,
 }
 
@@ -258,14 +282,19 @@ impl Courier {
 
     /// What to write now.
     pub fn next(&mut self, now_ms: u64, view: View) -> Option<Order> {
+        if self.left {
+            return None;
+        }
         if let Some(asked) = self.asked_ms {
             let had_its_time = |since: u64| now_ms >= since.max(asked) + UPGRADE_MS;
             if view.idle_since.is_some_and(had_its_time) {
                 self.asked_ms = None;
             } else {
                 // What it has not read when it goes is lost.
-                let now = |o: &Order| matches!(o.kind, Kind::Answer(_) | Kind::AtOnce);
+                let now =
+                    |o: &Order| matches!(o.kind, Kind::Answer(_) | Kind::AtOnce | Kind::Leave);
                 let at = self.queue.iter().position(now)?;
+                self.left = self.queue[at].kind == Kind::Leave;
                 return self.queue.remove(at);
             }
         }
@@ -275,6 +304,7 @@ impl Courier {
                 continue;
             }
             self.wrote_ms = now_ms;
+            self.left = order.kind == Kind::Leave;
             return Some(order);
         }
         if !view.quiet || now_ms < self.wrote_ms + QUIET_MS {
@@ -429,6 +459,54 @@ mod tests {
         inbox.new_host();
         inbox.unlink(1, vec![answer("2"), send("a")], false);
         assert_eq!(all(&inbox.link(2, quiet())), [send("a"), send("b")]);
+    }
+
+    fn leave() -> Order {
+        Order::new(&Op::Leave {
+            go_on: false,
+            claude_ms: 5,
+        })
+    }
+
+    #[test]
+    fn a_host_is_told_to_leave_after_all_that_came_before() {
+        let mut inbox = Inbox::default();
+        for _ in 0..MAX_WAITING {
+            inbox.give(send("a"));
+        }
+        inbox.leave(leave());
+        let rx = inbox.link(1, quiet());
+        let mut orders = all(&rx);
+        assert_eq!(orders.len(), MAX_WAITING + 1);
+        assert_eq!(orders.pop(), Some(leave()));
+        // What it is not given stays for whoever writes it down.
+        inbox.give(send("late"));
+        assert!(!inbox.close());
+        inbox.unlink(1, all(&rx), true);
+        inbox.give(send("later"));
+        assert!(inbox.close());
+        assert_eq!(inbox.rest(), [send("late"), send("later")]);
+        assert_eq!(inbox.rest(), []);
+    }
+
+    #[test]
+    fn nothing_is_written_after_leave() {
+        let mut c = Courier::new(false);
+        c.take(send("a"));
+        c.take(leave());
+        c.take(send("b"));
+        assert_eq!(c.next(1, BUSY), Some(send("a")));
+        assert_eq!(c.next(1, BUSY), Some(leave()));
+        assert_eq!(c.next(1, BUSY), None);
+        assert_eq!(c.rest().collect::<Vec<_>>(), [send("b")]);
+        // Nor does it wait for an upgrade; what does is given back.
+        let mut c = Courier::new(true);
+        assert_eq!(c.next(50_000, idle(0, true)).unwrap().kind, Kind::Upgrade);
+        c.take(send("a"));
+        c.take(leave());
+        assert_eq!(c.next(50_001, idle(0, true)), Some(leave()));
+        assert_eq!(c.next(90_000, idle(0, true)), None);
+        assert_eq!(c.rest().collect::<Vec<_>>(), [send("a")]);
     }
 
     #[test]

@@ -226,6 +226,7 @@ fn panes_run_agents() {
 fn start_self_update() {
     match std::env::current_exe() {
         Ok(exe) => {
+            IS_SERVER.store(true, std::sync::atomic::Ordering::Relaxed);
             api::machine::set_running(exe, handoff);
             self_update::spawn_background()
         }
@@ -261,6 +262,17 @@ fn rest_bots() {
     }
 }
 
+/// This process is the server, not a command beside it.
+static IS_SERVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The process `__respawn` waits for, if the old server started it itself.
+/// (Not an argument: a build that does not know it would refuse to start.)
+const RESPAWN_AFTER: &str = "DECK_RESPAWN_AFTER";
+/// So long a server may take to stop: its agents leave what they have first
+/// (`api::agent::leave`), and then its panes end.
+const STOP_WITHIN: std::time::Duration = std::time::Duration::from_secs(85);
+/// After that `__respawn` no longer waits for a server that does not answer.
+const RESPAWN_WITHIN: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 /// Windows: a detached `<exe> __respawn` waits until this server is gone and
 /// starts the new binary windowless; this server then stops (its panes come
 /// back from the session snapshot).
@@ -277,6 +289,9 @@ fn restart_on(exe: &std::path::Path) -> Result<(), String> {
     if let Some(name) = session::active_name() {
         command.args(["--session", &name]);
     }
+    if IS_SERVER.load(std::sync::atomic::Ordering::Relaxed) {
+        command.env(RESPAWN_AFTER, std::process::id().to_string());
+    }
     platform::detach_server_daemon_command(&mut command);
     platform::launch_server_daemon_command(&mut command)
         .map_err(|e| format!("cannot start the new deck-server: {e}"))?;
@@ -284,16 +299,37 @@ fn restart_on(exe: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `__respawn`: wait (up to two minutes) for the old server to stop, then
-/// start this binary detached in its place.
+/// `__respawn`: wait for the old server to stop, then start this binary
+/// detached in its place.
 fn respawn(session: Option<&str>) -> io::Result<()> {
-    for _ in 0..1200 {
-        if !running() {
+    let old = std::env::var(RESPAWN_AFTER)
+        .ok()
+        .and_then(|p| p.parse().ok());
+    // The server started now is none the next one waits for.
+    std::env::remove_var(RESPAWN_AFTER);
+    // Of two processes with one pid the server is the one from before this.
+    let own = platform::process_start_token(std::process::id());
+    let old = old.and_then(|pid: u32| {
+        let started = platform::process_start_token(pid)?;
+        (Some(started) < own).then_some((pid, started))
+    });
+    let runs = || {
+        old.is_some_and(|(pid, started)| {
+            platform::process_start_token(pid) == Some(started) && platform::process_exists(pid)
+        })
+    };
+    let begun = std::time::Instant::now();
+    loop {
+        let answers = running();
+        let late = begun.elapsed() >= RESPAWN_WITHIN;
+        if !answers && (late || !runs()) {
             return start_detached(session);
+        }
+        if late {
+            return Err(io::Error::other("the old deck-server did not stop"));
         }
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    Err(io::Error::other("the old deck-server did not stop"))
 }
 
 /// Ask the running server to hand its panes over to the binary at `exe`.
@@ -558,14 +594,18 @@ fn main() -> io::Result<()> {
                 return Ok(());
             }
             let _ = request("server.stop");
-            for _ in 0..50 {
+            let begun = std::time::Instant::now();
+            while begun.elapsed() < STOP_WITHIN {
                 if !running() {
                     println!("deck-server stopped");
                     return Ok(());
                 }
                 std::thread::sleep(std::time::Duration::from_millis(100));
             }
-            Err(io::Error::other("deck-server did not stop within 5 s"))
+            Err(io::Error::other(format!(
+                "deck-server did not stop within {} s",
+                STOP_WITHIN.as_secs()
+            )))
         }
     }
 }

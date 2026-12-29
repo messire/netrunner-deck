@@ -326,6 +326,11 @@ impl HeadlessServer {
         // we close the connections.
         std::thread::sleep(Duration::from_millis(50));
 
+        // The panes end with this server: their agents leave what they have to
+        // the next one's. (Its session is saved after that.)
+        #[cfg(not(test))]
+        api::agent::leave::hosts(reason == ShutdownReason::HostShutdown);
+
         // Signal the main loop to exit.
         self.should_quit.store(true, Ordering::Release);
         self.app.state.should_quit = true;
