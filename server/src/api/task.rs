@@ -597,7 +597,6 @@ fn files_of(task: &str, n: u32) -> std::path::PathBuf {
 }
 
 /// The kit of attempt `n` as its program takes it.
-#[allow(dead_code)] // The pane's host asks for it when it starts the program.
 pub(crate) fn kit_files(task: &str, n: u32) -> Option<provider::KitFiles> {
     serde_json::from_slice(&std::fs::read(files_of(task, n)).ok()?).ok()
 }
