@@ -1143,6 +1143,73 @@ await run("reply-main", { storage: { "deck.selectedPane": "deck-server/try|w1:p3
   check("MAIN: an addressed one goes to that run only", to.length === 1 && to[0].pane === "w1:p4" && (await sent(t)).length === 1, JSON.stringify(to));
 });
 
+await run("reply-attached", talk(TALK), async (t) => {
+  const attach = async (name) => { await t.page.locator('.chat-input input[type="file"]').setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("x") }); await t.settle(); };
+  const picture = async () => {
+    await t.page.evaluate(() => {
+      const d = new DataTransfer(); d.items.add(new File([new Uint8Array([1, 2, 3])], "p.png", { type: "image/png" }));
+      document.querySelector(".chat-row textarea").dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+    });
+    await t.settle();
+  };
+  const has = async () => [await t.page.inputValue(INPUT), await t.live(".chat-pending .pend"), (await t.page.locator(".chat-files:not(.sent) .fn").allTextContents()).join(), await t.live(BAR)].join("|");
+  await replyTo(t, 1); await typeIn(t, "words"); await attach("a.txt"); await picture();
+  check("answer: words, picture, file and quote are in the input", (await has()) === "words|1|a.txt|1", await has());
+  await t.page.locator(".msg.user").nth(1).hover(); await t.page.locator(".msg-edit").nth(1).click(); await t.settle();
+  check("edit over an answer: its picture and file wait with it", (await has()) === "Plan A or B?|0||0", await has());
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("... and come back with it", (await has()) === "words|1|a.txt|1", await has());
+  await t.page.locator(".msg.user").nth(1).hover(); await t.page.locator(".msg-edit").nth(1).click(); await t.settle();
+  await t.page.keyboard.press("Enter"); await t.settle(12000);
+  const edit = (await sent(t))[0];
+  check("... also after the edit went, without them", edit?.method === "rewind" && edit.text === "Plan A or B?" && edit.images.length === 0 && (await has()) === "words|1|a.txt|1", JSON.stringify([edit, await has()]));
+  await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
+  const one = (await sent(t))[1];
+  check("answer: goes with quote, words, picture and file", one?.method === "send" && /\n> Take plan A\.\n\nwords\n\n\[Attached files\]\n- \S+a\.txt$/.test(one.text) && one.images.length === 1 && (await has()) === "|0||0", JSON.stringify([one, await has()]));
+});
+
+await run("reply-resend", talk(TALK, "?send=unsure"), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle(3000);
+  await t.page.locator(".xfer-warn:has(.unsure) button").nth(2).click(); await t.settle();
+  const all = await sent(t);
+  check("RESEND of an answer: the same message, its quote once", all.length === 2 && all[0].text === all[1].text && all[0].uuid === all[1].uuid && all[1].text.split("> Take plan A.").length === 2 && !(await t.live(".unsure")), JSON.stringify(all));
+});
+
+await run("reply-confirmed", talk(TALK, "?send=confirmed"), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle(400);
+  check("the link broke after the server took it: on its way, no RESEND", (await t.live(".msg.pending:not(.failed)")) === 1 && !(await t.live(".unsure")));
+  await t.settle(6000);
+  const [one] = await sent(t);
+  await t.page.evaluate((l) => { window.__deckTranscript.push(l); window.__deckEmit("deck://transcript", { session_id: "fake-session", len: window.__deckTranscript.length }); }, line("user", one.uuid, one.text, 9));
+  await t.settle(1500);
+  check("... then it stands in the chat once, sent once, with its quote", (await sent(t)).length === 1 && !(await t.live(".msg.pending, .unsure")) && (await t.live(".msg.user .uquote")) === 1 && !(await t.live(BAR)));
+});
+
+const answerLong = JSON.stringify({ type: "user", uuid: "u9", timestamp: "2026-12-01T10:06:00.000Z", message: { content: { deck_elided: { offset: 88, bytes: 45_000, kind: "text", head: `[deck:reply-to message by=assistant] The user answers:\n> ${LONG}`.slice(0, 512) } } } });
+await run("reply-long-shown", { ...talk([...TALK, answerLong]), init: { content: `window.__deckTranscript = ${JSON.stringify([...TALK, answerLong])}; window.__deckPart = () => ${JSON.stringify(`[deck:reply-to message by=assistant] The user answers:\n> ${LONG}\n\nshort words`)};` } }, async (t) => {
+  const s = await t.page.evaluate(() => { const l = document.querySelector(".chat-log"), m = [...l.querySelectorAll(".msg.user")].at(-1); return { text: m.innerText.slice(-20), quote: !!m.querySelector(".uquote"), button: !!m.querySelector(".left-out"), away: !!document.querySelector(".chat-down") }; });
+  check("a short answer to a very long message shows without a click, the chat still follows its end", s.text.endsWith("short words") && s.quote && !s.button && !s.away, JSON.stringify(s));
+});
+
+await run("reply-keyboard", { storage: CHAT, query: "?history=gap" }, async (t) => {
+  await t.settle(7000);
+  await t.page.locator(".msg-reply").nth(1).focus(); await t.settle();
+  const at = () => t.page.evaluate(() => [document.activeElement?.dataset?.message ?? "", document.querySelectorAll(".chat-log .msg").length]);
+  const before = await at();
+  await t.page.evaluate(() => { const l = document.querySelector(".chat-log"); l.scrollTop = 200; l.dispatchEvent(new Event("scroll")); l.scrollTop = 0; l.dispatchEvent(new Event("scroll")); });
+  await t.settle(1500);
+  const after = await at();
+  check("older history loads: the focus stays on the same REPLY", !!before[0] && after[0] === before[0] && after[1] > before[1], JSON.stringify([before, after]));
+});
+
+await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports" }, async (t) => {
+  await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
+  await typeIn(t, "to the run");
+  await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:text-is("CLOSE RUN")').first().click(); await t.settle(1500);
+  await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
+  check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

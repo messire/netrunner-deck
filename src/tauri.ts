@@ -366,14 +366,16 @@ const fake = (() => {
         if (args.method === "send" && q.get("send") === "refused" && ++sends % 2) return { state: "refused", error: "the disk is full" };
         // `?send=unsure`: the link breaks before every other answer; that message did not arrive.
         if (args.method === "send" && q.get("send") === "unsure" && ++sends % 2) { await new Promise((r) => setTimeout(r, 1200)); return { state: "not_confirmed", error: "the link broke before the answer" }; }
-        try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }) }; }
+        // `?send=confirmed`: the link breaks after the server took it; asked again, it says so (src-tauri/src/node/ops.rs).
+        const broke = args.method === "send" && q.get("send") === "confirmed" ? 1500 : 0;
+        try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }).then(async (r) => { if (broke) await new Promise((f) => setTimeout(f, broke)); return r; }) }; }
         catch (e) { return { state: "refused", error: String(e) }; }
       }
       case "transcript_part": if ((window as any).__deckPart) return (window as any).__deckPart(Number(args.offset)); if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
       case "agent_call": if (scene && ["reports", "reply", "run_close", "run_restore"].includes(String(args.method))) return scene.call(String(args.method), args.params as Record<string, unknown>); return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": if (history) return history.before(Number(args.before)); return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
-      case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if (!args.from && (window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: 1, len: 1, lines }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
+      case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if ((window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: lines.length, len: lines.length, lines: lines.slice(Number(args.from ?? 0)) }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
       case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);

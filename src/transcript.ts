@@ -66,6 +66,8 @@ const quoted = (head: string, what: string, lines: string): ReplyHead => {
   const at = Date.parse(own[2] ?? "");
   return { head, quote, by: own[1] as "user" | "assistant", ...(Number.isFinite(at) ? { at } : {}) };
 };
+/** How an answer to a report or to a message begins. */
+export const isAnswer = (head: string): boolean => head.startsWith("[deck:reply-to ");
 /** An answer to a report or to a message, taken apart; null for any other text. */
 export function replyOf(text: string): { reply: ReplyHead; text: string } | null {
   const head = headOf(text);
@@ -205,7 +207,8 @@ function blocksOf(o: Record<string, unknown>, line: string): Block[] {
   }
   if (o.isSidechain === true) return [];
   if (line.includes("task-notification>")) {
-    const notes = lineTexts(o).flatMap((t) => taskNotes(t, tsOf(o)));
+    // (An answer may quote one: it is the user's message all the same.)
+    const notes = lineTexts(o).filter((t) => !isAnswer(headOf(t))).flatMap((t) => taskNotes(t, tsOf(o)));
     if (notes.length) return notes.map((note) => ({ kind: "task_note", ts: note.ts, note }));
   }
   if (o.isMeta === true) return [];

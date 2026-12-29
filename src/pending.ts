@@ -70,8 +70,8 @@ type Written = Pick<Pending, "text" | "images" | "attached">;
 /** Pure. The words that are sent for it. */
 const wordsOf = (m: Written): string => withAttachments(m.text, (m.attached ?? []).flatMap((a) => (a.path ? [a.path] : [])));
 
-/** Pure. The words before the user's own. */
-const quoteOf = (m: Pick<Pending, "edit" | "reply">): string => (m.edit ? m.edit.reply?.head ?? "" : m.reply ? quoteHead(m.reply) : "");
+/** Pure. The words before the user's own. (Read back from a message without words, a quote has no end of its own.) */
+const quoteOf = (m: Pick<Pending, "edit" | "reply">): string => (m.edit ? m.edit.reply ? `${m.edit.reply.head.trimEnd()}\n\n` : "" : m.reply ? quoteHead(m.reply) : "");
 
 /** Pure. A message as the server takes it. */
 export function bodyOf(m: Written): { text: string; images: { media_type: string; data: string }[] } {

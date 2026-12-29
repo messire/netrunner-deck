@@ -12,7 +12,7 @@ import { blankOf, createReads, isCancelled, joinOf, newestOf, readsOn, type Read
 import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
-import { baseName, newUploadId, sizeLabel, uploadFile } from "../attach";
+import { newUploadId, sizeLabel, splitAttachments, uploadFile } from "../attach";
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
@@ -27,7 +27,7 @@ import { createConfirming, restsOf } from "../confirm";
 import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
-import { Brief, GivenReplyCard, Quote, ReplyBar, ReportCard, authorOf, RunActs, Who, type TitleTip } from "./RunReport";
+import { Brief, GivenReplyCard, Quote, ReplyBar, ReportCard, authorOf, RunActs, SentFiles, Who, type TitleTip } from "./RunReport";
 import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, headOfReply, isLocal, messageId, quotable, quoteLine, reasonOf, repliesUnder, withReply, type LocalReply, type ReplyDraft, type ReplyDrafts, type ReportReply, type Reports, type ShownReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -77,7 +77,7 @@ const [replies, setReplies] = createSignal<ReplyDrafts>({});
  * the conversation goes back to (`at`, null = it was the first message), in
  * which session, what it answered, and what the input held before.
  */
-interface Edit { key: string; at: string | null; session: string; reply?: ReplyHead; before: { text: string; reply?: ReplyDraft } }
+interface Edit { key: string; at: string | null; session: string; reply?: ReplyHead; before: { text: string; pasted: string[]; reply?: ReplyDraft } }
 const [edits, setEdits] = createSignal<Readonly<Record<string, Edit>>>({});
 const [replying, setReplying] = createSignal<ReadonlySet<string>>(new Set());
 const [delivered, setDelivered] = createSignal<{ pane: string } | null>(null);
@@ -89,7 +89,8 @@ const pendings = createPendings();
  * Files attached for the next message, per pane (src/attach.ts). Module-level
  * so an upload keeps reporting into its own pane while another tab is shown.
  */
-type Attachment = SentFile;
+/** `held`: it belongs to what the input held before an edit, and waits there (still going up, maybe). */
+type Attachment = SentFile & { held?: true };
 const [attachments, setAttachments] = createSignal<Record<string, Attachment[]>>({});
 const patchAttachment = (pane: string, id: string, patch: Partial<Attachment>) =>
   setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
@@ -195,7 +196,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     f.builder = new ChatBuilder();
     f.builder.push(f.blocks);
     calm = true;
+    const button = document.activeElement?.closest(".msg-reply");
+    const focused = button && scroller?.contains(button) ? button.getAttribute("data-message") : null;
     setChat(f.builder.state());
+    // Every message is drawn anew: the keyboard goes on from the same button.
+    if (focused) [...scroller.querySelectorAll<HTMLElement>(".msg-reply")].find((b) => b.dataset.message === focused)?.focus({ preventScroll: true });
     requestAnimationFrame(() => { calm = false; });
   };
   const parts: Parts = {
@@ -221,6 +226,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       f.pictures.set(e.offset, got);
       got.catch(() => f.pictures.delete(e.offset));
       return got;
+    },
+    grow: (at, change) => {
+      const end = atBottom(), height = scroller.scrollHeight;
+      const above = !!at && at.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top;
+      change();
+      if (end) { toEnd(); followEnd(); }
+      // (Not every webview keeps the place by itself.)
+      else if (above && !CSS.supports("overflow-anchor", "auto")) scroller.scrollTop += scroller.scrollHeight - height;
     },
     line: async (e) => {
       const f = cur, turn = f.turn;
@@ -722,7 +735,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     // (Its quote and its files may stand in what was left out.)
     if (hasMarks(it.text)) try { was = { reply: it.reply, ...readUser(await wholeText(it.text, parts.text)) }; } catch (e) { setError(String(e)); return; }
     if (disposed || pane !== p.paneId || replySending()) return;
-    setEditing({ key: it.key, at: it.at, session, reply: was.reply, before: editing()?.before ?? { text: draft(), reply: replyTo() } });
+    setEditing({ key: it.key, at: it.at, session, reply: was.reply, before: editing()?.before ?? setAside(replyTo()) });
+    setPasted([]);
     setReplies((all) => withReply(all, p.paneId, null));
     setDraft(was.text);
     queueMicrotask(() => { grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
@@ -732,10 +746,17 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (!e) return;
     leaveEdit(e);
   };
+  /** What the input holds, put away for an edit: none of it goes with that. */
+  const setAside = (reply?: ReplyDraft): Edit["before"] => {
+    setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).map((a) => ({ ...a, held: true as const })) }));
+    return { text: draft(), pasted: pasted(), reply };
+  };
   /** The input holds again what it held before the edit. */
   const leaveEdit = (e: Edit) => {
     setEditing(null);
     setDraft(e.before.text);
+    setPasted(e.before.pasted);
+    setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).flatMap(({ held, ...a }) => (held ? [a] : [])) }));
     const back = e.before.reply;
     setReplies((all) => withReply(all, p.paneId, back ?? null));
     // (Its quote may have been on its way when the edit began.)
@@ -753,10 +774,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const unsend = (m: Pending) => {
     if (inputTaken(m)) return;
     drop(m);
-    if (m.edit) setEditing({ ...m.edit, session: m.session ?? p.sessionId, before: { text: draft() } });
+    if (m.edit) setEditing({ ...m.edit, session: m.session ?? p.sessionId, before: setAside() });
     if (m.reply) setReplies((all) => withReply(all, p.paneId, m.reply!));
     if (m.edit) setDraft(m.text); else setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
-    setPasted((l) => [...m.images, ...l]);
+    setPasted((l) => (m.edit ? m.images : [...m.images, ...l]));
     setAttachments((all) => ({ ...all, [p.paneId]: [...(m.attached ?? []), ...(all[p.paneId] ?? [])] }));
     queueMicrotask(() => { grow(); input.focus(); });
   };
@@ -894,7 +915,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onCleanup(() => keep(draftPane));
   // Any file (attach button, drop, or a file copied in Explorer and pasted)
   // goes up to the pane's server at once; the message names where it was saved.
-  const files = () => attachments()[p.paneId] ?? [];
+  const files = createMemo(() => (attachments()[p.paneId] ?? []).filter((a) => !a.held));
   const addFiles = (list: File[]) => {
     if (!list.length) return;
     if (!headless()) { setError(wording.comms.deckOnly); return; }
@@ -1322,7 +1343,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 }
 
 /** The user's own text: plain, except `inline code` and ```fenced``` blocks, shown like the agent's. */
-const UserText = (p: { text: string }) => <Pieces text={p.text} draw={(t) => <For each={withQuotes(t)}>{(x) => (typeof x === "string" ? <UserWords text={x} /> : <Quote of={x} when={clock} />)}</For>} />;
+const UserText = (p: { text: string }) => <Pieces text={p.text} draw={(t) => {
+  // (Of a text that was left out the files stand in it, too.)
+  const { text, files } = splitAttachments(t);
+  return <><For each={withQuotes(text)}>{(x) => (typeof x === "string" ? <UserWords text={x} /> : <Quote of={x} when={clock} />)}</For><SentFiles paths={files} /></>;
+}} />;
 function UserWords(p: { text: string }) {
   // A block is its own line, so the newlines around it would only add blank lines.
   const spans = () => codeSpans(p.text).map((s, i, all) => (s.kind !== "text" ? s : {
@@ -1335,7 +1360,7 @@ function UserWords(p: { text: string }) {
 interface ReplyAct { label: string; /** Whom it goes to. */ to: string; on: () => void }
 const ReplyButton = (p: { it: ChatItem & { kind: "user" | "assistant" }; act?: ReplyAct; on?: boolean }) => (
   <Show when={p.act}>{(a) => (
-    <Button size="compact" variant="quiet" icon="↩" class="msg-reply" aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
+    <Button size="compact" variant="quiet" icon="↩" class="msg-reply" data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
   )}</Show>
 );
 
@@ -1354,7 +1379,7 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
           <Show when={it.reply}>{(r) => <Quote of={r()} when={clock} />}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
-          <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
+          <SentFiles paths={it.files} />
         </div></div>
       );
     case "assistant":

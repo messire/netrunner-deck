@@ -18,7 +18,7 @@ describe("sent again", () => {
     expect(requestOf(unsure([{ ...m, state: "sending" }], "a")[0])).toEqual({ method: "send", params: body });
   });
   it("an edit stays an edit", () => {
-    expect(requestOf({ ...m, edit: { key: "u1", at: "a0", reply: { head: "> q\n", quote: "q" } } })).toEqual({ method: "rewind", params: { ...body, text: `> q\n${body.text}`, at: "a0" } });
+    expect(requestOf({ ...m, edit: { key: "u1", at: "a0", reply: { head: "> q\n", quote: "q" } } })).toEqual({ method: "rewind", params: { ...body, text: `> q\n\n${body.text}`, at: "a0" } });
     expect(requestOf({ ...m, edit: { key: "u1", at: null } }).params.at).toBe("");
   });
   it("is known by a text left out with its file list", () => {
@@ -166,6 +166,17 @@ describe("an answer to a message of the chat (#145)", () => {
   it("has its quote once, however often it is sent", () => {
     expect(requestOf(m).params.text).toBe(`${head}yes`);
     expect(requestOf(sending(setState([m], "a", "failed", "no")[0])).params.text).toBe(`${head}yes`);
+  });
+  it("of an answer that was only a picture, the words of its edit do not join the quote", () => {
+    const [it_] = buildChat(parseLine(JSON.stringify({ type: "user", uuid: "u1", message: { content: [{ type: "text", text: head.trimEnd() }, { type: "image", source: { type: "url", url: "x" } }] } }))).items;
+    const was = it_.kind === "user" ? it_.reply : undefined;
+    expect(requestOf({ ...msg("a", "hello"), edit: { key: "u1", at: null, reply: was } }).params.text).toBe(`${head}hello`);
+  });
+  it("goes with its files behind the words, and is found with them", () => {
+    const f: Pending = { ...m, files: ["a.txt"], attached: [{ id: "f", name: "a.txt", size: 1, sent: 1, path: "/up/a.txt" }] };
+    const text = String(requestOf(f).params.text);
+    expect(text).toBe(`${head}${withAttachments("yes", ["/up/a.txt"])}`);
+    expect(settle([f], buildChat(parseLine(JSON.stringify({ type: "user", uuid: "u1", message: { content: text } }))).items)).toEqual([]);
   });
   it("is told from the same word said alone", () => {
     expect([shows(shown("yes"), m), shows(user("u1", "yes"), m), shows(shown("yes"), msg("b", "yes"))]).toEqual([true, false, false]);

@@ -311,3 +311,12 @@ describe("an answer whose text was left out (#145)", () => {
     expect(withQuotes("> plain")).toEqual(["> plain"]);
   });
 });
+
+describe("an answer that quotes a task's notification (#145)", () => {
+  const note = "<task-notification>\n<task-id>t1</task-id>\n</task-notification>";
+  it("is the user's message, not a notification", () => {
+    const text = `[deck:reply-to message by=user] The user refers to this:\n${note.split("\n").map((l) => `> ${l}`).join("\n")}\n\nwhat is it?`;
+    expect(parseLine(line({ type: "user", uuid: "u1", message: { content: text } }))).toMatchObject([{ kind: "user", text: "what is it?", reply: { quote: note } }]);
+    expect(parseLine(line({ type: "user", uuid: "u1", message: { content: note } }))[0]).toMatchObject({ kind: "task_note" });
+  });
+});

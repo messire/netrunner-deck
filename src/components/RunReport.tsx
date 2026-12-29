@@ -1,6 +1,6 @@
 import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import { Button, IconButton } from "../ui";
-import { MdText } from "./LeftOut";
+import { MOST, MdText } from "./LeftOut";
 import type { createTip } from "../ui";
 import { actionsOf, isLocal, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
 import type { ReplyHead, WorkerNote } from "../transcript";
@@ -106,6 +106,9 @@ export function ReportCard(p: {
   );
 }
 
+/** The files that went with a message. */
+export const SentFiles = (p: { paths: string[] }) => <Show when={p.paths.length}><div class="chat-files sent"><For each={p.paths}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>;
+
 /** The user's answer to a report, in the owner's chat: `YOU ↩ title`, what it answers, the words. */
 export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined; when: string; words: (text: string) => JSX.Element }) {
   const said = createMemo(() => splitAttachments(p.reply.text));
@@ -114,14 +117,14 @@ export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined
       <div class="who feed"><span class="who-n" title={p.title}>YOU ↩ {p.title ?? "…"}</span><span class="when">{p.when}</span></div>
       <Show when={p.reply.quote}><div class="uquote">{quoteLine(told(p.reply.quote).text)}</div></Show>
       <div class="utext">{p.words(said().text || (said().files.length ? "" : "…"))}</div>
-      <Show when={said().files.length}><div class="chat-files sent"><For each={said().files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
+      <SentFiles paths={said().files} />
     </div></div>
   );
 }
 
 /** The message an answer quotes, over the user's own words; whose it was and when, when that is known. */
 export function Quote(p: { of: ReplyHead; when: (ts: number) => string }) {
-  return <div class="uquote"><Show when={p.of.by}>{(by) => <div class="uq-who">{authorOf(by())} {p.when(p.of.at ?? 0)}</div>}</Show>{p.of.quote}</div>;
+  return <div class="uquote"><Show when={p.of.by}>{(by) => <div class="uq-who">{authorOf(by())} {p.when(p.of.at ?? 0)}</div>}</Show>{p.of.quote.length > MOST ? `${p.of.quote.slice(0, MOST)}…` : p.of.quote}</div>;
 }
 export const authorOf = (by: "user" | "assistant") => (by === "user" ? "YOU" : "CLAUDE");
 
