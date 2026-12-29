@@ -180,6 +180,35 @@ describe("the store", () => {
     expect(tasks.reserve("C1-1.1.silent", { attempt: 1 })).toBe(false);
   });
 
+  it.each(["the disk is full", "a crash"])("a write cut off by %s hides nothing: the same again is taken once", (how) => {
+    const real = writeFileSync.getMockImplementation();
+    const cutOff = () => writeFileSync.mockImplementationOnce((path, text, opts) => {
+      real(path, text.slice(0, 9), opts);
+      // A crash clears nothing away.
+      if (how === "a crash") rmSync.mockImplementationOnce(() => {});
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+    });
+    const task = { id: "C1-1.1", at: NOW, text: "x" };
+    cutOff();
+    expect(() => tasks.add(task)).toThrow("ENOSPC");
+    expect(ids()).toEqual([]);
+    const after = new Tasks(dir);
+    expect(after.add(task)).toBe(true);
+    expect(after.add(task)).toBe(false);
+    expect(ids(after)).toEqual(["C1-1.1"]);
+
+    cutOff();
+    expect(() => after.give("C1-1.1", { main: "m" })).toThrow("ENOSPC");
+    expect(after.open(NOW)[0].given).toBeNull();
+    expect(after.give("C1-1.1", { main: "m" })).toBe(true);
+    expect(after.give("C1-1.1", { main: "other" })).toBe(false);
+    expect(after.open(NOW)[0].given).toEqual({ main: "m" });
+    // What the crash left goes with time.
+    after.clean(NOW + 31 * DAY);
+    after.clean(Date.now() + 62 * DAY);
+    expect(files()).toEqual([]);
+  });
+
   it("goes on when another bridge clears away the same", () => {
     const other = new Tasks(dir);
     for (const id of ["C1-1.1", "C1-2.1", "C1-3.1"]) put(id, NOW - 31 * DAY, "answered");

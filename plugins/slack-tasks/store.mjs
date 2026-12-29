@@ -9,17 +9,31 @@
 // `-retry` (not yet, when to try again), `-failed` or `-unknown` (it may have
 // arrived). One that stays after a crash holds the phrase back for good:
 // nobody knows whether Slack has it.
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEEP_MS = 30 * 86_400_000;
 
 export const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 
-/** False: it is there already. */
+/**
+ * False: it is there already. The file gets its name only once it is whole
+ * and on the disk: a link, unlike a rename, never replaces one that is there.
+ * What a crash leaves (`.tmp`) counts for nothing, `clean` takes it by its age.
+ */
 function create(path, value) {
-  try { writeFileSync(path, JSON.stringify(value), { flag: "wx" }); return true; }
-  catch (e) { if (e.code === "EEXIST") return false; throw e; }
+  const part = `${path}.${randomUUID()}.tmp`;
+  try {
+    writeFileSync(part, JSON.stringify(value), { flag: "wx", flush: true });
+    linkSync(part, path);
+    return true;
+  } catch (e) {
+    if (e.code === "EEXIST") return false;
+    throw e;
+  } finally {
+    try { rmSync(part, { force: true }); } catch { /* cleared away later */ }
+  }
 }
 
 export class Tasks {
@@ -43,12 +57,7 @@ export class Tasks {
     return now >= next ? attempt + 1 : 0;
   }
   /** True for the one who may say it (`name`: `<id>.<word>`), until it settles that. */
-  reserve(name, value) {
-    const held = join(this.dir, `${name}-sending`);
-    try { return create(held, value); }
-    // It is there but empty, on a full disk: that must not hold the phrase back.
-    catch (e) { if (e.syscall === "write") rmSync(held, { force: true }); throw e; }
-  }
+  reserve(name, value) { return create(join(this.dir, `${name}-sending`), value); }
   /** The outcome in one step; null: nothing was tried. */
   settle(name, outcome) {
     const held = join(this.dir, `${name}-sending`);
