@@ -684,7 +684,8 @@ pub enum ShownState {
     Broken,
 }
 
-/// The parameters of `deck.policy.set`. `rules` `None`: nothing about it any more.
+/// The parameters of `deck.policy.set`. `rules` `null`: nothing about it any
+/// more. It has to be said: a call without the key is refused.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Set {
@@ -694,6 +695,7 @@ pub struct Set {
     pub project: Option<String>,
     #[serde(default)]
     pub workspace: Option<String>,
+    #[serde(deserialize_with = "Option::deserialize")]
     pub rules: Option<Rules>,
 }
 
@@ -703,6 +705,17 @@ mod tests {
     use crate::fake::MemoryTasks;
     use crate::task::Task;
     use serde_json::{json, Value};
+
+    #[test]
+    fn only_a_null_that_was_said_lifts_the_rules() {
+        let set = |v: Value| serde_json::from_value::<Set>(v);
+        let why = set(json!({ "rev": 1 })).unwrap_err().to_string();
+        assert!(why.contains("rules"), "{why}");
+        let lifts = set(json!({ "rev": 1, "rules": null })).unwrap();
+        assert_eq!(lifts.rules, None);
+        let rules = set(json!({ "rev": 1, "rules": { "data": "private" } })).unwrap();
+        assert!(rules.rules.is_some());
+    }
 
     #[test]
     fn a_name_nobody_knows_limits_everything() {

@@ -1189,6 +1189,14 @@ impl Codex {
     }
 }
 
+/// Is `told`, the id of a result, how `call` ended? An approval's call may be
+/// named after its item and itself (see `wanted`); the result has the item's.
+pub fn ends(told: &str, call: &str) -> bool {
+    let item = told.split_once('#').map_or(told, |(item, _)| item);
+    let own = call.strip_prefix(item).unwrap_or_default();
+    told == call || own.starts_with(':') || own == "#root"
+}
+
 fn decision(calls: Vec<(String, String, Value)>) -> How {
     How::Decision {
         left: calls

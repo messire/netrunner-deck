@@ -41,7 +41,8 @@ use deck_agent::guard;
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
 use deck_agent::provider::{
-    self, asks, catalog, claude, session, Adapter, Call, KitFiles, Launch, Start, Step, CLAUDE,
+    self, asks, catalog, claude, codex, session, Adapter, Call, KitFiles, Launch, Start, Step,
+    CLAUDE, CODEX,
 };
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use deck_work::files::FileTasks;
@@ -470,13 +471,19 @@ impl Host {
         let blocks = msg["message"]["content"].as_array().into_iter().flatten();
         for block in blocks.filter(|b| b["type"] == "tool_result") {
             let id = block["tool_use_id"].as_str().unwrap_or_default();
-            let Some(call) = self.running().remove(id) else {
-                continue;
+            let codex = self.speaks() == CODEX;
+            let its = |call: &String| call == id || codex && codex::ends(id, call);
+            let ended: Vec<Call> = {
+                let mut running = self.running();
+                let ids: Vec<String> = running.keys().filter(|c| its(c)).cloned().collect();
+                ids.iter().filter_map(|id| running.remove(id)).collect()
             };
             let said = json!({ "is_error": block["is_error"], "stdout": block["content"] });
-            if let Some(how) = guard::ended("PostToolUse", &call.input, &said) {
-                let how = json!({ "ok": how.ok, "left": how.left, "url": how.url });
-                self.ended_so(call, how);
+            for call in ended {
+                if let Some(how) = guard::ended("PostToolUse", &call.input, &said) {
+                    let how = json!({ "ok": how.ok, "left": how.left, "url": how.url });
+                    self.ended_so(call, how);
+                }
             }
         }
         if msg["type"] == "result" || deck_agent::host_exited(msg) {
@@ -2896,6 +2903,17 @@ mod tests {
         h.calls_ended(&json!({ "type": "result", "result": "" }));
         let end = next()["params"].take();
         assert!(end["tool_use_id"] == "c-6" && end["left"] == true && end["ok"].is_null());
+        // Codex: an approval with a name of its own ends with its item.
+        *h.speaks.lock().unwrap() = CODEX.into();
+        h.goes(&call("i-1:a-1"));
+        h.goes(&call("i-10:a-1"));
+        h.calls_ended(&json!({ "type": "user", "message": { "content": [{
+            "type": "tool_result", "tool_use_id": "i-1", "is_error": false, "content": "" }] } }));
+        let end = next()["params"].take();
+        assert!(end["tool_use_id"] == "i-1:a-1" && end["ok"] == true);
+        assert!(none(), "another item's goes on");
+        h.running().clear();
+        *h.speaks.lock().unwrap() = "demo".into();
         // Taken back by itself: another hook may have let it go.
         h.emit(cancel("c-3"));
         assert!(none());

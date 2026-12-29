@@ -228,6 +228,9 @@ struct Agent {
     retry_due_ms: Option<u64>,
     /// The host runs this server's build (it knows every operation).
     host_current: bool,
+    /// There is a policy and the host, of an older build, does not ask it: when
+    /// the user is told if it still runs (unix ms; `u64::MAX`: was told).
+    unlimited_ms: Option<u64>,
     /// The host can be asked to leave what it has (`leave`).
     leaves: bool,
     /// When the host's event connection last came up (unix ms): it replays
@@ -268,6 +271,7 @@ impl Agent {
         self.echoes = Echoes::default();
         self.fates.new_host();
         self.upgrade_refused = false;
+        self.unlimited_ms = None;
         // What the host before kept is gone with it.
         crate::api::orchestra::store().signals_lost(pane_id, None);
         self.inbox.new_host();
@@ -2329,11 +2333,15 @@ fn inbox(
 ) -> io::Result<()> {
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     let reserved = links::reserve(number);
+    let unlimited = outdated && !crate::api::policy::book(None).off();
     let rx = {
         let mut reg = registry();
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
         agent.host_current = !outdated;
+        if unlimited {
+            agent.unlimited_ms.get_or_insert(now_ms() + REPLACED_MS);
+        }
         agent.leaves = leaves;
         let rx = agent
             .inbox
@@ -2457,6 +2465,10 @@ impl links::Host for Orders {
     }
 }
 
+/// So long an old host has to be replaced (the courier asks it to, once it is
+/// quiet) before the user hears that it works without the policy.
+const REPLACED_MS: u64 = 15_000;
+
 /// The next order for the host's connection `number`, noted as written: what
 /// the host says of it may come before the write returns. An error when
 /// another connection has its place.
@@ -2469,6 +2481,11 @@ fn next_order(courier: &mut Courier, pane_id: &str, number: u64) -> io::Result<O
     let now = now_ms();
     if std::mem::take(&mut agent.upgrade_refused) {
         courier.refused(now);
+    }
+    if agent.unlimited_ms.is_some_and(|at| now >= at) {
+        agent.unlimited_ms = Some(u64::MAX);
+        let text = "This chat is still on the version before and does not keep to your policy. It is replaced when it is idle; to have it now, reopen its tab.";
+        courier.take(Order::new(&Op::Note { text: text.into() }));
     }
     if agent.tracker.status() == deck_agent::Status::Idle {
         let expired = agent.echoes.expire(agent.idle_ms, now);
@@ -2574,7 +2591,38 @@ fn subscribe(
 
 #[cfg(test)]
 mod login_tests {
-    use super::is_asked;
+    use super::*;
+
+    #[test]
+    fn a_chat_that_works_without_the_policy_says_so_once() {
+        let pane = "p-unlimited";
+        let _rx = {
+            let mut reg = registry();
+            let agent = reg.entry(pane.to_string()).or_default();
+            agent.adopt(pane, "1-1");
+            agent.unlimited_ms = Some(now_ms() + 60_000);
+            agent.inbox.link(7, Box::new(|| {}))
+        };
+        let mut courier = Courier::new(true);
+        // Something runs in it: it cannot be replaced.
+        let mut next = || {
+            if let Some(agent) = registry().get_mut(pane) {
+                let runs = json!({ "type": "system", "subtype": "init", "session_id": "s" });
+                agent.tracker.observe(&runs);
+            }
+            next_order(&mut courier, pane, 7).unwrap()
+        };
+        assert_eq!(next(), None, "it has its time to be replaced");
+        registry().get_mut(pane).unwrap().unlimited_ms = Some(1);
+        let told = next().unwrap();
+        assert!(told.line.contains("\"note\"") && told.line.contains("policy"));
+        assert_eq!(next(), None);
+        // The next host has nothing of it.
+        let mut reg = registry();
+        reg.get_mut(pane).unwrap().adopt(pane, "1-2");
+        assert_eq!(reg.get(pane).unwrap().unlimited_ms, None);
+        reg.remove(pane);
+    }
 
     #[test]
     fn an_old_chat_holds_the_login_only_where_a_rule_may_bind_it() {

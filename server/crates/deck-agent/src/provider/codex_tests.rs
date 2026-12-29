@@ -800,3 +800,15 @@ fn turns_that_are_not_told_whole_are_read_from_the_newest() {
     let end = values(&step.rows).pop().unwrap();
     assert_eq!(Outcome::of(&end), Some(Outcome::Lost));
 }
+
+#[test]
+fn a_result_ends_the_approvals_of_its_item() {
+    let mut codex = working();
+    let params = json!({ "itemId": "i-1", "approvalId": "a-1", "command": "git push" });
+    let step = asks(&mut codex, "item/commandExecution/requestApproval", params);
+    let call = &step.calls[0].id;
+    assert_eq!(call, "i-1:a-1");
+    assert!(ends("i-1", call) && ends("i-1", "i-1"));
+    assert!(ends("i-2#0", "i-2#0") && ends("i-2#0", "i-2#root") && ends("i-2#0", "i-2:a#root"));
+    assert!(!ends("i-2#0", "i-2#1") && !ends("i-1", "i-10") && !ends("i-1", "i-10:a-1"));
+}
