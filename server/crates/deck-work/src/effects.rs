@@ -153,31 +153,69 @@ pub struct Named {
     pub dir: String,
 }
 
+/// The login, the host and the path of an address; the password and the port
+/// are in none of them.
+fn parts_of(address: &str) -> (&str, &str, &str) {
+    let (net, rest) = match address.split_once("://") {
+        Some((net, rest)) => (Some(net), rest),
+        None => (None, address),
+    };
+    // The host ends at the first `/`; before it a password may have one too.
+    let ends = |from: usize| rest[from..].find('/').map_or(rest.len(), |n| from + n);
+    let first = &rest[..ends(0)];
+    let port = |p: &str| p.bytes().all(|b| b.is_ascii_digit());
+    let at = match first.split_once(':') {
+        _ if first.contains('@') => first.rfind('@'),
+        Some((_, p)) if net.is_some() && !port(p) => rest.rfind('@'),
+        _ => None,
+    };
+    if net.is_none() && at.is_none() {
+        // `owner/name`, a folder, or `host:path`.
+        return ("", "", rest);
+    }
+    let from = at.map_or(0, |n| n + 1);
+    let login = rest[..from].split([':', '@']).next().unwrap_or("");
+    // By http it may be a token, and the place is the same for everybody.
+    let login = match net {
+        Some(net) if net.starts_with("http") => "",
+        _ => login,
+    };
+    // `login@host:path` is no port.
+    let end = match net {
+        Some(_) => ends(from),
+        None => rest[from..]
+            .find([':', '/'])
+            .map_or(rest.len(), |n| from + n),
+    };
+    let (host, path) = (&rest[from..end], &rest[end..]);
+    let host = match host.rsplit_once(':') {
+        Some((host, p)) if port(p) => host,
+        _ => host,
+    };
+    (login, host, path)
+}
+
 /// `owner/name` of a repository's address, or of what is one already.
 fn repo_of(address: &str) -> Option<String> {
     let plain = address
         .trim()
         .trim_end_matches('/')
         .trim_end_matches(".git");
-    let mut parts = plain.rsplit(['/', ':', '\\']).filter(|p| !p.is_empty());
-    let (name, owner) = (parts.next()?, parts.next()?);
-    // Without an owner that is the host, maybe with a login and its password.
-    let Some((_, host)) = owner.rsplit_once('@') else {
-        return Some(format!("{owner}/{name}").to_lowercase());
+    let (login, host, path) = parts_of(plain);
+    let mut parts = path.rsplit(['/', ':', '\\']).filter(|p| !p.is_empty());
+    let repo = match (parts.next(), parts.next()) {
+        (Some(name), Some(owner)) => format!("{owner}/{name}"),
+        _ if host.is_empty() => return None,
+        (None, _) => host.to_string(),
+        // By ssh the path begins in the folder of whoever logs in: two of them
+        // are two places.
+        (Some(name), None) if login.is_empty() => format!("{host}/{name}"),
+        (Some(name), None) => {
+            let who = deck_constructs::digest(login.as_bytes());
+            format!("{host}/{name}#{}", &who[..8])
+        }
     };
-    // By ssh the path begins in the folder of whoever logs in: two of them are
-    // two places. Not by http, where the login may be a token.
-    let login = match plain.split_once("://") {
-        Some((net, _)) if net.starts_with("http") => "",
-        Some((_, rest)) => rest,
-        None => plain,
-    };
-    let login = login.split([':', '@']).next().unwrap_or("");
-    let who = match login {
-        "" => String::new(),
-        l => format!("#{}", &deck_constructs::digest(l.as_bytes())[..8]),
-    };
-    Some(format!("{host}/{name}{who}").to_lowercase())
+    Some(repo.to_lowercase())
 }
 
 /// The target as it is before the call runs. `git`: its answer in a folder,
@@ -301,6 +339,21 @@ mod tests {
         assert_eq!(of("https://x:pw1@host/shop"), "host/shop");
         assert!(!of("alice@host:shop").contains("alice"));
         assert_eq!(of("git@github.com:acme/app.git"), "acme/app");
+        let port = "ssh://alice@host:2222/shop";
+        assert_ne!(of(port), of("ssh://bob@host:2222/shop"));
+        assert_ne!(of(port), of("ssh://alice@other:2222/shop"));
+        assert_eq!(of(port), of("ssh://alice:pw1@host/shop"));
+        assert_ne!(of("ssh://one:2222/shop"), of("ssh://two:2222/shop"));
+        assert_eq!(of("ssh://git@host:2222/acme/app.git"), "acme/app");
+        assert_eq!(of("https://host:8443/shop.git"), "host/shop");
+        assert_eq!(of("https://host:8443/@acme/app"), "@acme/app");
+        for secret in ["https://x:pw1@host", "https://x:p/pw1@host/shop"] {
+            assert!(!of(secret).contains("pw1"), "{}", of(secret));
+        }
+        assert_eq!(of("acme/app"), "acme/app");
+        assert_eq!(of("host:shop"), "host/shop");
+        assert_eq!(of("file:///srv/git/app.git"), "git/app");
+        assert_eq!(repo_of("origin"), None);
     }
 
     fn effect(kind: Kind, state: State, branch: Option<&str>) -> Effect {

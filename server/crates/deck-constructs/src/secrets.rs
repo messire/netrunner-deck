@@ -75,6 +75,28 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
     .expect("a fixed pattern")
 });
 
+/// What names a value and is none: a variable of a shell, of a program or of
+/// Windows, or a place to fill in. A name in small letters has no digit and
+/// none mixes them with capitals, or `$ecretPass99` would be one.
+static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r#"^(?:\$(?i:env):[A-Za-z_]\w*|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|\$\{[A-Za-z_]\w*\}|%(?:[A-Z_][A-Z0-9_]*|[a-z_]+)%|<(?:[A-Z][A-Z0-9_]*|[A-Za-z][A-Za-z_ -]*)>|process\.env\.[A-Za-z_]\w*|os\.environ\[["'\\]*[A-Za-z_]\w*["'\\]*\])"#,
+    )
+    .expect("a fixed pattern")
+});
+
+/// Is the value of `len` bytes that `text` begins with a reference and nothing
+/// more? It may go on where the value seemed to end, at a quote in it.
+fn is_reference(text: &str, len: usize) -> bool {
+    let Some(end) = REFERENCE.find(text).map(|m| m.end()) else {
+        return false;
+    };
+    let rest = &text[end..end.max(len)];
+    let after = text[end.max(len)..].chars().next();
+    rest.chars().all(|c| ".,:;!?)]}`".contains(c))
+        && after.is_none_or(|c| c.is_whitespace() || "\"'`\\,;&@.:!?)]}".contains(c))
+}
+
 fn looks_secret(v: &str) -> bool {
     let digit = v.bytes().any(|b| b.is_ascii_digit());
     let other = v.bytes().any(|b| !b.is_ascii_digit());
@@ -202,7 +224,15 @@ pub fn clean(text: &str, secrets: &[(String, String)]) -> String {
         out = re
             .replace_all(&from, |c: &Captures| {
                 let (whole, end) = (&c[0], c.get(0).map_or(0, |m| m.end()));
+                let begin = c.get(1).map_or(0, |m| m.end());
                 match n {
+                    _ if is_reference(
+                        &from[begin..],
+                        whole.trim_end_matches('@').len() - c[1].len(),
+                    ) =>
+                    {
+                        whole.to_string()
+                    }
                     URL if !from[end..].starts_with('@') => whole.to_string(),
                     _ if whole.ends_with('@') => format!("{}{CUT}@", &c[1]),
                     _ => format!("{}{CUT}", &c[1]),
@@ -212,7 +242,8 @@ pub fn clean(text: &str, secrets: &[(String, String)]) -> String {
     }
     NAMED
         .replace_all(&out, |c: &Captures| {
-            if looks_secret(&c[2]) {
+            let begin = c.get(2).map_or(0, |m| m.start());
+            if looks_secret(&c[2]) && !is_reference(&out[begin..], c[2].len()) {
                 format!("{}{CUT}", &c[1])
             } else {
                 c[0].to_string()
@@ -249,7 +280,8 @@ pub fn clean_value(v: &mut Value, secrets: &[(String, String)]) {
                 .into_iter()
                 .map(|(k, mut v)| {
                     clean_value(&mut v, secrets);
-                    if secret_name(&k) && v.as_str().is_some_and(|s| !s.is_empty()) {
+                    let value = |s: &str| !s.is_empty() && !is_reference(s, s.len());
+                    if secret_name(&k) && v.as_str().is_some_and(value) {
                         v = CUT.into();
                     }
                     (clean(&k, secrets), v)
@@ -377,8 +409,50 @@ mod tests {
             "acme/app#12@9f3c1a2b3c4d5e6f: merged at 2027-01-31T18:00:00Z",
             "secret [vault:ROOM2] is missing",
             "[github]",
+            "curl -H 'Authorization: Bearer $GITHUB_TOKEN' x",
+            "Authorization: Bearer <token>",
+            "Authorization: Bearer <your token>.",
+            "apiKey: process.env.ANTHROPIC_API_KEY,",
+            "Bearer process.env.ANTHROPIC_API_KEY",
+            "token=$TOKEN_V2",
+            "password=${DB_PASSWORD_1}",
+            "password: $env:DB_PASSWORD_1",
+            "set TOKEN=%TOKEN_V2%",
+            "api_key = os.environ[\"ANTHROPIC_API_KEY_2\"]",
+            "{\"api_key\": \"os.environ['ANTHROPIC_API_KEY_2']\"}",
+            "postgres://app:$DB_PASSWORD@host/db",
+            "https://${GITHUB_TOKEN_OF_APP}@host/db",
+            "https://host/x?key=$API_KEY_2&y=1",
         ] {
             assert_eq!(clean(text, &known()), text);
+        }
+        let mut v = json!({ "token": "$TOKEN_V2", "password": "swordfish" });
+        clean_value(&mut v, &known());
+        assert_eq!(v, json!({ "token": "$TOKEN_V2", "password": "[secret]" }));
+    }
+
+    #[test]
+    fn a_secret_beside_a_reference_is_cut() {
+        for (text, left) in [
+            (
+                "token=$TOKEN_V2 password=0a1b2c3d4e",
+                "token=$TOKEN_V2 password=[secret]",
+            ),
+            ("token=$TOKEN_V2-0a1b2c3d4e", "token=[secret]"),
+            ("token=${A}0a1b2c3d4e", "token=[secret]"),
+            ("password=$ecretPass99", "password=[secret]"),
+            ("password=${A:-0a1b2c3d4e}", "password=[secret]"),
+            ("api_key=process.env.A-0a1b2c3d4e", "api_key=[secret]"),
+            (
+                "postgres://app:$A:0a1b2c@host",
+                "postgres://app:[secret]@host",
+            ),
+            (
+                "Authorization: Bearer <token>0a1b2c3d",
+                "Authorization: Bearer [secret]",
+            ),
+        ] {
+            assert_eq!(clean(text, &known()), left);
         }
     }
 

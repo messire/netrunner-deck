@@ -122,6 +122,32 @@ pub fn known() -> crate::Result<Known> {
     Ok(known_in(file["text"].as_str().unwrap_or("")))
 }
 
+/// Does the name of a value in that file say that it is a secret? Else it may
+/// be a model or a team as well, which other things are called by.
+pub fn says_secret(name: &str) -> bool {
+    let last = name.rsplit(['_', ':']).next().unwrap_or(name);
+    let word = [
+        "key",
+        "pat",
+        "pass",
+        "pwd",
+        "auth",
+        "credential",
+        "credentials",
+    ];
+    word.contains(&&*last.to_lowercase()) || deck_constructs::secrets::secret_name(name)
+}
+
+/// No secret, whatever its length: a folder, or what the name says is a setting.
+fn plain(name: &str, value: &str) -> bool {
+    let last = name.rsplit('_').next().unwrap_or(name).to_lowercase();
+    let setting = [
+        "model", "dir", "path", "home", "host", "port", "user", "region", "name", "mode", "level",
+    ];
+    let drive = value.get(1..3).is_some_and(|d| d == ":\\" || d == ":/");
+    drive || value.starts_with(['/', '~', '.']) || setting.contains(&&*last)
+}
+
 /// `(vault:<name>, value)`
 pub type Known = Vec<(String, String)>;
 
@@ -135,7 +161,7 @@ pub fn known_in(text: &str) -> Known {
         Some(name.0.trim()).filter(|n| !n.is_empty() && !n.starts_with('#'))
     });
     let all = names.filter_map(|n| Some((n, value_in(text, n)?)));
-    let all = all.filter(|(n, v)| v.len() >= 8 || deck_constructs::secrets::secret_name(n));
+    let all = all.filter(|(n, v)| says_secret(n) || (v.len() >= 8 && !plain(n, v)));
     all.map(|(n, v)| (format!("vault:{n}"), v)).collect()
 }
 
@@ -161,13 +187,17 @@ mod tests {
     #[test]
     fn what_is_cut_from_texts_is_told_by_its_name_or_length() {
         let text =
-            "# A=commented-out-1\nexport KEY='long-enough-1'\nDB_PASSWORD=ab12\nPORT=8080\nX=\n";
+            "# A=commented-out-1\nexport KEY='long-enough-1'\nDB_PASSWORD=ab12\nPORT=8080\nX=\n\
+MODEL=claude-large-20260101\nWORK=/srv/work\nAPP_KEY=/long/base64+x\nTEAM=backend-core\n";
         let known = known_in(text);
         let known: Vec<_> = known.iter().map(|(n, v)| (&**n, &**v)).collect();
         let want = [
             ("vault:KEY", "long-enough-1"),
             ("vault:DB_PASSWORD", "ab12"),
+            ("vault:APP_KEY", "/long/base64+x"),
+            ("vault:TEAM", "backend-core"),
         ];
+        assert!(says_secret("vault:APP_KEY") && !says_secret("vault:TEAM"));
         assert_eq!(known, want);
     }
 

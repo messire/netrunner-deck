@@ -156,7 +156,10 @@ fn an_unusual_piece_of_work_from_its_first_line_to_what_it_teaches() {
             &params,
             by,
             &nobody,
-            &|t| clean(t, &[]),
+            ops::Clean {
+                text: &|t| clean(t, &[]),
+                secret: &|t| clean(t, &[]) != t,
+            },
             NOW,
         )
         .unwrap()

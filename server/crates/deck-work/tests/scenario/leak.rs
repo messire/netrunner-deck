@@ -301,8 +301,12 @@ fn a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on() {
 
     // A role that the agent makes, changes, and brings in from a file.
     let role = |method: &str, params: Value| {
-        let clean = |t: &str| secrets::clean(t, &w.secrets);
-        let done = ops::call(&w.all, method, &params, &agent, &|_| Vec::new(), &clean, 6);
+        let clean = without(&w.secrets);
+        let clean = ops::Clean {
+            text: &clean,
+            secret: &|t| clean(t) != t,
+        };
+        let done = ops::call(&w.all, method, &params, &agent, &|_| Vec::new(), clean, 6);
         done.unwrap().unwrap()
     };
     let words = json!({ "purpose": spill("Mends"), "instructions": spill("Drain it"),
@@ -367,12 +371,21 @@ fn a_role_and_an_excerpt_without_a_secret_are_kept_as_they_were_said() {
     let w = world();
     let text = "Read the token from the vault and never print it.\n\tPorts 8080-8090, \
 https://host.example:8443/a?b=c, commit 9c5d374, \"password: ask the user\", me@example.com; \
-`git push origin work` \u{2014} \u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
-    let clean = |t: &str| secrets::clean(t, &w.secrets);
-    let role = json!({ "purpose": text, "instructions": text, "accept": [text] });
+`git push origin work`, \
+curl -H 'Authorization: Bearer $GITHUB_TOKEN' or 'Authorization: Bearer <token>', \
+apiKey: process.env.ANTHROPIC_API_KEY, token=$TOKEN_V2, password=${DB_PASSWORD_1}, \
+password: $env:DB_PASSWORD_1, TOKEN=%TOKEN_V2%, api_key=os.environ['ANTHROPIC_API_KEY_2'], \
+postgres://app:$DB_PASSWORD@host \u{2014} \u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
+    let clean = without(&w.secrets);
+    let clean = ops::Clean {
+        text: &clean,
+        secret: &|t| clean(t) != t,
+    };
+    let role = json!({ "purpose": text, "instructions": text, "accept": [text],
+        "prefer": ["one/large-2"], "scope": "shop" });
     let new = json!({ "id": "reader", "title": "Token reader", "note": text, "role": role });
     let nobody = |_: &str| Vec::new();
-    let made = ops::call(&w.all, "create", &new, &Asks::User, &nobody, &clean, 6);
+    let made = ops::call(&w.all, "create", &new, &Asks::User, &nobody, clean, 6);
     let made = made.unwrap().unwrap();
     for (field, said) in role.as_object().unwrap() {
         assert_eq!(&made["version"]["body"][field], said, "{field}");
@@ -383,6 +396,10 @@ https://host.example:8443/a?b=c, commit 9c5d374, \"password: ask the user\", me@
     let row = json!({ "type": "user", "message": { "content": text } }).to_string();
     let excerpt = archive::transcript_excerpt(&row, &w.secrets);
     assert_eq!(excerpt, format!("[USER] {text}\n"));
+}
+
+fn without(secrets: &[(String, String)]) -> impl Fn(&str) -> String + '_ {
+    |t| secrets::clean(t, secrets)
 }
 
 /// A call that has to wait for the user is kept with all it says: one with a

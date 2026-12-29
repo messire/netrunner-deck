@@ -89,18 +89,72 @@ fn fields(role: &Value) -> Result<serde_json::Map<String, Value>, Error> {
     }
 }
 
-/// Every text in it, by `clean`. The names of fields are not said by anybody.
-fn cleaned(v: &mut Value, clean: Clean) {
-    match v {
-        Value::String(s) => *s = clean(s),
-        Value::Array(all) => all.iter_mut().for_each(|v| cleaned(v, clean)),
-        Value::Object(all) => all.values_mut().for_each(|v| cleaned(v, clean)),
-        _ => {}
-    }
+/// What a new version may not keep.
+#[derive(Clone, Copy)]
+pub struct Clean<'a> {
+    /// A text without the secrets in it.
+    pub text: &'a dyn Fn(&str) -> String,
+    /// Has a name, which cannot do without a part of it, a secret in it?
+    pub secret: &'a dyn Fn(&str) -> bool,
 }
 
-/// A text without the secrets in it.
-pub type Clean<'a> = &'a dyn Fn(&str) -> String;
+impl Clean<'_> {
+    fn texts(&self, v: &mut Value) {
+        match v {
+            Value::String(s) => *s = (self.text)(s),
+            Value::Array(all) => all.iter_mut().for_each(|v| self.texts(v)),
+            _ => {}
+        }
+    }
+
+    fn name(&self, field: &str, v: &Value) -> Result<(), Error> {
+        match v {
+            Value::String(s) if (self.secret)(s) => Err(Error::Invalid(format!(
+                "{field}: there is a secret in it, and it would be kept: take it out"
+            ))),
+            Value::Array(all) => all.iter().try_for_each(|v| self.name(field, v)),
+            _ => Ok(()),
+        }
+    }
+
+    /// The fields of `v`, by what each of them is.
+    fn fields(&self, v: &mut Value) -> Result<(), Error> {
+        const TEXTS: [&str; 6] = [
+            "title",
+            "note",
+            "purpose",
+            "instructions",
+            "result",
+            "accept",
+        ];
+        for (k, v) in v.as_object_mut().into_iter().flatten() {
+            match TEXTS.contains(&k.as_str()) {
+                true => self.texts(v),
+                false => self.name(k, v)?,
+            }
+        }
+        Ok(())
+    }
+
+    /// The parameters of what makes a new version.
+    fn asked(&self, method: &str, params: &mut Value) -> Result<(), Error> {
+        for k in ["title", "note"] {
+            params.get_mut(k).into_iter().for_each(|v| self.texts(v));
+        }
+        // (`id` names what is there already, or is new.)
+        for k in [Some("as"), (method == "create").then_some("id")] {
+            let k = k.unwrap_or_default();
+            params.get(k).map_or(Ok(()), |v| self.name(k, v))?;
+        }
+        let Some(role) = params.get_mut("role") else {
+            return Ok(());
+        };
+        self.fields(role)?;
+        // Of a file: what else its version says of itself is not kept.
+        let body = role.pointer_mut("/version/body");
+        body.map_or(Ok(()), |b| self.fields(b))
+    }
+}
 
 /// The answer to `deck.role.<method>`; `None`: there is no such method. What a
 /// new version says is kept as `clean` leaves it.
@@ -120,13 +174,7 @@ pub fn call(
     known.contains(&method).then(|| {
         let mut params = params.clone();
         if matches!(method, "create" | "edit" | "clone" | "import") {
-            // (`id` names what is there already, or is new.)
-            let new = ["title", "note", "role", "as"].into_iter();
-            for k in new.chain((method == "create").then_some("id")) {
-                if let Some(v) = params.get_mut(k) {
-                    cleaned(v, clean);
-                }
-            }
+            clean.asked(method, &mut params)?;
         }
         let asked = read("the parameters", params)?;
         let ops = Ops {
