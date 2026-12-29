@@ -1,0 +1,4 @@
+{"at": 1798538370000, "k": "call", "id": "msg_trial", "model": "claude-haiku-5-5", "usage": {"input_tokens": 1, "output_tokens": 5, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 50}}
+{"at": 1798538405000, "k": "review", "id": "s/1", "first": true}
+{"at": 1798538415000, "k": "review", "id": "s/2", "first": false}
+{"at": 1798538420000, "k": "call", "id": "msg_3", "model": "claude-haiku-5-5", "usage": {"input_tokens": 1, "output_tokens": 20, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 100}}

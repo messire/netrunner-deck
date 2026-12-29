@@ -72,6 +72,20 @@ Versions follow the rule in [README → Versioning](README.md#versioning): patch
 - deck-server on Linux: a node with very many agents no longer ends its server. It used to break at about 8000, now their connections cost next to nothing; when the system has no room for more, the new pane or request is refused with the reason, and what runs goes on. Needs the updated deck-server (#152).
 - deck-server on Linux: above some 500 panes the end of a run was not noticed; now it always is. Needs the updated deck-server (#152).
 - deck-server writes its warnings and errors to its log; until now the log stayed empty. Needs the updated deck-server (#152).
+- A tab opened while a node's disk was full is saved once there is space again. Needs the updated deck-server (#152).
+- After a break of the link, ALLOW, ABORT and messages no longer wait for a connection that stays silent while the other one works (#152).
+- Workers: the limits you set for depth, number and rounds also hold for starts and messages right after each other, and after a worker between two others was closed; a message that did not arrive is no round. Needs the updated deck-server (#47).
+- COMMS: ↩ REPLY on your own and Claude's messages answers them in the same session with the whole message quoted. In a MAIN it reads REPLY TO MAIN, beside the replies to its runs. Quote, words and attachments stay when sending fails, and an edit or answer stays with its tab (#145).
+- TELEMETRY: a new tab shows what the model calls of your nodes cost: tokens, USD, calls and time by day, grouped by node, identity, provider, model, consumer or source, down to the single call. Missing data is named, never hidden. Needs the updated deck-server (#153).
+- deck-server records what Claude spends on a node, by account, model, session, task and stage: `deck-server usage`. Only ids, times and numbers are kept, for 400 days or 256 MB (#129).
+- Tab stays inside open dialogs, the palette and DECK CONFIG, and the focus returns to where it was. A report's failed CLOSE or RESTORE message goes away once the run did change. LOADOUT counts use the singular.
+- Zen: SEND shows hover and press, the kind of the selected run and the 100 % quota figure are readable, and RUNS tabs no longer cut their names.
+- The Slack plugins go on after a slow or busy Slack, lose no task to a write that was cut off, and one refused task no longer blocks the rest (#107–#109).
+- FAILED and UNKNOWN are visible in the rows of a MAIN and of single runs. Sessions of a split tab keep their own names everywhere. A double click on + opens one session.
+- Bookmarks of closed runs stay for 30 days and can be removed; those on a node that cannot be reached say so (#113).
+- CONSTRUCTS: the difference between two versions of a bot, and a link from the chat to a bot's card (#71, #73). Needs the updated deck-server.
+- CONSTRUCTS: a new version of a bot that is written but not tried yet is no longer overwritten by the update of older bots (#120). On Windows, `deck-server construct` and `work` wait for a busy server instead of saying it cannot be reached. Room around a task's priority and below a notice; a long name no longer runs under Zen's seal (#121).
+- For developers: `scripts/check.mjs` chooses and runs the checks a change needs (docs/testing.md, #146); `scripts/neutral.mjs` looks for private data before it is published (#130); `tools/bots-acceptance` is the acceptance of the bots as a repeatable run (#122).
 
 ## [0.25.0] — 2026-12-23
 - MAIN chats are short. A worker's report shows its outcome in a few sentences, and ▸ DETAILS opens the rest; long messages of the MAIN itself are folded the same way, and one that only tells that work was handed on is one sentence. Old messages in the chat too.
