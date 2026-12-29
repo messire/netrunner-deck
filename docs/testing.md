@@ -25,6 +25,7 @@ is kept in the git folder for all worktrees and used again only for the same fil
 - `tools/sync-bench`: for the node protocol and what lives through a cut or a restart (ADR 0017). Started by hand, on Linux as root or in WSL, with ip and sshd.
 - The tests inside `server/src`: they came with the fork and do not build in it (fixtures and the client were left out). They would need Linux and Zig. Changes there
   are covered by `cargo check` and by the tests of the crates only.
+- The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server only.
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).

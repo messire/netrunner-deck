@@ -21,6 +21,7 @@ export const READERS = [
   { files: /^server\/crates\/deck-agent\/fixtures\/ask-then-write\.jsonl$/, tests: ["src/agent.test.ts"] },
   { files: /^server\/crates\/deck-constructs\/src\/(spec|release)\.rs$|^scripts\/(bot-contract|older-version)\.mjs$/, tests: ["src/updates.test.ts"] },
   { files: /^plugins\/slack-tasks\/(bridge|reply)\.mjs$/, tests: ["plugins/slack-tasks/bridge.test.mjs"] },
+  { files: /^scripts\/visual\/(scenarios|behaviour)\.mjs$|^\.github\/workflows\/build\.yml$|^(src|plugins)\/.*\.test\.(ts|mjs)$|^(server\/(src|crates)|src-tauri|tools)\/.*\.rs$|(^|\/)Cargo\.toml$/, tests: ["scripts/check.test.mjs"], slow: true },
   { files: /^plugins\/slack-/, tests: ["plugins/slack-tasks/bridge.test.mjs"], slow: true },
 ];
 /** Tests that touch only files they made themselves. A test guards that every other one is in READERS. */
@@ -94,13 +95,13 @@ function nearest(file, tests) {
   return null;
 }
 
-/** `cargo test` filter of a source file; null: the whole package. */
+/** `cargo test` filter of a source file (the filter is a substring, so the module's name ends with ::); null: the whole package. */
 export function moduleOf(file) {
   const m = /\/src\/(.+)\.rs$/.exec(file);
   if (!m) return null;
   const parts = m[1].split("/");
   while (parts.length && /^(mod|tests|lib|main)$/.test(parts.at(-1))) parts.pop();
-  return parts.length ? parts.join("::").replace(/_tests$/, "") : null;
+  return parts.length ? `${parts.join("::").replace(/_tests$/, "")}::` : null;
 }
 
 /**
@@ -142,6 +143,7 @@ export function select(mode, changes, tests) {
   for (const { path: f, deleted } of changes) {
     if (WIRE.test(f) || BENCH.test(f)) open.add(`tools/sync-bench: ${f} changed; the bench is started by hand (Linux and root, or WSL; ip, sshd): tools/sync-bench/README.md`);
     if (/^server\/(src|build\.rs|tests)\b/.test(f)) open.add("the tests inside server/src do not build in this fork and are run by nobody; they need Linux and Zig (docs/testing.md)");
+    if (/^server\/crates\/ghostty-vt\//.test(f)) open.add("the tests of server/crates/ghostty-vt are run by nobody, only cargo check; they need Zig (docs/testing.md)");
     if (/^server\/src\/integration\/assets\/.*\.test\.ts$/.test(f)) open.add(`${f} is run by nobody`);
     if (/\.(png|webp|jpe?g|ico|gif)$/.test(f)) open.add(`look at the picture ${f}`);
     if (mode === "full") continue;

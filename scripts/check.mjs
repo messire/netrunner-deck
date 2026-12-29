@@ -10,7 +10,7 @@
  */
 import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -26,7 +26,12 @@ export function treeOf(root) {
   const git = gitIn(root), index = join(tmpdir(), `deck-check-${randomUUID()}`);
   try {
     const own = resolve(root, git(["rev-parse", "--git-path", "index"]));
-    if (existsSync(own)) copyFileSync(own, index);
+    if (existsSync(own)) {
+      copyFileSync(own, index);
+      // Git looks into a file as new as its index even when size and time are the same; the copy must not look younger.
+      const at = Math.floor(statSync(own).mtimeMs) / 1000;
+      utimesSync(index, at, at);
+    }
     git(["add", "-A"], { GIT_INDEX_FILE: index });
     return git(["write-tree"], { GIT_INDEX_FILE: index });
   } finally { rmSync(index, { force: true }); }
@@ -85,7 +90,7 @@ export function commandOf(c, root) {
   if (step === "clippy") return { steps: [cargo(["clippy", ...where, "--all-targets", "--", "-D", "warnings"], 30 * MIN, { cwd, compile: true })] };
   const test = ["test", ...(own ? ["--locked"] : []), ...where], env = name === "deck-constructs" ? { DECK_NEEDS_WALLS: "1" } : {};
   const filter = c.all ? [] : ["--", ...[...(c.filter ?? [])].sort()];
-  const go = (f) => cargo([...test, ...f], 15 * MIN, { cwd, env, tests: "cargo" });
+  const go = (f) => cargo([...test, ...f], 15 * MIN, { cwd, env, tests: "cargo", filters: f.slice(1) });
   return { steps: [cargo([...test, "--no-run"], 30 * MIN, { cwd, env, compile: true }), go(filter)], otherwise: filter.length ? [go([])] : undefined };
 }
 const spell = (s) => `${s.cwd ? `(${s.cwd}) ` : ""}${Object.entries(s.env ?? {}).filter(([k]) => k === "DECK_NEEDS_WALLS").map(([k, v]) => `${k}=${v} `).join("")}${s.cmd === process.execPath ? "node" : s.cmd} ${s.args.join(" ")}`;
@@ -105,6 +110,7 @@ export async function runCheck({ steps, otherwise }, root) {
       if (r.state === "missing") return { result: "INCOMPLETE", detail: `${s.cmd} is not here` };
       if (r.state === "timeout") return { result: "FAILED", detail: `not done after ${s.limit / 1000} s, ended\n${tail}` };
       if (r.code !== 0) return { result: "FAILED", detail: tail };
+      if (s.filters?.some((f) => !new RegExp(`^test (.*::)?${f}`, "m").test(r.out))) ran = 0;
       if (ran === 0) return { result: "NONE", detail: `0 tests ran\n${tail}` };
       if (ran) return { result: "PASSED", detail: `${ran} tests` };
     }
@@ -193,4 +199,4 @@ async function main(argv) {
   return { PASSED: 0, FAILED: 1, INCOMPLETE: 3 }[verdict];
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) process.exitCode = await main(process.argv.slice(2));
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) process.exitCode = await main(process.argv.slice(2));

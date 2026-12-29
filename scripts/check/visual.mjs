@@ -10,6 +10,14 @@ const CHROMES = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/Applications/G
 /** The lines of behaviour.mjs: name → passed. */
 export const linesOf = (out) => new Map([...out.matchAll(/^(ok  |FAIL) (.+?)(?:  \(.*\))?$/gm)].map((m) => [m[2], m[1] === "ok  "]));
 
+/** Why a run of behaviour.mjs is no result; null when it went to its end and its failures, if any, have names. */
+export function broken({ state, code, out }) {
+  const lines = linesOf(out), failed = [...lines.values()].includes(false);
+  if (state !== "ended") return state;
+  if (!lines.size || !/^\d+\/\d+ checks passed$/m.test(out)) return `exit ${code}, it did not reach its end`;
+  return code === (failed ? 1 : 0) ? null : `exit ${code}`;
+}
+
 /** A failure the base has too is known; one that passes there, or that the base does not have, is new. Checks of the base that did not run here are missing. */
 export function judge(tree, base) {
   const failed = [...tree].filter(([, ok]) => !ok).map(([n]) => n);
@@ -40,7 +48,8 @@ export async function visual({ root, base, screens, log }) {
     const behave = (url) => script("behaviour.mjs", ["--url", url, "--chrome", chrome, ...only], 15 * 60_000);
     log("behaviour of the tree");
     const mine = await behave(here), tree = linesOf(mine.out);
-    if (mine.state !== "ended" || !tree.size || mine.code > 1) return done("FAILED", `behaviour.mjs: ${mine.state === "ended" ? `exit ${mine.code}` : mine.state}\n${mine.out.trim().split("\n").slice(-40).join("\n")}`);
+    const fault = broken(mine);
+    if (fault) return done("FAILED", `behaviour.mjs: ${fault}\n${mine.out.trim().split("\n").slice(-40).join("\n")}`);
     let verdict = judge(tree, null);
     if (verdict.fresh.length) {
       log(`behaviour of the base, for ${verdict.fresh.length} failed`);

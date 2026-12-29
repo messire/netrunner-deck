@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { changesOf, commandOf, packagesFault, runCheck, testsRun, treeOf } from "./check.mjs";
 import { run } from "./check/run.mjs";
 import { CRATES, LOOK_SAMPLE, OWN_FILES_ONLY, READERS, moduleOf, packagesOf, screensOf, select } from "./check/select.mjs";
-import { judge, linesOf } from "./check/visual.mjs";
+import { broken, judge, linesOf } from "./check/visual.mjs";
 import { scenarios } from "./visual/scenarios.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -30,7 +30,7 @@ describe("which checks a change needs", () => {
     expect(slack.left.join()).toContain("bridge.test.mjs");
     expect(plan("fast", "src/constructs.ts").ui.tests).not.toContain("plugins/slack-tasks/bridge.test.mjs");
     expect(plan("fast", "src/theme/themes/zen/index.ts").ui.tests.every((t) => t.startsWith("src/theme/"))).toBe(true);
-    expect(plan("fast", "server/crates/deck-agent/src/pages.rs").checks).toEqual([{ id: "deck-agent test", why: ["server/crates/deck-agent/src/pages.rs"], filter: ["pages"] }]);
+    expect(plan("fast", "server/crates/deck-agent/src/pages.rs").checks).toEqual([{ id: "deck-agent test", why: ["server/crates/deck-agent/src/pages.rs"], filter: ["pages::"] }]);
   });
   it("standard: a shared file brings all that is built with it", () => {
     expect(plan("standard", "src/components/ChatView.tsx").ids.sort()).toEqual(["typecheck", "ui"]);
@@ -71,6 +71,7 @@ describe("which checks a change needs", () => {
   it("full does not look at the change", () => {
     expect(plan("full", "README.md").ids).toEqual(plan("full", "src/api.ts", "server/src/main.rs").ids);
     expect(plan("full", "server/src/main.rs").open.join()).toContain("run by nobody");
+    for (const mode of ["fast", "standard", "full"]) expect(plan(mode, "server/crates/ghostty-vt/src/lib.rs").open.join()).toContain("ghostty-vt are run by nobody");
   });
   it("visual: the screens of a component, everything for a shared part, nothing without interface", () => {
     expect(screensOf(["src/reports.ts", "server/src/main.rs"])).toBe(null);
@@ -117,6 +118,19 @@ describe("the tables follow the sources", () => {
       }
     }
   });
+  it("this test runs when what it reads changes", () => {
+    for (const f of ["scripts/visual/scenarios.mjs", "scripts/visual/behaviour.mjs", ".github/workflows/build.yml", "src/tree.test.ts", "plugins/slack-tasks/tasks.test.mjs", "server/crates/deck-agent/src/pages.rs", "src-tauri/src/lib.rs", "tools/sync-bench/client/Cargo.toml"]) {
+      const { ui } = plan("standard", f);
+      expect(ui.all || ui.tests.includes("scripts/check.test.mjs"), f).toBe(true);
+    }
+    expect(plan("fast", "server/crates/deck-agent/src/pages.rs").left.join()).toContain("scripts/check.test.mjs");
+  });
+  it("CI: `required` waits for every other job, and no push to stage cancels another", () => {
+    const ci = read(".github/workflows/build.yml").replace(/\r/g, "");
+    const jobs = [...ci.slice(ci.indexOf("\njobs:")).matchAll(/^  ([\w-]+):$/gm)].map((m) => m[1]);
+    expect(/needs: \[(.+)\]\n/.exec(ci.slice(ci.indexOf("\n  required:")))[1].split(", ").sort()).toEqual(jobs.filter((j) => j !== "required").sort());
+    expect(/^  group: (.+)$/m.exec(ci)[1]).toContain("github.ref_name == 'stage' && github.sha");
+  });
   it("CI runs every command of full", () => {
     const ci = read(".github/workflows/build.yml").split("\n").map((l) => /^\s*(?:- )?run: (.+)$/.exec(l)?.[1]).filter(Boolean);
     const npm = { version: "npm run version:check", typecheck: "npm run typecheck", ui: "npm test", neutral: "node scripts/neutral.mjs", "neutral test": "node --test scripts/neutral.test.mjs" };
@@ -133,8 +147,8 @@ describe("the tables follow the sources", () => {
 
 describe("commands", () => {
   it("a module's tests are found by its name; roots take the whole package", () => {
-    expect(moduleOf("server/crates/deck-agent/src/node/tests.rs")).toBe("node");
-    expect(moduleOf("server/crates/deck-constructs/src/backup_tests.rs")).toBe("backup");
+    expect(moduleOf("server/crates/deck-agent/src/node/tests.rs")).toBe("node::");
+    expect(moduleOf("server/crates/deck-constructs/src/backup_tests.rs")).toBe("backup::");
     expect(moduleOf("server/crates/deck-agent/src/lib.rs")).toBe(null);
   });
   it("zero tests is a failure, and a choice too narrow is widened", async () => {
@@ -143,6 +157,11 @@ describe("commands", () => {
     expect(await runCheck({ steps: [say("running 0 tests")] }, ROOT)).toMatchObject({ result: "FAILED", detail: expect.stringContaining("0 tests ran") });
     expect(await runCheck({ steps: [say("running 0 tests")], otherwise: [say("running 3 tests")] }, ROOT)).toMatchObject({ result: "PASSED", detail: "3 tests" });
     expect(await runCheck({ steps: [{ cmd: "no-such-program-here", args: [], limit: 20_000 }] }, ROOT)).toMatchObject({ result: "INCOMPLETE" });
+    // One module of two without a test of its own: the whole package.
+    const two = { ...say("running 1 test\ntest pages::tests::a ... ok"), filters: ["pages::", "state::"] };
+    expect(await runCheck({ steps: [two] }, ROOT)).toMatchObject({ result: "FAILED" });
+    expect(await runCheck({ steps: [{ ...two, filters: ["pages::"] }] }, ROOT)).toMatchObject({ result: "PASSED" });
+    expect(commandOf({ id: "deck-agent test", filter: ["state::"] }, ROOT)).toMatchObject({ steps: [{}, { filters: ["state::"] }], otherwise: [{ filters: [] }] });
     expect(commandOf({ id: "ui", related: ["src/api.ts"], tests: [] }, ROOT).otherwise).toBeTruthy();
   });
   it("what hangs is ended with all it started, and says where it was", async () => {
@@ -160,6 +179,12 @@ describe("commands", () => {
     const r = await run(process.execPath, ["-p", "process.env.DECK_TRIAL ?? 'none'"], { limit: 20_000 });
     delete process.env.DECK_TRIAL;
     expect(r.out.trim()).toBe("none");
+  });
+  it("a behaviour run that broke off is no result", () => {
+    const end = (out, code = 0, state = "ended") => broken({ out, code, state });
+    expect(end("ok   a\n\n1/1 checks passed\n")).toBe(null);
+    expect(end("ok   a\nFAIL b\n\n1/2 checks passed\n", 1)).toBe(null);
+    for (const [out, code, state] of [["ok   a\nError: browser has been closed\n", 1], ["ok   a\nFAIL b\n", 1], ["ok   a\n", 0], ["ok   a\n\n1/1 checks passed\n", 1], ["", 0], ["ok   a\n", null, "timeout"]]) expect(end(out, code, state), out).toBeTruthy();
   });
   it("a failure the base has too is known, any other is new", () => {
     const tree = linesOf("ok   a: opens\nFAIL b: closes  (1 → 2)\nFAIL c: new one\n"), base = linesOf("ok   a: opens\nFAIL b: closes\nok   d: was here\n");
@@ -192,6 +217,18 @@ describe("a result belongs to one state of the files", () => {
     expect(git("status", "--porcelain")).toBe(before);
     git("add", "-A"); git("commit", "-qm", "two");
     expect(treeOf(dir)).toBe(tree);
+  });
+  it("sees an edit of the same size within the same moment, and runs through a link", () => {
+    const at = new Date("2026-01-01T00:00:00Z"), file = join(dir, "docs/same.md");
+    put("docs/same.md", "aaaa\n"); utimesSync(file, at, at);
+    git("add", "-A"); utimesSync(join(dir, ".git/index"), at, at);
+    const before = treeOf(dir);
+    put("docs/same.md", "bbbb\n"); utimesSync(file, at, at);
+    expect(treeOf(dir)).not.toBe(before);
+    rmSync(file); git("add", "-A");
+    const link = `${dir}-link`;
+    symlinkSync(dir, link, "junction");
+    try { expect(spawnSync(process.execPath, [join(link, "scripts/check.mjs"), "nonsense"]).status).toBe(2); } finally { rmSync(link); }
   });
   it("is used again for the same files only, and a failure is not a pass", () => {
     expect(check("run", "standard", "--base", "HEAD")).toMatchObject({ code: 3, last: expect.stringContaining("INCOMPLETE nothing changed") });

@@ -11,7 +11,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # Each push to stage has a group of its own: `neutral` reads the messages of that push only.
+  group: build-${{ github.ref }}${{ github.event_name == 'push' && github.ref_name == 'stage' && github.sha || '' }}
   cancel-in-progress: true
 
 # scripts/check.test.mjs demands here every command of `node scripts/check.mjs run full`.
@@ -75,9 +76,14 @@ jobs:
           DECK_NEEDS_WALLS: "1"
 
   server:
-    name: deck-server and the bench client (check)
+    name: deck-server and the bench client (check, ${{ matrix.system }})
     if: github.event_name != 'push' || github.ref_name != 'stage'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022 as in deck-server.yml: Zig's Clang is too old for the newer headers.
+        system: [ubuntu-latest, windows-2022]
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
@@ -94,7 +100,8 @@ jobs:
           key: check
       - run: cargo check --locked --bin deck-server
         working-directory: server
-      - run: cargo check --manifest-path tools/sync-bench/client/Cargo.toml
+      - if: matrix.system == 'ubuntu-latest'
+        run: cargo check --manifest-path tools/sync-bench/client/Cargo.toml
 
   # Private names and addresses (#130). The list of names is a secret; forks do not get it.
   neutral:
@@ -117,7 +124,7 @@ jobs:
   required:
     name: required
     if: always() && github.event_name == 'pull_request'
-    needs: [check, crates, server, neutral]
+    needs: [check, crates, server, neutral, windows-build]
     runs-on: ubuntu-latest
     steps:
       - env:
