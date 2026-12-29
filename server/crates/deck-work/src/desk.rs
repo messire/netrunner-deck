@@ -217,7 +217,12 @@ impl Desk<'_> {
         folder: Option<Class>,
         policy_digest: Option<String>,
     ) -> Result<Task, Refused> {
-        let above = self.of_caller(by)?;
+        let mut above = self.of_caller(by)?;
+        if above.is_none() && by.mark.as_deref().and_then(read_mark).is_some() {
+            // Else it would begin one without the limits and the class it had.
+            let why = "the task this session worked on is over, or another attempt works on it by now. Stop here";
+            return Err(("late", why.into()));
+        }
         if let (true, Some(up)) = (o.here, &above) {
             if o.id.as_ref() == Some(&up.id) {
                 return Ok(up.clone());
@@ -243,14 +248,25 @@ impl Desk<'_> {
                 }
                 id.clone()
             }
-            (None, Some(up)) => (1..)
-                .map(|n| format!("{}/s{n}", up.id))
-                .find(|id| !up.children.contains(id))
-                .expect("without an end"),
+            (None, Some(up)) => {
+                // Also one its parent does not know of has the number.
+                let free = |id: &String| {
+                    let there = self.tasks.get(id);
+                    !up.children.contains(id) && matches!(there, Err(StoreError::Missing))
+                };
+                let mut all = (1..).map(|n| format!("{}/s{n}", up.id));
+                all.find(free).expect("without an end")
+            }
             (None, None) => uuid(),
         };
         match self.tasks.get(&id) {
-            Ok(there) => return Ok(there),
+            Ok(there) => {
+                if let Some(up) = above.as_mut().filter(|up| !up.children.contains(&id)) {
+                    up.children.push(id);
+                    self.put(up)?;
+                }
+                return Ok(there);
+            }
             Err(StoreError::Missing) => {}
             Err(e) => return Err(refused(e)),
         }
@@ -418,8 +434,10 @@ impl Desk<'_> {
         let mut open = Vec::new();
         for id in &task.children {
             match self.tasks.get(id) {
-                Ok(t) if !over(&t) => open.push(id.as_str()),
-                _ => {}
+                Ok(t) if over(&t) => {}
+                Err(StoreError::Missing) => {}
+                Ok(_) => open.push(id.as_str()),
+                Err(e) => return Err(refused(e)),
             }
         }
         if !open.is_empty() {
@@ -432,13 +450,13 @@ impl Desk<'_> {
         self.put(&task)
     }
 
-    /// Given up, with all its steps. What still runs of them is the caller's to end.
+    /// Given up, with all its steps; the task itself is the first of the answer.
+    /// What still runs of them is the caller's to end.
     pub fn cancel(&self, id: &str, rev: Option<u64>, by: &By) -> Result<Vec<Task>, Refused> {
         let mut task = self.mine(id, by, "it is given up")?;
         same_rev(&task, rev)?;
-        self.ends(&mut task);
-        self.moves(&mut task, At::Cancelled, None);
-        let mut out = vec![self.put(&task)?];
+        let mut out = Vec::new();
+        // The task itself is the last: as long as it is open, this can be said again.
         let below = format!("{id}/");
         for mut t in self.tasks.all().map_err(refused)? {
             if t.id.starts_with(&below) && !over(&t) {
@@ -447,6 +465,9 @@ impl Desk<'_> {
                 out.push(self.put(&t)?);
             }
         }
+        self.ends(&mut task);
+        self.moves(&mut task, At::Cancelled, None);
+        out.insert(0, self.put(&task)?);
         Ok(out)
     }
 

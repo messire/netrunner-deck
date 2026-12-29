@@ -345,6 +345,121 @@ fn only_the_user_the_worker_and_who_is_above_change_a_task() {
 }
 
 #[test]
+fn a_task_that_is_given_up_takes_its_steps_along_wherever_the_server_dies() {
+    for after in [false, true] {
+        for at in 1..=3 {
+            let dir = dir();
+            let disk = FileTasks::open(dir.0.clone()).unwrap();
+            let d = desk(&disk, None);
+            let (by, first) = chat("w1:p1");
+            d.open(&wish(ID), &by, Some(first), None, None).unwrap();
+            for step in ["a", "b"] {
+                d.open(&wish(step), &by, None, None, None).unwrap();
+            }
+            let dies = Dies {
+                disk: &disk,
+                left: at.into(),
+                after,
+            };
+            assert!(desk(&dies, None).cancel(ID, None, &user()).is_err());
+            // The next server: said again, unless it was done.
+            let disk = FileTasks::open(dir.0.clone()).unwrap();
+            let d = desk(&disk, None);
+            if disk.get(ID).unwrap().at != At::Cancelled {
+                assert_eq!(d.cancel(ID, None, &user()).unwrap()[0].id, ID);
+            }
+            for t in disk.all().unwrap() {
+                assert_eq!(t.at, At::Cancelled, "{after} {at}: {}", t.id);
+            }
+        }
+    }
+}
+
+#[test]
+fn who_is_late_begins_nothing_of_its_own() {
+    let tasks = MemoryTasks::default();
+    let d = desk(&tasks, None);
+    let mut o = wish(ID);
+    o.class = Some(Class::Private);
+    let t = d.open(&o, &user(), None, None, None).unwrap();
+    let t = d.begin(ID, t.rev, &on("claude"), &Left::Gone).unwrap();
+    let old = worker(&t);
+    d.up(ID, 1).unwrap();
+    let step = d.open(&wish("a"), &old, None, None, None).unwrap();
+    assert_eq!(step.class, Some(Class::Private));
+    d.cut(ID, 1, "the limit", None).unwrap();
+    for id in [None, Some("b")] {
+        let o = Open {
+            id: id.map(Into::into),
+            ..wish("")
+        };
+        assert_eq!(d.open(&o, &old, None, None, None).unwrap_err().0, "late");
+    }
+    assert_eq!(tasks.all().unwrap().len(), 2);
+}
+
+/// The step is written, and then its parent is not.
+#[test]
+fn a_step_its_parent_does_not_know_of_is_no_other_step_and_is_found_again() {
+    let dir = dir();
+    let disk = FileTasks::open(dir.0.clone()).unwrap();
+    let (by, first) = chat("w1:p1");
+    let d = desk(&disk, None);
+    d.open(&wish(ID), &by, Some(first), None, None).unwrap();
+    let step = |id: Option<&str>, goal: &str| Open {
+        id: id.map(Into::into),
+        goal: goal.into(),
+        ..wish("")
+    };
+    for id in [None, Some("build")] {
+        let dies = Dies {
+            disk: &disk,
+            left: 2.into(),
+            after: false,
+        };
+        let r = desk(&dies, None).open(&step(id, "one"), &by, None, None, None);
+        assert_eq!(r.unwrap_err().0, "disk");
+    }
+    let two = d.open(&step(None, "two"), &by, None, None, None).unwrap();
+    assert_eq!((two.id, two.goal), (format!("{ID}/s2"), "two".into()));
+    let build = step(Some("build"), "one");
+    d.open(&build, &by, None, None, None).unwrap();
+    let children = disk.get(ID).unwrap().children;
+    assert_eq!(children, [format!("{ID}/s2"), format!("{ID}/build")]);
+}
+
+/// A step's file that cannot be read is no step that is over.
+struct Broken<'a>(&'a MemoryTasks);
+impl Tasks for Broken<'_> {
+    fn all(&self) -> Result<Vec<Task>, StoreError> {
+        self.0.all()
+    }
+    fn get(&self, id: &str) -> Result<Task, StoreError> {
+        if id.ends_with("/bad") {
+            return Err(StoreError::Disk("half a file".into()));
+        }
+        self.0.get(id)
+    }
+    fn put(&self, task: &Task) -> Result<Task, StoreError> {
+        self.0.put(task)
+    }
+}
+
+#[test]
+fn a_task_is_not_done_while_a_step_cannot_be_read() {
+    let tasks = MemoryTasks::default();
+    let d = desk(&tasks, None);
+    let mut t = d.open(&wish(ID), &user(), None, None, None).unwrap();
+    t.children = vec![format!("{ID}/bad")];
+    d.put(&t).unwrap();
+    let broken = Broken(&tasks);
+    let r = desk(&broken, None).done(ID, None, "x", &user());
+    assert_eq!(r.unwrap_err().0, "disk");
+    // One that is not there at all does not hold it up.
+    d.done(ID, None, "x", &user()).unwrap();
+}
+
+#[test]
 fn an_effect_without_a_clear_end_holds_up_the_end_until_somebody_looked() {
     let tasks = MemoryTasks::default();
     let d = desk(&tasks, None);

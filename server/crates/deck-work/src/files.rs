@@ -121,7 +121,12 @@ impl Tasks for FileTasks {
         if rev != task.rev {
             return Err(StoreError::Stale { rev });
         }
-        if rev == 0 && kept.keys().any(|k| file_name(k) == name) {
+        if rev == 0
+            && kept
+                .keys()
+                // On some file systems two that differ in case only are one.
+                .any(|k| file_name(k).eq_ignore_ascii_case(&name))
+        {
             let why = format!("{} is too much like another task's id", task.id);
             return Err(StoreError::Invalid(why));
         }
@@ -196,6 +201,10 @@ mod tests {
             tasks.put(&task(id)).unwrap();
             assert_eq!(tasks.get(id).unwrap().id, id);
         }
+        // One file where names do not differ by case.
+        tasks.put(&task("Ab")).unwrap();
+        let same = tasks.put(&task("aB"));
+        assert!(matches!(same, Err(StoreError::Invalid(_))));
         let there: Vec<_> = std::fs::read_dir(&d.0).unwrap().flatten().collect();
         assert_eq!(there.len(), 1, "{there:?}");
         assert!(matches!(
@@ -208,7 +217,7 @@ mod tests {
                 Err(StoreError::Invalid(_))
             ));
         }
-        assert_eq!(FileTasks::open(d.0.join("tasks")).unwrap().kept().len(), 6);
+        assert_eq!(FileTasks::open(d.0.join("tasks")).unwrap().kept().len(), 7);
     }
 
     #[test]

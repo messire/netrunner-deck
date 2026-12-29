@@ -30,16 +30,27 @@ pub enum Left {
     CannotTell(String),
 }
 
-/// What is kept of the last program of an attempt.
-#[derive(Debug, Default, Serialize, Deserialize)]
+/// What is kept of the programs of an attempt.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 struct Kept {
-    pid: Option<u32>,
-    /// A number alone may be another process's after a while.
-    born: Option<u64>,
+    /// The start of the machine they ran in: in another one no number means a thing.
+    boot: Option<String>,
+    /// One is being started, and is not among them yet.
+    starting: bool,
+    programs: Vec<Program>,
     /// There is no record.
     #[serde(skip)]
     never: bool,
+}
+
+/// A program is started anew within its attempt, and what the one before left
+/// in the background may still be there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Program {
+    pid: u32,
+    /// A number alone may be another process's after a while.
+    born: Option<u64>,
 }
 
 pub struct Tree {
@@ -71,19 +82,41 @@ impl Tree {
     /// attempt, too. On Windows the program lives as long as this `Tree`, and
     /// has no window.
     pub fn spawn(&self, command: &mut Command, token: &Fence) -> io::Result<Child> {
+        let had = self.read().unwrap_or_default();
+        let mut kept = Kept {
+            boot: imp::boot(),
+            starting: true,
+            programs: Vec::new(),
+            never: false,
+        };
+        if had.boot == kept.boot {
+            let there = |p: &Program| imp::there(p);
+            kept.programs = had.programs.iter().filter(|p| there(p)).cloned().collect();
+        }
         // Before it runs: a crash in between must not look like "gone".
-        self.keep(Kept::default())?;
+        self.keep(&kept)?;
         command.env(
             deck_constructs::run::MARK_ENV,
             format!("{}{};", self.mark, token.0),
         );
-        let mut child = self.start(command)?;
-        let kept = Kept {
-            pid: Some(child.id()),
-            born: imp::born(child.id()),
-            never: false,
+        let mut child = match self.start(command) {
+            Ok(child) => child,
+            Err(e) => {
+                // Nothing began: it is as it was.
+                if had.never || had == Kept::default() {
+                    self.forget();
+                } else {
+                    self.keep(&had)?;
+                }
+                return Err(e);
+            }
         };
-        if let Err(e) = self.keep(kept) {
+        kept.starting = false;
+        kept.programs.push(Program {
+            pid: child.id(),
+            born: imp::born(child.id()),
+        });
+        if let Err(e) = self.keep(&kept) {
             let _ = child.kill();
             let _ = child.wait();
             return Err(e);
@@ -123,12 +156,12 @@ impl Tree {
         let _ = std::fs::remove_file(&self.kept);
     }
 
-    fn keep(&self, kept: Kept) -> io::Result<()> {
+    fn keep(&self, kept: &Kept) -> io::Result<()> {
         if let Some(dir) = self.kept.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let new = self.kept.with_extension("new");
-        std::fs::write(&new, serde_json::to_vec(&kept)?)?;
+        std::fs::write(&new, serde_json::to_vec(kept)?)?;
         std::fs::rename(&new, &self.kept)
     }
 
@@ -164,18 +197,36 @@ impl Tree {
     }
 }
 
-/// The group the program led, if its number is still its own. A number is not
-/// given anew while a group has it: without a leader the group is the old one.
+/// The groups the programs led, as far as the numbers are still theirs. A
+/// number is not given anew while a group has it: without a leader the group is
+/// the old one, in the same run of the machine.
 #[cfg(unix)]
-fn group(kept: &Kept) -> Option<i32> {
-    let pid = kept.pid.filter(|p| *p > 1)?;
-    let own = imp::born(pid).is_none_or(|b| Some(b) == kept.born);
-    own.then_some(pid as i32)
+fn groups(kept: &Kept) -> Vec<i32> {
+    if kept.boot.is_none() || kept.boot != imp::boot() {
+        return Vec::new();
+    }
+    let own = |p: &&Program| p.pid > 1 && imp::born(p.pid).is_none_or(|b| Some(b) == p.born);
+    let own = kept.programs.iter().filter(own);
+    own.map(|p| p.pid as i32).collect()
+}
+
+/// Does anything run in the group this program led?
+#[cfg(unix)]
+fn there(p: &Program) -> bool {
+    // SAFETY: signal 0 only asks.
+    let there = unsafe { libc::kill(-(p.pid as i32), 0) } == 0;
+    there || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
 }
 
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::{group, Kept, Left};
+    pub(super) use super::there;
+    use super::{groups, Kept, Left};
+
+    pub fn boot() -> Option<String> {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok()?;
+        Some(id.trim().into())
+    }
 
     /// The state, the group and the start of a process.
     fn stat(pid: u32) -> Option<(char, i32, u64)> {
@@ -196,14 +247,14 @@ mod imp {
 
     fn all(mark: &str, kept: &Kept) -> Option<Vec<i32>> {
         let wanted = format!("{}={mark}", deck_constructs::run::MARK_ENV);
-        let group = group(kept);
+        let groups = groups(kept);
         let me = std::process::id();
         let of = |pid: &u32| {
             // One that ended and waits for its parent does nothing any more.
             let Some((_, pgrp, _)) = stat(*pid).filter(|(s, ..)| !matches!(s, 'Z' | 'X')) else {
                 return false;
             };
-            group == Some(pgrp)
+            groups.contains(&pgrp)
                 || std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|env| {
                     env.split(|b| *b == 0)
                         .any(|v| v.starts_with(wanted.as_bytes()))
@@ -237,7 +288,25 @@ mod imp {
 
 #[cfg(all(unix, not(target_os = "linux")))]
 mod imp {
-    use super::{group, Kept, Left};
+    pub(super) use super::there;
+    use super::{groups, Kept, Left};
+
+    pub fn boot() -> Option<String> {
+        let mut out = [0u8; 64];
+        let mut len = out.len();
+        // SAFETY: a name that ends with 0, and a buffer with its size.
+        let done = unsafe {
+            libc::sysctlbyname(
+                c"kern.bootsessionuuid".as_ptr(),
+                out.as_mut_ptr().cast(),
+                &mut len,
+                std::ptr::null_mut(),
+                0,
+            )
+        };
+        let text = std::str::from_utf8(out.get(..len)?).ok()?;
+        (done == 0).then(|| text.trim_end_matches('\0').to_string())
+    }
 
     pub fn born(pid: u32) -> Option<u64> {
         deck_constructs::sandbox::born(pid)
@@ -247,24 +316,39 @@ mod imp {
         if kept.never {
             return Left::Gone;
         }
-        let (Some(_), Some(_)) = (kept.pid, kept.born) else {
-            return Left::CannotTell("its program was cut off while it started".into());
+        let Some(now) = boot() else {
+            return Left::CannotTell("this run of the machine has no name".into());
         };
-        let Some(group) = group(kept) else {
+        if kept.boot.as_ref().is_some_and(|b| *b != now) {
             return Left::Gone;
-        };
-        // SAFETY: signal 0 only asks.
-        if unsafe { libc::kill(-group, 0) } == 0 {
-            return Left::Runs(1);
         }
-        match std::io::Error::last_os_error().raw_os_error() {
-            Some(libc::ESRCH) => Left::Gone,
-            e => Left::CannotTell(format!("its process group does not answer ({e:?})")),
+        if kept.starting || kept.programs.iter().any(|p| p.born.is_none()) {
+            return Left::CannotTell("its program was cut off while it started".into());
+        }
+        let mut runs = 0;
+        for group in groups(kept) {
+            // SAFETY: signal 0 only asks.
+            if unsafe { libc::kill(-group, 0) } == 0 {
+                runs += 1;
+                continue;
+            }
+            match std::io::Error::last_os_error().raw_os_error() {
+                Some(libc::ESRCH) => {}
+                e => {
+                    let why = format!("its process group does not answer ({e:?})");
+                    return Left::CannotTell(why);
+                }
+            }
+        }
+        if runs == 0 {
+            Left::Gone
+        } else {
+            Left::Runs(runs)
         }
     }
 
     pub fn kill(_: &str, kept: &Kept) {
-        if let (Some(group), Some(_)) = (group(kept), kept.born) {
+        for group in groups(kept) {
             // SAFETY: the group of the attempt's own program, known by its start.
             unsafe { libc::kill(-group, libc::SIGKILL) };
         }
@@ -321,6 +405,12 @@ mod imp {
     /// The job tells what runs: no number has to be known again.
     pub fn born(_: u32) -> Option<u64> {
         None
+    }
+    pub fn boot() -> Option<String> {
+        None
+    }
+    pub fn there(_: &super::Program) -> bool {
+        false
     }
 
     pub struct Job(OwnedHandle);
@@ -550,6 +640,39 @@ mod tests {
         assert!(!d.0.join("up").exists());
     }
 
+    #[test]
+    fn a_second_program_does_not_hide_the_first_and_one_that_never_began_changes_nothing() {
+        let d = data();
+        let t = Tree::of(&d.0, "t", &a(1));
+        let mut none = Command::new(d.0.join("no such program"));
+        assert!(t.spawn(&mut none, &Fence::new()).is_err());
+        assert_eq!(t.look(), Left::Gone);
+        let mut one = t.spawn(&mut leaves_one(&d.0), &Fence::new()).unwrap();
+        until("it is up", || d.0.join("up").exists());
+        one.wait().unwrap();
+        let kept = std::fs::read(&t.kept).unwrap();
+        assert!(t.spawn(&mut none, &Fence::new()).is_err());
+        assert_eq!(std::fs::read(&t.kept).unwrap(), kept);
+        // Started anew, and that one ends at once.
+        let mut two = t.spawn(&mut quick(), &Fence::new()).unwrap();
+        two.wait().unwrap();
+        assert!(matches!(t.look(), Left::Runs(_)));
+        #[cfg(target_os = "macos")]
+        assert_eq!(t.read().unwrap().programs.len(), 2);
+        assert_eq!(t.end(Duration::from_secs(10)), Left::Gone);
+    }
+
+    fn quick() -> Command {
+        let (program, end) = if cfg!(windows) {
+            ("cmd", "/c")
+        } else {
+            ("sh", "-c")
+        };
+        let mut c = Command::new(program);
+        c.args([end, "exit 0"]);
+        c
+    }
+
     #[cfg(windows)]
     #[test]
     fn with_whoever_held_the_job_all_of_it_ends() {
@@ -597,14 +720,21 @@ mod tests {
         let d = data();
         let mut other = Command::new("sleep").arg("60").spawn().unwrap();
         let t = Tree::of(&d.0, "t", &a(1));
-        t.keep(Kept {
-            pid: Some(other.id()),
-            born: Some(1),
-            ..Default::default()
-        })
-        .unwrap();
-        assert_eq!(t.end(Duration::ZERO), Left::Gone);
-        assert!(other.try_wait().unwrap().is_none());
+        // Another start; or no leader any more, but another run of the machine.
+        let foreign = other.id();
+        for (boot, pid, born) in [
+            (imp::boot(), foreign, Some(1)),
+            (Some("before".into()), foreign, imp::born(foreign)),
+        ] {
+            t.keep(&Kept {
+                boot,
+                programs: vec![Program { pid, born }],
+                ..Default::default()
+            })
+            .unwrap();
+            assert_eq!(t.end(Duration::ZERO), Left::Gone);
+            assert!(other.try_wait().unwrap().is_none());
+        }
         other.kill().unwrap();
         other.wait().unwrap();
     }

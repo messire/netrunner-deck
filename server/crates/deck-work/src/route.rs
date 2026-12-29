@@ -128,6 +128,12 @@ pub fn used_up(switches: &[Switch], now: u64) -> Option<String> {
     (n >= SWITCHES_AN_HOUR).then(|| format!("it changed hands {n} times within the hour"))
 }
 
+/// When the hour's changes are fewer again.
+fn hour_over(switches: &[Switch]) -> Option<u64> {
+    let oldest = switches.iter().rev().nth(SWITCHES_AN_HOUR - 1)?;
+    (switches.len() < SWITCHES_A_TASK).then(|| oldest.at_ms + 3_600_000)
+}
+
 /// Why a way is not taken.
 enum No {
     /// It may be by itself, or once somebody signs in: until when, if known.
@@ -140,15 +146,21 @@ enum No {
 /// then the order: preference, known room, fewer at work, the user's order.
 /// Neither quality nor cost is a step.
 pub fn route(need: &Need, all: &[Candidate], facts: &Facts, now: u64) -> Routed {
-    // Once it changed hands too often it stays where it is.
+    // Once it changed hands too often it stays where it is, unless the user
+    // says where to.
     let stays = used_up(&facts.switches, now)
+        .filter(|_| need.fixed.is_none())
         .and_then(|why| Some((why, facts.switches.last()?.to.clone())));
     let (mut good, mut rejected, mut waits, mut nevers) = (vec![], vec![], vec![], vec![]);
     for c in all {
         let no = if need.fixed.as_ref().is_some_and(|f| !is(f, &c.choice)) {
             Some(No::Never("another one is fixed for this task".into()))
-        } else if let Some((why, _)) = stays.as_ref().filter(|(_, last)| !is(last, &c.choice)) {
-            Some(No::Never(format!("{why}, and may not once more")))
+        } else if let Some((why, _)) = stays.as_ref().filter(|(_, last)| *last != c.choice) {
+            let why = format!("{why}, and may not once more");
+            Some(match hour_over(&facts.switches) {
+                Some(until) => No::Now(why, Some(until)),
+                None => No::Never(why),
+            })
         } else {
             refuses(need, c, now)
         };
@@ -541,7 +553,25 @@ mod tests {
         };
         let all = [way("claude"), codex];
         assert_eq!(picks(&need, &all, &facts), "wait Some(9000)");
-        assert_eq!(picks(&need, &all[..1], &facts), "never");
+        // Not for ever: until the third change from the end is an hour old.
+        let hour = 3_600_000;
+        let waits = format!("wait Some({})", 900 + hour);
+        assert_eq!(picks(&need, &all[..1], &facts), waits);
+        // The same provider with an account is another way.
+        let mut other = way("codex");
+        other.choice.account = Some("codex:1".into());
+        assert_eq!(picks(&need, &[other.clone()], &facts), waits);
+        // Whom the user names it goes to.
+        let named = Need {
+            fixed: Some(other.choice.clone()),
+            ..Default::default()
+        };
+        assert_eq!(picks(&named, &[other], &facts), "codex");
+        let often = Facts {
+            switches: vec![went("codex"); 8],
+            ..Default::default()
+        };
+        assert_eq!(picks(&need, &all[..1], &often), "never");
         assert_eq!(then("network"), Then::Again);
         assert_eq!(
             (then("auth"), then("denied")),
