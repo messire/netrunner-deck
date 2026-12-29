@@ -1,0 +1,83 @@
+{
+  "request": {
+    "method": "deck.task.list",
+    "params": {}
+  },
+  "result": {
+    "tasks": [
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "title": "Login page",
+        "at": "held",
+        "parent": null,
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560330000,
+        "wait": {
+          "on": "effect",
+          "what": "E2: nobody knows whether the pull request was made",
+          "until_ms": null,
+          "looks": 0
+        },
+        "attempt": {
+          "n": 2,
+          "pane": "w1:p2",
+          "session": "5b2f7c1e-0000-4000-8000-000000000002",
+          "provider": "codex",
+          "account": "codex:7a0c1d52-0000-4000-8000-000000000002",
+          "model": "demo-large",
+          "role": {
+            "id": "executor",
+            "version": 1,
+            "hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          "kit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+          "since_ms": 1798560600000
+        },
+        "children": 2,
+        "effects_open": 1
+      },
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/build",
+        "title": "Build it",
+        "at": "running",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": null,
+        "attempt": {
+          "n": 1,
+          "pane": "w1:p3",
+          "session": "5b2f7c1e-0000-4000-8000-000000000003",
+          "provider": "claude",
+          "since_ms": 1798560001000
+        },
+        "children": 0,
+        "effects_open": 0
+      },
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/check",
+        "title": "Review it",
+        "at": "queued",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": {
+          "on": "steps",
+          "what": "it comes after build",
+          "until_ms": null,
+          "looks": 0
+        },
+        "attempt": null,
+        "children": 0,
+        "effects_open": 0
+      }
+    ],
+    "now_ms": 1798560700000
+  }
+}

@@ -1,0 +1,112 @@
+{
+  "request": {
+    "method": "deck.task.review",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "verdict": "changes",
+      "tree": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+      "findings": [
+        {
+          "text": "An empty password is accepted",
+          "blocks": true,
+          "proof": {
+            "kind": "place",
+            "file": "src/login.ts",
+            "line": 41
+          }
+        },
+        {
+          "text": "A test fails",
+          "blocks": true,
+          "proof": {
+            "kind": "command",
+            "command": "npm test",
+            "output": "1 failed"
+          }
+        },
+        {
+          "text": "The picture is old",
+          "blocks": false,
+          "proof": {
+            "kind": "artifact",
+            "path": "docs/login.png",
+            "sha256": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+          }
+        }
+      ]
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 3,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": null,
+        "workers": null,
+        "tokens": null
+      },
+      "accept": [
+        "the tests pass"
+      ],
+      "cwd": "/work/acme",
+      "children": [],
+      "at": "running",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560000000,
+      "attempt": {
+        "n": 1,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "since_ms": 1798560000000
+      },
+      "effects_open": [],
+      "effects": [],
+      "reviews": [
+        {
+          "id": "R1",
+          "by": "5b2f7c1e-0000-4000-8000-0000000000aa/check/a1",
+          "session": "5b2f7c1e-0000-4000-8000-000000000009",
+          "at_ms": 1798560500000,
+          "verdict": "changes",
+          "tree": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+          "findings": [
+            {
+              "text": "An empty password is accepted",
+              "blocks": true,
+              "proof": {
+                "kind": "place",
+                "file": "src/login.ts",
+                "line": 41
+              }
+            },
+            {
+              "text": "A test fails",
+              "blocks": true,
+              "proof": {
+                "kind": "command",
+                "command": "npm test",
+                "output": "1 failed"
+              }
+            },
+            {
+              "text": "The picture is old",
+              "blocks": false,
+              "proof": {
+                "kind": "artifact",
+                "path": "docs/login.png",
+                "sha256": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+              }
+            }
+          ]
+        }
+      ],
+      "switches": []
+    },
+    "children": []
+  }
+}

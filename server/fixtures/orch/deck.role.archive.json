@@ -1,0 +1,118 @@
+{
+  "request": {
+    "method": "deck.role.archive",
+    "params": {
+      "id": "reviewer",
+      "revision": 4,
+      "archived": true
+    }
+  },
+  "result": {
+    "item": {
+      "v": 1,
+      "id": "reviewer",
+      "kind": "role",
+      "title": "Reviewer",
+      "active": 2,
+      "last": 2,
+      "revision": 5,
+      "state": "archived",
+      "why": "the user archived it",
+      "pinned": false,
+      "tombstone": false,
+      "uses": [
+        {
+          "task": "5b2f7c1e-0000-4000-8000-0000000000aa",
+          "version": 2,
+          "ok": true,
+          "at_ms": 1798560000000
+        }
+      ]
+    },
+    "version": {
+      "n": 2,
+      "at_ms": 1798560000000,
+      "origin": {
+        "by": "user"
+      },
+      "note": "shorter",
+      "from": 1,
+      "hash": "0202020202020202020202020202020202020202020202020202020202020202",
+      "body": {
+        "kind": "role",
+        "purpose": "Reviews a change",
+        "instructions": "Read the change, then judge it.",
+        "result": "A verdict with findings",
+        "accept": [
+          "every finding has a proof"
+        ],
+        "needs": [
+          "skill/review"
+        ],
+        "limits": {
+          "minutes": 60,
+          "attempts": 2,
+          "workers": null,
+          "tokens": null
+        },
+        "may_delegate": false,
+        "prefer": [
+          "claude/opus",
+          "codex"
+        ],
+        "parent": null,
+        "scope": null
+      }
+    },
+    "resolved": {
+      "id": "reviewer",
+      "version": 2,
+      "parents": [],
+      "hash": "4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e4e",
+      "role": {
+        "purpose": "Reviews a change",
+        "instructions": "Read the change, then judge it.",
+        "result": "A verdict with findings",
+        "accept": [
+          "every finding has a proof"
+        ],
+        "needs": [
+          "skill/review"
+        ],
+        "limits": {
+          "minutes": 60,
+          "attempts": 2,
+          "workers": null,
+          "tokens": null
+        },
+        "may_delegate": false,
+        "prefer": [
+          "claude/opus",
+          "codex"
+        ],
+        "parent": null,
+        "scope": null
+      }
+    },
+    "versions": [
+      {
+        "n": 2,
+        "at_ms": 1798560000000,
+        "origin": {
+          "by": "user"
+        },
+        "note": "shorter",
+        "hash": "0202020202020202020202020202020202020202020202020202020202020202"
+      },
+      {
+        "n": 1,
+        "at_ms": 1798560000000,
+        "origin": {
+          "by": "builtin"
+        },
+        "note": "",
+        "hash": "0101010101010101010101010101010101010101010101010101010101010101"
+      }
+    ]
+  }
+}

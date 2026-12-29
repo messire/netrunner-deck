@@ -1,0 +1,37 @@
+{
+  "request": {
+    "method": "deck.learn.curator.get",
+    "params": {}
+  },
+  "result": {
+    "settings": {
+      "on": false,
+      "questions_a_day": 5,
+      "tokens_a_day": 200000
+    },
+    "questions": 2,
+    "tokens": null,
+    "trials": [
+      {
+        "role": "reviewer",
+        "old": 1,
+        "new": 2,
+        "since_ms": 1798560000000,
+        "seen_old": {
+          "tasks": 5,
+          "done": 4,
+          "rounds": 9,
+          "tokens": 410000
+        },
+        "seen_new": {
+          "tasks": 3,
+          "done": 3,
+          "rounds": 4,
+          "tokens": null
+        },
+        "outcome": "running",
+        "why": "2 more tasks with the new one"
+      }
+    ]
+  }
+}

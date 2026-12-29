@@ -1,0 +1,53 @@
+{
+  "request": {
+    "method": "deck.role.list",
+    "params": {}
+  },
+  "result": {
+    "roles": [
+      {
+        "id": "reviewer",
+        "title": "Reviewer",
+        "purpose": "Reviews a change",
+        "active": 2,
+        "last": 2,
+        "revision": 4,
+        "state": "active",
+        "pinned": false,
+        "origin": {
+          "by": "user"
+        },
+        "parent": null
+      },
+      {
+        "id": "reviewer-sql",
+        "title": "Reviewer of SQL",
+        "purpose": "Reviews queries",
+        "active": 1,
+        "last": 1,
+        "revision": 1,
+        "state": "active",
+        "pinned": false,
+        "origin": {
+          "by": "agent",
+          "task": "5b2f7c1e-0000-4000-8000-0000000000aa"
+        },
+        "parent": "reviewer"
+      },
+      {
+        "id": "analyst",
+        "title": "Analyst",
+        "purpose": "Finds out what is asked",
+        "active": 1,
+        "last": 1,
+        "revision": 2,
+        "state": "archived",
+        "pinned": true,
+        "origin": {
+          "by": "builtin"
+        },
+        "parent": null
+      }
+    ]
+  }
+}

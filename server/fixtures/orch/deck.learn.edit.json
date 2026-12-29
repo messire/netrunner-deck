@@ -1,0 +1,126 @@
+{
+  "request": {
+    "method": "deck.learn.edit",
+    "params": {
+      "id": "stale-build-cache",
+      "revision": 3,
+      "note": "clearer",
+      "item": {
+        "signs": [
+          "the build says ENOENT",
+          "only after a branch change"
+        ],
+        "versions": [
+          "node >=22 <24"
+        ],
+        "scope": "/work/acme",
+        "facts": [
+          {
+            "text": "The cache keeps paths of the old branch",
+            "source": "5b2f7c1e-0000-4000-8000-0000000000aa",
+            "quoted": false
+          },
+          {
+            "text": "Known since version 3",
+            "source": "https://example.com/issue/1",
+            "quoted": true
+          }
+        ],
+        "hypotheses": [
+          "a newer build tool does not do it"
+        ],
+        "steps": [
+          {
+            "text": "Clear the cache of the build",
+            "command": "npm run clean",
+            "call": {
+              "session": "5b2f7c1e-0000-4000-8000-000000000002",
+              "tool_use_id": "toolu_1"
+            }
+          }
+        ],
+        "check": {
+          "text": "The build passes",
+          "command": "npm run build",
+          "call": {
+            "session": "5b2f7c1e-0000-4000-8000-000000000002",
+            "tool_use_id": "toolu_2"
+          }
+        },
+        "script": null
+      }
+    }
+  },
+  "result": {
+    "item": {
+      "v": 1,
+      "id": "stale-build-cache",
+      "kind": "learned",
+      "title": "A stale cache of the build",
+      "active": 2,
+      "last": 2,
+      "revision": 4,
+      "state": "validated",
+      "why": "tried on three cases",
+      "pinned": false,
+      "tombstone": false,
+      "uses": []
+    },
+    "version": {
+      "n": 2,
+      "at_ms": 1798560000000,
+      "origin": {
+        "by": "user"
+      },
+      "note": "clearer",
+      "from": 1,
+      "hash": "0101010101010101010101010101010101010101010101010101010101010101",
+      "body": {
+        "kind": "learned",
+        "signs": [
+          "the build says ENOENT",
+          "only after a branch change"
+        ],
+        "versions": [
+          "node >=22 <24"
+        ],
+        "scope": "/work/acme",
+        "facts": [
+          {
+            "text": "The cache keeps paths of the old branch",
+            "source": "5b2f7c1e-0000-4000-8000-0000000000aa",
+            "quoted": false
+          },
+          {
+            "text": "Known since version 3",
+            "source": "https://example.com/issue/1",
+            "quoted": true
+          }
+        ],
+        "hypotheses": [
+          "a newer build tool does not do it"
+        ],
+        "steps": [
+          {
+            "text": "Clear the cache of the build",
+            "command": "npm run clean",
+            "call": {
+              "session": "5b2f7c1e-0000-4000-8000-000000000002",
+              "tool_use_id": "toolu_1"
+            }
+          }
+        ],
+        "check": {
+          "text": "The build passes",
+          "command": "npm run build",
+          "call": {
+            "session": "5b2f7c1e-0000-4000-8000-000000000002",
+            "tool_use_id": "toolu_2"
+          }
+        },
+        "script": null
+      }
+    },
+    "tried": []
+  }
+}
