@@ -166,6 +166,11 @@ host took the pane, and when the bounded queue (256 KB) overflows: it is dropped
 agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen. History comes from the
 transcript: Deck opens the stream first, then reads the page; what the page already has is dropped by message id, so nothing falls between them.
 
+An answer that ends while the stream is broken is in no snapshot any more, only in the transcript. Two things lead to a read of it, and neither is a
+timer: the transcript is longer than Deck's last read found it (so also when it grew between that read and the first look at its length), and the
+record names a `last_reply.id` that the chat does not have. A read that fails is owed: it is made again when the node is back, and with growing pauses
+(1 s to 30 s) while the node was never seen to go.
+
 Where each field of today's `AgentLive` comes from:
 
 | Field | Source | Used by |
@@ -265,6 +270,12 @@ When a link breaks before the answer came, Deck asks `deck.agent.op {id, epoch, 
 
 When it is not certain the message stays in the composer marked as not confirmed, next to the chat which shows whether it arrived, and the user sends it again
 or not. Deck never does that by itself.
+
+A reply says that the server took the message, not that `claude` did. So Deck gives each message a `uuid` of its own (`send` and `rewind` pass it on),
+and knows it by that in what `claude` says again and in the transcript; from a server or host that gives another one, by its whole text and nothing less.
+A message that was handed over and of which nothing is heard is marked as not confirmed too: the agent has been at rest and the transcript read for
+30 s, when the host or the server is not the one it was given to; for 2 minutes, when it is. It is sent again with the same uuid, which `claude` takes only
+once; an edited message gets a new one, as the conversation is cut back anew.
 
 ### Messages that claude has not taken
 

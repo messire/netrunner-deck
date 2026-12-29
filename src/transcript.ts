@@ -18,7 +18,7 @@ import { handsOn, told } from "./brief";
 import { dropHead, elidedOf, firstLineOf, hasMarks, headOf, markOf, withMarks, withoutMarks } from "./elided";
 export type Block =
   /** `reply`: the user's answer to one of this session's reports, given in its owner's chat (ADR 0012). */
-  | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead }
+  | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead; sent?: string }
   /** What deck-server told this chat about a run it started; `mid`: while a turn was going on. */
   | { kind: "report"; uuid: string; ts: number; note: WorkerNote; mid: boolean }
   | { kind: "compact"; uuid: string; ts: number; text: string }
@@ -194,9 +194,9 @@ export function parseLine(line: string): Block[] {
     return from ? [{ kind: "system", uuid, ts, subtype: `from ${from[1]}`, text: dropHead(text, from[0].length) }] : null;
   };
   const parent = str(o.parentUuid) || undefined;
-  const user = (text: string, images: string[] = []): Block => {
+  const user = (text: string, images: string[] = [], sent = ""): Block => {
     const r = replyOf(text);
-    return { kind: "user", uuid, ts, text: r ? r.text : text, images, parent, ...(r ? { reply: r.reply } : {}) };
+    return { kind: "user", uuid, ts, text: r ? r.text : text, images, parent, ...(r ? { reply: r.reply } : {}), ...(sent ? { sent } : {}) };
   };
   // A message the user sent while the agent worked: Claude Code takes it in
   // between two steps of the turn and records it as a queued command.
@@ -205,7 +205,7 @@ export function parseLine(line: string): Block[] {
     if (at?.type !== "queued_command") return [];
     const prompt = at.prompt;
     const text = userText(typeof prompt === "string" ? prompt : Array.isArray(prompt) ? prompt.map((x) => str(rec(x)?.text)).join("\n") : "");
-    return text ? deck(text, true) ?? [user(text)] : [];
+    return text ? deck(text, true) ?? [user(text, [], str(at.source_uuid))] : [];
   }
   const message = rec(o.message);
   if (!message) return [];
@@ -256,7 +256,9 @@ export function parseLine(line: string): Block[] {
 
 export interface ToolCall { id: string; name: string; summary: string; input: unknown; result?: string; isError?: boolean; ts: number }
 export type ChatItem =
-  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null; reply?: ReplyHead }
+  | { kind: "user"; key: string; ts: number; text: string; images: string[]; files: string[]; at?: string | null; reply?: ReplyHead;
+      /** The id it was sent with, when its line has another one. */
+      sent?: string }
   | { kind: "compact"; key: string; ts: number; text: string }
   | { kind: "assistant"; key: string; ts: number; text: string; msgId: string; summary: boolean; ctx?: number;
       /** The report this message was written for, when its turn was begun by reports of one run only. */
@@ -340,8 +342,10 @@ export class ChatBuilder {
   /** Items there were once the blocks of this uuid were in: where a later branch can start. */
   private upTo = new Map<string, number>();
   private lastUuid = "";
-  /** Every message that was read, those of a dropped branch too. */
+  /** Every message that was read, those of a dropped branch too; a user's also by the id it was sent with. */
   private seen = new Set<string>();
+  /** The agent's messages with words, by the id the node's record names its last answer by. */
+  private replies = new Set<string>();
   /** The last reply (or tool call) of the agent: where an edit of the next user message goes back to. */
   private lastAgent = "";
   private agentAt = new Map<string, string>();
@@ -373,6 +377,7 @@ export class ChatBuilder {
 
   /** The transcript has this message. */
   has(uuid: string): boolean { return !!uuid && this.seen.has(uuid); }
+  hasReply(id: string): boolean { return this.replies.has(id); }
 
   push(blocks: Block[]): void {
     for (const b of blocks) {
@@ -380,6 +385,8 @@ export class ChatBuilder {
       if (b.kind === "user" && b.parent && b.parent !== this.lastUuid && b.uuid !== this.lastUuid) this.fork(b.parent);
       this.add(b);
       const uuid = "uuid" in b ? b.uuid : "";
+      if (b.kind === "user" && b.sent) this.seen.add(b.sent);
+      if (b.kind === "assistant" && !b.summary && b.msgId) this.replies.add(b.msgId);
       if (uuid) {
         this.seen.add(uuid);
         this.upTo.set(uuid, this.items.length);
@@ -423,7 +430,7 @@ export class ChatBuilder {
           const { text, files } = splitAttachments(b.text);
           // Edited, the conversation goes back to the agent's last message before it (none: it was the first message).
           const at = this.lastAgent || (b.parent ?? null);
-          this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at, ...(b.reply ? { reply: b.reply } : {}) });
+          this.items.push({ kind: "user", key: b.uuid || `u${b.ts}`, ts: b.ts, text, images: b.images, files, at, ...(b.reply ? { reply: b.reply } : {}), ...(b.sent ? { sent: b.sent } : {}) });
           break;
         }
         case "compact": this.about = null; this.after = ""; this.items.push({ kind: "compact", key: b.uuid || `c${b.ts}`, ts: b.ts, text: b.text }); break;

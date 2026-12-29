@@ -24,27 +24,83 @@ export function joinOf(shown: Span, chunk: Pick<TranscriptChunk, "start" | "end"
 export const readsOn = (shown: Span, chunk: Pick<TranscriptChunk, "end" | "more" | "reset" | "stale">): boolean =>
   !!chunk.stale || (!!shown.end && !!chunk.more && !chunk.reset && chunk.end > shown.end);
 
+/** How a read ended; `left`: another chat came on screen meanwhile. */
+export type ReadEnd = "ok" | "failed" | "left";
+
 /**
- * What was not read because the server did not answer is read once it does:
- * `link` says that it answers now, or does not; `begin` and `end` go around a
- * read. `link` and `end` are true when it is time to read again. What is owed
- * belongs to its chat: another one that comes on screen reads for itself.
+ * When the chat on screen is read: one read at a time, and what asks for one
+ * while it runs is answered by one that begins after it. A read that failed
+ * is owed: it is made again when the link is back (`link`), and with growing
+ * pauses while the link is up, as nothing else may ask for it any more. What
+ * is owed belongs to its chat: another one that comes on screen reads for itself.
  */
-export function createCatchUp(up = true) {
-  let owes: string | null = null, reading: string | null = null, came = false;
+export function createReads(io: {
+  /** The chat that can be read now, "" when none. */
+  on: () => string;
+  read: (id: string) => Promise<ReadEnd>;
+  later?: (work: () => void, ms: number) => unknown;
+}, up = true) {
+  const later = io.later ?? setTimeout;
+  let running: Promise<void> | null = null, last = "", owes = "", over = false;
+  /** Asked for while a read ran; the link came back while it ran. */
+  let again = false, came = false;
+  /** An answer that was named while a read ran, which may have been too early for it. */
+  let named: (() => boolean) | null = null;
+  let tries = 0, turn = 0;
+
+  function pull(): Promise<void> {
+    if (running) { again = true; return running; }
+    const id = io.on();
+    if (!id || over) return Promise.resolve();
+    if (id !== last) { last = id; tries = 0; }
+    again = false; came = false; named = null; turn++;
+    running = io.read(id).catch((): ReadEnd => "failed").then((end) => {
+      running = null;
+      if (over) return;
+      owes = end === "failed" ? id : "";
+      if (end === "ok") tries = 0;
+      if (again || end === "left" || io.on() !== id || (end === "failed" ? came : named && !named())) { void pull(); return; }
+      if (end === "failed" && up) retry(id);
+    });
+    return running;
+  }
+  function retry(id: string) {
+    const mine = turn;
+    later(() => { if (mine === turn && up && !over && io.on() === id) void pull(); }, Math.min(1000 * 2 ** tries++, 30_000));
+  }
   return {
+    pull,
     up: () => up,
-    begin(id: string) { reading = id; came = false; },
-    end(ok: boolean): boolean { owes = ok ? null : reading; reading = null; return !ok && came; },
-    link(now: boolean, id: string): boolean {
+    /** Nothing is being read or owed. */
+    done: () => !running && !owes,
+    /** The server answers now, or does not. */
+    link(now: boolean) {
       const back = now && !up;
       up = now;
-      if (!back) return false;
+      if (!back) return;
+      tries = 0;
       // (The read that is out may still fail: it was asked for before.)
-      if (reading !== null) { came = true; return false; }
-      return owes !== null && owes === id;
+      if (running) came = true; else if (owes && owes === io.on()) void pull();
     },
+    /** The node's record names a newer last answer; `has`: the chat shows it. One it does not have is always read for. */
+    names(has: () => boolean) {
+      if (running) named = has; else if (io.on() && !has()) void pull();
+    },
+    stop() { over = true; },
   };
+}
+
+/**
+ * What stands in a chat without messages: that it is `new` only when that is
+ * known. `read`: its history was read; `known`: something was heard of the
+ * chat at all, so that having no session means it has not begun.
+ */
+export function blankOf(c: { session: string; read: boolean; known: boolean; held: "offline" | "stale" | "away" | null }): "new" | "loading" | "offline" | "linking" | null {
+  if (c.session && c.read) return "new";
+  if (c.held === "offline") return "offline";
+  if (c.held === "stale") return "linking";
+  if (c.session) return "loading";
+  return c.known ? "new" : null;
 }
 
 /** A read that ended because another chat came on screen: not an error. */

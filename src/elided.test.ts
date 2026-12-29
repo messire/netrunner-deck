@@ -115,7 +115,7 @@ describe("a message nobody confirmed", () => {
   });
   it("goes once it turns out to have arrived", () => {
     const list = unsure([sent()], "p1");
-    expect(taken(list, "do it")[0].state).toBe("taken");
+    expect(taken(list, { uuid: "", text: "do it" })[0].state).toBe("taken");
     const it = { kind: "user", text: "do it", ts: 1500, images: [], files: [] } as unknown as ChatItem;
     expect(shows(it, list[0])).toBe(true);
     expect(settle(list, [it])).toEqual([]);

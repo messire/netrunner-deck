@@ -8,7 +8,7 @@ import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
 import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, written, type ChatItem, type ChatState, type ToolCall } from "../transcript";
 import { hasMarks, piecesOf, wholeText, withoutMarks, type Elided } from "../elided";
-import { createCatchUp, isCancelled, joinOf, readsOn } from "../pages";
+import { blankOf, createReads, isCancelled, joinOf, readsOn, type ReadEnd } from "../pages";
 import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
@@ -22,7 +22,7 @@ import { nodes } from "../nodeStore";
 import type { NodeNote } from "./Orchestrators";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
-import { bodyOf, createPendings, requestOf, seenAt, setState as setPendingState, settle, taken, unsure, type Pending, type SentFile } from "../pending";
+import { bodyOf, createPatience, createPendings, newUuid, requestOf, seenAt, sending, setState as setPendingState, settle, taken, unsure, type Holder, type Pending, type SentFile } from "../pending";
 import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
@@ -230,12 +230,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
   const pend = createMemo(() => pendings.of(p.paneId));
   const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => { pendings.change(pane, f); };
-  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items))));
+  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items, (uuid) => cur.builder.has(uuid)))));
   createEffect<{ pane: string; n: number }>((was) => {
     const a = live(), pane = p.paneId, n = a?.echo.n ?? 0;
     if (a && was.pane === pane && n !== was.n) {
-      const texts = echoesSince(a, was.n).filter(Boolean);
-      untrack(() => { if (texts.length) setPend((l) => texts.reduce(taken, l)); });
+      const echoes = echoesSince(a, was.n);
+      untrack(() => { if (echoes.length) setPend((l) => echoes.reduce(taken, l)); });
     }
     return { pane, n };
   }, untrack(() => ({ pane: p.paneId, n: live()?.echo.n ?? 0 })));
@@ -243,9 +243,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // The transcript has been read once for the session shown (until then the
   // live reply is not shown on its own, without the history above it).
   const [loaded, setLoaded] = createSignal(false);
+  /** ... and that succeeded: a chat without messages has none. */
+  const [wasRead, setWasRead] = createSignal(false);
   const [draft, setDraft] = createSignal(drafts.get(p.paneId)?.text ?? "");
   const [atBottom, setAtBottom] = createSignal(true);
-  let loading: Promise<void> | null = null;
   let scroller!: HTMLDivElement;
   let input!: HTMLTextAreaElement;
   let disposed = false;
@@ -427,57 +428,55 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
 
   /** Read what the transcript has past `offset` (or its newest page on first load). */
-  let asked = false;
   /** Its server answers. (Without it the node's own state is what is said, not that a read failed.) */
   const answers = createMemo(() => heldBy(p.node?.(), false) === null);
-  const catchUp = createCatchUp(untrack(answers));
-  const readFailed = (e: unknown) => setReadError(catchUp.up() || !cur.offset ? String(e) : null);
-  const pull = (): Promise<void> => {
-    if (loading) { asked = true; return loading; }
+  const readFailed = (e: unknown) => setReadError(reads.up() || !cur.offset ? String(e) : null);
+  const readOn = async (id: string): Promise<ReadEnd> => {
+    const f = cur;
+    try {
+      for (let on = true; on;) {
+        const from = f.offset || undefined;
+        const chunk = await api.transcriptRead(id, from, from ? undefined : TAIL_BYTES, serverOf(p.paneId));
+        if (disposed || chunk.session_id !== p.sessionId || f !== cur) return "left";
+        const shown = { start: f.start, end: f.offset };
+        const join = joinOf(shown, chunk);
+        on = readsOn(shown, chunk);
+        if (join === "replace") {
+          if (shown.end) { emptied(f); known.clear(); setAtBottom(true); }
+          f.start = chunk.start; f.offset = chunk.end; f.truncated = chunk.start > 0;
+          setTruncated(f.truncated);
+          f.blocks = blocksOf(chunk.lines);
+          refold(f);
+        } else if (join === "append") {
+          f.offset = chunk.end;
+          const fresh = blocksOf(chunk.lines);
+          if (fresh.length) ingest(fresh);
+        }
+        setWasRead(true); setLoaded(true);
+        setReadError(null);
+      }
+    } catch (e) {
+      if (disposed || f !== cur || isCancelled(e)) return "left";
+      readFailed(e); setLoaded(true);
+      fillUp();
+      return "failed";
+    }
+    fillUp();
+    return "ok";
+  };
+  const reads = createReads({
     // A headless session that has not said anything yet has no id or transcript.
     // While another chat comes on screen `cur` is still the one before: the new one is read once it is there.
-    if (!p.sessionId || cur.id !== p.sessionId) return Promise.resolve();
-    const f = cur;
-    asked = false;
-    catchUp.begin(f.id);
-    loading = (async () => {
-      let cancelled = false, failed = false;
-      try {
-        for (let on = true; on;) {
-          const from = f.offset || undefined;
-          const chunk = await api.transcriptRead(f.id, from, from ? undefined : TAIL_BYTES, serverOf(p.paneId));
-          if (disposed || chunk.session_id !== p.sessionId || f !== cur) return;
-          const shown = { start: f.start, end: f.offset };
-          const join = joinOf(shown, chunk);
-          on = readsOn(shown, chunk);
-          if (join === "replace") {
-            if (shown.end) { emptied(f); known.clear(); setAtBottom(true); }
-            f.start = chunk.start; f.offset = chunk.end; f.truncated = chunk.start > 0;
-            setTruncated(f.truncated);
-            f.blocks = blocksOf(chunk.lines);
-            refold(f);
-          } else if (join === "append") {
-            f.offset = chunk.end;
-            const fresh = blocksOf(chunk.lines);
-            if (fresh.length) ingest(fresh);
-          }
-          setLoaded(true);
-          setReadError(null);
-        }
-      } catch (e) {
-        cancelled = isCancelled(e); failed = true;
-        if (f === cur && !cancelled) { readFailed(e); setLoaded(true); }
-      } finally {
-        loading = null;
-        // (Its server came back while this read failed.)
-        if (catchUp.end(!failed)) asked = true;
-        // The session changed while this read was out (or came back on screen), or more was written meanwhile.
-        if (!disposed && (f !== cur || cancelled || asked)) void pull();
-        else if (!disposed) fillUp();
-      }
-    })();
-    return loading;
-  };
+    on: () => (p.sessionId && cur.id === p.sessionId ? cur.id : ""),
+    read: readOn,
+  }, untrack(answers));
+  onCleanup(() => reads.stop());
+  /** The last answer as the node's record names it. It comes by another stream than the chat, and may be there first. */
+  const newest = createMemo(() => {
+    const r = headless() ? nodes.recordOf(p.paneId) : undefined;
+    return loaded() && r?.session === p.sessionId ? r.last_reply?.id ?? "" : "";
+  });
+  createEffect(on(newest, (id) => { if (id) reads.names(() => cur.builder.hasReply(id)); }));
   /** One page may not fill the window, and what does not scroll cannot ask for more: read back until it does (or it has been enough). */
   const fillUp = () => requestAnimationFrame(() => {
     if (!disposed && truncated() && cur.fills < 6 && scroller.scrollHeight <= scroller.clientHeight + 40) { cur.fills++; void loadOlder().then(fillUp); }
@@ -485,7 +484,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   onMount(() => {
     let unlisten: (() => void) | null = null;
-    api.onTranscript((e) => { if (e.session_id === p.sessionId && e.len !== cur.offset) void pull(); }).then((u) => { if (disposed) u(); else unlisten = u; });
+    api.onTranscript((e) => { if (e.session_id === p.sessionId && e.len !== cur.offset) void reads.pull(); }).then((u) => { if (disposed) u(); else unlisten = u; });
     onCleanup(() => { disposed = true; if (headless()) nodes.showChat(null); unlisten?.(); followTranscript(null).catch(() => {}); });
   });
   /** The Rust side does not follow it: its server was not there. */
@@ -495,11 +494,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     followTranscript({ id, server: serverOf(p.paneId) }).catch((e) => { if (!disposed && id === p.sessionId) { unwatched = true; readFailed(e); } });
   };
   createEffect(on(answers, (up) => {
-    const again = catchUp.link(up, untrack(() => p.sessionId));
-    if (!up) return;
-    setReadError(null);
-    if (unwatched && p.sessionId) watch(p.sessionId);
-    if (again) void pull();
+    if (up) {
+      setReadError(null);
+      if (unwatched && p.sessionId) watch(p.sessionId);
+    }
+    reads.link(up);
   }));
   // New Claude messages slide in; what is already there when a chat is shown
   // (its history, a cached chat) does not. The reply that was streamed live
@@ -530,9 +529,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     // A chat opens at its end, wherever the one before it was scrolled to.
     setAtBottom(true);
     followEnd();
-    setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setError(null); setReadError(null);
+    setChat(cur.builder.state()); setTruncated(cur.truncated); setLoaded(cur.offset > 0); setWasRead(cur.offset > 0); setError(null); setReadError(null);
     if (id) watch(id);
-    void pull().then(() => requestAnimationFrame(() => { calm = false; }));
+    void reads.pull().then(() => requestAnimationFrame(() => { calm = false; }));
   }));
 
   // Follow new messages unless the user scrolled up to read.
@@ -620,6 +619,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 
   /** The chat of `pane` may have left the screen meanwhile: its own state counts. */
   const statusOf = (pane: string) => { const a = nodes.agentOf(pane); return a ? agentStatus(a) : pane === p.paneId ? status() : "unknown"; };
+  /** Who has what is given to the chat now. */
+  const holder = (pane: string): Holder => ({ server: nodes.statusOf(serverOf(pane))?.epoch || undefined, host: nodes.agentOf(pane)?.epoch || undefined });
   /** Sends it, the first time or again; what it is says how (src/pending.ts). */
   const deliver = async (pane: string, m: Pending) => {
     const { method, params } = requestOf(m);
@@ -631,17 +632,40 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         if (!(await waitIdle(pane, 10_000))) throw new Error(wording.comms.editStuck);
       }
       given = true;
+      const before = holder(pane);
       await api.command(pane, method, params);
-      setPend((l) => l.map((x) => (x.id === m.id && x.state === "sending" ? { ...x, state: "queued" } : x)), pane);
+      const after = holder(pane);
+      const to = { server: before.server ?? after.server, host: before.host ?? after.host };
+      setPend((l) => l.map((x) => (x.id === m.id && x.state === "sending" ? { ...x, state: "queued", given: to } : x)), pane);
     } catch (e) {
       if (m.edit && cut() === m.edit.key) setCut(null);
       setPend((l) => (given && e instanceof NotConfirmed ? unsure(l, m.id) : setPendingState(l, m.id, "failed", reasonOf(e))), pane);
     }
   };
   const retry = (m: Pending) => {
-    setPend((l) => setPendingState(l, m.id, "sending"));
-    void deliver(p.paneId, m);
+    const next = sending(m);
+    setPend((l) => l.map((x) => (x.id === m.id ? next : x)));
+    void deliver(p.paneId, next);
   };
+  /** The agent is at rest and its transcript read, and messages were handed over that nobody says anything of. */
+  const waitsFor = createMemo(() => {
+    const a = live();
+    const rests = !!a && (agentStatus(a) === "idle" || !a.connected);
+    return headless() && rests && answers() && loaded() && !readError() && pend().some((m) => m.state === "queued") ? p.paneId : "";
+  });
+  const patience = createPatience();
+  const LOOK_MS = 5000;
+  createEffect(on(waitsFor, (pane) => {
+    patience.reset();
+    if (!pane) return;
+    const looks = setInterval(() => {
+      if (!reads.done()) return;
+      setPend((l) => patience.look(l, holder(pane), LOOK_MS), pane);
+      // The message an edit was to replace stands there again.
+      if (pendings.of(pane).some((m) => m.state === "unsure" && m.edit?.key === cut())) setCut(null);
+    }, LOOK_MS);
+    onCleanup(() => clearInterval(looks));
+  }));
   /** A sent message into the input, to be changed and sent again in its place. */
   const startEdit = async (it: ChatItem) => {
     if (it.kind !== "user" || it.at === undefined) return;
@@ -692,7 +716,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       if (to) { await sendReply(to, bodyOf({ text, images: pasted(), attached: list }), list); return; }
       const edit = editing(), at = Date.now();
       // Shown at once, dimmed; the input is free for the next message.
-      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text, images: pasted(), files: list.map((a) => a.name), attached: list, at, seen: seenAt(chat().items, at), state: "sending",
+      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, uuid: newUuid(), text, images: pasted(), files: list.map((a) => a.name), attached: list, at, seen: seenAt(chat().items, at), state: "sending",
         ...(edit ? { edit: { key: edit.key, at: edit.at, head: edit.head } } : {}) };
       setPend((l) => [...l, msg], pane);
       lastSent = text;
@@ -975,6 +999,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const streaming = createMemo(() => writing().filter(Boolean).join("\n\n"));
   createEffect(() => { const all = writing(); if (all.length) streamedHeads = all.map((t) => t.slice(0, 200)); });
   const notes = createMemo(() => (live()?.notes ?? []).slice(-3));
+  /** Of a chat without messages: whether it has none, or they are not here. */
+  const blank = () => blankOf({ session: p.sessionId, read: wasRead(), known: !headless() || !!live(), held: heldBy(p.node?.(), false) });
+  const blankText = () => {
+    switch (blank()) {
+      case "offline": return `· ${lexicon.linkStates.lost} · ${lexicon.empty.data} ·`;
+      case "linking": return wording.comms.connecting;
+      case "loading": return `· ${wording.comms.leftOut.loading} ·`;
+      default: return wording.comms.none;
+    }
+  };
   const takeGhost = () => { const g = ghost(); if (!g) return false; setDraft(g); queueMicrotask(grow); return true; };
 
   // Sub-agents (and background shells) of the session, for the AGENTS panel.
@@ -1036,9 +1070,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
               <span class="lnk" title="load the whole conversation, from its first message" onClick={() => void loadOlder(true)}>from the start</span>
             </Show>
           </div></Show>
-          <Show when={!shown().length && !pend().length && !error() && !readError() && !streaming() && !questionKeys().length}><div class="chat-note chat-start">
-            <div>{wording.comms.none}</div>
-            <Show when={headless()}><div class="micro">Claude works on <b>{p.machine || wording.common.thisNode}</b> in <b>{pane()?.cwd || "its home folder"}</b>{wording.comms.noneHint}</div></Show>
+          <Show when={blank() && !shown().length && !pend().length && !error() && !readError() && !streaming() && !questionKeys().length}><div class="chat-note chat-start">
+            <div>{blankText()}</div>
+            <Show when={headless() && blank() === "new"}><div class="micro">Claude works on <b>{p.machine || wording.common.thisNode}</b> in <b>{pane()?.cwd || "its home folder"}</b>{wording.comms.noneHint}</div></Show>
           </div></Show>
           <For each={shown()}>{(it, i) => (
             <>
@@ -1143,7 +1177,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         <For each={doubtful()}>{(m) => (
           <Notice tone="warning">
             <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}</div>
-            <CardActions align="end" note={<span class="micro">{wording.comms.unsureHint}</span>}>
+            <CardActions align="end" note={m.silent ? undefined : <span class="micro">{wording.comms.unsureHint}</span>}>
               <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
             </CardActions>
           </Notice>

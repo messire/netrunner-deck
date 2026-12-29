@@ -201,6 +201,9 @@ describe("queued messages and edited messages (branches)", () => {
     const line = L({ type: "attachment", uuid: "q1", parentUuid: "snap", attachment: { type: "queued_command", prompt: "also say BANANA", source_uuid: "e1" } });
     const blocks = parseLine(line);
     expect(blocks).toMatchObject([{ kind: "user", text: "also say BANANA" }]);
+    // Its line has an id of its own; the message is known by the one it was sent with.
+    const b = new ChatBuilder(); b.push(blocks);
+    expect([b.state().items[0], b.has("e1"), b.has("q1")]).toMatchObject([{ key: "q1", sent: "e1" }, true, true]);
     expect(parseLine(L({ type: "attachment", uuid: "x", attachment: { type: "file" } }))).toEqual([]);
     expect(parseLine(L({ type: "queue-operation", operation: "enqueue", content: "also say BANANA" }))).toEqual([]);
   });
