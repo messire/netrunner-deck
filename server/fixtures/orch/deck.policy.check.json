@@ -1,0 +1,16 @@
+{
+  "request": {
+    "method": "deck.policy.check",
+    "params": {
+      "task": null,
+      "cwd": "/work/acme",
+      "what": "send",
+      "account": "demo:7a0c1d52-0000-4000-8000-000000000003"
+    }
+  },
+  "result": {
+    "decision": "denied",
+    "why": "/work/acme is for the accounts named in its policy",
+    "instead": "claude"
+  }
+}

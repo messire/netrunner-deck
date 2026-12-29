@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "deck.task.kit",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa"
+    }
+  },
+  "result": {
+    "kit": {
+      "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a2",
+      "provider": "codex",
+      "model": "demo-large",
+      "items": [
+        {
+          "id": "user/skill/review",
+          "kind": "skill",
+          "hash": "1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b1b",
+          "instead_of": null
+        },
+        {
+          "id": "user/mcp/docs",
+          "kind": "mcp",
+          "hash": "2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c",
+          "instead_of": "user/mcp/wiki"
+        }
+      ],
+      "missing": [
+        {
+          "id": "user/agent/planner",
+          "why": "this provider has no agents of the user's"
+        }
+      ],
+      "hash": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2"
+    }
+  }
+}

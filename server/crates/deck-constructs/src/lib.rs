@@ -6,6 +6,7 @@
 //! `migrate`), and one ledger for all of them.
 
 pub mod backup;
+pub mod book;
 pub mod diff;
 pub mod engine;
 pub mod heavy;
@@ -29,6 +30,7 @@ pub mod secrets;
 pub mod settings;
 pub mod spec;
 pub mod store;
+pub mod turn;
 
 pub use engine::{AskError, Child, Engine, Host, Refusal, Whole};
 pub use hold::Ice;

@@ -1,0 +1,26 @@
+{
+  "request": {
+    "method": "deck.policy.set",
+    "params": {
+      "rev": 3,
+      "project": "/work/acme",
+      "workspace": null,
+      "rules": {
+        "data": "internal"
+      }
+    }
+  },
+  "result": {
+    "state": "read",
+    "why": null,
+    "file": {
+      "v": 1,
+      "rev": 4,
+      "projects": {
+        "/work/acme": {
+          "data": "internal"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "deck.task.brief",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa"
+    }
+  },
+  "result": {
+    "text": "Goal: A user signs in with a password\nNext: Look whether the pull request is there\n"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "request": {
+    "method": "deck.providers.signin.status",
+    "params": {
+      "job": "job-1"
+    }
+  },
+  "result": {
+    "job": "job-1",
+    "provider": "codex",
+    "state": "done",
+    "url": "https://example.com/device",
+    "code": "ABCD-1234",
+    "until_ms": 1798560900000,
+    "account": "codex:7a0c1d52-0000-4000-8000-000000000002",
+    "why": null
+  }
+}

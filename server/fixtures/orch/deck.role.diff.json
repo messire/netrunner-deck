@@ -1,0 +1,21 @@
+{
+  "request": {
+    "method": "deck.role.diff",
+    "params": {
+      "id": "reviewer",
+      "from": 1,
+      "to": 2
+    }
+  },
+  "result": {
+    "from": 1,
+    "to": 2,
+    "fields": [
+      {
+        "field": "instructions",
+        "before": "Read all of the change first, then judge it.",
+        "after": "Read the change, then judge it."
+      }
+    ]
+  }
+}

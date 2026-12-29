@@ -1,0 +1,38 @@
+{
+  "request": {
+    "method": "deck.task.route",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa"
+    }
+  },
+  "result": {
+    "way": "pick",
+    "choice": {
+      "provider": "claude",
+      "account": "claude:7a0c1d52-0000-4000-8000-000000000001",
+      "model": "opus"
+    },
+    "why": [
+      "the role prefers it",
+      "it has room"
+    ],
+    "rejected": [
+      {
+        "choice": {
+          "provider": "codex",
+          "account": "codex:7a0c1d52-0000-4000-8000-000000000002",
+          "model": null
+        },
+        "why": "bought credits go on after the plan's limit"
+      },
+      {
+        "choice": {
+          "provider": "demo",
+          "account": "demo:7a0c1d52-0000-4000-8000-000000000003",
+          "model": null
+        },
+        "why": "the policy: this account is not named"
+      }
+    ]
+  }
+}

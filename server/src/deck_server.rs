@@ -19,6 +19,8 @@
 //!   chat, see `deck_server/agent_host.rs`);
 //! * `deck-server work ...` (in an agent's shell) opens other sessions on
 //!   the pane's own server and works with them (`deck_server/work.rs`);
+//! * `deck-server task|role|harness ...` (in an agent's shell): tasks that
+//!   outlive a session, roles, the harness index (ADR 0018), off by default;
 //! * `deck-server bridge` carries Deck's API connections over stdin/stdout
 //!   (Deck runs it through `ssh` to reach a server on this machine).
 
@@ -57,6 +59,8 @@ mod events;
 mod guard_hook;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
+#[path = "deck_server/harness.rs"]
+mod harness;
 mod input;
 mod integration;
 mod ipc;
@@ -80,12 +84,16 @@ mod raw_input;
 mod release_notes;
 mod render_prof;
 mod render_signal;
+#[path = "deck_server/role.rs"]
+mod role;
 mod selection;
 #[path = "deck_server/self_update.rs"]
 mod self_update;
 mod server;
 mod session;
 mod sound;
+#[path = "deck_server/task.rs"]
+mod task;
 mod terminal;
 mod terminal_notify;
 mod terminal_theme;
@@ -116,7 +124,7 @@ const INHERITED_HERDR_VARS: &[&str] = &[
 ];
 
 const USAGE: &str =
-    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct] [--session NAME] [--foreground]";
+    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct|task|role|harness] [--session NAME] [--foreground]";
 
 /// What the command line asks for, after `--session` was taken out.
 #[derive(Debug, PartialEq, Eq)]
@@ -508,6 +516,17 @@ fn main() -> io::Result<()> {
     if raw.get(1).map(String::as_str) == Some("construct") {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(construct::run(&raw[2..]));
+    }
+    // Tasks, roles and the harness index (ADR 0018), in an agent's shell.
+    let asked = match raw.get(1).map(String::as_str) {
+        Some("task") => Some(task::run as fn(&[String]) -> i32),
+        Some("role") => Some(role::run as fn(&[String]) -> i32),
+        Some("harness") => Some(harness::run as fn(&[String]) -> i32),
+        _ => None,
+    };
+    if let Some(run) = asked {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(run(&raw[2..]));
     }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {

@@ -1,0 +1,226 @@
+{
+  "request": {
+    "method": "deck.task.show",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa"
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 12,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": 6,
+        "workers": 2,
+        "tokens": 2000000
+      },
+      "accept": [
+        "the tests pass",
+        "a wrong password is refused"
+      ],
+      "class": "private",
+      "policy_digest": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+      "cwd": "/work/acme",
+      "worktree": "/work/acme/.worktrees/login",
+      "children": [
+        "5b2f7c1e-0000-4000-8000-0000000000aa/build",
+        "5b2f7c1e-0000-4000-8000-0000000000aa/check"
+      ],
+      "plan": {
+        "steps": [
+          {
+            "id": "build",
+            "title": "Build it",
+            "task": "Make the login page",
+            "role": "executor",
+            "after": [],
+            "writes": true
+          },
+          {
+            "id": "check",
+            "title": "Review it",
+            "task": "Review the login page",
+            "role": "reviewer",
+            "after": [
+              "build"
+            ],
+            "writes": false,
+            "review": {
+              "of": "build",
+              "required": true
+            }
+          }
+        ],
+        "limits": {
+          "minutes": 120,
+          "attempts": 4,
+          "workers": 2,
+          "tokens": null
+        }
+      },
+      "at": "held",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560330000,
+      "priority": 7,
+      "wait": {
+        "on": "effect",
+        "what": "E2: nobody knows whether the pull request was made",
+        "until_ms": null,
+        "looks": 0
+      },
+      "attempt": {
+        "n": 2,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000002",
+        "provider": "codex",
+        "account": "codex:7a0c1d52-0000-4000-8000-000000000002",
+        "model": "demo-large",
+        "role": {
+          "id": "executor",
+          "version": 1,
+          "hash": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+        },
+        "kit": "b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2b2",
+        "since_ms": 1798560600000
+      },
+      "effects_open": [
+        "E2"
+      ],
+      "effects": [
+        {
+          "id": "E1",
+          "kind": "push",
+          "target": {
+            "at": "ref",
+            "remote": "github.com/acme/app",
+            "name": "work/login"
+          },
+          "state": "done",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a1",
+          "tool": "Bash",
+          "digest": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          "at_ms": 1798560300000,
+          "ended_ms": 1798560301000,
+          "proof": null
+        },
+        {
+          "id": "E2",
+          "kind": "pr",
+          "target": {
+            "at": "head",
+            "repo": "acme/app",
+            "branch": "work/login"
+          },
+          "state": "unknown",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a1",
+          "tool": "Bash",
+          "digest": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+          "at_ms": 1798560320000,
+          "ended_ms": 1798560330000,
+          "proof": null
+        }
+      ],
+      "reviews": [
+        {
+          "id": "R1",
+          "by": "5b2f7c1e-0000-4000-8000-0000000000aa/check/a1",
+          "session": "5b2f7c1e-0000-4000-8000-000000000009",
+          "at_ms": 1798560500000,
+          "verdict": "changes",
+          "tree": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
+          "findings": [
+            {
+              "text": "An empty password is accepted",
+              "blocks": true,
+              "proof": {
+                "kind": "place",
+                "file": "src/login.ts",
+                "line": 41
+              }
+            },
+            {
+              "text": "A test fails",
+              "blocks": true,
+              "proof": {
+                "kind": "command",
+                "command": "npm test",
+                "output": "1 failed"
+              }
+            },
+            {
+              "text": "The picture is old",
+              "blocks": false,
+              "proof": {
+                "kind": "artifact",
+                "path": "docs/login.png",
+                "sha256": "f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6f6"
+              }
+            }
+          ]
+        }
+      ],
+      "switches": [
+        {
+          "at_ms": 1798560590000,
+          "from": {
+            "provider": "claude",
+            "account": "claude:7a0c1d52-0000-4000-8000-000000000001",
+            "model": "opus"
+          },
+          "to": {
+            "provider": "codex",
+            "account": "codex:7a0c1d52-0000-4000-8000-000000000002",
+            "model": "demo-large"
+          },
+          "why": "limit"
+        }
+      ],
+      "next": "Look whether the pull request is there"
+    },
+    "children": [
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/build",
+        "title": "Build it",
+        "at": "running",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": null,
+        "attempt": {
+          "n": 1,
+          "pane": "w1:p3",
+          "session": "5b2f7c1e-0000-4000-8000-000000000003",
+          "provider": "claude",
+          "since_ms": 1798560001000
+        },
+        "children": 0,
+        "effects_open": 0
+      },
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/check",
+        "title": "Review it",
+        "at": "queued",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": {
+          "on": "steps",
+          "what": "it comes after build",
+          "until_ms": null,
+          "looks": 0
+        },
+        "attempt": null,
+        "children": 0,
+        "effects_open": 0
+      }
+    ]
+  }
+}

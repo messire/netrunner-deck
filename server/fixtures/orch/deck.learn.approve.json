@@ -1,0 +1,101 @@
+{
+  "request": {
+    "method": "deck.learn.approve",
+    "params": {
+      "id": "stale-build-cache",
+      "revision": 3
+    }
+  },
+  "result": {
+    "item": {
+      "v": 1,
+      "id": "stale-build-cache",
+      "kind": "learned",
+      "title": "A stale cache of the build",
+      "active": 1,
+      "last": 1,
+      "revision": 4,
+      "state": "active",
+      "why": "the user approved it",
+      "pinned": false,
+      "tombstone": false,
+      "uses": []
+    },
+    "version": {
+      "n": 1,
+      "at_ms": 1798560000000,
+      "origin": {
+        "by": "agent",
+        "task": "5b2f7c1e-0000-4000-8000-0000000000aa"
+      },
+      "note": "",
+      "from": null,
+      "hash": "0101010101010101010101010101010101010101010101010101010101010101",
+      "body": {
+        "kind": "learned",
+        "signs": [
+          "the build says ENOENT",
+          "only after a branch change"
+        ],
+        "versions": [
+          "node >=22 <24"
+        ],
+        "scope": "/work/acme",
+        "facts": [
+          {
+            "text": "The cache keeps paths of the old branch",
+            "source": "5b2f7c1e-0000-4000-8000-0000000000aa",
+            "quoted": false
+          },
+          {
+            "text": "Known since version 3",
+            "source": "https://example.com/issue/1",
+            "quoted": true
+          }
+        ],
+        "hypotheses": [
+          "a newer build tool does not do it"
+        ],
+        "steps": [
+          {
+            "text": "Clear the cache of the build",
+            "command": "npm run clean",
+            "call": {
+              "session": "5b2f7c1e-0000-4000-8000-000000000002",
+              "tool_use_id": "toolu_1"
+            }
+          }
+        ],
+        "check": {
+          "text": "The build passes",
+          "command": "npm run build",
+          "call": {
+            "session": "5b2f7c1e-0000-4000-8000-000000000002",
+            "tool_use_id": "toolu_2"
+          }
+        },
+        "script": null
+      }
+    },
+    "tried": [
+      {
+        "case": "fits",
+        "ok": true,
+        "seen": "the build passes",
+        "at_ms": 1798560000000
+      },
+      {
+        "case": "looks_alike",
+        "ok": true,
+        "seen": "not taken: a sign is missing",
+        "at_ms": 1798560000000
+      },
+      {
+        "case": "wrong_version",
+        "ok": true,
+        "seen": "not taken: node 26",
+        "at_ms": 1798560000000
+      }
+    ]
+  }
+}
