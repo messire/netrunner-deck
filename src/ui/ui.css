@@ -57,8 +57,8 @@
   font:var(--weight-strong) var(--size-caption)/1 var(--font-mono);letter-spacing:var(--tracking-meta);transform:rotate(var(--key-cap-tilt));transition:transform 80ms ease-out;
   clip-path:polygon(var(--kc) 0,100% 0,100% calc(100% - var(--kc)),calc(100% - var(--kc)) 100%,0 100%,0 var(--kc));mask:var(--key-cap-mask) 0 0/100% 100% no-repeat}
 .ui-key-label{line-height:1}
-.ui-key:hover:not(:disabled){--ui-fill:color-mix(in srgb,var(--key-line) 16%,var(--key-fill))}
-.ui-key:active:not(:disabled){--ui-fill:color-mix(in srgb,var(--key-line) 32%,var(--key-fill))}
+.ui-key:hover:not(:disabled){--ui-fill:var(--key-fill-hover)}
+.ui-key:active:not(:disabled){--ui-fill:var(--key-fill-pressed)}
 .ui-key:active:not(:disabled)>.ui-key-cap{transform:translateY(1px) rotate(var(--key-cap-tilt))}
 .ui-key:disabled{opacity:var(--opacity-disabled);cursor:default}
 /* The key's own shape: the control's mask, or the theme's stroke (Zen: a short brush stroke, #55). */

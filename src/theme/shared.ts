@@ -76,6 +76,7 @@ export const NO_BRUSH = {
   "panel-title-size": "var(--size-heading)", "panel-title-weight": "var(--weight-display)", "panel-seal-runs": "none", "panel-seal-identities": "none", "panel-seal-map": "none", "panel-seal-size": "0px", "card-active-frame": "var(--accent-primary)", "create-side-weight": ".35",
   // KeyButton (#38): a thin accent contour with the control's cuts, a solid accent key cap
   "key-height": "28px", "key-cut": "6px", "key-line": "var(--accent-primary)", "key-fill": "var(--surface-field)",
+  "key-fill-hover": "color-mix(in srgb,var(--key-line) 16%,var(--key-fill))", "key-fill-pressed": "color-mix(in srgb,var(--key-line) 32%,var(--key-fill))",
   "key-label": "var(--text-accent)", "key-cap-fill": "var(--accent-primary)", "key-cap-ink": "var(--text-on-solid)",
   "key-cap-cut": "3px", "key-cap-mask": "none", "key-cap-tilt": "0deg", "key-mask": "var(--mask-control) 0 0/100% 100% no-repeat",
   // the chat's field (#55) has no frame of its own; no quota ring (#56)
