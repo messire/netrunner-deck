@@ -27,6 +27,7 @@ OLDER = "an older build"
 # measured (2.1.354): it says of a message by its uuid that it has read it, that
 # it began, that it is done, and echoes it once it has written it down. It takes
 # no uuid twice, also when it is started again. A hook may block one: no echo.
+# One that is interrupted before its echo is `cancelled`.
 # It makes the session's file when it reads the first message, and refuses to
 # make that session again; one without a file it does not resume.
 # `down`, `older` in its folder: it does not start; it names no message.
@@ -89,6 +90,9 @@ while True:
     if text == "crash early" and not there("crashed"):
         open(os.path.join(HERE, "crashed"), "w").close()
         os._exit(1)
+    if text == "interrupted":
+        of(msg, "cancelled")
+        continue
     known.add(ident)
     with open(path, "a") as f:
         f.write(json.dumps([os.getpid(), text, ident]) + "\n")
@@ -839,7 +843,7 @@ def fates(b, build):
     """What the server says became of a message, by the uuid a client gave it."""
     pane = "check:fates"
     b.start_agent(pane)
-    ids = {n: f"00000000-0000-4000-8000-{i:012d}" for i, n in enumerate(("told", "blocked", "slow", "next", "never"))}
+    ids = {n: f"00000000-0000-4000-8000-{i:012d}" for i, n in enumerate(("told", "blocked", "stopped", "slow", "next", "never"))}
     send = lambda name, text: b.call("deck.agent.send", pane_id=pane, text=text, uuid=ids[name])
     fate = lambda name: b.call("deck.agent.op", pane_id=pane, uuid=ids[name]).get("result")
 
@@ -864,6 +868,8 @@ def fates(b, build):
     check("under the uuid it was sent with", [i for _, _, i in b.takes()] == [ids["told"]], b.takes())
     send("blocked", "blocked")
     check("one that a hook blocked was passed over", wait("blocked", "passed", False), fate("blocked"))
+    send("stopped", "interrupted")
+    check("one that was interrupted before its echo too", wait("stopped", "passed", False), fate("stopped"))
     send("slow", "a slow one")
     wait("slow", "taken", True)
     send("next", "queued")

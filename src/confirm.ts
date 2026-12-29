@@ -10,9 +10,9 @@ import type { Holder, Pending } from "./pending";
 
 /**
  * `given`: the host has it, nothing was heard since; `begun`: `claude` is at
- * it; `taken`: it said it again; `passed`: it is done with it and did not (a
- * hook blocked it, or it went in with another one); `dropped`: no `claude` will
- * get it. `written`: the conversation has it.
+ * it; `taken`: it said it again; `passed`: it is done with it, and it is not in
+ * the conversation (a hook blocked it, or it was interrupted there); `dropped`:
+ * no `claude` will get it. `written`: the conversation has it.
  */
 export interface Fate { state: "given" | "begun" | "taken" | "passed" | "dropped" | "unknown"; written: boolean }
 
@@ -37,14 +37,16 @@ export function judged(list: Pending[], m: Pick<Pending, "id" | "uuid">, fate: F
   const to = (o: Partial<Pending>) => list.map((x, i) => (i === at ? { ...x, ...o } : x));
   const was = list[at].state;
   if (fate?.written) return list.filter((_, i) => i !== at);
-  if (was === "taken") return list;
+  // (Of those that waited together the others were said again, before a hook blocked them all.)
+  if (was === "taken" && fate?.state !== "passed") return list;
   switch (fate?.state) {
     case "taken": return to({ state: "taken" });
     case "begun": return list;
     case "dropped": return to({ state: "failed" });
     case "passed": return to({ state: "unsure", silent: true, spent: true });
-    // An older one may have given it another uuid: only the chat shows whether it arrived.
-    default: return over ? to({ state: "unsure", silent: true, ...(fate ? {} : { hint: true as const }) }) : list;
+    // An older one may have given it another uuid; one that does not know it may have had it before it
+    // was started again, and it went in with others: only the chat shows whether it arrived.
+    default: return over ? to({ state: "unsure", silent: true, ...(fate?.state === "given" ? {} : { hint: true as const }) }) : list;
   }
 }
 

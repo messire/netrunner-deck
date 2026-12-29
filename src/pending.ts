@@ -38,7 +38,7 @@ export interface Pending {
   given?: Holder;
   /** `unsure` because nothing was heard of it, not because a link broke. */
   silent?: true;
-  /** Its node could not be asked what became of it. */
+  /** Its node cannot say what became of it: it may stand in the chat. */
   hint?: true;
   /** `claude` is done with its uuid and would take none like it again. */
   spent?: true;
@@ -77,9 +77,10 @@ export function requestOf(m: Pending): { method: "send" | "rewind"; params: Reco
 }
 /**
  * Pure. The message on its way, the first time or again. It keeps its uuid:
- * `claude` takes none twice, so one that did arrive is not said twice. An edit
- * gets a new one, as the conversation is cut back for it each time, and so does
- * one that a hook blocked: under the old one it would be passed over.
+ * a host or `claude` that knows it does not take it twice (one started since
+ * may not know it: then the card has a hint). An edit gets a new one, as the
+ * conversation is cut back for it each time, and so does one that `claude` was
+ * done with without it: under the old one it would be passed over.
  */
 export const sending = (m: Pending, uuid = newUuid): Pending =>
   ({ ...m, uuid: (!m.edit && !m.spent && m.uuid) || uuid(), state: "sending", error: undefined, given: undefined, silent: undefined, hint: undefined, spent: undefined });

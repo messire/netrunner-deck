@@ -3,8 +3,12 @@
 //!
 //! `claude` says a message again when it takes it (`echoes`), and tells with
 //! `command_lifecycle` that it has read one, began with it, and is done with
-//! it. Done without having said it again means that a hook blocked it, or that
-//! it went into the conversation together with another one.
+//! it (`completed`, or `cancelled` when it was interrupted). Done without
+//! having said it again, it is not in the conversation: a hook blocked it, or
+//! was interrupted while it looked at it. Messages that waited together are
+//! each said again, and go in as one that has the last one's uuid; if a hook
+//! blocks one of them, none goes in and the last is not said again.
+//! (Measured with 2.1.354.)
 
 use std::collections::VecDeque;
 
@@ -21,7 +25,7 @@ pub enum Fate {
     Given,
     /// `claude` has it and is not done with it.
     Begun,
-    /// `claude` is done with it and never said it again.
+    /// `claude` is done with it, and it is not in the conversation.
     Passed,
     /// The host said that no `claude` will get it.
     Dropped,
@@ -60,7 +64,8 @@ impl Fates {
             ("user", _) if msg.get("isReplay") == Some(&Value::Bool(true)) => {
                 self.set(text("uuid"), Fate::Taken, |_| true);
             }
-            ("command_lifecycle", "completed") => {
+            ("result", _) => self.ended(msg),
+            ("command_lifecycle", "completed" | "cancelled") => {
                 self.set(text("command_uuid"), Fate::Passed, |was| was != Fate::Taken);
             }
             ("command_lifecycle", "queued" | "started") => {
@@ -78,6 +83,22 @@ impl Fates {
         }
         for id in message_ids(msg, "dropped") {
             self.set(&id, Fate::Dropped, |was| was != Fate::Taken);
+        }
+    }
+
+    /// A turn ended. Its messages went in under the uuid of the last one: when
+    /// that is known and was not said again, none of them did.
+    fn ended(&mut self, result: &Value) {
+        let last = result.get("user_message_uuid").and_then(Value::as_str);
+        if last
+            .and_then(|id| self.of(id))
+            .is_none_or(|fate| fate == Fate::Taken)
+        {
+            return;
+        }
+        let all = result.get("user_message_uuids").and_then(Value::as_array);
+        for id in all.into_iter().flatten().filter_map(Value::as_str) {
+            self.set(id, Fate::Passed, |_| true);
         }
     }
 
@@ -146,6 +167,47 @@ mod tests {
         assert_eq!(f.of("a"), Some(Fate::Passed), "the host takes no id twice");
         f.heard(&echo("a"));
         assert_eq!(f.of("a"), Some(Fate::Taken));
+    }
+
+    #[test]
+    fn one_that_was_interrupted_before_it_was_said_again_is_done_with() {
+        let mut f = Fates::default();
+        for id in ["a", "b"] {
+            f.given(id);
+            f.heard(&lifecycle(id, "started"));
+        }
+        f.heard(&echo("b"));
+        for id in ["a", "b"] {
+            f.heard(&lifecycle(id, "cancelled"));
+        }
+        assert_eq!(
+            (f.of("a"), f.of("b")),
+            (Some(Fate::Passed), Some(Fate::Taken))
+        );
+    }
+
+    #[test]
+    fn a_hook_that_blocks_one_of_a_batch_blocks_them_all() {
+        let result = json!({ "type": "result", "user_message_uuid": "c",
+            "user_message_uuids": ["a", "b", "c"] });
+        let batch = |said: &[&str]| {
+            let mut f = Fates::default();
+            for id in ["a", "b", "c"] {
+                f.given(id);
+                f.heard(&lifecycle(id, "started"));
+            }
+            for id in said {
+                f.heard(&echo(id));
+            }
+            f.heard(&result);
+            ["a", "b", "c"].map(|id| f.of(id).unwrap())
+        };
+        assert_eq!(batch(&["a", "b"]), [Fate::Passed; 3]);
+        assert_eq!(batch(&["a", "b", "c"]), [Fate::Taken; 3]);
+        // A new server is told of the end alone: it knows nothing of them.
+        let mut new = Fates::default();
+        new.heard(&result);
+        assert_eq!(new.of("a"), None);
     }
 
     #[test]

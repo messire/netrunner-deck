@@ -278,13 +278,16 @@ Once a host has called a message by Deck's uuid, the text alone tells nothing of
 Silence decides nothing while the node can be asked: when the agent has been at rest for 10 s and nothing is heard of a message, Deck asks
 `deck.agent.op {pane_id, uuid}` → `{state, written}`. `written`: the last 4 MB of the conversation have its line, so it arrived, wherever the page that
 Deck read begins. `state` is what the host's events said of it: `given` (nothing yet), `begun` (`claude` is at it: a `/compact` is echoed only at its end),
-`taken`, `passed` (done with it and not echoed: a hook blocked it, or it went in with another message), `dropped`, or `unknown`. Deck waits as long as it
-is `begun`; `dropped` is not delivered; `passed` is not confirmed at once. `given` and `unknown` are not confirmed after a while: 2 minutes, or 30 s when the
-host or the server is not the one it was given to, counted anew with each change. An older server, or a host of an older build, cannot say (an error):
-then the same wait decides, and the card says to look above.
+`taken`, `passed` (done with it, and it is not in the conversation: a hook blocked it, or it was interrupted there), `dropped`, or `unknown`. Deck waits as
+long as it is `begun`; `dropped` is not delivered; `passed` is not confirmed at once. `given` and `unknown` are not confirmed after a while: 2 minutes, or
+30 s when the host or the server is not the one it was given to, counted anew with each change. An older server, or a host of an older build, cannot say (an
+error): then the same wait decides. There, and with `unknown`, the card says to look above: the message may have arrived.
 
-A message is sent again with the same uuid, which `claude` takes only once. Two get a new one: an edited message, as the conversation is cut back anew, and
-one that was `passed`, as it would be passed over again.
+Messages that waited together are each echoed under their own uuid and go in as one line, which has the uuid of the last. When a hook blocks one of them none
+goes in and the last is not echoed: a `result` whose `user_message_uuid` is known and was not echoed makes all its `user_message_uuids` `passed`.
+
+A message is sent again with the same uuid, so that a host or `claude` that still knows it does not take it twice. Two get a new one: an edited message, as the
+conversation is cut back anew, and one that was `passed`, as it would be passed over again.
 
 ### Messages that claude has not taken
 
@@ -297,9 +300,11 @@ server then sends it again. A host of an older build takes a last line without i
 
 *Host to `claude`.* A message that `claude` has not taken into the conversation is only in its memory, and is lost when it is stopped. So the host gives
 each one a uuid (only a worker signal brings its own from the server, `signal_id`, ADR 0011) and keeps it until it is taken: `claude` says the message
-again with that uuid (`--replay-user-messages`), or `command_lifecycle {command_uuid, state: "completed"}`, the only sign of one that a hook blocked.
+again with that uuid (`--replay-user-messages`), or `command_lifecycle {command_uuid, state}` with `completed`, the only sign of one that a hook blocked,
+or `cancelled`, of one that was interrupted before its echo.
 `started` is no proof: stopped right after it, `claude` has not written the message down. What is left is given to the next `claude` first, in its
-order. `claude` takes no uuid twice, also after `--resume`, so sending again is safe. (Measured with 2.1.354.)
+order. `claude` takes no uuid twice that it has seen or finds in the conversation, also after `--resume`. A new `claude` does take one again whose line is
+before a compaction, or that went in under the uuid of another message. The host does not send those: they were echoed. (Measured with 2.1.354.)
 
 The next `claude` gets `--resume` as soon as the session's file exists, also when the last one ended before its first answer: it refuses to create a
 session that is there. An edited message goes before all others and keeps its cut point until it is taken, so each `claude` until then opens the

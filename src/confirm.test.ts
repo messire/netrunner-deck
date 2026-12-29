@@ -65,7 +65,7 @@ describe("a message nobody says anything of", () => {
       await c.wait(ms - LOOK);
       expect(c.states()).toEqual(["queued"]);
       await c.wait(LOOK);
-      expect(c.list()).toEqual([{ ...given("a"), state: "unsure", silent: true }]);
+      expect(c.list()).toEqual([{ ...given("a"), state: "unsure", silent: true, hint: true }]);
     }
   });
   it("of an older server is not confirmed after the same time, with the hint to look above", async () => {
@@ -130,8 +130,14 @@ describe("what the node says of a message", () => {
     expect(m).toEqual({ ...a, state: "unsure", silent: true, spent: true });
     const again = sending(m, () => "new");
     expect([again.uuid, again.spent, again.state]).toEqual(["new", undefined, "sending"]);
-    // One that is only not confirmed keeps it: `claude` takes none twice.
+    // One that is only not confirmed keeps it: who still knows it does not take it twice.
     expect(sending(judged([a], a, fate("unknown"), true)[0], () => "new").uuid).toBe("uuid-a");
+  });
+  it("passed over although it was said again: a hook blocked it with those it waited with", () => {
+    expect(judged([{ ...a, state: "taken" }], a, fate("passed"), false)).toEqual([{ ...a, state: "unsure", silent: true, spent: true }]);
+  });
+  it("nothing, or that it does not know it: only then the chat has to show whether it arrived", () => {
+    expect([null, fate("unknown"), fate("given"), fate("passed")].map((f) => judged([a], a, f, true)[0].hint)).toEqual([true, true, undefined, undefined]);
   });
   it("is of the message that was asked about, not of what became of it since", () => {
     for (const l of [[{ ...a, uuid: "new" }], [{ ...a, state: "sending" as const }], []]) expect(judged(l, a, fate("dropped", true), true)).toBe(l);
@@ -162,7 +168,7 @@ describe("a chat at rest", () => {
     const life = (state: string) => ({ type: "command_lifecycle", command_uuid: "u1", state });
     const at = applyMsg(idle, life("started"));
     expect([at.busy, of({ agent: at })]).toEqual([false, false]);
-    expect(of({ agent: applyMsg(at, life("completed")) })).toBe(true);
+    for (const end of ["completed", "cancelled"]) expect(of({ agent: applyMsg(at, life(end)) })).toBe(true);
     for (const end of [{ type: "result", subtype: "success" }, { type: "deck_host", state: "exited" }, { type: "deck_host", state: "running" }]) expect(applyMsg(at, end).onto).toBe("");
   });
 });

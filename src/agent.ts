@@ -311,7 +311,7 @@ export function applyMsg(a: AgentLive, msg: Record<string, unknown>, now = Date.
     // A message it had taken before was sent again: it is echoed, and no turn follows.
     case "command_lifecycle":
       if (msg.state === "started") return { ...next, onto: str(msg.command_uuid) };
-      if (msg.state === "completed" && next.onto === str(msg.command_uuid) && next.onto) next = { ...next, onto: "" };
+      if ((msg.state === "completed" || msg.state === "cancelled") && next.onto === str(msg.command_uuid) && next.onto) next = { ...next, onto: "" };
       return !next.begun && next.busy && msg.state === "completed" ? { ...next, busy: false } : next;
     case "user":
       return isUserTurn(msg) && !msg.parent_tool_use_id ? { ...clearErrors(next), busy: true, streaming: "", echo: { n: next.echo.n + 1, last: [...next.echo.last, { uuid: str(msg.uuid), text: userMessageText(msg) }].slice(-MAX_ECHOES) } } : next;
