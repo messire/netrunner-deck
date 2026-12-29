@@ -228,8 +228,11 @@ struct Host {
     /// The user took another conversation: the attempt here goes on with it.
     chosen: AtomicBool,
     /// The question to the server that has no answer yet.
-    question: Mutex<Option<mpsc::Receiver<io::Result<(LocalStream, String)>>>>,
+    question: Mutex<Option<mpsc::Receiver<Replied>>>,
 }
+
+/// The connection and the first line of the reply.
+type Replied = io::Result<(LocalStream, String)>;
 
 struct Work {
     task: String,
@@ -1829,7 +1832,7 @@ impl Host {
 
     /// Opens a connection, sends `method` and reads its one-line reply
     /// (byte by byte, so nothing after it is taken from the stream).
-    fn ask(&self, method: &str) -> io::Result<(LocalStream, String)> {
+    fn ask(&self, method: &str) -> Replied {
         let mut stream = connect_local_stream(&self.socket)?;
         write_line(&mut stream, &self.request_line(method))?;
         let mut reply = Vec::new();
