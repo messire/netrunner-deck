@@ -59,6 +59,18 @@ pub const LEARN: [&str; 8] = [
 ];
 pub const HARNESS: [&str; 3] = ["deck.harness.find", "deck.harness.get", "deck.harness.use"];
 
+/// Of the user in Deck and of agents alike: whoever names neither pane nor
+/// mark counts as the user.
+pub const SHARED: [&str; 3] = ["deck.role.", "deck.learn.", "deck.harness."];
+
+/// A call of those that does not say which agent it is from. The server
+/// refuses it to a process that an agent started, where it can see that.
+pub fn nameless(method: &str, params: &serde_json::Value) -> bool {
+    let shared = ROLE.contains(&method) || LEARN.contains(&method) || HARNESS.contains(&method);
+    let named = |k: &str| params[k].is_string();
+    shared && !named("pane") && !named("mark")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -68,6 +80,16 @@ mod tests {
     use serde::de::DeserializeOwned;
     use serde::Serialize;
     use serde_json::Value;
+
+    #[test]
+    fn a_call_without_a_name_is_told_from_one_with() {
+        let pane = serde_json::json!({ "pane": "p1" });
+        let none = serde_json::json!({ "id": "critic" });
+        assert!(nameless("deck.role.rollback", &none) && !nameless("deck.role.rollback", &pane));
+        assert!(nameless("deck.learn.edit", &Value::Null));
+        // The older methods of that name, and what Deck reads for the user.
+        assert!(!nameless("deck.harness.sync.get", &none));
+    }
 
     fn dir() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/orch")
