@@ -59,6 +59,12 @@
 .cv-f .micro{display:block;margin-top:3px}
 .cv-sel{margin-left:0;max-width:100%}
 .cv-code{font:var(--size-code-small)/var(--leading-body) var(--font-mono)}
+.cu{flex:1;min-height:0;overflow:auto}
+.cu .cv-d+.cv-d{margin-top:24px}
+.cu-day{align-items:flex-end;flex-wrap:wrap;gap:10px;margin:10px 0}
+.cu-day .arc-q{width:140px}
+.cu-t{border:var(--border-hairline) solid var(--line-default);padding:10px 12px;margin:0 0 10px;min-width:0}
+.cu-t .ct-row{flex-wrap:wrap}
 .cv-limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
 .cv-step{display:flex;align-items:flex-start;gap:8px;margin:0 0 10px}
 .cv-step>div{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;overflow-wrap:anywhere}

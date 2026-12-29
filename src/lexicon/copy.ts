@@ -866,6 +866,20 @@ export function buildWording(t: Terms) {
       works: { yes: "works here", no: (why: string) => `does not work here: ${why}`, notTried: "not tried here" }, worksHere: "HERE", files: "FILES",
     },
 
+    /** What betters the roles by itself (#142). */
+    curator: {
+      mode: "CURATOR", modeHint: "what betters the roles by itself, and what it changed",
+      about: "It changes a role, compares the two versions by what came of them, and keeps the better one.",
+      on: "LET IT CHANGE ROLES", onHint: "What you hold fast it leaves alone. Every change stands here, with a way back.",
+      questionsDay: "QUESTIONS A DAY", tokensDay: "TOKENS A DAY", save: "SAVE", badNumber: "A whole number, 0 for none.",
+      today: (n: number) => `today: ${plural(n, "question", "questions")}`, tokensToday: (n: number) => plural(n, "token", "tokens"), tokensUnknown: "tokens not known",
+      changes: "WHAT IT CHANGED", none: "nothing yet", versions: (from: number, to: number) => `version ${from} → ${to}`,
+      outcomes: { running: "BEING TRIED", taken: "KEPT", rejected: "TAKEN BACK", too_few: "TOO LITTLE SEEN" } as Record<"running" | "taken" | "rejected" | "too_few", string>,
+      why: "WHY", noWhy: "it did not say", withVersion: (n: number) => `WITH VERSION ${n}`, verdict: "SO FAR",
+      seenNone: "not used yet", seenDone: (done: number, all: number) => `${done} of ${all} done`, seenRounds: (n: number) => `${plural(n, "round", "rounds")} a ${task}`, seenTokens: (n: string) => `${n} tokens a ${task}`,
+      back: (n: number) => `BACK TO VERSION ${n}`, notInUse: "not in use now",
+    },
+
     /** The queue of a bot (#121). */
     tasks: {
       none: `no ${tasks} now`,

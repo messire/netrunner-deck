@@ -9,6 +9,7 @@ import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHidde
 import type { Source } from "../sources";
 import ServerSections, { SourceTag } from "./ServerSections";
 import HarnessSync, { type SyncMachine } from "./HarnessSync";
+import CuratorView from "./CuratorView";
 import CatalogView, { type CatalogMode, type CatalogPick } from "./CatalogView";
 import { createCatalog } from "../catalogStore";
 import { orch } from "../orchPart";
@@ -52,14 +53,15 @@ const when = (ms: number) => (ms ? new Date(ms).toLocaleString([], { day: "2-dig
 
 export default function HarnessView(p: Props) {
   // CATALOGUE (what is on a machine) or SYNC (two machines side by side), remembered.
-  type Mode = "catalogue" | "sync" | CatalogMode;
+  type Mode = "catalogue" | "sync" | "curator" | CatalogMode;
   const CATALOG: readonly CatalogMode[] = ["roles", "learned", "index"];
-  const [wanted, setModeRaw] = createSignal<Mode>((() => { try { const m = localStorage.getItem("deck.harness.mode") as Mode; return m === "sync" || CATALOG.includes(m as CatalogMode) ? m : "catalogue"; } catch { return "catalogue"; } })());
+  const [wanted, setModeRaw] = createSignal<Mode>((() => { try { const m = localStorage.getItem("deck.harness.mode") as Mode; return m === "sync" || m === "curator" || CATALOG.includes(m as CatalogMode) ? m : "catalogue"; } catch { return "catalogue"; } })());
   // Roles, what was learned and the index (#142): offered where a node has them.
   const cat = createCatalog({ nodes: () => p.nodes, ask: orch });
   const offered = createMemo(() => CATALOG.filter((m) => cat.having(m).length > 0), undefined, { equals: (a, b) => a.join() === b.join() });
   const catalogMode = createMemo(() => offered().find((m) => m === wanted()) ?? null);
-  const mode = () => (wanted() === "sync" ? "sync" : catalogMode() ?? "catalogue");
+  const curated = createMemo(() => cat.having("curator").length > 0);
+  const mode = () => (wanted() === "sync" ? "sync" : wanted() === "curator" && curated() ? "curator" : catalogMode() ?? "catalogue");
   const [picked, setPicked] = createSignal<CatalogPick | null>(null);
   const pick = (x: CatalogPick | null) => { setPicked(x); if (x) setMode(x.mode); };
   createEffect(() => { const a = p.asked; if (a) untrack(() => { pick(a); p.onAsked?.(); }); });
@@ -69,6 +71,7 @@ export default function HarnessView(p: Props) {
       <button class={mode() === "catalogue" ? "on" : ""} onClick={() => setMode("catalogue")} title={wording.loadout.catalogueHint}>{lexicon.sections.loadoutCatalogue}</button>
       <button class={mode() === "sync" ? "on" : ""} onClick={() => setMode("sync")} title={wording.loadout.syncHint}>{wording.loadout.sync}</button>
       <For each={offered()}>{(m) => <button class={mode() === m ? "on" : ""} data-mode={m} onClick={() => setMode(m)} title={wording.catalog.modeHints[m]}>{wording.catalog.modes[m]}</button>}</For>
+      <Show when={curated()}><button class={mode() === "curator" ? "on" : ""} data-mode="curator" onClick={() => setMode("curator")} title={wording.curator.modeHint}>{wording.curator.mode}</button></Show>
     </div>
   );
   const [query, setQuery] = createSignal("");
@@ -216,7 +219,7 @@ export default function HarnessView(p: Props) {
 
   return (
     <Show when={mode() === "catalogue"} fallback={
-      <Show when={catalogMode()} fallback={<HarnessSync machines={p.machines} onApplied={p.onApplied} reposOf={p.reposOf} modeToggle={<ModeToggle />} />}>
+      <Show when={catalogMode()} fallback={<Show when={mode() === "curator"} fallback={<HarnessSync machines={p.machines} onApplied={p.onApplied} reposOf={p.reposOf} modeToggle={<ModeToggle />} />}><CuratorView cat={cat} modeToggle={<ModeToggle />} onRole={(node, id, version) => pick({ mode: "roles", node, id, version })} /></Show>}>
         {(m) => <CatalogView mode={m()} cat={cat} modeToggle={<ModeToggle />} picked={picked()} onPick={pick} onTask={p.onTask} />}
       </Show>}>
     <section class="archive harness">

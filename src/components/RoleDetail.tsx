@@ -10,6 +10,8 @@ import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
 import { Badge, Button, Notice, Tag, createArmed } from "../ui";
+import { trialOf } from "../curatorRules";
+import { TrialCard } from "./CuratorView";
 import { DiffFields, Fact, Lost, OriginText, Sect, Uses } from "./OrchParts";
 import { RoleForm } from "./RoleForm";
 
@@ -25,6 +27,8 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
   const old = createMemo(() => { const x = r(); return x && x.item.active > 0 && x.version.n !== x.item.active ? { from: x.version.n, to: x.item.active } : null; }, undefined, { equals: (a, b) => a?.from === b?.from && a?.to === b?.to });
   const diff = createPart(() => (old() ? `${p.node}|${p.id}|${old()!.from}|${old()!.to}` : null), () => orch<RoleDiff>(p.node, "role.diff", { id: p.id, ...old()! }));
   const roles = () => dataOf(p.cat.nodes().find((n) => n.id === p.node)?.roles ?? { is: "absent" as const })?.roles ?? [];
+  /** The curator's change that brought the shown version. */
+  const trial = createMemo(() => { const x = r(), n = p.cat.nodes().find((y) => y.id === p.node); return x && n ? trialOf(dataOf(n.curator), x.item.id, x.version.n) : undefined; }, undefined, { equals: (a, b) => JSON.stringify(a) === JSON.stringify(b) });
   const versions = kept(() => r()?.versions ?? [], "n");
   const [busy, setBusy] = createSignal(false), [error, setError] = createSignal<string | null>(null), [said, setSaid] = createSignal<string | null>(null);
   const [editing, setEditing] = createSignal<RoleShow | null>(null), [cloning, setCloning] = createSignal<string | null>(null);
@@ -72,6 +76,7 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
             <Lost part={diff.part()} />
             <Show when={old() && diff.data()}>{(d) => <><p class="micro">{w().diffOf(d().from, d().to)}</p><DiffFields d={d()} /></>}</Show>
           </Sect>
+          <Show when={trial()}>{(t) => <Sect title={wording.curator.mode}><TrialCard node={p.node} t={t()} cat={p.cat} /></Sect>}</Show>
           <Sect title={w().purpose}><p class="ct-text">{role().purpose}</p></Sect>
           <Sect title={w().instructions}><pre class="hraw">{role().instructions}</pre></Sect>
           <Sect title={w().result}><p class="ct-text">{role().result}</p></Sect>
