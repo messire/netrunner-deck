@@ -224,7 +224,9 @@ fn a_node_of_ten_goes_on_with_nobody_doing_anything() {
         l.bot.state.next_ms = Some(u64::MAX);
     }).unwrap();
     // Where each has read to: the migration moves none of it.
-    let going = [&f.reviews, &f.waits, &f.paused, &f.riddle, &f.one, &f.partial];
+    let going = [
+        &f.reviews, &f.waits, &f.paused, &f.riddle, &f.one, &f.partial,
+    ];
     for (i, id) in going.iter().enumerate() {
         n.e()
             .with(id, |l| l.bot.state.cursor = json!({ "at": i }))
