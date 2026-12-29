@@ -72,6 +72,9 @@ pub struct Task {
     pub switches: Vec<Switch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<String>,
+    /// So long its attempts worked, but for the one of now.
+    #[serde(skip_serializing_if = "is_none")]
+    pub worked_ms: u64,
     /// How it ended, in the owner's words.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub result: Option<String>,
@@ -183,6 +186,10 @@ pub struct Switch {
     pub from: Choice,
     pub to: Choice,
     pub why: String,
+}
+
+fn is_none(n: &u64) -> bool {
+    *n == 0
 }
 
 impl Task {

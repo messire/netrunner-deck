@@ -16,6 +16,7 @@ use deck_constructs::engine::Engine;
 use deck_work::brief::{self, Of};
 use deck_work::desk::{By, Desk};
 use deck_work::files::FileTasks;
+use deck_work::plan::Plan;
 use deck_work::policy::{Policy, What, Who};
 use deck_work::route::{self, Candidate, Choice};
 use deck_work::task::{Attempt, EffectSaid, Handover, List, Note, Open, RoleRef, Task, Tasks};
@@ -317,6 +318,14 @@ impl Node for Here {
         Ok(Some((role, r.role.prefer)))
     }
 
+    fn spent(&self, task: &Task) -> u64 {
+        HANDS.get().map_or(0, |h| h.spent(task).tokens())
+    }
+
+    fn quiet_ms(&self, task: &Task) -> Option<u64> {
+        HANDS.get()?.quiet_ms(task)
+    }
+
     /// Theirs is the list's.
     fn order(&self) -> Vec<String> {
         Vec::new()
@@ -368,11 +377,19 @@ pub(crate) fn look(engine: &Engine) {
         let _alone = alone();
         desk().and_then(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
     };
-    let begun = begun.unwrap_or_else(|(_, why)| {
+    let turn = begun.unwrap_or_else(|(_, why)| {
         tracing::warn!(%why, "tasks that wait");
-        Vec::new()
+        Default::default()
     });
-    for task in begun {
+    let marked = |t: &&Task| t.attempt.as_ref().is_some_and(|a| !a.unmarked);
+    turn.ended
+        .iter()
+        .filter(marked)
+        .for_each(|t| drop(hands.end(t)));
+    if let Err((_, why)) = tell() {
+        tracing::warn!(%why, "steps that need a look");
+    }
+    for task in turn.begun {
         let n = task.attempt.as_ref().map_or(0, |a| a.n);
         let done = match hands.start(&task) {
             Ok(()) => {
@@ -388,6 +405,19 @@ pub(crate) fn look(engine: &Engine) {
             tracing::warn!(task = %task.id, %why, "an attempt");
         }
     }
+}
+
+/// Whoever made a plan hears of its steps the way they hear of their workers.
+fn tell() -> Result<(), Refused> {
+    let _alone = alone();
+    let desk = desk()?;
+    for t in desk.to_tell()? {
+        let who = (t.step.as_str(), t.to.as_str());
+        let kind = (0, deck_agent::orchestra::Kind::Step);
+        super::orchestra::store().tell(None, who, t.event.clone(), kind, None);
+        desk.was_told(&t);
+    }
+    Ok(())
 }
 
 /// The program of attempt `n` stopped, with the word of `provider::Fault`.
@@ -503,6 +533,17 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
         "effect" => {
             let _alone = alone();
             desk()?.effect(&read::<EffectSaid>(params)?, &by)?
+        }
+        "plan" => {
+            let plan: Plan = read(&params["plan"])?;
+            let rev = params["rev"].as_u64();
+            let rev = rev.ok_or(("invalid_params", "rev is required".to_string()))?;
+            let role = |id: &str| {
+                let shown = super::role::answer("show", &json!({ "id": id }));
+                shown.map(drop).map_err(|(_, why)| why)
+            };
+            let _alone = alone();
+            desk()?.plan(id(params)?, rev, plan, &by, &role)?
         }
         "handover" => {
             let hands = HANDS.get().ok_or_else(|| unknown("deck.task.", method))?;

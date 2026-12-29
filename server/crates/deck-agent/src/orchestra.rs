@@ -108,6 +108,8 @@ pub enum Kind {
     Failed,
     /// Its tab was closed.
     Closed,
+    /// A step of a plan needs a look: `worker` is the task's id, there is no turn.
+    Step,
 }
 
 impl Kind {
@@ -117,6 +119,7 @@ impl Kind {
             Kind::Completed => "completed",
             Kind::Failed => "failed",
             Kind::Closed => "closed",
+            Kind::Step => "step",
         }
     }
 
@@ -126,6 +129,7 @@ impl Kind {
             "completed" => Kind::Completed,
             "failed" => Kind::Failed,
             "closed" => Kind::Closed,
+            "step" => Kind::Step,
             _ => return None,
         })
     }
@@ -191,7 +195,7 @@ impl Event {
         json!({
             "event_id": self.id, "worker_id": self.worker, "owner_id": self.owner,
             // A close is not part of a turn.
-            "turn_id": (self.kind != Kind::Closed).then_some(self.turn),
+            "turn_id": (!matches!(self.kind, Kind::Closed | Kind::Step)).then_some(self.turn),
             "type": self.kind.as_str(), "created_at": self.created_ms,
             "status": self.stage.as_str(), "sent_at": self.sent_ms, "acked_at": self.acked_ms,
             "processed_at": self.processed_ms, "signal_id": self.signal,
@@ -913,6 +917,13 @@ pub fn signal_text(events: &[Event], label: impl Fn(&str) -> Option<String>) -> 
                 Kind::Completed => format!("turn {} completed", e.turn),
                 Kind::Failed => format!("turn {} failed", e.turn),
                 Kind::Closed => "was closed".to_string(),
+                Kind::Step => {
+                    let id = &e.worker;
+                    return format!(
+                        "step {id} needs a look: deck-server task show {id} (event {})",
+                        e.id
+                    );
+                }
             };
             format!("{name} {what} (event {})", e.id)
         })

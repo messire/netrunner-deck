@@ -137,6 +137,11 @@ impl Room for FakeRoom {
         inside.push(want.clone());
         Ok(())
     }
+    fn began(&self, want: &Want) {
+        self.leave(&want.who);
+        let mut inside = self.inside.lock().unwrap_or_else(|e| e.into_inner());
+        inside.push(want.clone());
+    }
     fn leave(&self, who: &str) {
         let mut inside = self.inside.lock().unwrap_or_else(|e| e.into_inner());
         inside.retain(|w| w.who != who);

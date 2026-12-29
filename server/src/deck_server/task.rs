@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-const USAGE: &str = "usage: deck-server task <command>
+const USAGE: &str = r#"usage: deck-server task <command>
   open TITLE --goal TEXT [--accept TEXT]... [--here] [--id ID] [--cwd DIR] [--priority 0-9]
        [--minutes N] [--attempts N] [--workers N] [--tokens N]
        [--role ROLE] [--to PROVIDER[/MODEL]]
@@ -11,6 +11,11 @@ const USAGE: &str = "usage: deck-server task <command>
   list                          the tasks of this server
   show [ID]                     one with its attempts, effects, reviews and steps
   brief [ID]                    what the next session of it is told
+  plan FILE [ID]                its steps, each a task of its own; the server starts what is ready. The file:
+                                {"steps":[{"id","title","task","role"?,"after":[ids],"writes":bool,
+                                "review"?:{"of":id,"required":bool}}],"limits":{"minutes","attempts","workers","tokens"}}
+                                limits: of the whole plan, but attempts: of each step. You hear of a step that is held
+                                or failed; it is not mended
   route [ID]                    which provider and model it would go to now, and why no other
   kit [ID]                      what its last attempt got of the harness, and what is missing
   holds [ID]                    what of it waits for the user
@@ -22,7 +27,7 @@ const USAGE: &str = "usage: deck-server task <command>
                                 how something outside the folder ended, after somebody looked at the target
   done [ID] --result TEXT       it is reached, and what came out
   cancel ID                     it is given up, with its steps
-Without ID: the task this session works on. Prints JSON (brief: text).";
+Without ID: the task this session works on. Prints JSON (brief: text)."#;
 
 /// Each takes a value; the second half are numbers.
 const WORDS: [&str; 11] = [
@@ -138,8 +143,16 @@ fn answer(args: &[String]) -> Result<Value, String> {
             }
         }
         "list" => drop(more.insert("from_cwd".into(), json!(here()?))),
-        "handover" => {
-            let id = named(1, &more)?;
+        "handover" | "plan" => {
+            let plan = command == "plan";
+            if plan {
+                let file = word(1, "FILE")?;
+                let text = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+                let plan: Value =
+                    serde_json::from_str(&text).map_err(|e| format!("{file}: {e}"))?;
+                more.insert("plan".into(), plan);
+            }
+            let id = named(if plan { 2 } else { 1 }, &more)?;
             if !more.contains_key("rev") {
                 let task = call("show", Map::from_iter([("id".into(), id.clone())]))?;
                 more.insert("rev".into(), task["task"]["rev"].clone());

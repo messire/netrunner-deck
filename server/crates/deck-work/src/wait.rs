@@ -4,6 +4,7 @@
 //! changes neither the time nor the counters.
 
 use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use deck_constructs::turn::{look_again, weight, At, Full, Room, Want};
@@ -30,6 +31,41 @@ pub trait Node {
     fn left(&self, task: &Task) -> Left;
     /// The pane it goes on in; a new one for a first attempt.
     fn pane(&self, task: &Task) -> Result<String, String>;
+    /// The tokens its attempts used up so far.
+    fn spent(&self, task: &Task) -> u64 {
+        let _ = task;
+        0
+    }
+    /// So long its attempt printed nothing, and no process of it moved. `None`:
+    /// not known, or it waits for the user.
+    fn quiet_ms(&self, task: &Task) -> Option<u64> {
+        let _ = task;
+        None
+    }
+}
+
+/// What a look came to.
+#[derive(Debug, Default)]
+pub struct Turn {
+    /// `starting` on disk, each with an attempt of its own.
+    pub begun: Vec<Task>,
+    /// Their attempts are over, and their programs are to be ended.
+    pub ended: Vec<Task>,
+}
+
+/// What an attempt used up, as far as it is known.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Spent {
+    pub tokens: Option<u64>,
+    /// Counted instead while the tokens are not known.
+    pub calls: u64,
+}
+
+impl Spent {
+    pub fn tokens(self) -> u64 {
+        self.tokens
+            .unwrap_or(self.calls * crate::steps::CALL_TOKENS)
+    }
 }
 
 /// Who starts and ends the programs of attempts. `pane` and `end` come while the
@@ -43,6 +79,16 @@ pub trait Hands: Send + Sync {
     fn start(&self, task: &Task) -> Result<(), String>;
     /// Ends all there is of the task's last attempt.
     fn end(&self, task: &Task) -> Left;
+    /// Of all attempts of the task.
+    fn spent(&self, task: &Task) -> Spent {
+        let _ = task;
+        Spent::default()
+    }
+    /// As [`Node::quiet_ms`].
+    fn quiet_ms(&self, task: &Task) -> Option<u64> {
+        let _ = task;
+        None
+    }
 }
 
 /// A way that refused, and until when it is left alone.
@@ -125,16 +171,16 @@ pub fn who(task: &Task) -> String {
     format!("task/{}", task.id)
 }
 
-fn want(task: &Task, c: &Choice, now: u64) -> Want {
+fn want(task: &Task, c: &Choice, reads: bool, now: u64) -> Want {
     Want {
         who: who(task),
         account: c.account.clone(),
-        writes: Some(task.worktree.clone().unwrap_or(task.cwd.clone())),
+        writes: (!reads).then(|| task.worktree.clone().unwrap_or(task.cwd.clone())),
         weight: weight(task.priority, task.created_ms, now),
     }
 }
 
-fn works(task: &Task) -> bool {
+pub(crate) fn works(task: &Task) -> bool {
     !task.at.over() && task.attempt.as_ref().is_some_and(|a| a.ended_ms.is_none())
 }
 
@@ -168,17 +214,53 @@ impl Desk<'_> {
         route: Route,
         rests: &mut Rests,
         news: bool,
-    ) -> Result<Vec<Task>, Refused> {
+    ) -> Result<Turn, Refused> {
         let now = self.now;
+        let ended = self.steps(node)?;
         if news {
             rests.news()?;
         }
         let all = self.tasks.all().map_err(crate::desk::refused)?;
+        let by_id = all.iter().map(|t| (&*t.id, t)).collect();
+        // A step that changes no files shares the folder, and whoever has open
+        // steps leaves it to them: each would wait for the other else.
+        let left_to: HashSet<&str> = all
+            .iter()
+            .filter(|t| !t.at.over())
+            .filter_map(|t| t.parent.as_deref())
+            .collect();
+        let reads = |t: &Task| {
+            left_to.contains(&*t.id) || crate::steps::step_of(&by_id, t).is_some_and(|s| !s.writes)
+        };
+        let readers: HashSet<String> = all
+            .iter()
+            .filter(|t| reads(t))
+            .map(|t| t.id.clone())
+            .collect();
+        // So many steps of a task may work at once, and so many do.
+        let most: HashMap<String, u32> = all
+            .iter()
+            .filter_map(|t| {
+                let own = t.plan.as_ref().and_then(|p| p.limits.workers);
+                let both = own.into_iter().chain(t.limits.workers);
+                Some((t.id.clone(), both.min()?))
+            })
+            .collect();
+        let mut steps: HashMap<String, u32> = HashMap::new();
+        for up in all
+            .iter()
+            .filter(|t| works(t))
+            .filter_map(|t| t.parent.clone())
+        {
+            *steps.entry(up).or_default() += 1;
+        }
         // The room knows nothing after a restart, and nobody else tells it of an end.
         let mut at_work = at_work(&all);
         for t in &all {
             match t.attempt.as_ref().filter(|_| works(t)) {
-                Some(a) if t.at != At::Starting => room.began(&want(t, &choice(a), now)),
+                Some(a) if t.at != At::Starting => {
+                    room.began(&want(t, &choice(a), readers.contains(&t.id), now))
+                }
                 Some(_) => {}
                 // The place of an attempt that ended is not the next one's: it
                 // asks for its own, on another account maybe.
@@ -194,6 +276,25 @@ impl Desk<'_> {
         });
         let mut started = Vec::new();
         for mut t in turn {
+            let full = t.parent.as_ref().and_then(|up| {
+                let most = *most.get(up)?;
+                (steps.get(up).copied().unwrap_or(0) >= most).then_some(most)
+            });
+            if let Some(most) = full {
+                let wait = Wait {
+                    on: On::Room,
+                    what: format!("{most} steps of its plan work already"),
+                    until_ms: None,
+                    looks: 0,
+                };
+                let at = if t.attempt.is_some() {
+                    At::Interrupted
+                } else {
+                    At::Queued
+                };
+                self.waits(&mut t, at, wait)?;
+                continue;
+            }
             let left = match &t.attempt {
                 Some(_) => node.left(&t),
                 None => Left::Gone,
@@ -247,7 +348,7 @@ impl Desk<'_> {
                     continue;
                 }
             };
-            if let Err(full) = room.enter(&want(&t, &to, now), now) {
+            if let Err(full) = room.enter(&want(&t, &to, readers.contains(&t.id), now), now) {
                 let at = if t.attempt.is_some() {
                     At::Interrupted
                 } else {
@@ -266,6 +367,9 @@ impl Desk<'_> {
             match begun {
                 Ok(t) => {
                     at_work.push(to);
+                    if let Some(up) = &t.parent {
+                        *steps.entry(up.clone()).or_default() += 1;
+                    }
                     started.push(t);
                 }
                 Err(e) => {
@@ -277,7 +381,10 @@ impl Desk<'_> {
                 }
             }
         }
-        Ok(started)
+        Ok(Turn {
+            begun: started,
+            ended,
+        })
     }
 
     fn begins(

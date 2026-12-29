@@ -23,7 +23,7 @@ use crate::tree::Left;
 pub type Refused = (&'static str, String);
 
 /// How deep steps may have steps.
-const DEEP: usize = 4;
+pub(crate) const DEEP: usize = 4;
 
 /// Who calls. Neither: the user, in Deck.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -105,7 +105,7 @@ impl Desk<'_> {
         }
     }
 
-    fn append(&self, r: Record) {
+    pub(crate) fn append(&self, r: Record) {
         let Some(ledger) = self.ledger else { return };
         if r.op.as_ref().is_some_and(|op| ledger.has(op)) {
             return;
@@ -116,7 +116,7 @@ impl Desk<'_> {
         }
     }
 
-    fn clean(&self, text: &str) -> String {
+    pub(crate) fn clean(&self, text: &str) -> String {
         clean(text.trim(), &self.secrets)
     }
 
@@ -157,7 +157,7 @@ impl Desk<'_> {
     }
 
     /// The task, if the caller may change it and it is not over.
-    fn mine(&self, id: &str, by: &By, what: &str) -> Result<Task, Refused> {
+    pub(crate) fn mine(&self, id: &str, by: &By, what: &str) -> Result<Task, Refused> {
         let task = self.get(id)?;
         match self.is(&task, by)? {
             Is::User | Is::Owner | Is::Worker => {}
@@ -431,6 +431,8 @@ impl Desk<'_> {
                 ),
             ));
         }
+        // A step of its plan that is not there yet is not over either.
+        self.grow(&task)?;
         let mut open = Vec::new();
         for id in &task.children {
             match self.tasks.get(id) {
@@ -471,9 +473,10 @@ impl Desk<'_> {
         Ok(out)
     }
 
-    fn ends(&self, task: &mut Task) {
+    pub(crate) fn ends(&self, task: &mut Task) {
         if let Some(a) = task.attempt.as_mut().filter(|a| a.ended_ms.is_none()) {
             a.ended_ms = Some(self.now);
+            task.worked_ms += self.now.saturating_sub(a.since_ms);
         }
     }
 
@@ -525,15 +528,19 @@ impl Desk<'_> {
         let mut task = self.mine(&h.id, by, &h.why)?;
         same_rev(&task, Some(h.rev))?;
         task.fixed = h.to.clone();
-        // Where it was held for this, it may go on now.
-        if task.wait.as_ref().is_some_and(|w| w.on == On::Account) {
+        let mut task = self.put(&task)?;
+        if let Some(a) = &task.attempt {
+            let why = format!("it changes hands: {}", h.why);
+            task = self.cut(&task.id, a.n, &why, None)?;
+        }
+        // An effect, a review or a step it waits for is another matter.
+        let on = task.wait.as_ref().map(|w| w.on);
+        let other = matches!(on, Some(On::Effect | On::Review | On::Steps));
+        if matches!(task.at, At::Held | At::Waiting | At::Failed) && !other {
             self.goes_on(&mut task);
+            task = self.put(&task)?;
         }
-        let task = self.put(&task)?;
-        match &task.attempt {
-            Some(a) => self.cut(&task.id, a.n, &format!("it changes hands: {}", h.why), None),
-            None => Ok(task),
-        }
+        Ok(task)
     }
 
     /// Writes the next attempt down before its program starts, with a token of
@@ -681,7 +688,7 @@ pub(crate) fn left_words(left: &Left) -> String {
     }
 }
 
-fn same_rev(task: &Task, rev: Option<u64>) -> Result<(), Refused> {
+pub(crate) fn same_rev(task: &Task, rev: Option<u64>) -> Result<(), Refused> {
     match rev {
         Some(r) if r != task.rev => Err(refused(StoreError::Stale { rev: task.rev })),
         _ => Ok(()),

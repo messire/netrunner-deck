@@ -115,7 +115,7 @@ fn turn(
     news: bool,
 ) -> Vec<(String, String)> {
     let d = desk(tasks, now);
-    let begun = d.turn(room, ways, route, rests, news).unwrap();
+    let begun = d.turn(room, ways, route, rests, news).unwrap().begun;
     let up = |t: Task| {
         let a = t.attempt.unwrap();
         assert_eq!(t.at, At::Starting);
@@ -216,6 +216,7 @@ fn used_up_restart_and_reset_make_one_attempt() {
     assert_eq!(
         d.turn(&room, &ways, route, &mut rests, false)
             .unwrap()
+            .begun
             .len(),
         1
     );
