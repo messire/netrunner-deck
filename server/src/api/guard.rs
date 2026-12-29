@@ -17,6 +17,11 @@
 //!   call for the user or lets through what the user allowed
 //!   (`deck_constructs::hold`). `spool: true` in the answer: there is no
 //!   engine yet, and the hook writes the call down for it.
+//!   `mark` is that of a task's attempt (ADR 0018), `tool_use_id` the call's
+//!   own: an attempt that does not work any more is refused every call, and an
+//!   effect is on disk before its call runs.
+//! * `deck.guard.ended {mark, tool_name, tool_input, tool_use_id?, ok?, left?,
+//!   refused?, url?}` → `{known}`: how such a call ended.
 //! * `deck.guard.get` → `{enabled, rules, problems, locked: [{pane_id,
 //!   since_ms, reason}], runs: [{bot, task, run, since_ms, reason}], file}`.
 //! * `deck.guard.set {enabled?, off?: [rule ids]}` → as `get`.
@@ -89,6 +94,10 @@ struct Caller<'a> {
     bot: Option<&'a str>,
     cwd: Option<&'a str>,
     session: Option<&'a str>,
+    /// The mark of a task's attempt.
+    mark: Option<&'a str>,
+    /// The call's own id.
+    call: Option<&'a str>,
 }
 
 /// The decision for one call; a deny locks its caller.
@@ -101,6 +110,13 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
             (None, Some(bot)) => of_run(crate::api::construct::as_before(bot, None)),
             (None, None) => Who::Run,
         },
+    };
+    let task = match by.mark.map(policy::task_of) {
+        Some(Err(why)) => {
+            return refused(Some("task".into()), format!("It did not run: {why}.")).to_json()
+        }
+        Some(Ok(task)) => Some(task),
+        None => None,
     };
     let key = by.run.or(by.pane);
     if tool == guard::QUESTION && by.run.is_none() {
@@ -132,8 +148,20 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
             cwd: by.cwd,
             session: by.session,
         };
-        if let Some(limits) = policy::judge(&caller, tool, input) {
-            match limited(limits, verdict) {
+        let limits = policy::judge(&caller, task.as_ref(), tool, input);
+        if let Some(limits) = &limits {
+            verdict = match limited(limits, verdict) {
+                Ok(v) => v,
+                Err(no) => return no.to_json(),
+            };
+        }
+        // An attempt's effects are written down with or without a policy.
+        if let Some(task) = &task {
+            let call = match limits {
+                Some(limits) => limits.call,
+                None => policy::call_of(tool, input, by.cwd.unwrap_or("")),
+            };
+            match of_a_task(task, &caller, by.call, (tool, input), &call, verdict) {
                 Ok(v) => verdict = v,
                 Err(no) => return no.to_json(),
             }
@@ -148,7 +176,7 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
 /// The call by the policy too, which ICE has not refused. `Err`: refused, and
 /// nothing is locked: there may be another way that is allowed. A call goes on
 /// only once what it shows the session is kept.
-fn limited(limits: policy::Limits, ice: Verdict) -> Result<Verdict, Verdict> {
+fn limited(limits: &policy::Limits, ice: Verdict) -> Result<Verdict, Verdict> {
     let verdict = match &limits.decision {
         Decision::Denied { why, instead } => {
             let instead = instead.as_ref().map(|i| format!(" Allowed: {i}."));
@@ -170,6 +198,29 @@ fn limited(limits: policy::Limits, ice: Verdict) -> Result<Verdict, Verdict> {
         let why = format!("This call reads a limited project, and that could not be kept ({e}), so it did not run. Try it again in a minute.");
         refused(Some("policy".into()), why)
     })?;
+    Ok(verdict)
+}
+
+/// A call of a task's attempt: its question may be held for the user, and what
+/// it does outside is on disk before it runs.
+fn of_a_task(
+    task: &deck_work::task::Task,
+    by: &policy::By,
+    id: Option<&str>,
+    (tool, input): (&str, &Value),
+    call: &deck_work::policy::Call,
+    mut verdict: Verdict,
+) -> Result<Verdict, Verdict> {
+    if verdict.action == Some(Action::Ask) {
+        let rule = verdict.rule.clone().unwrap_or_default();
+        match policy::held(task, by, (tool, input), (&rule, verdict.risk())) {
+            Some(Err(why)) => return Err(refused(Some(rule), why)),
+            Some(Ok(())) => verdict.action = None,
+            None => {}
+        }
+    }
+    policy::begin(task, tool, input, id, call)
+        .map_err(|why| refused(Some("effect".into()), format!("It did not run: {why}.")))?;
     Ok(verdict)
 }
 
@@ -430,6 +481,8 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         bot: word("bot"),
         cwd: word("cwd"),
         session: word("session_id"),
+        mark: word("mark"),
+        call: word("tool_use_id"),
     };
     let result = match method {
         "check" => match params.get("tool_name").and_then(Value::as_str) {
@@ -439,6 +492,14 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 params.get("tool_input").unwrap_or(&Value::Null),
             )),
             None => Err("tool_name is required".to_string()),
+        },
+        "ended" => match (by.mark, params.get("tool_name").and_then(Value::as_str)) {
+            (Some(mark), Some(tool)) => {
+                let input = params.get("tool_input").unwrap_or(&Value::Null);
+                policy::ended(mark, tool, input, by.call, &params)
+                    .map(|known| json!({ "known": known }))
+            }
+            _ => Err("mark and tool_name are required".to_string()),
         },
         "get" => Ok(state()),
         "set" => set(&params),

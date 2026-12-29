@@ -13,7 +13,7 @@ fn re(pattern: &str) -> Regex {
 /// What only the user does, in Deck: no command and no relay has it.
 static USERS_OWN: LazyLock<Regex> = LazyLock::new(|| {
     re(
-        r"\bdeck\.(construct\.(approve|hold\.answer|migration\.undo)|guard\.(set|unlock)|policy\.set|providers\.set|task\.hold\.answer|learn\.(approve|curator\.set))\b",
+        r"\bdeck\.(construct\.(approve|hold\.answer|migration\.undo)|guard\.(set|unlock)|policy\.set|providers\.set|task\.hold\.answer|learn\.(approve|curator\.set)|role\.(create|edit|clone|import|pin|archive|delete|rollback))\b",
     )
 });
 /// How a program in another language speaks to the server's socket.

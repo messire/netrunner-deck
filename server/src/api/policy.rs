@@ -16,12 +16,14 @@ use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
 use deck_agent::guard::{deeds, paths};
-use deck_work::effects::{self, Kind, Named};
+use deck_constructs::book::{Ask, Book, Kind as HoldKind, Said, Subject};
+use deck_constructs::hold::TaskBook;
+use deck_work::effects::{self, once, Kind, Named, Seen};
 use deck_work::policy::{
-    self, bound, Call, CallPath, Class, Decision, Judged, Knows, Loaded, Policy, Rulebook, Shown,
-    ShownState, What, Who,
+    self, bound, Call, CallPath, Class, Decision, Judged, Knows, Loaded, Policy, Questions,
+    Rulebook, Shown, ShownState, What, Who,
 };
-use deck_work::task::Tasks;
+use deck_work::task::{Fence, Task, Tasks};
 use serde_json::{json, Value};
 
 use super::opt_in::{unknown, Refused};
@@ -90,6 +92,179 @@ pub(crate) fn book(task: Option<&str>) -> Rulebook {
         };
     }
     book
+}
+
+/// The policy as it is at each question, for the other parts of the server.
+/// Folders may come as they were written.
+#[allow(dead_code)] // Tasks and the catalogue ask it.
+pub(crate) struct Now;
+
+impl Policy for Now {
+    fn decide(&self, who: &Who, what: &What) -> Decision {
+        let book = book(who.task.as_deref());
+        if book.off() {
+            return Decision::ALLOWED;
+        }
+        let real = |p: &String| paths::real(p, "");
+        let who = Who {
+            cwd: who.cwd.as_ref().map(real),
+            seen: who.seen.iter().map(real).collect(),
+            ..who.clone()
+        };
+        let what = match what {
+            What::See { project } => What::See {
+                project: real(project),
+            },
+            What::Read { path } => What::Read { path: real(path) },
+            other => other.clone(),
+        };
+        book.decide(&who, &what)
+    }
+    fn class_of(&self, path: &str) -> Option<Class> {
+        book(None).class_of(&paths::real(path, ""))
+    }
+    fn questions(&self, who: &Who) -> Questions {
+        let real = |p: &String| paths::real(p, "");
+        let who = Who {
+            cwd: who.cwd.as_ref().map(real),
+            ..who.clone()
+        };
+        book(who.task.as_deref()).questions(&who)
+    }
+}
+
+/// The task whose attempt a mark names. `Err`: it does not work any more, or
+/// nobody here can tell; then none of its calls runs.
+pub(crate) fn task_of(mark: &str) -> Result<Task, String> {
+    let tasks = TASKS.get().ok_or("this server keeps no tasks")?;
+    once::whose(&**tasks, mark)
+}
+
+/// The holds of tasks. A file that cannot be read is told each time.
+#[allow(dead_code)] // `deck.task.holds` and the tasks' track use it too.
+pub(crate) fn holds() -> Result<&'static TaskBook, String> {
+    static BOOK: OnceLock<TaskBook> = OnceLock::new();
+    if let Some(book) = BOOK.get() {
+        return Ok(book);
+    }
+    let book = TaskBook::open(&crate::api::socket_path().with_file_name(""))?;
+    Ok(BOOK.get_or_init(|| book))
+}
+
+fn token(task: &Task) -> Fence {
+    task.attempt
+        .as_ref()
+        .map(|a| a.token.clone())
+        .unwrap_or_default()
+}
+
+/// A question about a call of a task that the user answers later. `Ok`: they
+/// allowed it, once. `None`: this task's questions are cards in its chat.
+pub(crate) fn held(
+    task: &Task,
+    by: &By,
+    (tool, input): (&str, &Value),
+    (rule, risk): (&str, &str),
+) -> Option<Result<(), String>> {
+    let who = Who {
+        cwd: by.cwd.map(|c| paths::real(c, "")),
+        ..Default::default()
+    };
+    if book(Some(&task.id)).questions(&who) != Questions::Hold {
+        return None;
+    }
+    let put = || {
+        let holds = holds()?;
+        let ask = Ask {
+            subject: Subject::Task {
+                task: task.id.clone(),
+                attempt: task.run().unwrap_or_default(),
+            },
+            kind: HoldKind::Call,
+            tool: tool.into(),
+            call: input.clone(),
+            cwd: by.cwd.map(Into::into),
+            digest: holds.digest(tool, by.cwd, input),
+            rule: rule.into(),
+            risk: risk.into(),
+        };
+        holds.put(&ask, deck_accounts::now_ms())
+    };
+    Some(match put() {
+        Ok(Said::Goes) => Ok(()),
+        Ok(Said::Waits(id)) => Err(format!(
+            "ICE rule {rule} asks the user: {risk}. It is held as {id} and did not run. Do not try another way to the same \
+end. Go on with what does not depend on it; the user's answer comes to you, and then you make exactly this call again."
+        )),
+        Ok(Said::No(words)) => Err(format!(
+            "The user declined this. That holds for every other way to the same end.{}",
+            words.map_or(String::new(), |w| format!(" They said: {w}"))
+        )),
+        Err(why) => Err(format!("ICE rule {rule} asks the user: {risk}. It did not run. {why}")),
+    })
+}
+
+/// Finds the end of a call again.
+fn digest(tool: &str, input: &Value, id: Option<&str>) -> String {
+    match id {
+        Some(id) => id.into(),
+        None => deck_constructs::digest(format!("{tool} {input}").as_bytes()),
+    }
+}
+
+/// What the call does outside is on disk before it runs. `Err`: it must not.
+pub(crate) fn begin(
+    task: &Task,
+    tool: &str,
+    input: &Value,
+    id: Option<&str>,
+    call: &Call,
+) -> Result<(), String> {
+    let tasks = TASKS.get().ok_or("this server keeps no tasks")?;
+    let begins = |(kind, target, _): &(Kind, _, String)| once::Begins {
+        kind: *kind,
+        target: Clone::clone(target),
+    };
+    let all: Vec<once::Begins> = call.effects.iter().map(begins).collect();
+    let digest = digest(tool, input, id);
+    once::begin(
+        &**tasks,
+        &task.id,
+        &token(task),
+        tool,
+        &digest,
+        &all,
+        deck_accounts::now_ms(),
+    )
+}
+
+/// The call is over; `refused`: it did not run after all.
+pub(crate) fn ended(
+    mark: &str,
+    tool: &str,
+    input: &Value,
+    id: Option<&str>,
+    how: &Value,
+) -> Result<bool, String> {
+    let task = task_of(mark)?;
+    let tasks = TASKS.get().ok_or("this server keeps no tasks")?;
+    let seen = Seen {
+        refused: how["refused"] == true,
+        ok: how["ok"].as_bool(),
+        left: how["left"] == true,
+        last: deeds::deeds(tool, input, "").iter().all(|d| d.last),
+    };
+    let digest = digest(tool, input, id);
+    let now = deck_accounts::now_ms();
+    once::ended(
+        &**tasks,
+        &task.id,
+        &token(&task),
+        &digest,
+        seen,
+        how["url"].as_str(),
+        now,
+    )
 }
 
 // ---- a call ----
@@ -176,17 +351,28 @@ impl By<'_> {
 /// What the policy says of a call, and what is to be kept before it runs.
 pub(crate) struct Limits {
     pub decision: Decision,
-    raise: Option<(String, Option<Class>, Vec<String>, Option<String>)>,
+    pub call: Call,
+    raise: Option<Raise>,
+}
+
+/// What the session is bound by once the call has run.
+struct Raise {
+    /// Under which it is kept; empty: not known.
+    key: String,
+    class: Option<Class>,
+    seen: Vec<String>,
+    pane: Option<String>,
 }
 
 /// `None`: there is no policy, and all goes on as ever.
-pub(crate) fn judge(by: &By, tool: &str, input: &Value) -> Option<Limits> {
-    let book = book(None);
+pub(crate) fn judge(by: &By, task: Option<&Task>, tool: &str, input: &Value) -> Option<Limits> {
+    let book = book(task.map(|t| t.id.as_str()));
     if book.off() {
         return None;
     }
     let denied = |why: String| Limits {
         decision: Decision::Denied { why, instead: None },
+        call: Call::default(),
         raise: None,
     };
     let mut who = match by.who() {
@@ -208,23 +394,39 @@ pub(crate) fn judge(by: &By, tool: &str, input: &Value) -> Option<Limits> {
     };
     (who.provider, who.account) = (program.provider, program.account);
     (who.model, who.workspace) = (program.model, program.workspace);
+    who.task = task.map(|t| t.id.clone());
     let call = call_of(tool, input, by.cwd.unwrap_or(""));
     let Judged { decision, seen } = book.judge(&who, &call);
     let raise = (!seen.is_empty()).then(|| {
         let class = book.class_with(&who, &seen);
         let pane = by.pane.filter(|_| by.run.is_none()).map(Into::into);
-        (by.key().unwrap_or("").to_string(), class, seen, pane)
+        Raise {
+            key: by.key().unwrap_or("").into(),
+            class,
+            seen,
+            pane,
+        }
     });
-    Some(Limits { decision, raise })
+    Some(Limits {
+        decision,
+        call,
+        raise,
+    })
 }
 
 impl Limits {
     /// The call is going to run: what it shows the session is on disk, and
     /// known to its host, before it does.
     pub fn keep(&self) -> Result<(), String> {
-        let Some((key, class, seen, pane)) = &self.raise else {
+        let Some(raise) = &self.raise else {
             return Ok(());
         };
+        let Raise {
+            key,
+            class,
+            seen,
+            pane,
+        } = raise;
         if key.is_empty() {
             return Err("it is not known which session this is".into());
         }

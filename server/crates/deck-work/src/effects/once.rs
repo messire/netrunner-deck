@@ -15,15 +15,22 @@ pub struct Begins {
 /// So often somebody else may write the task between our reading and writing.
 const TRIES: u32 = 20;
 
-const LATE: &str = "another attempt works on this task now, so nothing of this one runs any more: end your turn";
+const LATE: &str =
+    "another attempt works on this task now, so nothing of this one runs any more: end your turn";
 
 /// The task and the attempt's number a mark names, if that attempt works now.
 /// `Err`: in the words the session is told.
 pub fn whose(tasks: &dyn Tasks, mark: &str) -> Result<Task, String> {
     let (who, n, token) = crate::task::read_mark(mark).ok_or("this is no attempt of a task")?;
-    let all = tasks.all().map_err(|e| format!("the tasks cannot be read: {e:?}"))?;
-    let named = |t: &Task| who == format!("task-{}", &deck_constructs::digest(t.id.as_bytes())[..16]);
-    let task = all.into_iter().find(named).ok_or("its task is not there any more")?;
+    let all = tasks
+        .all()
+        .map_err(|e| format!("the tasks cannot be read: {e:?}"))?;
+    let named =
+        |t: &Task| who == format!("task-{}", &deck_constructs::digest(t.id.as_bytes())[..16]);
+    let task = all
+        .into_iter()
+        .find(named)
+        .ok_or("its task is not there any more")?;
     let now = task.attempt.as_ref().is_some_and(|a| a.n == n);
     if !now || !task.current(&token) {
         return Err(LATE.into());
@@ -38,7 +45,9 @@ fn change<T>(
     mut f: impl FnMut(&mut Task) -> Result<T, String>,
 ) -> Result<T, String> {
     for _ in 0..TRIES {
-        let mut task = tasks.get(id).map_err(|e| format!("the task cannot be read: {e:?}"))?;
+        let mut task = tasks
+            .get(id)
+            .map_err(|e| format!("the task cannot be read: {e:?}"))?;
         let out = f(&mut task)?;
         match tasks.put(&task) {
             Ok(_) => return Ok(out),
@@ -50,13 +59,16 @@ fn change<T>(
 }
 
 fn told(e: &Effect) -> String {
-    let what = e.target.as_ref().map_or("a target nobody could read".into(), |t| match t {
-        Target::Ref { remote, name } => format!("{name} at {remote}"),
-        Target::Head { repo, branch } => format!("{branch} in {repo}"),
-        Target::Number { repo, number } => format!("{repo}#{number}"),
-        Target::Package { name, version } => format!("{name} {version}"),
-        Target::Named { name } => name.clone(),
-    });
+    let what = e
+        .target
+        .as_ref()
+        .map_or("a target nobody could read".into(), |t| match t {
+            Target::Ref { remote, name } => format!("{name} at {remote}"),
+            Target::Head { repo, branch } => format!("{branch} in {repo}"),
+            Target::Number { repo, number } => format!("{repo}#{number}"),
+            Target::Package { name, version } => format!("{name} {version}"),
+            Target::Named { name } => name.clone(),
+        });
     format!("{} ({}: {what})", e.id, e.kind.word())
 }
 
@@ -81,7 +93,10 @@ pub fn begin(
         let attempt = task.run().unwrap_or_default();
         for b in all {
             if let Some(first) = before(&task.effects, b.kind, b.target.as_ref()) {
-                let proof = first.proof.as_ref().map_or(String::new(), |p| format!(": {p}"));
+                let proof = first
+                    .proof
+                    .as_ref()
+                    .map_or(String::new(), |p| format!(": {p}"));
                 return Err(match again(first) {
                     Again::Exists => format!("it is there already, made as {}{proof}. Go on with that one", told(first)),
                     _ => format!(
@@ -112,7 +127,13 @@ pub fn begin(
     })
 }
 
-fn end(task: &mut Task, state: State, proof: Option<&str>, now: u64, of: impl Fn(&Effect) -> bool) -> usize {
+fn end(
+    task: &mut Task,
+    state: State,
+    proof: Option<&str>,
+    now: u64,
+    of: impl Fn(&Effect) -> bool,
+) -> usize {
     let mut ended = 0;
     for e in task.effects.iter_mut().filter(|e| of(e)) {
         ended += 1;
@@ -152,13 +173,22 @@ pub fn ended(
 pub fn cut(tasks: &dyn Tasks, id: &str, n: u32, now: u64) -> Result<(), String> {
     let run = attempt_id(id, n);
     change(tasks, id, |task| {
-        end(task, State::Unknown, None, now, |e| e.state == State::Begun && e.attempt == run);
+        end(task, State::Unknown, None, now, |e| {
+            e.state == State::Begun && e.attempt == run
+        });
         Ok(())
     })
 }
 
 /// Somebody looked at the target: `proof` is what it answered.
-pub fn looked(tasks: &dyn Tasks, id: &str, effect: &str, done: bool, proof: &str, now: u64) -> Result<Task, String> {
+pub fn looked(
+    tasks: &dyn Tasks,
+    id: &str,
+    effect: &str,
+    done: bool,
+    proof: &str,
+    now: u64,
+) -> Result<Task, String> {
     let proof = proof.trim();
     if proof.is_empty() {
         return Err("say what the target answered".into());
@@ -171,7 +201,9 @@ pub fn looked(tasks: &dyn Tasks, id: &str, effect: &str, done: bool, proof: &str
             _ => Ok(()),
         }
     })?;
-    tasks.get(id).map_err(|e| format!("the task cannot be read: {e:?}"))
+    tasks
+        .get(id)
+        .map_err(|e| format!("the task cannot be read: {e:?}"))
 }
 
 #[cfg(test)]
@@ -204,7 +236,10 @@ mod tests {
     impl World {
         fn new() -> World {
             let w = World::default();
-            let task = Task { id: "t".into(), ..Default::default() };
+            let task = Task {
+                id: "t".into(),
+                ..Default::default()
+            };
             w.tasks.put(&task).unwrap();
             w.attempt(1);
             w
@@ -214,7 +249,11 @@ mod tests {
         fn attempt(&self, n: u32) -> Fence {
             let mut t = self.tasks.get("t").unwrap();
             let token = Fence::new();
-            t.attempt = Some(Attempt { n, token: token.clone(), ..Default::default() });
+            t.attempt = Some(Attempt {
+                n,
+                token: token.clone(),
+                ..Default::default()
+            });
             self.tasks.put(&t).unwrap();
             token
         }
@@ -225,7 +264,8 @@ mod tests {
 
         /// A call as the hook takes it: begun, run, ended.
         fn run(&self, token: &Fence, command: &str, dir: &str, how: End) -> Result<(), String> {
-            let input = json!({ "command": command, "run_in_background": matches!(how, End::Background) });
+            let input =
+                json!({ "command": command, "run_in_background": matches!(how, End::Background) });
             let deeds = deeds::deeds("Bash", &input, dir);
             let git = |_: &str, args: &[&str]| match args {
                 ["symbolic-ref", ..] => Some("work/a".into()),
@@ -240,8 +280,17 @@ mod tests {
                         "push" => Kind::Push,
                         other => panic!("{other}"),
                     };
-                    let said = Named { kind, place: d.place.clone(), what: d.what.clone(), version: None, dir: d.dir.clone() };
-                    Begins { kind, target: target(&said, &git) }
+                    let said = Named {
+                        kind,
+                        place: d.place.clone(),
+                        what: d.what.clone(),
+                        version: None,
+                        dir: d.dir.clone(),
+                    };
+                    Begins {
+                        kind,
+                        target: target(&said, &git),
+                    }
                 })
                 .collect();
             begin(&self.tasks, "t", token, "Bash", command, &all, 1)?;
@@ -255,7 +304,15 @@ mod tests {
                 refused: false,
             };
             if !matches!(how, End::Cut) {
-                ended(&self.tasks, "t", token, command, seen, Some("https://host.example/pull/1"), 2)?;
+                ended(
+                    &self.tasks,
+                    "t",
+                    token,
+                    command,
+                    seen,
+                    Some("https://host.example/pull/1"),
+                    2,
+                )?;
             }
             Ok(())
         }
@@ -266,7 +323,8 @@ mod tests {
         for how in [End::Ok, End::MadeThenFails, End::Background, End::Cut] {
             let w = World::new();
             let token = w.token();
-            w.run(&token, "gh pr create --title one", "/work/a", how).unwrap();
+            w.run(&token, "gh pr create --title one", "/work/a", how)
+                .unwrap();
             for (command, dir) in [
                 ("gh pr create --title one", "/work/a"),
                 ("gh pr create --title two", "/work/a"),
@@ -290,17 +348,37 @@ mod tests {
     fn an_unclear_end_is_open_until_somebody_looked() {
         let w = World::new();
         let token = w.token();
-        w.run(&token, "gh pr create; true", "/work/a", End::Ok).unwrap();
+        w.run(&token, "gh pr create; true", "/work/a", End::Ok)
+            .unwrap();
         let t = w.tasks.get("t").unwrap();
-        assert_eq!((t.effects[0].state, t.effects_open.len()), (State::Unknown, 1));
+        assert_eq!(
+            (t.effects[0].state, t.effects_open.len()),
+            (State::Unknown, 1)
+        );
         assert!(looked(&w.tasks, "t", "E1", false, " ", 4).is_err());
-        let t = looked(&w.tasks, "t", "E1", false, "no open pull request for work/a", 4).unwrap();
+        let t = looked(
+            &w.tasks,
+            "t",
+            "E1",
+            false,
+            "no open pull request for work/a",
+            4,
+        )
+        .unwrap();
         assert!(t.effects_open.is_empty());
         w.prs.borrow_mut().clear();
         w.run(&token, "gh pr create", "/work/a", End::Ok).unwrap();
-        let no = w.run(&token, "gh pr create", "/work/a", End::Ok).unwrap_err();
-        assert!(no.contains("E2") && no.contains("https://host.example/pull/1"), "{no}");
-        assert!(looked(&w.tasks, "t", "E2", false, "x", 5).is_err(), "it is closed");
+        let no = w
+            .run(&token, "gh pr create", "/work/a", End::Ok)
+            .unwrap_err();
+        assert!(
+            no.contains("E2") && no.contains("https://host.example/pull/1"),
+            "{no}"
+        );
+        assert!(
+            looked(&w.tasks, "t", "E2", false, "x", 5).is_err(),
+            "it is closed"
+        );
     }
 
     #[test]
@@ -308,9 +386,16 @@ mod tests {
         let w = World::new();
         let token = w.token();
         for _ in 0..2 {
-            w.run(&token, "git push origin work/a", "/work/a", End::Ok).unwrap();
+            w.run(&token, "git push origin work/a", "/work/a", End::Ok)
+                .unwrap();
         }
-        w.run(&token, "git push origin work/a", "/work/a", End::MadeThenFails).unwrap();
+        w.run(
+            &token,
+            "git push origin work/a",
+            "/work/a",
+            End::MadeThenFails,
+        )
+        .unwrap();
         assert!(w.run(&token, "git push", "/work/a", End::Ok).is_err());
     }
 
@@ -335,9 +420,18 @@ mod tests {
         let new = w.attempt(2);
         assert!(whose(&w.tasks, &old_mark).is_err());
         assert!(whose(&w.tasks, &mark(data, "t", 2, &new)).is_ok());
-        assert!(w.run(&old, "git push origin b", "/work/a", End::Ok).is_err());
-        let seen = Seen { ok: Some(true), last: true, ..Default::default() };
-        assert_eq!(ended(&w.tasks, "t", &old, "gh pr create", seen, None, 4), Ok(false));
+        assert!(w
+            .run(&old, "git push origin b", "/work/a", End::Ok)
+            .is_err());
+        let seen = Seen {
+            ok: Some(true),
+            last: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            ended(&w.tasks, "t", &old, "gh pr create", seen, None, 4),
+            Ok(false)
+        );
         assert_eq!(w.tasks.get("t").unwrap().effects[0].state, State::Unknown);
     }
 }

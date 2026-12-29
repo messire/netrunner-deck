@@ -459,6 +459,7 @@ dependencies = [
 name = "deck-work"
 version = "0.1.0"
 dependencies = [
+ "deck-agent",
  "deck-catalog",
  "deck-constructs",
  "serde",
