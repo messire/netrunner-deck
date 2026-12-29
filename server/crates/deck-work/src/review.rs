@@ -259,11 +259,10 @@ impl Desk<'_> {
         of.transpose()
     }
 
-    /// The task is about to be done, and the state of its files is `now`: a
+    /// `up` is about to be done, and the state of its files is `now`: a
     /// step whose yes was for another state is looked at again, unless a later
     /// step changed them, as the plan wants it.
-    pub fn passed_still(&self, id: &str, by: &By, now: &str) -> Result<(), Refused> {
-        let up = self.mine(id, by, "it is done")?;
+    pub(crate) fn passed_still(&self, up: &Task, now: &str) -> Result<(), Refused> {
         let steps = || up.plan.iter().flat_map(|p| &p.steps);
         let done = |step: &str| {
             let t = self.tasks.get(&format!("{}/{step}", up.id)).ok();
@@ -779,14 +778,31 @@ mod tests {
             d.review(said(Verdict::Passed, &now, vec![]), &by, &now)
                 .unwrap();
             assert_eq!(tasks.get("t/build").unwrap().at, At::Done);
-            d.passed_still("t", &pane("main"), &now).unwrap();
+            d.passed_still(&tasks.get("t").unwrap(), &now).unwrap();
             if n == 2 {
                 break;
             }
             // Somebody changes a file, and no step of the plan did.
             std::fs::write(dir.0.join("login.ts"), "three\n").unwrap();
             now = tree(&dir.0).unwrap();
-            let no = d.passed_still("t", &pane("main"), &now).unwrap_err();
+            // What is refused for another reason sends nobody to work.
+            let done = |rev, result| d.done_in("t", rev, result, &pane("main"), Some(&now));
+            let mut t = tasks.get("t").unwrap();
+            assert_eq!(done(Some(t.rev + 1), "there").unwrap_err().0, "conflict");
+            assert_eq!(done(None, " ").unwrap_err().0, "invalid_params");
+            assert!(done(None, "there")
+                .unwrap_err()
+                .1
+                .contains("not over: t/other"));
+            t.effects_open = vec!["E1".into()];
+            t = tasks.put(&t).unwrap();
+            assert!(done(None, "there").unwrap_err().1.contains("E1"));
+            t.effects_open.clear();
+            tasks.put(&t).unwrap();
+            assert_eq!(tasks.get("t/build").unwrap().at, At::Done);
+            let other = begins(&tasks, "t/other", 1);
+            d.done("t/other", None, "read", &other).unwrap();
+            let no = done(None, "there").unwrap_err();
             assert_eq!((no.0, no.1.contains("build")), ("not_ready", true));
             let (build, check) = (tasks.get("t/build"), tasks.get("t/check"));
             let (build, check) = (build.unwrap(), check.unwrap());
@@ -803,13 +819,14 @@ mod tests {
         let mut t = tasks.get("t").unwrap();
         t.plan.as_mut().unwrap().steps[2].writes = true;
         tasks.put(&t).unwrap();
-        let other = begins(&tasks, "t/other", 1);
+        let other = begins(&tasks, "t/other", 2);
         let later = Desk {
             now: 2000,
             ..desk(&tasks)
         };
         later.done("t/other", None, "there", &other).unwrap();
-        d.passed_still("t", &pane("main"), "another state").unwrap();
+        let done = later.done_in("t", None, "there", &pane("main"), Some("another state"));
+        assert_eq!(done.unwrap().at, At::Done);
     }
 
     #[test]

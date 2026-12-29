@@ -15,7 +15,7 @@ const USAGE: &str = r#"usage: deck-server task <command>
                                 {"steps":[{"id","title","task","role"?,"after":[ids],"writes":bool,
                                 "review"?:{"of":id,"required":bool}}],"limits":{"minutes","attempts","workers","tokens"}}
                                 limits: of the whole plan, but attempts: of each step. You hear of a step that is held
-                                or failed; it is not mended
+                                or failed, and once of one that is quiet for 15 min; it is not mended
   review ID --tree TREE --verdict passed|changes|unable [--findings FILE]
                                 the word of the step that reviews ID; its `brief` says how
   route [ID]                    which provider and model it would go to now, and why no other

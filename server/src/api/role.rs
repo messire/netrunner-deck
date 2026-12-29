@@ -36,7 +36,7 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             let r = r.map_err(|e| (e.code(), e.to_string()))?;
             if !matches!(method, "list" | "show" | "diff" | "export") {
                 // Who waits for a role that was not there is looked at again.
-                super::task::NEWS.store(true, Ordering::Relaxed);
+                super::task::AGAIN.store(true, Ordering::Relaxed);
             }
             Ok(r)
         }

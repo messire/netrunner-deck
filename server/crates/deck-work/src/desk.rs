@@ -415,6 +415,19 @@ impl Desk<'_> {
 
     /// The owner's word that it is done. A turn's end is none.
     pub fn done(&self, id: &str, rev: Option<u64>, result: &str, by: &By) -> Result<Task, Refused> {
+        self.done_in(id, rev, result, by, None)
+    }
+
+    /// As [`Desk::done`]. `state`: `review::tree` of its folder, if what its
+    /// reviews said yes to is to be compared with that.
+    pub fn done_in(
+        &self,
+        id: &str,
+        rev: Option<u64>,
+        result: &str,
+        by: &By,
+        state: Option<&str>,
+    ) -> Result<Task, Refused> {
         let mut task = self.mine(id, by, result)?;
         same_rev(&task, rev)?;
         let result = self.clean(result);
@@ -444,6 +457,10 @@ impl Desk<'_> {
         if !open.is_empty() {
             let why = format!("these steps are not over: {}", open.join(", "));
             return Err(("not_ready", why));
+        }
+        // The last question: a no sends reviewers to work again.
+        if let Some(state) = state {
+            self.passed_still(&task, state)?;
         }
         self.ends(&mut task);
         task.result = Some(result);

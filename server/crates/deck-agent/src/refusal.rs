@@ -36,6 +36,11 @@ impl Login {
         self.old_seq = sent_seq;
     }
 
+    /// Not said to a server before the host connected.
+    pub fn is_news(&self, seq: u64) -> bool {
+        seq > self.old_seq
+    }
+
     /// The machine's login changed.
     pub fn changed(&mut self, by_auto_switch: bool) {
         self.left = Some(by_auto_switch);
@@ -59,7 +64,7 @@ impl Login {
         }
         limit_reached(msg)?;
         Some(Refusal {
-            account: self.account.clone().filter(|_| seq > self.old_seq)?,
+            account: self.account.clone().filter(|_| self.is_news(seq))?,
             until_ms: meter.account_resets_at.map(|s| s.saturating_mul(1000)),
         })
     }
@@ -190,6 +195,7 @@ mod tests {
         // A server that restarted: three events were sent to the one before,
         // the fourth happened while there was none.
         chat.0.linked(3);
+        assert!(!chat.0.is_news(3) && chat.0.is_news(4));
         chat.starts(Some("a@x"));
         assert_eq!(chat.says(rejected("five_hour", 7)), None);
         assert_eq!(

@@ -115,6 +115,9 @@ fn turn(
     news: bool,
 ) -> Vec<(String, String)> {
     let d = desk(tasks, now);
+    if news {
+        rests.news().unwrap();
+    }
     let t = d.turn(room, ways, route, rests, news);
     assert_eq!(t.error, None);
     let begun = t.begun;
@@ -530,6 +533,31 @@ impl Tasks for FullFor<'_> {
         }
         self.0.put(task)
     }
+}
+
+#[test]
+fn another_look_ends_no_rest() {
+    let (tasks, dir, room) = (MemoryTasks::default(), dir(), FakeRoom::of(9));
+    let mut rests = Rests::open(&dir.0.join("rests.json"));
+    let ways = Ways::of(&[("claude", Limit::HasRoom)]);
+    let mut lost = open(&tasks, "a", "/a");
+    lost.role = Some("nobody".into());
+    tasks.put(&lost).unwrap();
+    open(&tasks, "t", "/w");
+    turn(&tasks, &room, &ways, &mut rests, NOW, false);
+    let d = desk(&tasks, NOW);
+    d.stopped(&mut rests, "t", 1, "auth", None).unwrap();
+    assert_eq!(tasks.get("a").unwrap().at, At::Held);
+    let mut lost = tasks.get("a").unwrap();
+    lost.role = None;
+    tasks.put(&lost).unwrap();
+    // A role is there now: `a` is looked at, and the account that refused rests.
+    let t = d.turn(&room, &ways, route, &mut rests, true);
+    assert_eq!((t.error, t.begun.len()), (None, 0));
+    assert_eq!(tasks.get("a").unwrap().at, At::Waiting);
+    // Another login ends the rest.
+    let begun = turn(&tasks, &room, &ways, &mut rests, NOW, true);
+    assert_eq!(begun.len(), 2);
 }
 
 #[test]

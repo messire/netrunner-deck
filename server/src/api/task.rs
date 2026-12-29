@@ -38,6 +38,8 @@ pub(crate) static HANDS: OnceLock<&'static dyn Hands> = OnceLock::new();
 /// An account, a login, a limit or the policy changed: whoever waits for one
 /// is looked at again, once.
 pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
+/// As [`NEWS`], but no account that refused is tried before its time.
+pub(crate) static AGAIN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn on() -> bool {
     let path = crate::config::config_dir().join("orchestra.json");
@@ -436,7 +438,8 @@ pub(crate) fn look(engine: &Engine) {
     static ASKED: std::sync::Once = std::sync::Once::new();
     ASKED.call_once(|| super::accounts::on_news(|| NEWS.store(true, Ordering::Relaxed)));
     let now = deck_accounts::now_ms();
-    let news = NEWS.swap(false, Ordering::Relaxed) | policy_changed();
+    let accounts = NEWS.swap(false, Ordering::Relaxed) | policy_changed();
+    let news = AGAIN.swap(false, Ordering::Relaxed) | accounts;
     {
         let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
         if !news && now.abs_diff(*last) < 5_000 {
@@ -453,6 +456,11 @@ pub(crate) fn look(engine: &Engine) {
         tracing::warn!(%why, "attempts of before");
         Vec::new()
     });
+    if accounts {
+        if let Err((_, why)) = rests().news() {
+            tracing::warn!(%why, "providers that may be tried again");
+        }
+    }
     let turn = {
         let _alone = alone();
         desk().map(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
@@ -706,7 +714,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
 fn tell() -> Result<(), Refused> {
     let _alone = alone();
     let desk = desk()?;
-    for t in desk.to_tell()? {
+    for t in desk.to_tell(&Here::default())? {
         let who = (t.step.as_str(), t.to.as_str());
         let kind = (0, deck_agent::orchestra::Kind::Step);
         super::orchestra::store().tell(None, who, t.event.clone(), kind, None);
@@ -735,7 +743,7 @@ pub(crate) fn worked(pane: &str, session: &str) -> Result<(), Refused> {
         return Ok(());
     };
     if rests().works(&deck_work::desk::choice(a))? {
-        NEWS.store(true, Ordering::Relaxed);
+        AGAIN.store(true, Ordering::Relaxed);
     }
     Ok(())
 }
@@ -973,10 +981,8 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             let desk = desk()?;
             let (id, rev) = (id(params)?, params.get("rev").and_then(Value::as_u64));
             if method == "done" {
-                if let Some(state) = state {
-                    desk.passed_still(id, &by, &state)?;
-                }
-                desk.done(id, rev, word(params, "result").unwrap_or(""), &by)?
+                let result = word(params, "result").unwrap_or("");
+                desk.done_in(id, rev, result, &by, state.as_deref())?
             } else {
                 let gone = desk.cancel(id, rev, &by)?;
                 drop(lock);

@@ -114,13 +114,14 @@ fn calls() -> std::sync::MutexGuard<'static, Calls> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// An event of the host in `pane`; `ours`: not one it took over.
-pub(super) fn heard(pane: &str, msg: &Value, ours: bool) {
+/// An event of the host in `pane`; `new`: neither one it
+/// took over nor one a server heard before.
+pub(super) fn heard(pane: &str, msg: &Value, new: bool) {
     let Some(session) = msg["session_id"].as_str() else {
         return;
     };
     calls().heard(session, msg);
-    if ours && went_well(msg) {
+    if new && went_well(msg) {
         worked(pane, session);
     }
 }
@@ -238,6 +239,10 @@ impl Hands for Panes {
         let said = {
             let all = registry();
             let chat = all.get(&a.pane).filter(|c| is_known(c, &a.session))?;
+            // Whoever waits for its workers is quiet.
+            if still_owed(&all.agents, &all.workers, &a.pane) != (false, false) {
+                return None;
+            }
             chat.last_activity_ms
         };
         let holds = crate::api::policy::holds().ok()?;

@@ -1,6 +1,6 @@
 //! The steps of a plan, and what a task may spend. The server starts what is
-//! ready, stops what has spent its part or stands still, and tells whoever
-//! made the plan; it never writes, extends or mends one.
+//! ready, stops what has spent its part, and tells whoever made the plan, also
+//! of what stands still; it never writes, extends or mends one.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -13,7 +13,8 @@ use crate::review::required;
 use crate::task::{Limits, On, StoreError, Task, Wait};
 use crate::wait::{works, Node};
 
-/// No output and no moving process for so long: it stands still. As with bots.
+/// No output and no moving process for so long: its owner is told. It is not
+/// ended: what it waits for may be on another machine.
 pub const STALL_MS: u64 = 15 * 60_000;
 /// So much a call counts for while nobody knows its tokens.
 pub const CALL_TOKENS: u64 = 20_000;
@@ -205,8 +206,7 @@ impl Desk<'_> {
     }
 
     /// What the plans and limits ask for now: steps whose turn has come are
-    /// free to begin, what has spent its part is held, what stands still has
-    /// failed. `ended`: whose programs are to be ended.
+    /// free to begin, and what has spent its part is held. `ended`: whose programs are to be ended.
     pub(crate) fn steps(&self, node: &dyn Node, ended: &mut Vec<Task>) -> Result<(), Refused> {
         let all = self.tasks.all().map_err(crate::desk::refused)?;
         for t in all.iter().filter(|t| !t.at.over()) {
@@ -214,7 +214,7 @@ impl Desk<'_> {
         }
         let all = self.tasks.all().map_err(crate::desk::refused)?;
         let by_id: BTreeMap<&str, &Task> = all.iter().map(|t| (&*t.id, t)).collect();
-        let mut stop: HashMap<&str, (At, On, String)> = HashMap::new();
+        let mut stop: HashMap<&str, String> = HashMap::new();
         for t in all.iter().filter(|t| !t.at.over()) {
             let below = format!("{}/", t.id);
             let below: Vec<&Task> = all.iter().filter(|c| c.id.starts_with(&below)).collect();
@@ -226,20 +226,11 @@ impl Desk<'_> {
             let part = plan.and_then(|p| used_up(&p.limits, &below, node, self.now));
             if let Some(what) = whole {
                 for c in with {
-                    stop.insert(&c.id, (At::Held, On::Limit, what.clone()));
+                    stop.insert(&c.id, what.clone());
                 }
             } else if let Some(what) = part {
                 for c in &below {
-                    stop.insert(&c.id, (At::Held, On::Limit, what.clone()));
-                }
-            }
-            // Whoever waits for steps of its own is quiet, and a chat is the user's.
-            let alone = t.parent.is_some() && own.is_some() && below.iter().all(|c| c.at.over());
-            if t.at == At::Running && alone {
-                if let Some(quiet) = node.quiet_ms(t).filter(|q| *q >= STALL_MS) {
-                    let min = quiet / 60_000;
-                    let what = format!("for {min} min nothing was printed and no process of it moved: it was ended. Another way is needed");
-                    stop.entry(&t.id).or_insert((At::Failed, On::User, what));
+                    stop.insert(&c.id, what.clone());
                 }
             }
         }
@@ -255,7 +246,7 @@ impl Desk<'_> {
                     continue;
                 }
             }
-            if let Some((at, on, what)) = stop.remove(&*t.id) {
+            if let Some(what) = stop.remove(&*t.id) {
                 // Held for something else already, it begins nothing either.
                 let reviewed = t.wait.as_ref().is_some_and(|w| w.on == On::Review);
                 if matches!(t.at, At::Held | At::Failed) || reviewed {
@@ -263,13 +254,7 @@ impl Desk<'_> {
                 }
                 let ran = works(t);
                 self.ends(&mut new);
-                let wait = Wait {
-                    on,
-                    what,
-                    until_ms: None,
-                    looks: 0,
-                };
-                self.moves(&mut new, at, Some(wait));
+                self.held(&mut new, On::Limit, what);
                 let new = self.put(&new)?;
                 if ran {
                     ended.push(new);
@@ -305,7 +290,7 @@ impl Desk<'_> {
 
     /// What the owners of steps were not told yet. After it was sent:
     /// [`Desk::was_told`].
-    pub fn to_tell(&self) -> Result<Vec<Told>, Refused> {
+    pub fn to_tell(&self, node: &dyn Node) -> Result<Vec<Told>, Refused> {
         let Some(ledger) = self.ledger else {
             return Ok(Vec::new());
         };
@@ -332,6 +317,26 @@ impl Desk<'_> {
                 event,
             })
         });
+        let quiet = all.iter().filter(|t| t.at == At::Running && works(t));
+        let quiet = quiet.filter_map(|t| {
+            let to = pane(t)?;
+            // Whoever waits for steps of its own is quiet, and a chat is the user's.
+            let below = format!("{}/", t.id);
+            let mut below = all.iter().filter(|c| c.id.starts_with(&below));
+            let a = t.attempt.as_ref().filter(|a| !a.unmarked)?;
+            if !below.all(|c| c.at.over()) {
+                return None;
+            }
+            let min = node.quiet_ms(t).filter(|q| *q >= STALL_MS)? / 60_000;
+            Some(Told {
+                step: t.id.clone(),
+                to,
+                event: format!("{}/told/a{}/quiet", t.id, a.n),
+                what: format!(
+                    "for {min} min nothing was printed and no process of it moved. It goes on"
+                ),
+            })
+        });
         // And once when a plan is through: the rest is its owner's.
         let through = all.iter().filter(|t| t.plan.is_some() && works(t));
         let through = through.filter_map(|t| {
@@ -344,7 +349,7 @@ impl Desk<'_> {
                 what: "all its steps are over".into(),
             })
         });
-        let told = told.chain(through);
+        let told = told.chain(quiet).chain(through);
         Ok(told.filter(|t| !ledger.has(&t.event)).collect())
     }
 

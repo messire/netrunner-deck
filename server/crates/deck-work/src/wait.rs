@@ -276,7 +276,7 @@ impl Rests {
 
     /// An account or a login changed: each may be tried again. How often it
     /// refused is not forgotten.
-    fn news(&mut self) -> Result<(), Refused> {
+    pub fn news(&mut self) -> Result<(), Refused> {
         if self.all.iter().all(|r| r.until_ms == 0) {
             return Ok(());
         }
@@ -314,7 +314,7 @@ pub(crate) fn works(task: &Task) -> bool {
     !task.at.over() && task.attempt.as_ref().is_some_and(|a| a.ended_ms.is_none())
 }
 
-/// Does it want a place now? `news`: an account, a login or the policy changed.
+/// Does it want a place now? `news`: something it may wait for changed.
 fn due(task: &Task, now: u64, news: bool) -> bool {
     let Some(w) = &task.wait else {
         return task.at.ready();
@@ -362,9 +362,6 @@ impl Desk<'_> {
     ) -> Result<(), Refused> {
         let now = self.now;
         self.steps(node, &mut out.ended)?;
-        if news {
-            rests.news()?;
-        }
         let all = self.tasks.all().map_err(crate::desk::refused)?;
         let by_id = all.iter().map(|t| (&*t.id, t)).collect();
         // A step that changes no files shares the folder, and whoever has open

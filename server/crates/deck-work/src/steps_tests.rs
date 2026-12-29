@@ -332,38 +332,34 @@ fn what_has_spent_its_part_is_held_until_there_is_more() {
 }
 
 #[test]
-fn a_step_that_stands_still_ends_and_its_owner_is_told_once() {
+fn of_a_step_that_stands_still_its_owner_is_told_once_and_it_goes_on() {
     let h = Here::new(Limits::default());
-    h.plan(NOW, of(vec![step("a", &[]), step("b", &["a"])]))
-        .unwrap();
+    let mut plan = of(vec![step("a", &[])]);
+    plan.limits.minutes = Some(60);
+    h.plan(NOW, plan).unwrap();
     h.turn(NOW);
-    h.node.quiet.borrow_mut().insert("t/a".into(), STALL_MS - 1);
-    assert!(h.turn(NOW + 1).1.is_empty());
-    h.node.quiet.borrow_mut().insert("t/a".into(), STALL_MS);
-    let later = NOW + STALL_MS;
-    assert_eq!(h.turn(later).1, words(&["a"]));
-    let a = h.step("a");
-    assert_eq!(a.at, At::Failed);
-    let d = h.desk(later);
-    let told = d.to_tell().unwrap();
-    assert_eq!(told.len(), 1);
-    assert_eq!((&*told[0].to, &*told[0].step), ("w1:p1", "t/a"));
-    assert!(told[0].what.contains("Another way is needed"));
-    d.was_told(&told[0]);
-    assert!(d.to_tell().unwrap().is_empty());
-    // It is told, not mended.
-    assert!(h.turn(later + 60 * MIN).0.is_empty());
-    assert!(h.step("b").wait.unwrap().what.contains("a is failed"));
-    // Its owner lets it try once more.
-    h.node.quiet.borrow_mut().clear();
-    let over = crate::task::Handover {
-        id: "t/a".into(),
-        rev: a.rev,
-        to: None,
-        why: "try the other tool".into(),
+    let told = |now: u64| {
+        let d = h.desk(now);
+        let told = d.to_tell(&h.node).unwrap();
+        told.iter().for_each(|t| d.was_told(t));
+        told
     };
-    d.handover(&over, &main()).unwrap();
-    assert_eq!(h.turn(later + 61 * MIN).0, words(&["a"]));
+    let quiet = |ms| h.node.quiet.borrow_mut().insert("t/a".into(), ms);
+    quiet(STALL_MS - 1);
+    assert!(told(NOW + STALL_MS).is_empty());
+    quiet(STALL_MS);
+    let later = NOW + STALL_MS;
+    let one = told(later);
+    assert_eq!(one.len(), 1);
+    assert_eq!((&*one[0].to, &*one[0].step), ("w1:p1", "t/a"));
+    assert!(one[0].event.ends_with("/quiet") && one[0].what.contains("15 min"));
+    quiet(2 * STALL_MS);
+    assert!(told(later + STALL_MS).is_empty());
+    assert!(h.turn(later + STALL_MS).1.is_empty());
+    assert_eq!(h.step("a").at, At::Running);
+    // Only its limit ends it.
+    assert_eq!(h.turn(NOW + 60 * MIN).1, words(&["a"]));
+    assert_eq!(h.step("a").wait.unwrap().on, On::Limit);
 }
 
 #[test]
@@ -432,7 +428,7 @@ fn a_step_that_is_held_again_and_again_is_told_once_an_attempt() {
         t.moved_ms = at;
         h.tasks.put(&t).unwrap();
         let d = h.desk(at);
-        let told = d.to_tell().unwrap();
+        let told = d.to_tell(&h.node).unwrap();
         told.iter().for_each(|t| d.was_told(t));
         told.len()
     };
@@ -472,7 +468,7 @@ fn a_reviewer_that_is_given_up_leaves_the_word_to_the_owner() {
     h.turn(NOW + 3);
     let build = h.step("build");
     assert_eq!((build.at, build.wait.unwrap().on), (At::Held, On::User));
-    let told = h.desk(NOW + 3).to_tell().unwrap();
+    let told = h.desk(NOW + 3).to_tell(&h.node).unwrap();
     assert!(told.iter().any(|t| t.step == "t/build"), "{told:?}");
     h.done(NOW + 4, "build");
     assert_eq!(h.step("build").at, At::Done);
