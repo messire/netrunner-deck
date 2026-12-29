@@ -103,6 +103,11 @@ pub trait Host: Send + Sync + 'static {
         let _ = starting;
         self.may_ask()
     }
+    /// Is there a place for one more worker of any provider, beside `starting`
+    /// on their way? `Err`: how many there are.
+    fn place(&self, starting: usize) -> Result<(), u32> {
+        self.may_ask_beside(starting).map_err(|_| 0)
+    }
     /// How busy this node is.
     fn load(&self) -> load::Load {
         // What a test finds does not depend on what else this machine does.
@@ -316,6 +321,8 @@ pub struct Engine {
     pub(crate) ledger: Ledger,
     pub(crate) hold_key: hold::Key,
     pub(crate) load: load::Gate,
+    /// The places tasks took beside the bots (`turn::Room`).
+    pub(crate) places: crate::room::Places,
     bots: Mutex<BTreeMap<String, Live>>,
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
@@ -552,6 +559,7 @@ impl Engine {
             archive: Mutex::new(archive),
             resting_ms: AtomicU64::new(0),
             load: load::Gate::default(),
+            places: Default::default(),
             owner: owner.into(),
             ledger,
             hold_key: hold::Key::open(&root)?,

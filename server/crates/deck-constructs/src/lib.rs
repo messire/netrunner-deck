@@ -20,6 +20,7 @@ pub mod postmortem;
 pub mod queue;
 pub mod relay;
 pub mod release;
+mod room;
 pub mod run;
 pub mod runs;
 pub mod said;

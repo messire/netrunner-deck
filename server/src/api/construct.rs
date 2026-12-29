@@ -194,6 +194,11 @@ impl Host for Server {
         })
     }
 
+    fn place(&self, starting: usize) -> Result<(), u32> {
+        crate::api::agent::worker_slot(starting)
+            .map_err(|_| crate::api::orchestra::store().limits().workers.unwrap_or(0))
+    }
+
     fn ask(
         &self,
         system: &str,

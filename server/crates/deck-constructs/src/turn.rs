@@ -98,6 +98,11 @@ pub enum Full {
 /// they do not each fill it. A place is taken until [`Room::leave`].
 pub trait Room: Send + Sync {
     fn enter(&self, want: &Want, now: u64) -> Result<(), Full>;
+    /// Its session is there and counts by itself from now on. Also after a
+    /// restart of the server, for what went on meanwhile: nothing is refused.
+    fn began(&self, want: &Want) {
+        let _ = want;
+    }
     fn leave(&self, who: &str);
 }
 
