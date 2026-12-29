@@ -5,7 +5,7 @@
 use serde_json::{json, Value};
 
 pub const USAGE: &str = "usage: deck-server work <command> [--json]
-  start --title T [--key K] [--worktree] [--cwd DIR] [--model M] TASK|-
+  start --title T [--key K] [--worktree] [--cwd DIR] [--provider P] [--model M] TASK|-
                                                     open a session, TASK as its first message, T its name for the
                                                     user: 1-3 words, by meaning, in the language of the request
                                                     (--same-title: no context tells it from an open one);
@@ -42,6 +42,7 @@ pub struct Args {
     pub cwd: Option<String>,
     pub title: Option<String>,
     pub model: Option<String>,
+    pub provider: Option<String>,
     pub key: Option<String>,
     pub worktree: bool,
     pub same_title: bool,
@@ -76,6 +77,7 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--cwd" => out.cwd = Some(value()?),
             "--title" => out.title = Some(value()?),
             "--model" => out.model = Some(value()?),
+            "--provider" => out.provider = Some(value()?),
             "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
             "--worktree" => out.worktree = true,
             "--same-title" => out.same_title = true,

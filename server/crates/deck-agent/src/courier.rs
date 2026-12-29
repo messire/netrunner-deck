@@ -56,7 +56,7 @@ impl Order {
                 Op::Restart => Kind::Restart,
                 Op::Leave { .. } => Kind::Leave,
                 Op::Interrupt => Kind::Interrupt,
-                Op::Note { .. } => Kind::AtOnce,
+                Op::Note { .. } | Op::Attempt { .. } => Kind::AtOnce,
                 Op::Send { .. } | Op::Set { .. } | Op::Resume { .. } | Op::Rewind { .. } => {
                     Kind::Lasting
                 }

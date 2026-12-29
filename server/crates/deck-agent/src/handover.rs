@@ -32,6 +32,8 @@ pub struct Message {
     pub go_on: Option<u32>,
     /// The user interrupted it before its turn had begun.
     pub stopped: bool,
+    /// No `claude` was allowed to have it yet.
+    pub held: bool,
 }
 
 /// The end of the newest turn: which event of which host it was.
@@ -56,6 +58,8 @@ pub struct Left {
     pub open: bool,
     pub model: Option<String>,
     pub mode: Option<String>,
+    /// Whose program it was, if not Claude's.
+    pub provider: Option<String>,
 }
 
 /// What became of the turn when its `claude` was stopped.
@@ -201,6 +205,7 @@ impl Left {
         self.open |= before.open;
         self.model = self.model.or(before.model);
         self.mode = self.mode.or(before.mode);
+        self.provider = self.provider.or(before.provider);
         self
     }
 
@@ -294,6 +299,9 @@ impl Left {
                 if m.stopped {
                     v["stopped"] = json!(true);
                 }
+                if m.held {
+                    v["held"] = json!(true);
+                }
                 v
             })
             .collect();
@@ -303,7 +311,12 @@ impl Left {
             let last = json!({ "epoch": l.epoch, "seq": l.seq, "msg": l.msg });
             more.insert("last".into(), last);
         }
-        for (key, text) in [("model", &self.model), ("mode", &self.mode)] {
+        let more_of_it = [
+            ("model", &self.model),
+            ("mode", &self.mode),
+            ("provider", &self.provider),
+        ];
+        for (key, text) in more_of_it {
             if let Some(text) = text {
                 more.insert(key.into(), json!(text));
             }
@@ -328,6 +341,7 @@ impl Left {
                 at: string(m, "at"),
                 go_on: m["go_on"].as_u64().map(|n| n as u32),
                 stopped: m["stopped"] == true,
+                held: m["held"] == true,
             })
         });
         let messages = messages.collect();
@@ -347,6 +361,7 @@ impl Left {
             open: v["open"] == true,
             model: string(&v, "model"),
             mode: string(&v, "mode"),
+            provider: string(&v, "provider"),
         })
     }
 }
@@ -680,6 +695,19 @@ mod tests {
         assert_eq!(origin(&result), None);
         let runs = tracker(&[json!({ "type": "assistant" })]);
         assert_eq!(Last::of(Some((9, result)), "1-1", &runs), None);
+    }
+
+    #[test]
+    fn only_another_provider_than_claude_is_named() {
+        let mut l = left("s", &["a"]);
+        assert!(l.to_json().get("provider").is_none());
+        l.provider = Some("demo".into());
+        let read = Left::from_json(&l.to_json().to_string()).unwrap();
+        assert_eq!(read, l);
+        assert_eq!(
+            left("s", &[]).after(Some(l)).provider.as_deref(),
+            Some("demo")
+        );
     }
 
     #[test]

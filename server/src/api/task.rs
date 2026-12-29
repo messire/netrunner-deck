@@ -7,7 +7,7 @@
 //! says `"tasks": true`.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use deck_accounts::provider_accounts as accounts;
 use deck_agent::provider::{self as provider, catalog};
@@ -19,7 +19,9 @@ use deck_work::files::FileTasks;
 use deck_work::plan::Plan;
 use deck_work::policy::{Policy, What, Who};
 use deck_work::route::{self, Candidate, Choice};
-use deck_work::task::{Attempt, EffectSaid, Handover, List, Note, Open, RoleRef, Task, Tasks};
+use deck_work::task::{
+    Attempt, EffectSaid, Fence, Handover, List, Note, Open, RoleRef, Task, Tasks,
+};
 use deck_work::tree::{Left, Tree};
 use deck_work::wait::{self, Hands, Node, Rests};
 use serde::de::DeserializeOwned;
@@ -43,7 +45,7 @@ fn on() -> bool {
 
 /// The tasks of this server. An error is said each time and tried again.
 fn files() -> Result<&'static FileTasks, Refused> {
-    static FILES: OnceLock<FileTasks> = OnceLock::new();
+    static FILES: OnceLock<Arc<FileTasks>> = OnceLock::new();
     if let Some(files) = FILES.get() {
         return Ok(files);
     }
@@ -52,7 +54,10 @@ fn files() -> Result<&'static FileTasks, Refused> {
     for (path, why) in files.broken() {
         tracing::warn!(path = %path.display(), %why, "a task that cannot be read");
     }
-    Ok(FILES.get_or_init(|| files))
+    let files = FILES.get_or_init(|| Arc::new(files));
+    // Their rules limit what their attempts do.
+    super::policy::tasks_are(files.clone());
+    Ok(files)
 }
 
 /// One change at a time: what is read stays true until it is written.
@@ -97,9 +102,8 @@ pub(crate) fn open_ids() -> Option<std::collections::HashSet<String>> {
     Some(all.map(|t| t.id).collect())
 }
 
-/// Until `api/policy.rs` reads the file: there is none, and nothing is limited.
 fn policy() -> &'static dyn Policy {
-    &deck_work::fake::Allows
+    &super::policy::Now
 }
 
 fn read<T: DeserializeOwned>(params: &Value) -> Result<T, Refused> {
@@ -188,8 +192,57 @@ fn open(params: &Value, by: &By) -> Result<Task, Refused> {
     // It asks the registry: before anything is locked.
     let first = o.here.then(|| here(by.pane.as_deref())).transpose()?;
     let class = o.cwd.as_deref().and_then(|c| policy().class_of(c));
+    let task = {
+        let _alone = alone();
+        desk()?.open(&o, by, first, class, None)?
+    };
+    if let Some(a) = task.attempt.as_ref().filter(|a| a.unmarked) {
+        // Once it is idle its program starts again, under a mark.
+        let _ = super::construct::ask_self("deck.agent.restart", json!({ "pane_id": a.pane }));
+    }
+    Ok(task)
+}
+
+/// The attempts of before may call something as soon as the server is up.
+pub(crate) fn start() {
+    if let (true, Err((_, why))) = (on(), files()) {
+        tracing::warn!(%why, "the tasks cannot be read");
+    }
+}
+
+/// The open task that `pane` works on, for its host, which is about to start
+/// its program: one that had no mark has one from now on.
+pub(crate) fn of_pane(pane: &str) -> Result<Option<(String, Attempt)>, Refused> {
+    if !on() {
+        return Ok(None);
+    }
     let _alone = alone();
-    desk()?.open(&o, by, first, class, None)
+    let desk = desk()?;
+    let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+    let its = |t: &Task| {
+        t.attempt
+            .as_ref()
+            .filter(|a| a.pane == pane)
+            .map(|a| a.since_ms)
+    };
+    let open = all.into_iter().filter(|t| !t.at.over());
+    let Some(mut task) = open.filter(|t| its(t).is_some()).max_by_key(its) else {
+        return Ok(None);
+    };
+    let bare = |a: &&mut Attempt| a.unmarked && a.ended_ms.is_none();
+    if let Some(a) = task.attempt.as_mut().filter(bare) {
+        (a.unmarked, a.token) = (false, Fence::new());
+        task = desk.put(&task)?;
+    }
+    Ok(task.attempt.map(|a| (task.id, a)))
+}
+
+/// The pane that works on the task above. (Not locked: it is asked for while
+/// the tasks are.)
+pub(crate) fn pane_above(task: &Task) -> Option<String> {
+    let above = files().ok()?.get(task.parent.as_ref()?).ok()?;
+    let a = above.attempt.filter(|a| a.ended_ms.is_none())?;
+    Some(a.pane).filter(|p| !p.is_empty())
 }
 
 // ---- whose turn it is ----
@@ -342,7 +395,9 @@ impl Node for Here {
 
     fn pane(&self, task: &Task) -> Result<String, String> {
         match (&task.attempt, HANDS.get()) {
-            (Some(a), _) if !a.pane.is_empty() => Ok(a.pane.clone()),
+            (Some(a), _) if !a.pane.is_empty() && !super::agent::pane_gone(&a.pane) => {
+                Ok(a.pane.clone())
+            }
             (_, Some(hands)) => hands.pane(task),
             _ => Err("nobody starts programs here".into()),
         }
@@ -373,6 +428,9 @@ pub(crate) fn look(engine: &Engine) {
         }
         *last = now;
     }
+    if let Err((_, why)) = closed(*hands) {
+        tracing::warn!(%why, "attempts without a pane");
+    }
     let begun = {
         let _alone = alone();
         desk().and_then(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
@@ -398,13 +456,52 @@ pub(crate) fn look(engine: &Engine) {
             }
             Err(why) => {
                 tracing::warn!(task = %task.id, %why, "an attempt did not start");
-                stopped(&task.id, n, "lost", None)
+                let pane = task.attempt.as_ref().map_or("", |a| &a.pane);
+                match super::agent::pane_gone(pane) {
+                    // That says nothing about who was to work there.
+                    true => cut(&task.id, n),
+                    false => stopped(&task.id, n, "lost", None),
+                }
             }
         };
         if let Err((_, why)) = done {
             tracing::warn!(task = %task.id, %why, "an attempt");
         }
     }
+}
+
+fn cut(id: &str, n: u32) -> Result<(), Refused> {
+    let _alone = alone();
+    desk()?.cut(id, n, "its tab was closed", None).map(drop)
+}
+
+/// Attempts whose tab was closed do not work any more, and give their place
+/// back. Seen twice: a server that just started may not have all its panes.
+fn closed(hands: &dyn Hands) -> Result<(), Refused> {
+    static GONE: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+    let all = {
+        let _alone = alone();
+        let all = desk()?.tasks.all();
+        all.map_err(deck_work::desk::refused)?
+    };
+    let works = |t: &Task| {
+        let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
+        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
+        (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
+    };
+    let now: Vec<_> = all.iter().filter_map(works).collect();
+    let before = {
+        let mut gone = GONE.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *gone, now.clone())
+    };
+    for t in &all {
+        let its = |(id, _): &&(String, u32)| *id == t.id;
+        if let Some((id, n)) = now.iter().find(its).filter(|g| before.contains(g)) {
+            cut(id, *n)?;
+            hands.end(t);
+        }
+    }
+    Ok(())
 }
 
 /// Whoever made a plan hears of its steps the way they hear of their workers.
