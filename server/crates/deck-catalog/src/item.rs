@@ -51,6 +51,9 @@ pub struct Item {
     /// they are for every task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub taken: Vec<u32>,
+    /// Of a learned item.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tried: Option<crate::check::Tests>,
 }
 
 pub const USES_KEPT: usize = 5;

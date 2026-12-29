@@ -24,6 +24,14 @@ pub struct Tried {
     pub at_ms: u64,
 }
 
+/// The last time a version was tried.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Tests {
+    pub version: u32,
+    pub cases: Vec<Tried>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Ran {
     Ended {
