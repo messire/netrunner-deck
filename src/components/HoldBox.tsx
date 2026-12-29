@@ -34,7 +34,7 @@ export function HoldBox(p: { hold: TaskHold; of: Pick<PlacedTask, "node" | "node
       await p.store.answer(p.of.node, p.hold, { answer, ...(words() && answer !== "later" ? { text: words() } : {}), ...(until_ms === undefined ? {} : { until_ms }) });
       if (answer !== "later") p.drafts.delete(key());
       p.onClose();
-    } catch (e) { if (/\bconflict\b/.test(String(e))) setRefused("changed"); else setError(plain(e)); setBusy(false); }
+    } catch (e) { if (/\b(conflict|stale)\b/.test(String(e))) setRefused("changed"); else if (/\balready_answered\b/.test(String(e))) setRefused("gone"); else setError(plain(e)); setBusy(false); }
   };
   const Fact = (q: { k: string; v: string | null | undefined }) => <Show when={q.v}><dt>{q.k}</dt><dd>{q.v}</dd></Show>;
   const call = () => p.hold.kind === "call";

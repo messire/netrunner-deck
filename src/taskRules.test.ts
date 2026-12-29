@@ -3,7 +3,8 @@ import holdsSample from "../server/fixtures/orch/deck.task.holds.json";
 import listSample from "../server/fixtures/orch/deck.task.list.json";
 import policySample from "../server/fixtures/orch/deck.policy.get.json";
 import showSample from "../server/fixtures/orch/deck.task.show.json";
-import { choiceText, holdBlock, placedTasks, recoveryOf, ruleLines, rulesAt, standsText, taskNews, taskNote, type TaskNode } from "./taskRules";
+import { choiceText, holdBlock, isNarrowed, isOpenEffect, placedTasks, recoveryOf, ruleLines, rulesAt, standsText, taskNews, taskNote, type TaskNode } from "./taskRules";
+import { wording } from "./lexicon/copy";
 import type { PolicyFile, Task, TaskHold, TaskShort } from "./tasks";
 
 const tasks = listSample.result.tasks as TaskShort[], holds = holdsSample.result.holds as unknown as TaskHold[], shown = showSample.result.task as unknown as Task;
@@ -67,6 +68,15 @@ describe("a task that changes hands", () => {
     expect(choiceText(shown.switches[0].from, names)).toBe("Claude Code · opus · an identity without a name");
   });
 });
+
+it("asks how something ended only when nobody can still see it end", () => {
+  const e = (state: "begun" | "unknown" | "done", attempt: string) => ({ state, attempt: `${ROOT}/${attempt}` }), at = shown.attempt!;
+  expect([e("begun", "a2"), e("begun", "a1"), e("unknown", "a2"), e("done", "a1")].map((x) => isOpenEffect(x, shown))).toEqual([false, true, true, false]);
+  expect(isOpenEffect(e("begun", "a2"), { ...shown, attempt: { ...at, ended_ms: 1 } })).toBe(true);
+  expect(isOpenEffect(e("begun", "a2"), { ...shown, at: "cancelled" })).toBe(true);
+});
+it("a class or a task above narrows it", () => expect([isNarrowed({ class: null, parent: null }), isNarrowed({ class: "private", parent: null }), isNarrowed({ class: null, parent: ROOT })]).toEqual([false, true, true]));
+it("a stop without a reason ends with no colon", () => expect(wording.work.stopped("X", "")).toBe("X stopped"));
 
 describe("the rules of a folder", () => {
   const file = policySample.result.file as PolicyFile;

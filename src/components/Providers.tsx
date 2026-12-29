@@ -3,7 +3,7 @@ import { plain, span } from "../constructs";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
-import { limitText, shortCount } from "../orch";
+import { limitText, shortCount, unknownAbilities } from "../orch";
 import { createPart, orch } from "../orchPart";
 import type { Ability, Billing, Provider, ProviderAccount, ProviderAccounts, ProviderList } from "../providers";
 import { Badge, Button, Notice, QuotaBar, Switch, createArmed, type BadgeTone } from "../ui";
@@ -40,8 +40,11 @@ export default function Providers(p: { node: string; name: string }) {
 
   /** One word for the state of its program; the reason stands under it. */
   const stateOf = (x: Provider): [string, BadgeTone] => (!x.installed ? [w().notInstalled, "neutral"] : x.support.is === "no" ? [w().notUsable, "warning"] : !x.enabled ? [w().off, "neutral"]
-    : x.signed_in.is === "yes" ? [w().ready, "success"] : x.signed_in.is === "no" ? [w().signedOut, "warning"] : [lexicon.states.unknown, "neutral"]);
+    : x.support.is === "unknown" ? [lexicon.states.unknown, "neutral"] : x.signed_in.is === "yes" ? [w().ready, "success"] : x.signed_in.is === "no" ? [w().signedOut, "warning"] : [lexicon.states.unknown, "neutral"]);
   const cannot = (x: Provider) => (Object.entries(x.can) as [Ability, NonNullable<Provider["can"][Ability]>][]).flatMap(([k, a]) => (a.is === "no" ? [`${w().abilities[k] ?? k}: ${a.why}`] : []));
+
+  /** What nobody said of it, or it said it does not know: neither a yes nor a no. */
+  const notKnown = (x: Provider) => unknownAbilities(x.can, Object.keys(w().abilities)).map((k) => w().abilities[k] ?? k);
 
   const Account = (q: { a: ProviderAccount }) => (
     <li class="pv-acc" data-account={q.a.id}>
@@ -89,6 +92,7 @@ export default function Providers(p: { node: string; name: string }) {
                 <dt>{w().pays}</dt><dd>{w().billing[x.billing]}<Show when={x.billing_why}>{(t) => <> · {t()}</>}</Show></dd>
                 <dt>{w().models}</dt><dd><Show when={x.models.length} fallback={w().noModels}><ul class="ct-lines"><For each={x.models}>{(m) => <li>{m.title}{[m.usual && w().usual, m.context && w().context(shortCount(m.context)), !m.images && w().noImages].filter(Boolean).map((t) => ` · ${t}`).join("")}</li>}</For></ul></Show></dd>
                 <Show when={cannot(x).length}><dt>{w().cannot}</dt><dd><ul class="ct-lines"><For each={cannot(x)}>{(t) => <li>{t}</li>}</For></ul></dd></Show>
+                <Show when={notKnown(x).length}><dt>{w().notKnown}</dt><dd>{notKnown(x).join(", ")}</dd></Show>
               </dl>
             </Show>
             <ul class="pv-accs"><For each={accounts().filter((a) => a.provider === x.id)}>{(a) => <Account a={a} />}</For></ul>

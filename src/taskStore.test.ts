@@ -31,6 +31,17 @@ describe("the tasks of every node (#142)", () => {
     expect(x.asked.filter((q) => q === "b task.list")).toHaveLength(2);
     x.dispose();
   });
+  it("a node that never answered is named as not known, until it says something", async () => {
+    let mute = true;
+    const x = start((n, m) => { if (n === "b" && mute) throw new Error("no answer within 20s"); return n === "b" ? unknown() : sample(n, m); });
+    await settle();
+    expect([x.store.nodes().map((n) => n.id), x.store.unheard().map((n) => n.id)]).toEqual([["a"], ["b"]]);
+    mute = false; await vi.advanceTimersByTimeAsync(4000);
+    expect(x.store.unheard()).toEqual([]);
+    mute = true; await vi.advanceTimersByTimeAsync(64_000);
+    expect(x.store.unheard()).toEqual([]);
+    x.dispose();
+  });
   it("a node that has them switched off later loses its part", async () => {
     let off = false;
     const x = start((n, m) => (off || n === "b" ? unknown() : sample(n, m)));

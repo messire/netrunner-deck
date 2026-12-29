@@ -53,6 +53,7 @@ export default function Tasks(p: { store: Store; /** The shown run. */ pane?: st
       <div class="hk-list ct-list">
         <Show when={missing()}><Notice tone="warning"><span role="alert">{w().notHere}</span></Notice></Show>
         <For each={lost()}>{(n) => <Notice tone="warning"><span role="alert">{n.name}: {w().stale(n.error!)}</span></Notice>}</For>
+        <For each={p.store.unheard()}>{(n) => <Notice tone="warning"><span role="alert">{n.name}: {w().noAnswer(n.why)}</span></Notice>}</For>
         <Show when={!all().length}><div class="hk-empty">▞ {w().none}<br />{w().noneHint}</div></Show>
         <For each={TASK_GROUPS.filter((g) => roots(g) > 0)}>{(g) => (
           <section class="ct-group" aria-label={w().groups[g]} data-group={g}>

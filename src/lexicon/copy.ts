@@ -367,7 +367,7 @@ export function buildWording(t: Terms) {
       ready: "READY", off: "OFF", notInstalled: "NOT INSTALLED", notUsable: "NOT USABLE", signedOut: "SIGNED OUT",
       installHint: (version: string | null) => `Install its program on the machine of this ${node}${version ? `, version ${version} or newer` : ""}.`,
       use: (title: string, name: string) => `use ${title} on ${name}`,
-      pays: "PAID BY", models: "MODELS", cannot: "CANNOT",
+      pays: "PAID BY", models: "MODELS", cannot: "CANNOT", notKnown: "NOT KNOWN IF IT CAN",
       billing: { confirmed: "SUBSCRIPTION", local: "COSTS NOTHING", unknown: "NOT KNOWN", refused: "MAY COST EXTRA" } as Record<"confirmed" | "local" | "unknown" | "refused", string>,
       billingHint: {
         confirmed: "work may start by itself", local: "work may start by itself",
@@ -387,7 +387,7 @@ export function buildWording(t: Terms) {
         title: (name: string) => `SIGN IN TO ${name.toUpperCase()}`,
         intro: (name: string) => `The program of ${name} signs in on that machine and keeps it there. Deck sees no password.`,
         go: "SIGN IN", starting: "ONE MOMENT…", page: "The page opened in your browser. Sign in there; Deck goes on by itself.", code: "The page opened in your browser. Enter this code there; Deck goes on by itself.",
-        copyCode: "COPY CODE", copyLink: "COPY ADDRESS", waiting: "open until you finish there", expired: "The time for this ran out. Start again.", failed: "The sign-in did not finish.",
+        copyCode: "COPY CODE", copyLink: "COPY ADDRESS", waiting: "open until you finish there", lost: (why: string) => `No contact. The sign-in goes on there, Deck asks again: ${why}`, expired: "The time for this ran out. Start again.", failed: "The sign-in did not finish.",
       },
     },
 
@@ -796,7 +796,7 @@ export function buildWording(t: Terms) {
       settleHint: "It began, and nobody saw how it ended. Look there, then say what you found.", settleProof: "What you saw, and where",
       there: "IT IS THERE", notThere: "IT IS NOT THERE",
       // How it comes back after a break.
-      recovery: "HOW IT GOES ON", stopped: (who: string, why: string) => `${who} stopped: ${why}`,
+      recovery: "HOW IT GOES ON", stopped: (who: string, why: string) => `${who} stopped${why && `: ${why}`}`,
       whys: { limit: `${quota} used up`, network: "no network", overloaded: "too busy", auth: "signed out", denied: "not allowed any more" } as Record<string, string>,
       choosing: "Someone else is chosen", chosen: (who: string) => `Chosen: ${who}`, taking: "It takes over the work", going: "It goes on",
       goal: "GOAL", result: "RESULT", next: "NEXT", accept: "DONE WHEN", inParts: "PARTS",
@@ -815,6 +815,7 @@ export function buildWording(t: Terms) {
       allowed: "THE FOLDER ALLOWS", prefers: "THE ROLE PREFERS", prefersHint: "In this order, among what is allowed.", prefersNone: "nothing in particular", noRole: "It has no role.",
       levels: { node: `THIS ${entities.node.one}`, project: "FOLDER", task: `THIS ${entities.task.one}` } as Record<"node" | "project" | "task", string>,
       notLimited: "Not limited: there are no rules.", notLimitedHere: "The rules say nothing about this folder.", brokenRules: (why: string) => `The rules cannot be read, so all they may limit is refused: ${why}`,
+      parentRules: `The rules of the ${task} it is a part of hold too.`,
       byWorkspace: "There are rules by workspace too; they may narrow it further.",
       notCovered: "Not covered: a command that hides what it does in a script, an encoded path, a person who copies.",
       rules: {

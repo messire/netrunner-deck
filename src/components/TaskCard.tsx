@@ -6,12 +6,13 @@ import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { createPart, orch } from "../orchPart";
 import type { ProviderAccounts, ProviderList } from "../providers";
-import { choiceText, holdsOf, isOpenEffect, isOver, proofText, recoveryOf, ruleLines, rulesAt, standsText, stuckOn, targetText, type Names, type PlacedTask } from "../taskRules";
+import { choiceText, holdsOf, isNarrowed, isOpenEffect, isOver, proofText, recoveryOf, ruleLines, rulesAt, standsText, stuckOn, targetText, type Names, type PlacedTask } from "../taskRules";
 import type { Tasks } from "../taskStore";
 import type { Choice, Handover, PolicyShown, Routed, Task, TaskHold, TaskKit, TaskShort, TaskShow } from "../tasks";
 import { tagId } from "../servers";
 import { Badge, Button, ChoiceGroup, Dialog, Notice, createArmed, type BadgeTone } from "../ui";
 import type { CatalogPick } from "./CatalogView";
+import { Lost } from "./OrchParts";
 
 type Page = "now" | "work" | "means";
 const PAGES: readonly Page[] = ["now", "work", "means"];
@@ -63,7 +64,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
     const steps = () => { const r = recovery()!; const at = ["choosing", "starting", "going"].indexOf(r.step); return [
       { text: w().stopped(who(r.from), whyText(r.why)), is: "done" }, { text: r.to ? w().chosen(who(r.to)) : w().choosing, is: at > 0 ? "done" : "now" },
       { text: w().taking, is: at > 1 ? "done" : at === 1 ? "now" : "next" }, { text: w().going, is: at > 1 ? "done" : "next" }]; };
-    const open = () => effects().filter((e) => isOpenEffect(e) && q.t.effects_open.includes(e.id));
+    const open = () => effects().filter((e) => isOpenEffect(e, q.t) && q.t.effects_open.includes(e.id));
     const stuck = () => stuckOn(p.x.t, holds()) && !open().length;
     return (
       <>
@@ -97,6 +98,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
             <Fact k={w().attempt}>{a().n} · {time(a().since_ms)}</Fact>
           </>}</Show>
           <Show when={w().limitsOf(q.t.limits.minutes, q.t.limits.attempts, q.t.limits.workers, q.t.limits.tokens)}>{(l) => <Fact k={w().limits}>{l()}</Fact>}</Show>
+          <Show when={p.x.t.class}>{(c) => <Fact k={w().rules.data}>{c()}</Fact>}</Show>
           <Fact k={w().node}>{p.x.nodeName}</Fact>
           <Fact k={w().folder}>{q.t.cwd}</Fact>
           <Show when={q.t.worktree}>{(t) => <Fact k={w().files}>{t()}</Fact>}</Show>
@@ -129,7 +131,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
       </Show>
       <Show when={q.t.effects.length}>
         <Part title={w().effects}><ul class="ct-log"><For each={q.t.effects}>{(e) => (
-          <li classList={{ "is-hold": isOpenEffect(e) }}><b>{w().effectKinds[e.kind] ?? e.kind}</b> {targetText(e.target) || e.tool} <Badge size="compact" tone={e.state === "done" ? "success" : isOpenEffect(e) ? "warning" : "neutral"}>{w().effectStates[e.state]}</Badge> <span class="micro">{time(e.at_ms)}</span><Show when={e.proof}>{(t) => <p class="micro">{t()}</p>}</Show></li>
+          <li classList={{ "is-hold": isOpenEffect(e, q.t) }}><b>{w().effectKinds[e.kind] ?? e.kind}</b> {targetText(e.target) || e.tool} <Badge size="compact" tone={e.state === "done" ? "success" : isOpenEffect(e, q.t) ? "warning" : "neutral"}>{w().effectStates[e.state]}</Badge> <span class="micro">{time(e.at_ms)}</span><Show when={e.proof}>{(t) => <p class="micro">{t()}</p>}</Show></li>
         )}</For></ul></Part>
       </Show>
       <Show when={q.t.switches.length}>
@@ -144,12 +146,13 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
     const needs = () => roleShow.data()?.resolved.role;
     return (
       <>
-        <Show when={route.data()}>{(r) => (
-          <Part title={w().route}>
+        <Show when={route.data() || route.part().is === "lost"}><Part title={w().route}>
+          <Lost part={route.part()} />
+          <Show when={route.data()}>{(r) => <>
             <p class="ct-text"><Badge size="compact" tone={r().way === "pick" ? "success" : "warning"}>{w().ways[r().way]}</Badge> {[r().way === "pick" && who((r() as Extract<Routed, { way: "pick" }>).choice), ...r().why].filter(Boolean).join(" · ")}</p>
             <Show when={r().rejected.length}><p class="micro">{w().notThem}</p><ul class="ct-log"><For each={r().rejected}>{(x) => <li>{who(x.choice)}<p class="micro">{x.why}</p></li>}</For></ul></Show>
-          </Part>
-        )}</Show>
+          </>}</Show>
+        </Part></Show>
         <Show when={!isOver(q.t)}>
           <Part title={w().hand}>
             <p class="micro">{w().handHint}</p>
@@ -158,34 +161,38 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
               <For each={route.data() ? offered(route.data()!) : []}>{(c) => <Button size="compact" disabled={off()} onClick={() => hand(c)}>{w().handTo(who(c))}</Button>}</For></div>
           </Part>
         </Show>
-        <Show when={policy.data()}>{(s) => (
-          <Part title={w().allowed}>
+        <Show when={policy.data() || policy.part().is === "lost" || isNarrowed(p.x.t)}><Part title={w().allowed}>
+          <Show when={p.x.t.class}>{(c) => <dl class="ct-facts"><Fact k={w().rules.data}>{c()}</Fact></dl>}</Show>
+          <Show when={p.x.t.parent}>{(id) => <p class="ct-text"><button type="button" class="tk-link" onClick={() => p.onTask(id())}>{w().parentRules}</button></p>}</Show>
+          <Lost part={policy.part()} />
+          <Show when={policy.data()}>{(s) => <>
             <Show when={s().state !== "broken"} fallback={<Notice tone="warning">{w().brokenRules(s().why ?? "")}</Notice>}>
-              <Show when={levels().length} fallback={<p class="ct-text">{s().state === "none" ? w().notLimited : w().notLimitedHere}</p>}>
+              <Show when={levels().length} fallback={<Show when={s().state !== "none" || !isNarrowed(p.x.t)}><p class="ct-text">{s().state === "none" ? w().notLimited : w().notLimitedHere}</p></Show>}>
                 <For each={levels()}>{(l) => <div class="tk-level"><span class="micro">{[w().levels[l.level], l.name].filter(Boolean).join(" · ")}</span><dl class="ct-facts"><For each={ruleLines(l.rules, names())}>{([k, v]) => <Fact k={k}>{v}</Fact>}</For></dl></div>}</For>
               </Show>
               <Show when={Object.keys(s().file?.workspaces ?? {}).length}><p class="micro">{w().byWorkspace}</p></Show>
-              <Show when={levels().length}><p class="micro">{w().notCovered}</p></Show>
+              <Show when={levels().length || isNarrowed(p.x.t)}><p class="micro">{w().notCovered}</p></Show>
             </Show>
-          </Part>
-        )}</Show>
+          </>}</Show>
+        </Part></Show>
         <Show when={!role() || roleShow.part().is !== "absent"}>
           <Part title={w().prefers}>
             <Show when={role()} fallback={<p class="ct-text">{w().noRole}</p>}>{(r) => <>
               <p class="micro"><RoleName r={r()} /></p>
               <Show when={needs()}>{(n) => <Show when={n().prefer.length} fallback={<p class="ct-text">{w().prefersNone}</p>}><ol class="tk-prefer"><For each={n().prefer}>{(x) => <li>{x}</li>}</For></ol><p class="micro">{w().prefersHint}</p></Show>}</Show>
-              <Show when={(() => { const x = roleShow.part(); return x.is === "lost" ? x.why : null; })()}>{(e) => <p class="micro">{e()}</p>}</Show>
+              <Lost part={roleShow.part()} />
             </>}</Show>
           </Part>
         </Show>
-        <Show when={kit.data()}>{(k) => (
-          <Part title={w().kit}>
+        <Show when={kit.data() || kit.part().is === "lost"}><Part title={w().kit}>
+          <Lost part={kit.part()} />
+          <Show when={kit.data()}>{(k) => <>
             <Show when={k().kit} fallback={<p class="ct-text">{w().kitNone}</p>}>{(x) => <>
               <ul class="ct-lines"><For each={x().items}>{(i) => <li><button type="button" class="tk-link" onClick={() => p.onItem({ mode: "index", node: node(), id: i.id })}>{i.id}</button><Show when={i.instead_of}>{(o) => <span class="micro"> · {w().insteadOf(o())}</span>}</Show></li>}</For></ul>
               <Show when={x().missing.length}><p class="micro">{w().kitMissing}</p><ul class="ct-log"><For each={x().missing}>{(m) => <li class="is-hold">{m.id}<p class="micro">{m.why}</p></li>}</For></ul></Show>
             </>}</Show>
-          </Part>
-        )}</Show>
+          </>}</Show>
+        </Part></Show>
       </>
     );
   };
@@ -202,7 +209,7 @@ export default function TaskCard(p: { x: PlacedTask; store: Tasks; now: number; 
       <ChoiceGroup size="compact" label={w().tabs.label} value={page()} onChange={setPage} items={PAGES.map((x) => ({ id: x, get label() { return w().tabs[x]; } }))} />
       <div class="ct-body" data-page={page()}>
         <p class="ct-text ct-now"><Badge tone={AT_TONE[p.x.t.at]}>{wording.tasks.states[p.x.t.at]}</Badge> {standsText(p.x.t, p.now, p.x.skew)}</p>
-        <Show when={lost() !== null}><Notice tone="warning"><span role="alert">{w().stale(lost()!)}</span></Notice></Show>
+        <Show when={lost() !== null}><Notice tone="warning"><span role="alert">{task() ? w().stale(lost()!) : w().noAnswer(lost()!)}</span></Notice></Show>
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
         <Show when={task()}>{(t) => <>
           <Show when={page() === "now"}><Now t={t()} /></Show>

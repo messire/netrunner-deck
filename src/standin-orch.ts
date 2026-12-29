@@ -4,7 +4,7 @@
  *
  * `?orch=` with one or more of, joined by commas: `on` (the samples), `long` (many, with long names), `empty`,
  * `fail` (every method but the lists refuses), `lost` (nothing answers after the first round), `hidden` (a policy hid
- * all but one task), `off:<part>` (that part is unknown: `off:policy`), `nopolicy`, `broken` (the policy cannot be read).
+ * all but one task), `off:<part>` (that part is unknown: `off:policy`), `mute:<part>` (it never answers), `nopolicy`, `broken` (the policy cannot be read).
  * Test hook: `window.__deckOrch` (what was asked).
  */
 const samples = import.meta.glob("../server/fixtures/orch/*.json", { import: "default" }) as Record<string, () => Promise<{ request: { params: unknown }; result: unknown }>>;
@@ -18,6 +18,7 @@ const LONG = "a name that is a good deal longer than any column of this screen w
 export function orchScene(kinds: string) {
   const has = (k: string) => kinds.split(",").includes(k);
   const off = kinds.split(",").filter((k) => k.startsWith("off:")).map((k) => `deck.${k.slice(4)}.`);
+  const mute = kinds.split(",").filter((k) => k.startsWith("mute:")).map((k) => `deck.${k.slice(5)}`);
   const asked: { method: string; params: Any }[] = ((window as Any).__deckOrch = []);
   /** What a method answers now; a change writes here. */
   const now = new Map<string, Any>();
@@ -59,6 +60,7 @@ export function orchScene(kinds: string) {
     asked.push({ method: m, params: structuredClone(p) });
     await new Promise((r) => setTimeout(r, 60));
     if (off.some((x) => m.startsWith(x))) throw new Error(`the server refused ${m}: unknown_method: unknown method ${m}`);
+    if (mute.some((x) => m.startsWith(x))) throw new Error("no answer within 20s");
     if (has("lost") && asked.length > 12) throw new Error("no answer within 20s");
     if (has("fail") && !READS.test(m)) throw new Error(`the server refused ${m}: denied: /work/acme does not allow this`);
     const answer = async (): Promise<Any> => {

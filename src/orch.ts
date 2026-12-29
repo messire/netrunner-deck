@@ -17,6 +17,9 @@ export const dataOf = <T>(p: Part<T>): T | undefined => ("data" in p ? p.data : 
 /** Pure. Yes, no with its reason, or not known; never a yes that nobody gave. */
 export const ableText = (a: Able | undefined): string => { const w = wording.providers; return a?.is === "yes" ? w.yes : a?.is === "no" ? w.no(a.why) : w.unknown; };
 
+/** Pure. The abilities nobody answered for: said to be unknown, or not said at all. */
+export const unknownAbilities = (can: Partial<Record<string, Able>>, all: string[]): string[] => [...new Set([...all, ...Object.keys(can)])].filter((k) => can[k]?.is !== "yes" && can[k]?.is !== "no");
+
 /** Pure. A time to come, by the clock and how long until then. `skew`: how far the node's clock is ahead. */
 export const untilText = (ms: number, now: number, skew = 0): string => { const left = ms - skew - now; return left <= 0 ? dateOf(ms - skew) : wording.providers.until(dateOf(ms - skew), span(left)); };
 

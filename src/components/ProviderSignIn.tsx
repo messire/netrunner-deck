@@ -7,6 +7,7 @@ import { wording } from "../lexicon/copy";
 import { untilText } from "../orch";
 import { orch } from "../orchPart";
 import type { SignIn } from "../providers";
+import { followSignIn } from "../signIn";
 import { ActionCard, Button, CardActions, Notice } from "../ui";
 
 /**
@@ -18,27 +19,24 @@ export default function ProviderSignIn(p: { node: string; where: string; provide
   const [at, setAt] = createSignal<SignIn | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  const [lost, setLost] = createSignal<string | null>(null);
   let alive = true;
   const open = () => { const s = at()?.state; return s === "starting" || s === "open"; };
   onCleanup(() => { alive = false; if (open()) orch(p.node, "providers.signin.cancel", { job: at()!.job }).catch(() => { /* it runs out by itself */ }); });
   const link = () => { const u = at()?.url; return u && /^https?:\/\//.test(u) ? u : null; };
   const start = async () => {
     if (busy()) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setLost(null);
     try {
-      let s = await orch<SignIn>(p.node, "providers.signin.start", { provider: p.provider, account: p.account ?? null });
+      const s = await orch<SignIn>(p.node, "providers.signin.start", { provider: p.provider, account: p.account ?? null });
       if (!alive) { orch(p.node, "providers.signin.cancel", { job: s.job }).catch(() => {}); return; }
       let shown = false;
-      for (;;) {
-        setAt(s);
-        if (link() && !shown) { shown = true; api.openExternal(link()!).catch(() => { /* the link is shown */ }); }
-        if (s.state === "done") { p.onDone(); return; }
-        if (s.state === "failed" || s.state === "expired") throw new Error(s.why ?? (s.state === "expired" ? w().expired : w().failed));
-        await sleep(1500);
-        if (!alive) return;
-        s = await orch<SignIn>(p.node, "providers.signin.status", { job: s.job });
-        if (!alive) return;
-      }
+      const end = await followSignIn(s, {
+        status: () => orch<SignIn>(p.node, "providers.signin.status", { job: s.job }), alive: () => alive, wait: () => sleep(1500),
+        onAt: (x) => { setAt(x); if (link() && !shown) { shown = true; api.openExternal(link()!).catch(() => { /* the link is shown */ }); } },
+        onLost: (e) => setLost(e === null ? null : plain(e)), ended: (x) => x.why ?? (x.state === "expired" ? w().expired : w().failed),
+      });
+      if (end === "done") p.onDone();
     } catch (e) { if (alive) { setError(plain(e)); setAt(null); } } finally { if (alive) setBusy(false); }
   };
   const copy = () => { const c = at()?.code ?? link(); if (c) api.clipboardWriteText(c).catch(() => {}); };
@@ -55,6 +53,7 @@ export default function ProviderSignIn(p: { node: string; where: string; provide
         <div class="ask-head">{s().url ? (s().code ? w().code : w().page) : w().starting}</div>
         <Show when={s().code}>{(c) => <button type="button" class="gh-code pv-code" title={w().copyCode} onClick={copy}>{c()}</button>}</Show>
         <Show when={link()}>{(u) => <div class="signin-link"><a href={u()}>{u()}</a></div>}</Show>
+        <Show when={lost()}>{(e) => <Notice tone="warning"><span role="alert">{w().lost(e())}</span></Notice>}</Show>
         <CardActions note={<span class="micro" role="status">{w().waiting}<Show when={s().until_ms}>{(t) => <> · {untilText(t(), Date.now())}</>}</Show></span>}>
           <Show when={s().url}><Button onClick={copy}>{s().code ? w().copyCode : w().copyLink}</Button></Show>
           <Button onClick={() => p.onCancel()}>{lexicon.verbs.cancel}</Button>

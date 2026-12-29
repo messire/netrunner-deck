@@ -86,8 +86,11 @@ export function recoveryOf(t: Task): Recovery | null {
 
 export const targetText = (t: EffectTarget | null): string => (!t ? "" : t.at === "ref" ? `${t.remote} ${t.name}` : t.at === "head" ? `${t.repo} ${t.branch}` : t.at === "number" ? `${t.repo}#${t.number}` : t.at === "package" ? `${t.name} ${t.version}` : t.name);
 export const proofText = (p: Proof): string => (p.kind === "place" ? `${p.file}:${p.line}` : p.kind === "command" ? `${p.command}\n${p.output}` : p.path);
-/** An end nobody saw. */
-export const isOpenEffect = (e: Effect) => e.state === "unknown" || e.state === "begun";
+/** An end nobody saw: it is said to be so, or it began in an attempt that is over. What the attempt at work began may still end by itself. */
+export const isOpenEffect = (e: Pick<Effect, "state" | "attempt">, t: Pick<Task, "at" | "attempt">) =>
+  e.state === "unknown" || (e.state === "begun" && (isOver(t) || !t.attempt || t.attempt.ended_ms !== undefined || e.attempt.slice(e.attempt.lastIndexOf("/") + 1) !== `a${t.attempt.n}`));
+/** Its class or the task it is a part of narrow what it may do, whatever its own rules say. */
+export const isNarrowed = (t: Pick<TaskShort, "class" | "parent">) => t.class !== null || t.parent !== null;
 
 const folder = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").replace(/^[A-Z]:/, (d) => d.toLowerCase());
 /** The rules that hold in a folder, from the node down to the task's own; each can only narrow the one before. */
