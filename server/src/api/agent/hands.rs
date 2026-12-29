@@ -8,10 +8,13 @@
 //! provider, account, model, kit, rests}`; `rests`: that attempt is over and the
 //! next one has not begun, so nothing runs.
 
+pub(super) use deck_agent::refusal::fault_of;
+use deck_agent::refusal::{was_cut, went_well};
+use deck_constructs::book::Book;
 use deck_constructs::turn::At;
 use deck_work::task::{attempt_id, Attempt, Task};
 use deck_work::tree::{Left, Tree};
-use deck_work::wait::Hands;
+use deck_work::wait::{Calls, Hands, Spent, Still};
 
 use super::*;
 use crate::api::policy::Program;
@@ -57,17 +60,6 @@ fn takes_kit(a: &Attempt) -> bool {
     a.provider != deck_agent::provider::CLAUDE
 }
 
-/// An answer that no provider's own program gives, so for Claude it is none:
-/// AUTO-SWITCH goes on with its turn.
-pub(super) fn fault_of(msg: &Value) -> Option<&'static str> {
-    use deck_agent::provider::Outcome;
-    match Outcome::of(msg)? {
-        Outcome::Limit => Some("limit"),
-        Outcome::Auth => Some("auth"),
-        _ => None,
-    }
-}
-
 /// The attempt in `pane` that `session` is was refused: a host that comes back
 /// repeats how the one before ended. On its own thread: it takes the tasks'
 /// lock, and ends the program.
@@ -83,11 +75,68 @@ pub(super) fn refused(pane: &str, fault: &'static str, until: Option<u64>, sessi
                 tracing::warn!(task = %id, %why, "a refused attempt");
             }
             Panes.end_attempt(id, &a);
+            // The task goes on, not that turn.
+            if let Some(chat) = registry().get_mut(&pane) {
+                chat.tracker.meter.limit_hit = false;
+                chat.owed.continue_pending = false;
+            }
         }
         _ => {}
     };
     if let Err(err) = spawn_named("deck-refused", tell) {
         tracing::warn!(%err, "a refused attempt is not told");
+    }
+}
+
+/// As [`refused`], for all whose last turn the limit of Claude's login cut.
+pub(super) fn no_account(until: Option<u64>) {
+    if !crate::api::task::on() {
+        return;
+    }
+    let cut: Vec<_> = registry()
+        .iter()
+        .filter(|(_, a)| a.is_claudes() && was_cut(&a.tracker, &a.owed))
+        .map(|(pane, a)| {
+            let own = a.tracker.meter.account_resets_at;
+            let own = own.map(|s| s.saturating_mul(1000));
+            (pane.clone(), a.tracker.session_id.clone(), own)
+        })
+        .collect();
+    for (pane, session, own) in cut {
+        refused(&pane, "limit", until.or(own), session.as_deref());
+    }
+}
+
+/// The calls whose tokens are not told yet.
+fn calls() -> std::sync::MutexGuard<'static, Calls> {
+    static CALLS: Mutex<Calls> = Mutex::new(Calls::new());
+    CALLS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// An event of the host in `pane`; `new`: neither one it
+/// took over nor one a server heard before.
+pub(super) fn heard(pane: &str, msg: &Value, new: bool) {
+    let Some(session) = msg["session_id"].as_str() else {
+        return;
+    };
+    calls().heard(session, msg);
+    if new && went_well(msg) {
+        worked(pane, session);
+    }
+}
+
+/// On its own thread: it reads the tasks, and whoever calls holds the registry.
+fn worked(pane: &str, session: &str) {
+    let (pane, session) = (pane.to_string(), session.to_string());
+    let tell = move || {
+        if let Err((_, why)) = crate::api::task::worked(&pane, &session) {
+            tracing::warn!(%why, "a provider that works again");
+        }
+    };
+    if let Err(err) = spawn_named("deck-worked", tell) {
+        tracing::warn!(%err, "a provider that works again is not told");
     }
 }
 
@@ -175,6 +224,52 @@ impl Hands for Panes {
             None => Left::Gone,
         }
     }
+
+    fn spent(&self, task: &Task) -> Spent {
+        let sessions = task.all_sessions();
+        Spent {
+            calls: calls().of(sessions.iter().copied()),
+            // (A chat may have been there before its task.)
+            tokens: crate::api::usage::spent(sessions.iter().copied(), task.created_ms),
+        }
+    }
+
+    fn quiet_ms(&self, task: &Task) -> Option<u64> {
+        static STILL: Mutex<Option<Still>> = Mutex::new(None);
+        let a = task.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
+        let said = {
+            let all = registry();
+            let chat = all.get(&a.pane).filter(|c| is_known(c, &a.session))?;
+            // Whoever waits for its workers is quiet.
+            if still_owed(&all.agents, &all.workers, &a.pane) != (false, false) {
+                return None;
+            }
+            chat.last_activity_ms
+        };
+        let holds = crate::api::policy::holds().ok()?;
+        if !holds.open(Some(&task.id)).is_empty() {
+            return None;
+        }
+        let tree = Tree::of(&crate::session::data_dir(), &task.id, a);
+        let (busy, now) = (tree.busy_ms()?, now_ms());
+        let mut still = STILL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let run = attempt_id(&task.id, a.n);
+        let moved = still.get_or_insert_default().since(&run, busy, now);
+        Some(now.saturating_sub(moved.max(said).max(a.since_ms)))
+    }
+}
+
+/// Whether its silence means a thing: it is there, and waits neither for the
+/// user nor for a limit or a retry.
+fn is_known(chat: &Agent, session: &str) -> bool {
+    chat.host_connected
+        && chat.tracker.session_id.as_deref() == Some(session)
+        && chat.tracker.open_requests().is_empty()
+        && !chat.tracker.meter.limit_hit
+        && !chat.owed.continue_pending
+        && !chat.owed.retry_scheduled
 }
 
 /// What the program in `pane` runs on, for the policy.
@@ -240,18 +335,5 @@ mod tests {
         assert!(!is_its(&now, "s-1") && is_its(&now, "s-2"));
         now.ended_ms = Some(1);
         assert!(!is_its(&now, "s-2"));
-    }
-
-    #[test]
-    fn only_another_providers_refusal_ends_an_attempt() {
-        let end = |outcome: &str| json!({ "type": "result", "deck_outcome": outcome });
-        assert_eq!(fault_of(&end("limit")), Some("limit"));
-        assert_eq!(fault_of(&end("auth")), Some("auth"));
-        assert_eq!(fault_of(&end("completed")), None);
-        assert_eq!(fault_of(&end("lost")), None);
-        assert_eq!(
-            fault_of(&json!({ "type": "result", "is_error": true })),
-            None
-        );
     }
 }

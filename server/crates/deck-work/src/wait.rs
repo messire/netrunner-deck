@@ -4,11 +4,12 @@
 //! changes neither the time nor the counters.
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use deck_constructs::turn::{look_again, weight, At, Full, Room, Want};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::desk::{choice, Desk, Refused, Start};
 use crate::route::{name, then, Candidate, Choice, Facts, Need, Route, Routed, Then, Way};
@@ -52,20 +53,21 @@ pub struct Turn {
     pub begun: Vec<Task>,
     /// Their attempts are over, and their programs are to be ended.
     pub ended: Vec<Task>,
+    /// What stopped the look, as a full disk does: what is above holds all the same.
+    pub error: Option<Refused>,
 }
 
 /// What an attempt used up, as far as it is known.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Spent {
     pub tokens: Option<u64>,
-    /// Counted instead while the tokens are not known.
+    /// Those that are not among the tokens yet: a turn is told when it is over.
     pub calls: u64,
 }
 
 impl Spent {
     pub fn tokens(self) -> u64 {
-        self.tokens
-            .unwrap_or(self.calls * crate::steps::CALL_TOKENS)
+        self.tokens.unwrap_or(0) + self.calls * crate::steps::CALL_TOKENS
     }
 }
 
@@ -92,6 +94,73 @@ pub trait Hands: Send + Sync {
     }
 }
 
+/// The model calls of the turn each session is in: its tokens are told when
+/// it is over.
+#[derive(Default)]
+pub struct Calls(BTreeMap<String, HashSet<String>>);
+
+impl Calls {
+    pub const fn new() -> Calls {
+        Calls(BTreeMap::new())
+    }
+
+    /// An event of the session's program.
+    pub fn heard(&mut self, session: &str, msg: &Value) {
+        match msg["type"].as_str() {
+            Some("assistant") => {
+                let id = msg["message"]["id"].as_str().or(msg["uuid"].as_str());
+                if let Some(id) = id {
+                    let its = self.0.entry(session.into()).or_default();
+                    its.insert(id.into());
+                }
+            }
+            Some("result") => drop(self.0.remove(session)),
+            _ => {}
+        }
+    }
+
+    pub fn of<'a>(&self, sessions: impl Iterator<Item = &'a str>) -> u64 {
+        let open = sessions.filter_map(|s| self.0.get(s));
+        open.map(|c| c.len() as u64).sum()
+    }
+}
+
+/// Since when the processes of an attempt do nothing.
+#[derive(Default)]
+pub struct Still(HashMap<String, Seen>);
+
+struct Seen {
+    busy_ms: u64,
+    at_ms: u64,
+    moved_ms: u64,
+}
+
+/// One that waits still wakes up now and then: less than this part of the time
+/// is no work.
+const IDLE_PART: u64 = 50;
+
+impl Still {
+    /// `busy_ms`: `Tree::busy_ms` of the attempt `run` at `now`. The answer is
+    /// when they last did something; not before the first look.
+    pub fn since(&mut self, run: &str, busy_ms: u64, now: u64) -> u64 {
+        self.0.retain(|_, s| now < s.at_ms + 3_600_000);
+        let s = self.0.entry(run.into()).or_insert(Seen {
+            busy_ms,
+            at_ms: now,
+            moved_ms: now,
+        });
+        let past = now.saturating_sub(s.at_ms);
+        if past >= 1000 {
+            // (Less than before: one of them ended.)
+            if busy_ms.abs_diff(s.busy_ms) * IDLE_PART >= past {
+                s.moved_ms = now;
+            }
+            (s.busy_ms, s.at_ms) = (busy_ms, now);
+        }
+        s.moved_ms
+    }
+}
+
 /// Which attempts ended since the last look, however they did.
 #[derive(Default)]
 pub struct Ends(HashMap<String, (u32, bool)>);
@@ -102,6 +171,8 @@ pub struct End {
     pub n: u32,
     /// Not in order: what it was told, the next one has to hear.
     pub cut: bool,
+    /// Its program has no last word to say: what is there of it is ended.
+    pub stop: bool,
 }
 
 /// What ended longer ago than this before the server started was seen by the one before.
@@ -126,11 +197,17 @@ impl Ends {
             if known.is_none() && is.1 && t.moved_ms + LONG_OVER_MS < now {
                 continue;
             }
+            let a = t.attempt.as_ref();
+            let on = t.wait.as_ref().map(|w| w.on);
+            // Who said that it is done, or what it found, ends by itself.
+            let said = t.at == At::Done || matches!(on, Some(On::Review | On::Steps));
+            let stop = !said && a.is_some_and(|a| a.n == last && !a.unmarked);
             let (had, was_over) = known.unwrap_or((last.saturating_sub(1), false));
             ends.extend((had + 1..=last).map(|n| End {
                 task: t.id.clone(),
                 n,
                 cut: n < last || t.at != At::Done,
+                stop: stop && n == last,
             }));
             if is.1 && !was_over {
                 over.push(t.id.clone());
@@ -183,19 +260,23 @@ impl Rests {
         self.keep()
     }
 
-    /// It did what it was asked.
-    pub fn works(&mut self, c: &Choice) -> Result<(), Refused> {
+    /// It did what it was asked. Was there a rest that ends with it?
+    pub fn works(&mut self, c: &Choice) -> Result<bool, Refused> {
         let had = self.all.len();
         self.all.retain(|r| !covers(&r.choice, c));
         if self.all.len() == had {
-            return Ok(());
+            return Ok(false);
         }
-        self.keep()
+        self.keep().map(|()| true)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.all.is_empty()
     }
 
     /// An account or a login changed: each may be tried again. How often it
     /// refused is not forgotten.
-    fn news(&mut self) -> Result<(), Refused> {
+    pub fn news(&mut self) -> Result<(), Refused> {
         if self.all.iter().all(|r| r.until_ms == 0) {
             return Ok(());
         }
@@ -233,7 +314,7 @@ pub(crate) fn works(task: &Task) -> bool {
     !task.at.over() && task.attempt.as_ref().is_some_and(|a| a.ended_ms.is_none())
 }
 
-/// Does it want a place now? `news`: an account, a login or the policy changed.
+/// Does it want a place now? `news`: something it may wait for changed.
 fn due(task: &Task, now: u64, news: bool) -> bool {
     let Some(w) = &task.wait else {
         return task.at.ready();
@@ -263,12 +344,24 @@ impl Desk<'_> {
         route: Route,
         rests: &mut Rests,
         news: bool,
-    ) -> Result<Turn, Refused> {
+    ) -> Turn {
+        let mut out = Turn::default();
+        let done = self.gives(room, node, route, rests, news, &mut out);
+        out.error = done.err();
+        out
+    }
+
+    fn gives(
+        &self,
+        room: &dyn Room,
+        node: &dyn Node,
+        route: Route,
+        rests: &mut Rests,
+        news: bool,
+        out: &mut Turn,
+    ) -> Result<(), Refused> {
         let now = self.now;
-        let mut ended = self.steps(node)?;
-        if news {
-            rests.news()?;
-        }
+        self.steps(node, &mut out.ended)?;
         let all = self.tasks.all().map_err(crate::desk::refused)?;
         let by_id = all.iter().map(|t| (&*t.id, t)).collect();
         // A step that changes no files shares the folder, and whoever has open
@@ -305,16 +398,22 @@ impl Desk<'_> {
         }
         // The room knows nothing after a restart, and nobody else tells it of an end.
         let mut at_work = at_work(&all);
+        let stays = |t: &Task| {
+            if let Some(a) = &t.attempt {
+                room.began(&want(t, &choice(a), readers.contains(&t.id), now));
+            }
+        };
         for t in &all {
-            match t.attempt.as_ref().filter(|_| works(t)) {
-                Some(a) if t.at != At::Starting => {
-                    room.began(&want(t, &choice(a), readers.contains(&t.id), now))
-                }
-                Some(_) => {}
-                // The place of an attempt that ended is not the next one's: it
-                // asks for its own, on another account maybe.
-                None if t.attempt.is_some() || !due(t, now, news) => room.leave(&who(t)),
-                None => {}
+            let left = t.wait.as_ref().is_some_and(|w| w.on == On::Tree)
+                || out.ended.iter().any(|e| e.id == t.id);
+            match t.at {
+                At::Starting if works(t) => {}
+                _ if works(t) => stays(t),
+                // What it left running may write still.
+                _ if left && !t.at.over() => stays(t),
+                // Whether anything of it runs is seen below.
+                _ if due(t, now, news) => {}
+                _ => room.leave(&who(t)),
             }
         }
         let mut turn: Vec<Task> = all.into_iter().filter(|t| due(t, now, news)).collect();
@@ -323,8 +422,30 @@ impl Desk<'_> {
             let cut = t.attempt.is_some();
             (Reverse(cut), Reverse(weight), t.created_ms, t.id.clone())
         });
-        let mut started = Vec::new();
         for mut t in turn {
+            let left = match &t.attempt {
+                Some(_) => node.left(&t),
+                None => Left::Gone,
+            };
+            if left != Left::Gone {
+                // Its attempt is over, so its program has to go; mostly that
+                // is a matter of seconds.
+                stays(&t);
+                out.ended.push(t.clone());
+                let again = t.wait.as_ref().is_some_and(|w| w.on == On::Tree);
+                let wait = Wait {
+                    on: On::Tree,
+                    what: crate::desk::left_words(&left),
+                    until_ms: Some(now + if again { TREE_AGAIN_MS } else { TREE_SOON_MS }),
+                    looks: 0,
+                };
+                self.waits(&mut t, At::Held, wait)?;
+                continue;
+            }
+            // The next one asks for a place of its own, on another account maybe.
+            if t.attempt.is_some() {
+                room.leave(&who(&t));
+            }
             let full = t.parent.as_ref().and_then(|up| {
                 let most = *most.get(up)?;
                 (steps.get(up).copied().unwrap_or(0) >= most).then_some(most)
@@ -342,24 +463,6 @@ impl Desk<'_> {
                     At::Queued
                 };
                 self.waits(&mut t, at, wait)?;
-                continue;
-            }
-            let left = match &t.attempt {
-                Some(_) => node.left(&t),
-                None => Left::Gone,
-            };
-            if left != Left::Gone {
-                // Its attempt is over, so its program has to go; mostly that
-                // is a matter of seconds.
-                ended.push(t.clone());
-                let again = t.wait.as_ref().is_some_and(|w| w.on == On::Tree);
-                let wait = Wait {
-                    on: On::Tree,
-                    what: crate::desk::left_words(&left),
-                    until_ms: Some(now + if again { TREE_AGAIN_MS } else { TREE_SOON_MS }),
-                    looks: 0,
-                };
-                self.waits(&mut t, At::Held, wait)?;
                 continue;
             }
             let role = match node.role(&t) {
@@ -419,11 +522,11 @@ impl Desk<'_> {
             let begun = self.begins(&t, node, &to, role.map(|(r, _)| r), why);
             match begun {
                 Ok(t) => {
-                    at_work.push(to);
+                    at_work.push((t.id.clone(), to));
                     if let Some(up) = &t.parent {
                         *steps.entry(up.clone()).or_default() += 1;
                     }
-                    started.push(t);
+                    out.begun.push(t);
                 }
                 Err(e) => {
                     room.leave(&who(&t));
@@ -434,10 +537,7 @@ impl Desk<'_> {
                 }
             }
         }
-        Ok(Turn {
-            begun: started,
-            ended,
-        })
+        Ok(())
     }
 
     fn begins(
@@ -518,22 +618,27 @@ fn need(t: &Task, prefer: Vec<String>) -> Need {
     }
 }
 
-/// What the router says of this task now. `at_work`: the choices of the
-/// attempts that work.
+/// What the router says of this task now. `at_work`: [`at_work`]. Its own
+/// attempt does not stand in its way, nor those above it: they wait for it.
 pub fn routed(
     t: &Task,
     prefer: Vec<String>,
     node: &dyn Node,
     route: Route,
     rests: &Rests,
-    at_work: &[Choice],
+    at_work: &[(String, Choice)],
     now: u64,
 ) -> Routed {
     let mut ways = node.ways(t);
+    let above = |id: &str| {
+        t.id.strip_prefix(id)
+            .is_some_and(|r| r.is_empty() || r.starts_with('/'))
+    };
+    let others = || at_work.iter().filter(|(id, _)| !above(id)).map(|(_, c)| c);
     for c in &mut ways {
         // One account is one, whichever model works there.
         let same = |w: &&Choice| w.provider == c.choice.provider && w.account == c.choice.account;
-        c.running = c.running.max(at_work.iter().filter(same).count() as u32);
+        c.running = c.running.max(others().filter(same).count() as u32);
         c.rest_until_ms = c.rest_until_ms.max(rests.until(&c.choice, now));
     }
     let facts = Facts {
@@ -543,9 +648,10 @@ pub fn routed(
     route(&need(t, prefer), &ways, &facts, now)
 }
 
-pub fn at_work(all: &[Task]) -> Vec<Choice> {
+/// The attempts that work, each by its task and its choice.
+pub fn at_work(all: &[Task]) -> Vec<(String, Choice)> {
     let live = all.iter().filter(|t| works(t));
-    live.filter_map(|t| t.attempt.as_ref().map(choice))
+    live.filter_map(|t| Some((t.id.clone(), choice(t.attempt.as_ref()?))))
         .collect()
 }
 

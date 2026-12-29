@@ -15,7 +15,7 @@ use deck_agent::guard::paths;
 use deck_catalog::check::{Ran, Sandbox};
 use deck_catalog::item::{Body, Kind, Origin, Role, State};
 use deck_catalog::ops::By;
-use deck_catalog::resolve::{assign, on_trial};
+use deck_catalog::resolve::on_trial;
 use deck_catalog::Catalogue;
 use deck_constructs::engine::{AskError, Engine};
 use deck_constructs::ledger::{Query, Record};
@@ -574,21 +574,12 @@ fn mend(engine: &Engine, now: u64) -> Result<(), String> {
 /// The role a task's next attempt works under, and the order it prefers; the
 /// one place where a trial decides about the version. `Err`: it names one it
 /// cannot have.
-#[allow(dead_code)] // `Node::role` in `api/task.rs` asks it (#138).
 pub(crate) fn role_for(task: &Task) -> Result<Option<(RoleRef, Vec<String>)>, String> {
     let Some(id) = &task.role else {
         return Ok(None);
     };
     let project = key_of(&task.cwd);
-    // A step may take what was made for the task above it.
-    let top = task.id.split('/').next().unwrap_or(&task.id);
-    let mut role = assign(catalogue(), id, Some(&task.id), project.as_deref());
-    let mut whose = task.id.as_str();
-    if role.is_err() {
-        role = assign(catalogue(), id, Some(top), project.as_deref());
-        whose = top;
-    }
-    let mut role = role.map_err(|e| e.to_string())?;
+    let (mut role, whose) = super::role::assigned(id, task)?;
     // Switched off, the version that counts is the one for everybody.
     let mut n = role.version;
     let item = catalogue().get(Kind::Role, id).map_err(|e| e.to_string())?;

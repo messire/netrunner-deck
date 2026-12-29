@@ -1500,6 +1500,19 @@ fn tell_held(pane_id: &str, agent: &mut Agent) {
     }
 }
 
+/// Does `pane` wait for a session it started, or for what one of them said;
+/// and does one of those wait for the user?
+fn still_owed(reg: &HashMap<String, Agent>, workers: &Workers, pane: &str) -> (bool, bool) {
+    let store = crate::api::orchestra::store();
+    let its = workers.of(pane).filter_map(|child| {
+        let a = reg.get(child).filter(|a| !a.epoch.is_empty())?;
+        let state = (a.tracker.status(), a.owed.is_unfinished());
+        store.owes(child).then_some(state)
+    });
+    let (works, blocked) = deck_agent::orchestra::still_owed(its);
+    (works || store.has_unread(pane), blocked)
+}
+
 /// Tells the owners the results that are final by now: one per task, not
 /// one per turn. A worker whose subagents or own sessions still work goes
 /// on by itself when they are done, and its next reply takes the place of
@@ -1520,21 +1533,7 @@ fn release_results(reg: &mut Registry) {
         .cloned()
         .collect();
     for pane in held {
-        let (mut sessions, mut session_blocked) = (false, false);
-        for child in workers.of(&pane) {
-            let Some(a) = reg.get(child).filter(|a| !a.epoch.is_empty()) else {
-                continue;
-            };
-            if !crate::api::orchestra::store().owes(child) {
-                continue;
-            }
-            match a.tracker.status() {
-                deck_agent::Status::Blocked => session_blocked = true,
-                deck_agent::Status::Working => sessions = true,
-                deck_agent::Status::Idle => sessions |= a.owed.is_unfinished(),
-            }
-        }
-        sessions |= crate::api::orchestra::store().has_unread(&pane);
+        let (sessions, session_blocked) = still_owed(reg, workers, &pane);
         let Some(agent) = reg.get_mut(&pane) else {
             continue;
         };
@@ -1748,6 +1747,11 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
         deliver(agent, &Op::Restart);
     }
     continued
+}
+
+/// The limit cut Claude's turns, and there is no other account for them.
+pub(crate) fn no_account(until_ms: Option<u64>) {
+    hands::no_account(until_ms);
 }
 
 fn operation(method: &str, pane_id: &str, params: &Value) -> Reply {
@@ -2252,6 +2256,8 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     // (What a host took over says nothing about the login it runs on.)
     let ours = deck_agent::handover::origin(&msg).is_none();
+    // (Nor does what an earlier server heard say that it works now.)
+    hands::heard(pane_id, &msg, ours && agent.login.is_news(seq));
     let refusal = ours
         .then(|| agent.login.observe(seq, &msg, &agent.tracker.meter))
         .flatten();

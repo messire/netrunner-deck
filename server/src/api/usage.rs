@@ -141,6 +141,13 @@ fn ended(sess: &str, epoch: &str, seq: u64, at: u64, msg: &Value) {
     }
 }
 
+/// [`Facts::spent`] of these conversations together.
+pub(crate) fn spent<'a>(all: impl IntoIterator<Item = &'a str>, from: u64) -> Option<u64> {
+    let facts = lock(&USAGE.get()?.facts);
+    let known = all.into_iter().filter_map(|s| facts.spent(s, from));
+    known.reduce(|a, b| a + b)
+}
+
 /// Its transcript has more.
 fn changed(sess: &str) {
     if let Some(u) = USAGE.get() {

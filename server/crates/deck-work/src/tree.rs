@@ -133,6 +133,11 @@ impl Tree {
         }
     }
 
+    /// The time its processes computed so far. `None`: not known here.
+    pub fn busy_ms(&self) -> Option<u64> {
+        self.busy(&self.read().ok()?)
+    }
+
     /// Ends all of it, and says what is left after at most `within`.
     pub fn end(&self, within: Duration) -> Left {
         let kept = match self.read() {
@@ -191,6 +196,9 @@ impl Tree {
     }
     fn see(&self, kept: &Kept) -> Left {
         imp::see(&self.mark, kept)
+    }
+    fn busy(&self, kept: &Kept) -> Option<u64> {
+        imp::busy_ms(&self.mark, kept)
     }
     fn kill(&self, kept: &Kept) {
         imp::kill(&self.mark, kept);
@@ -270,6 +278,24 @@ mod imp {
         )
     }
 
+    pub fn busy_ms(mark: &str, kept: &Kept) -> Option<u64> {
+        let of = |pid: i32| -> Option<u64> {
+            let text = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+            let rest = text.rsplit_once(')')?.1.split_whitespace();
+            // Its own time and that of its children that ended.
+            Some(
+                rest.skip(11)
+                    .take(4)
+                    .filter_map(|t| t.parse::<u64>().ok())
+                    .sum(),
+            )
+        };
+        // SAFETY: it only asks.
+        let hz = unsafe { libc::sysconf(libc::_SC_CLK_TCK) }.max(1) as u64;
+        let ticks: u64 = all(mark, kept)?.into_iter().filter_map(of).sum();
+        Some(ticks * 1000 / hz)
+    }
+
     pub fn see(mark: &str, kept: &Kept) -> Left {
         match all(mark, kept) {
             None => Left::CannotTell("/proc cannot be read".into()),
@@ -310,6 +336,11 @@ mod imp {
 
     pub fn born(pid: u32) -> Option<u64> {
         deck_constructs::sandbox::born(pid)
+    }
+
+    /// (A process of a shell in the background may be in another group.)
+    pub fn busy_ms(_: &str, _: &Kept) -> Option<u64> {
+        None
     }
 
     pub fn see(_: &str, kept: &Kept) -> Left {
@@ -383,6 +414,9 @@ impl Tree {
             Ok(Some(n)) => Left::Runs(n),
             Err(e) => Left::CannotTell(format!("its job object does not answer: {e}")),
         }
+    }
+    fn busy(&self, _: &Kept) -> Option<u64> {
+        self.job(imp::Job::busy_ms).ok().flatten()
     }
     fn kill(&self, _: &Kept) {
         let _ = self.job(imp::Job::end);
@@ -463,6 +497,15 @@ mod imp {
             }
         }
         pub fn count(&self) -> io::Result<u32> {
+            self.info().map(|i| i.ActiveProcesses)
+        }
+        pub fn busy_ms(&self) -> io::Result<u64> {
+            // In units of 100 ns; those that ended are in it.
+            let all =
+                |i: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION| i.TotalUserTime + i.TotalKernelTime;
+            self.info().map(|i| all(i).max(0) as u64 / 10_000)
+        }
+        fn info(&self) -> io::Result<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION> {
             let mut info = JOBOBJECT_BASIC_ACCOUNTING_INFORMATION::default();
             // SAFETY: the struct this class fills, with its size.
             ok(unsafe {
@@ -474,7 +517,7 @@ mod imp {
                     null_mut(),
                 )
             })?;
-            Ok(info.ActiveProcesses)
+            Ok(info)
         }
         pub fn end(&self) -> io::Result<()> {
             // SAFETY: an open handle.
@@ -603,6 +646,8 @@ mod tests {
         });
         child.wait().unwrap();
         next.wait().unwrap();
+        #[cfg(any(windows, target_os = "linux"))]
+        assert!(one.busy_ms().is_some_and(|ms| ms < 60_000));
         // Another process asks, by the name alone.
         assert!(matches!(
             Tree::of(&d.0, "t/api", &a(1)).look(),

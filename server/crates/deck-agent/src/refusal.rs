@@ -4,6 +4,9 @@
 use serde_json::Value;
 
 use crate::meter::{limit_reached, Meter};
+use crate::owed::Owed;
+use crate::provider::Outcome;
+use crate::{Status, Tracker};
 
 /// A session was refused at the plan's limit.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,6 +36,11 @@ impl Login {
         self.old_seq = sent_seq;
     }
 
+    /// Not said to a server before the host connected.
+    pub fn is_news(&self, seq: u64) -> bool {
+        seq > self.old_seq
+    }
+
     /// The machine's login changed.
     pub fn changed(&mut self, by_auto_switch: bool) {
         self.left = Some(by_auto_switch);
@@ -56,16 +64,49 @@ impl Login {
         }
         limit_reached(msg)?;
         Some(Refusal {
-            account: self.account.clone().filter(|_| seq > self.old_seq)?,
+            account: self.account.clone().filter(|_| self.is_news(seq))?,
             until_ms: meter.account_resets_at.map(|s| s.saturating_mul(1000)),
         })
     }
 }
 
+/// Why the program that says this cannot go on, as a word of
+/// `provider::Fault`. The outcome is the word of the other providers. Of
+/// Claude's own it is a lost login: with its limit AUTO-SWITCH goes on first
+/// ([`was_cut`]).
+pub fn fault_of(msg: &Value) -> Option<&'static str> {
+    let kind = msg.get("type").and_then(Value::as_str);
+    if kind == Some("assistant") && crate::state::login_refused(msg) == Some(true) {
+        return Some("auth");
+    }
+    match Outcome::of(msg)? {
+        Outcome::Limit => Some("limit"),
+        Outcome::Auth => Some("auth"),
+        _ => None,
+    }
+}
+
+/// The turn that ends with this did what it was asked.
+pub fn went_well(msg: &Value) -> bool {
+    if msg.get("type").and_then(Value::as_str) != Some("result") {
+        return false;
+    }
+    match Outcome::of(msg) {
+        Some(outcome) => outcome == Outcome::Completed,
+        // Claude's own.
+        None => crate::state::turn_error(msg).is_none(),
+    }
+}
+
+/// The limit ended the last turn, and nothing goes on with it by itself.
+pub fn was_cut(chat: &Tracker, owed: &Owed) -> bool {
+    chat.meter.limit_hit && !owed.continue_pending && chat.status() == Status::Idle
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{proto, Tracker};
+    use crate::proto;
     use serde_json::json;
 
     /// A chat as the server sees it: its events are numbered from 1.
@@ -81,6 +122,49 @@ mod tests {
         fn starts(&mut self, account: Option<&str>) {
             assert_eq!(self.says(proto::running("s", account)), None);
         }
+    }
+
+    #[test]
+    fn a_turn_that_the_limit_cut_goes_elsewhere_unless_it_goes_on() {
+        let (mut chat, mut owed) = (Tracker::default(), Owed::default());
+        assert!(!was_cut(&chat, &owed));
+        chat.observe(&json!({"type":"result","is_error":true,"api_error_status":429}));
+        assert!(was_cut(&chat, &owed));
+        owed.continue_pending = true;
+        assert!(!was_cut(&chat, &owed));
+        owed.continue_pending = false;
+        chat.observe(&json!({"type":"user","message":{"role":"user","content":"go on"}}));
+        assert!(!was_cut(&chat, &owed), "it works again");
+    }
+
+    #[test]
+    fn a_lost_login_and_another_providers_refusal_are_faults() {
+        let lost = json!({"type":"assistant","error":"authentication_failed"});
+        assert_eq!(fault_of(&lost), Some("auth"));
+        // AUTO-SWITCH may have another account.
+        assert_eq!(
+            fault_of(&json!({"type":"assistant","error":"rate_limit"})),
+            None
+        );
+        assert_eq!(fault_of(&json!({"type":"result","is_error":true})), None);
+        let end = |outcome: &str| json!({"type":"result","deck_outcome":outcome});
+        assert_eq!(fault_of(&end("limit")), Some("limit"));
+        assert_eq!(fault_of(&end("auth")), Some("auth"));
+        for none in ["completed", "lost"] {
+            assert_eq!(fault_of(&end(none)), None);
+        }
+    }
+
+    #[test]
+    fn only_a_completed_turn_went_well() {
+        let end = |outcome: &str| json!({"type":"result","deck_outcome":outcome});
+        assert!(went_well(&end("completed")));
+        for no in ["limit", "auth", "failed", "interrupted", "lost"] {
+            assert!(!went_well(&end(no)), "{no}");
+        }
+        let claude = |error: bool| json!({"type":"result","subtype":"success","is_error":error});
+        assert!(went_well(&claude(false)) && !went_well(&claude(true)));
+        assert!(!went_well(&json!({"type":"assistant"})));
     }
 
     fn rejected(kind: &str, at: u64) -> Value {
@@ -111,6 +195,7 @@ mod tests {
         // A server that restarted: three events were sent to the one before,
         // the fourth happened while there was none.
         chat.0.linked(3);
+        assert!(!chat.0.is_news(3) && chat.0.is_news(4));
         chat.starts(Some("a@x"));
         assert_eq!(chat.says(rejected("five_hour", 7)), None);
         assert_eq!(

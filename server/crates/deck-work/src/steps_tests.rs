@@ -126,9 +126,8 @@ impl Here {
     fn turn(&self, now: u64) -> (Vec<String>, Vec<String>) {
         let mut rests = Rests::open(&self.dir.0.join("rests.json"));
         let d = self.desk(now);
-        let t = d
-            .turn(&self.room, &self.node, route, &mut rests, false)
-            .unwrap();
+        let t = d.turn(&self.room, &self.node, route, &mut rests, false);
+        assert_eq!(t.error, None);
         let own = |t: &Task| t.id.strip_prefix("t/").unwrap().to_string();
         for b in &t.begun {
             d.up(&b.id, b.attempt.as_ref().unwrap().n).unwrap();
@@ -333,38 +332,34 @@ fn what_has_spent_its_part_is_held_until_there_is_more() {
 }
 
 #[test]
-fn a_step_that_stands_still_ends_and_its_owner_is_told_once() {
+fn of_a_step_that_stands_still_its_owner_is_told_once_and_it_goes_on() {
     let h = Here::new(Limits::default());
-    h.plan(NOW, of(vec![step("a", &[]), step("b", &["a"])]))
-        .unwrap();
+    let mut plan = of(vec![step("a", &[])]);
+    plan.limits.minutes = Some(60);
+    h.plan(NOW, plan).unwrap();
     h.turn(NOW);
-    h.node.quiet.borrow_mut().insert("t/a".into(), STALL_MS - 1);
-    assert!(h.turn(NOW + 1).1.is_empty());
-    h.node.quiet.borrow_mut().insert("t/a".into(), STALL_MS);
-    let later = NOW + STALL_MS;
-    assert_eq!(h.turn(later).1, words(&["a"]));
-    let a = h.step("a");
-    assert_eq!(a.at, At::Failed);
-    let d = h.desk(later);
-    let told = d.to_tell().unwrap();
-    assert_eq!(told.len(), 1);
-    assert_eq!((&*told[0].to, &*told[0].step), ("w1:p1", "t/a"));
-    assert!(told[0].what.contains("Another way is needed"));
-    d.was_told(&told[0]);
-    assert!(d.to_tell().unwrap().is_empty());
-    // It is told, not mended.
-    assert!(h.turn(later + 60 * MIN).0.is_empty());
-    assert!(h.step("b").wait.unwrap().what.contains("a is failed"));
-    // Its owner lets it try once more.
-    h.node.quiet.borrow_mut().clear();
-    let over = crate::task::Handover {
-        id: "t/a".into(),
-        rev: a.rev,
-        to: None,
-        why: "try the other tool".into(),
+    let told = |now: u64| {
+        let d = h.desk(now);
+        let told = d.to_tell(&h.node).unwrap();
+        told.iter().for_each(|t| d.was_told(t));
+        told
     };
-    d.handover(&over, &main()).unwrap();
-    assert_eq!(h.turn(later + 61 * MIN).0, words(&["a"]));
+    let quiet = |ms| h.node.quiet.borrow_mut().insert("t/a".into(), ms);
+    quiet(STALL_MS - 1);
+    assert!(told(NOW + STALL_MS).is_empty());
+    quiet(STALL_MS);
+    let later = NOW + STALL_MS;
+    let one = told(later);
+    assert_eq!(one.len(), 1);
+    assert_eq!((&*one[0].to, &*one[0].step), ("w1:p1", "t/a"));
+    assert!(one[0].event.ends_with("/quiet") && one[0].what.contains("15 min"));
+    quiet(2 * STALL_MS);
+    assert!(told(later + STALL_MS).is_empty());
+    assert!(h.turn(later + STALL_MS).1.is_empty());
+    assert_eq!(h.step("a").at, At::Running);
+    // Only its limit ends it.
+    assert_eq!(h.turn(NOW + 60 * MIN).1, words(&["a"]));
+    assert_eq!(h.step("a").wait.unwrap().on, On::Limit);
 }
 
 #[test]
@@ -418,4 +413,80 @@ fn a_plan_cut_by_the_end_of_the_server_is_whole_at_the_next_look() {
     assert!(begin("t/a").is_err());
     assert!(h.turn(NOW).0.is_empty());
     assert!(h.step("b").wait.unwrap().what.contains("a is cancelled"));
+}
+
+#[test]
+fn a_step_that_is_held_again_and_again_is_told_once_an_attempt() {
+    let h = Here::new(Limits::default());
+    h.plan(NOW, of(vec![step("a", &[])])).unwrap();
+    h.turn(NOW);
+    let held = |n: u32, at: u64| {
+        let mut t = h.step("a");
+        t.attempt.as_mut().unwrap().n = n;
+        t.moved_ms = at;
+        h.desk(at).held(&mut t, On::Tree, format!("looked at {at}"));
+        t.moved_ms = at;
+        h.tasks.put(&t).unwrap();
+        let d = h.desk(at);
+        let told = d.to_tell(&h.node).unwrap();
+        told.iter().for_each(|t| d.was_told(t));
+        told.len()
+    };
+    assert_eq!(held(1, NOW), 1);
+    assert_eq!((held(1, NOW + MIN), held(1, NOW + 2 * MIN)), (0, 0));
+    assert_eq!(held(2, NOW + 3 * MIN), 1);
+}
+
+/// `build`, and `check` that must say yes to it. (Put there by hand: a plan
+/// with a review asks for a repository.)
+fn reviewed(h: &Here, limits: Limits) {
+    let check = Step {
+        review: Some(crate::plan::ReviewOf {
+            of: "build".into(),
+            required: true,
+        }),
+        ..step("check", &[])
+    };
+    let mut t = h.tasks.get(ID).unwrap();
+    t.plan = Some(Plan {
+        limits,
+        ..of(vec![step("build", &[]), check])
+    });
+    t.children = vec!["t/build".into(), "t/check".into()];
+    h.tasks.put(&t).unwrap();
+    assert_eq!(h.turn(NOW).0, words(&["build"]));
+    h.done(NOW, "build");
+}
+
+#[test]
+fn a_reviewer_that_is_given_up_leaves_the_word_to_the_owner() {
+    let h = Here::new(Limits::default());
+    reviewed(&h, Limits::default());
+    assert_eq!(h.turn(NOW + 1).0, words(&["check"]));
+    assert_eq!(h.step("build").at, At::Waiting);
+    h.desk(NOW + 2).cancel("t/check", None, &main()).unwrap();
+    h.turn(NOW + 3);
+    let build = h.step("build");
+    assert_eq!((build.at, build.wait.unwrap().on), (At::Held, On::User));
+    let told = h.desk(NOW + 3).to_tell(&h.node).unwrap();
+    assert!(told.iter().any(|t| t.step == "t/build"), "{told:?}");
+    h.done(NOW + 4, "build");
+    assert_eq!(h.step("build").at, At::Done);
+}
+
+#[test]
+fn no_more_rounds_of_a_review_than_the_plan_may_spend() {
+    let h = Here::new(Limits::default());
+    let tokens = Some(100);
+    reviewed(
+        &h,
+        Limits {
+            tokens,
+            ..Default::default()
+        },
+    );
+    h.node.spent.borrow_mut().insert("t/build".into(), 100);
+    assert!(h.turn(NOW + 1).0.is_empty());
+    let check = h.step("check");
+    assert_eq!((check.at, check.wait.unwrap().on), (At::Held, On::Limit));
 }

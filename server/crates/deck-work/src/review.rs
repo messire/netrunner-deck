@@ -216,6 +216,15 @@ fn again_and_again(reviews: &[Review]) -> Option<String> {
     same.into_iter().next()
 }
 
+pub(crate) fn on_review(what: String) -> Wait {
+    Wait {
+        on: On::Review,
+        what,
+        until_ms: None,
+        looks: 0,
+    }
+}
+
 /// The step that must say yes before this one is done.
 pub(crate) fn required<'a>(up: &'a Task, task: &Task) -> Option<&'a Step> {
     let own = task.id.rsplit_once('/')?.1;
@@ -248,6 +257,58 @@ impl Desk<'_> {
             .review
             .map(|r| self.get(&format!("{}/{}", up.id, r.of)));
         of.transpose()
+    }
+
+    /// `up` is about to be done, and the state of its files is `now`: a
+    /// step whose yes was for another state is looked at again, unless a later
+    /// step changed them, as the plan wants it.
+    pub(crate) fn passed_still(&self, up: &Task, now: &str) -> Result<(), Refused> {
+        let steps = || up.plan.iter().flat_map(|p| &p.steps);
+        let done = |step: &str| {
+            let t = self.tasks.get(&format!("{}/{step}", up.id)).ok();
+            t.filter(|t| t.at == At::Done)
+        };
+        let mut again = Vec::new();
+        for s in steps() {
+            let Some(r) = s.review.as_ref().filter(|r| r.required) else {
+                continue;
+            };
+            let (Some(mut of), Some(mut own)) = (done(&r.of), done(&s.id)) else {
+                continue;
+            };
+            let run = own.run();
+            let yes = of
+                .reviews
+                .iter()
+                .rev()
+                .find(|r| Some(&r.by) == run.as_ref());
+            let Some(at) = yes
+                .filter(|y| y.verdict == Verdict::Passed && !y.passes(now))
+                .map(|y| y.at_ms)
+            else {
+                continue;
+            };
+            let writes = |o: &&Step| o.writes && o.review.is_none() && o.id != r.of;
+            let mut others = steps().filter(writes).filter_map(|o| done(&o.id));
+            if others.any(|t| t.moved_ms > at) {
+                continue;
+            }
+            // The reviewer first: cut off here, it looks once more for nothing.
+            self.again(&mut own)?;
+            self.put(&own)?;
+            let what = format!("{} says whether it is done", s.id);
+            self.moves(&mut of, At::Waiting, Some(on_review(what)));
+            self.put(&of)?;
+            again.push(r.of.clone());
+        }
+        if again.is_empty() {
+            return Ok(());
+        }
+        let why = format!(
+            "the files changed after they were reviewed, so these are looked at again: {}. Say it when they are over",
+            again.join(", ")
+        );
+        Err(("not_ready", why))
     }
 
     /// The word of the step that reviews this task. `now`: [`tree`] of its folder.
@@ -700,6 +761,72 @@ mod tests {
             .unwrap();
         assert_eq!(t.at, At::Waiting);
         assert_eq!(tasks.get("t/check").unwrap().at, At::Failed);
+    }
+
+    #[test]
+    fn a_yes_is_for_the_files_it_was_said_of() {
+        let dir = repo();
+        let tasks = planned(&dir.0);
+        let d = desk(&tasks);
+        let mut now = tree(&dir.0).unwrap();
+        for n in 1..=2 {
+            if n == 1 {
+                let author = begins(&tasks, "t/build", 1);
+                d.done("t/build", None, "it is there", &author).unwrap();
+            }
+            let by = begins(&tasks, "t/check", n);
+            d.review(said(Verdict::Passed, &now, vec![]), &by, &now)
+                .unwrap();
+            assert_eq!(tasks.get("t/build").unwrap().at, At::Done);
+            d.passed_still(&tasks.get("t").unwrap(), &now).unwrap();
+            if n == 2 {
+                break;
+            }
+            // Somebody changes a file, and no step of the plan did.
+            std::fs::write(dir.0.join("login.ts"), "three\n").unwrap();
+            now = tree(&dir.0).unwrap();
+            // What is refused for another reason sends nobody to work.
+            let done = |rev, result| d.done_in("t", rev, result, &pane("main"), Some(&now));
+            let mut t = tasks.get("t").unwrap();
+            assert_eq!(done(Some(t.rev + 1), "there").unwrap_err().0, "conflict");
+            assert_eq!(done(None, " ").unwrap_err().0, "invalid_params");
+            assert!(done(None, "there")
+                .unwrap_err()
+                .1
+                .contains("not over: t/other"));
+            t.effects_open = vec!["E1".into()];
+            t = tasks.put(&t).unwrap();
+            assert!(done(None, "there").unwrap_err().1.contains("E1"));
+            t.effects_open.clear();
+            tasks.put(&t).unwrap();
+            assert_eq!(tasks.get("t/build").unwrap().at, At::Done);
+            let other = begins(&tasks, "t/other", 1);
+            d.done("t/other", None, "read", &other).unwrap();
+            let no = done(None, "there").unwrap_err();
+            assert_eq!((no.0, no.1.contains("build")), ("not_ready", true));
+            let (build, check) = (tasks.get("t/build"), tasks.get("t/check"));
+            let (build, check) = (build.unwrap(), check.unwrap());
+            assert_eq!(
+                (build.at, build.wait.unwrap().on),
+                (At::Waiting, On::Review)
+            );
+            assert_eq!(
+                (check.at, check.wait.unwrap().on),
+                (At::Interrupted, On::Steps)
+            );
+        }
+        // What a later step changes is what the plan wants.
+        let mut t = tasks.get("t").unwrap();
+        t.plan.as_mut().unwrap().steps[2].writes = true;
+        tasks.put(&t).unwrap();
+        let other = begins(&tasks, "t/other", 2);
+        let later = Desk {
+            now: 2000,
+            ..desk(&tasks)
+        };
+        later.done("t/other", None, "there", &other).unwrap();
+        let done = later.done_in("t", None, "there", &pane("main"), Some("another state"));
+        assert_eq!(done.unwrap().at, At::Done);
     }
 
     #[test]

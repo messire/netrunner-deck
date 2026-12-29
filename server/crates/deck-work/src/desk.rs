@@ -415,6 +415,19 @@ impl Desk<'_> {
 
     /// The owner's word that it is done. A turn's end is none.
     pub fn done(&self, id: &str, rev: Option<u64>, result: &str, by: &By) -> Result<Task, Refused> {
+        self.done_in(id, rev, result, by, None)
+    }
+
+    /// As [`Desk::done`]. `state`: `review::tree` of its folder, if what its
+    /// reviews said yes to is to be compared with that.
+    pub fn done_in(
+        &self,
+        id: &str,
+        rev: Option<u64>,
+        result: &str,
+        by: &By,
+        state: Option<&str>,
+    ) -> Result<Task, Refused> {
         let mut task = self.mine(id, by, result)?;
         same_rev(&task, rev)?;
         let result = self.clean(result);
@@ -445,6 +458,10 @@ impl Desk<'_> {
             let why = format!("these steps are not over: {}", open.join(", "));
             return Err(("not_ready", why));
         }
+        // The last question: a no sends reviewers to work again.
+        if let Some(state) = state {
+            self.passed_still(&task, state)?;
+        }
         self.ends(&mut task);
         task.result = Some(result);
         let user = self.is(&task, by)? == Is::User;
@@ -461,12 +478,8 @@ impl Desk<'_> {
                 !of.is_ok_and(|t| t.at == At::Cancelled)
             });
             if let Some(s) = there {
-                let wait = Wait {
-                    on: On::Review,
-                    what: format!("{} says whether it is done", s.id),
-                    until_ms: None,
-                    looks: 0,
-                };
+                let what = format!("{} says whether it is done", s.id);
+                let wait = crate::review::on_review(what);
                 self.moves(&mut task, At::Waiting, Some(wait));
                 return self.put(&task);
             }
@@ -500,6 +513,9 @@ impl Desk<'_> {
         if let Some(a) = task.attempt.as_mut().filter(|a| a.ended_ms.is_none()) {
             a.ended_ms = Some(self.now);
             let (n, since) = (a.n, a.since_ms);
+            if !a.session.is_empty() && !task.sessions.contains(&a.session) {
+                task.sessions.push(a.session.clone());
+            }
             // Of what it had begun outside nobody knows the end.
             let run = attempt_id(&task.id, n);
             let of = |e: &effects::Effect| e.state == effects::State::Begun && e.attempt == run;

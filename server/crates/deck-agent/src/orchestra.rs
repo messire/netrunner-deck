@@ -283,6 +283,20 @@ pub struct Rest {
     pub silent_ms: u64,
 }
 
+/// Of the workers a session is owed a result by, each with its state and
+/// whether it is unfinished: does one work, and does one wait for the user?
+pub fn still_owed(workers: impl IntoIterator<Item = (crate::Status, bool)>) -> (bool, bool) {
+    let (mut works, mut blocked) = (false, false);
+    for (status, unfinished) in workers {
+        match status {
+            crate::Status::Blocked => blocked = true,
+            crate::Status::Working => works = true,
+            crate::Status::Idle => works |= unfinished,
+        }
+    }
+    (works, blocked)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Verdict {
     /// Not the end: say nothing to the owner yet.
@@ -911,6 +925,9 @@ impl Event {
     }
 }
 
+/// Ends the id of a [`Kind::Step`] that says only that nothing moves.
+const QUIET: &str = "/quiet";
+
 /// The one line an owner gets for these events. `label` names a worker
 /// beyond its id (its key or title), when there is anything to say.
 pub fn signal_text(events: &[Event], label: impl Fn(&str) -> Option<String>) -> String {
@@ -928,6 +945,12 @@ pub fn signal_text(events: &[Event], label: impl Fn(&str) -> Option<String>) -> 
                 Kind::Closed => "was closed".to_string(),
                 Kind::Step => {
                     let id = &e.worker;
+                    if e.id.ends_with(QUIET) {
+                        return format!(
+                            "task {id} is quiet for a while and goes on; if it hangs: deck-server task handover {id} --why TEXT, or cancel (event {})",
+                            e.id
+                        );
+                    }
                     return format!(
                         "task {id} needs a look: deck-server task show {id} (event {})",
                         e.id
@@ -1448,6 +1471,10 @@ mod tests {
         let one = signal_text(&[step], |_| None);
         assert!(one.contains("task t/build needs a look: deck-server task show t/build (event"));
         assert_eq!(signal_ids(&one), ["t/build/told/9"]);
+        let quiet = ev("t/build/told/a1/quiet", "t/build", "m", Kind::Step, 0);
+        let one = signal_text(&[quiet], |_| None);
+        assert!(one.contains("task t/build is quiet for a while and goes on"));
+        assert_eq!(signal_ids(&one), ["t/build/told/a1/quiet"]);
         let echo = json!({"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":text}]}});
         assert_eq!(signal_ids(&user_text(&echo).unwrap()).len(), 2);
         assert!(user_text(&json!({"type":"assistant"})).is_none());
@@ -1630,5 +1657,15 @@ mod tests {
         );
         assert!(labelled("w1:p4", false, "hi").starts_with("[deck:from session w1:p4]"));
         assert!(cycle_pause_text("w1:p2", 10).contains("10 automatic rounds"));
+    }
+
+    #[test]
+    fn a_worker_is_waited_for_while_it_works_asks_or_is_unfinished() {
+        use crate::Status::{Blocked, Idle, Working};
+        assert_eq!(still_owed([]), (false, false));
+        assert_eq!(still_owed([(Idle, false)]), (false, false));
+        assert_eq!(still_owed([(Idle, false), (Idle, true)]), (true, false));
+        assert_eq!(still_owed([(Working, false)]), (true, false));
+        assert_eq!(still_owed([(Idle, false), (Blocked, false)]), (false, true));
     }
 }

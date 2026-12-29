@@ -2,7 +2,7 @@
   "request": {
     "method": "deck.task.review",
     "params": {
-      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa/build",
       "verdict": "changes",
       "tree": "e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5e5",
       "findings": [
@@ -39,7 +39,7 @@
   "result": {
     "task": {
       "v": 1,
-      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa/build",
       "rev": 3,
       "title": "Login page",
       "goal": "A user signs in with a password",
@@ -53,6 +53,7 @@
         "the tests pass"
       ],
       "cwd": "/work/acme",
+      "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
       "children": [],
       "at": "running",
       "created_ms": 1798560000000,

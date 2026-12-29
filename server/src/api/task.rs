@@ -14,6 +14,7 @@ use deck_accounts::provider_accounts as accounts;
 use deck_agent::provider::{self as provider, catalog};
 use deck_constructs::book::{Answer as Said, Book, List as Holds, Subject};
 use deck_constructs::engine::Engine;
+use deck_constructs::hold::Untold;
 use deck_constructs::turn::At;
 use deck_work::brief::{self, Of};
 use deck_work::desk::{there, By, Desk};
@@ -37,6 +38,8 @@ pub(crate) static HANDS: OnceLock<&'static dyn Hands> = OnceLock::new();
 /// An account, a login, a limit or the policy changed: whoever waits for one
 /// is looked at again, once.
 pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
+/// As [`NEWS`], but no account that refused is tried before its time.
+pub(crate) static AGAIN: AtomicBool = AtomicBool::new(false);
 
 pub(crate) fn on() -> bool {
     let path = crate::config::config_dir().join("orchestra.json");
@@ -224,9 +227,6 @@ pub(crate) fn start() {
         tracing::warn!(%why, "the tasks cannot be read");
     }
     late();
-    if on() {
-        super::accounts::on_news(|| NEWS.store(true, Ordering::Relaxed));
-    }
 }
 
 /// The open task that `pane` works on, for its host, which is about to start
@@ -472,14 +472,18 @@ fn can(all: &provider::Abilities) -> std::collections::BTreeMap<String, bool> {
     known.collect()
 }
 
-/// Once a second, by the thread of the bots: whose turn it is begins.
+/// Once a second, on a thread of its own: whose turn it is begins.
 pub(crate) fn look(engine: &Engine) {
     static LAST: Mutex<u64> = Mutex::new(0);
     let Some(hands) = HANDS.get().filter(|_| on()) else {
         return;
     };
+    // Tasks may be switched on while the server runs.
+    static ASKED: std::sync::Once = std::sync::Once::new();
+    ASKED.call_once(|| super::accounts::on_news(|| NEWS.store(true, Ordering::Relaxed)));
     let now = deck_accounts::now_ms();
-    let news = NEWS.swap(false, Ordering::Relaxed) | policy_changed();
+    let accounts = NEWS.swap(false, Ordering::Relaxed) | policy_changed();
+    let news = AGAIN.swap(false, Ordering::Relaxed) | accounts;
     {
         let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
         if !news && now.abs_diff(*last) < 5_000 {
@@ -490,14 +494,28 @@ pub(crate) fn look(engine: &Engine) {
     if let Err((_, why)) = closed(*hands) {
         tracing::warn!(%why, "attempts without a pane");
     }
-    let begun = {
-        let _alone = alone();
-        desk().and_then(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
-    };
-    let turn = begun.unwrap_or_else(|(_, why)| {
-        tracing::warn!(%why, "tasks that wait");
-        Default::default()
+    // Before others begin: one that has just begun has no program yet, as
+    // one that was lost.
+    let untold = before().unwrap_or_else(|(_, why)| {
+        tracing::warn!(%why, "attempts of before");
+        Vec::new()
     });
+    if accounts {
+        if let Err((_, why)) = rests().news() {
+            tracing::warn!(%why, "providers that may be tried again");
+        }
+    }
+    let turn = {
+        let _alone = alone();
+        desk().map(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
+    };
+    let turn = turn.unwrap_or_else(|e| wait::Turn {
+        error: Some(e),
+        ..Default::default()
+    });
+    if let Some((_, why)) = &turn.error {
+        tracing::warn!(%why, "tasks that wait");
+    }
     let marked = |t: &&Task| t.attempt.as_ref().is_some_and(|a| !a.unmarked);
     turn.ended
         .iter()
@@ -509,20 +527,20 @@ pub(crate) fn look(engine: &Engine) {
     if let Err((_, why)) = ended() {
         tracing::warn!(%why, "attempts that ended");
     }
-    let untold = before().unwrap_or_else(|(_, why)| {
-        tracing::warn!(%why, "attempts of before");
-        Vec::new()
-    });
+    if let Err((_, why)) = hear_all() {
+        tracing::warn!(%why, "answers of the user");
+    }
     // Its session has heard nothing yet, whatever was written down.
     untold.iter().for_each(|t| drop(is_over(t, true)));
     let again = untold.len();
     for (i, task) in untold.into_iter().chain(turn.begun).enumerate() {
         let n = task.attempt.as_ref().map_or(0, |a| a.n);
-        answered(&task);
+        let told = answered(&task);
         // One that runs already has its kit.
         let kit = if i < again { Ok(()) } else { equip(&task) };
         let done = match kit.and_then(|()| hands.start(&task)) {
             Ok(()) => {
+                was_told(&task, &told);
                 let _alone = alone();
                 desk().and_then(|d| d.up(&task.id, n)).map(drop)
             }
@@ -571,13 +589,14 @@ fn is_over(task: &Task, cut: bool) -> Result<(), String> {
 fn ended() -> Result<(), Refused> {
     static ENDS: Mutex<Option<wait::Ends>> = Mutex::new(None);
     let book = super::policy::holds().map_err(|e| ("disk", e))?;
-    let (ends, over) = {
+    let (ends, over, all) = {
         let _alone = alone();
         let desk = desk()?;
         book.open(None).iter().for_each(|h| desk.held_so(h));
         let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
         let mut ends = ENDS.lock().unwrap_or_else(PoisonError::into_inner);
-        ends.get_or_insert_default().look(&all, desk.now)
+        let (ends, over) = ends.get_or_insert_default().look(&all, desk.now);
+        (ends, over, all)
     };
     let told = |what: Result<(), String>| {
         if let Err(why) = what {
@@ -585,6 +604,10 @@ fn ended() -> Result<(), Refused> {
         }
     };
     for e in ends {
+        // Whoever wrote that it ended may not have come to end it.
+        if let Some(t) = all.iter().find(|t| e.stop && t.id == e.task) {
+            Here::default().left(t);
+        }
         let attempt = deck_work::task::attempt_id(&e.task, e.n);
         let data = crate::session::data_dir();
         told(deck_work::kit::clear(&data, &attempt).map_err(|e| e.to_string()));
@@ -598,16 +621,58 @@ fn ended() -> Result<(), Refused> {
 /// The user's answers that the brief of an attempt has, so that it can be read twice.
 static ANSWERS: Mutex<Vec<(String, Vec<String>)>> = Mutex::new(Vec::new());
 
-/// Takes what the next session of a task has to hear of them.
-fn answered(task: &Task) {
+/// What the next session of a task has to hear of them, for its brief. After
+/// that was sent: [`was_told`].
+fn answered(task: &Task) -> Vec<Untold> {
     let (Some(subject), Some(run)) = (subject(task), task.run()) else {
-        return;
+        return Vec::new();
     };
-    let told = super::policy::holds().map(|b| b.told(&subject));
-    let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(told) = told.ok().filter(|t| !t.is_empty()) {
-        answers.push((run, told));
+    let told = super::policy::holds().map(|b| b.untold(&subject));
+    let told = told.unwrap_or_default();
+    if !told.is_empty() {
+        let mut answers = ANSWERS.lock().unwrap_or_else(PoisonError::into_inner);
+        answers.retain(|(had, _)| *had != run);
+        answers.push((run, told.iter().map(|t| t.text.clone()).collect()));
     }
+    told
+}
+
+fn was_told(task: &Task, these: &[Untold]) {
+    let Some(subject) = subject(task) else { return };
+    let kept = super::policy::holds().and_then(|b| b.was_told(&subject, these));
+    if let Err(why) = kept {
+        tracing::warn!(task = %task.id, %why, "it may be told an answer twice");
+    }
+}
+
+/// Says the user's answers to the session that works on the task now. One
+/// that starts has them in its brief, and what cannot be sent stays for the
+/// next look.
+fn hear(task: &Task) -> Result<(), String> {
+    let live = task.attempt.as_ref().filter(|a| a.ended_ms.is_none());
+    let live = live.filter(|_| !task.at.over() && task.at != At::Starting);
+    let (Some(a), Some(subject)) = (live, subject(task)) else {
+        return Ok(());
+    };
+    for t in super::policy::holds()?.untold(&subject) {
+        // The same id if it is said again: it is taken once.
+        let id = format!("answer {}/a{}/{}/{}", task.id, a.n, t.hold, t.seq);
+        let id = deck_agent::message_id(&id);
+        let send = json!({ "pane_id": a.pane, "text": t.text, "uuid": id, "from": "agent" });
+        super::construct::ask_self("deck.agent.send", send)?;
+        was_told(task, &[t]);
+    }
+    Ok(())
+}
+
+fn hear_all() -> Result<(), Refused> {
+    let all = files()?.all().map_err(deck_work::desk::refused)?;
+    for t in &all {
+        if let Err(why) = hear(t) {
+            tracing::warn!(task = %t.id, %why, "the user's answer is not sent yet");
+        }
+    }
+    Ok(())
 }
 
 /// The kit of an attempt that is about to start, where its program finds it.
@@ -655,21 +720,6 @@ pub(crate) fn kit_files(task: &str, n: u32) -> Option<provider::KitFiles> {
     Some(files)
 }
 
-/// May this role be given in this task or its steps? One that an agent made counts in the task it was
-/// made in, and in the steps of that.
-fn assigned(id: &str, task: &Task) -> Result<deck_catalog::item::Resolved, String> {
-    let project = super::harness::key_of(&task.cwd);
-    let mut of = task.id.as_str();
-    loop {
-        let role = super::role::catalogue();
-        let found = deck_catalog::resolve::assign(role, id, Some(of), project.as_deref());
-        match (found, of.rsplit_once('/')) {
-            (Err(_), Some((up, _))) => of = up,
-            (found, _) => return found.map_err(|e| e.to_string()),
-        }
-    }
-}
-
 fn cut(id: &str, n: u32) -> Result<(), Refused> {
     let _alone = alone();
     desk()?.cut(id, n, "its tab was closed", None).map(drop)
@@ -708,7 +758,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
 fn tell() -> Result<(), Refused> {
     let _alone = alone();
     let desk = desk()?;
-    for t in desk.to_tell()? {
+    for t in desk.to_tell(&Here::default())? {
         let who = (t.step.as_str(), t.to.as_str());
         let kind = (0, deck_agent::orchestra::Kind::Step);
         super::orchestra::store().tell(None, who, t.event.clone(), kind, None);
@@ -722,6 +772,24 @@ pub(crate) fn stopped(id: &str, n: u32, fault: &str, until: Option<u64>) -> Resu
     let _alone = alone();
     let desk = desk()?;
     desk.stopped(&mut rests(), id, n, fault, until).map(drop)
+}
+
+/// A turn of `session` in `pane` went well: whoever waits because its provider
+/// refused before may go on.
+pub(crate) fn worked(pane: &str, session: &str) -> Result<(), Refused> {
+    if !on() || rests().is_empty() {
+        return Ok(());
+    }
+    let all = files()?.all().map_err(deck_work::desk::refused)?;
+    let its = |a: &&Attempt| a.ended_ms.is_none() && a.pane == pane && a.session == session;
+    let mut all = all.iter().filter_map(|t| t.attempt.as_ref());
+    let Some(a) = all.find(its) else {
+        return Ok(());
+    };
+    if rests().works(&deck_work::desk::choice(a))? {
+        AGAIN.store(true, Ordering::Relaxed);
+    }
+    Ok(())
 }
 
 /// The user's alone: an agent does not answer for them.
@@ -760,6 +828,23 @@ fn kit(task: &Task) -> deck_work::kit::Shown {
     deck_work::kit::Shown {
         kit: run.and_then(read),
     }
+}
+
+/// The state of the task's files, if steps of it need a yes to theirs. It may
+/// take a while: nobody waits for it.
+fn reviewed(id: &str) -> Result<Option<String>, Refused> {
+    let task = {
+        let _alone = alone();
+        desk()?.get(id)?
+    };
+    let steps = task.plan.iter().flat_map(|p| &p.steps);
+    let mut asked = steps.filter_map(|s| s.review.as_ref());
+    if !asked.any(|r| r.required) {
+        return Ok(None);
+    }
+    let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+    let state = deck_work::review::tree(std::path::Path::new(folder));
+    state.map(Some).map_err(|e| ("not_ready", e))
 }
 
 fn told(desk: &Desk, id: &str) -> Result<String, Refused> {
@@ -867,7 +952,7 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
                 let _alone = alone();
                 desk()?.get(id(params)?)?
             };
-            let role = |role: &str| assigned(role, &of).map(drop);
+            let role = |role: &str| super::role::assigned(role, &of).map(drop);
             let _alone = alone();
             desk()?.plan(id(params)?, rev, plan, &by, &role)?
         }
@@ -894,10 +979,8 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
             let here = Here::default();
             let prefer = here.role(&task).map_err(|e| ("not_found", e))?;
             let prefer = prefer.map(|(_, p)| p).unwrap_or_default();
-            // Its own attempt does not stand in its way.
-            let others: Vec<Task> = all.into_iter().filter(|t| t.id != task.id).collect();
             let now = deck_accounts::now_ms();
-            let at_work = wait::at_work(&others);
+            let at_work = wait::at_work(&all);
             let routed = wait::routed(&task, prefer, &here, route::route, &rests(), &at_work, now);
             return Ok(json!(routed));
         }
@@ -926,30 +1009,24 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
                     desk()?.held_so(&shown);
                 }
                 // To the session that works on it now, else with the next brief.
-                let live = task.attempt.as_ref().filter(|a| a.ended_ms.is_none());
-                let live = live.filter(|_| task.at == At::Running);
-                if let (Some(a), Some(subject)) = (live, subject(&task)) {
-                    let text = book.told(&subject).join("\n");
-                    if !text.is_empty() {
-                        let id = format!("answer {}/{hold}/{seq}", task.id);
-                        let id = deck_agent::message_id(&id);
-                        let send =
-                            json!({ "pane_id": a.pane, "text": text, "uuid": id, "from": "agent" });
-                        if let Err(why) = super::construct::ask_self("deck.agent.send", send) {
-                            tracing::warn!(task = %task.id, %why, "the user's answer");
-                        }
-                    }
+                if let Err(why) = hear(&task) {
+                    tracing::warn!(task = %task.id, %why, "the user's answer is not sent yet");
                 }
             }
             let holds = book.open(Some(&task.id));
             return Ok(json!(Holds { holds }));
         }
         "done" | "cancel" => {
+            let state = match method {
+                "done" if by != By::default() => reviewed(id(params)?)?,
+                _ => None,
+            };
             let lock = alone();
             let desk = desk()?;
             let (id, rev) = (id(params)?, params.get("rev").and_then(Value::as_u64));
             if method == "done" {
-                desk.done(id, rev, word(params, "result").unwrap_or(""), &by)?
+                let result = word(params, "result").unwrap_or("");
+                desk.done_in(id, rev, result, &by, state.as_deref())?
             } else {
                 let gone = desk.cancel(id, rev, &by)?;
                 drop(lock);
