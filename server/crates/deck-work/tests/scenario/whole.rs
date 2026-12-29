@@ -9,14 +9,12 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::Mutex;
 
-use deck_agent::guard::paths;
 use deck_agent::provider::Outcome;
 use deck_catalog::item::Origin;
 use deck_catalog::ops::{self, Agent, By as Asks};
 use deck_catalog::resolve::{assign, resolved};
 use deck_catalog::Disk;
-use deck_constructs::book::Book;
-use deck_constructs::hold::TaskBook;
+use deck_constructs::secrets::clean;
 use deck_constructs::turn::At;
 use deck_usage::reader::{History, Reader};
 use deck_usage::record::Who as Payer;
@@ -25,15 +23,14 @@ use deck_usage::report::{Names, Reports};
 use deck_usage::store::{Limits, Store};
 use deck_usage::wire::ReportAsk;
 use deck_work::apply::{fit, hand, Around, Fit};
-use deck_work::effects::{self, once, Kind, Named, State};
+use deck_work::effects::{once, Kind, State};
 use deck_work::learn::{self, Cause, Event};
 use deck_work::plan::{Plan, ReviewOf, Step};
-use deck_work::policy::{Call, Loaded, Rulebook, Who};
 use deck_work::review::{self, Finding, Proof, Said, Verdict};
-use deck_work::task::{EffectSaid, Note, On, Open, RoleRef, Tasks};
+use deck_work::task::{EffectSaid, Note, On, Open, RoleRef};
 use serde_json::{json, Value};
 
-use crate::world::{Chat, NoSandbox, World, MIN, NOW};
+use crate::world::{caller, Chat, Gate, NoSandbox, World, MIN, NOW};
 
 const T: &str = "queue-1";
 const FIX: &str = "queue-1/fix";
@@ -74,13 +71,14 @@ fn note(w: &World, id: &str, kind: &str, text: &str, more: Value) {
     w.desk().note(&n, &params, &w.worker(id)).unwrap();
 }
 
-fn open(w: &World, id: &str, cwd: &str, goal: &str) {
+fn open(w: &World, id: &str, cwd: &str, goal: &str, role: Option<&str>) {
     let o = Open {
         id: Some(id.into()),
         title: "Queue".into(),
         goal: goal.into(),
         accept: vec!["the queue moves".into()],
         cwd: Some(cwd.into()),
+        role: role.map(Into::into),
         ..Default::default()
     };
     let user = Default::default();
@@ -127,15 +125,20 @@ fn an_unusual_piece_of_work_from_its_first_line_to_what_it_teaches() {
     let mut w = World::new("whole", Vec::new());
     let shop = w.project("shop");
     let host = Host::default();
-    let mut questions = 0;
 
     // The policy lets this project push and make pull requests.
     let rules =
         json!({ "projects": { shop.clone(): { "effects": { "push": "allow", "pr": "allow" } } } });
-    let book = Rulebook::new(Loaded::of(Ok(Some(rules.to_string()))));
+    w.gate = Gate::of(Some(rules));
 
     // A role that whoever does the work makes for it.
-    open(&w, T, &shop, "The queue stands still, nobody knows why");
+    open(
+        &w,
+        T,
+        &shop,
+        "The queue stands still, nobody knows why",
+        None,
+    );
     w.turn();
     let agent = |task: &str| {
         Asks::Agent(Agent {
@@ -147,7 +150,16 @@ fn an_unusual_piece_of_work_from_its_first_line_to_what_it_teaches() {
     let roles = Disk::new(w.data().join("catalog"));
     let role = |method: &str, params: Value, by: &Asks| {
         let nobody = |_: &str| Vec::new();
-        ops::call(&roles, method, &params, by, &nobody, NOW).unwrap()
+        ops::call(
+            &roles,
+            method,
+            &params,
+            by,
+            &nobody,
+            &|t| clean(t, &[]),
+            NOW,
+        )
+        .unwrap()
     };
     let new = json!({ "id": ROLE, "role": { "purpose": "Finds out why a queue stands still",
         "instructions": "Look who writes before anything is restarted" } });
@@ -201,32 +213,17 @@ fn an_unusual_piece_of_work_from_its_first_line_to_what_it_teaches() {
     let tried = json!({ "way": "restart", "conditions": "as it was", "data": { "ok": false } });
     note(&w, FIX, "attempt", "A restart changes nothing", tried);
     let late = w.worker(FIX);
-    let named = Named {
-        kind: Kind::Pr,
-        place: Some("https://git.example.com/acme/shop".into()),
-        what: Some("fix-queue".into()),
-        dir: shop.clone(),
-        ..Default::default()
-    };
-    let target = effects::target(&named, &|_, _| None);
+    let pr = json!({ "command": "gh pr create --repo acme/shop --head fix-queue --fill" });
     let make = |w: &World| {
-        let a = w.task(FIX).attempt.unwrap();
-        let who = Who {
-            cwd: Some(shop.clone()),
-            provider: Some(a.provider.clone()),
-            account: a.account.clone(),
-            ..Default::default()
-        };
-        let asked = Call {
-            tool: "Bash".into(),
-            effects: vec![(Kind::Pr, target.clone(), shop.clone())],
-            ..Default::default()
-        };
-        assert!(book.judge(&who, &asked).decision.allowed());
-        let all = [once::Begins {
-            kind: Kind::Pr,
-            target: target.clone(),
-        }];
+        let t = w.task(FIX);
+        let all = w.gate.judge(&caller(&t), "Bash", &pr).into_iter();
+        let all = all.map(|(kind, target)| once::Begins {
+            kind,
+            target: Some(target),
+        });
+        let all: Vec<once::Begins> = all.collect();
+        assert!(all.len() == 1 && all[0].kind == Kind::Pr, "{all:?}");
+        let a = t.attempt.unwrap();
         once::begin(&w.tasks, FIX, &a.token, "Bash", "d", &all, NOW)?;
         host.0.borrow_mut().push("fix-queue".into());
         Ok::<(), String>(())
@@ -380,16 +377,11 @@ files; its finding went back once",
     let interventions = 1;
     let again = assign(&w.all, ROLE, Some("queue-2"), Some("shop"));
     let again = again.is_ok_and(|r| r.hash == mine.hash);
-    told.say(
-        "A3.role-used-again",
-        others_not && again,
-        "a role an agent made is for its own task until the user takes it, then for the next",
-    );
 
     // A like case; both accounts are used up on the way.
     let learned = id.clone();
-    let next_task = |id: &str, goal: &str, fact: &str| {
-        open(&w, id, &shop, goal);
+    let next_task = |id: &str, goal: &str, role: Option<&str>, fact: &str| {
+        open(&w, id, &shop, goal, role);
         assert_eq!(w.turn().len(), 1);
         note(&w, id, "fact", fact, json!({}));
         let around = Around {
@@ -405,7 +397,16 @@ files; its finding went back once",
     let like = next_task(
         "queue-2",
         "The queue stands still once more",
+        Some(ROLE),
         "queue stat shows 2 writers",
+    );
+    let under = w.task("queue-2").attempt.unwrap().role;
+    let under = under.is_some_and(|r| r.id == ROLE && r.hash == mine.hash);
+    told.say(
+        "A3.role-used-again",
+        others_not && again && under,
+        "a role an agent made is for its own task until the user takes it; then the attempt of \
+the next one works under the very same",
     );
     let (version, words, fits) = like.expect("the item counts");
     let whole = fits == Fit::Whole && words.contains("queue drain --one-writer");
@@ -452,6 +453,7 @@ that worked and the guess that was wrong",
     let other = next_task(
         "queue-3",
         "The queue stands still",
+        None,
         "queue stat shows 1 writer, the disk is full",
     );
     let (_, words, fits) = other.expect("the item counts");
@@ -485,18 +487,16 @@ model then keeps from the wrong conclusion only real runs show",
         "two failures take the item back; the role of before is the same to the byte",
     );
 
-    // Nobody was asked anything.
-    questions += TaskBook::open(&w.data(), paths::files)
-        .unwrap()
-        .open(None)
-        .len();
-    let holds = w.tasks.all().unwrap();
-    let holds = holds.iter().flat_map(|t| w.records(&t.id));
-    questions += holds.filter(|r| r.kind == "hold").count();
+    // Nobody was asked anything; where the policy does not name pull requests
+    // the same one is a question.
+    let (calls, questions) = (w.gate.calls.get(), w.gate.asks.get());
+    let silent = Gate::of(Some(json!({ "projects": { shop.clone(): {} } })));
+    silent.judge(&caller(&w.task(FIX)), "Bash", &pr);
     told.say(
         "A2.no-questions",
-        questions == 0,
-        "what the policy allows was asked of nobody",
+        calls >= 7 && questions == 0 && silent.asks.get() == 1,
+        "every call went through the policy, and it asks about none; without the rule for pull \
+requests it asks",
     );
 
     // What it cost: made-up figures, real sorting.
@@ -547,17 +547,13 @@ them as overhead (made-up figures)",
         "with": "fake", "tasks": 3, "attempts": of(FIX).attempt.unwrap().n,
         "changes_of_provider": of(FIX).switches.len() + of("queue-2").switches.len(),
         "reviews": of(FIX).reviews.len(), "pull_requests": host.0.borrow().len(),
-        "questions": questions, "user_interventions": interventions,
+        "calls": calls, "questions": questions, "user_interventions": interventions,
         "tokens_out": { "work": 10, "overhead": 30, "made_up": true } });
     println!("ORCH-REPORT {end}");
     let words = end.to_string();
     let none = [&*shop, "2 writers", "acme", "fix-queue", private_words];
-    let anonymous = none.iter().all(|n| !words.contains(n));
-    told.say(
-        "E2E.report",
-        anonymous && of(T).at == At::Done,
-        "the report of the run has figures alone",
-    );
+    assert!(none.iter().all(|n| !words.contains(n)), "{words}");
+    assert_eq!(of(T).at, At::Done);
     let failed = told.0.borrow();
     assert!(failed.is_empty(), "not ok: {failed:?}");
 }

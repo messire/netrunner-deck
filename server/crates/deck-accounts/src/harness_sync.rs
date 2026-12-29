@@ -42,6 +42,18 @@ const PRIVATE_SETTINGS: &[&str] = &[
     "hooks",
 ];
 
+/// A settings file of a repository as it travels: without what
+/// [`PRIVATE_SETTINGS`] keeps here, and with no secret in the rest (a rule for
+/// a command may name one). Hooks go: the repository's own harness has them.
+/// `None`: it cannot be read, and stays.
+pub(crate) fn settings_public(text: &str, secrets: &[(String, String)]) -> Option<String> {
+    let mut all: Map<String, Value> = serde_json::from_str(text).ok()?;
+    all.retain(|k, _| k == "hooks" || !PRIVATE_SETTINGS.contains(&k.as_str()));
+    let mut all = Value::Object(all);
+    deck_constructs::secrets::clean_value(&mut all, secrets);
+    serde_json::to_string_pretty(&all).ok()
+}
+
 const KINDS: &[&str] = &[
     "instructions",
     "setting",

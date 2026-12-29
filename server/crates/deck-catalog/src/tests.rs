@@ -44,7 +44,41 @@ fn agent(task: &str) -> By {
 }
 
 fn ask(all: &Disk, by: &By, method: &str, params: Value) -> Result<Value, Error> {
-    call(all, method, &params, by, &|_| Vec::new(), 7).expect(method)
+    let clean = |text: &str| text.replace("hunter2", "[secret]");
+    call(all, method, &params, by, &|_| Vec::new(), &clean, 7).expect(method)
+}
+
+#[test]
+fn a_new_version_is_kept_without_the_secrets_in_it() {
+    let dir = Dir::new();
+    let all = dir.open();
+    let me = agent("t1");
+    let said = |id: &str| {
+        json!({ "id": id, "title": "T hunter2", "note": "N hunter2", "role": {
+            "purpose": "P hunter2", "instructions": "I hunter2", "accept": ["A hunter2"] } })
+    };
+    ask(&all, &me, "create", said("sql")).unwrap();
+    assert!(ask(&all, &me, "create", said("sql-hunter2")).is_err());
+    let mut edit = said("sql");
+    edit["revision"] = json!(all.get(Kind::Role, "sql").unwrap().revision);
+    ask(&all, &me, "edit", edit).unwrap();
+    let clone = json!({ "id": "sql", "as": "two", "title": "C hunter2" });
+    ask(&all, &me, "clone", clone).unwrap();
+    let mut file = ask(&all, &me, "export", json!({ "id": "sql" })).unwrap();
+    file["title"] = json!("F hunter2");
+    file["version"]["body"]["instructions"] = json!("F hunter2");
+    ask(&all, &me, "import", json!({ "role": file, "as": "three" })).unwrap();
+    for id in ["sql", "two", "three"] {
+        let item = all.get(Kind::Role, id).unwrap();
+        let mut kept = json!(item).to_string();
+        for n in 1..=item.last {
+            kept += &json!(all.version(Kind::Role, id, n).unwrap()).to_string();
+        }
+        assert!(
+            kept.contains("[secret]") && !kept.contains("hunter2"),
+            "{kept}"
+        );
+    }
 }
 
 fn user(all: &Disk, method: &str, params: Value) -> Value {
@@ -264,6 +298,7 @@ fn circles_long_chains_and_a_used_parent_are_refused() {
         &json!({"id": "c", "revision": 1}),
         &By::User,
         &|_| vec!["t1".into()],
+        &|t| t.into(),
         7,
     );
     assert_eq!(by_task, Some(Err(Error::Used(vec!["t1".into()]))));

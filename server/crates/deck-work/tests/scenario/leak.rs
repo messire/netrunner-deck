@@ -5,13 +5,14 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
-use deck_accounts::{harness_sync, pack, transfer};
+use deck_accounts::{archive, harness_sync, pack, transfer};
 use deck_agent::guard::paths;
 use deck_catalog::item::{Kind as ItemKind, Origin};
-use deck_catalog::ops::{Agent, By as Asks};
+use deck_catalog::ops::{self, Agent, By as Asks};
 use deck_catalog::Catalogue;
 use deck_constructs::book::{Ask, Book, Kind as HoldKind, Subject};
 use deck_constructs::hold::TaskBook;
+use deck_constructs::secrets;
 use deck_work::curate::{End, Kept};
 use deck_work::effects::{self, once, Kind, Named, Target};
 use deck_work::kit::{self, Content, Item, Kit};
@@ -24,7 +25,7 @@ use deck_work::review::{self, Finding, Proof, Said, Verdict};
 use deck_work::task::{EffectSaid, Handover, List, Note, Open, Task, Tasks};
 use serde_json::{json, Value};
 
-use crate::world::{Chat, NoSandbox, World};
+use crate::world::{git, Chat, NoSandbox, World};
 
 /// In the server's list, and like nothing one would call a key.
 const KNOWN: &str = "canary7-walrus-lantern";
@@ -130,6 +131,11 @@ fn a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on() {
     let drain = chat.did("queue drain", "0 left", true);
     let after = chat.did("queue stat", &spill("0 left"), true);
     let first = chat.id.clone();
+    chat.says(&spill("I look into the queue"));
+    // What Deck's own model reads to say what the session was about.
+    let excerpt = archive::transcript_excerpt(&w.transcript(&first), &w.secrets);
+    assert!(excerpt.contains("I look into the queue"), "{excerpt}");
+    hear("the excerpt", excerpt);
     for (kind, more) in [
         ("fact", json!({ "data": { "seen": spill("there") } })),
         ("hypothesis", json!({ "data": { "rejected": true } })),
@@ -293,6 +299,27 @@ fn a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on() {
         }
     }
 
+    // A role that the agent makes, changes, and brings in from a file.
+    let role = |method: &str, params: Value| {
+        let clean = |t: &str| secrets::clean(t, &w.secrets);
+        let done = ops::call(&w.all, method, &params, &agent, &|_| Vec::new(), &clean, 6);
+        done.unwrap().unwrap()
+    };
+    let words = json!({ "purpose": spill("Mends"), "instructions": spill("Drain it"),
+        "result": spill("a report"), "accept": [spill("it runs")] });
+    let new = json!({ "id": "mender", "title": spill("Mender"), "note": spill("new"),
+        "role": words });
+    let made = role("create", new.clone());
+    hear("a role", made.to_string());
+    let mut edit = new;
+    edit["revision"] = made["item"]["revision"].clone();
+    hear("an edited role", role("edit", edit).to_string());
+    let mut file = role("export", json!({ "id": "mender" }));
+    file["title"] = json!(spill("Mender"));
+    file["version"]["body"]["purpose"] = json!(spill("Mends"));
+    let import = json!({ "as": "mender-2", "role": file });
+    hear("an imported role", role("import", import).to_string());
+
     // What the curator keeps of the review.
     let mut kept = Kept::default();
     let mut under = t.clone();
@@ -335,9 +362,37 @@ fn a_planted_secret_is_in_nothing_that_is_kept_shown_or_handed_on() {
     }
 }
 
+#[test]
+fn a_role_and_an_excerpt_without_a_secret_are_kept_as_they_were_said() {
+    let w = world();
+    let text = "Read the token from the vault and never print it.\n\tPorts 8080-8090, \
+https://host.example:8443/a?b=c, commit 9c5d374, \"password: ask the user\", me@example.com; \
+`git push origin work` \u{2014} \u{433}\u{43e}\u{442}\u{43e}\u{432}\u{43e}";
+    let clean = |t: &str| secrets::clean(t, &w.secrets);
+    let role = json!({ "purpose": text, "instructions": text, "accept": [text] });
+    let new = json!({ "id": "reader", "title": "Token reader", "note": text, "role": role });
+    let nobody = |_: &str| Vec::new();
+    let made = ops::call(&w.all, "create", &new, &Asks::User, &nobody, &clean, 6);
+    let made = made.unwrap().unwrap();
+    for (field, said) in role.as_object().unwrap() {
+        assert_eq!(&made["version"]["body"][field], said, "{field}");
+    }
+    assert_eq!(made["item"]["title"], new["title"]);
+    assert_eq!(made["version"]["note"], new["note"]);
+
+    let row = json!({ "type": "user", "message": { "content": text } }).to_string();
+    let excerpt = archive::transcript_excerpt(&row, &w.secrets);
+    assert_eq!(excerpt, format!("[USER] {text}\n"));
+}
+
 /// A call that has to wait for the user is kept with all it says: one with a
 /// secret is not kept at all.
 fn held(command: &str) -> (Result<String, String>, Vec<(String, String)>) {
+    let (w, _, said) = asked(command);
+    (said, files(&w.data()))
+}
+
+fn asked(command: &str) -> (World, TaskBook, Result<String, String>) {
     let w = world();
     let book = TaskBook::open(&w.data(), paths::files).unwrap();
     let book = book.knowing(|| vec![("vault:QUEUE".into(), KNOWN.into())]);
@@ -356,7 +411,25 @@ fn held(command: &str) -> (Result<String, String>, Vec<(String, String)>) {
         risk: "acts outside the worktree".into(),
     };
     let said = book.put(&ask, 1).map(|s| format!("{s:?}"));
-    (said, files(&w.data()))
+    (w, book, said)
+}
+
+#[test]
+fn what_is_said_about_a_question_is_kept_without_the_servers_secrets() {
+    let (w, book, said) = asked("deploy --now");
+    said.unwrap();
+    let id = book.open(None)[0].id.clone();
+    let advice = spill("Do it");
+    let shown = book.advise(T, &id, Some(&advice), Some(&advice)).unwrap();
+    let no = json!({ "answer": "decline", "text": spill("Not now") });
+    let no = serde_json::from_value(no).unwrap();
+    let after = book.answer(&id, shown.seq, &no, 2).unwrap();
+    for text in [json!(shown).to_string(), json!(after).to_string()] {
+        clean("the question", &text);
+        assert!(text.contains("Do it"), "{text}");
+    }
+    let on_disk = files(&w.data());
+    on_disk.iter().for_each(|(name, text)| clean(name, text));
 }
 
 #[test]
@@ -387,12 +460,41 @@ fn an_address_without_an_owner_keeps_its_password_to_itself() {
     clean("the target", &json!(target).to_string());
 }
 
+/// Every commit of a bundle, which is packed, in words.
+fn history(dir: &Path, bundle: &[u8]) -> String {
+    let (file, to) = (dir.join("a.bundle"), dir.join("unpacked"));
+    std::fs::write(&file, bundle).unwrap();
+    let (from, into) = (file.to_string_lossy(), to.to_string_lossy());
+    git(dir, &["clone", "-q", "--mirror", &from, &into]);
+    let log = ["log", "--all", "--format=fuller", "-p", "--text"];
+    let log = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&to)
+        .args(log)
+        .output();
+    let log = log.unwrap();
+    assert!(log.status.success(), "{log:?}");
+    String::from_utf8_lossy(&log.stdout).into_owned()
+}
+
+/// By design the history that was committed and the addresses of the remotes go
+/// as they are: a secret in those is not looked for.
 #[test]
 fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let w = world();
     let cwd = w.project("shop");
     std::fs::write(Path::new(&cwd).join(".env"), spill("KEY")).unwrap();
     std::fs::write(Path::new(&cwd).join("new.txt"), "not committed").unwrap();
+    // The repository's own harness, which git does not have.
+    let shop = Path::new(&cwd);
+    std::fs::write(shop.join(".git/info/exclude"), ".claude/\n").unwrap();
+    std::fs::create_dir_all(shop.join(".claude")).unwrap();
+    let rule = format!("Bash({})", spill("queue drain"));
+    let local = json!({ "model": "large", "env": { "KEY": spill("k") }, "apiKeyHelper": spill("h"),
+        "permissions": { "allow": ["Bash(queue stat)", rule] } });
+    let own = shop.join(".claude/settings.local.json");
+    std::fs::write(&own, local.to_string()).unwrap();
+    std::fs::write(shop.join(".claude/.env"), spill("KEY")).unwrap();
     open(&w, T, &cwd, "The queue stands still", None);
     let home = w.dir.join("home");
     let claude = home.join(".claude");
@@ -400,6 +502,7 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let write = |name: &str, text: String| std::fs::write(claude.join(name), text).unwrap();
     write("skills/drain/SKILL.md", "Drain it.".into());
     write(".credentials.json", spill("login"));
+    write(".env", format!("QUEUE={KNOWN}\n"));
     write(
         "settings.local.json",
         json!({ "model": spill("m") }).to_string(),
@@ -413,6 +516,7 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
     let t = transfer::Transfer::new(transfer::Places {
         work: w.dir.join("work"),
         claude_home: claude.clone(),
+        secrets: claude.join(".env"),
         worktrees: w.dir.join("worktrees"),
         removable: None,
     });
@@ -433,17 +537,27 @@ fn a_transfer_and_sync_leave_the_keys_where_they_are() {
         let state = t.status(&job).unwrap();
         assert_eq!(state["state"], "done", "{state}");
         let packs = pack::files_under(&w.dir.join("work")).unwrap();
-        let mut seen = 0;
+        let mut seen = BTreeMap::new();
         for (_, path) in packs {
             let mut pack = pack::Reader::new(std::fs::File::open(path).unwrap()).unwrap();
             while let Some(entry) = pack.next_entry().unwrap() {
                 let body = pack.read_body(&entry).unwrap();
                 assert!(!entry.name.contains(".env"), "{}", entry.name);
-                clean(&entry.name, &String::from_utf8_lossy(&body));
-                seen += 1;
+                let mut text = String::from_utf8_lossy(&body).into_owned();
+                if entry.name == "repo.bundle" {
+                    text = history(&w.dir, &body);
+                }
+                clean(&entry.name, &text);
+                seen.insert(entry.name, text);
             }
         }
-        assert!(seen > 0, "{params}");
+        if params["kind"] == "repo" {
+            assert!(seen["repo.bundle"].contains("two"), "the history is there");
+            let local = &seen["wt/0/files/.claude/settings.local.json"];
+            assert!(local.contains("Bash(queue stat)") && local.contains("large"));
+        } else {
+            assert!(!seen.is_empty(), "{params}");
+        }
         t.finish(&job).unwrap();
     }
 

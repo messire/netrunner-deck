@@ -222,7 +222,7 @@ pub fn clean(text: &str, secrets: &[(String, String)]) -> String {
 }
 
 /// Does a field of this name hold a secret, whatever it looks like?
-fn secret_name(name: &str) -> bool {
+pub fn secret_name(name: &str) -> bool {
     let n = name.to_lowercase().replace(['-', '_'], "");
     [
         "authorization",

@@ -89,13 +89,28 @@ fn fields(role: &Value) -> Result<serde_json::Map<String, Value>, Error> {
     }
 }
 
-/// The answer to `deck.role.<method>`; `None`: there is no such method.
+/// Every text in it, by `clean`. The names of fields are not said by anybody.
+fn cleaned(v: &mut Value, clean: Clean) {
+    match v {
+        Value::String(s) => *s = clean(s),
+        Value::Array(all) => all.iter_mut().for_each(|v| cleaned(v, clean)),
+        Value::Object(all) => all.values_mut().for_each(|v| cleaned(v, clean)),
+        _ => {}
+    }
+}
+
+/// A text without the secrets in it.
+pub type Clean<'a> = &'a dyn Fn(&str) -> String;
+
+/// The answer to `deck.role.<method>`; `None`: there is no such method. What a
+/// new version says is kept as `clean` leaves it.
 pub fn call(
     all: &dyn Catalogue,
     method: &str,
     params: &Value,
     by: &By,
     used_by: UsedBy,
+    clean: Clean,
     now_ms: u64,
 ) -> Option<Result<Value, Error>> {
     let known = [
@@ -103,7 +118,17 @@ pub fn call(
         "delete", "rollback",
     ];
     known.contains(&method).then(|| {
-        let asked = read("the parameters", params.clone())?;
+        let mut params = params.clone();
+        if matches!(method, "create" | "edit" | "clone" | "import") {
+            // (`id` names what is there already, or is new.)
+            let new = ["title", "note", "role", "as"].into_iter();
+            for k in new.chain((method == "create").then_some("id")) {
+                if let Some(v) = params.get_mut(k) {
+                    cleaned(v, clean);
+                }
+            }
+        }
+        let asked = read("the parameters", params)?;
         let ops = Ops {
             all,
             by,

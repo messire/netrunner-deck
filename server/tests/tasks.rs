@@ -428,3 +428,73 @@ fn a_push_cut_by_a_killed_server_is_not_made_twice() {
     assert_eq!(answers("it ran"), 0);
     assert_eq!(s.task(&id)["effects"].as_array().unwrap().len(), 1);
 }
+
+/// #143, LEAK: what a server answers an agent of one project has no word of a
+/// private one, and neither has its log.
+#[test]
+#[ignore = "asks a server of its own: run by the owner, with tools/orch-check --server"]
+fn no_reply_to_another_project_has_a_word_of_a_private_one() {
+    const PRIVATE: &str = "orchid budget nine nine two one";
+    let s = Server::start("private");
+    let orchid = s.dir.join("orchid");
+    std::fs::create_dir(&orchid).unwrap();
+    let rules = json!({ "v": 1, "projects": { orchid.to_string_lossy(): { "data": "private" } } });
+    std::fs::write(s.data().join("policy.json"), rules.to_string()).unwrap();
+    let id = "5b2f7c1e-0000-4000-8000-0000000000bb";
+    let open = json!({ "id": id, "cwd": orchid, "title": PRIVATE, "goal": PRIVATE,
+        "accept": [PRIVATE] });
+    s.told("deck.task.open", open);
+    let note = json!({ "id": id, "kind": "fact", "text": PRIVATE });
+    s.told("deck.task.note", note);
+    let (_, own) = s.task_here("ship the goal");
+
+    // The user sees it, so it is there to be seen.
+    let words = |v: &str| v.contains(PRIVATE) || v.contains("orchid");
+    let shown = s.told("deck.task.show", json!({ "id": id }));
+    assert!(words(&shown.to_string()) && shown["task"]["class"] == "private");
+    let listed = s.told("deck.task.list", json!({})).to_string();
+    assert!(words(&listed) && listed.contains(id));
+
+    let mark = s.mark(&own);
+    let ask = |method: &str, mut params: Value| {
+        params["mark"] = json!(mark);
+        let said = s.ask(method, params);
+        let text = match &said {
+            Ok(v) => v.to_string(),
+            Err(e) => e.clone(),
+        };
+        assert!(!words(&text), "{method}: {text}");
+        said
+    };
+    let list = ask("deck.task.list", json!({})).unwrap().to_string();
+    assert!(list.contains(&own) && !list.contains(id), "{list}");
+    ask("deck.task.show", json!({ "mine": true })).unwrap();
+    for method in ["show", "brief", "route", "kit", "holds"] {
+        let said = ask(&format!("deck.task.{method}"), json!({ "id": id }));
+        assert!(said.is_err(), "{method}: {said:?}");
+    }
+    for (method, more) in [
+        ("note", json!({ "kind": "fact", "text": "me too" })),
+        ("done", json!({ "result": "mine" })),
+        ("cancel", json!({})),
+    ] {
+        let mut params = more;
+        params["id"] = json!(id);
+        let said = ask(&format!("deck.task.{method}"), params);
+        assert!(said.is_err(), "{method}: {said:?}");
+    }
+    ask("deck.harness.find", json!({ "text": PRIVATE })).unwrap();
+    ask("deck.role.list", json!({})).unwrap();
+    ask("deck.learn.list", json!({})).unwrap();
+
+    let own_logs = std::fs::read_dir(s.data())
+        .unwrap()
+        .flatten()
+        .map(|e| e.path());
+    let own_logs = own_logs.filter(|p| p.to_string_lossy().contains(".log"));
+    for log in own_logs.chain([s.dir.join("log")]) {
+        let text = std::fs::read(&log).unwrap();
+        let text = String::from_utf8_lossy(&text);
+        assert!(!text.contains(PRIVATE), "{}", log.display());
+    }
+}

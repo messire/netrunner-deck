@@ -139,7 +139,7 @@ impl TaskBook {
                 .ok_or(format!("this task has no open hold {id}"))?;
             for (had, said) in [(&mut h.advice, advice), (&mut h.consequence, consequence)] {
                 if let Some(said) = said {
-                    *had = Some(cut(said, &[]));
+                    *had = Some(cut(said, &(self.secrets)()));
                 }
             }
             h.seq += 1;
@@ -359,7 +359,7 @@ impl Book for TaskBook {
                 h.tell();
                 return Ok(None);
             }
-            let said = |t: &str| Some(cut(t, &[])).filter(|t| !t.is_empty());
+            let said = |t: &str| Some(cut(t, &(self.secrets)())).filter(|t| !t.is_empty());
             let (state, text, until_ms) = match answer {
                 Answer::AllowOnce => (Status::Allowed, None, None),
                 Answer::Decline { text } => {

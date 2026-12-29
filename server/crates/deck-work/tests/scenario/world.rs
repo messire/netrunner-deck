@@ -5,7 +5,9 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
+use deck_agent::guard::{deeds, paths};
 use deck_agent::proto;
 use deck_agent::provider::session::Log;
 use deck_agent::provider::{catalog, Adapter, Answer, Op, Outcome, Session, Start, Step, DEMO};
@@ -15,8 +17,9 @@ use deck_constructs::ledger::{Ledger, Query, Record};
 use deck_constructs::turn::FakeRoom;
 use deck_work::brief::{self, Of};
 use deck_work::desk::{By, Desk};
+use deck_work::effects::{self, Named, Target};
 use deck_work::files::FileTasks;
-use deck_work::policy::Decision;
+use deck_work::policy::{Call, CallPath, Decision, Loaded, Rulebook, Who};
 use deck_work::review;
 use deck_work::route::{route, Billing, Candidate, Choice, Limit};
 use deck_work::task::{self, RoleRef, Task, Tasks};
@@ -34,6 +37,7 @@ pub struct World {
     pub ledger: Ledger,
     pub all: Disk,
     pub ways: Ways,
+    pub gate: Rc<Gate>,
     pub now: Cell<u64>,
 }
 
@@ -55,6 +59,7 @@ impl World {
             ledger: Ledger::open(data.join("ledger")),
             all: Disk::new(data.join("catalog")),
             ways: Ways::default(),
+            gate: Gate::of(None),
             now: Cell::new(NOW),
             dir,
         }
@@ -183,6 +188,77 @@ pub fn git(dir: &Path, args: &[&str]) {
     assert!(out.status.success(), "{args:?} {out:?}");
 }
 
+/// The policy, which every call of every session goes through, and how often
+/// it would have asked the user.
+pub struct Gate {
+    book: Rulebook,
+    pub calls: Cell<u32>,
+    pub asks: Cell<u32>,
+}
+
+impl Gate {
+    pub fn of(rules: Option<Value>) -> Rc<Gate> {
+        let text = rules.map(|r| r.to_string());
+        Rc::new(Gate {
+            book: Rulebook::new(Loaded::of(Ok(text))),
+            calls: Cell::new(0),
+            asks: Cell::new(0),
+        })
+    }
+
+    /// What the call would change outside, if it may be made. Read from it as
+    /// the server's hook reads it.
+    pub fn judge(&self, who: &Who, tool: &str, input: &Value) -> Vec<(effects::Kind, Target)> {
+        let cwd = who.cwd.clone().unwrap_or_default();
+        let effect = |d: deeds::Deed| {
+            let kind = serde_json::from_value(json!(d.kind)).unwrap();
+            let said = Named {
+                kind,
+                place: d.place,
+                what: d.what,
+                version: d.version,
+                dir: d.dir.clone(),
+            };
+            (kind, effects::target(&said, &|_, _| None), d.dir)
+        };
+        let path = |n: paths::Named| CallPath {
+            path: n.path,
+            deep: n.deep,
+        };
+        let deeds = deeds::deeds(tool, input, &cwd).into_iter();
+        let call = Call {
+            tool: tool.into(),
+            paths: paths::named(tool, input, &cwd)
+                .into_iter()
+                .map(path)
+                .collect(),
+            strange: paths::unread(tool, input),
+            effects: deeds.map(effect).collect(),
+            network: deeds::network(tool, input),
+            model: deeds::starts_model(tool, input),
+        };
+        self.calls.set(self.calls.get() + 1);
+        match self.book.judge(who, &call).decision {
+            Decision::Ask { .. } => self.asks.set(self.asks.get() + 1),
+            said => assert!(said.allowed(), "{tool} {input}: {said:?}"),
+        }
+        let all = call.effects.into_iter();
+        all.map(|(kind, target, _)| (kind, target.expect("it is named")))
+            .collect()
+    }
+}
+
+/// Who calls: the task's attempt of now.
+pub fn caller(t: &Task) -> Who {
+    let a = t.attempt.clone().unwrap();
+    Who {
+        cwd: Some(t.cwd.clone()),
+        provider: Some(a.provider),
+        account: a.account,
+        ..Default::default()
+    }
+}
+
 /// The ways there are; `demo` stands for every provider here, and the names
 /// only tell them apart.
 pub struct Ways {
@@ -253,6 +329,8 @@ impl Sandbox for NoSandbox {
 pub struct Chat {
     demo: Box<dyn Adapter>,
     log: Log,
+    gate: Rc<Gate>,
+    who: Who,
     pub id: String,
     n: u32,
 }
@@ -261,6 +339,7 @@ impl Chat {
     /// Of the task's attempt of now, which is told its brief.
     pub fn of(world: &World, task: &str) -> Chat {
         let t = world.task(task);
+        let who = caller(&t);
         let id = t.attempt.unwrap().session;
         let mut demo = catalog::adapter(DEMO).unwrap();
         let session = Session::New { id: id.clone() };
@@ -283,6 +362,8 @@ impl Chat {
         let mut chat = Chat {
             demo,
             log,
+            gate: world.gate.clone(),
+            who,
             id: id.clone(),
             n: 0,
         };
@@ -315,7 +396,7 @@ impl Chat {
         (step, rows)
     }
 
-    /// A command it asks for, which is let through and answers `said`.
+    /// A command it asks for, which the policy judges and which answers `said`.
     pub fn did(&mut self, command: &str, said: &str, ok: bool) -> String {
         self.used("Bash", json!({ "command": command }), said, ok)
     }
@@ -326,6 +407,7 @@ impl Chat {
         let line = json!({ "call": id, "tool": tool, "input": input });
         let (step, _) = self.hears(line);
         assert_eq!(step.calls[0].tool, tool);
+        self.gate.judge(&self.who, tool, &input);
         let (call, answer) = (id.clone(), Answer::Allow { input: None });
         self.demo.op(&Op::Answer { call, answer }).unwrap();
         // The demo has no rows for a call: they are as a transcript has them.

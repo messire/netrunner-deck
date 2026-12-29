@@ -162,8 +162,22 @@ fn repo_of(address: &str) -> Option<String> {
     let mut parts = plain.rsplit(['/', ':', '\\']).filter(|p| !p.is_empty());
     let (name, owner) = (parts.next()?, parts.next()?);
     // Without an owner that is the host, maybe with a login and its password.
-    let owner = owner.rsplit('@').next()?;
-    Some(format!("{owner}/{name}").to_lowercase())
+    let Some((_, host)) = owner.rsplit_once('@') else {
+        return Some(format!("{owner}/{name}").to_lowercase());
+    };
+    // By ssh the path begins in the folder of whoever logs in: two of them are
+    // two places. Not by http, where the login may be a token.
+    let login = match plain.split_once("://") {
+        Some((net, _)) if net.starts_with("http") => "",
+        Some((_, rest)) => rest,
+        None => plain,
+    };
+    let login = login.split([':', '@']).next().unwrap_or("");
+    let who = match login {
+        "" => String::new(),
+        l => format!("#{}", &deck_constructs::digest(l.as_bytes())[..8]),
+    };
+    Some(format!("{host}/{name}{who}").to_lowercase())
 }
 
 /// The target as it is before the call runs. `git`: its answer in a folder,
@@ -276,6 +290,17 @@ mod tests {
         ] {
             assert_eq!(none, None);
         }
+    }
+
+    #[test]
+    fn a_repository_in_the_folder_of_a_login_is_that_logins() {
+        let of = |a: &str| repo_of(a).unwrap();
+        assert_ne!(of("alice@host:shop"), of("bob@host:shop"));
+        assert_eq!(of("alice@host:shop.git"), of("ssh://alice:pw1@host/shop"));
+        assert_eq!(of("https://x:pw1@host/shop"), of("https://x:pw2@host/shop"));
+        assert_eq!(of("https://x:pw1@host/shop"), "host/shop");
+        assert!(!of("alice@host:shop").contains("alice"));
+        assert_eq!(of("git@github.com:acme/app.git"), "acme/app");
     }
 
     fn effect(kind: Kind, state: State, branch: Option<&str>) -> Effect {

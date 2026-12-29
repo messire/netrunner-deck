@@ -873,8 +873,9 @@ pub fn delete(entry: &Entry, remove_worktree: bool) -> Result<Value, String> {
 
 // ---- description material ---------------------------------------------------------
 
-/// First user message plus the tail of the conversation, text parts only.
-pub fn transcript_excerpt(jsonl: &str) -> String {
+/// First user message plus the tail of the conversation, text parts only. A
+/// model reads it: without `secrets` and what looks like one.
+pub fn transcript_excerpt(jsonl: &str, secrets: &[(String, String)]) -> String {
     let mut turns: Vec<(String, String)> = Vec::new();
     for line in jsonl.lines() {
         let Ok(v) = serde_json::from_str::<Value>(line) else {
@@ -905,7 +906,9 @@ pub fn transcript_excerpt(jsonl: &str) -> String {
         {
             continue;
         }
-        turns.push((role.to_string(), content.to_string()));
+        // Before it is cut: half a secret is not known any more.
+        let content = deck_constructs::secrets::clean(content, secrets);
+        turns.push((role.to_string(), content));
     }
     let Some((first_role, first)) = turns.first().cloned() else {
         return String::new();
@@ -968,12 +971,13 @@ pub fn take_chars(s: &str, max: usize) -> String {
 /// (`a+b`), first user turn and tail.
 pub fn excerpt(id: &str) -> Result<String, String> {
     let files = transcripts();
+    let secrets = crate::secrets::known()?;
     let mut excerpt = String::new();
     for sid in id.split('+') {
         let Some(t) = files.get(sid) else { continue };
         let text = read_head_and_tail(&t.path, EXCERPT_HEAD_BYTES, EXCERPT_TAIL_BYTES)
             .map_err(|e| format!("{}: {e}", t.path.display()))?;
-        let part = transcript_excerpt(&text);
+        let part = transcript_excerpt(&text, &secrets);
         if part.is_empty() {
             continue;
         }
@@ -1268,11 +1272,26 @@ mod tests {
             r#"{"type":"user","message":{"content":[{"type":"tool_result","content":"ok"}]}}"#,
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"готово"}]}}"#,
         ];
-        let out = transcript_excerpt(&lines.join("\n"));
+        let out = transcript_excerpt(&lines.join("\n"), &[]);
         assert!(out.starts_with("[USER] сделай X\n"), "{out}");
         assert!(out.contains("[CLAUDE] делаю\n"));
         assert!(out.ends_with("[CLAUDE] готово\n"));
         assert!(!out.contains("tool_result") && !out.contains("subagent"));
+    }
+
+    #[test]
+    fn transcript_excerpt_has_no_part_of_a_secret() {
+        let known = [(
+            "vault:KEY".to_string(),
+            "canary7-walrus-lantern".to_string(),
+        )];
+        let row = |kind: &str, max: usize| {
+            let text = format!("{} canary7-walrus-lantern", "x".repeat(max - 8));
+            json!({ "type": kind, "message": { "content": text } }).to_string()
+        };
+        let text = [row("user", TRANSCRIPT_HEAD_CHARS), row("assistant", 1200)].join("\n");
+        let out = transcript_excerpt(&text, &known);
+        assert!(out.contains("[CLAUDE]") && !out.contains("canary"), "{out}");
     }
 
     #[test]
@@ -1282,7 +1301,7 @@ mod tests {
         for _ in 0..20 {
             lines.push(format!(r#"{{"type":"assistant","message":{{"content":[{{"type":"text","text":"{big}"}}]}}}}"#));
         }
-        let out = transcript_excerpt(&lines.join("\n"));
+        let out = transcript_excerpt(&lines.join("\n"), &[]);
         assert!(out.chars().count() < TRANSCRIPT_HEAD_CHARS + TRANSCRIPT_TAIL_CHARS + 100);
         assert!(out.starts_with("[USER] start\n...\n"));
     }

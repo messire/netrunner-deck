@@ -41,7 +41,7 @@ const PACKAGES = [
   [/^server\/crates\/deck-agent\/src\/orchestra\.rs$/, ["deck-agent", "deck-constructs", "deck-work", "server"]],
   [/^server\/crates\/deck-accounts\//, ["deck-accounts", "deck-work", "tauri", "server", "bench"]],
   [/^server\/crates\/deck-agent\//, ["deck-agent", "deck-work", "server"]],
-  [/^server\/crates\/deck-constructs\//, ["deck-constructs", "deck-work", "server"]],
+  [/^server\/crates\/deck-constructs\//, ["deck-constructs", "deck-accounts", "deck-work", "tauri", "server", "bench"]],
   [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
   [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
   [/^server\/crates\/deck-usage\//, ["deck-usage", "deck-work", "server"]],

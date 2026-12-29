@@ -29,7 +29,17 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
         tasks.map(|t| t.id).collect()
     };
     let by = by(params);
-    let reply = deck_catalog::ops::call(catalogue(), method, params, &by, &used_by, now_ms());
+    let known = std::cell::OnceCell::new();
+    let clean = |text: &str| {
+        let known = known.get_or_init(|| {
+            let mut all = super::construct::engine().map_or(Vec::new(), |e| e.known_secrets());
+            all.extend(deck_accounts::secrets::known().unwrap_or_default());
+            all
+        });
+        deck_constructs::secrets::clean(text, known)
+    };
+    let all = catalogue();
+    let reply = deck_catalog::ops::call(all, method, params, &by, &used_by, &clean, now_ms());
     match reply {
         None => Err(unknown("deck.role.", method)),
         Some(r) => {

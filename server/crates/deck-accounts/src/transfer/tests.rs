@@ -16,6 +16,7 @@ fn places(root: &Path) -> Places {
     Places {
         work: root.join("work"),
         claude_home: root.join(".claude"),
+        secrets: root.join(".claude/.env"),
         worktrees: root.join("worktrees"),
         removable: Some(root.to_path_buf()),
     }
@@ -256,7 +257,11 @@ fn a_repository_with_its_worktrees_and_sessions_moves() {
     std::fs::create_dir_all(repo.join("build")).unwrap();
     std::fs::write(repo.join("build").join("out.bin"), "ignored").unwrap();
     std::fs::create_dir_all(repo.join(".claude")).unwrap();
-    std::fs::write(repo.join(".claude").join("settings.local.json"), "{}").unwrap();
+    std::fs::write(
+        repo.join(".claude").join("settings.local.json"),
+        r#"{"model":"large","env":{"KEY":"k"}}"#,
+    )
+    .unwrap();
     std::fs::write(feat.join("feat.txt"), "feat work\n").unwrap();
     git(&feat, &["add", "feat.txt"]);
     // A session that ran in the main checkout.
@@ -299,9 +304,12 @@ fn a_repository_with_its_worktrees_and_sessions_moves() {
         !target.join("build").exists(),
         "ignored build output stays behind"
     );
-    assert!(
-        target.join(".claude").join("settings.local.json").is_file(),
-        "the repo's harness comes along"
+    let settings = target.join(".claude").join("settings.local.json");
+    let settings: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    assert_eq!(
+        settings,
+        json!({ "model": "large" }),
+        "the repo's harness comes along, its keys do not"
     );
     assert_eq!(
         git(&target, &["remote", "get-url", "origin"]),

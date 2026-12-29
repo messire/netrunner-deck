@@ -21,14 +21,17 @@ router, the policy, the catalogue, the translators and the transcripts are the r
 | `A2.change-of-provider` | the next provider goes on by a brief: facts, ways, the wrong guess; not the talk | that a model makes good use of it |
 | `A2.no-double-actions` | a pull request cut in the middle is made once; the attempt of before changes nothing any more | that every way to act outside is recognised |
 | `A2.goes-on-by-itself` | with all accounts used up the task waits until the time the limit names, then begins | that a provider names that time, and rightly |
-| `A2.no-questions` | what the policy allows is asked of nobody | a program that asks by itself |
-| `A3.role-used-again`, `A3.item-used-again` | a role the user took and an item that was checked reach the next task | that they help |
+| `A2.no-questions` | every call of the scenario goes through the policy, and it asks about none; without the rule for pull requests it asks | a program that asks by itself |
+| `A3.role-used-again`, `A3.item-used-again` | the next task works under the role the user took, the very same, and is handed the item that was checked | that they help |
 | `A3.control-case` | with another cause the item is named as only similar, with what is missing | that a model then keeps from the wrong conclusion |
 | `A3.rollback` | two failures take the item back; the role of before is the same to the byte | |
 | `A4.costs-apart` | the report of #129 has review, learning and curator apart from the work | any saving: the figures are made up |
-| `E2E.independent-review`, `E2E.report` | done only when another session passed that very state of the files; a report without a name, path or word | the quality of a review |
-| `LEAK.secret`, `LEAK.transfer-and-sync`, `LEAK.private-project` | a planted secret and a planted private project are in no file, brief, kit, item, reply, pack or SYNC they must not be in; the secret stays in the session's own transcript and in the kit of the one server that needs it | a secret that Deck does not know and that has no known shape |
+| `E2E.independent-review` | done only when another session passed that very state of the files | the quality of a review |
+| `LEAK.secret` | a planted secret is in no file, brief, role, item, excerpt for a model or reply it must not be in; it stays in the session's own transcript and in the kit of the one server that needs it. A role and an excerpt without a secret are not changed | a secret that Deck does not know and that has no known shape |
+| `LEAK.transfer-and-sync` | keys of the home folder and of a repository's own `.claude` are in no pack and in nothing SYNC gives | by design these go as they are, with a secret that is in them: committed history, uncommitted work, addresses of remotes, chosen transcripts |
+| `LEAK.private-project` | the rules: the policy hides a private project from another one, and its words are in no file but its own | that a server asks the policy before each reply: `SERVER.private-project` |
 | `SERVER.change-of-hands`, `SERVER.reports-once` | the same over real panes, hosts and programs of the demo | |
+| `SERVER.private-project` | no reply of a real server to an agent of another project, and no log, has a word of a private one | what an agent reads without saying who it is |
 | `SERVER.killed` | a push begun when the server was killed is not made again | a machine that loses its power |
 | `OPEN.*` | nothing: a gap that is known, with its test beside it | |
 | `REAL.*` | nothing by itself, always `skipped` | |
