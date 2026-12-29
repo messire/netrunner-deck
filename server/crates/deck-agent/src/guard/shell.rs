@@ -5,6 +5,7 @@
 use std::sync::LazyLock;
 
 use regex::Regex;
+use serde_json::Value;
 
 fn re(pattern: &str) -> Regex {
     Regex::new(pattern).expect("a fixed pattern")
@@ -40,7 +41,7 @@ static ENGINE_FILE: LazyLock<Regex> = LazyLock::new(|| re(ENGINE));
 static INTO_ENGINE_FILE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r#">\|?\s*['"]?[^\s'";|&>]*{ENGINE}"#)));
 static HERE: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))"#));
+    LazyLock::new(|| re(r#"^<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))"#));
 static HERE_STRING: LazyLock<Regex> = LazyLock::new(|| re(r#"(?s)@'\r?\n.*?\n'@|@"\r?\n.*?\n"@"#));
 
 /// Programs joined by `|`.
@@ -69,29 +70,76 @@ const SHELLS: &[&str] = &[
 ];
 const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"];
 
+/// The command of a call, in the way of Bash: in PowerShell a backtick takes the
+/// meaning from what follows, and a backslash never does.
+pub(super) fn line(tool: &str, input: &Value) -> String {
+    let command = input["command"].as_str().unwrap_or("");
+    if tool != "PowerShell" {
+        return command.into();
+    }
+    let command = command.replace("\r\n", "\n");
+    let mut next = command.chars().skip(1);
+    let one = |c| match (c, next.next()) {
+        ('`', _) => '\\',
+        ('\\', Some(n)) if "`'\";|&() \n".contains(n) => '/',
+        _ => c,
+    };
+    command.chars().map(one).collect()
+}
+
 /// The text with each `$(...)` and `` `...` `` taken out: in its place stands a
 /// sign (from [`TAKEN`] on) that counts them. What is in single quotes or in a
 /// here-document is text.
-fn opened(command: &str) -> (String, Vec<String>) {
-    let mut taken = Vec::new();
+fn opened(command: &str) -> (String, Taken) {
+    let mut taken = Taken::default();
     let mut out = String::new();
+    // Such a sign in the command itself (an icon of a font) counts nothing.
+    let sign = |c| if is_sign(c) { NO_TEXT } else { c };
+    let command: String = command.chars().map(sign).collect();
     let mut at = 0;
     while at < command.len() {
-        at = open(command, at, false, &mut out, &mut taken);
+        at = open(&command, at, false, &mut out, &mut taken, 0);
     }
     (out, taken)
 }
 
+#[derive(Default)]
+struct Taken {
+    texts: Vec<String>,
+    /// More of them, or deeper in each other, than is read.
+    unread: bool,
+}
+
 const TAKEN: u32 = 0xE000;
-const TAKEN_MOST: usize = 256;
+const TAKEN_MOST: usize = 4096;
+/// The sign behind the last one.
+const NO_TEXT: char = '\u{F000}';
+/// How deep commands may stand in each other.
+pub(super) const DEEP: usize = 16;
+
+fn is_sign(c: char) -> bool {
+    (TAKEN..=NO_TEXT as u32).contains(&(c as u32))
+}
+
+/// Is there more in it than [`parts`] tells?
+pub(super) fn unread(command: &str) -> bool {
+    opened(command).1.unread
+}
 
 /// Copies from `at` to the end, or with `inner` to the `)` that closes it.
-fn open(all: &str, mut at: usize, inner: bool, out: &mut String, taken: &mut Vec<String>) -> usize {
+fn open(
+    all: &str,
+    mut at: usize,
+    inner: bool,
+    out: &mut String,
+    taken: &mut Taken,
+    deep: usize,
+) -> usize {
     let (mut double, mut depth, mut ends) = (false, 0, Vec::<String>::new());
-    let take = |out: &mut String, taken: &mut Vec<String>, text: String| {
-        let sign = char::from_u32(TAKEN + taken.len() as u32).unwrap_or(' ');
+    let take = |out: &mut String, taken: &mut Taken, text: String| {
+        let sign = char::from_u32(TAKEN + taken.texts.len() as u32).unwrap_or(NO_TEXT);
         out.push(sign);
-        taken.push(text);
+        taken.texts.push(text);
     };
     while let Some(c) = all[at..].chars().next() {
         let rest = &all[at..];
@@ -111,19 +159,19 @@ fn open(all: &str, mut at: usize, inner: bool, out: &mut String, taken: &mut Vec
                 continue;
             }
             '"' => double = !double,
-            '$' if all[at..].starts_with('(')
-                && !all[at..].starts_with("((")
-                && taken.len() < TAKEN_MOST =>
-            {
+            '$' | '`' if c == '`' || all[at..].starts_with('(') && !all[at..].starts_with("((") => {
                 let mut text = String::new();
-                at = open(all, at + 1, true, &mut text, taken);
-                take(out, taken, text);
-                continue;
-            }
-            '`' if taken.len() < TAKEN_MOST => {
-                let end = all[at..].find('`').map_or(all.len(), |i| at + i);
-                let text = all[at..end].to_string();
-                at = (end + 1).min(all.len());
+                if deep < DEEP && c == '$' {
+                    at = open(all, at + 1, true, &mut text, taken, deep + 1);
+                } else if deep < DEEP {
+                    let end = all[at..].find('`').map_or(all.len(), |i| at + i);
+                    open(&all[at..end], 0, false, &mut text, taken, deep + 1);
+                    at = (end + 1).min(all.len());
+                }
+                if deep >= DEEP || taken.texts.len() >= TAKEN_MOST {
+                    taken.unread = true;
+                    return all.len();
+                }
                 take(out, taken, text);
                 continue;
             }
@@ -175,14 +223,13 @@ pub(super) fn all_pipelines(command: &str) -> Vec<Pipeline> {
     }
     let (text, taken) = opened(command);
     let mut out = Vec::new();
-    add(&text, &taken, &mut out);
+    add(&text, &taken.texts, &mut out);
     out
 }
 
 /// Is a word, or a part of it, made while the command runs?
 pub(super) fn made(word: &str) -> bool {
-    let sign = |c: char| (TAKEN..TAKEN + TAKEN_MOST as u32).contains(&(c as u32));
-    word.contains('$') || word.contains(sign)
+    word.contains('$') || word.contains(is_sign)
 }
 
 /// Its programs one after the other, each with its words; what is fed to one by
@@ -561,5 +608,52 @@ mod tests {
             let _ = parts(command);
             assert!(!does_the_users_part("Bash", command));
         }
+    }
+
+    #[test]
+    fn a_sign_of_ours_in_the_command_is_only_a_character() {
+        for command in [
+            "echo $(echo \u{e000})",
+            "echo \u{e000} \u{e001} $(echo \u{e001}) $(x)",
+            "bash -c 'echo \u{f000}'",
+        ] {
+            assert!(!unread(command));
+            assert!(program(parts(command).last().unwrap()).len() > 1);
+        }
+        assert!(made("a\u{e000}"));
+    }
+
+    #[test]
+    fn what_stands_too_deep_is_said_to_be_unread() {
+        let nested = |n: usize| format!("{}git push{}", "echo $(".repeat(n), ")".repeat(n));
+        assert!(!unread(&nested(DEEP)));
+        assert_eq!(program(&parts(&nested(DEEP))[0]), "git");
+        for command in [
+            nested(DEEP + 1),
+            "$(".repeat(200_000),
+            "$(true) ".repeat(TAKEN_MOST + 1),
+        ] {
+            assert!(unread(&command));
+            let _ = parts(&command);
+        }
+    }
+
+    #[test]
+    fn a_backtick_of_powershell_is_no_command() {
+        let programs = |tool: &str, command: &str| {
+            let line = line(tool, &serde_json::json!({ "command": command }));
+            let all = parts(&line);
+            Vec::from_iter(all.iter().map(|p| program(p).to_string()))
+        };
+        for command in [
+            "Write-Host \"x`n\"; git push",
+            "Write-Host \"a`\"\"; git push",
+            "cd C:\\w\\; git push",
+            "ls \"C:\\w\\\"; git push",
+        ] {
+            let all = programs("PowerShell", command);
+            assert_eq!((all.len(), all[1].as_str()), (2, "git"), "{command}");
+        }
+        assert_eq!(programs("Bash", "x=`echo $(git push)`")[0], "git");
     }
 }

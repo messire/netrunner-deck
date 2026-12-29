@@ -98,6 +98,14 @@ struct Caller<'a> {
     mark: Option<&'a str>,
     /// The call's own id.
     call: Option<&'a str>,
+    /// Until when its hook waits for the answer.
+    until_ms: Option<u64>,
+}
+
+impl Caller<'_> {
+    fn too_late(&self) -> Option<Verdict> {
+        guard::too_late(self.until_ms, deck_accounts::now_ms())
+    }
 }
 
 /// The decision for one call; a deny locks its caller.
@@ -149,6 +157,9 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
             session: by.session,
         };
         let limits = policy::judge(&caller, task.as_ref(), tool, input);
+        if let Some(late) = by.too_late() {
+            return late.to_json();
+        }
         if let Some(limits) = &limits {
             verdict = match limited(limits, verdict) {
                 Ok(v) => v,
@@ -161,13 +172,16 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
                 Some(limits) => limits.call,
                 None => policy::call_of(tool, input, by.cwd.unwrap_or("")),
             };
-            match of_a_task(task, &caller, by.call, (tool, input), &call, verdict) {
+            match of_a_task(task, &caller, by, (tool, input), &call, verdict) {
                 Ok(v) => verdict = v,
                 Err(no) => return no.to_json(),
             }
         }
     }
     if verdict.action == Some(Action::Ask) {
+        if let Some(late) = by.too_late() {
+            return late.to_json();
+        }
         return for_a_bot(by, tool, input, verdict);
     }
     verdict.to_json()
@@ -206,7 +220,7 @@ fn limited(limits: &policy::Limits, ice: Verdict) -> Result<Verdict, Verdict> {
 fn of_a_task(
     task: &deck_work::task::Task,
     by: &policy::By,
-    id: Option<&str>,
+    from: &Caller,
     (tool, input): (&str, &Value),
     call: &deck_work::policy::Call,
     mut verdict: Verdict,
@@ -221,7 +235,10 @@ fn of_a_task(
             None => {}
         }
     }
-    policy::begin(task, tool, input, id, call).map_err(no)?;
+    if let Some(late) = from.too_late() {
+        return Err(late);
+    }
+    policy::begin(task, tool, input, from.call, call).map_err(no)?;
     Ok(verdict)
 }
 
@@ -484,6 +501,7 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         session: word("session_id"),
         mark: word("mark"),
         call: word("tool_use_id"),
+        until_ms: params.get("until_ms").and_then(Value::as_u64),
     };
     let result = match method {
         "check" => match params.get("tool_name").and_then(Value::as_str) {

@@ -245,18 +245,55 @@ pub(super) struct Word {
     pub(super) text: String,
     /// It stands behind a `>`.
     pub(super) into: bool,
+    /// Or behind a `<`.
+    from: bool,
+}
+
+/// What a part gives a shell to run (`bash -c TEXT`), if it starts one.
+fn given(part: &str) -> Vec<String> {
+    if !shell::is_shell(&shell::program(part).to_lowercase()) {
+        return Vec::new();
+    }
+    let texts = words(part).into_iter().map(|w| w.text);
+    texts.filter(|t| t.contains(char::is_whitespace)).collect()
+}
+
+/// [`shell::parts`] with those of what a shell in it is given, and whether all
+/// of it was read.
+pub(super) fn all_parts(line: &str) -> (Vec<String>, bool) {
+    fn add(line: &str, deep: usize, out: &mut Vec<String>) -> bool {
+        if deep > shell::DEEP || shell::unread(line) {
+            return false;
+        }
+        let mut whole = true;
+        for part in shell::parts(line) {
+            whole &= given(&part).iter().all(|t| add(t, deep + 1, out));
+            out.push(part);
+        }
+        whole
+    }
+    let mut out = Vec::new();
+    let whole = add(line, 0, &mut out);
+    (out, whole)
+}
+
+/// Is it a command that stands too deep in others to be read?
+pub fn unread(tool: &str, input: &Value) -> bool {
+    matches!(tool, "Bash" | "PowerShell") && !all_parts(&shell::line(tool, input)).1
 }
 
 pub(super) fn words(part: &str) -> Vec<Word> {
     let mut out: Vec<Word> = Vec::new();
     let (mut now, mut into, mut quote) = (String::new(), false, None);
     let mut chars = part.chars().peekable();
+    let from = std::cell::Cell::new(false);
     let mut end = |now: &mut String, into: &mut bool| {
         if !now.is_empty() {
             let text = std::mem::take(now);
             out.push(Word {
                 text,
                 into: std::mem::take(into),
+                from: from.take(),
             });
         }
     };
@@ -276,7 +313,11 @@ pub(super) fn words(part: &str) -> Vec<Word> {
                 into = true;
             }
             (None, '|') if into && now.is_empty() => {}
-            (None, '<' | '(' | ')' | '`' | ',') => end(&mut now, &mut into),
+            (None, '<') => {
+                end(&mut now, &mut into);
+                from.set(true);
+            }
+            (None, '(' | ')' | '`' | ',') => end(&mut now, &mut into),
             (None, c) if c.is_whitespace() => end(&mut now, &mut into),
             (None, c) => now.push(c),
         }
@@ -382,7 +423,8 @@ const SCRIPTS: [Script; 4] = [
 /// Which words of a part are its own language and name no path.
 fn scripts(program: &str, all: &[Word]) -> Vec<usize> {
     if program == "tr" {
-        return (0..all.len()).filter(|i| !all[*i].into).collect();
+        let own = |i: &usize| !all[*i].into && !all[*i].from;
+        return (0..all.len()).filter(own).collect();
     }
     let Some((_, named, valued)) = SCRIPTS.iter().find(|s| s.0.contains(&program)) else {
         return Vec::new();
@@ -405,7 +447,7 @@ fn scripts(program: &str, all: &[Word]) -> Vec<usize> {
         {
             i += 1;
             out.push(i);
-        } else if first.is_none() && !text.starts_with('-') && !w.into {
+        } else if first.is_none() && !text.starts_with('-') && !w.into && !w.from {
             first = Some(i);
         }
         i += 1;
@@ -454,7 +496,7 @@ pub fn named(tool: &str, input: &Value, cwd: &str) -> Vec<Named> {
         takes: false,
     };
     match tool {
-        "Bash" | "PowerShell" => in_shell(text("command").unwrap_or(""), cwd),
+        "Bash" | "PowerShell" => in_shell(&shell::line(tool, input), cwd),
         "Read" => text("file_path")
             .map(|p| one(p, false, false))
             .into_iter()
@@ -615,7 +657,10 @@ fn in_shell(command: &str, cwd: &str) -> Vec<Named> {
 pub fn files(tool: &str, input: &Value, cwd: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
     if matches!(tool, "Bash" | "PowerShell") {
-        for s in run_by(input["command"].as_str().unwrap_or(""), cwd) {
+        if unread(tool, input) {
+            return Err("commands stand too deep in each other to be read".into());
+        }
+        for s in run_by(&shell::line(tool, input), cwd, 0) {
             if !Path::new(&s).is_file() {
                 return Err(format!("the script {s} is not there"));
             }
@@ -630,7 +675,7 @@ pub fn files(tool: &str, input: &Value, cwd: &str) -> Result<Vec<String>, String
 }
 
 /// The scripts a command starts.
-fn run_by(command: &str, cwd: &str) -> Vec<String> {
+fn run_by(command: &str, cwd: &str, deep: usize) -> Vec<String> {
     let mut out = Vec::new();
     let mut here = real(cwd, cwd);
     for part in shell::parts(command) {
@@ -666,6 +711,11 @@ fn run_by(command: &str, cwd: &str) -> Vec<String> {
                     let of: &[char] = if shell { &['c'] } else { &['c', 'm', 'e', 'p'] };
                     w.text == "-" || !w.text.starts_with("--") && w.text.contains(of)
                 });
+        if shell && (text || program == "eval") && deep < shell::DEEP {
+            for t in given(&part) {
+                out.extend(run_by(&t, &here, deep + 1));
+            }
+        }
         let script = rest.iter().find(|w| {
             // `node --import tsx x.mjs`
             !w.text.starts_with('-') && !w.into && (!speaks || w.text.contains(['.', '/']))
@@ -717,10 +767,14 @@ impl Own {
 
     /// The folder above them, with one of them in it.
     fn holds(&self, path: &str) -> bool {
-        self.roots.iter().any(|root| {
-            let there = |name: &str| Path::new(root).join(name).exists();
-            within(&real(root, ""), path) && FILES.iter().chain(&FOLDERS).any(|n| there(n))
-        })
+        let above = |root: &&String| within(&real(root, ""), path);
+        self.roots.iter().filter(above).any(|r| Self::is_in(r))
+    }
+
+    /// Is one of them in this folder?
+    fn is_in(root: &str) -> bool {
+        let there = |name: &&str| Path::new(root).join(name).exists();
+        FILES.iter().chain(&FOLDERS).any(there)
     }
 
     /// Does the call change one of them?
@@ -730,8 +784,7 @@ impl Own {
         }
         let shell = matches!(tool, "Bash" | "PowerShell");
         let speaks = shell && {
-            let command = input["command"].as_str().unwrap_or("");
-            shell::parts(command)
+            shell::parts(&shell::line(tool, input))
                 .iter()
                 .any(|p| shell::runs_text(shell::program(p)))
         };
@@ -739,7 +792,9 @@ impl Own {
             // What another language does with a path nobody can tell; that it
             // runs a script of its kit is what a kit is for.
             let does = n.writes || (speaks && !n.path.contains("/kits/"));
-            does && (self.has(&n.path) || n.takes && self.holds(&n.path) || strange(&n.path))
+            // A share may be their folder, once there is one of them.
+            let perhaps = || strange(&n.path) && self.roots.iter().any(|r| Self::is_in(r));
+            does && (self.has(&n.path) || n.takes && self.holds(&n.path) || perhaps())
         })
     }
 }
@@ -824,6 +879,55 @@ mod tests {
         assert_eq!(main_of(&d.0), None);
         assert_eq!(trees_of(&main), [tree]);
         assert_eq!(trees_of(&d.0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn what_stands_behind_a_smaller_sign_is_read() {
+        for command in [
+            "tr -d x < /w/acme/key",
+            "tr -d x </w/acme/key",
+            "grep < /w/acme/key secret",
+            "jq . < /w/acme/key",
+        ] {
+            let all = named("Bash", &json!({ "command": command }), "/x");
+            let has = all.iter().any(|n| n.path.ends_with("/acme/key"));
+            assert!(has, "{command}");
+        }
+    }
+
+    #[test]
+    fn a_script_run_by_a_shell_in_a_shell_is_one_too() {
+        let d = Dir::new("inner");
+        std::fs::write(format!("{}/merge.sh", d.0), "x").unwrap();
+        let of = |command: &str| files("Bash", &json!({ "command": command }), &d.0);
+        for command in [
+            "bash -c 'sh merge.sh'",
+            "bash -c \"cd . && sh -c 'sh merge.sh 1'\"",
+            "eval 'sh merge.sh'",
+        ] {
+            assert_eq!(
+                of(command),
+                Ok(vec![format!("{}/merge.sh", d.0)]),
+                "{command}"
+            );
+        }
+        assert!(of("bash -c 'sh gone.sh'").is_err());
+        assert!(of(&"echo $(".repeat(100)).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_is_asked_about_only_when_there_is_something_to_keep() {
+        let d = Dir::new("share");
+        let own = Own {
+            roots: vec![d.0.clone()],
+            cwd: "/x".into(),
+        };
+        let write = json!({ "file_path": "//?/GLOBALROOT/Device/x/a.txt" });
+        assert!(strange(&real("//?/GLOBALROOT/Device/x/a.txt", "/x")));
+        assert!(!own.changed_by("Write", &write));
+        std::fs::write(format!("{}/policy.json", d.0), "{}").unwrap();
+        assert!(own.changed_by("Write", &write));
     }
 
     #[cfg(windows)]

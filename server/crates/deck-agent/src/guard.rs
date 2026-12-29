@@ -188,6 +188,7 @@ const ICE_SELF: &str = "ice-self";
 const USERS_OWN: &str = "user-own";
 const NESTED_CLAUDE: &str = "nested-claude";
 const ENGINE_FILES: &str = "bot-files";
+const UNREAD: &str = "unread";
 
 /// The rules every server starts with.
 pub fn builtin() -> Vec<Rule> {
@@ -484,11 +485,33 @@ tools work until it ends. End it now: answer [failed] and say what you tried and
 /// the user's to do: it is told so and goes on. Nor an [`Who::OldRun`].
 pub fn locks(who: Who, verdict: &Verdict) -> bool {
     verdict.action == Some(Action::Deny)
+        && verdict.rule.as_deref() != Some(UNREAD)
         && match who {
             Who::Chat => verdict.rule.as_deref() != Some(USERS_OWN),
             Who::OldRun => false,
             Who::Run => true,
         }
+}
+
+/// The server was asked and said nothing in time. Whether the session is locked
+/// or a plugin replaces the call only it knows, so just reading goes on.
+pub fn unanswered(tool: &str) -> Option<Verdict> {
+    if READ_ONLY.contains(&tool) || tool.starts_with("mcp__") && deeds::reads(tool) {
+        return None;
+    }
+    Some(Verdict {
+        action: Some(Action::Deny),
+        rule: None,
+        reason: "Deck's server did not answer in time, so this did not run. Try again in a minute."
+            .into(),
+    })
+}
+
+/// The same on the server's side: past `until` nobody waits for its answer, so
+/// it spends no answer of the user and begins nothing.
+pub fn too_late(until_ms: Option<u64>, now_ms: u64) -> Option<Verdict> {
+    until_ms.filter(|until| now_ms >= *until)?;
+    unanswered("")
 }
 
 /// The decision for one call of a chat ([`check_for`]).
@@ -511,6 +534,13 @@ pub fn check_for(who: Who, config: &Config, tool: &str, input: &Value, locked: b
                 Who::Run | Who::OldRun => LOCKED_RUN,
             }
             .into(),
+        };
+    }
+    if paths::unread(tool, input) {
+        return Verdict {
+            action: Some(Action::Deny),
+            rule: Some(UNREAD.into()),
+            reason: "ICE cannot read this command: too many commands stand in each other. It did not run. Write it in simpler steps.".into(),
         };
     }
     let subject = subject(tool, input);
@@ -681,6 +711,60 @@ pub fn ended(event: &str, input: &Value, response: &Value) -> Option<Ended> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_server_that_says_nothing_stops_all_but_reading() {
+        for tool in [
+            "Bash",
+            "PowerShell",
+            "Write",
+            "Agent",
+            "mcp__x__create_issue",
+        ] {
+            assert_eq!(unanswered(tool).unwrap().action, Some(Action::Deny));
+        }
+        for tool in ["Read", "Grep", "mcp__x__list_issues"] {
+            assert_eq!(unanswered(tool), None, "{tool}");
+        }
+        assert_eq!(too_late(None, 5), None);
+        assert_eq!(too_late(Some(6), 5), None);
+        assert!(too_late(Some(5), 5).is_some());
+    }
+
+    #[test]
+    fn any_line_gets_an_answer() {
+        let c = Config::default();
+        for deep in ["echo $(", "$(", "a `$(", "bash -c \"", "(", "<<"] {
+            let _ = check(&c, "Bash", &bash(&deep.repeat(50_000)), false);
+        }
+        let v = check(&c, "Bash", &bash(&"$(".repeat(100_000)), false);
+        assert_eq!(v.rule.as_deref(), Some(UNREAD));
+        assert!(!locks(Who::Chat, &v) && !locks(Who::Run, &v));
+        let icon = bash("echo $(echo \u{e000}) && gh pr merge 1");
+        assert_ne!(
+            check(&c, "Bash", &icon, false).rule.as_deref(),
+            Some(UNREAD)
+        );
+
+        let signs = "$$(()`'\"<>|;&\\\n -ab/~é\u{e000}\u{e001}\u{f000}";
+        let signs: Vec<char> = signs.chars().collect();
+        let mut n = 7u64;
+        for size in [40, 40, 40, 400, 400, 4_000, 60_000] {
+            let mut next = || {
+                n = n
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                signs[(n >> 33) as usize % signs.len()]
+            };
+            let line: String = (0..size).map(|_| next()).collect();
+            for tool in ["Bash", "PowerShell"] {
+                let _ = check(&c, tool, &bash(&line), false);
+                let _ = deeds::deeds(tool, &bash(&line), "/w");
+                let _ = deeds::network(tool, &bash(&line));
+                let _ = paths::files(tool, &bash(&line), "/w");
+            }
+        }
+    }
 
     #[test]
     fn the_end_of_a_call_is_clear_only_when_it_says_so() {
