@@ -25,26 +25,13 @@ use crate::runs::{self, RunRef};
 use crate::said::{End, Said};
 use crate::spec::Spec;
 use crate::store::{Event, RunRecord, Stage};
-use crate::{hold, life, schedule};
+use crate::{hold, life, schedule, turn};
+pub(crate) use turn::{look_again, At};
 
 pub(crate) const FILE: &str = "tasks.json";
 
 /// A task no session of which ends by a time of its own (`task_max_s` asks).
 pub(crate) const NO_END: Duration = Duration::from_secs(400 * 86400);
-/// So much waiting counts as much as one step of priority: whatever comes in
-/// later, every task has its turn.
-const STEP_MS: u64 = 30 * 60_000;
-/// Waiting without a time of its own is looked at again after this; it
-/// doubles, up to an hour. What `check` finds new about it wakes it before.
-const LOOK_AGAIN_MS: u64 = 600_000;
-const LOOK_AGAIN_MAX_MS: u64 = 3_600_000;
-
-/// When what waited `looks` times in a row without a time is looked at again.
-pub(crate) fn look_again(looks: u32, now: u64) -> u64 {
-    let pause = LOOK_AGAIN_MS << looks.saturating_sub(1).min(8);
-    now + pause.min(LOOK_AGAIN_MAX_MS)
-}
-
 /// After the account's limit a task is tried again at the latest after this:
 /// another account may have been switched to.
 const LIMIT_AGAIN_MS: u64 = 600_000;
@@ -138,48 +125,6 @@ pub(crate) fn event(spec: &Spec, v: &Value, now: u64) -> Result<Event, String> {
     Ok(e)
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum At {
-    #[default]
-    Queued,
-    /// On disk before the session starts: found so without one, it is queued.
-    Starting,
-    Running,
-    /// The user is asked.
-    Held,
-    /// For something outside.
-    Waiting,
-    /// Its session was cut. The next one is told, and comes before all others.
-    Interrupted,
-    Done,
-    Failed,
-    Cancelled,
-}
-
-impl At {
-    fn word(self) -> &'static str {
-        match self {
-            At::Queued => "queued",
-            At::Starting => "starting",
-            At::Running => "running",
-            At::Held => "held",
-            At::Waiting => "waiting",
-            At::Interrupted => "interrupted",
-            At::Done => "done",
-            At::Failed => "failed",
-            At::Cancelled => "cancelled",
-        }
-    }
-    /// Its event is through.
-    fn over(self) -> bool {
-        matches!(self, At::Done | At::Cancelled)
-    }
-    fn ready(self) -> bool {
-        matches!(self, At::Queued | At::Interrupted)
-    }
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Step {
@@ -257,7 +202,7 @@ impl Task {
     }
     /// Its turn comes by this, the highest first.
     fn weight(&self, now: u64) -> u64 {
-        u64::from(self.wish.priority.unwrap_or(5)) + now.saturating_sub(self.queued_ms) / STEP_MS
+        turn::weight(self.wish.priority, self.queued_ms, now)
     }
     fn queue(&mut self, now: u64) {
         (self.at, self.moved_ms, self.queued_ms) = (At::Queued, now, now);
