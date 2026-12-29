@@ -4,7 +4,7 @@
 use crate::item::{Body, Kind, Origin, Role, Version};
 use crate::store::{Catalogue, Error, Put};
 
-pub const IDS: [&str; 8] = [
+pub const IDS: [&str; 9] = [
     "orchestrator",
     "analyst",
     "architect",
@@ -13,6 +13,7 @@ pub const IDS: [&str; 8] = [
     "reviewer",
     "tester",
     "reporter",
+    "curator",
 ];
 
 /// `(id, title, role)` of this build.
@@ -106,6 +107,16 @@ pub fn roles() -> Vec<(&'static str, &'static str, Role)> {
                 "Say the outcome first, then what it rests on, then what stays open. Write for somebody who was not there. Take over figures and names as they are and add none.",
                 "A short report",
                 &["every claim can be found in the material"],
+            ),
+        ),
+        (
+            "curator",
+            "Curator",
+            role(
+                "Mends the instructions of the other roles",
+                "You read what reviews sent back in several tasks and the role those tasks worked under. Find what the remarks have in common and change the least that would have prevented it. Tell a gap in the role from a mistake of one model. Write so that it holds for any project. Drop what the role says twice.",
+                "The changed fields of the role, and why",
+                &["every change answers a remark of more than one task"],
             ),
         ),
     ]

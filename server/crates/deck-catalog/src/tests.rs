@@ -52,7 +52,7 @@ fn user(all: &Disk, method: &str, params: Value) -> Value {
 }
 
 #[test]
-fn an_agent_makes_a_ninth_role_and_a_special_one_and_sees_what_a_parent_changed() {
+fn an_agent_makes_a_role_and_a_special_one_and_sees_what_a_parent_changed() {
     let dir = Dir::new();
     let all = dir.open();
     builtin::install(&all, 1).unwrap();

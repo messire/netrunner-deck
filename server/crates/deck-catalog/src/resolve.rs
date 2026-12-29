@@ -163,6 +163,26 @@ pub fn allowed(
     Ok(resolved)
 }
 
+/// The same for a version that is on trial beside the one that counts: this
+/// one has to be given to the task, and that one differs from it in neither
+/// parent nor project.
+pub fn on_trial(
+    all: &dyn Catalogue,
+    id: &str,
+    n: u32,
+    task: Option<&str>,
+    project: Option<&str>,
+) -> Result<Resolved, Error> {
+    let now = assign(all, id, task, project)?;
+    let new = resolved(all, id, n)?;
+    if new.role.scope != now.role.scope || new.role.parent != now.role.parent {
+        return Err(Error::Invalid(format!(
+            "the trial of {id} is of another place"
+        )));
+    }
+    Ok(new)
+}
+
 /// As the version was when it was made: with the parents' versions of then.
 fn as_made(all: &dyn Catalogue, id: &str, version: &Version) -> Result<Resolved, Error> {
     resolve(id, version.n, role_of(version)?, &|up| {

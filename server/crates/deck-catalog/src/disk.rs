@@ -66,7 +66,10 @@ impl Disk {
     }
     /// Against other threads and the other servers of this user.
     fn lock(&self) -> Result<File, Error> {
-        let path = self.root.join("lock");
+        self.lock_of("lock")
+    }
+    fn lock_of(&self, name: &str) -> Result<File, Error> {
+        let path = self.root.join(name);
         std::fs::create_dir_all(&self.root).map_err(failed(&self.root))?;
         let mut options = File::options();
         let file = options.create(true).truncate(false).write(true).open(&path);
@@ -78,6 +81,27 @@ impl Disk {
                 Err(e) => return Err(failed(&path)(e)),
             }
         }
+    }
+    /// Reads and changes `<name>.json` beside the kinds, alone among the
+    /// servers of this user. Its lock is its own, so `change` may use the
+    /// catalogue; it must not wait for anything long. A file that cannot be
+    /// read is an error, never an empty one.
+    pub fn shared<T, R>(&self, name: &str, change: impl FnOnce(&mut T) -> R) -> Result<R, Error>
+    where
+        T: DeserializeOwned + Serialize + Default + Clone + PartialEq,
+    {
+        let _one = self.lock_of(&format!("{name}.lock"))?;
+        let path = self.root.join(format!("{name}.json"));
+        let old: T = match read(&path) {
+            Err(Error::Missing) => T::default(),
+            old => old?,
+        };
+        let mut new = old.clone();
+        let out = change(&mut new);
+        if new != old {
+            write(&path, &new)?;
+        }
+        Ok(out)
     }
     /// The roles whose version counts.
     fn roles(&self) -> Result<BTreeMap<String, (u32, Role)>, Error> {
