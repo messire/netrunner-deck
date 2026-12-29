@@ -925,9 +925,14 @@ pub fn event_mark(id: &str) -> String {
     format!("(event {id})")
 }
 
+/// Whether the server says this to an owner, not the user.
+pub fn is_signal(text: &str) -> bool {
+    text.trim_start().starts_with(SIGNAL_TAG)
+}
+
 /// The event ids a signal line names; empty for any other text.
 pub fn signal_ids(text: &str) -> Vec<String> {
-    if !text.trim_start().starts_with(SIGNAL_TAG) {
+    if !is_signal(text) {
         return Vec::new();
     }
     let mut out = Vec::new();

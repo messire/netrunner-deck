@@ -108,7 +108,7 @@ function pixelDiff(aFile, bFile, outFile) {
 /** Rebuild the full style map of every element from the parent deltas. */
 function expand(file) {
   // The dev server's port is not part of the look: asset URLs (url("http://localhost:N/…")) are compared without it.
-  const doc = JSON.parse(readFileSync(file, "utf8").replace(/url\(\\"http:\/\/localhost:\d+\//g, 'url(\\"http://localhost/'));
+  const doc = JSON.parse(readFileSync(file, "utf8").replace(/url\(\\"http:\/\/(?:localhost|127\.0\.0\.1):\d+\//g, 'url(\\"http://localhost/'));
   const fulls = [];
   const map = new Map();
   for (const [i, el] of doc.elements.entries()) {

@@ -1,15 +1,13 @@
 """Paints the Zen theme's pictures (ZEN-01 #26) with numpy and Pillow, from fixed seeds:
 
   washi-{dark,light}.jpg       tileable rice-paper ground for the side and main panels
-  landscape-{dark,light}.webp  mountains in mist, a pine on a rock, an open ensō and a small seal
-                               (transparent above the mountains; sits at the foot of the right panel)
-  mist-{dark,light}.webp       the bands of mist laid over the landscape (they clear once)
   enso-{dark,light}.webp       the working glyph: 60 frames of an ensō being drawn (56×56 each)
+  seal-{dark,light}.webp       the brand mark
 
     python3 scripts/zen-art/paint.py
 
-Nothing here is traced or sampled from another picture: ridges are midpoint displacement,
-textures filtered noise, the pine and the ensō brush marks laid along curves.
+Nothing here is traced or sampled from another picture: uneven edges are midpoint displacement,
+textures filtered noise, the ensō a brush mark laid along a curve.
 """
 import math, os
 import numpy as np
@@ -53,38 +51,7 @@ def ridge(n, seed, rough=0.55, amp=1.0):
 
 def hexrgb(h): return np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float) / 255
 
-class Canvas:
-    """Premultiplied RGBA, painted back to front."""
-    def __init__(self, w, h):
-        self.w, self.h = w, h
-        self.c = np.zeros((h, w, 3)); self.a = np.zeros((h, w))
-    def over(self, alpha, color):
-        alpha = np.clip(alpha, 0, 1)
-        col = hexrgb(color) if isinstance(color, str) else color
-        self.c = col * alpha[..., None] + self.c * (1 - alpha[..., None])
-        self.a = alpha + self.a * (1 - alpha)
-    def image(self, size=None):
-        a = np.clip(self.a, 1e-6, 1)
-        rgb = np.clip(self.c / a[..., None], 0, 1)
-        img = Image.fromarray(np.dstack([rgb * 255, self.a * 255]).astype(np.uint8), "RGBA")
-        return img.resize(size, Image.LANCZOS) if size else img
-
-def mask(w, h, draw):
-    im = Image.new("L", (w, h), 0); draw(ImageDraw.Draw(im)); return np.asarray(im, float) / 255
-
-# ---------------------------------------------------------------- brush marks along a curve
-def brush_curve(d, pts, widths, ink=255):
-    """A stroke along a polyline: consecutive quads between the widths at each point."""
-    for (x0, y0), (x1, y1), w0, w1 in zip(pts, pts[1:], widths, widths[1:]):
-        dx, dy = x1 - x0, y1 - y0; L = math.hypot(dx, dy) or 1
-        nx, ny = -dy / L, dx / L
-        d.polygon([(x0 + nx * w0, y0 + ny * w0), (x1 + nx * w1, y1 + ny * w1), (x1 - nx * w1, y1 - ny * w1), (x0 - nx * w0, y0 - ny * w0)], fill=ink)
-        d.ellipse([x1 - w1, y1 - w1, x1 + w1, y1 + w1], fill=ink)
-
-def bezier(p0, p1, p2, p3, n=60):
-    return [((1 - t) ** 3 * p0[0] + 3 * (1 - t) ** 2 * t * p1[0] + 3 * (1 - t) * t ** 2 * p2[0] + t ** 3 * p3[0],
-             (1 - t) ** 3 * p0[1] + 3 * (1 - t) ** 2 * t * p1[1] + 3 * (1 - t) * t ** 2 * p2[1] + t ** 3 * p3[1]) for t in np.linspace(0, 1, n)]
-
+# ---------------------------------------------------------------- the ensō
 def enso_alpha(S, progress=1.0, seed=7, thick=0.09, start=-1.75, sweep=5.65, rough=0.012):
     """An open ensō drawn to `progress` (0..1) in an S×S alpha map: a loaded landing, the ink
     thinning as the brush travels, the end splitting into dry bristles."""
@@ -149,141 +116,7 @@ def washi(seed, base, fiber, speck, size=512):
         img = img * (1 - m[..., None]) + hexrgb(speck) * m[..., None]
     return Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8))
 
-# ---------------------------------------------------------------- the landscape
-def landscape(mode):
-    W, H = 760, 1000
-    P = {
-        "dark": dict(glow="#cfc5b4", far="#7b766c", far2="#635e56", mid="#4e4a44", near="#3a3631", rock="#4a453f", ink="#0f0d0c",
-                     wash="#4a453f", mist="#c9c0b1", enso="#cfc4b1", seal="#b23b2c", seal_hole="#1c1916", glow_a=0.16),
-        "light": dict(glow="#ffffff", far="#bdb6a8", far2="#a39c8f", mid="#867f74", near="#5e5850", rock="#3a3630", ink="#1b1815",
-                      wash="#9b9488", mist="#f6efe2", enso="#3a342e", seal="#b5382a", seal_hole="#efe6d4", glow_a=0.0),
-    }[mode]
-    cv = Canvas(W, H)
-    yy = np.arange(H)[:, None].astype(float)
-    xx = np.arange(W)[None, :].astype(float)
-    tex = fnoise(H, W, 1.1, 5)
-    tex2 = fnoise(H, W, 0.6, 6)
-    # a pale glow in the sky behind the far peaks (dark only: light gathers above the mist)
-    if P["glow_a"]:
-        g = np.exp(-((yy - 520) / 230) ** 2) * np.exp(-((xx - 330) / 420) ** 2) * P["glow_a"]
-        cv.over(g * (0.8 + 0.4 * tex), P["glow"])
-    layers = [  # base line, height, roughness, colour, opacity, fade below the ridge, seed
-        (470, 150, 0.56, P["far"], 0.55, 150, 21),
-        (560, 130, 0.58, P["far2"], 0.62, 130, 22),
-        (655, 120, 0.6, P["mid"], 0.72, 120, 23),
-        (760, 110, 0.62, P["near"], 0.82, 110, 24),
-    ]
-    for base, amp, rough, col, op, fade, seed in layers:
-        rg = base + ridge(W - 1, seed, rough, 1.0) * amp * 0.5
-        # a few sharp peaks: a second octave pushed up in places
-        peaks = np.clip(ridge(W - 1, seed + 50, 0.5, 1.0), 0, None) * amp * 0.55
-        rg = rg - peaks
-        dist = yy - rg[None, :]
-        body = np.clip(dist / 1.4, 0, 1) * np.exp(-np.clip(dist, 0, None) / fade)
-        body *= 0.75 + 0.45 * tex
-        # the ridge's own dry contour, a darker line that breaks now and then
-        line = np.exp(-((dist - 1.5) / 1.6) ** 2) * (tex2 > 0.38) * 0.55
-        # cun: short slanted texture strokes down the slopes
-        slope = np.clip(np.gradient(rg)[None, :] * 1.0, -1, 1)
-        cun = (np.sin((xx * 0.9 + yy * 0.35 * np.sign(slope + 1e-6)) / 2.2) > 0.86) * (dist > 4) * np.exp(-dist / (fade * 0.45)) * (tex2 > 0.55) * 0.35
-        cv.over(np.clip(body * op + line + cun, 0, 1), col)
-        # mist settling at the foot of each range (paints paper colour back over it)
-        mist = np.exp(-((dist - fade * 0.95) / (fade * 0.45)) ** 2) * (0.5 + 0.5 * tex2) * 0.55
-        if mode == "light": cv.over(mist * 0.9, P["mist"])
-        else: cv.over(mist * 0.24, P["mist"])
-    # the rock the pine grows from, rising from the lower right corner: a ragged top drawn in
-    # one dry contour, a wash that pales downwards, short slanting texture strokes
-    S = 2
-    rr = ridge(120, 31, 0.62, 1.0)
-    top = []
-    for i in range(121):
-        t = i / 120
-        x = W * S * (1.02 - 0.66 * t)
-        y = H * S * (0.86 + 0.16 * t ** 1.8) + rr[i] * 46 - 30 * math.sin(t * math.pi * 1.5)
-        top.append((x, y))
-    rockpts = [(W * S, H * S)] + top + [(W * S * 0.3, H * S)]
-    rock = mask(W * S, H * S, lambda d: d.polygon(rockpts, fill=255))
-    edge = mask(W * S, H * S, lambda d: brush_curve(d, top, [3.5 + 2.5 * abs(math.sin(i * 0.37)) for i in range(len(top))]))
-    def down2(a): return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS), float) / 255
-    rock, edge = down2(rock), down2(edge)
-    rtex = fnoise(H, W, 0.8, 33)
-    ytop = np.interp(xx[0], [p[0] / S for p in top[::-1]], [p[1] / S for p in top[::-1]])[None, :]
-    depth = np.clip((yy - ytop) / 120, 0, 1)
-    cv.over(rock * (0.75 - 0.45 * depth) * (0.7 + 0.5 * rtex), P["rock"])
-    # cun: short dry strokes laid down the rock's slope, more of them near its top
-    rc = np.random.default_rng(35)
-    cim = Image.new("L", (W * S, H * S), 0); cd = ImageDraw.Draw(cim)
-    for _ in range(70):
-        i = int(rc.uniform(2, 118)); x0, y0 = top[i]
-        y0 += rc.uniform(8, 90) * S * rc.uniform(0.3, 1) ** 2
-        a = math.radians(rc.uniform(58, 78)); L = rc.uniform(18, 46) * S
-        pts = [(x0 - L * t * math.cos(a) * 0.45, y0 + L * t * math.sin(a)) for t in np.linspace(0, 1, 10)]
-        brush_curve(cd, pts, [rc.uniform(1.2, 2.6) * (1 - 0.6 * t) for t in np.linspace(0, 1, 10)], ink=int(rc.uniform(120, 230)))
-    cun = down2(np.asarray(cim, float) / 255) * rock * (0.55 + 0.6 * rtex)
-    cv.over(np.clip(cun * 0.7 + edge * (rtex > 0.3) * 0.9, 0, 1), P["ink"])
-    # the pine: a leaning trunk, a few limbs, pads of needles in fans
-    Wi, Hi = W * S, H * S
-    r = np.random.default_rng(41)
-    # the foot sits just under the rock's ragged top, where the lip below covers it
-    by = float(np.interp(0.85 * Wi, [p[0] for p in top[::-1]], [p[1] for p in top[::-1]])) + 14 * S
-    trunk = bezier((0.85 * Wi, by), (0.86 * Wi, by - 0.1 * Hi), (0.7 * Wi, 0.72 * Hi), (0.6 * Wi, 0.6 * Hi), 80)
-    tw = [30 - 21 * (i / 79) ** 0.8 for i in range(80)]
-    wood = mask(Wi, Hi, lambda d: brush_curve(d, trunk, tw))
-    limbs = []
-    for k, (t, ang, L) in enumerate([(0.35, 3.3, 0.24), (0.55, 3.55, 0.3), (0.7, 2.75, 0.18), (0.82, 3.25, 0.26), (0.95, 2.6, 0.14), (0.6, 0.35, 0.12)]):
-        i = int(t * 79); x0, y0 = trunk[i]
-        x3, y3 = x0 + math.cos(ang) * L * Wi, y0 + math.sin(ang) * L * Wi * 0.55
-        mid1 = (x0 + (x3 - x0) * 0.35, y0 + (y3 - y0) * 0.35 - r.uniform(10, 40))
-        mid2 = (x0 + (x3 - x0) * 0.7, y0 + (y3 - y0) * 0.7 + r.uniform(-20, 20))
-        pts = bezier((x0, y0), mid1, mid2, (x3, y3), 40)
-        limbs.append(pts)
-        ws = [max(2.0, tw[i] * 0.55 * (1 - j / 45)) for j in range(40)]
-        wood = np.maximum(wood, mask(Wi, Hi, lambda d, pts=pts, ws=ws: brush_curve(d, pts, ws)))
-    bark = fnoise(Hi, Wi, 0.7, 43)
-    wood = wood * (0.7 + 0.45 * bark) * (1 - 0.5 * (blur(bark, 1) > 0.7))
-    # needle pads: soft wash clouds with fans of needles on top
-    wash = np.zeros((Hi, Wi)); needles = np.zeros((Hi, Wi))
-    centres = []
-    for pts in limbs:
-        for t in (0.55, 0.8, 1.0):
-            centres.append(pts[min(len(pts) - 1, int(t * (len(pts) - 1)))])
-    centres += [trunk[-1], trunk[70]]
-    im_w = Image.new("L", (Wi, Hi), 0); dw = ImageDraw.Draw(im_w)
-    im_n = Image.new("L", (Wi, Hi), 0); dn = ImageDraw.Draw(im_n)
-    for (cx, cy) in centres:
-        pw, ph = r.uniform(80, 135), r.uniform(28, 44)
-        dw.ellipse([cx - pw, cy - ph * 1.1, cx + pw, cy + ph * 0.6], fill=int(r.uniform(120, 190)))
-        for f in range(r.integers(4, 7)):
-            fx, fy = cx + r.uniform(-pw * 0.8, pw * 0.8), cy + r.uniform(-ph * 0.6, ph * 0.2)
-            for q in range(26):
-                a = -math.pi / 2 + (q / 25 - 0.5) * math.radians(150) + r.uniform(-0.05, 0.05)
-                L = r.uniform(20, 38) * (0.75 + 0.25 * math.cos((q / 25 - 0.5) * math.pi))
-                dn.line([(fx, fy), (fx + L * math.cos(a), fy + L * math.sin(a) * 0.75)], fill=255, width=2)
-    wash = blur(np.asarray(im_w, float) / 255, 6)
-    needles = np.asarray(im_n, float) / 255
-    def down(a): return np.asarray(Image.fromarray((np.clip(a, 0, 1) * 255).astype(np.uint8)).resize((W, H), Image.LANCZOS), float) / 255
-    cv.over(down(wash) * 0.55, P["wash"])
-    cv.over(down(wood), P["ink"])
-    # the rock's lip again over the foot of the trunk, so the pine grows out of it
-    cv.over(rock * np.clip((yy - ytop - 4) / 8, 0, 1) * (0.75 - 0.45 * depth) * (0.7 + 0.5 * rtex), P["rock"])
-    cv.over(cun * 0.7 * np.clip((yy - ytop - 4) / 8, 0, 1), P["ink"])
-    cv.over(down(needles) * 0.92, P["ink"])
-    # an open ensō in the sky, and a small seal beside it
-    E = 300
-    e = enso_alpha(E, 1.0, seed=7)
-    ea = np.zeros((H, W)); ex, ey = 455, 170
-    ea[ey:ey + E, ex:ex + E] = e[:min(E, H - ey), :min(E, W - ex)]
-    cv.over(ea * 0.9, P["enso"])
-    seal = seal_alpha(40, 3)
-    sa = np.zeros((H, W)); sh = np.zeros((H, W)); sx, sy = 690, 390
-    sa[sy:sy + 40, sx:sx + 40] = seal[0]; sh[sy:sy + 40, sx:sx + 40] = seal[1]
-    cv.over(sa * 0.9, P["seal"])
-    # fade the whole picture out towards the top, so it melts into the panel
-    fade = np.clip((yy - 120) / 260, 0, 1) ** 1.4
-    keep = np.maximum(fade, ((ea > 0) | (sa > 0)).astype(float))
-    cv.c *= keep[..., None]; cv.a *= keep
-    return cv.image()
-
+# ---------------------------------------------------------------- the seal and the working glyph
 def seal_alpha(S, seed):
     """A square seal: a slightly uneven red block with carved lines (alpha of the red, alpha of the cuts)."""
     k = 4; N = S * k
@@ -308,20 +141,6 @@ def seal_alpha(S, seed):
     a = np.clip(inkA * (1 - cutA * 1.1), 0, 1)
     small = lambda x: np.asarray(Image.fromarray((x * 255).astype(np.uint8)).resize((S, S), Image.LANCZOS), float) / 255
     return small(a), small(cutA)
-
-def mist(mode):
-    W, H = 760, 1000
-    col = {"dark": "#b8af9f", "light": "#f7f1e5"}[mode]
-    cv = Canvas(W, H)
-    yy = np.arange(H)[:, None].astype(float)
-    tex = fnoise(H, W, 1.3, 61)
-    bands = [(560, 40, 0.5), (650, 36, 0.55), (745, 44, 0.6), (850, 50, 0.5)]
-    a = np.zeros((H, W))
-    for y0, s, op in bands:
-        a = np.maximum(a, np.exp(-((yy - y0) / s) ** 2) * op)
-    a *= np.clip((tex - 0.25) * 1.6, 0, 1)
-    cv.over(blur(a, 3), col)
-    return cv.image()
 
 def enso_sprite(mode):
     col = {"dark": "#d8ccb8", "light": "#2d2823"}[mode]
@@ -353,8 +172,6 @@ if __name__ == "__main__":
     washi(1, "#1d1a17", "#2b2723", "#0e0c0b").save(os.path.join(OUT, "washi-dark.jpg"), quality=86)
     washi(2, "#efe7d6", "#f8f3e8", "#b9ab92").save(os.path.join(OUT, "washi-light.jpg"), quality=86)
     for m in ("dark", "light"):
-        landscape(m).save(os.path.join(OUT, f"landscape-{m}.webp"), quality=86, method=6)
-        mist(m).save(os.path.join(OUT, f"mist-{m}.webp"), quality=80, method=6)
         seal_mark(m).save(os.path.join(OUT, f"seal-{m}.webp"), lossless=True, method=6)
         enso_sprite(m).save(os.path.join(OUT, f"enso-{m}.webp"), lossless=True, method=6)
     print("pictures written")
