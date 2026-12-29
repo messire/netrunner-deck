@@ -30,8 +30,11 @@ use crate::said::{End, Said};
 use crate::store::Bot;
 
 mod call;
+mod tasks;
 pub(crate) use call::Key;
 use call::{effective, has_secret, line, same_deed, sync_folder, write_private};
+
+pub use tasks::{TaskBook, FOLDER as TASK_HOLDS};
 
 pub(crate) const FILE: &str = "holds.json";
 /// Closed ones that are kept; the ledger has them all.
@@ -230,6 +233,26 @@ impl Hold {
         self.state = state;
         self.seq += 1;
     }
+    /// The grant is used by this run or pane.
+    fn spend(&mut self, by: String, by_pane: bool, now: u64) {
+        self.turn(Status::Spent);
+        self.goes = Goes {
+            spent_by: Some(by),
+            by_pane,
+            spent_ms: now,
+            ..Default::default()
+        };
+    }
+    /// The session that used the grant is over. Cut: nobody knows whether the
+    /// call ran.
+    fn ended(&mut self, cut: bool) {
+        if cut {
+            self.turn(Status::MaybeRan);
+            self.tell();
+        } else {
+            self.goes.ran = true;
+        }
+    }
     /// The next session hears of it, and starts for that alone.
     fn tell(&mut self) {
         self.goes = Goes {
@@ -422,13 +445,7 @@ fn held(engine: &Engine, run: &RunRef, call: &Call, late: bool) -> Verdict {
                     continue;
                 }
                 let was = h.clone();
-                h.turn(Status::Spent);
-                h.goes = Goes {
-                    spent_by: Some(by),
-                    by_pane: call.pane.is_some(),
-                    spent_ms: now,
-                    ..Default::default()
-                };
+                h.spend(by, call.pane.is_some(), now);
                 let record = h.record(&live.bot, now, None);
                 // First on disk, then through: whatever breaks, once at most.
                 let kept = live.holds.save().and_then(|()| {
@@ -908,11 +925,8 @@ fn fails(
     let pause = |tries: u32| live.bot.spec.retry.pause_ms(tries);
     for h in &mut live.holds.holds {
         if h.goes.spent_by.as_ref() == Some(&who.run) && !h.goes.ran {
-            if over {
-                h.goes.ran = true;
-            } else {
-                h.turn(Status::MaybeRan);
-                h.tell();
+            h.ended(!over);
+            if !over {
                 engine.note(h.record(&live.bot, now, None));
             }
         }
@@ -1204,7 +1218,9 @@ fn answer(engine: &Engine, params: &Value) -> Answer {
             reason: seen.risk.clone(),
         };
         let cwd = seen.cwd.clone().unwrap_or_default();
-        if engine.host.ice(old, &seen.tool, &seen.call) != asks {
+        // The policy is asked again when the call is made, with its words.
+        let by_policy = seen.rule.starts_with("policy:");
+        if !by_policy && engine.host.ice(old, &seen.tool, &seen.call) != asks {
             Some("ICE's rule for it is not the one it was held by")
         } else if !Path::new(&cwd).is_dir() || real(Some(&cwd)) != cwd {
             Some("its folder is not there any more")

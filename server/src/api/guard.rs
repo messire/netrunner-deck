@@ -36,7 +36,10 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use deck_agent::guard::{self, Action, Config, Replacement, Verdict, Who};
 use deck_constructs::hold::{self, Call, Ice};
 use deck_constructs::RunRef;
+use deck_work::policy::Decision;
 use serde_json::{json, Value};
+
+use super::policy;
 
 const PREFIX: &str = "deck.guard.";
 
@@ -61,6 +64,20 @@ pub(crate) fn file() -> PathBuf {
 
 pub(crate) fn config() -> Config {
     Config::from_file(std::fs::read_to_string(file()).ok().as_deref())
+}
+
+/// The same for a call made in `cwd`: what the server keeps for the user in
+/// its own folders is ICE's too.
+pub(crate) fn config_in(cwd: Option<&str>) -> Config {
+    let data = crate::api::socket_path().with_file_name("");
+    let roots = [crate::config::config_dir(), data];
+    Config {
+        own: guard::paths::Own {
+            roots: roots.map(|r| r.to_string_lossy().into_owned()).into(),
+            cwd: cwd.unwrap_or_default().into(),
+        },
+        ..config()
+    }
 }
 
 /// Who makes a call, as its hook says.
@@ -92,7 +109,7 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
         }
     }
     let locked = key.is_some_and(|k| locks().contains_key(k));
-    let verdict = guard::check_for(who, &config(), tool, input, locked);
+    let mut verdict = guard::check_for(who, &config_in(by.cwd), tool, input, locked);
     if let (true, Some(key)) = (guard::locks(who, &verdict), key) {
         let run = by.run.map(|token| run_of(token).unwrap_or_default());
         locks().entry(key.to_string()).or_insert_with(|| Lock {
@@ -108,10 +125,52 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
             return replaced.to_json();
         }
     }
+    if verdict.action != Some(Action::Deny) {
+        let caller = policy::By {
+            pane: by.pane,
+            run: by.run,
+            cwd: by.cwd,
+            session: by.session,
+        };
+        if let Some(limits) = policy::judge(&caller, tool, input) {
+            match limited(limits, verdict) {
+                Ok(v) => verdict = v,
+                Err(no) => return no.to_json(),
+            }
+        }
+    }
     if verdict.action == Some(Action::Ask) {
         return for_a_bot(by, tool, input, verdict);
     }
     verdict.to_json()
+}
+
+/// The call by the policy too, which ICE has not refused. `Err`: refused, and
+/// nothing is locked: there may be another way that is allowed. A call goes on
+/// only once what it shows the session is kept.
+fn limited(limits: policy::Limits, ice: Verdict) -> Result<Verdict, Verdict> {
+    let verdict = match &limits.decision {
+        Decision::Denied { why, instead } => {
+            let instead = instead.as_ref().map(|i| format!(" Allowed: {i}."));
+            let why = format!(
+                "The policy of this machine: {why}. It did not run.{} Look for a way that is allowed, or ask the user.",
+                instead.unwrap_or_default()
+            );
+            return Err(refused(Some("policy".into()), why));
+        }
+        // One question is enough: ICE's.
+        Decision::Ask { rule, risk } if ice.action.is_none() => Verdict {
+            action: Some(Action::Ask),
+            rule: Some(rule.clone()),
+            reason: format!("ICE rule {rule}: {risk}: the user decides"),
+        },
+        _ => ice,
+    };
+    limits.keep().map_err(|e| {
+        let why = format!("This call reads a limited project, and that could not be kept ({e}), so it did not run. Try it again in a minute.");
+        refused(Some("policy".into()), why)
+    })?;
+    Ok(verdict)
 }
 
 pub(crate) fn of_run(old: bool) -> Who {

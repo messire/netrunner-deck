@@ -8,7 +8,8 @@
 //! machine's `guards.json` and applied without the lock. The hook never
 //! fails the call by itself: a broken input lets it pass. A bot's call that
 //! needs the user is refused then, and written down for the engine of the
-//! bots (`deck_constructs::hold::spool`).
+//! bots (`deck_constructs::hold::spool`). What `policy.json` limits, and what a
+//! task's attempt does outside its worktree, is refused until the server is back.
 
 use std::io::Read;
 
@@ -109,7 +110,29 @@ pub(crate) fn run() -> i32 {
                 }
                 None => guard::Who::Chat,
             };
-            let verdict = guard::check_for(who, &crate::api::guard::config(), tool, &input, false);
+            let config = crate::api::guard::config_in(call["cwd"].as_str());
+            let verdict = guard::check_for(who, &config, tool, &input, false);
+            // A policy, or a task's mark: what needs the server waits for it.
+            let mark = std::env::var(deck_constructs::run::MARK_ENV).unwrap_or_default();
+            let by = crate::api::policy::By {
+                pane: pane.as_deref(),
+                run: run.as_ref().map(|r| r.1.as_str()),
+                cwd: call["cwd"].as_str(),
+                session: call["session_id"].as_str(),
+            };
+            let attempt = deck_work::task::read_mark(&mark).is_some();
+            let no = (verdict.action != Some(guard::Action::Deny))
+                .then(|| crate::api::policy::away(&by, tool, &input, attempt))
+                .flatten();
+            if let Some(reason) = no {
+                let no = guard::Verdict {
+                    action: Some(guard::Action::Deny),
+                    rule: Some("policy".into()),
+                    reason,
+                };
+                println!("{}", guard::hook_output(&no).unwrap_or_default());
+                return 0;
+            }
             let asks = verdict.action == Some(guard::Action::Ask);
             if asks && spool(pane, &call, &input, &verdict) {
                 crate::api::guard::away(&verdict)

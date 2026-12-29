@@ -1,8 +1,9 @@
 //! One question to Claude and one answer: no tools, no session, no project.
 //! The bots of this node ask this way (`construct`), and a plugin does with
 //!
-//! * `deck.ask {system, prompt, model?, within_ms?}` → `{text}`; errors:
-//!   `limit` (the account's usage limit), `timeout`, `failed`.
+//! * `deck.ask {system, prompt, model?, within_ms?, cwd?}` → `{text}`; errors:
+//!   `limit` (the account's usage limit), `timeout`, `failed`, `denied` (the
+//!   policy of `cwd`, the folder the prompt is about).
 //!
 //! Always on the subscription of the machine's active account, never with an
 //! API key or another provider, and never tried again here. Six questions of
@@ -45,6 +46,15 @@ fn too_long(within: Duration) -> String {
         s if s >= 120 => format!("no answer within {} minutes", s / 60),
         s => format!("no answer within {s} seconds"),
     }
+}
+
+/// May Claude have what is in `folder` now, by the policy (ADR 0018)? Asked
+/// again when it is asked again: the account may be another one then.
+fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
+    crate::api::policy::may_send(folder, model).map_err(|reason| AskError::Later {
+        reason,
+        until_ms: None,
+    })
 }
 
 /// Claude's answer, or why there is none. Nothing it started stays behind.
@@ -175,6 +185,9 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
     let program = claude().ok_or_else(|| failed("Claude Code is not on this node".into()))?;
     let empty = crate::api::socket_path().with_file_name("construct-ask");
     std::fs::create_dir_all(&empty).map_err(|e| failed(e.to_string()))?;
+    if let Some(folder) = look.folder {
+        may_have(folder, None)?;
+    }
     let folder = look.folder.map(Path::new).filter(|f| f.is_dir());
     let mut command = crate::noninteractive_process::command(program);
     command
@@ -301,6 +314,9 @@ pub(crate) fn with_artifact_tools(command: &mut Command) {
 }
 
 fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
+    for folder in [Some(whole.folder), whole.also].into_iter().flatten() {
+        may_have(folder, whole.model)?;
+    }
     let program =
         claude().ok_or_else(|| AskError::Failed("Claude Code is not on this node".into()))?;
     // Without ICE a bot would have fewer guards than a chat: then rather not at all.
@@ -367,6 +383,9 @@ fn session(
     on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
+    if let Some(folder) = word("cwd") {
+        crate::api::policy::may_send(folder, word("model")).map_err(|why| ("denied", why))?;
+    }
     let until = Instant::now() + within;
     let failed = |e: String| AskError::Failed(e);
     command
