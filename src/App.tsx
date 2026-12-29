@@ -63,6 +63,7 @@ import { wording } from "./lexicon/copy";
 import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
+import { createOnce } from "./once";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
@@ -695,13 +696,13 @@ export default function App() {
     await api.sendText(paneId, command);
     await api.sendKeys(paneId, ["enter"]);
   };
+  const createTab = createOnce();
   const openTab = async (target: { workspaceId: string; pane?: string; main?: boolean }, kind: TabKind | null) => {
     if (kind) remember("deck.newTabKind", kind.id === "custom" ? "claude" : kind.id);
     try {
       let paneId = target.pane;
       if (!paneId) {
-        const r = (await api.action("tab.create", target.workspaceId)) as { root_pane?: { pane_id?: string } } | null;
-        refetchTree();
+        const r = (await createTab(target.workspaceId, () => api.action("tab.create", target.workspaceId).finally(refetchTree))) as { root_pane?: { pane_id?: string } } | null | undefined;
         paneId = r?.root_pane?.pane_id;
       }
       if (!paneId) return;
