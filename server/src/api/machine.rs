@@ -75,14 +75,12 @@ fn restart() -> Result<Value, String> {
             state.error = Some(err);
         }
     };
-    let spawned = std::thread::Builder::new()
-        .name("deck-server-restart".into())
-        .spawn(move || {
-            crate::api::agent::restart_all();
-            // The reply and the agents' lines are on their way.
-            std::thread::sleep(Duration::from_millis(700));
-            done((run.restart)(&run.exe));
-        });
+    let spawned = crate::thread_spawn::spawn_named("deck-server-restart", move || {
+        crate::api::agent::restart_all();
+        // The reply and the agents' lines are on their way.
+        std::thread::sleep(Duration::from_millis(700));
+        done((run.restart)(&run.exe));
+    });
     if let Err(err) = spawned {
         let err = format!("cannot start the restart: {err}");
         done(Err(err.clone()));

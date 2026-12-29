@@ -350,9 +350,7 @@ pub fn start_install(exe: PathBuf, handoff: fn(&Path) -> Result<(), String>) -> 
             }
         }
     };
-    std::thread::Builder::new()
-        .name("deck-server-install".into())
-        .spawn(move || done(install(&exe, &handoff)))
+    crate::thread_spawn::spawn_named("deck-server-install", move || done(install(&exe, &handoff)))
         .map(|_| ())
         .map_err(|e| {
             let err = format!("cannot start the update: {e}");
@@ -538,20 +536,18 @@ pub fn spawn_background() {
         info!(why, "deck-server self-update off");
         return;
     }
-    let spawned = std::thread::Builder::new()
-        .name("deck-server-update".into())
-        .spawn(|| {
-            std::thread::sleep(FIRST_CHECK);
-            loop {
-                let installing = state().installing;
-                if !installing {
-                    if let Err(err) = look() {
-                        warn!(%err, "deck-server update check failed");
-                    }
+    let spawned = crate::thread_spawn::spawn_named("deck-server-update", || {
+        std::thread::sleep(FIRST_CHECK);
+        loop {
+            let installing = state().installing;
+            if !installing {
+                if let Err(err) = look() {
+                    warn!(%err, "deck-server update check failed");
                 }
-                std::thread::sleep(Settings::load().interval());
             }
-        });
+            std::thread::sleep(Settings::load().interval());
+        }
+    });
     if let Err(err) = spawned {
         warn!(%err, "could not start the deck-server update thread");
     }

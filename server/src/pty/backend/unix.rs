@@ -22,7 +22,7 @@ pub(crate) fn spawn_with_portable_pty(
             pixel_width: 0,
             pixel_height: 0,
         })
-        .map_err(|err| std::io::Error::other(err.to_string()))?;
+        .map_err(|err| not_opened(&std::io::Error::last_os_error(), &err.to_string()))?;
     let master_fd = pair
         .master
         .as_raw_fd()
@@ -39,6 +39,21 @@ pub(crate) fn spawn_with_portable_pty(
         master_fd: actor_fd,
         child,
     })
+}
+
+/// Why there is no terminal. The usual reason on a node with thousands of
+/// panes says nothing by itself ("No such file or directory").
+fn not_opened(os: &std::io::Error, err: &str) -> std::io::Error {
+    let none_left = matches!(
+        os.raw_os_error(),
+        Some(libc::ENOSPC | libc::ENOENT | libc::EAGAIN)
+    );
+    let hint = if none_left {
+        "; the system has no more terminals (Linux: kernel.pty.max)"
+    } else {
+        ""
+    };
+    std::io::Error::other(format!("{err}{hint}"))
 }
 
 #[cfg(all(test, target_os = "linux"))]

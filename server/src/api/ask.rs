@@ -20,6 +20,8 @@ use deck_constructs::migrate::{Called, Found, Look};
 use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
 use serde_json::{json, Value};
 
+use crate::thread_spawn::spawn_named;
+
 const METHOD: &str = "deck.ask";
 const AT_ONCE: usize = 6;
 const WITHIN: Duration = Duration::from_secs(30);
@@ -396,17 +398,17 @@ fn session(
         child.stderr.take().expect("piped"),
     );
     let text = prompt.to_string();
-    std::thread::spawn(move || {
+    let writes = spawn_named("deck-ask-in", move || {
         let _ = stdin.write_all(text.as_bytes());
     });
     let (said, errors) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let complains = spawn_named("deck-ask-err", move || {
         let mut text = String::new();
         let _ = stderr.read_to_string(&mut text);
         let _ = said.send(text);
     });
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let answers = spawn_named("deck-ask-out", move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<Value>(&line) {
                 if tx.send(v).is_err() {
@@ -415,6 +417,12 @@ fn session(
             }
         }
     });
+    if let Err(e) = writes.and(complains).and(answers) {
+        tree.terminate();
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(failed(format!("claude: {e}")));
+    }
     let mut limited = None;
     let mut account_reset = None;
     let mut result = None;

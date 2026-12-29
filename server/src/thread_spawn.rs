@@ -4,10 +4,37 @@
 //! EAGAIN at a process or cgroup task limit). In the server that panic either
 //! exits the whole process or silently kills a long-lived loop, so server code
 //! spawns through these helpers and degrades per call site.
+//!
+//! On Linux a thread that starts without room for its signal stack ends the
+//! process, whatever the caller does: `deck_agent::room` is asked before.
 
 use std::io;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::thread::JoinHandle;
+
+use deck_agent::room::{free_maps, Leave, Room};
+
+fn leave() -> io::Result<Leave> {
+    static ROOM: OnceLock<Room> = OnceLock::new();
+    ROOM.get_or_init(|| {
+        Room::new(|| {
+            free_maps().unwrap_or_else(|err| {
+                static ONCE: std::sync::Once = std::sync::Once::new();
+                ONCE.call_once(
+                    || tracing::warn!(%err, "cannot tell how much room there is for threads"),
+                );
+                None
+            })
+        })
+    })
+    .leave()
+}
+
+/// An error when there is no room for another thread now: for work that
+/// needs one after steps that cannot be taken back.
+pub(crate) fn check_room() -> io::Result<()> {
+    leave().map(drop)
+}
 
 pub(crate) fn spawn_named<F, T>(name: &str, f: F) -> io::Result<JoinHandle<T>>
 where
@@ -21,7 +48,13 @@ where
             "injected thread spawn failure",
         ));
     }
-    std::thread::Builder::new().name(name.to_owned()).spawn(f)
+    let leave = leave()?;
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(move || {
+            leave.begun();
+            f()
+        })
 }
 
 /// Runs `work(payload)` on a new thread. If the thread cannot start, the

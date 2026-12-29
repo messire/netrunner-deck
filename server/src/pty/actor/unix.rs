@@ -430,10 +430,8 @@ impl PtyIoActor {
             on_reader_exit: config.on_reader_exit,
             poll_observer,
         };
-        std::thread::Builder::new()
-            .name(format!("herdr-pty-{}", config.pane_id))
-            .spawn(move || runner.run())
-            .map_err(|err| std::io::Error::other(err.to_string()))?;
+        let name = format!("herdr-pty-{}", config.pane_id);
+        crate::thread_spawn::spawn_named(&name, move || runner.run())?;
 
         Ok(handle)
     }

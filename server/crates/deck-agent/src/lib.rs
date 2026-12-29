@@ -34,6 +34,7 @@ pub mod owed;
 pub mod pages;
 pub mod refusal;
 pub mod reports;
+pub mod room;
 pub mod state;
 pub mod tree;
 pub mod work;

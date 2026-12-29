@@ -38,6 +38,8 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::thread_spawn::spawn_named;
+
 const PREFIX: &str = "deck.persona.";
 const PREVIEW_WITHIN: Duration = Duration::from_secs(40);
 
@@ -225,19 +227,25 @@ fn preview(group: &str, params: &Value) -> Result<Value, String> {
         child.stdout.take().expect("piped"),
         child.stderr.take().expect("piped"),
     );
-    std::thread::spawn(move || {
+    let writes = spawn_named("deck-persona-in", move || {
         let _ = stdin.write_all(input.as_bytes());
     });
     let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let errors = std::thread::spawn(move || whole(stderr));
-        let out = whole(stdout);
-        let _ = tx.send((out, errors.join().unwrap_or_default()));
+    let reads = spawn_named("deck-persona-err", move || whole(stderr)).and_then(|errors| {
+        spawn_named("deck-persona-out", move || {
+            let out = whole(stdout);
+            let _ = tx.send((out, errors.join().unwrap_or_default()));
+        })
     });
-    let said = rx.recv_timeout(PREVIEW_WITHIN);
+    let threads = writes.and(reads);
+    let said = match &threads {
+        Ok(_) => rx.recv_timeout(PREVIEW_WITHIN),
+        Err(_) => Err(std::sync::mpsc::RecvTimeoutError::Disconnected),
+    };
     tree.terminate();
     let _ = child.kill();
     let _ = child.wait();
+    threads.map_err(failed)?;
     let (out, errors) = said.map_err(|_| "the preview did not end in time".to_string())?;
     serde_json::from_str(out.trim()).map_err(|_| {
         let last = errors.lines().rev().find(|l| !l.trim().is_empty());

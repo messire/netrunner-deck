@@ -81,7 +81,7 @@ fn write_stats(path: PathBuf) {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         deck_agent::hold::measure();
-        std::thread::spawn(move || loop {
+        let spawned = crate::thread_spawn::spawn_named("deck-stats", move || loop {
             let stats = json!({
                 "registry": super::agent::registry_stats(),
                 "node": hub().stats(),
@@ -91,6 +91,9 @@ fn write_stats(path: PathBuf) {
             let _ = std::fs::write(&path, stats.to_string());
             std::thread::sleep(Duration::from_secs(1));
         });
+        if let Err(err) = spawned {
+            tracing::warn!(%err, "no statistics for the bench");
+        }
     });
 }
 

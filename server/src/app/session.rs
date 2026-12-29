@@ -75,10 +75,9 @@ impl App {
         self.pane_exit_checkpoint_pending = false;
         self.session_save_deadline = None;
         let writer = self.session_writer.clone();
-        match std::thread::Builder::new()
-            .name("herdr-session-save".into())
-            .spawn(move || run_session_save_job(job, &writer))
-        {
+        match crate::thread_spawn::spawn_named("herdr-session-save", move || {
+            run_session_save_job(job, &writer)
+        }) {
             Ok(thread) => self.session_save_thread = Some(thread),
             Err(err) => {
                 tracing::warn!(err = %err, "failed to spawn session save thread; saving inline");

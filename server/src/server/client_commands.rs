@@ -97,46 +97,43 @@ pub(crate) fn spawn_response_waiter(
     response_rx: mpsc::Receiver<String>,
     server_event_tx: tokio_mpsc::Sender<ServerEvent>,
 ) -> io::Result<()> {
-    std::thread::Builder::new()
-        .name("herdr-client-endpoint-response".into())
-        .spawn(move || {
-            let response = response_rx.recv().unwrap_or_else(|_| {
-                error_response(
-                    request_id.clone(),
-                    "server_unavailable",
-                    "endpoint command ended without a response",
-                )
-            });
-            let response = correlate_response_id(response, &request_id).into_bytes();
-            if response.is_empty() {
-                let _ = server_event_tx.blocking_send(
-                    ServerEvent::ClientShellEndpointResponseChunkReady {
-                        client_id,
-                        boot_id,
-                        request_id,
-                        final_chunk: true,
-                        data: Vec::new(),
-                    },
-                );
-                return;
+    crate::thread_spawn::spawn_named("herdr-client-endpoint-response", move || {
+        let response = response_rx.recv().unwrap_or_else(|_| {
+            error_response(
+                request_id.clone(),
+                "server_unavailable",
+                "endpoint command ended without a response",
+            )
+        });
+        let response = correlate_response_id(response, &request_id).into_bytes();
+        if response.is_empty() {
+            let _ =
+                server_event_tx.blocking_send(ServerEvent::ClientShellEndpointResponseChunkReady {
+                    client_id,
+                    boot_id,
+                    request_id,
+                    final_chunk: true,
+                    data: Vec::new(),
+                });
+            return;
+        }
+        let chunk_count = response.len().div_ceil(ENDPOINT_RESPONSE_CHUNK_BYTES);
+        for (index, chunk) in response.chunks(ENDPOINT_RESPONSE_CHUNK_BYTES).enumerate() {
+            if server_event_tx
+                .blocking_send(ServerEvent::ClientShellEndpointResponseChunkReady {
+                    client_id,
+                    boot_id: boot_id.clone(),
+                    request_id: request_id.clone(),
+                    final_chunk: index + 1 == chunk_count,
+                    data: chunk.to_vec(),
+                })
+                .is_err()
+            {
+                break;
             }
-            let chunk_count = response.len().div_ceil(ENDPOINT_RESPONSE_CHUNK_BYTES);
-            for (index, chunk) in response.chunks(ENDPOINT_RESPONSE_CHUNK_BYTES).enumerate() {
-                if server_event_tx
-                    .blocking_send(ServerEvent::ClientShellEndpointResponseChunkReady {
-                        client_id,
-                        boot_id: boot_id.clone(),
-                        request_id: request_id.clone(),
-                        final_chunk: index + 1 == chunk_count,
-                        data: chunk.to_vec(),
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .map(|_| ())
+        }
+    })
+    .map(|_| ())
 }
 
 #[cfg(test)]

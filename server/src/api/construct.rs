@@ -91,7 +91,7 @@ pub(crate) fn overload() -> Option<String> {
 /// A session a bot's run opened ended with its result. On a thread of its
 /// own: who tells holds the registry, which the engine's lock comes before.
 pub(crate) fn worker_ended(end: deck_constructs::WorkerEnd) {
-    std::thread::spawn(move || {
+    let tell = |end: deck_constructs::WorkerEnd| {
         // After a restart the hosts may be back before the bots are.
         for _ in 0..300 {
             if let Some(engine) = ENGINE.get() {
@@ -99,7 +99,18 @@ pub(crate) fn worker_ended(end: deck_constructs::WorkerEnd) {
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-    });
+    };
+    let spawned = crate::thread_spawn::spawn_named_with("deck-worker-ended", end, tell);
+    if let Err((end, err)) = spawned {
+        tracing::warn!(%err, "a worker's end is told to its bot a little later");
+        ends_to_tell().push(end);
+    }
+}
+
+/// Ends that no thread could be had for: the bots' own thread tells them.
+fn ends_to_tell() -> std::sync::MutexGuard<'static, Vec<deck_constructs::WorkerEnd>> {
+    static ENDS: Mutex<Vec<deck_constructs::WorkerEnd>> = Mutex::new(Vec::new());
+    ENDS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Bots' calls of Claude that run now.
@@ -499,33 +510,31 @@ fn scheduled(table: &str) -> Vec<String> {
 /// Called once when deck-server starts: the bots go on where they were.
 pub(crate) fn start() {
     let root = root();
-    let followed = std::thread::Builder::new()
-        .name("deck-loops".into())
-        .spawn(follow_loops);
+    let followed = crate::thread_spawn::spawn_named("deck-loops", follow_loops);
     if let Err(err) = followed {
         tracing::warn!(%err, "chats that wake themselves are not shown");
     }
-    let spawned = std::thread::Builder::new()
-        .name("deck-constructs".into())
-        .spawn(move || {
-            // A live update starts the new server before the old one is gone:
-            // the folder's lock says when it is.
-            let engine = loop {
-                match Engine::open(&root, &owner(), Arc::new(Server)) {
-                    Ok(e) => break e,
-                    Err(why) => {
-                        tracing::warn!(%why, "constructs");
-                        *WHY_NOT.lock().unwrap_or_else(PoisonError::into_inner) = why;
-                    }
+    let spawned = crate::thread_spawn::spawn_named("deck-constructs", move || {
+        // A live update starts the new server before the old one is gone:
+        // the folder's lock says when it is.
+        let engine = loop {
+            match Engine::open(&root, &owner(), Arc::new(Server)) {
+                Ok(e) => break e,
+                Err(why) => {
+                    tracing::warn!(%why, "constructs");
+                    *WHY_NOT.lock().unwrap_or_else(PoisonError::into_inner) = why;
                 }
-                std::thread::sleep(Duration::from_secs(2));
-            };
-            let engine = ENGINE.get_or_init(|| engine);
-            while !STOPPING.load(Ordering::Relaxed) {
-                engine.tick(Server.now_ms());
-                std::thread::sleep(Duration::from_secs(1));
             }
-        });
+            std::thread::sleep(Duration::from_secs(2));
+        };
+        let engine = ENGINE.get_or_init(|| engine);
+        while !STOPPING.load(Ordering::Relaxed) {
+            let ends = std::mem::take(&mut *ends_to_tell());
+            ends.iter().for_each(|end| engine.worker_ended(end));
+            engine.tick(Server.now_ms());
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    });
     if let Err(err) = spawned {
         tracing::warn!(%err, "constructs do not run");
     }
