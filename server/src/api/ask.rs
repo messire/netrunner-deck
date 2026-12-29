@@ -1,8 +1,10 @@
 //! One question to Claude and one answer: no tools, no session, no project.
 //! The bots of this node ask this way (`construct`), and a plugin does with
 //!
-//! * `deck.ask {system, prompt, model?, within_ms?}` → `{text}`; errors:
-//!   `limit` (the account's usage limit), `timeout`, `failed`.
+//! * `deck.ask {system, prompt, model?, within_ms?, component?, origin?,
+//!   for?}` → `{text}`; errors: `limit` (the account's usage limit),
+//!   `timeout`, `failed`. The last three only say whose question it is, for
+//!   `deck.usage`: `slack`, `slack`, `styling`.
 //!
 //! Always on the subscription of the machine's active account, never with an
 //! API key or another provider, and never tried again here. Six questions of
@@ -18,6 +20,9 @@ use std::time::{Duration, Instant};
 
 use deck_constructs::migrate::{Called, Found, Look};
 use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
+use deck_usage::record::Who;
+use deck_usage::recorder::{is_partial, Recorder};
+use deck_usage::stage;
 use serde_json::{json, Value};
 
 use crate::thread_spawn::spawn_named;
@@ -49,6 +54,7 @@ fn too_long(within: Duration) -> String {
 
 /// Claude's answer, or why there is none. Nothing it started stays behind.
 pub(crate) fn claude_answers(
+    who: Who,
     system: &str,
     prompt: &str,
     model: Option<&str>,
@@ -65,7 +71,7 @@ pub(crate) fn claude_answers(
         .args(["-p", "--tools", "", "--strict-mcp-config"])
         .args(["--disable-slash-commands", "--no-session-persistence"])
         .args(["--setting-sources", "", "--output-format", "stream-json"])
-        .args(["--verbose", "--system-prompt", system])
+        .args(["--verbose", PARTIAL, "--system-prompt", system])
         .current_dir(&dir)
         .env_remove(crate::api::SOCKET_PATH_ENV_VAR);
     if let Some(m) = model.filter(|m| !m.is_empty()) {
@@ -75,7 +81,13 @@ pub(crate) fn claude_answers(
     let root = crate::api::socket_path().with_file_name("constructs");
     let root = deck_constructs::run::canonical(&root).unwrap_or(root);
     let mark = runs::mark(&root, "ask", "-", &runs::random());
-    run(command, &mark, prompt, within, stop, &|_| {}, &mut |v| {
+    let asked = Asked {
+        mark: &mark,
+        prompt,
+        within,
+        who,
+    };
+    run(command, asked, stop, &|_| {}, &mut |v| {
         Ok((v["type"] == "result").then(|| v.clone()))
     })
     .and_then(|r| Ok((text_of(&r)?, cost_of(&r))))
@@ -93,28 +105,25 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     command.args(["--append-system-prompt", &system]);
     // The end of the output ends the run, not the first result: what it
     // started in the background may still bring a second one.
-    let (prompt, within) = (whole.prompt, whole.within);
-    let r = session(
-        command,
-        &whole.mark,
-        prompt,
-        within,
-        stop,
-        whole.on,
-        &mut |v| {
-            if v["type"] == "system" && v["subtype"] == "init" {
-                missing(whole, v)?;
-            }
-            // A service that is asked again and again says nothing new.
-            if v["subtype"] != "api_retry" {
-                (whole.on)(Sign::Heard);
-            }
-            if uses_tool(v) {
-                (whole.on)(Sign::Working);
-            }
-            Ok(None)
-        },
-    );
+    let asked = Asked {
+        mark: &whole.mark,
+        prompt: whole.prompt,
+        within: whole.within,
+        who: of_bot(&whole.run),
+    };
+    let r = session(command, asked, stop, whole.on, &mut |v| {
+        if v["type"] == "system" && v["subtype"] == "init" {
+            missing(whole, v)?;
+        }
+        // A service that is asked again and again says nothing new.
+        if v["subtype"] != "api_retry" {
+            (whole.on)(Sign::Heard);
+        }
+        if uses_tool(v) {
+            (whole.on)(Sign::Working);
+        }
+        Ok(None)
+    });
     // What a bot of before starts in a session of its own lives on, as it
     // always did.
     if !crate::api::construct::as_before(&whole.run.bot, Some(whole.run.version)) {
@@ -141,29 +150,27 @@ fn uses_tool(v: &Value) -> bool {
 pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
     // Harmless, should it get that far.
     let command = whole_command(whole, "plan")?;
-    run(
-        command,
-        &whole.mark,
-        "Answer OK. Call no tool.",
-        whole.within.min(Duration::from_secs(120)),
-        stop,
-        whole.on,
-        &mut |v| {
-            if v["type"] != "system" || v["subtype"] != "init" {
-                return Ok(None);
-            }
-            missing(whole, v)?;
-            let mut found = vec![format!(
-                "Claude Code {} starts in {}",
-                v["claude_code_version"].as_str().unwrap_or("?"),
-                whole.folder
-            )];
-            found.extend(whole.command.map(|c| format!("/{c} is there")));
-            found.extend(whole.connectors.iter().map(|c| format!("{c} is there")));
-            found.push("nothing was run: a trial cannot hold it from writing".into());
-            Ok(Some(json!({ "result": found.join("; ") })))
-        },
-    )
+    let asked = Asked {
+        mark: &whole.mark,
+        prompt: "Answer OK. Call no tool.",
+        within: whole.within.min(Duration::from_secs(120)),
+        who: of_bot(&whole.run),
+    };
+    run(command, asked, stop, whole.on, &mut |v| {
+        if v["type"] != "system" || v["subtype"] != "init" {
+            return Ok(None);
+        }
+        missing(whole, v)?;
+        let mut found = vec![format!(
+            "Claude Code {} starts in {}",
+            v["claude_code_version"].as_str().unwrap_or("?"),
+            whole.folder
+        )];
+        found.extend(whole.command.map(|c| format!("/{c} is there")));
+        found.extend(whole.connectors.iter().map(|c| format!("{c} is there")));
+        found.push("nothing was run: a trial cannot hold it from writing".into());
+        Ok(Some(json!({ "result": found.join("; ") })))
+    })
     .and_then(|r| text_of(&r))
 }
 
@@ -183,7 +190,7 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
         .args(["--allowedTools", &look.tools.join(",")])
         .args(["--setting-sources", "", "--disable-slash-commands"])
         .args(["--no-session-persistence", "--output-format", "stream-json"])
-        .args(["--verbose", "--system-prompt", look.system])
+        .args(["--verbose", PARTIAL, "--system-prompt", look.system])
         .current_dir(folder.unwrap_or(&empty))
         .env(
             crate::api::SOCKET_PATH_ENV_VAR,
@@ -206,18 +213,16 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
     let token = runs::random();
     let mark = runs::mark(&root, "sort", "-", &token);
     let mut calls = Vec::new();
-    let r = run(
-        command,
-        &mark,
-        look.prompt,
-        look.within,
-        stop,
-        &|_| {},
-        &mut |v| {
-            note_calls(v, &mut calls);
-            Ok(None)
-        },
-    );
+    let asked = Asked {
+        mark: &mark,
+        prompt: look.prompt,
+        within: look.within,
+        who: of_component("constructs", None, stage::SERVICE),
+    };
+    let r = run(command, asked, stop, &|_| {}, &mut |v| {
+        note_calls(v, &mut calls);
+        Ok(None)
+    });
     crate::api::guard::round_over(&token);
     let r = r?;
     if deck_agent::meter::api_failure(&r) {
@@ -309,7 +314,7 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     let mut command = crate::noninteractive_process::command(program);
     command
         .args(["-p", "--no-session-persistence", "--permission-mode", mode])
-        .args(["--output-format", "stream-json", "--verbose"])
+        .args(["--output-format", "stream-json", "--verbose", PARTIAL])
         .args(["--settings", &ice])
         .args([
             "--disallowedTools",
@@ -340,19 +345,78 @@ pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
 /// The same, but the reset is that of another limit, such as one model's.
 pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
 
+/// Only with these does the stream say how much an answer was.
+const PARTIAL: &str = "--include-partial-messages";
+
+/// A run of `claude`: what finds its processes, what it is to do within what
+/// time, and whose it is.
+struct Asked<'a> {
+    mark: &'a str,
+    prompt: &'a str,
+    within: Duration,
+    who: Who,
+}
+
+fn of_bot(run: &deck_constructs::RunRef) -> Who {
+    let task = match &run.task {
+        Some(task) => format!("bot/{}/{task}", run.bot),
+        None => format!("bot/{}", run.bot),
+    };
+    Who {
+        cons: Some(format!("construct/{}", run.bot)),
+        task: Some(task),
+        stage: Some(stage::MONITORING.into()),
+        src: Some("schedule".into()),
+        acct: None,
+    }
+}
+
+/// The same, asked by the engine itself.
+pub(crate) fn of_asker(asker: &deck_constructs::Asker) -> Who {
+    let who = of_bot(asker.run);
+    match asker.checks {
+        true => who,
+        false => Who {
+            stage: Some(stage::SERVICE.into()),
+            src: Some("internal".into()),
+            ..who
+        },
+    }
+}
+
+pub(crate) fn of_component(name: &str, src: Option<String>, stage: &str) -> Who {
+    Who {
+        cons: Some(format!("component/{name}")),
+        src: Some(src.unwrap_or_else(|| "internal".into())),
+        stage: Some(stage.into()),
+        ..Default::default()
+    }
+}
+
+/// Whose question a plugin asks, as far as it says so.
+fn of_plugin(params: &Value) -> Who {
+    use crate::api::usage::word;
+    let name = word(params.get("component")).unwrap_or_else(|| "plugin".into());
+    let stage = match (params.get("for").and_then(Value::as_str), name.as_str()) {
+        (Some("styling"), _) => stage::STYLING,
+        (_, "slack") => stage::MESSAGES,
+        _ => stage::SERVICE,
+    };
+    of_component(&name, word(params.get("origin")), stage)
+}
+
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
-/// `mark` finds what of it left its process group.
+/// Its mark finds what of it left its process group.
 fn run(
     command: Command,
-    mark: &str,
-    prompt: &str,
-    within: Duration,
+    asked: Asked,
     stop: &AtomicBool,
     on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
-    let r = session(command, mark, prompt, within, stop, on, seen);
+    let mark = asked.mark;
+    let r = session(command, asked, stop, on, seen);
     sandbox::sweep(mark);
     r
 }
@@ -360,13 +424,17 @@ fn run(
 /// As [`run`], but what made a session of its own is still there.
 fn session(
     mut command: Command,
-    mark: &str,
-    prompt: &str,
-    within: Duration,
+    asked: Asked,
     stop: &AtomicBool,
     on: &dyn Fn(Sign),
     seen: &mut dyn FnMut(&Value) -> Result<Option<Value>, AskError>,
 ) -> Result<Value, AskError> {
+    let Asked {
+        mark,
+        prompt,
+        within,
+        mut who,
+    } = asked;
     let until = Instant::now() + within;
     let failed = |e: String| AskError::Failed(e);
     command
@@ -380,6 +448,9 @@ fn session(
         command.env_remove(var);
     }
     crate::platform::configure_status_command(&mut command);
+    // (Before it starts: later it may be another one.)
+    who.acct = crate::api::usage::login();
+    let mut spent = Recorder::new(&runs::random(), who, deck_accounts::now_ms());
     let mut child = command
         .spawn()
         .map_err(|e| failed(format!("claude: {e}")))?;
@@ -430,7 +501,9 @@ fn session(
     let mut last = None;
     let cut = loop {
         match rx.recv_timeout(Duration::from_millis(100)) {
+            Ok(v) if is_partial(&v) => spent.hear(&v, deck_accounts::now_ms()),
             Ok(v) => {
+                spent.hear(&v, deck_accounts::now_ms());
                 if let Some(at) = deck_agent::meter::limit_reached(&v) {
                     limited = Some(at.or(limited.flatten()));
                     account_reset = deck_agent::meter::account_reset(&v).or(account_reset);
@@ -461,6 +534,7 @@ fn session(
             break Some(too_long(within));
         }
     };
+    crate::api::usage::note(spent.over());
     // What it said is written down while all it started is still there: a
     // server that goes down from here on has lost nothing.
     if let Some(r) = &result {
@@ -576,6 +650,7 @@ fn ask(params: &Value) -> Result<Value, (&'static str, String)> {
     let _turn = Turn::take(within).ok_or_else(late)?;
     let left = until.saturating_duration_since(Instant::now());
     let (text, _) = claude_answers(
+        of_plugin(params),
         word("system").unwrap_or(""),
         prompt,
         word("model"),
@@ -682,6 +757,92 @@ mod tests {
             json!({ "ai": 1, "usd": 0.5, "turns": 3, "in": 7, "out": 2 })
         );
         assert_eq!(cost_of(&json!({})), json!({ "ai": 1 }));
+    }
+
+    #[test]
+    fn pieces_of_a_message_are_no_sign_of_life() {
+        let file = std::env::temp_dir().join(format!("deck-ask-{}.jsonl", std::process::id()));
+        let lines = [
+            json!({ "type": "system", "subtype": "init" }),
+            json!({ "type": "stream_event", "event": { "type": "message_start", "message": {} } }),
+            json!({ "type": "stream_event", "event": { "type": "message_delta" } }),
+            json!({ "type": "result", "result": "done" }),
+        ];
+        let text: String = lines.iter().map(|l| format!("{l}\n")).collect();
+        std::fs::write(&file, text).unwrap();
+        let mut command = if cfg!(windows) {
+            let mut c = Command::new("cmd");
+            c.args(["/d", "/c", "type"]);
+            c
+        } else {
+            Command::new("cat")
+        };
+        command.arg(&file);
+        let asked = Asked {
+            mark: "deck-ask-test",
+            prompt: "",
+            within: Duration::from_secs(20),
+            who: Who::default(),
+        };
+        let mut heard = Vec::new();
+        let r = session(command, asked, &AtomicBool::new(false), &|_| {}, &mut |v| {
+            heard.push(v["type"].as_str().unwrap_or("").to_string());
+            Ok(None)
+        });
+        assert_eq!(r.unwrap()["result"], "done");
+        assert_eq!(heard, ["system", "result"]);
+        let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn whose_question_it_is() {
+        let run = deck_constructs::RunRef {
+            bot: "news".into(),
+            task: Some("7".into()),
+            ..Default::default()
+        };
+        let who = |checks| of_asker(&deck_constructs::Asker { run: &run, checks });
+        let is = |w: Who| (w.cons.unwrap(), w.stage.unwrap(), w.src.unwrap(), w.task);
+        let (bot, task) = ("construct/news".to_string(), Some("bot/news/7".to_string()));
+        assert_eq!(
+            is(who(true)),
+            (
+                bot.clone(),
+                "monitoring".into(),
+                "schedule".into(),
+                task.clone()
+            )
+        );
+        assert_eq!(
+            is(who(false)),
+            (bot, "service".into(), "internal".into(), task)
+        );
+        for (params, cons, stage, src) in [
+            (json!({}), "component/plugin", "service", "internal"),
+            (
+                json!({ "component": "slack", "origin": "slack" }),
+                "component/slack",
+                "messages",
+                "slack",
+            ),
+            (
+                json!({ "component": "slack", "for": "styling" }),
+                "component/slack",
+                "styling",
+                "internal",
+            ),
+            (
+                json!({ "component": "Any Text" }),
+                "component/plugin",
+                "service",
+                "internal",
+            ),
+        ] {
+            assert_eq!(
+                is(of_plugin(&params)),
+                (cons.into(), stage.into(), src.into(), None)
+            );
+        }
     }
 
     #[test]

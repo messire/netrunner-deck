@@ -164,6 +164,17 @@ fn ahead_ms() -> u64 {
     0
 }
 
+fn answers(
+    who: deck_usage::record::Who,
+    system: &str,
+    prompt: &str,
+    model: Option<&str>,
+    stop: &AtomicBool,
+) -> Result<(String, Value), AskError> {
+    let _slot = Counted::new();
+    on_account(|| crate::api::ask::claude_answers(who, system, prompt, model, ANSWER_WITHIN, stop))
+}
+
 impl Host for Server {
     fn now_ms(&self) -> u64 {
         deck_accounts::now_ms() + ahead_ms()
@@ -212,8 +223,20 @@ impl Host for Server {
         model: Option<&str>,
         stop: &AtomicBool,
     ) -> Result<(String, Value), AskError> {
-        let _slot = Counted::new();
-        on_account(|| crate::api::ask::claude_answers(system, prompt, model, ANSWER_WITHIN, stop))
+        let who = crate::api::ask::of_component("constructs", None, "service");
+        answers(who, system, prompt, model, stop)
+    }
+
+    fn ask_for(
+        &self,
+        asker: &deck_constructs::Asker,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
+        let who = crate::api::ask::of_asker(asker);
+        answers(who, system, prompt, model, stop)
     }
 
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {

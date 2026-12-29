@@ -5,8 +5,8 @@
 //! (`DECK_CONSTRUCT_RUN`, ADR 0016: its sessions are the bot's). A worker is an ordinary chat tab:
 //! the user sees, opens, answers and stops it like any other.
 //!
-//! * `work start --title T [--key K] [--worktree] [--cwd DIR] [--model M]
-//!   TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
+//! * `work start --title T [--key K] [--worktree] [--for review] [--cwd DIR]
+//!   [--model M] TASK` (`-` = TASK from stdin): a new tab in the workspace of DIR
 //!   (default: the caller's workspace and cwd), TASK as its first message;
 //!   prints the new id. T names the task for the user (1-3 words; an agent
 //!   must give it, ADR 0012). With `--key`, a live session the caller started
@@ -281,7 +281,7 @@ fn start(a: &Args) -> Result<Value, String> {
             let turns = turns_of(&id);
             call(
                 "deck.agent.send",
-                json!({ "pane_id": id, "text": task, "from": "agent", "sender": me }),
+                json!({ "pane_id": id, "text": task, "from": "agent", "sender": me, "for": a.review.then_some("review") }),
             )?;
             await_pickup(&id, turns);
             return Ok(json!({ "id": id, "key": key, "existing": true }));
@@ -374,7 +374,7 @@ fn start(a: &Args) -> Result<Value, String> {
     let turns = turns_of(&id);
     call(
         "deck.agent.send",
-        json!({ "pane_id": id, "text": task, "from": "agent", "sender": me, "initial": true }),
+        json!({ "pane_id": id, "text": task, "from": "agent", "sender": me, "initial": true, "for": a.review.then_some("review") }),
     )?;
     await_pickup(&id, turns);
     Ok(

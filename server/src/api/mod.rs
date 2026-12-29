@@ -16,6 +16,7 @@ mod server;
 mod status;
 mod subscriptions;
 pub(crate) mod transcript;
+pub(crate) mod usage;
 mod wait;
 
 pub use event_hub::EventHub;

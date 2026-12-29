@@ -665,6 +665,15 @@ impl<H: Http> Accounts<H> {
         Some(email.to_lowercase())
     }
 
+    /// The accounts kept here: the id of each and its email.
+    pub fn identities(&self) -> Vec<(String, String)> {
+        let slots = self.load().map(|(_, slots)| slots).unwrap_or_default();
+        slots
+            .iter()
+            .filter_map(|s| Some((s.uuid()?.to_string(), s.email().to_string())))
+            .collect()
+    }
+
     fn index_path(&self) -> PathBuf {
         self.paths.store.join("accounts.json")
     }

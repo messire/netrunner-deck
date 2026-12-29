@@ -19,6 +19,8 @@
 //!   chat, see `deck_server/agent_host.rs`);
 //! * `deck-server work ...` (in an agent's shell) opens other sessions on
 //!   the pane's own server and works with them (`deck_server/work.rs`);
+//! * `deck-server usage [--days N] [--by WHAT] [--json]` says what Claude
+//!   spent on this node (`deck_server/usage.rs`);
 //! * `deck-server bridge` carries Deck's API connections over stdin/stdout
 //!   (Deck runs it through `ssh` to reach a server on this machine).
 
@@ -93,6 +95,8 @@ mod thread_spawn;
 mod ui;
 #[path = "deck_server/update.rs"]
 mod update;
+#[path = "deck_server/usage.rs"]
+mod usage;
 #[path = "deck_server/work.rs"]
 mod work;
 mod workspace;
@@ -116,7 +120,7 @@ const INHERITED_HERDR_VARS: &[&str] = &[
 ];
 
 const USAGE: &str =
-    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct] [--session NAME] [--foreground]";
+    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct|usage] [--session NAME] [--foreground]";
 
 /// What the command line asks for, after `--session` was taken out.
 #[derive(Debug, PartialEq, Eq)]
@@ -509,6 +513,11 @@ fn main() -> io::Result<()> {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(construct::run(&raw[2..]));
     }
+    // `deck-server usage ...`: what Claude spent on this node (ADR 0018).
+    if raw.get(1).map(String::as_str) == Some("usage") {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(usage::run(&raw[2..]));
+    }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {
         return bridge::run();
@@ -523,6 +532,7 @@ fn main() -> io::Result<()> {
         start_self_update();
         api::accounts::start_auto_switch();
         api::construct::start();
+        api::usage::start();
         let result = server::headless::run_server();
         api::construct::stop();
         return result;
@@ -568,6 +578,7 @@ fn main() -> io::Result<()> {
             start_self_update();
             api::accounts::start_auto_switch();
             api::construct::start();
+            api::usage::start();
             let result = server::headless::run_server();
             api::construct::stop();
             result
