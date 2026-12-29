@@ -136,6 +136,9 @@ class Starts(unittest.TestCase):
                 self.assertFalse([b for b in broke if not b.startswith(("KeyError", "TypeError"))], out.getvalue())
                 self.assertFalse(any("@" in json.dumps(b["spec"]) for b in bots), "every place is filled in")
                 self.assertEqual({f for f in set(os.listdir(tempfile.gettempdir())) - before if f.startswith("deck-bots.")}, set())
+        with contextlib.redirect_stdout(io.StringIO()):
+            for name in ("back", "mixed"):
+                self.assertEqual(accept.play(name, server), {"scenario": name, "skipped": True, "why": "needs --before"})
         self.assertNotIn(server, subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout)
 
 

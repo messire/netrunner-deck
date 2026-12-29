@@ -64,6 +64,10 @@ class Refused(Exception):
     pass
 
 
+class Skipped(Exception):
+    """This run has not what the scenario needs: it showed nothing."""
+
+
 class World:
     """The source of every bot, and the place they write to."""
 
@@ -430,11 +434,14 @@ def killed(run):
     n.stop()
     n.world.add("old", "between")
     n.use(run.now)
-    chance = random.Random(122)
+    chance, met = random.Random(122), []
     for _ in range(8):
         n.start()
         time.sleep(chance.uniform(0.2, 3) * PATIENCE)
+        m = n.call("migration.get")
         n.stop(hard=True)
+        met.append((m["version"], m["state"]))
+    check("at least one kill met the migration at work", any(version < 1 and state for version, state in met), met)
     n.start().through()
     n.ahead(400)
     until("the one whose task is done ends", lambda: n.get(ids["over"])["life"]["ended"]["outcome"] == "succeeded")
@@ -446,8 +453,7 @@ def killed(run):
 def back(run):
     """#122: back to the older server, and forward again. Needs --before."""
     if not run.older:
-        print("skip  back: needs --before")
-        return
+        raise Skipped("needs --before")
     n = run.node(before=True)
     ids = fleet(n)
     n.stop()
@@ -490,7 +496,9 @@ def night(run):
     until("the others go on beside it", lambda: all(states()[k] == "done" for k in ("work1", "work2", "work3")), tell=states)
     check("the slow ones are still at work", [states()[k] for k in ("slow1", "slow2")] == ["running"] * 2, states())
     until("the one for one report wrote it and is put away", lambda: w.wrote("report/r1") and once in json.dumps(n.call("archive.list")))
-    n.stop().start()
+    n.stop()
+    cut = len(n.calls("task"))
+    n.start()
     until("after a restart the slow ones are at work again", lambda: [states()[k] for k in ("slow1", "slow2")] == ["running"] * 2, tell=states)
     n.ahead(8 * 3600)
     w.add("reviews", "night")
@@ -514,12 +522,13 @@ def night(run):
     starts = [c["key"] for c in n.calls("task") if c["does"] == "start"]
     check("what was held went on once", starts.count("merge") == 2, starts)
     check("nothing is done twice", not w.twice(), w.twice())
-    at = most = 0
-    for c in sorted(n.calls("task"), key=lambda c: c["at"]):
-        at += 1 if c["does"] == "start" else -1
-        most = max(most, at)
-    # (The two the restart cut never said that they ended.)
-    check("never more than three at a time", most <= 3 + 2, most)
+    # What the restart cut never said that it ended: after it the count begins anew.
+    for when, calls in (("before the restart", n.calls("task")[:cut]), ("after it", n.calls("task")[cut:])):
+        at = most = 0
+        for c in calls:
+            at += 1 if c["does"] == "start" else -1
+            most = max(most, at)
+        check(f"never more than three at a time {when}", most <= 3, most)
     n.call("postmortem", id=once)
     until("what was put away can still be looked back on", lambda: n.ledger(kind="postmortem", bot=once), 120)
 
@@ -568,8 +577,7 @@ def nodes(run):
 def mixed(run):
     """#122: a bot of contract 2 and an older server. Needs --before."""
     if not run.older:
-        print("skip  mixed: needs --before")
-        return
+        raise Skipped("needs --before")
     n = run.node(before=True)
     try:
         n.bot("review", start=False)
@@ -609,15 +617,20 @@ class Run:
 def play(name, now, before=None, keep=True):
     """One scenario; what it found is in `results`. The folder of one that failed stays."""
     print(f"== {name}", flush=True)
-    first, run = len(results), Run(now, before)
+    first, run, skipped = len(results), Run(now, before), None
     try:
         SCENARIOS[name](run)
+    except Skipped as e:
+        skipped = str(e)
     except (Exception, SystemExit) as e:
         check(f"{name} came to its end", False, f"{type(e).__name__}: {e}\n{traceback.format_exc()}")
     finally:
         ok = all(r["ok"] for r in results[first:])
         calls = {n.name: {k: len(n.calls(k)) for k in ("answer", "round", "task", "sort", "postmortem")} for n in run.nodes}
         run.close(keep and not ok)
+    if skipped:
+        print(f"skip  {name}: {skipped}", flush=True)
+        return {"scenario": name, "skipped": True, "why": skipped}
     print(f"      calls of Claude: {json.dumps(calls)}", flush=True)
     return {"scenario": name, "ok": ok, "calls": calls, "checks": results[first:]}
 
@@ -637,7 +650,7 @@ def main():
     if "--out" in given:
         with open(given["--out"], "w") as f:
             json.dump(done, f, indent=1)
-    return int(not all(d["ok"] for d in done))
+    return int(not all(d.get("ok") or d.get("skipped") for d in done))
 
 
 if __name__ == "__main__":

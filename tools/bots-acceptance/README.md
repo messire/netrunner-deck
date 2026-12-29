@@ -1,7 +1,7 @@
 # Acceptance of the bots (#67, #120, #122)
 
 The whole way with real servers, again and again: made-up sources, a made-up `claude`, a place of the scenario's own to write to. Nothing goes out,
-nothing of the user's is read. Linux (WSL is enough; kernel 5.13 for the walls), Python 3.8, **debug** builds: only those have a clock that can be put ahead.
+nothing of the user's is read but one thing: while it migrates, the server runs `crontab -l` of the real user, read only. Linux (WSL is enough; kernel 5.13 for the walls), Python 3.8, **debug** builds: only those have a clock that can be put ahead.
 Start it from a terminal outside Deck.
 
     cargo build --manifest-path server/Cargo.toml -p deck-server
@@ -9,7 +9,7 @@ Start it from a terminal outside Deck.
     cargo build --manifest-path ../older/server/Cargo.toml -p deck-server
     python3 tools/bots-acceptance/accept.py server/target/debug/deck-server --before ../older/server/target/debug/deck-server --out results.json
 
-Without `--before` the older server is the same build with the migration switched off, and `back` and `mixed` are left out. Names after the
+Without `--before` the older server is the same build with the migration switched off, and `back` and `mixed` are left out: `"skipped": true` in the results, without an `ok`. Names after the
 binary pick scenarios. A folder of one that failed is kept and named, with the server's log and `calls.jsonl`, every call of `claude`.
 
 | Scenario | What it shows |
