@@ -10,12 +10,23 @@
 // arrived). One that stays after a crash holds the phrase back for good:
 // nobody knows whether Slack has it.
 import { randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, linkSync, mkdirSync, openSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const KEEP_MS = 30 * 86_400_000;
 
 export const read = (path) => JSON.parse(readFileSync(path, "utf8"));
+
+/** Where the file system has no hard links: under its name from the start, and gone again when the write fails. */
+function plainly(path, value) {
+  const fd = openSync(path, "wx");
+  try {
+    try { writeFileSync(fd, JSON.stringify(value), { flush: true }); } finally { closeSync(fd); }
+  } catch (e) {
+    rmSync(path, { force: true });
+    throw e;
+  }
+}
 
 /**
  * False: it is there already. The file gets its name only once it is whole
@@ -26,7 +37,10 @@ function create(path, value) {
   const part = `${path}.${randomUUID()}.tmp`;
   try {
     writeFileSync(part, JSON.stringify(value), { flag: "wx", flush: true });
-    linkSync(part, path);
+    try { linkSync(part, path); } catch (e) {
+      if (["EEXIST", "ENOSPC", "EIO"].includes(e.code)) throw e;
+      plainly(path, value);
+    }
     return true;
   } catch (e) {
     if (e.code === "EEXIST") return false;
