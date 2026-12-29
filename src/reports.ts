@@ -6,6 +6,7 @@
  * open tab: Deck names the event, the server knows its session. Pure;
  * ChatView keeps the state and makes the calls.
  */
+import type { Tree } from "./api";
 import type { ChatItem, WorkerNote } from "./transcript";
 
 /** `offline`: the run is there but does not answer now (its host is starting, its link is down). */
@@ -101,6 +102,30 @@ export function actionsOf(r: Report | undefined): { reply: boolean; open: boolea
     close: r?.state === "open",
     restore: r?.state === "closed" && r.restorable,
   };
+}
+
+/**
+ * The runs of `owner`'s reports as the tree has them. Another value: one was closed (from its
+ * own tab too), restored, renamed or restarted, and the server is asked about them again.
+ */
+export function runsSeen(tree: Pick<Tree, "roles" | "panes" | "tabs">, owner: string, reports: Reports): string {
+  const runs = new Set([...(tree.roles ?? []).filter((r) => r.started_by === owner).map((r) => r.pane_id), ...Object.values(reports).map((r) => r.pane_id)]);
+  const panes = tree.panes.filter((x) => runs.has(x.pane_id));
+  const tabs = new Set(panes.map((x) => x.tab_id));
+  return JSON.stringify([panes.map((x) => [x.pane_id, x.label, x.agent_session?.value]), tree.tabs.filter((x) => tabs.has(x.tab_id)).map((x) => x.label)]);
+}
+
+export type RunDoing = "closing" | "restoring";
+/** By run: what was tried with it and why that failed. */
+export type RunFailures = Readonly<Record<string, { doing: RunDoing; why: string }>>;
+/**
+ * The failures that still hold after the server was asked again. With the link down only the
+ * answer may have been lost: a run that is closed (or open) after all has nothing to explain.
+ */
+export function stillFailed(failed: RunFailures, reports: Reports): RunFailures {
+  const state = new Map(Object.values(reports).map((r) => [r.run, r.state]));
+  const left = Object.entries(failed).filter(([run, f]) => state.get(run) !== (f.doing === "closing" ? "closed" : "open"));
+  return left.length === Object.keys(failed).length ? failed : Object.fromEntries(left);
 }
 
 /**
