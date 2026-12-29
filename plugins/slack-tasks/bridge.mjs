@@ -13,6 +13,8 @@ const RENEW_MS = 10 * 60_000;
 const CLEAN_MS = 60 * 60_000;
 /** How long Slack may take for one of the bridge's phrases. */
 const SAY_MS = 30_000;
+/** How long Slack may take for each step of connecting. */
+const OPEN_MS = Number(process.env.DECK_SLACK_OPEN_MS ?? 30_000);
 const ROOT = dirname(fileURLToPath(import.meta.url)).replaceAll("\\", "/");
 
 const log = (text) => console.error(`${new Date().toISOString()} ${text}`);
@@ -35,7 +37,9 @@ function config() {
 if (!globalThis.WebSocket) throw new Error(`Node 22 or newer is needed, this is ${process.version}`);
 const settings = config();
 const appToken = key(APP);
-const me = (await slack("auth.test", {}, key(BOT))).user_id;
+const botToken = key(BOT);
+/** The bot's own id, known from the first connection on: before that nothing arrives. */
+let me = null;
 const tasks = new Tasks(process.env.HERDR_PLUGIN_STATE_DIR);
 const seen = new Map();
 
@@ -93,7 +97,8 @@ function arrived(event) {
 
 let socket = null;
 async function listen() {
-  const { url } = await slack("apps.connections.open", {}, appToken);
+  me ??= (await slack("auth.test", {}, botToken, OPEN_MS)).user_id;
+  const { url } = await slack("apps.connections.open", {}, appToken, OPEN_MS);
   const ws = new WebSocket(url);
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { ws.close(); reject(new Error("Slack did not say hello")); }, 20_000);
@@ -129,10 +134,11 @@ async function keepListening(now) {
     failures = 0;
     renewAt = Date.now() + RENEW_MS;
   } catch (e) {
-    // Refused, not unreachable: a wrong key must show, not look like it runs.
-    if (e.code && !socket) fatal(e);
+    // Refused for good, not unreachable or busy: a wrong key must show, not look like it runs.
+    if (e.outcome === "permanent" && !socket) fatal(e);
     log(e.message);
-    renewAt = Date.now() + Math.min(60_000, 2000 * 2 ** failures++);
+    const wait = Math.min(60_000, 2000 * 2 ** failures++);
+    renewAt = Date.now() + (e.outcome === "temporary" ? Math.max(wait, (e.retryAfter ?? 0) * 1000) : wait);
   } finally { connecting = false; }
 }
 

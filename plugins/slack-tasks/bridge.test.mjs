@@ -37,6 +37,7 @@ function fakeSlack() {
         "users.info": { user: { profile: { display_name: s.users?.[params.user] ?? "" } } },
         "files.getUploadURLExternal": { upload_url: `http://127.0.0.1:${port}/upload`, file_id: "F1" },
       }[method] ?? {};
+      if (s.refuse[method]) res.setHeader("retry-after", "1");
       res.end(JSON.stringify(s.refuse[method] ? { ok: false, error: s.refuse[method] } : { ok: true, ...answer }));
     });
   });
@@ -238,6 +239,31 @@ it("a key that Slack refuses ends it, so that CYBERWARE shows it", async () => {
   expect(await bridge.code).toBe(1);
   expect(bridge.err.trim()).toMatch(/ask the user to renew it in KEY VAULT$/);
 });
+
+it.each(["auth.test", "apps.connections.open"])("a refusal of the key by %s ends it at the first try", async (method) => {
+  slack.refuse[method] = "invalid_auth";
+  const bridge = run("bridge.mjs");
+  expect(await bridge.code).toBe(1);
+  expect(slack.calls.filter((c) => c.method === method)).toHaveLength(1);
+});
+
+it.each([
+  ["auth.test", "hangs"], ["apps.connections.open", "hangs"],
+  ["auth.test", "ratelimited"], ["apps.connections.open", "ratelimited"], ["apps.connections.open", "internal_error"],
+])("%s: %s is tried again after a pause, and tasks arrive then", async (method, what) => {
+  env.DECK_SLACK_OPEN_MS = "500";
+  if (what === "hangs") slack.silent = method;
+  else slack.refuse[method] = what;
+  deck.agents = [MAIN];
+  const bridge = run("bridge.mjs");
+  await until("the first try failed", () => /timeout|refused/.test(bridge.err));
+  expect(bridge.child.exitCode).toBe(null);
+  slack.silent = null;
+  slack.refuse = {};
+  await until("it listens", () => bridge.err.includes("listening"));
+  slack.event("e1", task);
+  await until("MAIN has it", () => deck.sent.length);
+}, 15_000);
 
 it("sends as the bot only while that is switched on, and never hides a failure", async () => {
   const send = "../slack-send/send.mjs";
