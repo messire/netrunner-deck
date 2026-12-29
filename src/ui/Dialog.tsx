@@ -1,5 +1,6 @@
 import { Show, children, onCleanup, onMount, type JSX } from "solid-js";
 import { backdropCloses, dialogKeyHandler, focusInitial, joinedHeading, listenWindowKeys, type DialogDismiss, type DialogFocus, type DialogKeyScope, type DialogKeyStop, type KeyLike } from "./dialogRules";
+import { holdFocus } from "./modalFocus";
 
 /** `wide`: the wizard form (lists, several fields). `auto`: as wide as its content. */
 export type DialogSize = "auto" | "wide";
@@ -53,7 +54,8 @@ export interface DialogProps {
 
 /**
  * The app's modal dialog: the veil, the chamfered box, its heading, body and footer, and
- * how it closes (Esc, backdrop) and takes the keyboard. Mount it through
+ * how it closes (Esc, backdrop) and takes the keyboard: Tab stays in it, and the focus
+ * returns to what had it before (modalFocus.ts). Mount it through
  * `<Reveal as="window">`: the veil is the root and the box its first child.
  */
 export function Dialog(p: DialogProps) {
@@ -61,6 +63,8 @@ export function Dialog(p: DialogProps) {
   const onKey = dialogKeyHandler(() => ({ close: () => p.onClose(), busy, enter: p.onEnter, other: p.onKey, stop: p.keyStop ?? "handled" }));
   const keys = p.keys ?? "window";
   const dismiss = p.dismiss ?? "click";
+  let box: HTMLDivElement | undefined;
+  holdFocus(() => box);
   onMount(() => {
     if (keys === "window") onCleanup(listenWindowKeys(window, onKey));
     if (p.initialFocus) onCleanup(focusInitial(p.initialFocus, p.focus ?? "now"));
@@ -74,7 +78,7 @@ export function Dialog(p: DialogProps) {
   const head = () => joined() ?? title();
   return (
     <div class={p.layer === "over-panel" ? "veil addhost-veil" : "veil"} onClick={dismiss === "click" ? close : undefined} onMouseDown={dismiss === "press" ? close : undefined}>
-      <div class={["dlgbox", p.size === "wide" && "wiz", p.class].filter(Boolean).join(" ")} role={p.label ? "dialog" : undefined} aria-modal={p.label ? "true" : undefined} aria-label={p.label}
+      <div ref={box} class={["dlgbox", p.size === "wide" && "wiz", p.class].filter(Boolean).join(" ")} role={p.label ? "dialog" : undefined} aria-modal={p.label ? "true" : undefined} aria-label={p.label}
         onClick={dismiss === "click" ? (e) => e.stopPropagation() : undefined} onKeyDown={keys === "box" ? onKey : undefined}>
         <Show when={title() !== undefined}><div class="dlgt">{head()}<Show when={crumb() !== undefined}><Show when={joined() === null}>{" "}</Show><span class="crumb">{crumb()}</span></Show></div></Show>
         {p.children}
