@@ -5,7 +5,8 @@
 //! Best effort. Not caught: a value whose parts stand in two fields or two
 //! records, one encoded in a way not listed in `forms` (compressed, encoded
 //! twice, encrypted), one shorter than 8 characters that was encoded, and an
-//! unknown password said in plain words.
+//! unknown password said in plain words. Nor is a password that looks like a
+//! variable, as in `password=$UMMER2024`: a reference to a secret stays.
 
 use std::sync::LazyLock;
 
@@ -65,6 +66,8 @@ static AFTER: LazyLock<Vec<Regex>> = LazyLock::new(|| {
 });
 /// The password of a URL ends at its `@`: without one it is a port.
 const URL: usize = 6;
+/// Several values, each with a name of its own.
+const COOKIE: usize = 2;
 
 /// `name: value` where the name says what it is; the value has to look like
 /// one, or every sentence about a token would lose a word.
@@ -76,11 +79,11 @@ static NAMED: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// What names a value and is none: a variable of a shell, of a program or of
-/// Windows, or a place to fill in. A name in small letters has no digit and
+/// Windows, a command that prints it, or a place to fill in. A name in small letters has no digit and
 /// none mixes them with capitals, or `$ecretPass99` would be one.
 static REFERENCE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r#"^(?:\$(?i:env):[A-Za-z_]\w*|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|\$\{[A-Za-z_]\w*\}|%(?:[A-Z_][A-Z0-9_]*|[a-z_]+)%|<(?:[A-Z][A-Z0-9_]*|[A-Za-z][A-Za-z_ -]*)>|process\.env\.[A-Za-z_]\w*|os\.environ\[["'\\]*[A-Za-z_]\w*["'\\]*\])"#,
+        r#"^(?:\$(?i:env):[A-Za-z_]\w*|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|\$\{(?:process\.env\.)?[A-Za-z_]\w*\}|\$\([^()\r\n]+\)|\{(?:[A-Z][A-Z0-9_]*|[A-Za-z][A-Za-z_ -]*)\}|%(?:[A-Z_][A-Z0-9_]*|[a-z_]+)%|<(?:[A-Z][A-Z0-9_]*|[A-Za-z][A-Za-z_ -]*)>|process\.env\.[A-Za-z_]\w*|os\.environ\[["'\\]*[A-Za-z_]\w*["'\\]*\])"#,
     )
     .expect("a fixed pattern")
 });
@@ -225,7 +228,14 @@ pub fn clean(text: &str, secrets: &[(String, String)]) -> String {
             .replace_all(&from, |c: &Captures| {
                 let (whole, end) = (&c[0], c.get(0).map_or(0, |m| m.end()));
                 let begin = c.get(1).map_or(0, |m| m.end());
+                let only_references = |all: &str| {
+                    all.split(';').all(|one| {
+                        let value = one.split_once('=').map_or("", |(_, v)| v.trim_end());
+                        is_reference(value, value.len())
+                    })
+                };
                 match n {
+                    COOKIE if only_references(&whole[c[1].len()..]) => whole.to_string(),
                     _ if is_reference(
                         &from[begin..],
                         whole.trim_end_matches('@').len() - c[1].len(),
@@ -269,6 +279,23 @@ pub fn secret_name(name: &str) -> bool {
     ]
     .iter()
     .any(|s| n.ends_with(s))
+}
+
+/// Is there a secret in a name, which is refused then and not cut? A value may
+/// be an ordinary word as well, so it counts only as a whole one, and a short
+/// one of letters alone does not.
+pub fn in_name(name: &str, secrets: &[(String, String)]) -> bool {
+    let word = |v: &str| v.len() < 12 && v.chars().all(char::is_alphabetic);
+    let part = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    let known = |v: &str| {
+        let mut all = name.match_indices(v);
+        all.any(|(at, _)| {
+            let (before, after) = (&name[..at], &name[at + v.len()..]);
+            !part(before.chars().next_back()) && !part(after.chars().next())
+        })
+    };
+    let mut values = secrets.iter().map(|(_, v)| v.as_str());
+    values.any(|v| v.len() >= 4 && !word(v) && known(v)) || clean(name, &[]) != name
 }
 
 pub fn clean_value(v: &mut Value, secrets: &[(String, String)]) {
@@ -423,6 +450,12 @@ mod tests {
             "postgres://app:$DB_PASSWORD@host/db",
             "https://${GITHUB_TOKEN_OF_APP}@host/db",
             "https://host/x?key=$API_KEY_2&y=1",
+            "curl -H \"Authorization: Bearer $(gh auth token)\" x",
+            "Authorization: Bearer ${process.env.GITHUB_TOKEN}",
+            "token=${process.env.GITHUB_TOKEN_2}",
+            "Authorization: Bearer {token}",
+            "Cookie: session=$SESSION",
+            "curl -H 'Cookie: session=$SESSION; id=${ID_2}' x",
         ] {
             assert_eq!(clean(text, &known()), text);
         }
@@ -440,6 +473,11 @@ mod tests {
             ),
             ("token=$TOKEN_V2-0a1b2c3d4e", "token=[secret]"),
             ("token=${A}0a1b2c3d4e", "token=[secret]"),
+            ("Cookie: a=$SESSION; b=0a1b2c", "Cookie: [secret]"),
+            (
+                "Authorization: Bearer $(gh auth token)0a1b2c",
+                "Authorization: Bearer [secret] auth token)0a1b2c",
+            ),
             ("password=$ecretPass99", "password=[secret]"),
             ("password=${A:-0a1b2c3d4e}", "password=[secret]"),
             ("api_key=process.env.A-0a1b2c3d4e", "api_key=[secret]"),
@@ -456,6 +494,17 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_name_has_a_secret_only_as_a_whole_word() {
+        let of = |v: &str| vec![("vault:X".to_string(), v.to_string())];
+        assert!(!in_name("postgres-expert", &of("postgres")));
+        assert!(!in_name("one/large20", &of("large2")));
+        assert!(in_name("one/ab12cd", &of("ab12cd")));
+        assert!(in_name("swordfishswordfish", &of("swordfishswordfish")));
+        let shaped = format!("ghp_{}", "Ab3".repeat(12));
+        assert!(in_name(&shaped, &[]) && !in_name("shop", &of("")));
+    }
+
     /// What the page says is not caught: should one of these ever be, say so there.
     #[test]
     fn the_limits_are_the_ones_we_name() {
@@ -466,5 +515,7 @@ mod tests {
         assert_eq!(halves, json!(["Zq7/pa+ss", "=w0rd&Long"]));
         let said = "the password is swordfish";
         assert_eq!(clean(said, &known()), said);
+        let variable = "password=$UMMER2024";
+        assert_eq!(clean(variable, &known()), variable);
     }
 }

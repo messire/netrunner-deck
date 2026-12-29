@@ -130,6 +130,7 @@ pub fn says_secret(name: &str) -> bool {
         "key",
         "pat",
         "pass",
+        "pw",
         "pwd",
         "auth",
         "credential",
@@ -140,12 +141,17 @@ pub fn says_secret(name: &str) -> bool {
 
 /// No secret, whatever its length: a folder, or what the name says is a setting.
 fn plain(name: &str, value: &str) -> bool {
+    let above = value.trim_start_matches(['~', '.']);
+    let folder = match above.len() < value.len() {
+        true => above.starts_with(['/', '\\']),
+        false => value.starts_with('/') && value[1..].contains('/') && !value.contains(['+', '=']),
+    };
     let last = name.rsplit('_').next().unwrap_or(name).to_lowercase();
     let setting = [
         "model", "dir", "path", "home", "host", "port", "user", "region", "name", "mode", "level",
     ];
     let drive = value.get(1..3).is_some_and(|d| d == ":\\" || d == ":/");
-    drive || value.starts_with(['/', '~', '.']) || setting.contains(&&*last)
+    drive || folder || setting.contains(&&*last)
 }
 
 /// `(vault:<name>, value)`
@@ -188,13 +194,18 @@ mod tests {
     fn what_is_cut_from_texts_is_told_by_its_name_or_length() {
         let text =
             "# A=commented-out-1\nexport KEY='long-enough-1'\nDB_PASSWORD=ab12\nPORT=8080\nX=\n\
-MODEL=claude-large-20260101\nWORK=/srv/work\nAPP_KEY=/long/base64+x\nTEAM=backend-core\n";
+MODEL=claude-large-20260101\nWORK=/srv/work\nAPP_KEY=/long/base64+x\nSMTP_PW=~Xk9\nA1=~Xk93hd82q\nA2=/k93hd82q\nA3=/k93/hd82q=\n\
+B1=~/work/shop\nB2=../work/shop\nTEAM=backend-core\n";
         let known = known_in(text);
         let known: Vec<_> = known.iter().map(|(n, v)| (&**n, &**v)).collect();
         let want = [
             ("vault:KEY", "long-enough-1"),
             ("vault:DB_PASSWORD", "ab12"),
             ("vault:APP_KEY", "/long/base64+x"),
+            ("vault:SMTP_PW", "~Xk9"),
+            ("vault:A1", "~Xk93hd82q"),
+            ("vault:A2", "/k93hd82q"),
+            ("vault:A3", "/k93/hd82q="),
             ("vault:TEAM", "backend-core"),
         ];
         assert!(says_secret("vault:APP_KEY") && !says_secret("vault:TEAM"));

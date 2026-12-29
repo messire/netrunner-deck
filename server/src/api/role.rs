@@ -44,7 +44,7 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
     }
     let clean = Clean {
         text: &|text| secrets::clean(text, &known),
-        secret: &|text| secrets::clean(text, &sure) != text,
+        secret: &|name| secrets::in_name(name, &sure),
     };
     let all = catalogue();
     let reply = deck_catalog::ops::call(all, method, params, &by, &used_by, clean, now_ms());
