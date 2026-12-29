@@ -29,6 +29,7 @@
 //! has no lock, and one rule less). No rule ever asks more of a chat
 //! than those of ADR 0009: what was added since only refuses.
 
+pub mod paths;
 mod shell;
 
 use regex::Regex;
@@ -182,6 +183,7 @@ impl Rule {
 }
 
 const SHELLS: &str = "Bash|PowerShell";
+const ICE_SELF: &str = "ice-self";
 const USERS_OWN: &str = "user-own";
 const NESTED_CLAUDE: &str = "nested-claude";
 const ENGINE_FILES: &str = "bot-files";
@@ -210,7 +212,7 @@ pub fn builtin() -> Vec<Rule> {
             "reads or changes stored secrets or credentials",
         ),
         Rule::new(
-            "ice-self",
+            ICE_SELF,
             Action::Ask,
             "Bash|PowerShell|Edit|Write|MultiEdit",
             &[r"(?i)(guards\.json|\.ice-hook\.json)"],
@@ -273,8 +275,8 @@ pub fn builtin() -> Vec<Rule> {
             USERS_OWN,
             Action::Deny,
             SHELLS,
-            &[r"\bdeck\.(construct|guard)\."],
-            "sends what only the user does, in Deck: a bot's rights, held calls, ICE's switches",
+            &[r"\bdeck\.(construct|guard|policy|providers|task|learn)\."],
+            "sends what only the user does, in Deck: a bot's rights, held calls, the policy, ICE's switches",
         ),
         Rule::new(
             NESTED_CLAUDE,
@@ -342,6 +344,8 @@ pub struct Config {
     pub rules: Vec<Rule>,
     /// Problems in the file (a broken rule is left out, the rest holds).
     pub problems: Vec<String>,
+    /// Files of the server's own that `ice-self` also stands for.
+    pub own: paths::Own,
 }
 
 impl Default for Config {
@@ -350,6 +354,7 @@ impl Default for Config {
             enabled: true,
             rules: builtin(),
             problems: Vec::new(),
+            own: paths::Own::default(),
         }
     }
 }
@@ -517,7 +522,8 @@ pub fn check_for(who: Who, config: &Config, tool: &str, input: &Value, locked: b
         }
     };
     for rule in config.rules.iter().filter(ours) {
-        if !rule.matches(tool, &subject) {
+        let own = || rule.builtin && rule.id == ICE_SELF && config.own.changed_by(tool, input);
+        if !rule.matches(tool, &subject) && !own() {
             continue;
         }
         let verdict = Verdict {
@@ -864,6 +870,34 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn the_policy_is_ices_own_and_a_projects_file_of_that_name_is_not() {
+        let own = paths::Own {
+            roots: vec!["/cfg/deck-server".into()],
+            cwd: "/work/app".into(),
+        };
+        let config = Config {
+            own,
+            ..Config::default()
+        };
+        let rule = |path: &str| check(&config, "Write", &json!({ "file_path": path }), false).rule;
+        assert_eq!(
+            rule("/cfg/deck-server/policy.json").as_deref(),
+            Some("ice-self")
+        );
+        assert_eq!(rule("policy.json"), None);
+        assert_eq!(rule("tasks/x.json"), None);
+        for own in [
+            "deck.policy.set",
+            "deck.providers.set",
+            "deck.task.hold.answer",
+        ] {
+            let send = format!("echo '{{\"method\":\"{own}\"}}' | nc -U x.sock");
+            assert_eq!(rule_of(&send).as_deref(), Some("user-own"), "{own}");
+        }
+        assert_eq!(rule_of("echo deck.policy.get | nc -U x.sock"), None);
     }
 
     #[test]

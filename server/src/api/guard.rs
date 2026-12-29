@@ -63,6 +63,20 @@ pub(crate) fn config() -> Config {
     Config::from_file(std::fs::read_to_string(file()).ok().as_deref())
 }
 
+/// The same for a call made in `cwd`: what the server keeps for the user in
+/// its own folders is ICE's too.
+pub(crate) fn config_in(cwd: Option<&str>) -> Config {
+    let data = crate::api::socket_path().with_file_name("");
+    let roots = [crate::config::config_dir(), data];
+    Config {
+        own: guard::paths::Own {
+            roots: roots.map(|r| r.to_string_lossy().into_owned()).into(),
+            cwd: cwd.unwrap_or_default().into(),
+        },
+        ..config()
+    }
+}
+
 /// Who makes a call, as its hook says.
 struct Caller<'a> {
     pane: Option<&'a str>,
@@ -92,7 +106,7 @@ fn check(by: &Caller, tool: &str, input: &Value) -> Value {
         }
     }
     let locked = key.is_some_and(|k| locks().contains_key(k));
-    let verdict = guard::check_for(who, &config(), tool, input, locked);
+    let verdict = guard::check_for(who, &config_in(by.cwd), tool, input, locked);
     if let (true, Some(key)) = (guard::locks(who, &verdict), key) {
         let run = by.run.map(|token| run_of(token).unwrap_or_default());
         locks().entry(key.to_string()).or_insert_with(|| Lock {

@@ -109,7 +109,8 @@ pub(crate) fn run() -> i32 {
                 }
                 None => guard::Who::Chat,
             };
-            let verdict = guard::check_for(who, &crate::api::guard::config(), tool, &input, false);
+            let config = crate::api::guard::config_in(call["cwd"].as_str());
+            let verdict = guard::check_for(who, &config, tool, &input, false);
             let asks = verdict.action == Some(guard::Action::Ask);
             if asks && spool(pane, &call, &input, &verdict) {
                 crate::api::guard::away(&verdict)
