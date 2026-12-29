@@ -447,8 +447,32 @@ impl Desk<'_> {
             return Err(("not_ready", why));
         }
         self.ends(&mut task);
-        self.moves(&mut task, At::Done, None);
         task.result = Some(result);
+        let user = self.is(&task, by)? == Is::User;
+        if let Some((up, step)) = self.in_plan(&task)?.filter(|_| !user) {
+            if step.review.is_some() {
+                let what = "say what you found: task review";
+                return Err(("not_ready", what.into()));
+            }
+            // With its yes it is done, and with its findings it goes on. A
+            // reviewer that was given up says neither.
+            let asked = crate::review::required(&up, &task);
+            let there = asked.filter(|s| {
+                let of = self.tasks.get(&format!("{}/{}", up.id, s.id));
+                !of.is_ok_and(|t| t.at == At::Cancelled)
+            });
+            if let Some(s) = there {
+                let wait = Wait {
+                    on: On::Review,
+                    what: format!("{} says whether it is done", s.id),
+                    until_ms: None,
+                    looks: 0,
+                };
+                self.moves(&mut task, At::Waiting, Some(wait));
+                return self.put(&task);
+            }
+        }
+        self.moves(&mut task, At::Done, None);
         self.put(&task)
     }
 
@@ -537,7 +561,7 @@ impl Desk<'_> {
         let on = task.wait.as_ref().map(|w| w.on);
         let other = matches!(on, Some(On::Effect | On::Review | On::Steps));
         if matches!(task.at, At::Held | At::Waiting | At::Failed) && !other {
-            self.goes_on(&mut task);
+            self.again(&mut task)?;
             task = self.put(&task)?;
         }
         Ok(task)
@@ -787,18 +811,13 @@ pub fn history(t: &Task) -> Vec<Record> {
         });
     }
     for r in &t.reviews {
-        let text = r
-            .findings
-            .iter()
-            .map(|f| f.text.as_str())
-            .collect::<Vec<_>>();
         out.push(Record {
             run: Some(r.by.clone()),
             ..of(
                 format!("review/{}", r.id),
                 "review",
                 r.at_ms,
-                text.join("\n"),
+                crate::review::words(r),
                 json!(r),
             )
         });

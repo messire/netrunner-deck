@@ -127,6 +127,7 @@ mod tests {
                 note: String::new(),
                 from: None,
                 hash: String::new(),
+                parents: Vec::new(),
                 body: Body::Role(Role::default()),
             },
             active,

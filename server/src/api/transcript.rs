@@ -127,7 +127,7 @@ pub(crate) fn follow(
 }
 
 /// The end of the conversation of `session_id` on disk, up to 4 MiB.
-fn tail(session_id: &str) -> Option<String> {
+pub(crate) fn tail(session_id: &str) -> Option<String> {
     let mut file = std::fs::File::open(find(session_id)?).ok()?;
     let len = file.metadata().map(|m| m.len()).unwrap_or(0);
     file.seek(SeekFrom::Start(len.saturating_sub(MAX_CHUNK)))

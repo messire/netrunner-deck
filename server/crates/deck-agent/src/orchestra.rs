@@ -83,6 +83,15 @@ worker after too many automatic rounds without the user; then say so and wait fo
         .to_string()
 }
 
+/// What a MAIN is told on top while tasks are switched on (ADR 0018).
+pub fn tasks_prompt() -> &'static str {
+    "Work that has to outlive this session is a task: `deck-server task open TITLE --goal TEXT --here`, then `task note` for what \
+was decided, and `task brief` when you come back to it. Only when it has parts that wait for each other, or a change that \
+must be reviewed by another session, give the server a plan (`task plan FILE`, `deck-server task help` says how): it starts each step \
+when its turn comes and tells you in a [deck:worker-events] line of one that is held or failed, and what then is yours to decide. \
+Most wishes need neither: one worker, as before."
+}
+
 /// The paragraph a chat gets that another session started: how its reports
 /// are laid out, as the user reads them in that session's chat.
 pub fn worker_prompt() -> String {
@@ -920,7 +929,7 @@ pub fn signal_text(events: &[Event], label: impl Fn(&str) -> Option<String>) -> 
                 Kind::Step => {
                     let id = &e.worker;
                     return format!(
-                        "step {id} needs a look: deck-server task show {id} (event {})",
+                        "task {id} needs a look: deck-server task show {id} (event {})",
                         e.id
                     );
                 }
@@ -1110,6 +1119,14 @@ mod tests {
             acked_ms: None,
             processed_ms: None,
         }
+    }
+
+    #[test]
+    fn tasks_are_three_sentences_and_only_said_when_they_are_on() {
+        let p = tasks_prompt();
+        assert_eq!(p.matches(". ").count() + 1, 3);
+        assert!(p.contains(SIGNAL_TAG) && !p.contains('"') && !p.contains('\n'));
+        assert!(!main_prompt().contains("deck-server task "));
     }
 
     #[test]
@@ -1427,6 +1444,10 @@ mod tests {
         assert!(text.contains("w1:p3 was closed"));
         assert_eq!(signal_ids(&text), ["w1:p2/9-9/5", "w1:p3/9-9/closed"]);
         assert!(signal_ids("please look at (event x/y/1)").is_empty());
+        let step = ev("t/build/told/9", "t/build", "m", Kind::Step, 0);
+        let one = signal_text(&[step], |_| None);
+        assert!(one.contains("task t/build needs a look: deck-server task show t/build (event"));
+        assert_eq!(signal_ids(&one), ["t/build/told/9"]);
         let echo = json!({"type":"user","isReplay":true,"message":{"role":"user","content":[{"type":"text","text":text}]}});
         assert_eq!(signal_ids(&user_text(&echo).unwrap()).len(), 2);
         assert!(user_text(&json!({"type":"assistant"})).is_none());

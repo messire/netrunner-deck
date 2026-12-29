@@ -48,8 +48,28 @@ fn agent_at(_: &LocalStream) -> Option<&'static str> {
     None
 }
 
+/// A line about what agents and the user share, in which nobody says who asks.
+fn nameless(line: &str) -> Option<Value> {
+    use deck_work::api::{nameless, SHARED};
+    SHARED.iter().find(|m| line.contains(*m))?;
+    let request: Value = serde_json::from_str(line).ok()?;
+    let method = request.get("method")?.as_str()?;
+    nameless(method, &request["params"]).then(|| request.get("id").cloned().unwrap_or(Value::Null))
+}
+
 /// The refusal for a line that is not this client's to send; `None`: go on.
 pub(crate) fn refuses(line: &str, stream: &LocalStream) -> Option<String> {
+    if let Some(id) = nameless(line) {
+        // Without a name it would count as the user.
+        let agent = agent_at(stream)?;
+        tracing::warn!(agent, "refused: an agent that does not say so");
+        let message = format!(
+            "this goes from {agent} and does not name its pane: use the commands of deck-server"
+        );
+        return Some(
+            json!({ "id": id, "error": { "code": "users_own", "message": message } }).to_string(),
+        );
+    }
     let (method, id) = users_own(line)?;
     let agent = agent_at(stream)?;
     tracing::warn!(method, agent, "refused: only the user does that");

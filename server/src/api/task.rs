@@ -572,7 +572,13 @@ fn told(desk: &Desk, id: &str) -> Result<String, Refused> {
         above.push(t);
     }
     let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+    let of = desk.reviewed(&task)?;
+    let review = of.map(|of| {
+        let folder = std::path::Path::new(of.worktree.as_ref().unwrap_or(&of.cwd));
+        deck_work::review::told(&of, &deck_work::review::tree(folder))
+    });
     let of = Of {
+        review,
         above: &above,
         children: &children,
         holds: waiting(id),
@@ -630,6 +636,19 @@ pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
         "effect" => {
             let _alone = alone();
             desk()?.effect(&read::<EffectSaid>(params)?, &by)?
+        }
+        "review" => {
+            let said: deck_work::review::Said = read(params)?;
+            let task = {
+                let _alone = alone();
+                desk()?.get(&said.id)?
+            };
+            // It may take a while: nobody waits for it.
+            let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+            let now = deck_work::review::tree(std::path::Path::new(folder));
+            let now = now.map_err(|e| ("not_ready", e))?;
+            let _alone = alone();
+            desk()?.review(said, &by, &now)?
         }
         "plan" => {
             let plan: Plan = read(&params["plan"])?;
