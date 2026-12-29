@@ -9,7 +9,7 @@ use deck_constructs::turn::At;
 
 use crate::desk::{By, Desk, Refused};
 use crate::plan::{check, Plan, Problem, Step};
-use crate::task::{Limits, On, StoreError, Task, Tasks, Wait};
+use crate::task::{Limits, On, StoreError, Task, Wait};
 use crate::wait::{works, Node};
 
 /// No output and no moving process for so long: it stands still. As with bots.
@@ -96,6 +96,16 @@ impl Desk<'_> {
                 say(&s.id, "it is open and not in the new plan: cancel it first");
             }
         }
+        let folder = std::path::Path::new(task.worktree.as_ref().unwrap_or(&task.cwd));
+        if plan.steps.iter().any(|s| s.review.is_some())
+            && crate::brief::git(folder, &["rev-parse", "--show-toplevel"]).is_none()
+        {
+            wrong.push(Problem {
+                step: None,
+                why: "a review names the state of a git repository, and the folder is in none"
+                    .into(),
+            });
+        }
         if !wrong.is_empty() {
             let line = |p: Problem| match p.step {
                 Some(s) => format!("{s}: {}", p.why),
@@ -119,11 +129,21 @@ impl Desk<'_> {
                 continue;
             };
             if t.at == At::Held && t.wait.as_ref().is_some_and(|w| w.on == On::Limit) {
-                self.goes_on(&mut t);
+                self.again(&mut t)?;
                 self.put(&t)?;
             }
         }
         Ok(task)
+    }
+
+    /// As [`Desk::goes_on`], but not before the steps it comes after.
+    pub(crate) fn again(&self, t: &mut Task) -> Result<(), Refused> {
+        self.goes_on(t);
+        let step = self.in_plan(t)?.map(|(_, s)| s);
+        if let Some(s) = step.filter(|s| !comes_after(s).is_empty()) {
+            t.wait = Some(on_steps(&s, &[]));
+        }
+        Ok(())
     }
 
     fn is_step(&self, t: &Task, s: &Step) -> bool {
@@ -208,11 +228,13 @@ impl Desk<'_> {
                     stop.insert(&c.id, (At::Held, On::Limit, what.clone()));
                 }
             } else if let Some(what) = part {
-                for c in below {
+                for c in &below {
                     stop.insert(&c.id, (At::Held, On::Limit, what.clone()));
                 }
             }
-            if t.at == At::Running {
+            // Whoever waits for steps of its own is quiet, and a chat is the user's.
+            let alone = t.parent.is_some() && own.is_some() && below.iter().all(|c| c.at.over());
+            if t.at == At::Running && alone {
                 if let Some(quiet) = node.quiet_ms(t).filter(|q| *q >= STALL_MS) {
                     let min = quiet / 60_000;
                     let what = format!("for {min} min nothing was printed and no process of it moved: it was ended. Another way is needed");
@@ -225,7 +247,8 @@ impl Desk<'_> {
             let mut new = t.clone();
             if let Some((at, on, what)) = stop.remove(&*t.id) {
                 // Held for something else already, it begins nothing either.
-                if matches!(t.at, At::Held | At::Failed) {
+                let reviewed = t.wait.as_ref().is_some_and(|w| w.on == On::Review);
+                if matches!(t.at, At::Held | At::Failed) || reviewed {
                     continue;
                 }
                 let ran = works(t);
@@ -253,6 +276,8 @@ impl Desk<'_> {
                 .into_iter()
                 .filter_map(|id| match by_id.get(&*child(up, id)) {
                     Some(t) if t.at == At::Done => None,
+                    // Its author is through, and it waits for this step's word.
+                    Some(t) if is_asked(step, t) => None,
                     t => Some((id, t.map_or(At::Queued, |t| t.at))),
                 })
                 .collect();
@@ -294,6 +319,19 @@ impl Desk<'_> {
                 event,
             })
         });
+        // And once when a plan is through: the rest is its owner's.
+        let through = all.iter().filter(|t| t.plan.is_some() && works(t));
+        let through = through.filter_map(|t| {
+            let steps = || all.iter().filter(|c| c.parent.as_ref() == Some(&t.id));
+            let last = steps().map(|c| c.moved_ms).max()?;
+            steps().all(|c| c.at.over()).then(|| Told {
+                step: t.id.clone(),
+                to: t.attempt.as_ref().map_or(String::new(), |a| a.pane.clone()),
+                event: format!("{}/told/{last}/through", t.id),
+                what: "all its steps are over".into(),
+            })
+        });
+        let told = told.chain(through);
         Ok(told.filter(|t| !ledger.has(&t.event)).collect())
     }
 
@@ -307,6 +345,12 @@ impl Desk<'_> {
             ..Default::default()
         });
     }
+}
+
+fn is_asked(step: &Step, t: &Task) -> bool {
+    let own = t.id.rsplit_once('/').map(|(_, own)| own);
+    let of = step.review.as_ref().filter(|r| r.required);
+    of.is_some_and(|r| Some(&*r.of) == own) && t.wait.as_ref().is_some_and(|w| w.on == On::Review)
 }
 
 /// A review comes after what it reviews, whether the plan says so or not.

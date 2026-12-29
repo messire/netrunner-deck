@@ -17,6 +17,7 @@ use crate::tree::Left;
 
 /// What an attempt left running is looked for again after this.
 const TREE_AGAIN_MS: u64 = 60_000;
+const TREE_SOON_MS: u64 = 5_000;
 
 /// What this crate cannot know by itself.
 pub trait Node {
@@ -216,7 +217,7 @@ impl Desk<'_> {
         news: bool,
     ) -> Result<Turn, Refused> {
         let now = self.now;
-        let ended = self.steps(node)?;
+        let mut ended = self.steps(node)?;
         if news {
             rests.news()?;
         }
@@ -300,10 +301,14 @@ impl Desk<'_> {
                 None => Left::Gone,
             };
             if left != Left::Gone {
+                // Its attempt is over, so its program has to go; mostly that
+                // is a matter of seconds.
+                ended.push(t.clone());
+                let again = t.wait.as_ref().is_some_and(|w| w.on == On::Tree);
                 let wait = Wait {
                     on: On::Tree,
                     what: crate::desk::left_words(&left),
-                    until_ms: Some(now + TREE_AGAIN_MS),
+                    until_ms: Some(now + if again { TREE_AGAIN_MS } else { TREE_SOON_MS }),
                     looks: 0,
                 };
                 self.waits(&mut t, At::Held, wait)?;
@@ -404,6 +409,15 @@ impl Desk<'_> {
             kit: None,
             why,
         };
+        let mut t = t.clone();
+        if t.base.is_none() && t.attempt.is_none() {
+            let folder = Path::new(t.worktree.as_ref().unwrap_or(&t.cwd));
+            let head = crate::brief::git(folder, &["rev-parse", "HEAD"]);
+            t.base = head.map(|h| String::from_utf8_lossy(&h).trim().to_string());
+            if t.base.is_some() {
+                t = self.put(&t)?;
+            }
+        }
         self.begin(&t.id, t.rev, &start, &Left::Gone)
     }
 

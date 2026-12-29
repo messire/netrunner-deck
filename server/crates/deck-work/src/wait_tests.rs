@@ -299,6 +299,17 @@ fn it_changes_hands_three_times_an_hour_and_a_new_server_counts_on() {
         last = begun[0].1.clone();
         let d = desk(&tasks, now);
         let until = Some(now + 20 * MIN);
+        // Only where it was is used up at the next look.
+        for p in ["claude", "codex"] {
+            let used = n < 4 && p == last;
+            ways.set(p, |c| {
+                c.limit = if used {
+                    Limit::UsedUp { until_ms: until }
+                } else {
+                    Limit::HasRoom
+                }
+            });
+        }
         d.stopped(&mut rests, "t", n, "limit", until).unwrap();
         now += MIN;
         if n < 4 {

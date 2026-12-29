@@ -39,7 +39,7 @@ pub struct Artifact {
 const FILES: usize = 200;
 const FILE_MAX: u64 = 8 * 1024 * 1024;
 
-pub(crate) fn git(path: &Path, args: &[&str]) -> Option<Vec<u8>> {
+pub(crate) fn command(path: &Path, args: &[&str]) -> std::process::Command {
     let mut c = std::process::Command::new("git");
     c.arg("-C").arg(path).args(args);
     // It only looks: the index is another one's to lock.
@@ -48,7 +48,11 @@ pub(crate) fn git(path: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .stdin(std::process::Stdio::null());
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
-    let out = c.output().ok()?;
+    c
+}
+
+pub(crate) fn git(path: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    let out = command(path, args).output().ok()?;
     out.status.success().then_some(out.stdout)
 }
 
@@ -112,7 +116,7 @@ pub fn left(ledger: &Ledger, task: &str) -> Option<Worktree> {
     serde_json::from_value(trees.next()?.data["worktree"].take()).ok()
 }
 
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     if text.len() <= max {
         return text.into();
     }
@@ -150,6 +154,8 @@ pub struct Of<'a> {
     pub holds: Vec<String>,
     /// The folder now.
     pub now: Option<Worktree>,
+    /// What it reviews (`review::told`).
+    pub review: Option<String>,
 }
 
 /// What the next session of a task is given: never what the one before said
@@ -175,6 +181,7 @@ the files as they are, do not begin anew, and do nothing outside this folder a s
     if !limits.is_empty() {
         say.push(format!("Limits: {}", limits.join(", ")));
     }
+    say.extend(of.review);
     if let Some(next) = &t.next {
         say.push(format!("Next step: {}", cut(next, 800)));
     }
