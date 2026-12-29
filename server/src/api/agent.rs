@@ -897,7 +897,7 @@ pub(crate) fn forget_closed(is_open: impl Fn(&str) -> bool) {
             }
             // What a host left there is for no other pane.
             let left = deck_agent::handover::file(&crate::api::socket_path(), pane);
-            let _ = std::fs::remove_file(left);
+            deck_agent::handover::remove(&left);
             closed.push(pane.clone());
         }
         keep

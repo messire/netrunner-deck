@@ -5,6 +5,7 @@
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 
@@ -406,6 +407,34 @@ pub fn take(file: &Path) -> Option<Left> {
     Left::from_json(&text.ok()?)
 }
 
+/// Removes what is there for a pane: its file, and what a host that was
+/// killed while it wrote or read one left beside it.
+pub fn remove(file: &Path) {
+    let _ = fs::remove_file(file);
+    tidy(file, Duration::ZERO);
+}
+
+/// The second of these only, if untouched for `age` (another host may be at it
+/// now).
+pub fn tidy(file: &Path, age: Duration) {
+    let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
+        return;
+    };
+    let ours = format!("{}.", name.to_string_lossy());
+    for entry in fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let part = name.starts_with(&ours) && (name.ends_with("-new") || name.ends_with("-taken"));
+        let old = || {
+            let at = entry.metadata().and_then(|m| m.modified()).ok()?;
+            Some(at.elapsed().unwrap_or_default() >= age)
+        };
+        if part && old() == Some(true) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
+}
+
 fn own(file: &Path, what: &str) -> PathBuf {
     let mut name = file.file_name().unwrap_or_default().to_os_string();
     name.push(format!(".{}-{what}", std::process::id()));
@@ -660,6 +689,33 @@ mod tests {
         // Its first message never arrived: the next host began a new one.
         l.exists = false;
         assert!(l.is_for("other", 1_000) && !l.is_for("other", 1_000 + SOON_MS));
+    }
+
+    #[test]
+    fn what_a_killed_host_left_beside_the_file_is_removed() {
+        let dir = std::env::temp_dir().join(format!("deck-left-{}-parts", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let at = |pane: &str| file(&dir.join("herdr.sock"), pane);
+        let part = |pane: &str, what: &str| {
+            let mut name = at(pane).into_os_string();
+            name.push(format!(".7-{what}"));
+            PathBuf::from(name)
+        };
+        let (mine, other) = (
+            [part("w1:p1", "new"), part("w1:p1", "taken")],
+            part("w1:p10", "new"),
+        );
+        for path in mine.iter().chain([&other, &at("w1:p1")]) {
+            fs::write(path, "x").unwrap();
+        }
+        tidy(&at("w1:p1"), Duration::from_secs(60));
+        assert!(mine.iter().all(|p| p.exists()), "a host may be at them now");
+        tidy(&at("w1:p1"), Duration::ZERO);
+        assert!(!mine.iter().any(|p| p.exists()));
+        assert!(at("w1:p1").exists() && other.exists());
+        remove(&at("w1:p1"));
+        assert!(!at("w1:p1").exists() && other.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

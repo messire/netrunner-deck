@@ -190,7 +190,9 @@ impl Host {
             self.turned.store(true, Ordering::Relaxed);
         }
         let ended = msg["type"] == "result";
-        if ended || deck_agent::is_user_turn(&msg) {
+        // (`claude` also writes a line of the user's that says it was interrupted.)
+        let taken = deck_agent::is_user_turn(&msg) && msg["isReplay"] == true;
+        if ended || taken {
             self.interrupted.store(false, Ordering::Relaxed);
         }
         if ended && handover::origin(&msg).is_none() {
@@ -207,6 +209,9 @@ impl Host {
         drop(s);
         if let Some(status) = changed {
             let _ = self.reports.send(status);
+            if self.retired.load(Ordering::Relaxed) {
+                return;
+            }
             if status == Status::Idle && self.upgrade_pending.swap(false, Ordering::Relaxed) {
                 self.upgrade_unless_owed();
             }
@@ -464,6 +469,9 @@ impl Host {
     /// something. `first`: before this one's first `claude`.
     fn take_left(&self, first: bool) {
         let file = handover::file(&self.socket, &self.pane_id);
+        if first {
+            handover::tidy(&file, Duration::from_secs(60));
+        }
         if self.retired.load(Ordering::Relaxed) || !file.exists() {
             return;
         }
@@ -678,10 +686,13 @@ impl Host {
         let file = handover::file(&self.socket, &self.pane_id);
         // What a host before left and this one has not taken stays in there.
         let before = handover::look(&file);
-        // At once, in case the server does not wait.
-        self.write_left(&file, self.left(go_on).after(before.clone()), false);
+        // At once, in case the server does not wait. (Both times it is the same
+        // message that goes on.)
+        let id = new_session_id();
+        let left = |before| self.left_as(go_on, &id).after(before);
+        self.write_left(&file, left(before.clone()), false);
         self.end_claude(claude, true);
-        self.write_left(&file, self.left(go_on).after(before), false);
+        self.write_left(&file, left(before), false);
         eprintln!("deck-server agent: the server stops; ending");
         self.await_end();
         std::process::exit(0);
@@ -729,6 +740,11 @@ impl Host {
     /// What the next host needs of this one. `go_on`: it is to go on with the
     /// last turn, although that ended.
     fn left(&self, go_on: bool) -> Left {
+        self.left_as(go_on, &new_session_id())
+    }
+
+    /// `new`: the id of the message that goes on.
+    fn left_as(&self, go_on: bool, new: &str) -> Left {
         let (model, mode) = self.current_settings();
         let session = self.session();
         let interrupted = self.interrupted.load(Ordering::Relaxed);
@@ -760,7 +776,7 @@ impl Host {
         let edited = messages.iter().any(|m| m.edit);
         if let Some(text) = text.filter(|_| !edited) {
             messages.retain(|m| m.go_on.is_none());
-            messages.insert(0, handover::go_on(&new_session_id(), &text, cuts + 1));
+            messages.insert(0, handover::go_on(new, &text, cuts + 1));
         }
         Left {
             exists: self.exists(),
@@ -1418,10 +1434,16 @@ mod tests {
         let left = h.left(false);
         assert!(left.messages.is_empty());
         assert_eq!(left.last.unwrap().msg["is_error"], true);
+        // What `claude` writes about it is no new turn.
+        h.emit(json!({ "type": "user",
+            "message": { "content": [{ "type": "text", "text": "[Request interrupted by user]" }] } }));
+        assert!(h.left(false).messages.is_empty());
         // The next turn is another matter.
         h.emit(json!({ "type": "result", "result": "stopped" }));
-        h.emit(json!({ "type": "user", "message": { "content": "more" }, "uuid": "v" }));
+        h.emit(json!({ "type": "user", "message": { "content": "more" }, "uuid": "v", "isReplay": true }));
         assert_eq!(h.left(false).messages.len(), 1);
+        let ids = [1, 2].map(|_| h.left_as(false, "same").messages[0].id.clone());
+        assert_eq!(ids, ["same", "same"]);
     }
 
     #[test]

@@ -162,6 +162,9 @@ class Client:
             params.update(epoch=self.epoch, cursor=self.cursor, digest=self.digest())
         self.line = Lines(self.path, "deck.agent.node", params)
         self.head = self.line.read()[0]["result"]
+        if self.head["mode"] != "delta":
+            # Their revs are of another count, or too old to compare.
+            self.records = {k: (0, h, v) for k, (_, h, v) in self.records.items()}
         self.came, self.items, self.live, self.longest = set(), [], False, 0
         return self
 
