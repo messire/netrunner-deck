@@ -531,15 +531,17 @@ pub(super) fn open_tab(
     let (opened, unnamed) = match space {
         Some(space) => (new_tab(&space)?, false),
         None => {
-            let opened = call(
+            let (opened, has_env) = call(
                 "worktree.open",
                 json!({ "cwd": cwd, "path": cwd, "focus": false }),
             )
+            .map(|open| (open, env.as_object().is_none_or(|e| e.is_empty())))
             .or_else(|_| {
                 call(
                     "workspace.create",
-                    json!({ "cwd": cwd, "label": title, "focus": false }),
+                    json!({ "cwd": cwd, "label": title, "focus": false, "env": env }),
                 )
+                .map(|made| (made, true))
             })?;
             // `worktree.open` answers with a space that was open already, and
             // with the pane someone works in there: never that pane.
@@ -550,7 +552,15 @@ pub(super) fn open_tab(
                     .any(|w| Some(&w["workspace_id"]) == at.as_ref());
             match at.as_ref().and_then(Value::as_str).filter(|_| was_open) {
                 Some(space) => (new_tab(space)?, false),
-                None => (opened, true),
+                None if has_env => (opened, true),
+                // (That call takes none: a tab that has it is there instead.)
+                None => {
+                    let space = at.as_ref().and_then(Value::as_str).unwrap_or_default();
+                    let tab = new_tab(space)?;
+                    let bare = opened.pointer("/root_pane/pane_id");
+                    let _ = call("pane.close", json!({ "pane_id": bare }));
+                    (tab, false)
+                }
             }
         }
     };

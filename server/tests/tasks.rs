@@ -300,10 +300,32 @@ fn a_chat_becomes_a_task_and_changes_hands() {
         "not what the one before heard"
     );
 
-    // Its tab is closed: the task goes on in another one.
-    s.told("pane.close", json!({ "pane_id": pane }));
-    let third = s.works(&id, 3);
-    assert_ne!(third["pane"].as_str(), Some(&*pane));
+    // Its tab is closed, and its space with it: the task goes on in another
+    // one, of a plain folder and then of a checkout.
+    let mut pane = pane;
+    for n in [3, 4] {
+        if n == 4 {
+            let git = |args: &[&str]| {
+                let mut git = Command::new("git");
+                let git = git.args(["-c", "user.name=t", "-c", "user.email=t@example.com"]);
+                let out = git.args(args).current_dir(s.dir.join("work")).output();
+                assert!(out.unwrap().status.success(), "{args:?}");
+            };
+            git(&["init", "-q"]);
+            git(&["commit", "-q", "--allow-empty", "-m", "first"]);
+        }
+        s.told("pane.close", json!({ "pane_id": pane }));
+        let next = s.works(&id, n);
+        let its = next["pane"].as_str().unwrap().to_string();
+        assert_ne!(its, pane);
+        pane = its;
+    }
+    let all = s.told("pane.list", json!({}))["panes"].take();
+    assert_eq!(
+        all.as_array().unwrap().len(),
+        1,
+        "no pane is left over: {all}"
+    );
 }
 
 #[test]
