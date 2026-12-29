@@ -2,7 +2,8 @@ name: build
 
 on:
   push:
-    branches: [main]
+    # On stage only `neutral` runs: preview.yml builds there.
+    branches: [main, stage]
   pull_request:
   workflow_dispatch:
 
@@ -10,12 +11,15 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  # Each push to stage has a group of its own: `neutral` reads the messages of that push only.
+  group: build-${{ github.ref }}${{ github.event_name == 'push' && github.ref_name == 'stage' && github.sha || '' }}
   cancel-in-progress: true
 
+# scripts/check.test.mjs demands here every command of `node scripts/check.mjs run full`.
 jobs:
   check:
     name: typecheck · vitest · cargo test · clippy
+    if: github.event_name != 'push' || github.ref_name != 'stage'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -34,6 +38,7 @@ jobs:
       - run: npm run version:check
       - run: npm run typecheck
       - run: npm test
+      - run: node --test scripts/neutral.test.mjs
       - name: cargo fmt
         run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
       - name: cargo clippy
@@ -41,25 +46,95 @@ jobs:
       - run: cargo test --manifest-path src-tauri/Cargo.toml
 
   # The walls round a bot's programs are the system's own: only real programs show that they stand.
-  bots:
-    name: isolation of bots (${{ matrix.system }})
+  crates:
+    name: crates of deck-server (${{ matrix.system }})
+    if: github.event_name != 'push' || github.ref_name != 'stage'
     runs-on: ${{ matrix.system }}-latest
     strategy:
       fail-fast: false
       matrix:
         system: [windows, ubuntu]
+    defaults:
+      run:
+        shell: bash
+        working-directory: server
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
-          toolchain: 1.99.1
+          toolchain: 1.96.1
+          components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: server
-          key: bots
-      - run: cargo test --locked --manifest-path server/Cargo.toml -p deck-constructs
+          key: crates
+      # All of Deck's own, so that a new one is not forgotten.
+      - run: echo "CRATES=$(ls crates | sed -n 's/^deck-/-p deck-/p' | tr '\n' ' ')" >> "$GITHUB_ENV"
+      - if: matrix.system == 'ubuntu'
+        run: cargo fmt $CRATES -- --check
+      - if: matrix.system == 'ubuntu'
+        run: cargo clippy --locked $CRATES --all-targets -- -D warnings
+      - run: cargo test --locked $CRATES
         env:
           DECK_NEEDS_WALLS: "1"
+
+  server:
+    name: deck-server and the bench client (check, ${{ matrix.system }})
+    if: github.event_name != 'push' || github.ref_name != 'stage'
+    runs-on: ${{ matrix.system }}
+    strategy:
+      fail-fast: false
+      matrix:
+        # windows-2022 as in deck-server.yml: Zig's Clang is too old for the newer headers.
+        system: [ubuntu-latest, windows-2022]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.96.1
+      - uses: vercel-labs/setup-zig@83c1594f26b86da8a9a8ddd9b5ee5f3af0f96943 # v1.0.2
+        with:
+          version: 0.16.0
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            server
+            tools/sync-bench/client
+          key: check
+      - run: cargo check --locked --bin deck-server
+        working-directory: server
+      - if: matrix.system == 'ubuntu-latest'
+        run: cargo check --manifest-path tools/sync-bench/client/Cargo.toml
+
+  # Private names and addresses (#130). The list of names is a secret; forks do not get it.
+  neutral:
+    name: neutral
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # Title, description and branch are read from the event's file, never pasted into the command.
+      - run: node scripts/neutral.mjs
+        env:
+          NEUTRAL_WORDS: ${{ secrets.NEUTRAL_WORDS }}
+          NEUTRAL_EXPECTED: ${{ vars.NEUTRAL_EXPECTED }}
+
+  # The one check a branch rule has to name: green only when all of these are.
+  required:
+    name: required
+    if: always() && github.event_name == 'pull_request'
+    needs: [check, crates, server, neutral, windows-build]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
 
   windows-build:
     name: tauri build (windows)

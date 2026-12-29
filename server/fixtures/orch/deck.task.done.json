@@ -1,0 +1,46 @@
+{
+  "request": {
+    "method": "deck.task.done",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 3,
+      "result": "The page is there"
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 4,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": null,
+        "workers": null,
+        "tokens": null
+      },
+      "accept": [
+        "the tests pass"
+      ],
+      "cwd": "/work/acme",
+      "children": [],
+      "at": "done",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560000000,
+      "attempt": {
+        "n": 1,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "since_ms": 1798560000000
+      },
+      "effects_open": [],
+      "effects": [],
+      "reviews": [],
+      "switches": [],
+      "result": "The page is there"
+    },
+    "children": []
+  }
+}

@@ -1,0 +1,151 @@
+{
+  "request": {
+    "method": "deck.task.plan",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 1,
+      "plan": {
+        "steps": [
+          {
+            "id": "build",
+            "title": "Build it",
+            "task": "Make the login page",
+            "role": "executor",
+            "after": [],
+            "writes": true
+          },
+          {
+            "id": "check",
+            "title": "Review it",
+            "task": "Review the login page",
+            "role": "reviewer",
+            "after": [
+              "build"
+            ],
+            "writes": false,
+            "review": {
+              "of": "build",
+              "required": true
+            }
+          }
+        ],
+        "limits": {
+          "minutes": 120,
+          "attempts": 4,
+          "workers": 2,
+          "tokens": null
+        }
+      }
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 2,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": null,
+        "workers": null,
+        "tokens": null
+      },
+      "accept": [
+        "the tests pass"
+      ],
+      "cwd": "/work/acme",
+      "children": [
+        "5b2f7c1e-0000-4000-8000-0000000000aa/build",
+        "5b2f7c1e-0000-4000-8000-0000000000aa/check"
+      ],
+      "at": "running",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560000000,
+      "attempt": {
+        "n": 1,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "since_ms": 1798560000000
+      },
+      "effects_open": [],
+      "effects": [],
+      "reviews": [],
+      "switches": [],
+      "plan": {
+        "steps": [
+          {
+            "id": "build",
+            "title": "Build it",
+            "task": "Make the login page",
+            "role": "executor",
+            "after": [],
+            "writes": true
+          },
+          {
+            "id": "check",
+            "title": "Review it",
+            "task": "Review the login page",
+            "role": "reviewer",
+            "after": [
+              "build"
+            ],
+            "writes": false,
+            "review": {
+              "of": "build",
+              "required": true
+            }
+          }
+        ],
+        "limits": {
+          "minutes": 120,
+          "attempts": 4,
+          "workers": 2,
+          "tokens": null
+        }
+      }
+    },
+    "children": [
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/build",
+        "title": "Build it",
+        "at": "running",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": null,
+        "attempt": {
+          "n": 1,
+          "pane": "w1:p3",
+          "session": "5b2f7c1e-0000-4000-8000-000000000003",
+          "provider": "claude",
+          "since_ms": 1798560001000
+        },
+        "children": 0,
+        "effects_open": 0
+      },
+      {
+        "id": "5b2f7c1e-0000-4000-8000-0000000000aa/check",
+        "title": "Review it",
+        "at": "queued",
+        "parent": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "cwd": "/work/acme",
+        "class": "private",
+        "created_ms": 1798560000000,
+        "moved_ms": 1798560001000,
+        "wait": {
+          "on": "steps",
+          "what": "it comes after build",
+          "until_ms": null,
+          "looks": 0
+        },
+        "attempt": null,
+        "children": 0,
+        "effects_open": 0
+      }
+    ]
+  }
+}

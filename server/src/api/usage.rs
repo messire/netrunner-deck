@@ -1,4 +1,4 @@
-//! What Claude spent on this node (`deck_usage`, ADR 0018):
+//! What Claude spent on this node (`deck_usage`, ADR 0019):
 //!
 //! * `deck.usage.report {edges}`: the sums between those times;
 //! * `deck.usage.detail {from, to, where, by, sort?, cursor?, limit?}`;

@@ -1,0 +1,60 @@
+{
+  "request": {
+    "method": "deck.task.holds",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa"
+    }
+  },
+  "result": {
+    "holds": [
+      {
+        "id": "H-1",
+        "subject": {
+          "of": "task",
+          "task": "5b2f7c1e-0000-4000-8000-0000000000aa",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a2"
+        },
+        "kind": "call",
+        "tool": "Bash",
+        "call": {
+          "command": "gh pr create --fill"
+        },
+        "cwd": "/work/acme",
+        "digest": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+        "rule": "pr",
+        "risk": "it opens a pull request",
+        "advice": "The branch is pushed and the tests pass",
+        "consequence": "The review waits",
+        "at_ms": 1798560650000,
+        "state": "open",
+        "seq": 1,
+        "text": null,
+        "until_ms": null
+      },
+      {
+        "id": "H-2",
+        "subject": {
+          "of": "task",
+          "task": "5b2f7c1e-0000-4000-8000-0000000000aa",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a2"
+        },
+        "kind": "question",
+        "tool": "",
+        "call": {
+          "question": "Which of the two pages is meant?"
+        },
+        "cwd": "/work/acme",
+        "digest": "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d",
+        "rule": "question",
+        "risk": "",
+        "advice": null,
+        "consequence": null,
+        "at_ms": 1798560650000,
+        "state": "later",
+        "seq": 2,
+        "text": null,
+        "until_ms": 1798569000000
+      }
+    ]
+  }
+}

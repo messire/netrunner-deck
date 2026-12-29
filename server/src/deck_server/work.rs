@@ -52,8 +52,9 @@ use std::time::{Duration, Instant};
 use deck_agent::work::{
     heavy_args, isolation_conflict, limits_text, list_text, loop_problem, meter_text, parse,
     same_dir, session_with_key, state_of, task_file_name, task_record, task_text, title_of,
-    title_problem, wait_code, wait_over, worktree_branch, Args,
+    title_problem, wait_code, wait_over, Args,
 };
+use deck_agent::worktrees::Plan;
 use serde_json::{json, Value};
 
 fn call(method: &str, params: Value) -> Result<Value, String> {
@@ -414,24 +415,9 @@ fn open_isolated(
     cwd: &str,
     title: &str,
 ) -> Result<(Value, Option<Value>), String> {
-    let nothing = "Nothing was started (a session asked for with --worktree never runs in the shared folder).";
-    let repo = git(cwd, &["rev-parse", "--show-toplevel"])
-        .map_err(|e| format!("--worktree needs a git repository at {cwd}: {e}. {nothing}"))?;
-    let base = git(cwd, &["rev-parse", "HEAD"]).map_err(|e| {
-        format!("--worktree needs a commit to start from in {repo}: {e}. {nothing}")
-    })?;
-    let branch = worktree_branch(me.as_deref(), a.key.as_deref(), now_ms(), |b| {
-        git(
-            &repo,
-            &[
-                "show-ref",
-                "--verify",
-                "--quiet",
-                &format!("refs/heads/{b}"),
-            ],
-        )
-        .is_ok()
-    });
+    let Plan { repo, base, branch } =
+        deck_agent::worktrees::plan(cwd, me.as_deref(), a.key.as_deref(), now_ms(), &git)?;
+    let nothing = deck_agent::worktrees::NOTHING;
     let created = call(
         "worktree.create",
         json!({ "cwd": repo, "branch": branch, "base": base, "label": title, "focus": false }),
@@ -493,69 +479,6 @@ fn kept_worktrees() -> Vec<(std::path::PathBuf, Value)> {
             Some((path, v))
         })
         .collect()
-}
-
-/// Why this worktree must stay, if it must: work in it that exists nowhere
-/// else.
-fn worktree_holds_work(w: &Value) -> Option<String> {
-    let path = w["path"].as_str().unwrap_or_default();
-    let repo = w["repo"].as_str().unwrap_or_default();
-    let branch = w["branch"].as_str().unwrap_or_default();
-    if std::path::Path::new(path).exists() {
-        match git(path, &["status", "--porcelain", "--untracked-files=all"]) {
-            Ok(out) if out.is_empty() => {}
-            Ok(out) => {
-                return Some(format!(
-                    "{} uncommitted change(s) in {path}",
-                    out.lines().count()
-                ))
-            }
-            Err(e) => return Some(format!("its state could not be read: {e}")),
-        }
-    }
-    // What must not be lost: the branch, and what the worktree has checked
-    // out (a worker may have committed on a detached HEAD or another branch
-    // of its own making).
-    let own = format!("refs/heads/{branch}");
-    let mut tips: Vec<String> = Vec::new();
-    if git(repo, &["show-ref", "--verify", "--quiet", &own]).is_ok() {
-        tips.push(own.clone());
-    }
-    if std::path::Path::new(path).exists() {
-        match git(path, &["rev-parse", "HEAD"]) {
-            Ok(head) if !head.is_empty() => tips.push(head),
-            Ok(_) => {}
-            Err(e) => return Some(format!("its checked-out commit could not be read: {e}")),
-        }
-    }
-    if tips.is_empty() {
-        return None;
-    }
-    let refs = match git(
-        repo,
-        &[
-            "for-each-ref",
-            "--format=%(refname)",
-            "refs/heads",
-            "refs/remotes",
-        ],
-    ) {
-        Ok(refs) => refs,
-        Err(e) => return Some(format!("its branches could not be read: {e}")),
-    };
-    let mut args = vec!["rev-list", "--count"];
-    args.extend(tips.iter().map(String::as_str));
-    args.push("--not");
-    args.extend(refs.lines().filter(|r| *r != own));
-    match git(repo, &args).map(|n| n.parse::<u64>()) {
-        Ok(Ok(0)) => None,
-        Ok(Ok(n)) => Some(format!(
-            "{n} commit(s) exist only in this worktree (branch {branch} or its checked-out commit): merge or push them first"
-        )),
-        _ => Some(format!(
-            "the commits of branch {branch} could not be counted"
-        )),
-    }
 }
 
 /// Removes a worktree `work` made and its branch. The caller checked that
@@ -644,7 +567,7 @@ fn clean(a: &Args) -> Result<Value, String> {
             }
             continue;
         }
-        if let Some(why) = worktree_holds_work(&w) {
+        if let Some(why) = deck_agent::worktrees::holds_work(&w, &git) {
             refused.insert(branch, json!(why));
             continue;
         }

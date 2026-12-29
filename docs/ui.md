@@ -266,6 +266,24 @@ kept), whole segments in every frame of a fill and of thousands of glitch
 frames, and the motion gates; `scripts/visual/behaviour.mjs` checks the same
 in the running app across Netrunner → fixture → Netrunner.
 
+## ShareBar, UsageChart
+
+Both belong to TELEMETRY (#153); their looks are in `src/telemetry.css`.
+
+`ShareBar` (`src/ui`) is a share of a whole: 20 segments, lit by QuotaBar's rule
+(`litSegments`), and the figure beside them. It has none of QuotaBar's colours
+and effects: a share warns of nothing.
+
+`UsageChart` (`src/components`) is a column for each day or week. How a column
+is built follows the theme's segment: `slant-segment` above 0 gives slanted
+blocks, a `mask-segment` gives brushed ones, neither gives a plain column. Its
+colours are `chart-fill`, `chart-empty` and `chart-mark`. The mark stands at the
+exact value, the lit blocks are whole. The active column differs by its full
+strength, a wider mark and the callout, not by colour alone. Nothing moves, so
+there is nothing for reduced motion to stop. The chart is one tab stop: arrows,
+Home and End walk the columns, Esc closes the callout, and each column says its
+figures in `aria-label`.
+
 ## Dialog
 
 `src/ui/Dialog.tsx`, rules in `src/ui/dialogRules.ts` (tested in `dialogRules.test.ts`). The
@@ -285,6 +303,7 @@ veil is the root and the box its first child, so mount it through
 | `keyStop` | `handled` (default), `all` | `all`: no key goes past the dialog; `handled`: only the keys it acted on |
 | `onEnter` | `(e) => boolean \| void` | Enter; return `false` to leave it alone (Shift+Enter, a checkbox) |
 | `onKey` | `(e) => boolean \| void` | other keys (arrows, digits); `true` when acted on |
+| (always) | | Tab goes round inside the box on top; on closing the focus returns to what had it before, unless something else took it (`holdFocus`, `src/ui/modalFocus.ts`; the palette and Deck Config use it too) |
 | `initialFocus`, `focus` | element getter; `now` (default), `select`, `next-tick` | where the keyboard starts |
 | `title`, `crumb` | text or elements | the heading and, after it, where it acts |
 | `hint`, `actions` | elements | footer: small text at the left, then the buttons; no `actions`, no footer |

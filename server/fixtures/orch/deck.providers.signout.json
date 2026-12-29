@@ -1,0 +1,75 @@
+{
+  "request": {
+    "method": "deck.providers.signout",
+    "params": {
+      "account": "codex:7a0c1d52-0000-4000-8000-000000000002"
+    }
+  },
+  "result": {
+    "accounts": [
+      {
+        "id": "claude:7a0c1d52-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "title": "one@example.com",
+        "plan": "max",
+        "active": true,
+        "signed_in": true,
+        "billing": "confirmed",
+        "billing_why": "extra usage: not known",
+        "limit": {
+          "is": "has_room"
+        },
+        "windows": [
+          {
+            "name": "5 h",
+            "used": 42.0,
+            "until_ms": 1798567200000
+          },
+          {
+            "name": "7 d",
+            "used": 61.5,
+            "until_ms": 1798819200000
+          }
+        ],
+        "at_ms": 1798560000000
+      },
+      {
+        "id": "codex:7a0c1d52-0000-4000-8000-000000000002",
+        "provider": "codex",
+        "title": "two@example.com",
+        "plan": "plus",
+        "active": false,
+        "signed_in": false,
+        "billing": "refused",
+        "billing_why": "bought credits go on after the plan's limit",
+        "limit": {
+          "is": "used_up",
+          "until_ms": 1798563600000
+        },
+        "windows": [
+          {
+            "name": "5 h",
+            "used": 100.0,
+            "until_ms": 1798563600000
+          }
+        ],
+        "at_ms": 1798560000000
+      },
+      {
+        "id": "demo:7a0c1d52-0000-4000-8000-000000000003",
+        "provider": "demo",
+        "title": "demo@example.com",
+        "plan": null,
+        "active": true,
+        "signed_in": false,
+        "billing": "unknown",
+        "billing_why": null,
+        "limit": {
+          "is": "not_known"
+        },
+        "windows": [],
+        "at_ms": 1798560000000
+      }
+    ]
+  }
+}

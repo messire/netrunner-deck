@@ -55,6 +55,8 @@ cargo test --manifest-path src-tauri/Cargo.toml
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
+`node scripts/check.mjs run fast|standard|visual|full` runs only what a change needs: [docs/testing.md](docs/testing.md).
+
 deck-server (from `server/`):
 
 ```powershell

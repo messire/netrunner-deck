@@ -1,0 +1,11 @@
+{
+  "request": {
+    "method": "deck.providers.signin.cancel",
+    "params": {
+      "job": "job-1"
+    }
+  },
+  "result": {
+    "ok": true
+  }
+}

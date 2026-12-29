@@ -19,6 +19,8 @@
 //!   chat, see `deck_server/agent_host.rs`);
 //! * `deck-server work ...` (in an agent's shell) opens other sessions on
 //!   the pane's own server and works with them (`deck_server/work.rs`);
+//! * `deck-server task|role|harness ...` (in an agent's shell): tasks that
+//!   outlive a session, roles, the harness index (ADR 0018), off by default;
 //! * `deck-server usage [--days N] [--by WHAT] [--json]` says what Claude
 //!   spent on this node (`deck_server/usage.rs`);
 //! * `deck-server bridge` carries Deck's API connections over stdin/stdout
@@ -59,6 +61,8 @@ mod events;
 mod guard_hook;
 use ghostty_vt as ghostty;
 mod handoff_runtime;
+#[path = "deck_server/harness.rs"]
+mod harness;
 mod input;
 mod integration;
 mod ipc;
@@ -82,12 +86,16 @@ mod raw_input;
 mod release_notes;
 mod render_prof;
 mod render_signal;
+#[path = "deck_server/role.rs"]
+mod role;
 mod selection;
 #[path = "deck_server/self_update.rs"]
 mod self_update;
 mod server;
 mod session;
 mod sound;
+#[path = "deck_server/task.rs"]
+mod task;
 mod terminal;
 mod terminal_notify;
 mod terminal_theme;
@@ -120,7 +128,7 @@ const INHERITED_HERDR_VARS: &[&str] = &[
 ];
 
 const USAGE: &str =
-    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct|usage] [--session NAME] [--foreground]";
+    "usage: deck-server [start|stop|status|update|bridge|agent|work|construct|task|role|harness|usage] [--session NAME] [--foreground]";
 
 /// What the command line asks for, after `--session` was taken out.
 #[derive(Debug, PartialEq, Eq)]
@@ -165,11 +173,7 @@ fn send_line(line: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
     let path = api::socket_path();
     #[cfg(windows)]
-    let stream = std::fs::OpenOptions::new()
-        .read(true)
-        .write(true)
-        .open(format!(r"\\.\pipe\{}", path.display()))
-        .ok()?;
+    let stream = bridge::open_pipe(&path.display().to_string()).ok()?;
     #[cfg(not(windows))]
     let stream = std::os::unix::net::UnixStream::connect(&path).ok()?;
     let mut writer = stream.try_clone().ok()?;
@@ -513,10 +517,21 @@ fn main() -> io::Result<()> {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(construct::run(&raw[2..]));
     }
-    // `deck-server usage ...`: what Claude spent on this node (ADR 0018).
+    // `deck-server usage ...`: what Claude spent on this node (ADR 0019).
     if raw.get(1).map(String::as_str) == Some("usage") {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(usage::run(&raw[2..]));
+    }
+    // Tasks, roles and the harness index (ADR 0018), in an agent's shell.
+    let asked = match raw.get(1).map(String::as_str) {
+        Some("task") => Some(task::run as fn(&[String]) -> i32),
+        Some("role") => Some(role::run as fn(&[String]) -> i32),
+        Some("harness") => Some(harness::run as fn(&[String]) -> i32),
+        _ => None,
+    };
+    if let Some(run) = asked {
+        config::set_app_dir_name(APP_DIR_NAME);
+        std::process::exit(run(&raw[2..]));
     }
     // `ssh host deck-server bridge` (Deck): no server state, only sockets.
     if raw.get(1).map(String::as_str) == Some("bridge") && raw.len() == 2 {

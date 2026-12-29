@@ -1,0 +1,79 @@
+{
+  "request": {
+    "method": "deck.task.effect",
+    "params": {
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "effect": "E2",
+      "done": true,
+      "proof": "acme/app#12"
+    }
+  },
+  "result": {
+    "task": {
+      "v": 1,
+      "id": "5b2f7c1e-0000-4000-8000-0000000000aa",
+      "rev": 13,
+      "title": "Login page",
+      "goal": "A user signs in with a password",
+      "limits": {
+        "minutes": 240,
+        "attempts": null,
+        "workers": null,
+        "tokens": null
+      },
+      "accept": [
+        "the tests pass"
+      ],
+      "cwd": "/work/acme",
+      "children": [],
+      "at": "running",
+      "created_ms": 1798560000000,
+      "moved_ms": 1798560000000,
+      "attempt": {
+        "n": 1,
+        "pane": "w1:p2",
+        "session": "5b2f7c1e-0000-4000-8000-000000000001",
+        "provider": "claude",
+        "since_ms": 1798560000000
+      },
+      "effects_open": [],
+      "effects": [
+        {
+          "id": "E1",
+          "kind": "push",
+          "target": {
+            "at": "ref",
+            "remote": "github.com/acme/app",
+            "name": "work/login"
+          },
+          "state": "done",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a1",
+          "tool": "Bash",
+          "digest": "c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3c3",
+          "at_ms": 1798560300000,
+          "ended_ms": 1798560301000,
+          "proof": null
+        },
+        {
+          "id": "E2",
+          "kind": "pr",
+          "target": {
+            "at": "head",
+            "repo": "acme/app",
+            "branch": "work/login"
+          },
+          "state": "done",
+          "attempt": "5b2f7c1e-0000-4000-8000-0000000000aa/a1",
+          "tool": "Bash",
+          "digest": "d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4d4",
+          "at_ms": 1798560320000,
+          "ended_ms": 1798560330000,
+          "proof": "acme/app#12"
+        }
+      ],
+      "reviews": [],
+      "switches": []
+    },
+    "children": []
+  }
+}

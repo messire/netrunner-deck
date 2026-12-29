@@ -15,7 +15,8 @@
  * Pure but for the book, which holds the list of every pane.
  */
 import { createSignal } from "solid-js";
-import { userText, type ChatItem } from "./transcript";
+import { userText, type ChatItem, type ReplyHead } from "./transcript";
+import { quoteHead, type LocalReply } from "./reports";
 import type { Echo } from "./agent";
 import { withAttachments } from "./attach";
 import { canBe, hasMarks } from "./elided";
@@ -46,8 +47,12 @@ export interface Pending {
   attached?: SentFile[];
   /** Turns of the user that were there when it was sent, or are another message's: none of them is this one. */
   seen?: string[];
-  /** It stands in place of an earlier message: which one, where the conversation goes back to, and the words before the user's own. */
-  edit?: { key: string; at: string | null; head?: string };
+  /** It stands in place of an earlier message: which one, where the conversation goes back to, and what that one answered. */
+  edit?: { key: string; at: string | null; reply?: ReplyHead };
+  /** The message of the chat it answers. */
+  reply?: LocalReply;
+  /** The session it was written for, when it answers or replaces something there: it goes to no other. */
+  session?: string;
 }
 /** The server process and the host (its epoch) of a chat, as far as they are known. */
 export interface Holder { server?: string; host?: string }
@@ -65,6 +70,9 @@ type Written = Pick<Pending, "text" | "images" | "attached">;
 /** Pure. The words that are sent for it. */
 const wordsOf = (m: Written): string => withAttachments(m.text, (m.attached ?? []).flatMap((a) => (a.path ? [a.path] : [])));
 
+/** Pure. The words before the user's own. (Read back from a message without words, a quote has no end of its own.) */
+const quoteOf = (m: Pick<Pending, "edit" | "reply">): string => (m.edit ? m.edit.reply ? `${m.edit.reply.head.trimEnd()}\n\n` : "" : m.reply ? quoteHead(m.reply) : "");
+
 /** Pure. A message as the server takes it. */
 export function bodyOf(m: Written): { text: string; images: { media_type: string; data: string }[] } {
   const images = m.images.map((src) => /^data:([^;,]+);base64,(.*)$/s.exec(src)).filter((x): x is RegExpExecArray => !!x).map((x) => ({ media_type: x[1], data: x[2] }));
@@ -72,8 +80,8 @@ export function bodyOf(m: Written): { text: string; images: { media_type: string
 }
 /** Pure. How it is sent, the first time or again: an edit stays one, and nothing of it is left behind. */
 export function requestOf(m: Pending): { method: "send" | "rewind"; params: Record<string, unknown> } {
-  const { text, images } = bodyOf(m), uuid = m.uuid ? { uuid: m.uuid } : {};
-  return m.edit ? { method: "rewind", params: { text: (m.edit.head ?? "") + text, images, at: m.edit.at ?? "", ...uuid } } : { method: "send", params: { text, images, ...uuid } };
+  const { text: words, images } = bodyOf(m), uuid = m.uuid ? { uuid: m.uuid } : {}, text = quoteOf(m) + words;
+  return m.edit ? { method: "rewind", params: { text, images, at: m.edit.at ?? "", ...uuid } } : { method: "send", params: { text, images, ...uuid } };
 }
 /**
  * Pure. The message on its way, the first time or again. It keeps its uuid:
@@ -95,9 +103,10 @@ const norm = (s: string) => s.replace(/\s+/g, " ").trim();
 /** Line by line, so that a message can be told from words inside another's line. */
 const lined = (s: string) => s.split("\n").map(norm).filter(Boolean).join("\n");
 
-/** All that is sent for it may read like. */
-const texts = (m: Pending) => [...new Set([m.text, wordsOf(m), (m.edit?.head ?? "") + m.text, (m.edit?.head ?? "") + wordsOf(m)])];
+/** All that is sent for it may read like: "Yes" and the answer "Yes" to something are two. */
+const texts = (m: Pending) => [...new Set([m.text, wordsOf(m)])].map((t) => quoteOf(m) + t);
 type User = Extract<ChatItem, { kind: "user" }>;
+const rawOf = (it: User) => (it.reply?.head ?? "") + it.text;
 const isNamed = (it: User, m: Pending) => !!m.uuid && (it.key === m.uuid || it.sent === m.uuid);
 /** It was there before, or is another message's. */
 const isOther = (it: User, m: Pending) => early(it.ts, m) || (m.edit && it.key === m.edit.key) || !!m.seen?.includes(it.key);
@@ -107,10 +116,10 @@ export function shows(it: ChatItem, m: Pending): boolean {
   if (it.kind !== "user") return false;
   if (isNamed(it, m)) return true;
   if (isOther(it, m)) return false;
-  // (A text left out has its file list, and what stood before an answer to a report, in it.)
-  if (hasMarks(it.text)) return texts(m).some((t) => canBe(it.text, t));
-  const a = norm(it.text);
-  if (!norm(m.text) && (a || it.images.length !== m.images.length || it.files.length !== m.files.length)) return false;
+  // (A text left out has its file list in it, and its quote unless that was read off its beginning.)
+  if (hasMarks(it.text)) return it.reply ? norm(it.reply.head) === norm(quoteOf(m)) && [m.text, wordsOf(m)].some((t) => canBe(it.text, t)) : texts(m).some((t) => canBe(it.text, t));
+  const a = norm(rawOf(it));
+  if (!norm(m.text) && (norm(it.text) || it.images.length !== m.images.length || it.files.length !== m.files.length)) return false;
   return texts(m).some((t) => a === norm(t));
 }
 
@@ -127,7 +136,7 @@ function together(list: Pending[], text: string): Pending[] {
   for (let i = 0; i < list.length; i++) {
     let sum = "";
     for (let j = i; j < list.length; j++) {
-      const t = lined(wordsOf(list[j]));
+      const t = lined(quoteOf(list[j]) + wordsOf(list[j]));
       if (!t) break;
       sum = sum ? `${sum}\n${t}` : t;
       if (sum === all) return list.slice(i, j + 1);
@@ -155,7 +164,7 @@ export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) =
   for (const m of list) {
     const it = users.find((u) => isNamed(u, m));
     // (It may have gone in together with others, under the uuid of one of them.)
-    if (it) for (const x of hasMarks(it.text) ? [m] : [m, ...withIt(list, m, it.text)]) is(it, x); else if (m.uuid && has(m.uuid)) there.add(m);
+    if (it) for (const x of hasMarks(it.text) ? [m] : [m, ...withIt(list, m, rawOf(it))]) is(it, x); else if (m.uuid && has(m.uuid)) there.add(m);
   }
   for (const m of list) {
     // (One that `claude` took is there, whatever its line is called.)
@@ -165,7 +174,7 @@ export function settle(list: Pending[], items: ChatItem[], has: (uuid: string) =
   for (const it of users) {
     if (used.has(it.key) || hasMarks(it.text)) continue;
     const left = list.filter((m) => !there.has(m) && !isOther(it, m));
-    const all = together(left, it.text);
+    const all = together(left, rawOf(it));
     if (all.length > 1 || all.every((m) => byWords(m, names))) for (const m of all) is(it, m);
     // `claude` took it, so where its lines stand is where it went.
     const lines = `\n${lined(it.text)}\n`;

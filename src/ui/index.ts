@@ -2,6 +2,7 @@ export { Button, IconButton, type ButtonVariant, type ControlSize } from "./Butt
 export { KeyButton } from "./KeyButton";
 export { Badge, Tag, type BadgeTone } from "./Tag";
 export { QuotaBar, quotaTier, type QuotaBarProps } from "./QuotaBar";
+export { ShareBar } from "./ShareBar";
 export { QuotaEnso, type QuotaEnsoProps } from "./QuotaEnso";
 export { Dialog, type DialogProps, type DialogSize, type DialogLayer, type DialogFooter } from "./Dialog";
 export { Notice, type NoticeTone } from "./Notice";
@@ -16,6 +17,7 @@ export { NodeSection, type NodeSectionKind } from "./NodeSection";
 export { listenOutsidePress } from "./outside";
 export { listenWindowKeys } from "./dialogRules";
 export { focusSoon } from "./focus";
+export { holdFocus } from "./modalFocus";
 export { TaskProgress } from "./TaskProgress";
 export { InlineEdit, type InlineEditBlur } from "./InlineEdit";
 export { RUN_MARK, RunMark } from "./RunMark";

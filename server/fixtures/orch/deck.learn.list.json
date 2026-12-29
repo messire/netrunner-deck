@@ -1,0 +1,55 @@
+{
+  "request": {
+    "method": "deck.learn.list",
+    "params": {}
+  },
+  "result": {
+    "items": [
+      {
+        "item": {
+          "v": 1,
+          "id": "stale-build-cache",
+          "kind": "learned",
+          "title": "A stale cache of the build",
+          "active": 1,
+          "last": 1,
+          "revision": 3,
+          "state": "validated",
+          "why": "tried on three cases",
+          "pinned": false,
+          "tombstone": false,
+          "uses": []
+        },
+        "signs": [
+          "the build says ENOENT",
+          "only after a branch change"
+        ],
+        "scope": "/work/acme",
+        "source": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "unseen_script": false
+      },
+      {
+        "item": {
+          "v": 1,
+          "id": "slow-tests",
+          "kind": "learned",
+          "title": "Slow tests",
+          "active": 0,
+          "last": 1,
+          "revision": 1,
+          "state": "draft",
+          "why": "no sandbox on this node",
+          "pinned": false,
+          "tombstone": false,
+          "uses": []
+        },
+        "signs": [
+          "the tests take an hour"
+        ],
+        "scope": null,
+        "source": "/work/notes",
+        "unseen_script": true
+      }
+    ]
+  }
+}

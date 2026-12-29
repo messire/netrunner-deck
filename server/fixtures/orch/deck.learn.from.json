@@ -1,0 +1,12 @@
+{
+  "request": {
+    "method": "deck.learn.from",
+    "params": {
+      "path": "/work/notes"
+    }
+  },
+  "result": {
+    "item": null,
+    "why": "nothing new in it"
+  }
+}

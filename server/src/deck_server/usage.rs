@@ -1,6 +1,6 @@
 //! `deck-server usage [--days N] [--by WHAT] [--task ID] [--json]`: what
 //! Claude spent on this node in the last N days (7), as the running server
-//! knows it (ADR 0018); with `--task`, on that task alone (its id is in
+//! knows it (ADR 0019); with `--task`, on that task alone (its id is in
 //! `--by task --json`): so two ways to do the same work are compared. WHAT: identity, provider, model, consumer, source, stage
 //! (the default), mark, task, session or agent.
 

@@ -6,7 +6,8 @@
  * open tab: Deck names the event, the server knows its session. Pure;
  * ChatView keeps the state and makes the calls.
  */
-import type { ChatItem, WorkerNote } from "./transcript";
+import type { Tree } from "./api";
+import type { ChatItem, WorkerNote, ReplyHead } from "./transcript";
 
 /** `offline`: the run is there but does not answer now (its host is starting, its link is down). */
 export type RunLife = "open" | "closed" | "offline";
@@ -104,11 +105,35 @@ export function actionsOf(r: Report | undefined): { reply: boolean; open: boolea
 }
 
 /**
+ * The runs of `owner`'s reports as the tree has them. Another value: one was closed (from its
+ * own tab too), restored, renamed or restarted, and the server is asked about them again.
+ */
+export function runsSeen(tree: Pick<Tree, "roles" | "panes" | "tabs">, owner: string, reports: Reports): string {
+  const runs = new Set([...(tree.roles ?? []).filter((r) => r.started_by === owner).map((r) => r.pane_id), ...Object.values(reports).map((r) => r.pane_id)]);
+  const panes = tree.panes.filter((x) => runs.has(x.pane_id));
+  const tabs = new Set(panes.map((x) => x.tab_id));
+  return JSON.stringify([panes.map((x) => [x.pane_id, x.label, x.agent_session?.value]), tree.tabs.filter((x) => tabs.has(x.tab_id)).map((x) => x.label)]);
+}
+
+export type RunDoing = "closing" | "restoring";
+/** By run: what was tried with it and why that failed. */
+export type RunFailures = Readonly<Record<string, { doing: RunDoing; why: string }>>;
+/**
+ * The failures that still hold after the server was asked again. With the link down only the
+ * answer may have been lost: a run that is closed (or open) after all has nothing to explain.
+ */
+export function stillFailed(failed: RunFailures, reports: Reports): RunFailures {
+  const state = new Map(Object.values(reports).map((r) => [r.run, r.state]));
+  const left = Object.entries(failed).filter(([run, f]) => state.get(run) !== (f.doing === "closing" ? "closed" : "open"));
+  return left.length === Object.keys(failed).length ? failed : Object.fromEntries(left);
+}
+
+/**
  * An answer being written: the report it answers and the words it quotes.
  * Bound to the event, so neither a rename nor another run of the same title
  * changes where it goes; the title shown is looked up while it is shown.
  */
-export interface ReplyDraft {
+export interface ReportReply {
   event: string;
   quote: string;
   /** The quoted words are the owner's own message about the report, not the report itself: sent along. */
@@ -119,8 +144,43 @@ export interface ReplyDraft {
   tried?: { id: string; body: string };
 }
 
+/**
+ * An answer to a message of the chat itself: an ordinary message to the same
+ * session, with the quote before it. The quote is taken at the click, so
+ * nothing that is loaded or said later changes it; `session` is where it goes
+ * and nowhere else.
+ */
+export interface LocalReply {
+  /** The message (`messageId`), to mark it in the chat. */
+  message: string;
+  session: string;
+  by: "user" | "assistant";
+  /** When it was written (ms; 0: not known). */
+  at: number;
+  quote: string;
+  /** Part of the message is not loaded yet (src/elided.ts): `quote` is only how it begins, and is not sent. */
+  raw?: string;
+  error?: string;
+}
+export type ReplyDraft = ReportReply | LocalReply;
+export const isLocal = (d: ReplyDraft | undefined): d is LocalReply => !!d && "message" in d;
+
+/** Words of the user or the agent that can be answered in their own chat. */
+export const quotable = (it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> =>
+  (it.kind === "user" || (it.kind === "assistant" && !it.summary)) && !!it.text.trim() && !it.text.startsWith("[Request interrupted by user");
+/** (The parts of one message around its tool calls have one key.) */
+export const messageId = (it: ChatItem): string => `${it.key}@${it.ts}`;
+
+/** What stands before the user's words in such an answer; `replyOf` (src/transcript.ts) reads it back. */
+export function quoteHead(d: Pick<LocalReply, "by" | "at" | "quote">): string {
+  const which = d.by === "assistant" ? "The user answers this earlier message of yours" : "The user refers to this earlier message of their own";
+  const lines = d.quote.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`).join("\n");
+  return `[deck:reply-to message by=${d.by}${d.at ? ` at=${new Date(d.at).toISOString()}` : ""}] ${which} in this conversation, quoted in full. The user's new message follows the quote:\n${lines}\n\n`;
+}
+export const headOfReply = (d: LocalReply): ReplyHead => ({ head: quoteHead(d), quote: d.quote, by: d.by, ...(d.at ? { at: d.at } : {}) });
+
 /** The id to send `body` with: the last try's own for the same answer, else a new one. */
-export function attemptOf(d: ReplyDraft, body: string, fresh: () => string): { id: string; body: string } {
+export function attemptOf(d: ReportReply, body: string, fresh: () => string): { id: string; body: string } {
   return d.tried?.body === body ? d.tried : { id: fresh(), body };
 }
 
@@ -136,9 +196,9 @@ export function withReply(all: ReplyDrafts, pane: string, d: ReplyDraft | null):
  * the answer stays bound with the reason. `sent` is what was tried: an
  * answer to another report started meanwhile is left alone.
  */
-export function afterReply(all: ReplyDrafts, pane: string, sent: ReplyDraft, error?: string): ReplyDrafts {
+export function afterReply(all: ReplyDrafts, pane: string, sent: ReportReply, error?: string): ReplyDrafts {
   const now = all[pane];
-  if (!now || now.event !== sent.event || now.quote !== sent.quote) return all;
+  if (!now || isLocal(now) || now.event !== sent.event || now.quote !== sent.quote) return all;
   return withReply(all, pane, error === undefined ? null : { ...now, tried: sent.tried, error });
 }
 

@@ -1,4 +1,4 @@
-# 0018. What Claude spends: collected by the server, one record a call
+# 0019. What Claude spends: collected by the server, one record a call
 
 Status: accepted (#129)
 

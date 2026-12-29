@@ -51,6 +51,8 @@ const FONT_WORDS = new Set(["serif", "sans-serif", "monospace", "cursive", "fant
 const ALLOWED: [file: RegExp, line: RegExp, why: string][] = [
   [/^styles\.css$/, /font:0\/0 a[;}]/,
     "the zero-size font hack on an empty decoration layer (account card / map frame): it never draws text"],
+  [/^components\/TerminalView\.tsx$/, /lineHeight: 1\.25/,
+    "the row height of xterm's character grid (terminal geometry, an xterm option)"],
 ];
 const allowed = (file: string, line: string) => ALLOWED.some(([f, l]) => f.test(file) && l.test(line));
 
@@ -71,6 +73,8 @@ const TYPE_ALLOWED: [file: RegExp, line: RegExp, decl: RegExp, why: string][] = 
   [/^styles\.css$/, /\.offline\{/, /^line-height:1\.2$/, "the offline banner's two-line wrap inside its frame"],
 ];
 const typeAllowed = (file: string, line: string, decl: string) => TYPE_ALLOWED.some(([f, l, d]) => f.test(file) && l.test(line) && d.test(decl));
+/** Type properties by the names a style object gives them. */
+const TYPE_KEYS: Readonly<Record<string, string>> = { fontSize: "font-size", "font-size": "font-size", lineHeight: "line-height", "line-height": "line-height", font: "font" };
 /** A literal type size or leading in a declaration: what a theme role should give. */
 export function typeLiteral(prop: string, value: string): boolean {
   const v = value.replace(/var\([^)]*\)/g, "V").trim();
@@ -220,11 +224,26 @@ export function checkTs(file: string, src: string, known: Set<string>): Finding[
     const whole = text.trim().toLowerCase();
     if (((attr && COLOUR_ATTR.test(attr)) || (key && (COLOUR_KEY.test(key) || COLOUR_PROP.test(key))) || prop) && named(whole)) add("named colour");
     if (key === "fontFamily" && fontFamilies("font-family", text).length) add("font literal");
+    const typed = key && TYPE_KEYS[key];
+    if (typed && typeLiteral(typed, text)) add("type literal");
     if (FALLBACK.test(text)) add("var() fallback");
     if (OLD_REF.test(text)) add("old short name");
     for (const m of text.matchAll(VAR_REF)) if (!known.has(m[1])) add(`unknown --${m[1]}`);
   }
+  // A number outside quotes: `lineHeight: 1.4` in a style object (not in a comment or a type).
+  for (const m of src.matchAll(/^(?!\s*(?:\/\/|\*)).*?["']?\b(fontSize|font-size|lineHeight|line-height)["']?\s*:\s*(\d*\.?\d+)(?=\s*[,}])/gm)) {
+    const line = src.slice(0, m.index + m[0].length).split("\n").length;
+    if (typeLiteral(TYPE_KEYS[m[1]], m[2]) && !allowed(file, lines[line - 1])) found.push({ file, line, what: "type literal", text: `${m[1]}:${m[2]}` });
+  }
   return found;
+}
+
+/** Px heights, paddings and gaps a screen's stylesheet gives a shared control itself (its place and width are the screen's). */
+export function controlMetrics(css: string): string[] {
+  return [...strip(css).matchAll(/([^{}]+)\{([^{}]*)\}/g)].flatMap(([, sel, body]) => {
+    const own = sel.split(",").filter((s) => /\.ui-(?:btn|mark|tag|key)(?![\w-])[^\s>+~]*$/.test(s.trim()));
+    return own.length ? [...body.matchAll(/(?:^|;)\s*(height|min-height|padding|gap)\s*:\s*([^;]*)/g)].filter(([, , v]) => /[1-9]\d*(?:\.\d+)?px/.test(v)).map(([, p, v]) => `${own.join(",").trim()} ${p}:${v}`) : [];
+  });
 }
 
 /** Custom properties a stylesheet or a screen defines for its own use (component variables). */
@@ -284,6 +303,10 @@ describe("the UI reads its look from the theme", () => {
     expect(bad).toEqual([]);
   });
 
+  it("no screen gives a shared control its own height, padding or gap", () => {
+    expect(Object.entries(css).filter(([f]) => f !== "ui/ui.css").flatMap(([f, c]) => controlMetrics(c).map((x) => `${f}: ${x}`))).toEqual([]);
+  });
+
   const cache = new Map<string, ReturnType<typeof values>>();
   const cssValues = (f: string) => { if (!cache.has(f)) cache.set(f, values(css[f])); return cache.get(f)!; };
   const lineCache = new Map<string, string[]>();
@@ -332,6 +355,22 @@ describe("the checks themselves", () => {
     expect(kinds(checkCss("t.css", ".a{font:var(--size-x)/1.4 var(--font-mono)}", new Set([...k, "size-x"])))).toEqual(["type literal"]);
     expect(kinds(checkTs("t.tsx", '<div style="font:11px var(--font-mono)" />', k))).toEqual(["type literal"]);
     expect(kinds(checkTs("t.tsx", '<div style="font-size:11px" />', k))).toEqual(["type literal"]);
+  });
+
+  it("catch a planted type size or leading in a style object", () => {
+    const one = (src: string) => kinds(checkTs("t.tsx", src, k));
+    expect(one('<i style={{ "font-size": "11px" }} />')).toEqual(["type literal"]);
+    expect(one('const s = { fontSize: "11px" };')).toEqual(["type literal"]);
+    expect(one('const s = { font: "600 11px var(--font-mono)" };')).toEqual(["type literal"]);
+    expect(one("<i style={{ lineHeight: 1.4 }} />")).toEqual(["type literal"]);
+    expect(one('<i style={{ "line-height": "1.4" }} />')).toEqual(["type literal"]);
+    expect(one('const s = { "font-size": "var(--font-mono)", lineHeight: 1, "line-height": "normal", width: "11px" };')).toEqual([]);
+  });
+
+  it("catch a planted control metric outside ui.css, not its place", () => {
+    expect(controlMetrics(".x .ui-btn{height:24px;margin:4px}")).toEqual([".x .ui-btn height:24px"]);
+    expect(controlMetrics(".x .ui-tag.on:hover,.y{padding:0 6px}")).toEqual([".x .ui-tag.on:hover padding:0 6px"]);
+    expect(controlMetrics(".x .ui-btn{margin-left:10px;width:80px;padding:0}.x:has(.ui-btn) .row{height:30px}.ui-btn-row{gap:6px}")).toEqual([]);
   });
 
   it("let type roles, resets and inheritance through", () => {

@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,7 +6,7 @@ import { parts, say, valueIn } from "../slack-common/slack.mjs";
 import { BLOCKED_MS, QUIET_MS, RETRIES_MS, chain, due, failed, message, pickMain, plain, taskOf } from "./tasks.mjs";
 import { Tasks } from "./store.mjs";
 
-vi.mock("node:fs", async (original) => { const fs = await original(); return { ...fs, ...Object.fromEntries(["readFileSync", "rmSync", "writeFileSync"].map((name) => [name, vi.fn(fs[name])])) }; });
+vi.mock("node:fs", async (original) => { const fs = await original(); return { ...fs, ...Object.fromEntries(["linkSync", "readFileSync", "rmSync", "writeFileSync"].map((name) => [name, vi.fn(fs[name])])) }; });
 
 const mention = { type: "app_mention", user: "U1", channel: "C1", ts: "1.2", text: "<@B> look at <https://x.io/a|x.io/a> &amp; tell" };
 
@@ -178,6 +178,53 @@ describe("the store", () => {
     expect(files()).toEqual([]);
     expect(tasks.reserve("C1-1.1.silent", { attempt: 1 })).toBe(true);
     expect(tasks.reserve("C1-1.1.silent", { attempt: 1 })).toBe(false);
+  });
+
+  it.each(["the disk is full", "a crash"])("a write cut off by %s hides nothing: the same again is taken once", (how) => {
+    const real = writeFileSync.getMockImplementation();
+    const cutOff = () => writeFileSync.mockImplementationOnce((path, text, opts) => {
+      real(path, text.slice(0, 9), opts);
+      // A crash clears nothing away.
+      if (how === "a crash") rmSync.mockImplementationOnce(() => {});
+      throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+    });
+    const task = { id: "C1-1.1", at: NOW, text: "x" };
+    cutOff();
+    expect(() => tasks.add(task)).toThrow("ENOSPC");
+    expect(ids()).toEqual([]);
+    const after = new Tasks(dir);
+    expect(after.add(task)).toBe(true);
+    expect(after.add(task)).toBe(false);
+    expect(ids(after)).toEqual(["C1-1.1"]);
+
+    cutOff();
+    expect(() => after.give("C1-1.1", { main: "m" })).toThrow("ENOSPC");
+    expect(after.open(NOW)[0].given).toBeNull();
+    expect(after.give("C1-1.1", { main: "m" })).toBe(true);
+    expect(after.give("C1-1.1", { main: "other" })).toBe(false);
+    expect(after.open(NOW)[0].given).toEqual({ main: "m" });
+    // What the crash left goes with time.
+    after.clean(NOW + 31 * DAY);
+    after.clean(Date.now() + 62 * DAY);
+    expect(files()).toEqual([]);
+  });
+
+  it("without hard links it is still created once, and a write that fails leaves nothing", () => {
+    const [link, write] = [linkSync, writeFileSync].map((f) => f.getMockImplementation());
+    linkSync.mockImplementation(() => { throw Object.assign(new Error("EPERM"), { code: "EPERM" }); });
+    try {
+      const task = { id: "C1-1.1", at: NOW, text: "x" };
+      writeFileSync.mockImplementationOnce(write).mockImplementationOnce((fd) => {
+        write(fd, "{");
+        throw Object.assign(new Error("ENOSPC"), { code: "ENOSPC", syscall: "write" });
+      });
+      expect(() => tasks.add(task)).toThrow("ENOSPC");
+      expect(files()).toEqual([]);
+      expect(tasks.add(task)).toBe(true);
+      expect(tasks.add(task)).toBe(false);
+      expect(ids()).toEqual(["C1-1.1"]);
+      expect(files()).toEqual(["C1-1.1.json"]);
+    } finally { linkSync.mockImplementation(link); }
   });
 
   it("goes on when another bridge clears away the same", () => {

@@ -43,6 +43,7 @@ const ALLOWED: &[&str] = &[
     "get",
     "history",
     "files",
+    "diff",
     "check",
     "create",
     "update",

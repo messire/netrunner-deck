@@ -22,6 +22,7 @@ pub const FEATURES: &[&str] = &[
     "migration",
     "postmortem",
     "backup",
+    "diff",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
@@ -737,6 +738,19 @@ pub(crate) mod tests {
             "permissions": { "network": true, "actions": [{ "kind": "github.review", "target": "acme/app" }] },
             "secrets": [{ "env": "GH_TOKEN", "from": "github", "for": ["act"] }],
         })
+    }
+
+    /// tools/bots-acceptance/accept.py makes its bots of these.
+    #[test]
+    fn the_bots_of_the_acceptance_are_valid() {
+        let text = include_str!("../../../../tools/bots-acceptance/bots.json");
+        let text = text.replace("@FOLDER", "/home/me/work");
+        let all: serde_json::Map<String, serde_json::Value> = serde_json::from_str(&text).unwrap();
+        for (name, spec) in all {
+            let old = name.starts_with("old-");
+            let spec = Spec::parse(spec).unwrap_or_else(|e| panic!("{name}: {e}"));
+            assert_eq!(spec.contract == 1, old, "{name}");
+        }
     }
 
     fn refused(change: impl FnOnce(&mut serde_json::Value)) -> String {

@@ -220,8 +220,9 @@ Deck (Tauri: Rust + Solid)
 
 ## Сборка и CI
 
-- `build.yml` (push в main, PR): typecheck, vitest, `cargo fmt/clippy/test` для `src-tauri`,
-  сборка Windows без updater.
+- `build.yml` (push в main, PR): typecheck, vitest, `cargo fmt/clippy/test` для `src-tauri` и крейтов сервера,
+  `cargo check` deck-server, сборка Windows без updater; `required` зелёный, только если всё это прошло. На push в stage —
+  только `neutral`. Что запускать локально: [testing.md](testing.md).
 - `release.yml` (тег `v*`): подписанный NSIS-инсталлятор с deck-server внутри, сборки deck-server,
   `latest.json` и `deck-server.json`; копия манифестов самого нового релиза — в релизе `preview`.
 - `deck-server.yml` (push в main по `server/**`): статические Linux-сборки и Windows-сборка в

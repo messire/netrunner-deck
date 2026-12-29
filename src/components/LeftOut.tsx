@@ -1,5 +1,6 @@
 import { For, Show, createContext, createSignal, onCleanup, onMount, useContext, type JSX } from "solid-js";
 import { sizeLabel } from "../attach";
+import { isAnswer } from "../transcript";
 import { hasMarks, pictureType, piecesOf, type Elided } from "../elided";
 import { wording } from "../lexicon/copy";
 import { Button } from "../ui";
@@ -15,6 +16,8 @@ export interface Parts {
   text: (e: Elided) => Promise<string>;
   /** An URL for the picture whose base64 stands there. */
   picture: (e: Elided, type?: string) => Promise<string>;
+  /** Draws `change`, which nobody asked for, without moving what is read; `at`: where it stands. */
+  grow: (at: Element | undefined, change: () => void) => void;
   /** Puts the line itself in place of its stub. */
   line: (e: Elided) => Promise<void>;
 }
@@ -22,7 +25,7 @@ const Ctx = createContext<Parts>();
 export const PartsProvider = Ctx.Provider;
 
 /** So much of a loaded text is drawn; the whole of a huge one would stop the window. */
-const MOST = 200_000;
+export const MOST = 200_000;
 
 /** One text left out. `draw`: how the text around it is drawn. */
 function LongText(p: { e: Elided; draw?: (text: string) => JSX.Element }) {
@@ -30,21 +33,25 @@ function LongText(p: { e: Elided; draw?: (text: string) => JSX.Element }) {
   const [text, setText] = createSignal(parts?.known(p.e));
   const [state, setState] = createSignal<"" | "loading" | "failed">("");
   const [why, setWhy] = createSignal("");
-  const load = async () => {
+  // The user's words stand behind the quote: they are not left behind a button.
+  const auto = p.e.kind === "text" && !p.e.skip && isAnswer(p.e.head ?? "");
+  let stub: HTMLSpanElement | undefined;
+  onMount(() => { if (auto && text() === undefined) void load(true); });
+  const load = async (unasked = false) => {
     if (!parts || state() === "loading") return;
     setState("loading");
     try {
-      if (p.e.kind === "line") await parts.line(p.e); else setText(await parts.text(p.e));
+      if (p.e.kind === "line") await parts.line(p.e); else { const t = await parts.text(p.e); if (unasked) parts.grow(stub, () => setText(t)); else setText(t); }
       setState("");
     } catch (e) { setWhy(String(e)); setState("failed"); }
   };
   /** (What was read off its beginning already stands elsewhere.) */
-  const shown = () => { const all = text()!.slice(p.e.skip ?? 0); return all.length > MOST ? `${all.slice(0, MOST)}…` : all; };
+  const shown = () => { const all = text()!.slice(p.e.skip ?? 0); return !auto && all.length > MOST ? `${all.slice(0, MOST)}…` : all; };
   const label = () => (p.e.kind === "line" ? wording.comms.leftOut.line : wording.comms.leftOut.text)(sizeLabel(p.e.bytes));
   return (
     <Show when={text() === undefined} fallback={(p.draw ?? ((t) => t))(shown())}>
       <Show when={p.e.head}>{(head) => (p.draw ?? ((t) => t))(`${head()}…`)}</Show>
-      <span class={`left-out${state() === "failed" ? " bad" : ""}`}>
+      <span ref={stub} class={`left-out${state() === "failed" ? " bad" : ""}`}>
         <Button size="compact" variant="quiet" icon="▸" disabled={state() === "loading"} title={wording.comms.leftOut.hint} onClick={() => void load()}>{label()}</Button>
         <Show when={state()}><span class="why" title={why()}>{state() === "loading" ? wording.comms.leftOut.loading : wording.comms.leftOut.failed(why())}</span></Show>
       </span>

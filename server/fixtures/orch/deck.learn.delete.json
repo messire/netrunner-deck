@@ -1,0 +1,36 @@
+{
+  "request": {
+    "method": "deck.learn.delete",
+    "params": {
+      "id": "slow-tests",
+      "revision": 1
+    }
+  },
+  "result": {
+    "items": [
+      {
+        "item": {
+          "v": 1,
+          "id": "stale-build-cache",
+          "kind": "learned",
+          "title": "A stale cache of the build",
+          "active": 1,
+          "last": 1,
+          "revision": 3,
+          "state": "validated",
+          "why": "tried on three cases",
+          "pinned": false,
+          "tombstone": false,
+          "uses": []
+        },
+        "signs": [
+          "the build says ENOENT",
+          "only after a branch change"
+        ],
+        "scope": "/work/acme",
+        "source": "5b2f7c1e-0000-4000-8000-0000000000aa",
+        "unseen_script": false
+      }
+    ]
+  }
+}

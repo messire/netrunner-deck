@@ -24,7 +24,7 @@ use crate::schedule;
 use crate::settings::Settings;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
-use crate::{backup, hold, life, load, migrate, place, postmortem, queue};
+use crate::{backup, diff, hold, life, load, migrate, place, postmortem, queue};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -2215,7 +2215,7 @@ impl Engine {
             return answer;
         }
         let id = text(params, "id")?;
-        if !matches!(method, "get" | "history" | "files") && life::holds(self, id) {
+        if !matches!(method, "get" | "history" | "files" | "diff") && life::holds(self, id) {
             return Err(life::refusal(self, id));
         }
         match method {
@@ -2254,6 +2254,24 @@ impl Engine {
                         .map_or(b.meta.version, |v| v as u32);
                     json!({ "version": v, "files": b.files(v), "spec": b.spec_of(v).ok() })
                 })
+            }
+            // `from` to `version`; without them, from the running one to the newest.
+            "diff" => {
+                return self.read(id, |b| {
+                    let named = |k: &str| params.get(k).and_then(Value::as_u64).map(|v| v as u32);
+                    let to = named("version").unwrap_or(b.meta.last_version);
+                    let before = || b.versions().into_iter().rfind(|v| *v < to);
+                    let from = named("from")
+                        .or((b.meta.version != to).then_some(b.meta.version))
+                        .or_else(before)
+                        .ok_or(("not_found", format!("there is no version before {to}")))?;
+                    let spec = |v| b.spec_of(v).map_err(|e| ("not_found", e));
+                    let (old, new) = (json!(spec(from)?), json!(spec(to)?));
+                    Ok(json!({
+                        "from": from, "version": to,
+                        "files": diff::files(&b.files(from), &b.files(to)), "spec": diff::fields(&old, &new),
+                    }))
+                })?
             }
             _ => {}
         }

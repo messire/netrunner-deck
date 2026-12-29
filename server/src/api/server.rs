@@ -417,6 +417,9 @@ fn handle_connection_with_stop(
     if let Some(response) = crate::api::usage::handle(line) {
         return write_text_line_allow_disconnect(&mut stream, &response);
     }
+    if let Some(response) = crate::api::opt_in::handle(line) {
+        return write_text_line_allow_disconnect(&mut stream, &response);
+    }
     if let Some(response) = crate::api::transcript::handle(line) {
         return write_text_line_allow_disconnect(&mut stream, &response);
     }
