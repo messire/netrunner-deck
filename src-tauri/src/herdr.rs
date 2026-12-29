@@ -315,15 +315,26 @@ pub fn call_with(endpoint: &Endpoint, method: &str, params: Value, how: How) -> 
     call_once(endpoint, need, params)
 }
 
-/// The connection of the `first` try was ended. The answer may have come all the
-/// same, or the server is still at it: then `first` says that nobody knows.
+/// What a server says of a command that may have been done before.
+const NOBODY_KNOWS: [&str; 3] = [
+    "it is being done already",
+    "the server was started again since",
+    "it was made too many commands ago",
+];
+
+/// The connection of the `first` try was ended; its answer may have come all the
+/// same. Else the command may be done, and only a server that knows it can say
+/// more: if the second try fails otherwise, `first` stands, so it is asked about.
 fn sent_again(first: Result<Value>, again: impl FnOnce() -> Result<Value>) -> Result<Value> {
     if matches!(first, Ok(_) | Err(HerdrError::Api { .. })) {
         return first;
     }
     match again() {
-        Err(HerdrError::Api { message, .. }) if message == "it is being done already" => first,
-        second => second,
+        Ok(reply) => Ok(reply),
+        Err(HerdrError::Api { method, message }) if !NOBODY_KNOWS.contains(&message.as_str()) => {
+            Err(HerdrError::Api { method, message })
+        }
+        Err(_) => first,
     }
 }
 
@@ -590,8 +601,19 @@ mod tests {
         ));
         assert_eq!(sent_again(lost(), || Ok(json!(2))).unwrap(), json!(2));
         // Its outcome is not known yet, which is not a refusal.
-        let running = sent_again(lost(), || api("it is being done already"));
-        assert!(matches!(running, Err(HerdrError::Io(_))));
+        for message in NOBODY_KNOWS {
+            let unknown = sent_again(lost(), || api(message));
+            assert!(matches!(unknown, Err(HerdrError::Io(_))), "{message}");
+        }
+        // Nor when the second one did not even get there.
+        let no_way = sent_again(lost(), || {
+            Err(HerdrError::Connect {
+                path: "m".into(),
+                source: std::io::ErrorKind::ConnectionRefused.into(),
+                hint: "",
+            })
+        });
+        assert!(matches!(no_way, Err(HerdrError::Io(_))));
         let refused = sent_again(lost(), || api("not open"));
         assert!(matches!(refused, Err(HerdrError::Api { .. })));
     }
