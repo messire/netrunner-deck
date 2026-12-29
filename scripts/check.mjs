@@ -81,7 +81,12 @@ export function commandOf(c, root) {
     return { packages: true, steps: [vitest(args)], otherwise: c.all || !related.length ? undefined : [vitest(["run", ...READERS[0].tests])] };
   }
   if (c.id === "bench check") return process.platform === "linux" ? { steps: [cargo(["check", "--manifest-path", "tools/sync-bench/client/Cargo.toml"], 20 * MIN, { compile: true })] } : { skip: "Linux only" };
-  if (c.id === "server check") return process.env.ZIG || onPath("zig") ? { steps: [cargo(["check", "--locked", "--bin", "deck-server"], 40 * MIN, { cwd: "server", compile: true })] } : { absent: "Zig 0.16 is not here: put it on PATH or set ZIG" };
+  if (c.id.startsWith("server ") && !process.env.ZIG && !onPath("zig")) return { absent: "Zig 0.16 is not here: put it on PATH or set ZIG" };
+  if (c.id === "server check") return { steps: [cargo(["check", "--locked", "--bin", "deck-server"], 40 * MIN, { cwd: "server", compile: true })] };
+  if (c.id === "server test") {
+    const test = ["test", "--locked", "-p", "deck-server", "--test", "tasks"], cwd = "server";
+    return { steps: [cargo(["build", "--locked", "-p", "deck-agent", "--example", "fake_agent"], 30 * MIN, { cwd, compile: true }), cargo([...test, "--no-run"], 40 * MIN, { cwd, compile: true }), cargo([...test, "--", "--test-threads=1"], 15 * MIN, { cwd, tests: "cargo" })] };
+  }
   const [name, step] = c.id.split(" ");
   const own = CRATES.includes(name);
   const where = own ? ["-p", name] : ["--manifest-path", "src-tauri/Cargo.toml"], cwd = own ? "server" : undefined;

@@ -64,6 +64,9 @@ const WIRE_TESTS = ["node", "nodeStore", "pages", "pending", "newsTeller", "live
 /** What only the bench shows: the wire, and what survives a cut or a restart. */
 const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|handover)\.rs$|^server\/src\/deck_server\/agent_host\.rs$|^tools\/sync-bench\//;
 
+/** What server/tests/tasks.rs goes through: a task's chat, its host and its program, on a real deck-server. */
+const TASKS = /^server\/tests\/|^server\/src\/(deck_server\/agent_host\.rs|api\/(agent|task|policy|providers)(\.rs|\/))|^server\/crates\/(deck-work\/src\/|deck-agent\/(src\/provider\/|examples\/))/;
+
 /** Files every check rests on. */
 const EVERYTHING = /^(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|index\.html|rust-toolchain\.toml|\.github\/.*|scripts\/check(\.mjs|\/.*)|(server|src-tauri)\/(Cargo\.(toml|lock)|build\.rs|clippy\.toml|rust-toolchain\.toml)|server\/crates\/[^/]+\/(Cargo\.toml|build\.rs))$/;
 const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|scripts\/visual\/README\.md|tools\/.*\.md)$/;
@@ -133,6 +136,7 @@ export function select(mode, changes, tests) {
     add("ui", why, { all: true });
     for (const p of ["tauri", ...CRATES]) for (const step of ["fmt", "clippy", "test"]) add(`${p} ${step}`, why, step === "test" ? { all: true } : {});
     add("server check", why);
+    add("server test", why);
     add("bench check", why);
   };
   const cargo = (p, why) => {
@@ -152,7 +156,7 @@ export function select(mode, changes, tests) {
 
   for (const { path: f, deleted } of changes) {
     if (WIRE.test(f) || BENCH.test(f)) open.add(`tools/sync-bench: ${f} changed; the bench is started by hand (Linux and root, or WSL; ip, sshd): tools/sync-bench/README.md`);
-    if (/^server\/(src|build\.rs|tests)\b/.test(f)) open.add("the tests inside server/src do not build in this fork and are run by nobody; they need Linux and Zig (docs/testing.md)");
+    if (/^server\/(src|build\.rs)\b/.test(f)) open.add("the tests inside server/src do not build in this fork and are run by nobody; they need Linux and Zig (docs/testing.md)");
     if (/^server\/crates\/ghostty-vt\//.test(f)) open.add("the tests of server/crates/ghostty-vt are run by nobody, only cargo check; they need Zig (docs/testing.md)");
     if (/^server\/src\/integration\/assets\/.*\.test\.ts$/.test(f)) open.add(`${f} is run by nobody`);
     if (/\.(png|webp|jpe?g|ico|gif)$/.test(f)) open.add(`look at the picture ${f}`);
@@ -196,6 +200,10 @@ export function select(mode, changes, tests) {
     if (WIRE.test(f)) {
       if (fast) left.add("the other side of the node protocol: standard");
       else { ui(WIRE_TESTS.filter((t) => tests.includes(t)), `${f}: node protocol`); for (const p of ["deck-agent", "tauri", "server", "bench"]) cargo(p, `${f}: node protocol`); }
+    }
+    if (TASKS.test(f)) {
+      if (fast) left.add("server test: standard");
+      else add("server test", `${f}: tasks change hands through it`);
     }
     const packages = packagesOf(f);
     if (packages.length) {

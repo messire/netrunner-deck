@@ -760,7 +760,7 @@ fn answer(
             let after = params.get("after_seq").and_then(Value::as_u64);
             return subscribe(&id, &pane, epoch.as_deref(), after, &mut stream, running);
         }
-        ("attempt", Some(pane)) => hands::attempt(&pane),
+        ("attempt", Some(pane)) => hands::attempt(&pane, &params["chosen"]),
         (
             "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart",
             Some(pane),
@@ -1678,20 +1678,31 @@ pub(crate) fn restart_all() {
     }
 }
 
+/// Whether the chat in `pane` is asked before the login changes. `bound`: the
+/// panes that a rule may bind; `None`: any. `Err`: it is, and cannot be.
+fn is_asked(bound: Option<&[String]>, pane: &str, current: bool) -> Result<bool, String> {
+    if bound.is_some_and(|b| b.iter().all(|p| p != pane)) {
+        return Ok(false);
+    }
+    current.then_some(true).ok_or_else(|| "a chat is still on the version before, and cannot be asked whether it may go on under another account".into())
+}
+
 /// The machine's login is about to become `account`: every program that may not
 /// go on there ends first. `Err`: one cannot be asked, and the login stays.
 fn login_changes(account: &str) -> Result<(), String> {
     // (The accounts are locked: nothing here asks for them.)
-    if crate::api::policy::book(None).off() && !crate::api::task::on() {
-        return Ok(());
-    }
+    // Without a policy only a task may have rules.
+    let bound = match crate::api::policy::book(None).off() {
+        true => Some(crate::api::task::panes()?),
+        false => None,
+    };
     let mut panes = Vec::new();
     for (pane, agent) in registry().iter_mut() {
         if !agent.is_claudes() || !agent.host_connected {
             continue;
         }
-        if !agent.host_current {
-            return Err("a chat is still on the version before, and cannot be asked whether it may go on under another account".into());
+        if !is_asked(bound.as_deref(), pane, agent.host_current)? {
+            continue;
         }
         agent.asked = None;
         let account = account.to_string();
@@ -2553,4 +2564,18 @@ fn subscribe(
         }
     }
     closed_is_fine(result)
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::is_asked;
+
+    #[test]
+    fn an_old_chat_holds_the_login_only_where_a_rule_may_bind_it() {
+        let works = ["p-1".to_string()];
+        assert_eq!(is_asked(Some(&works), "p-2", false), Ok(false));
+        assert_eq!(is_asked(Some(&works), "p-1", true), Ok(true));
+        assert!(is_asked(Some(&works), "p-1", false).is_err());
+        assert!(is_asked(None, "p-2", false).is_err(), "with a policy");
+    }
 }

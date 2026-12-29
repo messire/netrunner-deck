@@ -11,7 +11,7 @@ them still works by hand.
 | `fast` | after a finished edit | the nearest tests of what changed |
 | `standard` | before handing over for review, after its fixes, before a push | everything that imports, reads or is built with what changed, typecheck, fmt, clippy, `neutral` |
 | `visual` | besides, when the interface changed | behaviour and pictures of the touched screens beside those of the base; for shared parts all screens, and a sample of them in every look |
-| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client |
+| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client, the end tests of tasks (`server/tests/tasks.rs`: a real deck-server with the provider `demo`) |
 
 The base is where the branch left `origin/stage` (`--base REF` for another). Edits that are not committed and new files count. A path no rule knows takes
 the whole profile of its folder, or everything. Selection rules: `scripts/check/select.mjs`; a test compares them with the sources.
@@ -25,7 +25,7 @@ is kept in the git folder for all worktrees and used again only for the same fil
 - `tools/sync-bench`: for the node protocol and what lives through a cut or a restart (ADR 0017). Started by hand, on Linux as root or in WSL, with ip and sshd.
 - `tools/usage-scenarios`: what fixed pieces of work cost, before and after a saving (ADR 0019). Started by hand, on Linux or in WSL.
 - The tests inside `server/src`: they came with the fork and do not build in it (fixtures and the client were left out). They would need Linux and Zig. Changes there
-  are covered by `cargo check` and by the tests of the crates only.
+  are covered by `cargo check`, by the tests of the crates and by `server/tests/tasks.rs` only.
 - The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server only.
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 

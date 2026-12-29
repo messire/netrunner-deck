@@ -6,7 +6,8 @@
 //!
 //! If the server cannot be reached the same rules are read from this
 //! machine's `guards.json` and applied without the lock. A server that is there
-//! and says nothing in time: only what reads goes on. The hook never
+//! and says nothing in time counts as away too, unless there is a policy or
+//! this is a task's attempt or a bot's run: then only what reads goes on. The hook never
 //! fails the call by itself: a broken input lets it pass. A bot's call that
 //! needs the user is refused then, and written down for the engine of the
 //! bots (`deck_constructs::hold::spool`). What `policy.json` limits, and what a
@@ -112,6 +113,14 @@ fn spool(pane: Option<String>, call: &Value, input: &Value, asks: &guard::Verdic
     true
 }
 
+/// A server that is there and silent: the call does not run where only it knows
+/// what limits it. Else it counts as one that is away.
+fn stops(silent: bool, limited: impl Fn() -> bool, tool: &str) -> Option<guard::Verdict> {
+    (silent && limited())
+        .then(|| guard::unanswered(tool))
+        .flatten()
+}
+
 /// `deck-server guard`; returns the exit code (always 0).
 pub(crate) fn run() -> i32 {
     let mut raw = String::new();
@@ -135,7 +144,11 @@ pub(crate) fn run() -> i32 {
         .filter(|p| !p.is_empty());
     let run = deck_constructs::runs::here();
     let asked = ask_server(pane.as_deref(), run.as_ref(), &call);
-    if let Some(no) = asked.is_err().then(|| guard::unanswered(tool)).flatten() {
+    let limited = || {
+        let policy = !crate::api::policy::book(None).off();
+        policy || attempt_mark().is_some() || run.is_some()
+    };
+    if let Some(no) = stops(asked.is_err(), limited, tool) {
         println!("{}", guard::hook_output(&no).unwrap_or_default());
         return 0;
     }
@@ -188,4 +201,21 @@ pub(crate) fn run() -> i32 {
         println!("{out}");
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_silent_server_stops_only_what_is_limited() {
+        assert_eq!(stops(true, || false, "Bash"), None, "as ever");
+        assert_eq!(
+            stops(false, || true, "Bash"),
+            None,
+            "it answered or is away"
+        );
+        assert!(stops(true, || true, "Bash").is_some());
+        assert_eq!(stops(true, || true, "Read"), None);
+    }
 }

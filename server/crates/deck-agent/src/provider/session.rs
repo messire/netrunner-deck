@@ -116,7 +116,8 @@ impl Log {
             model: init["model"].as_str().map(str::to_string),
         };
         let before = self::head(&self.dir, &self.session);
-        if before.as_ref().is_some_and(|b| b.native == head.native) {
+        let same = |b: &SessionHead| (&b.native, &b.account) == (&head.native, &head.account);
+        if before.as_ref().is_some_and(same) {
             return Ok(());
         }
         fs::create_dir_all(&self.dir)?;
@@ -236,6 +237,13 @@ mod tests {
         let echo = json!({ "type": "user", "uuid": "u-1", "isReplay": true,
             "message": { "role": "user", "content": "hi" } });
         log.row(echo, NOW).unwrap();
+        // On which account it is goes with it, and what was said stays.
+        log.open(DEMO, "s-1", Path::new("/work"), Some("demo:a"));
+        log.row(init.clone(), NOW).unwrap();
+        assert_eq!(
+            head(&dir, "s-1").unwrap().account.as_deref(),
+            Some("demo:a")
+        );
         let shown = log.row(said("done"), NOW).unwrap();
         for passing in ["stream_event", "result", "rate_limit_event"] {
             log.row(json!({ "type": passing }), NOW).unwrap();
