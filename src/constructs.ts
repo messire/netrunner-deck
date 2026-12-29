@@ -435,3 +435,11 @@ export function parseDoubt(json: string | null): Doubt | null {
 
 export const newConstructText = (wish: string) =>
   `${wish.trim()}\n\n(From the window of the bots. Hand it to one worker, the wish word for word; it begins with \`deck-server construct help\` and decides by that alone.)`;
+
+/** Pure. The bot a link in a chat leads to (`#construct/ID`, docs/constructs.md), else `null`. */
+export const linkedBot = (href: string): string | null => /^#construct\/([\w.-]+)$/.exec(href)?.[1] ?? null;
+/** Pure. Its card: on the node of that chat, else wherever it is now (a bot keeps its id when it moves). */
+export const cardOf = (bot: string, all: Placed[], node: string | null): Placed | undefined => {
+  const its = all.filter((x) => x.bot.id === bot && !x.bot.chat);
+  return its.find((x) => x.node.id === node) ?? its.find((x) => !x.bot.leaving) ?? its[0];
+};

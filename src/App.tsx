@@ -47,7 +47,7 @@ import SideDock from "./components/SideDock";
 import Constructs, { MoveBox, type MainChat } from "./components/Constructs";
 import { createConstructs } from "./constructStore";
 import { news, noteOf } from "./decisions";
-import { STRIP, adoptDock, daemonsWidth, dock, liesOver } from "./dock";
+import { STRIP, adoptDock, daemonsWidth, dock, liesOver, setDock } from "./dock";
 import NewRepoBox, { type KnownRepo } from "./components/NewRepoBox";
 import NewWorktreeBox from "./components/NewWorktreeBox";
 import HarnessView from "./components/HarnessView";
@@ -64,6 +64,7 @@ import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
 import { createOnce } from "./once";
+import { cardOf, linkedBot, placed } from "./constructs";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
@@ -752,6 +753,15 @@ export default function App() {
       await bots.move(id, from, to);
     },
   });
+  /** The bot whose card a link in a chat asked for; CONSTRUCTS opens it. */
+  const [askedBot, setAskedBot] = createSignal<string | null>(null);
+  const showBot = (id: string) => {
+    const pane = currentPane(), x = cardOf(id, placed(bots.nodes()), pane && serverOf(pane));
+    if (!x) { showError(wording.constructs.strayed.gone(id)); return; }
+    setView("deck");
+    setDock({ ...dock(), open: "constructs" });
+    setAskedBot(x.id);
+  };
   const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => (
     { pane: r.pane_id, name: paneName(fullIndex(), r.pane_id) || r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" }
   )));
@@ -1148,7 +1158,9 @@ export default function App() {
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
-    if (/^https?:\/\//i.test(href)) api.openExternal(href).catch((er) => showError(String(er)));
+    const bot = linkedBot(href);
+    if (bot) showBot(bot);
+    else if (/^https?:\/\//i.test(href)) api.openExternal(href).catch((er) => showError(String(er)));
   };
   onMount(() => { document.addEventListener("click", onLinkClick, true); onCleanup(() => document.removeEventListener("click", onLinkClick, true)); });
 
@@ -1508,7 +1520,7 @@ export default function App() {
         <Show when={offline() && connected().length ? offline() : null}>{(m) => <div class="offline">◇ {wording.title.allOffline(connected().length > 1)} — {m()}</div>}</Show>
       </main>
       <SideDock width={hacksWidthRaw()} over={dockOver()} notes={{ quickhacks: { count: hackSources().reduce((n, s) => n + s.data.hacks.length, 0) }, constructs: noteOf(bots.nodes()) }}>{(tab) => (
-      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
+      <Show when={tab === "quickhacks"} fallback={<Constructs store={bots} asked={askedBot()} onAsked={() => setAskedBot(null)} mains={mainChats()} onOpenPane={selectPane} hasPane={(id) => treeIndex().panes.has(id)} onMenu={(e, title, items) => { e.stopPropagation(); setMenu({ x: e.clientX, y: e.clientY, title, items }); }}
         onNewMain={() => { const t = targetServer(); if (t !== null) newMain(t); else showError(wording.errors.noLinks); }}
         onSend={async (pane, text) => { await api.command(pane, "send", { text }); selectPane(pane); }} />}>
       <QuickHacks hacks={hacksSaved()?.hacks ?? []} sources={hackSources()}

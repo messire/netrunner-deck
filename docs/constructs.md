@@ -55,6 +55,7 @@ The same steps whether the wish came from a chat or from the window of the bots.
    not do its work (a whole Claude Code): wait for the first round, read `construct history ID`, and look at the target itself, whether what was accepted is true.
    Not so: `stop`, repair, try again.
    Only then, with `"state": "active"`, tell the user: name, node, period, how long it lives, what it may write where.
+   Write the name as a link to its card, which Deck opens: `[NAME](#construct/ID)`. A worker gives the link to its MAIN, and MAIN to the user.
    A bot that failed its trial is not started; leave it stopped or delete it.
 
 **Questions.** Period, model, limits, programs, names: decide yourself and say what you took. Ask the user only at a border of safety (more
