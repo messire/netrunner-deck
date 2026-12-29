@@ -852,7 +852,7 @@ impl Host {
             n,
             ..Attempt::default()
         };
-        let data = self.socket.parent().map(Into::into).unwrap_or_default();
+        let data = self.socket.with_file_name("");
         // (The tree of the one before goes here: nothing of it runs any more.)
         *work = Some(Work {
             task: task.into(),
@@ -1649,10 +1649,10 @@ fn hold_login() -> io::Result<std::fs::File> {
 fn login_id(provider: &str) -> Option<String> {
     let login = match provider {
         CLAUDE => return deck_accounts::machine::login_account(),
-        provider::DEMO => provider::demo::LOGIN.into(),
+        provider::DEMO => provider::demo::LOGIN,
         _ => return None,
     };
-    account_id(provider, &login)
+    account_id(provider, login)
 }
 
 fn write_all_lines(pipe: &mut ChildStdin, lines: &[String]) -> io::Result<()> {

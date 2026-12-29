@@ -486,7 +486,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
     };
     let works = |t: &Task| {
         let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
-        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
+        let open = !t.at.over() && t.at != deck_work::task::At::Starting && !a.pane.is_empty();
         (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
     };
     let now: Vec<_> = all.iter().filter_map(works).collect();
