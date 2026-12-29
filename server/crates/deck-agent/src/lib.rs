@@ -39,6 +39,7 @@ pub mod pages;
 pub mod reaper;
 pub mod refusal;
 pub mod reports;
+pub mod retry;
 pub mod room;
 pub mod state;
 pub mod tree;
