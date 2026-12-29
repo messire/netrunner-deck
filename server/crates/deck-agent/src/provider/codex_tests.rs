@@ -229,7 +229,7 @@ fn a_message_is_echoed_once_and_not_sent_twice_after_a_resume() {
         (&json!("thread/resume"), &json!("th-1"))
     );
     codex.op(&say("m-1")).unwrap();
-    let had = json!([{ "items": [{ "type": "userMessage", "id": "i", "clientId": "m-1" }] }]);
+    let had = json!([{ "itemsView": "full", "items": [{ "type": "userMessage", "id": "i", "clientId": "m-1" }] }]);
     let step = codex.line(&thread("user", had));
     assert!(step.write.is_empty());
     let rows = values(&step.rows);
@@ -703,7 +703,7 @@ fn a_message_is_looked_for_in_older_turns_and_not_sent_in_doubt() {
     };
     let page = |id: u64, client: &str, next: Value| {
         let item = json!({ "type": "userMessage", "id": "i", "clientId": client });
-        json!({ "id": id, "result": { "data": [{ "id": "t", "items": [item] }], "nextCursor": next } }).to_string()
+        json!({ "id": id, "result": { "data": [{ "id": "t", "itemsView": "full", "items": [item] }], "nextCursor": next } }).to_string()
     };
     // On the second page.
     let mut codex = resumed();
@@ -754,30 +754,49 @@ fn limits_that_were_not_told_are_no_news() {
     assert_eq!((probe.signed_in, limits), (Able::Yes, None));
 }
 
-/// As `claude` tells them: what the program spent since it started, and what
-/// an earlier turn spent is not in the next one's calls again.
+/// As `claude` tells them: what the program spent since it started.
 #[test]
 fn the_totals_of_a_result_are_those_of_the_program() {
-    let mut codex = working();
-    let mut turn = |id: u64| {
+    let mut codex = begun();
+    let mut turn = |id: &str| {
+        let wrote = values(&codex.op(&say(id)).unwrap().write);
+        let begins = json!({ "id": wrote[0]["id"], "result": { "turn": { "id": id, "status": "inProgress" } } });
+        codex.line(&begins.to_string());
         let used = json!({ "last": { "inputTokens": 100, "cachedInputTokens": 60, "outputTokens": 7 },
             "modelContextWindow": 1000 });
-        told(
-            &mut codex,
-            "thread/tokenUsage/updated",
-            json!({ "turnId": "tu-1", "tokenUsage": used }),
-        );
-        let end = over(&mut codex, "completed", Value::Null);
-        codex.op(&say(&format!("m-{}", id + 1))).unwrap();
-        codex.line(
-            &json!({ "id": 5 + id, "result": { "turn": { "id": "tu-1", "status": "inProgress" } } })
-                .to_string(),
-        );
-        let all = end["modelUsage"].as_object().unwrap();
-        assert_eq!(all.len(), 1);
-        let one = all.values().next().unwrap().clone();
+        let used = json!({ "turnId": id, "tokenUsage": used });
+        told(&mut codex, "thread/tokenUsage/updated", used);
+        let end =
+            json!({ "turn": { "id": id, "status": "completed", "error": null, "items": [] } });
+        let end = values(&told(&mut codex, "turn/completed", end).rows).pop();
+        let all = end.unwrap()["modelUsage"].clone();
+        let one = all.as_object().unwrap().values().next().unwrap().clone();
         (one["inputTokens"].clone(), one["outputTokens"].clone())
     };
-    assert_eq!(turn(1), (json!(40), json!(7)));
-    assert_eq!(turn(2), (json!(80), json!(14)));
+    assert_eq!(turn("tu-1"), (json!(40), json!(7)));
+    assert_eq!(turn("tu-2"), (json!(80), json!(14)));
+}
+
+#[test]
+fn turns_that_are_not_told_whole_are_read_from_the_newest() {
+    let mut codex = Codex::default();
+    let (id, native) = ("s-1".to_string(), "th-1".to_string());
+    let again = start(Session::Resume { id, native });
+    codex.launch(&again).unwrap();
+    for line in [HELLO, ACCOUNT, MODELS] {
+        codex.line(line);
+    }
+    codex.op(&say("m-1")).unwrap();
+    let turns = json!([{ "id": "t", "itemsView": "full", "items": [] }, { "id": "u", "itemsView": "summary", "items": [] }]);
+    let step = codex.line(&thread("user", turns));
+    let wrote = values(&step.write);
+    assert_eq!(wrote.len(), 1);
+    assert_eq!(wrote[0]["method"], "thread/turns/list");
+    assert!(wrote[0]["params"]["cursor"].is_null());
+    // Asked for whole and not given so: nobody knows.
+    let page = json!({ "id": 5, "result": { "data": [{ "id": "u", "itemsView": "summary", "items": [] }], "nextCursor": null } });
+    let step = codex.line(&page.to_string());
+    assert!(step.write.is_empty());
+    let end = values(&step.rows).pop().unwrap();
+    assert_eq!(Outcome::of(&end), Some(Outcome::Lost));
 }

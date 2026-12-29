@@ -706,15 +706,19 @@ impl Codex {
         }
     }
 
-    /// The messages of these turns are in the thread.
-    fn knows(&mut self, turns: &Value) {
+    /// The messages of these turns are in the thread. `false`: not all items of
+    /// them were told, so there may be more.
+    fn knows(&mut self, turns: &Value) -> bool {
         let turns = turns.as_array().into_iter().flatten();
+        let whole = turns.clone().all(|t| t["itemsView"] == "full");
         let items = turns.flat_map(|t| t["items"].as_array().into_iter().flatten());
         let ids = items.filter_map(|i| i["clientId"].as_str());
         self.known.extend(ids.map(str::to_string));
+        whole
     }
 
-    fn older(&mut self, step: &mut Step, cursor: &str, pages: u32) {
+    /// `cursor`: `None`: from the newest turn on.
+    fn older(&mut self, step: &mut Step, cursor: Option<&str>, pages: u32) {
         let params = json!({ "threadId": self.thread, "cursor": cursor, "limit": 20,
             "sortDirection": "desc", "itemsView": "full" });
         self.request(step, Want::Older(pages + 1), "thread/turns/list", params);
@@ -858,16 +862,17 @@ impl Codex {
                 }
                 self.thread = Some(text_of(&ok["thread"], "id").to_string());
                 self.rows.model = text_of(ok, "model").to_string();
-                self.knows(&ok["thread"]["turns"]);
+                let whole = self.knows(&ok["thread"]["turns"]);
                 match ok["turnsBackwardsCursor"].as_str() {
-                    Some(cursor) => self.older(step, cursor, 0),
+                    _ if !whole => self.older(step, None, 0),
+                    Some(cursor) => self.older(step, Some(cursor), 0),
                     None => {
                         self.open = true;
                         self.pump(step);
                     }
                 }
             }
-            Want::Older(_) if failed || !ok["data"].is_array() => {
+            Want::Older(_) if failed || !ok["data"].is_array() || !self.knows(&ok["data"]) => {
                 // Sent again it might be done twice; not echoed, it is nobody's.
                 self.doubted = self.queue.drain(..).map(|(id, _)| id).collect();
                 if !self.doubted.is_empty() {
@@ -876,16 +881,13 @@ impl Codex {
                 }
                 self.open = true;
             }
-            Want::Older(pages) => {
-                self.knows(&ok["data"]);
-                match ok["nextCursor"].as_str() {
-                    Some(cursor) if pages < PAGES => self.older(step, cursor, pages),
-                    _ => {
-                        self.open = true;
-                        self.pump(step);
-                    }
+            Want::Older(pages) => match ok["nextCursor"].as_str() {
+                Some(cursor) if pages < PAGES => self.older(step, Some(cursor), pages),
+                _ => {
+                    self.open = true;
+                    self.pump(step);
                 }
-            }
+            },
             // Its turn is over, and the message was echoed there.
             Want::Turn(id) if self.first.as_ref() != Some(&id) => {
                 let turn = &ok["turn"]["id"];
