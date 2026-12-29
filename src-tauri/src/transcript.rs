@@ -117,6 +117,24 @@ type Of = (String, String);
 #[derive(Default)]
 struct Reads(Mutex<HashMap<Of, Cancel>>);
 
+impl Watch {
+    /// The view read this of a transcript.
+    fn was_read(&self, server: Option<&str>, chunk: &Chunk) {
+        self.shown.note(server, chunk);
+    }
+
+    /// The transcript on screen is `len` long now; `Some` when the view has to
+    /// read it. (The view may have moved on while a server was asked.)
+    fn looked(&self, server: Option<&str>, id: &str, len: u64) -> Option<(String, u64)> {
+        let mut guard = self.inner.lock().ok()?;
+        let w = guard
+            .as_mut()
+            .filter(|w| w.id == id && w.server.as_deref() == server)?;
+        let shown = self.shown.take(server, id);
+        w.look(len, shown).then(|| (id.to_string(), len))
+    }
+}
+
 impl Reads {
     fn of(&self, server: Option<&str>, id: &str) -> Cancel {
         let of = (server.unwrap_or("").to_string(), id.to_string());
@@ -234,7 +252,7 @@ pub fn read_on(
             None => cache::tail(copy, session_id, tail.unwrap_or(u64::MAX), fetch),
         },
     )?;
-    app.state::<Watch>().shown.note(server, &chunk);
+    app.state::<Watch>().was_read(server, &chunk);
     Ok(chunk)
 }
 
@@ -641,8 +659,9 @@ fn poll_once(app: &AppHandle, server_polled: &mut Instant) -> Option<(String, u6
         }
         // (Without a file nothing can be said of what was shown.)
         let len = std::fs::metadata(path.as_ref()?).ok()?.len();
-        let shown = state.shown.take(w.server.as_deref(), &w.id);
-        return w.look(len, shown).then(|| (w.id.clone(), len));
+        let (server, id) = (w.server.clone(), w.id.clone());
+        drop(guard);
+        return state.looked(server.as_deref(), &id, len);
     }
     if server_polled.elapsed() < SERVER_POLL {
         return None;
@@ -652,22 +671,20 @@ fn poll_once(app: &AppHandle, server_polled: &mut Instant) -> Option<(String, u6
     // No lock across the call: it is a round trip to the server.
     drop(guard);
     let stat = stat_on(app, server.as_deref(), std::slice::from_ref(&id));
-    let mut guard = state.inner.lock().ok()?;
-    // The view may have moved on while the call ran.
-    let w = guard
-        .as_mut()
-        .filter(|w| w.id == id && w.server == server)?;
     let len = match stat {
         Ok(Some(m)) => m.get(&id).map(|(len, _)| *len).unwrap_or(0),
         // A local server without transcript methods after all: read the file.
         Ok(None) => {
+            let mut guard = state.inner.lock().ok()?;
+            let w = guard
+                .as_mut()
+                .filter(|w| w.id == id && w.server == server)?;
             w.file = Some(find_transcript(&id));
             return None;
         }
         Err(_) => return None,
     };
-    let shown = state.shown.take(server.as_deref(), &id);
-    w.look(len, shown).then_some((id, len))
+    state.looked(server.as_deref(), &id, len)
 }
 
 #[cfg(test)]
@@ -776,6 +793,31 @@ mod tests {
 
         let mut nothing_new = watched();
         assert!(!nothing_new.look(700, Some(700)));
+    }
+
+    /// The way the view's read and the poller's look go: the answer that was
+    /// written between them is told, whoever served the read.
+    #[test]
+    fn the_poller_tells_what_the_last_read_did_not_have() {
+        for (server, stale) in [
+            (None, false),
+            (None, true),
+            (Some("node"), false),
+            (Some("node"), true),
+        ] {
+            let watch = Watch::default();
+            *lock(&watch.inner) = Some(Watched {
+                server: server.map(str::to_string),
+                ..watched()
+            });
+            watch.was_read(server, &read_to("a", 700, 700, stale));
+            assert_eq!(watch.looked(Some("other"), "a", 900), None);
+            assert_eq!(watch.looked(server, "b", 900), None);
+            assert_eq!(watch.looked(server, "a", 900), Some(("a".into(), 900)));
+            watch.was_read(server, &read_to("a", 900, 900, false));
+            assert_eq!(watch.looked(server, "a", 900), None);
+            assert_eq!(watch.looked(server, "a", 950), Some(("a".into(), 950)));
+        }
     }
 
     #[test]
