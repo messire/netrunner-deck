@@ -703,6 +703,34 @@ mod tests {
     }
 
     #[test]
+    fn no_secret_of_a_finding_is_kept() {
+        let dir = repo();
+        let tasks = planned(&dir.0);
+        let author = begins(&tasks, "t/build", 1);
+        desk(&tasks)
+            .done("t/build", None, "it is there", &author)
+            .unwrap();
+        let by = begins(&tasks, "t/check", 1);
+        let now = tree(&dir.0).unwrap();
+        let secret = "planted-9f3c1e77";
+        let mut d = desk(&tasks);
+        d.secrets = vec![("KEY".into(), secret.into())];
+        let finding = Finding {
+            text: format!("it logs {secret}"),
+            blocks: true,
+            proof: Proof::Command {
+                command: format!("login --key {secret}"),
+                output: format!("signed in with {secret}"),
+            },
+        };
+        let t = d.review(said(Verdict::Changes, &now, vec![finding]), &by, &now);
+        let t = t.unwrap();
+        assert_eq!(t.reviews[0].findings.len(), 1);
+        let kept = serde_json::to_string(&tasks.all().unwrap()).unwrap();
+        assert!(kept.contains("it logs") && !kept.contains(secret), "{kept}");
+    }
+
+    #[test]
     fn findings_reach_the_author_and_three_times_the_same_are_enough() {
         let dir = repo();
         let tasks = planned(&dir.0);
