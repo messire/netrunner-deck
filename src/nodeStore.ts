@@ -135,7 +135,7 @@ export function createNodeStore(io: NodeIO, later: (work: () => void, ms: number
     waiting = [];
     let whole = true;
     // Its server was connected anew: the stream of the chat on screen ended with the connection before.
-    if (events.some((e) => e.n === 1 && views.has(e.server) && ofShown(e.server))) gen = 0;
+    if (events.some((e) => e.n === 1 && views.has(e.server) && ofShown(e.server))) ended();
     try { batch(() => { for (const e of events) whole = apply(e) && whole; }); } finally {
       for (const e of events) quietly(io.ack(e.server, e.n));
     }
@@ -153,7 +153,7 @@ export function createNodeStore(io: NodeIO, later: (work: () => void, ms: number
       waiting = waiting.filter((e) => !past.includes(e));
       for (const e of past) quietly(io.ack(e.server, e.n));
       const anew = (server: string, n: number) => ofShown(server) && (views.get(server)?.n ?? 0) > n;
-      if (all.some((w) => anew(w.server, w.n)) || past.some((e) => e.n === 1 && anew(e.server, 0))) gen = 0;
+      if (all.some((w) => anew(w.server, w.n)) || past.some((e) => e.n === 1 && anew(e.server, 0))) ended();
       batch(() => {
         for (const w of all) { show(w.server, wholeNode(w, keepOf(w.server))); tellOpened(w); }
         flush();
@@ -183,7 +183,7 @@ export function createNodeStore(io: NodeIO, later: (work: () => void, ms: number
     for (const s of [...views.keys()]) if (!now.has(s)) {
       show(s, undefined);
       for (const p of toldOpened) if (serverOf(p) === s) toldOpened.delete(p);
-      if (ofShown(s)) gen = 0; // its stream ended with it
+      if (ofShown(s)) ended();
     }
     if (started && servers.some((s) => !views.has(s))) void load();
   }
@@ -217,6 +217,8 @@ export function createNodeStore(io: NodeIO, later: (work: () => void, ms: number
   let gen = 0;
   /** The chat that is being opened: one at a time, so that the Rust side opens them in the order they were asked for. */
   let opening: string | null = null;
+  /** Its server was linked anew meanwhile: what is being opened may be of the link before. */
+  let outdated = false;
   /** Events that came before that number. */
   let early: ChatEvent[] = [];
 
@@ -229,14 +231,18 @@ export function createNodeStore(io: NodeIO, later: (work: () => void, ms: number
     } finally { later(() => quietly(io.chatAck(e.gen, e.n)), FRAME_MS); }
   }
 
+  /** The stream ended with the link to its server. */
+  function ended() { gen = 0; outdated = opening !== null; }
+
   function open() {
     const pane = wanted;
     if (pane === null || opening !== null) return;
-    gen = 0; early = []; opening = pane;
+    gen = 0; early = []; opening = pane; outdated = false;
     io.chatOpen(pane).then((g) => {
       opening = null;
       // Another one came on screen meanwhile (or none): that one is next.
       if (pane !== wanted) { early = []; if (wanted) open(); else quietly(io.chatClose(g)); return; }
+      if (outdated) { open(); return; }
       gen = g;
       const mineOnly = early.filter((e) => e.gen === g);
       early = [];
