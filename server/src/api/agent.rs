@@ -1668,6 +1668,8 @@ fn hand_over_op(
     let mut op = op;
     // A slot was taken for the turn that is to begin.
     let mut held = false;
+    // The owner whose automatic round this is.
+    let mut round_of = None;
     if method == "send" || method == "rewind" {
         let from_agent = params.get("from").and_then(Value::as_str) == Some("agent");
         let sender = params
@@ -1702,6 +1704,7 @@ fn hand_over_op(
                             }
                             return Err(("cycle_limit", format!("not sent. {text} Tell the user and stop writing to that session.")));
                         }
+                        round_of = Some(owner.to_string());
                     }
                     ask_for_owner(reg, pane_id, params);
                 }
@@ -1761,6 +1764,9 @@ fn hand_over_op(
     if given == Given::Full {
         if held {
             crate::api::orchestra::store().slot_over(pane_id);
+        }
+        if let Some(owner) = &round_of {
+            crate::api::orchestra::store().uncycle(owner, pane_id);
         }
         if let Op::Respond { request_id, .. } = &op {
             agent.answered.remove(request_id);

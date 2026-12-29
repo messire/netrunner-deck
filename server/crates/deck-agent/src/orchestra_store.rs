@@ -192,6 +192,7 @@ impl Store {
             self.state
                 .owners
                 .insert(worker.to_string(), owner.to_string());
+            self.state.under.remove(worker);
             self.state.settled.remove(worker);
             self.state.bots.remove(worker);
             self.state.taken.remove(worker);
@@ -566,6 +567,12 @@ impl Store {
         let result = self.state.cycle(owner, worker, limit);
         self.save();
         result
+    }
+
+    /// ... and it was not taken.
+    pub fn uncycle(&mut self, owner: &str, worker: &str) {
+        self.state.uncycle(owner, worker);
+        self.save();
     }
 
     /// The user wrote in that chat: its automatic rounds start again.
