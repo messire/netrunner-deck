@@ -205,10 +205,13 @@ class Agent:
             try:
                 async with gate:
                     r, w = await self.open("deck.agent.host")
-                    for seq, text in list(self.kept):
-                        w.write(f'{{"seq":{seq},"msg":{text}}}\n'.encode())
-                        await w.drain()
-                        self.sent = max(self.sent, seq)
+                    # (A turn may go on meanwhile: until nothing is newer.)
+                    last = 0
+                    while more := [k for k in self.kept if k[0] > last]:
+                        for last, text in more:
+                            w.write(f'{{"seq":{last},"msg":{text}}}\n'.encode())
+                            await w.drain()
+                            self.sent = max(self.sent, last)
                     self.out = w
                     self.linked.set()
                 await r.read()
