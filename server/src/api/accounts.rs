@@ -204,12 +204,26 @@ fn with_switched(mut list: Value) -> Value {
     list
 }
 
-static TRIGGER: OnceLock<Mutex<mpsc::Sender<()>>> = OnceLock::new();
+/// A limit a session's stream reported: the account, and until when.
+type Limit = (String, Option<u64>);
+
+static TRIGGER: OnceLock<Mutex<mpsc::Sender<Option<Limit>>>> = OnceLock::new();
 
 /// Asks for a check now.
 fn wake() {
     if let Some(tx) = TRIGGER.get() {
-        let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(());
+        let _ = tx.lock().unwrap_or_else(PoisonError::into_inner).send(None);
+    }
+}
+
+/// As [`limit_reached`], for whoever cannot wait for the file it is noted in.
+pub(crate) fn note_limit(account: String, until_ms: Option<u64>) {
+    match TRIGGER.get() {
+        Some(tx) => {
+            let tx = tx.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = tx.send(Some((account, until_ms)));
+        }
+        None => limit_reached(&account, until_ms),
     }
 }
 
@@ -223,10 +237,14 @@ pub(crate) fn login_email() -> Option<String> {
 /// said): check now (or after the pause), even if the usage figures do not
 /// show it yet.
 pub(crate) fn limit_reached(account: &str, until_ms: Option<u64>) {
+    set_limit(account, until_ms);
+    wake();
+}
+
+fn set_limit(account: &str, until_ms: Option<u64>) {
     if let Err(err) = auto().limit(accounts(), account, now_ms(), until_ms) {
         tracing::warn!(%err, "auto-switch cannot note a limit");
     }
-    wake();
 }
 
 /// A construct's call that started on `account` was refused at the plan's
@@ -256,15 +274,25 @@ pub(crate) fn start_auto_switch() {
     if TRIGGER.set(Mutex::new(tx)).is_err() {
         return;
     }
-    std::thread::spawn(move || loop {
+    let note = |limit: Option<Limit>| {
+        if let Some((account, until_ms)) = limit {
+            set_limit(&account, until_ms);
+        }
+    };
+    let spawned = crate::thread_spawn::spawn_named("deck-auto-switch", move || loop {
         // At once after a start: a reset may have passed meanwhile.
         check();
         let wait = Duration::from_millis(auto().next_check_in(now_ms()));
-        if rx.recv_timeout(wait) == Err(RecvTimeoutError::Disconnected) {
-            return;
+        match rx.recv_timeout(wait) {
+            Ok(limit) => note(limit),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
         }
-        while rx.try_recv().is_ok() {}
+        rx.try_iter().for_each(note);
     });
+    if let Err(err) = spawned {
+        tracing::error!(%err, "AUTO-SWITCH does not run");
+    }
 }
 
 /// One AUTO-SWITCH decision.

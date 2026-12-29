@@ -161,6 +161,25 @@ pub(crate) fn local_stream_peer_closed(stream: &mut LocalStream) -> io::Result<b
     probe_stream_closed(stream)
 }
 
+/// The same for one in polling mode, which it stays in.
+pub(crate) fn polled_stream_peer_closed(stream: &mut LocalStream) -> io::Result<bool> {
+    #[cfg(unix)]
+    {
+        // (A peer that writes where nothing is expected counts as gone.)
+        let read = poll_local_stream_read_count(stream, &mut [0]);
+        match read {
+            Ok(LocalStreamReadCount::Pending) => Ok(false),
+            Ok(_) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => Ok(false),
+            Err(err) if is_connection_closed_error(&err) => Ok(true),
+            Err(err) => Err(err),
+        }
+    }
+
+    #[cfg(windows)]
+    probe_stream_closed(stream)
+}
+
 pub(crate) fn set_local_stream_polling(stream: &mut LocalStream, enabled: bool) -> io::Result<()> {
     #[cfg(unix)]
     {

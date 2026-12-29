@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
@@ -19,7 +19,7 @@ use crate::api::{request_changes_ui, socket_path, ApiRequestMessage, ApiRequestS
 use crate::ipc::{
     bind_local_listener, is_connection_closed_error, local_stream_peer_closed,
     poll_local_stream_read, remove_socket_file_if_owned, set_local_stream_polling,
-    socket_file_identity, LocalStream, LocalStreamRead, SocketFileIdentity,
+    socket_file_identity, wait_local_stream, LocalStream, LocalStreamRead, SocketFileIdentity,
 };
 use crate::server::shutdown::{ServerStop, ShutdownReason};
 
@@ -118,9 +118,14 @@ fn start_server_inner(
         };
     }
 
-    crate::api::node::start(&api_tx, &event_hub);
     let running = Arc::new(AtomicBool::new(true));
+    if let Err(err) = crate::api::agent::start(&running) {
+        let _ = remove_socket_file_if_owned(&path, &identity);
+        return Err(err);
+    }
+    crate::api::node::start(&api_tx, &event_hub);
     let listener_running = Arc::clone(&running);
+    let new = Arc::new(NewConnections::default());
     let spawned = crate::thread_spawn::spawn_named("herdr-api-accept", move || {
         run_accept_loop(
             listener.incoming(),
@@ -134,9 +139,14 @@ fn start_server_inner(
                 let connection_running = Arc::clone(&listener_running);
                 #[cfg(unix)]
                 let ssh_agents = ssh_agents.clone();
+                // (None: the server stops.)
+                let Some(slot) = new.slot(&listener_running) else {
+                    return;
+                };
                 spawn_connection_handler(move || {
                     if let Err(err) = handle_connection_with_stop(
                         stream,
+                        Some(slot),
                         &api_tx,
                         &event_hub,
                         &connection_running,
@@ -172,8 +182,64 @@ fn start_server_inner(
 /// Starts one connection's worker. When the OS refuses a thread, only this
 /// connection is dropped; the accept loop keeps serving.
 fn spawn_connection_handler(work: impl FnOnce() + Send + 'static) {
-    if let Err(err) = crate::thread_spawn::spawn_named("herdr-api-conn", work) {
-        warn!(err = %err, "failed to spawn api connection thread; dropping connection");
+    /// How many were refused since the last line, and when the last one was.
+    static REFUSED: Mutex<(u64, Option<Instant>)> = Mutex::new((0, None));
+    /// At the limit one is taken now and then: that is not the end of it.
+    const OVER: Duration = Duration::from_secs(5);
+    let spawned = crate::thread_spawn::spawn_named("herdr-api-conn", work);
+    let mut refused = REFUSED.lock().unwrap_or_else(PoisonError::into_inner);
+    match (spawned, &mut *refused) {
+        (Err(err), (count, last)) => {
+            if *count == 0 {
+                warn!(err = %err, "no thread for an api connection; dropping it, and those that follow until there is one");
+            }
+            *count += 1;
+            *last = Some(Instant::now());
+        }
+        (Ok(_), (count, last)) => {
+            if last.is_some_and(|last| last.elapsed() >= OVER) {
+                warn!(refused = *count, "api connections are taken again");
+                (*count, *last) = (0, None);
+            }
+        }
+    }
+}
+
+/// The connections whose request is not read yet, or, of a host, that have
+/// not found their place. When there are many the accept loop waits, and the
+/// system keeps the rest: after a restart all hosts come back at once.
+#[derive(Default)]
+struct NewConnections {
+    taken: Mutex<usize>,
+    freed: Condvar,
+}
+
+const MAX_NEW_CONNECTIONS: usize = 256;
+
+/// One of them, until it is dropped.
+pub(crate) struct Slot(Arc<NewConnections>);
+
+impl NewConnections {
+    /// Waits for a place as long as the server runs.
+    fn slot(self: &Arc<Self>, running: &AtomicBool) -> Option<Slot> {
+        let mut taken = self.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        while *taken >= MAX_NEW_CONNECTIONS {
+            if !running.load(Ordering::Relaxed) {
+                return None;
+            }
+            let wait = self.freed.wait_timeout(taken, CONNECTION_POLL_INTERVAL);
+            taken = wait.unwrap_or_else(PoisonError::into_inner).0;
+        }
+        *taken += 1;
+        Some(Slot(Arc::clone(self)))
+    }
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        let mut taken = self.0.taken.lock().unwrap_or_else(PoisonError::into_inner);
+        *taken -= 1;
+        self.0.freed.notify_one();
     }
 }
 
@@ -317,6 +383,7 @@ fn handle_connection(
 ) -> std::io::Result<()> {
     handle_connection_with_stop(
         stream,
+        None,
         api_tx,
         event_hub,
         running,
@@ -329,6 +396,7 @@ fn handle_connection(
 
 fn handle_connection_with_stop(
     mut stream: LocalStream,
+    mut slot: Option<Slot>,
     api_tx: &ApiRequestSender,
     event_hub: &EventHub,
     running: &Arc<AtomicBool>,
@@ -343,6 +411,10 @@ fn handle_connection_with_stop(
     let Some(line) = read_initial_request_line(&mut stream)? else {
         return Ok(());
     };
+    // A long call or a stream is none of the new ones.
+    if !crate::api::agent::is_host(&line) {
+        slot = None;
+    }
 
     let line = line.trim();
     if line.is_empty() {
@@ -353,9 +425,10 @@ fn handle_connection_with_stop(
         return write_text_line_allow_disconnect(&mut stream, &refusal);
     }
     // Deck's headless agents and transcripts are answered here, before Herdr's typed parse.
-    if let Some(result) = crate::api::agent::handle(line, &mut stream, running) {
-        return result;
-    }
+    let mut stream = match crate::api::agent::handle(line, stream, slot, running) {
+        Ok(result) => return result,
+        Err(stream) => stream,
+    };
     // ICE before the rest: a checked command may mention any other method name.
     if let Some(response) = crate::api::guard::handle(line) {
         return write_text_line_allow_disconnect(&mut stream, &response);
@@ -703,7 +776,7 @@ fn read_initial_request_line_with_limits(
                         "timed out reading api request",
                     ));
                 }
-                std::thread::sleep(CONNECTION_POLL_INTERVAL);
+                wait_local_stream(stream, CONNECTION_POLL_INTERVAL);
             }
         }
     };
@@ -1132,6 +1205,7 @@ mod tests {
         let worker = std::thread::spawn(move || {
             handle_connection_with_stop(
                 server,
+                None,
                 &tx,
                 &EventHub::default(),
                 &Arc::new(AtomicBool::new(true)),

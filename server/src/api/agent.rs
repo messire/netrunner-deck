@@ -132,14 +132,15 @@ use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use deck_agent::courier::{
     Answers, Courier, Given, Inbox, Kind as OrderKind, Order, View, QUIET_MS,
 };
 use deck_agent::echoes::Echoes;
 use deck_agent::hold::{Held as Locked, Timed};
-use deck_agent::hosts::{self, Gate, Workers};
+use deck_agent::hosts::{self, Gate, Incoming, Sending, Silence, Unsent, Workers};
+use deck_agent::links::Next;
 use deck_agent::ops::{Begin, Ops};
 use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::owed::{Held, Owed};
@@ -147,10 +148,13 @@ use deck_agent::refusal::Login;
 use deck_agent::{Backlog, Facts, Op, Reply as LastReply, Tracker};
 use serde_json::{json, Value};
 
+use crate::api::links::{self, is_running};
+use crate::api::server::Slot;
 use crate::ipc::{
     is_connection_closed_error, local_stream_peer_closed, poll_local_stream_read_count,
-    set_local_stream_polling, wait_local_stream, LocalStream, LocalStreamReadCount,
+    polled_stream_peer_closed, set_local_stream_polling, LocalStream, LocalStreamReadCount,
 };
+use crate::thread_spawn::{spawn_named, spawn_named_with};
 
 mod runs;
 mod watch;
@@ -158,11 +162,13 @@ mod watch;
 pub(crate) use runs::renamed;
 
 const PREFIX: &str = "deck.agent.";
-/// How long a quiet connection of a host is waited on before the server
-/// looks whether it still wants it: with a thousand hosts each look counts.
+/// How long a connection of a client is waited on before the server looks
+/// whether it is still there; on Windows also that for a host's orders.
 const HOST_WAIT: Duration = Duration::from_secs(5);
-/// A host that sent nothing for so long has said all it kept.
-const REPLAY_PAUSE: Duration = Duration::from_millis(200);
+/// Windows: how often a pipe is asked for a host's events.
+const PIPE_LOOK: Duration = Duration::from_millis(100);
+/// Read of one host before the others have their turn.
+const READ_AT_ONCE: usize = 256 * 1024;
 /// Longest event line a host may send.
 const MAX_EVENT_LINE: usize = 32 * 1024 * 1024;
 
@@ -202,9 +208,9 @@ struct Agent {
     /// network failure; a turn that ends well or a message from the user
     /// starts the count again.
     api_retries: u32,
-    /// Which scheduled retry is still wanted (a newer one or a user's
-    /// message makes the older one moot).
-    retry_token: u64,
+    /// When it gets its "continue" after such a turn (unix ms), unless the
+    /// user writes before.
+    retry_due_ms: Option<u64>,
     /// The host runs this server's build (it knows every operation).
     host_current: bool,
     /// When the host's event connection last came up (unix ms): it replays
@@ -224,6 +230,8 @@ impl Agent {
             return;
         }
         self.epoch = epoch.to_string();
+        // The events of the host before are not waited for any more.
+        links::wake(self.events_link);
         self.backlog = Backlog::default();
         self.tracker = self.tracker.next_host();
         self.last_seq = None;
@@ -436,43 +444,66 @@ fn all_said(pane_id: &str, agent: &mut Agent) {
     }
 }
 
+/// A conversation whose newest reply is looked up: pane, host and session.
+type Lookup = (String, String, String);
+static LOOKUPS: OnceLock<mpsc::Sender<Lookup>> = OnceLock::new();
+
 /// Which reply is the newest when no event said it (a host of an older
 /// build, a conversation resumed in a new one): read from the transcript,
 /// while no turn runs, by a few threads and with nothing held.
 fn read_last_reply(pane_id: &str, agent: &mut Agent) {
-    /// Pane, host and conversation.
-    type Job = (String, String, String);
-    const READERS: usize = 3;
-    static JOBS: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     // (The first record of an agent is a whole one: it waits for this.)
     let first = !crate::api::node::hub().has_agent(pane_id);
     let Some(session) = agent.gate.to_read(&agent.tracker, first) else {
         return;
     };
-    let jobs = JOBS.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        let rx = Arc::new(Mutex::new(rx));
-        for _ in 0..READERS {
-            let rx = Arc::clone(&rx);
-            std::thread::spawn(move || loop {
-                let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
-                let Ok((pane, epoch, session)) = job else {
-                    return;
-                };
-                let found = newest_reply(&session);
-                let mut reg = registry();
-                let Some(agent) = reg.get_mut(&pane).filter(|a| a.epoch == epoch) else {
-                    continue;
-                };
-                agent.gate.was_read(&mut agent.tracker, &session, found);
-                publish(&pane, agent);
-            });
-        }
-        tx
-    });
     let job = (pane_id.to_string(), agent.epoch.clone(), session);
-    // (Its threads never end.)
-    let _ = jobs.send(job);
+    if let Some(lookups) = LOOKUPS.get() {
+        // (Its threads never end.)
+        let _ = lookups.send(job);
+    }
+}
+
+fn look_up(jobs: &Mutex<mpsc::Receiver<Lookup>>) {
+    loop {
+        let job = jobs.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok((pane, epoch, session)) = job else {
+            return;
+        };
+        let found = newest_reply(&session);
+        let mut reg = registry();
+        let Some(agent) = reg.get_mut(&pane).filter(|a| a.epoch == epoch) else {
+            continue;
+        };
+        agent.gate.was_read(&mut agent.tracker, &session, found);
+        publish(&pane, agent);
+    }
+}
+
+/// The server starts: the threads all agents share are made now, not when
+/// there may be no room for them.
+pub(crate) fn start(running: &Arc<AtomicBool>) -> io::Result<()> {
+    const READERS: usize = 3;
+    links::start(running)?;
+    let (tx, rx) = mpsc::channel();
+    if LOOKUPS.set(tx).is_err() {
+        return Ok(());
+    }
+    let rx = Arc::new(Mutex::new(rx));
+    for _ in 0..READERS {
+        let rx = Arc::clone(&rx);
+        spawn_named("deck-last-reply", move || look_up(&rx))?;
+    }
+    let (tx, rx) = mpsc::sync_channel(1);
+    spawn_named("deck-signals", move || {
+        // (Only with the first host: at a live update the server before may
+        // still have the journal.)
+        if rx.recv().is_ok() {
+            tick_signals();
+        }
+    })?;
+    let _ = TICKER.set(tx);
+    Ok(())
 }
 
 fn newest_reply(session: &str) -> Option<LastReply> {
@@ -553,21 +584,44 @@ fn no_agent(pane_id: &str) -> (&'static str, String) {
     )
 }
 
-/// Handles a `deck.agent.*` connection; `None` for any other request line.
+/// Whether the request is one of a host for a connection it keeps. (A look
+/// at its beginning: a line may be megabytes.)
+pub(crate) fn is_host(line: &str) -> bool {
+    let head = &line.as_bytes()[..line.len().min(512)];
+    let has = |name: &[u8]| head.windows(name.len()).any(|w| w == name);
+    has(b"\"deck.agent.host\"") || has(b"\"deck.agent.inbox\"")
+}
+
+/// Handles a `deck.agent.*` connection; gives it back for any other request
+/// line. `slot`: its place among the new connections, if it still has one.
 pub(crate) fn handle(
     line: &str,
-    stream: &mut LocalStream,
+    stream: LocalStream,
+    slot: Option<Slot>,
     running: &AtomicBool,
-) -> Option<io::Result<()>> {
+) -> Result<io::Result<()>, LocalStream> {
+    match request_of(line) {
+        Some((method, request)) => Ok(answer(&method, &request, stream, slot, running)),
+        None => Err(stream),
+    }
+}
+
+fn request_of(line: &str) -> Option<(String, Value)> {
     if !line.contains(PREFIX) {
         return None;
     }
     let request: Value = serde_json::from_str(line).ok()?;
-    let method = request
-        .get("method")?
-        .as_str()?
-        .strip_prefix(PREFIX)?
-        .to_string();
+    let method = request.get("method")?.as_str()?.strip_prefix(PREFIX)?;
+    Some((method.to_string(), request))
+}
+
+fn answer(
+    method: &str,
+    request: &Value,
+    mut stream: LocalStream,
+    slot: Option<Slot>,
+    running: &AtomicBool,
+) -> io::Result<()> {
     let id = request
         .get("id")
         .and_then(Value::as_str)
@@ -585,7 +639,7 @@ pub(crate) fn handle(
         .map(str::to_string);
     let missing = |what: &str| Err(("invalid_params", format!("{what} is required")));
 
-    let result = match (method.as_str(), pane_id) {
+    let result = match (method, pane_id) {
         ("list", _) => Ok(list()),
         ("result", Some(pane)) => last_result(&pane, &params),
         ("main", Some(pane)) => set_main(&pane, &params),
@@ -609,15 +663,13 @@ pub(crate) fn handle(
         ("op", _) => became_of(&params),
         ("node", _) => {
             let count = ops().count();
-            let result = crate::api::node::stream(&id, &params, count, stream, running);
-            return Some(closed_is_fine(result));
+            let result = crate::api::node::stream(&id, &params, count, &mut stream, running);
+            return closed_is_fine(result);
         }
         ("chat", Some(pane)) => {
             let after = params.get("after_seq").and_then(Value::as_u64);
             let from = epoch.zip(after);
-            return Some(closed_is_fine(watch::chat(
-                &id, &pane, from, stream, running,
-            )));
+            return closed_is_fine(watch::chat(&id, &pane, from, &mut stream, running));
         }
         ("host" | "inbox", Some(pane))
             if epoch.as_deref().is_some_and(|e| superseded(&pane, e)) =>
@@ -633,7 +685,7 @@ pub(crate) fn handle(
                     .map(str::to_string);
                 let sent = params.get("sent_seq").and_then(Value::as_u64);
                 let link = (started_by, sent.unwrap_or(0));
-                return Some(host(&id, &pane, &epoch, link, stream, running));
+                return host(&id, &pane, &epoch, link, stream, slot);
             }
             None => missing("epoch"),
         },
@@ -645,31 +697,24 @@ pub(crate) fn handle(
                     params.get("build").and_then(Value::as_str) == Some(deck_agent::build_id());
                 let whole = params.get("whole_lines").and_then(Value::as_bool) == Some(true);
                 let build = (!current, whole);
-                return Some(inbox(&id, &pane, &epoch, build, stream, running));
+                return inbox(&id, &pane, &epoch, build, stream, slot);
             }
             None => missing("epoch"),
         },
         ("subscribe", Some(pane)) => {
             let after = params.get("after_seq").and_then(Value::as_u64);
-            return Some(subscribe(
-                &id,
-                &pane,
-                epoch.as_deref(),
-                after,
-                stream,
-                running,
-            ));
+            return subscribe(&id, &pane, epoch.as_deref(), after, &mut stream, running);
         }
         (
             "send" | "respond" | "interrupt" | "set" | "resume" | "rewind" | "restart",
             Some(pane),
         ) => match params.get("op") {
             Some(op) => {
-                let mut reply = command(op, &method, &pane, &params);
+                let mut reply = command(op, method, &pane, &params);
                 reply["id"] = json!(id);
-                return Some(closed_is_fine(write_line(stream, &reply.to_string())));
+                return closed_is_fine(write_line(&mut stream, &reply.to_string()));
             }
-            None => operation(&method, &pane, &params),
+            None => operation(method, &pane, &params),
         },
         (
             "host" | "inbox" | "subscribe" | "send" | "respond" | "interrupt" | "set" | "resume"
@@ -679,7 +724,7 @@ pub(crate) fn handle(
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     };
     let line = reply_line(&id, result);
-    Some(closed_is_fine(write_line(stream, &line)))
+    closed_is_fine(write_line(&mut stream, &line))
 }
 
 fn closed_is_fine(result: io::Result<()>) -> io::Result<()> {
@@ -1168,24 +1213,28 @@ fn pump_signals(reg: &mut HashMap<String, Agent>) {
     }
 }
 
+static TICKER: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+
 /// Starts the background look at waiting signals and the daily cleanup,
 /// once per server.
 fn start_signal_ticker() {
-    static STARTED: std::sync::Once = std::sync::Once::new();
-    STARTED.call_once(|| {
-        std::thread::spawn(|| {
-            crate::api::orchestra::store().cleanup(true);
-            loop {
-                std::thread::sleep(SIGNAL_TICK);
-                {
-                    let mut reg = registry();
-                    release_results(&mut reg);
-                    pump_signals(&mut reg);
-                }
-                crate::api::orchestra::store().cleanup(false);
-            }
-        });
-    });
+    if let Some(ticker) = TICKER.get() {
+        let _ = ticker.try_send(());
+    }
+}
+
+fn tick_signals() {
+    crate::api::orchestra::store().cleanup(true);
+    loop {
+        std::thread::sleep(SIGNAL_TICK);
+        {
+            let mut reg = registry();
+            retry_after_failures(&mut reg);
+            release_results(&mut reg);
+            pump_signals(&mut reg);
+        }
+        crate::api::orchestra::store().cleanup(false);
+    }
 }
 
 /// What a worker's event means for its owner: recorded in the journal,
@@ -1382,23 +1431,25 @@ const API_RETRY_STEP: Duration = Duration::from_secs(30);
 
 /// A turn ended on a passing API or network failure: after a pause, if the
 /// session is still idle and nobody wrote meanwhile, it gets "continue".
-fn schedule_api_retry(pane_id: &str, agent: &mut Agent) {
+fn schedule_api_retry(agent: &mut Agent) {
     if agent.api_retries >= MAX_API_RETRIES {
         return;
     }
     agent.api_retries += 1;
-    agent.retry_token += 1;
+    let pause = API_RETRY_STEP * agent.api_retries;
+    agent.retry_due_ms = Some(now_ms() + pause.as_millis() as u64);
     agent.owed.retry_scheduled = true;
-    let (n, token, pane) = (agent.api_retries, agent.retry_token, pane_id.to_string());
-    std::thread::spawn(move || {
-        std::thread::sleep(API_RETRY_STEP * n);
-        let mut reg = registry();
-        let Some(agent) = reg.get_mut(&pane) else {
-            return;
-        };
-        if agent.retry_token != token {
-            return;
+}
+
+/// Sends the "continue"s whose pause is over. (An outage of the API may leave
+/// every agent with one: they cost no thread.)
+fn retry_after_failures(reg: &mut HashMap<String, Agent>) {
+    let now = now_ms();
+    for agent in reg.values_mut() {
+        if agent.retry_due_ms.is_none_or(|due| now < due) {
+            continue;
         }
+        agent.retry_due_ms = None;
         agent.owed.retry_scheduled = false;
         let idle = agent.tracker.status() == deck_agent::Status::Idle;
         if idle && agent.tracker.meter.api_failed {
@@ -1406,7 +1457,7 @@ fn schedule_api_retry(pane_id: &str, agent: &mut Agent) {
                 deliver(agent, &op);
             }
         }
-    });
+    }
 }
 
 /// Sends one operation to an agent (its inbox, or queued).
@@ -1586,7 +1637,7 @@ fn hand_over_op(
         }
         let agent = reg.get_mut(pane_id).expect("looked up above");
         agent.api_retries = 0;
-        agent.retry_token += 1;
+        agent.retry_due_ms = None;
         agent.owed.retry_scheduled = false;
     }
     let agent = reg.get_mut(pane_id).expect("looked up above");
@@ -1634,10 +1685,12 @@ fn host(
     pane_id: &str,
     epoch: &str,
     (started_by, sent_seq): (Option<String>, u64),
-    stream: &mut LocalStream,
-    running: &AtomicBool,
+    stream: LocalStream,
+    slot: Option<Slot>,
 ) -> io::Result<()> {
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
+    // (Before the registry has the number: from then on it may be woken.)
+    let reserved = links::reserve(number);
     {
         let mut reg = registry();
         let agent = reg.entry(pane_id.to_string()).or_default();
@@ -1659,60 +1712,133 @@ fn host(
         }
     }
     start_signal_ticker();
-    let result = (|| {
-        set_local_stream_polling(stream, false)?;
-        write_line(stream, &reply_line(id, Ok(json!({}))))?;
-        set_local_stream_polling(stream, true)?;
-        let mut pending: Vec<u8> = Vec::new();
-        let mut buf = vec![0u8; 64 * 1024];
-        let mut replaying = true;
-        let mut heard = std::time::Instant::now();
-        while running.load(Ordering::Relaxed) {
-            match poll_local_stream_read_count(stream, &mut buf)? {
-                LocalStreamReadCount::Closed => break,
-                LocalStreamReadCount::Pending => {
-                    // A newer host took the pane: let this one go (it is
-                    // refused when it reconnects, and ends).
-                    if superseded(pane_id, epoch) {
-                        break;
-                    }
-                    wait_local_stream(stream, if replaying { REPLAY_PAUSE } else { HOST_WAIT });
-                    if replaying && heard.elapsed() >= REPLAY_PAUSE {
-                        replaying = false;
-                        if let Some(agent) = registry().get_mut(pane_id) {
-                            if agent.epoch == epoch && agent.events_link == number {
-                                all_said(pane_id, agent);
-                            }
-                        }
-                    }
+    let mut events = Events {
+        pane_id: pane_id.to_string(),
+        epoch: epoch.to_string(),
+        number,
+        stream,
+        incoming: Incoming::default(),
+        silence: Silence::default(),
+        came: false,
+        failed: None,
+    };
+    if let Err(err) = first_line(&mut events.stream, &reply_line(id, Ok(json!({})))) {
+        links::Host::end(&mut events, false);
+        return closed_is_fine(Err(err));
+    }
+    drop(slot);
+    reserved.run(events)
+}
+
+/// The reply to a host, written before its connection is one of `links`.
+fn first_line(stream: &mut LocalStream, line: &str) -> io::Result<()> {
+    set_local_stream_polling(stream, false)?;
+    write_line(stream, line)?;
+    set_local_stream_polling(stream, true)
+}
+
+/// The connection a host sends its events on.
+struct Events {
+    pane_id: String,
+    epoch: String,
+    number: u64,
+    stream: LocalStream,
+    incoming: Incoming,
+    silence: Silence,
+    /// Something was read since the connection was last found empty.
+    came: bool,
+    failed: Option<io::Error>,
+}
+
+impl Events {
+    fn read(&mut self) -> io::Result<Next> {
+        thread_local! {
+            static BUF: std::cell::RefCell<Vec<u8>> = std::cell::RefCell::new(vec![0; 64 * 1024]);
+        }
+        let mut read = 0;
+        while is_running() {
+            let got = BUF.with_borrow_mut(|buf| {
+                let got = poll_local_stream_read_count(&mut self.stream, buf)?;
+                if let LocalStreamReadCount::Data(n) = got {
+                    self.incoming.add(&buf[..n])?;
                 }
+                io::Result::Ok(got)
+            })?;
+            match got {
+                LocalStreamReadCount::Closed => return Ok(Next::End),
                 LocalStreamReadCount::Data(n) => {
-                    heard = std::time::Instant::now();
-                    pending.extend_from_slice(&buf[..n]);
-                    while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-                        let line: Vec<u8> = pending.drain(..=end).collect();
-                        ingest(pane_id, epoch, &String::from_utf8_lossy(&line));
-                    }
-                    if pending.len() > MAX_EVENT_LINE {
+                    self.came = true;
+                    read += n;
+                    let (pane, epoch) = (&self.pane_id, &self.epoch);
+                    self.incoming.lines(|line| ingest(pane, epoch, line));
+                    if self.incoming.len() > MAX_EVENT_LINE {
                         return Err(io::Error::new(
                             io::ErrorKind::InvalidData,
                             "agent event line is too large",
                         ));
                     }
+                    if read >= READ_AT_ONCE {
+                        return Ok(Next::Again);
+                    }
+                }
+                LocalStreamReadCount::Pending => {
+                    // A newer host took the pane: let this one go (it is
+                    // refused when it reconnects, and ends).
+                    if superseded(&self.pane_id, &self.epoch) {
+                        return Ok(Next::End);
+                    }
+                    let came = std::mem::take(&mut self.came);
+                    if self.silence.looked(came, Instant::now()) {
+                        if let Some(agent) = registry().get_mut(&self.pane_id) {
+                            if agent.epoch == self.epoch && agent.events_link == self.number {
+                                all_said(&self.pane_id, agent);
+                            }
+                        }
+                    }
+                    return Ok(Next::Park(self.silence.until()));
                 }
             }
         }
-        Ok(())
-    })();
-    if let Some(agent) = registry().get_mut(pane_id) {
-        // (It may have connected again before this one was seen to end.)
-        if agent.epoch == epoch && agent.events_link == number {
-            agent.host_connected = false;
-            agent.gate.unlinked();
-            publish(pane_id, agent);
+        Ok(Next::End)
+    }
+}
+
+impl links::Host for Events {
+    const WRITES: bool = false;
+    const EVERY: Duration = PIPE_LOOK;
+
+    fn stream(&self) -> &LocalStream {
+        &self.stream
+    }
+
+    fn turn(&mut self) -> Next {
+        self.read().unwrap_or_else(|err| {
+            self.failed = Some(err);
+            Next::End
+        })
+    }
+
+    fn end(&mut self, panicked: bool) {
+        note_end(&self.pane_id, self.number, panicked, self.failed.take());
+        if let Some(agent) = registry().get_mut(&self.pane_id) {
+            // (It may have connected again before this one was seen to end.)
+            if agent.epoch == self.epoch && agent.events_link == self.number {
+                agent.host_connected = false;
+                agent.gate.unlinked();
+                publish(&self.pane_id, agent);
+            }
         }
     }
-    closed_is_fine(result)
+}
+
+/// Why a host's connection ended, if that is worth a line.
+fn note_end(pane: &str, number: u64, panicked: bool, failed: Option<io::Error>) {
+    if panicked {
+        tracing::error!(pane, number, "a host's connection ended: its turn panicked");
+    }
+    if let Some(err) = failed.filter(|err| !is_connection_closed_error(err)) {
+        tracing::warn!(pane, number, %err, "a host's connection failed");
+    }
 }
 
 fn ingest(pane_id: &str, epoch: &str, line: &str) {
@@ -1825,7 +1951,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     if msg.get("type").and_then(Value::as_str) == Some("result") {
         if agent.tracker.meter.api_failed {
-            schedule_api_retry(pane_id, agent);
+            schedule_api_retry(agent);
         } else {
             agent.api_retries = 0;
         }
@@ -1854,7 +1980,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     drop(guard);
     if let Some(refusal) = refusal {
-        crate::api::accounts::limit_reached(&refusal.account, refusal.until_ms);
+        crate::api::accounts::note_limit(refusal.account, refusal.until_ms);
     }
 }
 
@@ -1869,61 +1995,133 @@ fn inbox(
     pane_id: &str,
     epoch: &str,
     (outdated, whole): (bool, bool),
-    stream: &mut LocalStream,
-    running: &AtomicBool,
+    stream: LocalStream,
+    slot: Option<Slot>,
 ) -> io::Result<()> {
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
+    let reserved = links::reserve(number);
     let rx = {
         let mut reg = registry();
         let agent = reg.entry(pane_id.to_string()).or_default();
         agent.adopt(pane_id, epoch);
         agent.host_current = !outdated;
-        let rx = agent.inbox.link(number);
+        let rx = agent
+            .inbox
+            .link(number, Box::new(move || links::wake(number)));
         agent.reopen();
         publish(pane_id, agent);
         rx
     };
-    let mut courier = Courier::new(outdated);
-    let mut unsent: Option<Order> = None;
-    let result = (|| {
-        set_local_stream_polling(stream, false)?;
-        write_line(stream, &reply_line(id, Ok(json!({ "whole_lines": true }))))?;
-        loop {
-            while let Some(order) = next_order(&mut courier, pane_id, number)? {
-                let failed = hosts::write_line(stream, &order.line).err();
-                let Some(failed) = failed else {
-                    continue;
-                };
-                if failed.is_lost(whole) {
-                    let mut reg = registry();
-                    if let Some(agent) = reg.get_mut(pane_id).filter(|a| a.epoch == epoch) {
-                        not_written(agent, &order);
-                    }
-                    unsent = Some(order);
-                }
-                return Err(failed.err);
-            }
-            match rx.recv_timeout(courier.pause().unwrap_or(HOST_WAIT)) {
-                Ok(order) => courier.take(order),
-                Err(RecvTimeoutError::Timeout) => {
-                    if !running.load(Ordering::Relaxed) || local_stream_peer_closed(stream)? {
-                        return Ok(());
-                    }
-                }
-                Err(RecvTimeoutError::Disconnected) => return Ok(()),
-            }
-        }
-    })();
-    if let Some(agent) = registry().get_mut(pane_id) {
-        // (Nobody sends here any more: that takes the registry.)
-        let unsent = unsent
-            .into_iter()
-            .chain(courier.rest())
-            .chain(rx.try_iter());
-        let same_host = agent.epoch == epoch;
-        agent.inbox.unlink(number, unsent.collect(), same_host);
+    let mut orders = Orders {
+        pane_id: pane_id.to_string(),
+        epoch: epoch.to_string(),
+        number,
+        whole,
+        stream,
+        rx,
+        courier: Courier::new(outdated),
+        out: None,
+        unsent: None,
+        failed: None,
+    };
+    let reply = reply_line(id, Ok(json!({ "whole_lines": true })));
+    if let Err(err) = first_line(&mut orders.stream, &reply) {
+        links::Host::end(&mut orders, false);
+        return closed_is_fine(Err(err));
     }
-    closed_is_fine(result)
+    drop(slot);
+    reserved.run(orders)
+}
+
+/// The connection a host gets its orders on.
+struct Orders {
+    pane_id: String,
+    epoch: String,
+    number: u64,
+    whole: bool,
+    stream: LocalStream,
+    rx: mpsc::Receiver<Order>,
+    courier: Courier,
+    /// What is on its way: nothing goes before its end.
+    out: Option<(Order, Sending)>,
+    unsent: Option<Order>,
+    failed: Option<io::Error>,
+}
+
+impl Orders {
+    fn write(&mut self) -> io::Result<Next> {
+        loop {
+            if let Some((_, sending)) = &mut self.out {
+                match sending.go(&mut self.stream, Instant::now()) {
+                    Ok(true) => self.out = None,
+                    Ok(false) => return Ok(Next::Park(Some(sending.until()))),
+                    Err(unsent) => return Err(self.broke_off(unsent)),
+                }
+            }
+            // First the channel, then the registry (`next_order`): whoever
+            // takes this one's place is seen by one of them.
+            let gone = loop {
+                match self.rx.try_recv() {
+                    Ok(order) => self.courier.take(order),
+                    Err(mpsc::TryRecvError::Empty) => break false,
+                    Err(mpsc::TryRecvError::Disconnected) => break true,
+                }
+            };
+            let order = next_order(&mut self.courier, &self.pane_id, self.number)?;
+            let Some(order) = order else {
+                let end = gone || !is_running() || polled_stream_peer_closed(&mut self.stream)?;
+                let pause = self.courier.pause().map(|p| Instant::now() + p);
+                return Ok(if end { Next::End } else { Next::Park(pause) });
+            };
+            let sending = Sending::new(&order.line);
+            self.out = Some((order, sending));
+        }
+    }
+
+    /// The line on its way does not get to its end.
+    fn broke_off(&mut self, unsent: Unsent) -> io::Error {
+        if let Some((order, _)) = self.out.take().filter(|_| unsent.is_lost(self.whole)) {
+            let mut reg = registry();
+            if let Some(agent) = reg.get_mut(&self.pane_id).filter(|a| a.epoch == self.epoch) {
+                not_written(agent, &order);
+            }
+            self.unsent = Some(order);
+        }
+        unsent.err
+    }
+}
+
+impl links::Host for Orders {
+    const WRITES: bool = true;
+    const EVERY: Duration = HOST_WAIT;
+
+    fn stream(&self) -> &LocalStream {
+        &self.stream
+    }
+
+    fn turn(&mut self) -> Next {
+        self.write().unwrap_or_else(|err| {
+            self.failed = Some(err);
+            Next::End
+        })
+    }
+
+    fn end(&mut self, panicked: bool) {
+        // The server stops in the middle of a line.
+        if let Some((_, sending)) = &self.out {
+            let unsent = sending.unsent(io::ErrorKind::ConnectionAborted.into());
+            self.broke_off(unsent);
+        }
+        note_end(&self.pane_id, self.number, panicked, self.failed.take());
+        if let Some(agent) = registry().get_mut(&self.pane_id) {
+            // (Nobody sends here any more: that takes the registry.)
+            let unsent = (self.unsent.take().into_iter())
+                .chain(std::mem::take(&mut self.courier).rest())
+                .chain(self.rx.try_iter());
+            let same_host = agent.epoch == self.epoch;
+            agent.inbox.unlink(self.number, unsent.collect(), same_host);
+        }
+    }
 }
 
 /// The next order for the host's connection `number`, noted as written: what

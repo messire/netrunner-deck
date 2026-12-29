@@ -80,11 +80,47 @@ pub enum Given {
     Full,
 }
 
+/// Tells a connection that there is an order for it, or that another one has
+/// its place.
+pub type Wake = Box<dyn Fn() + Send + Sync>;
+
+/// The way to one connection.
+struct Line {
+    /// (`None` only while it is dropped: the connection must find the channel
+    /// closed when it is woken.)
+    tx: Option<mpsc::Sender<Order>>,
+    wake: Wake,
+}
+
+impl Line {
+    fn send(&self, order: Order) -> Result<(), Order> {
+        let Some(tx) = &self.tx else {
+            return Err(order);
+        };
+        tx.send(order).map_err(|mpsc::SendError(order)| order)?;
+        (self.wake)();
+        Ok(())
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.tx = None;
+        (self.wake)();
+    }
+}
+
+impl std::fmt::Debug for Line {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("Line").field(&self.tx).finish()
+    }
+}
+
 /// The orders of one agent: to the connection of its host, or kept for it.
 #[derive(Debug, Default)]
 pub struct Inbox {
     /// The connection, by a number of its own; a later one has a higher one.
-    link: Option<(u64, mpsc::Sender<Order>)>,
+    link: Option<(u64, Line)>,
     /// Connections that have not ended: a new one is given nothing before
     /// those of before gave back what they did not send.
     open: BTreeSet<u64>,
@@ -119,10 +155,10 @@ impl Inbox {
         }
     }
 
-    /// The host connected.
-    pub fn link(&mut self, number: u64) -> mpsc::Receiver<Order> {
+    /// The host connected; `wake` is called after each order.
+    pub fn link(&mut self, number: u64, wake: Wake) -> mpsc::Receiver<Order> {
         let (tx, rx) = mpsc::channel();
-        self.link = Some((number, tx));
+        self.link = Some((number, Line { tx: Some(tx), wake }));
         self.open.insert(number);
         self.flush();
         rx
@@ -159,11 +195,11 @@ impl Inbox {
                 self.waiting.push_front(order);
             }
         }
-        while let Some((_, tx)) = &self.link {
+        while let Some((_, line)) = &self.link {
             let Some(order) = self.waiting.pop_front() else {
                 return;
             };
-            if let Err(mpsc::SendError(order)) = tx.send(order) {
+            if let Err(order) = line.send(order) {
                 self.waiting.push_front(order);
                 self.link = None;
             }
@@ -308,6 +344,42 @@ mod tests {
 
     use super::*;
 
+    fn quiet() -> Wake {
+        Box::new(|| {})
+    }
+
+    #[test]
+    fn a_connection_is_woken_when_it_can_see_why() {
+        let mut inbox = Inbox::default();
+        let (woken, wakes) = mpsc::channel();
+        let wake = move || {
+            let _ = woken.send(());
+        };
+        inbox.give(send("before"));
+        let rx = inbox.link(1, Box::new(wake));
+        inbox.give(send("after"));
+        assert_eq!(wakes.try_iter().count(), 2);
+        assert_eq!(all(&rx), [send("before"), send("after")]);
+        // Another connection has its place: the channel is closed by then.
+        let (closed, was_closed) = mpsc::channel();
+        let rx = std::sync::Arc::new(std::sync::Mutex::new(rx));
+        let look = std::sync::Arc::clone(&rx);
+        let _second = inbox.link(
+            2,
+            Box::new(move || {
+                let state = look.lock().unwrap().try_recv();
+                let _ = closed.send(state);
+            }),
+        );
+        assert_eq!(wakes.try_iter().count(), 1);
+        assert_eq!(
+            rx.lock().unwrap().try_recv(),
+            Err(mpsc::TryRecvError::Disconnected)
+        );
+        inbox.new_host();
+        assert_eq!(was_closed.try_iter().count(), 1);
+    }
+
     fn send(text: &str) -> Order {
         Order::new(&Op::from_request("send", &json!({ "text": text })).unwrap())
     }
@@ -325,13 +397,13 @@ mod tests {
     fn what_a_broken_inbox_did_not_send_comes_first_in_the_next() {
         let mut inbox = Inbox::default();
         assert_eq!(inbox.give(send("a")), Given::Waits);
-        let rx = inbox.link(1);
+        let rx = inbox.link(1, quiet());
         assert_eq!(inbox.give(send("b")), Given::Sent);
         assert_eq!(all(&rx), [send("a"), send("b")]);
         // It breaks with two unsent; one more comes before the host is back.
         inbox.unlink(1, vec![send("b"), answer("q")], true);
         assert_eq!(inbox.give(send("c")), Given::Waits);
-        let rx = inbox.link(2);
+        let rx = inbox.link(2, quiet());
         assert_eq!(all(&rx), [send("b"), answer("q"), send("c")]);
         assert!(inbox.nothing_waits());
     }
@@ -339,11 +411,11 @@ mod tests {
     #[test]
     fn a_new_link_waits_for_what_the_old_one_gives_back() {
         let mut inbox = Inbox::default();
-        let first = inbox.link(1);
+        let first = inbox.link(1, quiet());
         inbox.give(send("a"));
-        let second = inbox.link(2);
+        let second = inbox.link(2, quiet());
         assert_eq!(inbox.give(send("c")), Given::Sent);
-        let third = inbox.link(3);
+        let third = inbox.link(3, quiet());
         inbox.give(send("d"));
         assert!(all(&second).is_empty() && all(&third).is_empty());
         assert!(!inbox.nothing_waits());
@@ -363,13 +435,13 @@ mod tests {
         inbox.give(send("b"));
         inbox.new_host();
         inbox.unlink(1, vec![answer("2"), send("a")], false);
-        assert_eq!(all(&inbox.link(2)), [send("a"), send("b")]);
+        assert_eq!(all(&inbox.link(2, quiet())), [send("a"), send("b")]);
     }
 
     #[test]
     fn a_closed_link_is_noticed_and_the_queue_is_bounded() {
         let mut inbox = Inbox::default();
-        drop(inbox.link(1));
+        drop(inbox.link(1, quiet()));
         for _ in 0..MAX_WAITING {
             assert_eq!(inbox.give(send("a")), Given::Waits);
         }

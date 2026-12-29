@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, Write};
+use std::time::{Duration, Instant};
 
 use crate::{Reply, Status, Tracker};
 
@@ -25,26 +26,156 @@ impl Unsent {
     }
 }
 
-/// Writes one line in one piece.
+/// So long a peer may take nothing of a line.
+pub const STALLED: Duration = Duration::from_secs(5);
+
+/// A line on its way, over a connection that takes what it can and does not
+/// wait.
+#[derive(Debug)]
+pub struct Sending {
+    bytes: Vec<u8>,
+    done: usize,
+    /// When the peer has to have taken more.
+    until: Option<Instant>,
+}
+
+impl Sending {
+    pub fn new(line: &str) -> Sending {
+        Sending {
+            bytes: [line.as_bytes(), b"\n"].concat(),
+            done: 0,
+            until: None,
+        }
+    }
+
+    /// Writes on; `false`: the peer takes no more now, go on when it does or
+    /// at [`Sending::until`].
+    pub fn go(&mut self, out: &mut impl Write, now: Instant) -> Result<bool, Unsent> {
+        use io::ErrorKind::{Interrupted, TimedOut, WouldBlock, WriteZero};
+        let err = loop {
+            if self.done == self.bytes.len() {
+                match out.flush() {
+                    Ok(()) => return Ok(true),
+                    Err(err) => break err,
+                }
+            }
+            match out.write(&self.bytes[self.done..]) {
+                Ok(0) => break WriteZero.into(),
+                Ok(n) => {
+                    self.done += n;
+                    self.until = None;
+                }
+                Err(err) if err.kind() == Interrupted => {}
+                Err(err) if err.kind() == WouldBlock => {
+                    if *self.until.get_or_insert(now + STALLED) > now {
+                        return Ok(false);
+                    }
+                    break TimedOut.into();
+                }
+                Err(err) => break err,
+            }
+        };
+        Err(self.unsent(err))
+    }
+
+    pub fn until(&self) -> Instant {
+        self.until.unwrap_or_else(Instant::now)
+    }
+
+    /// It is not written to its end.
+    pub fn unsent(&self, err: io::Error) -> Unsent {
+        Unsent {
+            err,
+            done: self.done,
+            len: self.bytes.len() - 1,
+        }
+    }
+}
+
+/// Writes one line in one piece, over a connection that waits for its peer.
 pub fn write_line(out: &mut impl Write, line: &str) -> Result<(), Unsent> {
-    let bytes = [line.as_bytes(), b"\n"].concat();
-    let mut done = 0;
-    let sent = loop {
-        match out.write(&bytes[done..]) {
-            Ok(0) => break Err(io::ErrorKind::WriteZero.into()),
-            Ok(n) => done += n,
-            Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
-            Err(err) => break Err(err),
+    let mut sending = Sending::new(line);
+    match sending.go(out, Instant::now()) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(sending.unsent(io::ErrorKind::WouldBlock.into())),
+        Err(unsent) => Err(unsent),
+    }
+}
+
+/// The lines a host writes, put together from what is read of them.
+#[derive(Debug, Default)]
+pub struct Incoming {
+    bytes: Vec<u8>,
+    /// Up to here there is no line break.
+    looked: usize,
+}
+
+impl Incoming {
+    /// An error when there is no memory for it.
+    pub fn add(&mut self, bytes: &[u8]) -> io::Result<()> {
+        (self.bytes.try_reserve(bytes.len())).map_err(|_| io::ErrorKind::OutOfMemory)?;
+        self.bytes.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    /// Gives each whole line to `take`.
+    pub fn lines(&mut self, mut take: impl FnMut(&str)) {
+        let mut from = 0;
+        while let Some(at) = self.bytes[self.looked..].iter().position(|b| *b == b'\n') {
+            let end = self.looked + at;
+            take(&String::from_utf8_lossy(&self.bytes[from..end]));
+            from = end + 1;
+            self.looked = from;
         }
-        if done == bytes.len() {
-            break out.flush();
+        self.bytes.drain(..from);
+        self.looked = self.bytes.len();
+        if self.bytes.is_empty() {
+            // (A quiet host keeps no buffer.)
+            self.bytes = Vec::new();
         }
-    };
-    sent.map_err(|err| Unsent {
-        err,
-        done,
-        len: line.len(),
-    })
+    }
+
+    /// What there is of a line that has not ended.
+    pub fn len(&self) -> usize {
+        self.bytes.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.bytes.is_empty()
+    }
+}
+
+/// When a host has said again all it kept: after a look at its connection
+/// that found nothing, [`Silence::PAUSE`] after one that found it empty. The
+/// time alone says nothing: what came may still wait to be read.
+#[derive(Debug, Default)]
+pub struct Silence {
+    since: Option<Instant>,
+    over: bool,
+}
+
+impl Silence {
+    pub const PAUSE: Duration = Duration::from_millis(200);
+
+    /// All there was is read, and `came` says whether that was anything.
+    /// `true` once: this was the pause.
+    pub fn looked(&mut self, came: bool, now: Instant) -> bool {
+        if self.over {
+            return false;
+        }
+        if came {
+            self.since = None;
+        }
+        let since = *self.since.get_or_insert(now);
+        self.over = !came && now.saturating_duration_since(since) >= Self::PAUSE;
+        self.over
+    }
+
+    /// When to look again, as long as it is waited for.
+    pub fn until(&self) -> Option<Instant> {
+        let since = self.since.filter(|_| !self.over)?;
+        Some(since + Self::PAUSE)
+    }
 }
 
 /// The lines of a connection. `whole`: the peer knows that a last one without
@@ -279,6 +410,71 @@ mod tests {
         let mut out = pipe(6, broken);
         write_line(&mut out, "hello").unwrap();
         assert_eq!(out.got, b"hello\n");
+    }
+
+    #[test]
+    fn a_line_goes_on_where_the_peer_stopped_and_not_for_ever() {
+        let now = Instant::now();
+        let full = io::ErrorKind::WouldBlock;
+        let mut sending = Sending::new("hello");
+        let mut out = pipe(4, full);
+        assert!(!sending.go(&mut out, now).unwrap());
+        assert_eq!(sending.until(), now + STALLED);
+        assert!(!sending.go(&mut out, now + STALLED / 2).unwrap());
+        // It takes some: its time begins again.
+        out.room = 1;
+        let later = now + STALLED * 2;
+        assert!(!sending.go(&mut out, later).unwrap());
+        assert_eq!(sending.until(), later + STALLED);
+        let unsent = sending.go(&mut out, later + STALLED).unwrap_err();
+        assert_eq!(unsent.err.kind(), io::ErrorKind::TimedOut);
+        // The line without its break: only one of an older build took it.
+        assert!(unsent.is_lost(true) && !unsent.is_lost(false));
+
+        let mut out = pipe(2, full);
+        let mut sending = Sending::new("hello");
+        assert!(!sending.go(&mut out, now).unwrap());
+        out.room = 100;
+        assert!(sending.go(&mut out, now).unwrap());
+        assert_eq!(out.got, b"hello\n");
+    }
+
+    #[test]
+    fn lines_come_out_whole_however_they_were_read() {
+        let mut incoming = Incoming::default();
+        let mut got = Vec::new();
+        for part in ["on", "e\n\ntw", "o", "\nth"] {
+            incoming.add(part.as_bytes()).unwrap();
+            incoming.lines(|l| got.push(l.to_string()));
+        }
+        assert_eq!(got, ["one", "", "two"]);
+        assert_eq!((incoming.len(), incoming.looked), (2, 2));
+        incoming.add(b"ree\n").unwrap();
+        incoming.lines(|l| got.push(l.to_string()));
+        assert_eq!(got.last().unwrap(), "three");
+        assert_eq!(incoming.bytes.capacity(), 0);
+    }
+
+    #[test]
+    fn a_late_look_does_not_take_waiting_events_for_a_pause() {
+        let now = Instant::now();
+        let ms = |n| now + Duration::from_millis(n);
+        let mut silence = Silence::default();
+        assert!(!silence.looked(true, now));
+        assert_eq!(silence.until(), Some(ms(200)));
+        // Its turn came long after its time, and there was something.
+        assert!(!silence.looked(true, ms(900)));
+        assert_eq!(silence.until(), Some(ms(1100)));
+        // Woken for nothing, too early.
+        assert!(!silence.looked(false, ms(1000)));
+        assert!(silence.looked(false, ms(1100)));
+        assert_eq!(silence.until(), None);
+        assert!(!silence.looked(false, ms(5000)) && !silence.looked(true, ms(6000)));
+
+        // One that says nothing at all.
+        let mut silence = Silence::default();
+        assert!(!silence.looked(false, now));
+        assert!(silence.looked(false, ms(200)));
     }
 
     #[test]

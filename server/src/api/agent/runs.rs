@@ -20,6 +20,7 @@ use serde_json::{json, Value};
 
 use super::{now_ms, operate, registry, Agent, Reply};
 use crate::api::orchestra::store;
+use crate::thread_spawn::{spawn_named, spawn_named_with};
 
 /// How long a request for reports waits for the search for old ones.
 const OLD_ANSWER: Duration = Duration::from_secs(8);
@@ -219,10 +220,14 @@ fn search_old(mut old: Vec<OldEvent>) {
         return;
     }
     let (tell, told) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    // (Without a thread for it the answer waits until it is done.)
+    let search = move || {
         find_old(&old);
         let _ = tell.send(());
-    });
+    };
+    if let Err((search, _)) = spawn_named_with("deck-reports", search, |search| search()) {
+        search();
+    }
     let _ = told.recv_timeout(OLD_ANSWER);
 }
 
@@ -620,7 +625,7 @@ pub(super) fn restore(params: &Value) -> Reply {
     let begun = Instant::now();
     let new = pane.clone();
     let sid = session.clone();
-    std::thread::spawn(move || {
+    let follow = move || {
         let _busy = busy;
         let up = wait_for(begun, RESTORE_LIMIT, || {
             super::operation("resume", &new, &json!({ "session_id": sid })).is_ok()
@@ -641,7 +646,11 @@ pub(super) fn restore(params: &Value) -> Reply {
         if !set.is_empty() {
             let _ = super::operation("set", &new, &Value::Object(set));
         }
-    });
+    };
+    // (Without a thread for it the answer waits until it is done.)
+    if let Err((follow, _)) = spawn_named_with("deck-restore", follow, |follow| follow()) {
+        follow();
+    }
     let up = wait_for(begun, RESTORE_ANSWER, || {
         live_pane(&registry(), &session, &pane).is_some()
     });
@@ -707,6 +716,9 @@ pub(super) fn came_up(pane: &str, session: Option<&str>) {
     let named = store().reports.came_up(session, pane, now_ms());
     if let Some(title) = named {
         let pane = pane.to_string();
-        std::thread::spawn(move || name_tab(&pane, &title));
+        let named = spawn_named("deck-name-tab", move || name_tab(&pane, &title));
+        if let Err(err) = named {
+            tracing::warn!(%err, "a restored run's tab keeps its name");
+        }
     }
 }
