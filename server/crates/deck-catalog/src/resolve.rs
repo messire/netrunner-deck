@@ -186,8 +186,8 @@ pub fn on_trial(
 /// As the version was when it was made: with the parents' versions of then.
 fn as_made(all: &dyn Catalogue, id: &str, version: &Version) -> Result<Resolved, Error> {
     resolve(id, version.n, role_of(version)?, &|up| {
-        let then = version.parents.iter().filter_map(|p| p.split_once('@'));
-        let then = then.filter(|(name, _)| *name == up).last();
+        let mut then = version.parents.iter().filter_map(|p| p.split_once('@'));
+        let then = then.rfind(|(name, _)| *name == up);
         match then.and_then(|(_, n)| n.parse().ok()) {
             Some(n) => {
                 let v = all.version(Kind::Role, up, n)?;

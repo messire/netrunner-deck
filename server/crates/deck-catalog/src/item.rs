@@ -51,6 +51,10 @@ pub struct Item {
     /// they are for every task.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub taken: Vec<u32>,
+    /// Of a learned item: versions the user wrote or said yes to. Beside one
+    /// of these a learned version waits for the user.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub users: Vec<u32>,
     /// Of a learned item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tried: Option<crate::check::Tests>,

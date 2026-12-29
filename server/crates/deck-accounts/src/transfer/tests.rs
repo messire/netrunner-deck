@@ -430,6 +430,23 @@ fn personal_harness_items_copy_with_a_conflict_choice() {
     std::fs::write(there.join("CLAUDE.md"), "old rules").unwrap();
     let items = json!(["skills/deploy", "agents/reviewer.md", "CLAUDE.md"]);
 
+    // So is what this machine learned, and nothing asks for it by itself (#140).
+    for folder in ["catalog", "kits"] {
+        let item = home.join(folder).join("learned").join("l-1");
+        std::fs::create_dir_all(&item).unwrap();
+        std::fs::write(item.join("item.json"), "learned here").unwrap();
+        for name in [
+            folder.to_string(),
+            format!("{folder}/learned/l-1/item.json"),
+        ] {
+            assert!(!harness_item_ok(&name));
+            let export = json!({ "kind": "harness", "items": [name] });
+            let job = src.export_start(&export).unwrap();
+            let end = wait(&src, job["job"].as_str().unwrap());
+            assert_eq!(end["state"], json!("failed"), "{end}");
+        }
+    }
+
     // Credentials are refused outright.
     let bad = src
         .export_start(&json!({ "kind": "harness", "items": [".credentials.json"] }))
@@ -458,6 +475,7 @@ fn personal_harness_items_copy_with_a_conflict_choice() {
         std::fs::read_to_string(there.join("skills/deploy/SKILL.md")).unwrap(),
         "new skill"
     );
+    assert!(!there.join("catalog").exists() && !there.join("kits").exists());
     assert_eq!(
         std::fs::read_to_string(there.join("CLAUDE.md")).unwrap(),
         "old rules"

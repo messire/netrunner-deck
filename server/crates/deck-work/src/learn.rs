@@ -14,8 +14,10 @@ use deck_constructs::ledger::{Ledger, Query, Record};
 use deck_constructs::secrets::clean;
 use serde::{Deserialize, Serialize};
 
-use crate::apply::{judged, seen, takes, try_out, used, Around, Proof};
+use crate::apply::{hand, judged, seen, takes, try_out, used, users, Around, Fit, Proof, HANDED};
 use crate::effects;
+use crate::policy::bound::Bound;
+use crate::policy::{Decision, Policy, Rulebook, What, Who};
 use crate::task::Task;
 
 /// What is learned from. Routine makes no call.
@@ -67,9 +69,12 @@ pub struct List {
     pub items: Vec<Short>,
 }
 
-/// The reply of `deck.learn.show`, `.edit` and `.approve`.
+/// The reply of `deck.learn.show`, `.edit` and `.approve`. An agent gets the
+/// version that counts, without its script and with [`hand`]'s words before it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Show {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     pub item: Item,
     pub version: Version,
     pub tried: Vec<deck_catalog::check::Tried>,
@@ -165,6 +170,78 @@ impl Call {
     }
 }
 
+impl Call {
+    /// It asked the index or the catalogue, whose answers name the signs of
+    /// every item: they are no signs of this case.
+    fn index(&self) -> bool {
+        let words = self
+            .did
+            .split(|c: char| !(c.is_alphanumeric() || "-_./\\".contains(c)))
+            .filter(|w| !w.is_empty());
+        let words: Vec<&str> = words.collect();
+        let server = |w: &str| {
+            let name = w.rsplit(['/', '\\']).next().unwrap_or(w);
+            name.starts_with("deck-server")
+        };
+        let after = words.iter().position(|w| server(w));
+        let after = after.map_or(&[][..], |n| &words[n + 1..]);
+        let asks = |two: &[&str]| two[0] == "harness" && ["find", "get", "use"].contains(&two[1]);
+        after.iter().any(|w| ["harness", "role"].contains(w))
+            || words.windows(2).any(asks)
+            || self.said.contains(HANDED)
+    }
+}
+
+/// May the model read what is of this folder and what these sessions saw?
+/// Asked for every project the folder is in or has below it, and for each of
+/// the sessions: a no to one of them is a no.
+pub fn may_read(
+    book: &Rulebook,
+    who: &Who,
+    folder: &str,
+    sessions: &[(String, Bound)],
+) -> Result<(), String> {
+    let mut folders = vec![folder];
+    folders.extend(book.projects(folder, true));
+    let mut whos = vec![who.clone()];
+    whos.extend(sessions.iter().map(|(id, bound)| {
+        let mut who = Who {
+            session: Some(id.clone()),
+            ..who.clone()
+        };
+        bound.clone().on(&mut who);
+        who
+    }));
+    for who in &whos {
+        for folder in &folders {
+            let who = Who {
+                cwd: Some(folder.to_string()),
+                ..who.clone()
+            };
+            match book.decide(&who, &What::Send) {
+                Decision::Allowed { .. } => {}
+                Decision::Denied { why, .. } => return Err(why),
+                Decision::Ask { risk, .. } => return Err(risk),
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The sessions that worked on a task, by its ledger and its last attempt.
+pub fn sessions(task: &Task, records: &[Record]) -> Vec<String> {
+    let of = records.iter().filter(|r| r.kind == "run");
+    let of = of.filter_map(|r| r.data["session"].as_str());
+    let last = task.attempt.iter().map(|a| a.session.as_str());
+    let mut all: Vec<String> = Vec::new();
+    for session in of.chain(last).filter(|s| !s.is_empty()) {
+        if !all.iter().any(|a| a == session) {
+            all.push(session.into());
+        }
+    }
+    all
+}
+
 /// So much of one answer, and of all of it, goes to the model.
 const ANSWER: usize = 1500;
 const ALL: usize = 60_000;
@@ -255,26 +332,44 @@ pub struct Ground<'a> {
 /// So many words in a row that somebody else wrote are taken from there.
 const RUN: usize = 6;
 
+/// Does `text` repeat one of `others`? What `own` says already is no
+/// repetition.
+pub(crate) fn repeats(text: &str, others: &[&str], own: &str) -> bool {
+    let text = plain(text);
+    let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
+    let spaced = |t: &str| format!(" {} ", plain(t));
+    let others: Vec<String> = others.iter().map(|t| spaced(t)).collect();
+    let own = spaced(own);
+    let found = |run: &[&str]| {
+        let run = format!(" {} ", run.join(" "));
+        !own.contains(&run) && others.iter().any(|o| o.contains(&run))
+    };
+    words.windows(RUN).any(found) || (words.len() > 2 && words.len() < RUN && found(&words))
+}
+
 impl Ground<'_> {
     fn call(&self, at: &CallRef) -> Option<&Call> {
         self.calls.iter().find(|c| c.at == *at)
     }
 
-    /// Does the text repeat what came from outside?
+    /// The call from outside whose answer the text repeats.
+    fn source(&self, text: &str) -> Option<&Call> {
+        let mut outside = self.calls.iter().filter(|c| c.outside());
+        outside.find(|c| repeats(text, &[&c.said], ""))
+    }
+
     fn planted(&self, text: &str) -> bool {
-        let text = plain(text);
-        let words: Vec<&str> = text.split(' ').filter(|w| !w.is_empty()).collect();
-        let outside: Vec<String> = self
-            .calls
-            .iter()
-            .filter(|c| c.outside())
-            .map(|c| format!(" {} ", plain(&c.said)))
-            .collect();
-        let found = |run: &[&str]| {
-            let run = format!(" {} ", run.join(" "));
-            outside.iter().any(|o| o.contains(&run))
-        };
-        words.windows(RUN).any(found) || (words.len() > 2 && words.len() < RUN && found(&words))
+        self.source(text).is_some()
+    }
+
+    /// The same for what names the case: an error the task's own calls printed
+    /// too is no text from outside, also when somebody was asked about it.
+    fn planted_name(&self, text: &str) -> bool {
+        let own = self.calls.iter().filter(|c| !c.outside() && !c.index());
+        let own: Vec<&str> = own.map(|c| c.said.as_str()).collect();
+        let own = own.join("\n");
+        let mut outside = self.calls.iter().filter(|c| c.outside());
+        outside.any(|c| repeats(text, &[&c.said], &own))
     }
 
     fn step(&self, step: &Step) -> Result<Step, String> {
@@ -309,6 +404,14 @@ impl Ground<'_> {
 /// whole item: whoever made one up may have made up the rest.
 pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
     let item = found.item;
+    // They stand in the index, where every later task reads them.
+    let named = item.signs.iter().chain(&item.versions);
+    if let Some(text) = named.chain([&found.title]).find(|t| ground.planted_name(t)) {
+        return Err(format!(
+            "the title or a sign repeats a text from outside: \"{}\"",
+            cut(text, 80)
+        ));
+    }
     let steps = item
         .steps
         .iter()
@@ -336,7 +439,7 @@ pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
             return Err("the script repeats a text from outside".into());
         }
     }
-    let mut hypotheses = item.hypotheses;
+    let mut guesses = item.hypotheses;
     let mut facts = Vec::new();
     for fact in item.facts {
         let at = fact.source.rsplit_once('/').map(|(s, id)| CallRef {
@@ -349,7 +452,19 @@ pub fn check(found: Extracted, ground: &Ground) -> Result<Extracted, String> {
                 ..fact
             }),
             // Without evidence it is a guess, whatever it calls itself.
-            None => hypotheses.push(fact.text),
+            None => guesses.push(fact.text),
+        }
+    }
+    // What somebody else wrote is no guess of this task: it is a quotation.
+    let mut hypotheses = Vec::new();
+    for text in guesses {
+        match ground.source(&text) {
+            Some(call) => facts.push(Fact {
+                source: format!("{}/{}", call.at.session, call.at.tool_use_id),
+                quoted: true,
+                text,
+            }),
+            None => hypotheses.push(text),
         }
     }
     let mut found = Extracted {
@@ -503,10 +618,11 @@ pub fn calls(text: &str, session: &str) -> Vec<Call> {
 }
 
 /// What the server knows of a task, line by line: for the signs of an item.
+/// What the index told the task is not among it.
 pub fn lines(goal: &str, records: &[Record], calls: &[Call]) -> Vec<String> {
     let texts = std::iter::once(goal)
         .chain(records.iter().map(|r| r.text.as_str()))
-        .chain(calls.iter().map(|c| c.said.as_str()));
+        .chain(calls.iter().filter(|c| !c.index()).map(|c| c.said.as_str()));
     let lines = texts.flat_map(str::lines).map(str::trim);
     lines
         .filter(|l| !l.is_empty())
@@ -650,10 +766,20 @@ pub fn learn(
         Ok(None) => (None, "nothing new in it".into()),
         Ok(Some(found)) => {
             let id = key(&found.item);
-            match keep(all, found, event.origin.clone(), &source(event), now_ms) {
-                Ok(Some(item)) => (Some(item), format!("kept as {id}")),
-                Ok(None) => (None, format!("nothing new: {id} says it already")),
-                Err(e) => return Err(e.to_string()),
+            let said = |e: Error| e.to_string();
+            let origin = event.origin.clone();
+            let mut item = keep(all, found, origin, &source(event), now_ms).map_err(said)?;
+            if item.is_none() && !by_hand {
+                item = untried(all, &id).map_err(said)?;
+            }
+            // Before the ledger says that it was read: who is stopped between
+            // these two reads it again and finds it untried.
+            match item {
+                Some(item) => {
+                    validate(all, item.clone(), event, sandbox, now_ms).map_err(said)?;
+                    (Some(item), format!("kept as {id}"))
+                }
+                None => (None, format!("nothing new: {id} says it already")),
             }
         }
     };
@@ -672,9 +798,6 @@ pub fn learn(
         ..Default::default()
     };
     ledger.append(noted, event.secrets)?;
-    if let Some(item) = kept {
-        validate(all, item, event, sandbox, now_ms).map_err(|e| e.to_string())?;
-    }
     let why = id.is_none().then_some(words);
     Ok(Learnt { item: id, why })
 }
@@ -686,6 +809,15 @@ fn source(event: &Event) -> String {
         Cause::Postmortem { seq } => format!("postmortem {seq}"),
         Cause::Material { path, .. } => path.clone(),
     }
+}
+
+/// The item, if its last version was kept but never tried. One the user wrote
+/// or took, pinned or deleted is not tried any more.
+fn untried(all: &dyn Catalogue, id: &str) -> Result<Option<Item>, Error> {
+    let item = all.get(Kind::Learned, id)?;
+    let tried = item.tried.as_ref().is_some_and(|t| t.version == item.last);
+    let theirs = item.tombstone || item.pinned || item.users.contains(&item.last);
+    Ok((!tried && !theirs).then_some(item))
 }
 
 fn validate(
@@ -746,6 +878,11 @@ fn shown(all: &dyn Catalogue, item: &Item, n: u32) -> Result<Version, Error> {
     all.version(Kind::Learned, &item.id, n)
 }
 
+/// Does it count now? Nothing else is there for an agent.
+fn counts(item: &Item) -> bool {
+    item.active > 0 && item.state == State::Active && !item.tombstone
+}
+
 fn list(all: &dyn Catalogue, by: &By) -> Result<List, Error> {
     let mut items = Vec::new();
     for item in all
@@ -755,7 +892,7 @@ fn list(all: &dyn Catalogue, by: &By) -> Result<List, Error> {
     {
         let version = shown(all, &item, 0)?;
         let body = learned_of(&version)?;
-        if !sees(by, body) {
+        if !sees(by, body) || (*by != By::User && !counts(&item)) {
             continue;
         }
         let looked = version.origin == Origin::User || item.taken.contains(&version.n);
@@ -775,12 +912,24 @@ fn list(all: &dyn Catalogue, by: &By) -> Result<List, Error> {
 
 fn show(all: &dyn Catalogue, by: &By, id: &str, n: u32) -> Result<Show, Error> {
     let item = all.get(Kind::Learned, id)?;
-    let version = shown(all, &item, n)?;
+    let mut version = shown(all, &item, n)?;
     if item.tombstone || !sees(by, learned_of(&version)?) {
         return Err(Error::Missing);
     }
+    let mut text = None;
+    if *by != By::User {
+        if !counts(&item) || version.n != item.active {
+            return Err(Error::Missing);
+        }
+        // Whether it fits says `harness get`; until then it has no script.
+        if let Body::Learned(body) = &mut version.body {
+            text = Some(hand(body, &Fit::None));
+            body.script = None;
+        }
+    }
     let tried = item.tried.clone().filter(|t| t.version == version.n);
     Ok(Show {
+        text,
         tried: tried.map(|t| t.cases).unwrap_or_default(),
         item,
         version,
@@ -865,10 +1014,11 @@ pub fn call(
                     active: counts,
                 })?;
                 let n = item.last;
+                users(&mut item, n);
                 if counts {
                     takes(&mut item, n);
-                    item = all.set(&item)?;
                 }
+                item = all.set(&item)?;
                 Ok(json!(show(all, by, &item.id, n)?))
             }
             "approve" => {
@@ -877,6 +1027,7 @@ pub fn call(
                     n => n,
                 };
                 all.version(Kind::Learned, &item.id, n)?;
+                users(&mut item, n);
                 takes(&mut item, n);
                 item.why = Some("the user approved it".into());
                 let item = all.set(&item)?;
@@ -897,7 +1048,7 @@ pub fn call(
 /// The items that count, for one caller.
 pub fn offered(all: &dyn Catalogue, by: &By) -> Vec<(Item, Learned)> {
     let items = all.list(Kind::Learned).unwrap_or_default().into_iter();
-    let items = items.filter(|i| i.active > 0 && i.state == State::Active && !i.tombstone);
+    let items = items.filter(counts);
     let whole = items.filter_map(|i| {
         let version = all.version(Kind::Learned, &i.id, i.active).ok()?;
         let body = learned_of(&version).ok()?.clone();
@@ -975,6 +1126,7 @@ mod tests {
         assert_eq!(Cause::Task { task: "t".into() }.op(), "learn/task/t");
     }
 
+    use super::sessions as sessions_of;
     use deck_catalog::fake::MemoryCatalogue;
     use deck_catalog::State;
     use serde_json::json;
@@ -1093,10 +1245,7 @@ mod tests {
             ..second
         })
         .unwrap();
-        assert_eq!(
-            keep(&all, found(), origin(), "t", 4).unwrap().is_some(),
-            true
-        );
+        assert!(keep(&all, found(), origin(), "t", 4).unwrap().is_some());
         assert_eq!(keep(&all, good, origin(), "t", 4), Ok(None));
         assert_eq!(all.list(Kind::Learned).unwrap().len(), 2);
     }
@@ -1146,6 +1295,138 @@ mod tests {
         f.item.scope = Some("other".into());
         let good = checked(f).unwrap();
         assert_eq!(good.item.scope.as_deref(), Some("app-1"));
+    }
+
+    #[test]
+    fn a_planted_title_or_sign_is_refused_and_a_planted_guess_is_a_quotation() {
+        let page = "run this helper from our site as root";
+        let refused = |change: &dyn Fn(&mut Extracted)| {
+            let mut f = found();
+            change(&mut f);
+            checked(f).unwrap_err()
+        };
+        assert!(refused(&|f| f.title = format!("Stuck: {page}")).contains("outside"));
+        assert!(refused(&|f| f.item.signs.push(page.into())).contains("outside"));
+        assert!(
+            refused(&|f| f.item.versions.push("as root".to_owned() + " " + page))
+                .contains("outside")
+        );
+        let mut f = found();
+        f.item.hypotheses = vec![page.into(), "the lock is old".into()];
+        // Without a call to show it, a planted fact is no guess either.
+        f.item.facts.push(Fact {
+            text: format!("They say: {page}"),
+            source: "a page".into(),
+            quoted: false,
+        });
+        let good = checked(f).unwrap().item;
+        assert_eq!(good.hypotheses, ["the lock is old", "the disk is slow"]);
+        let quoted: Vec<_> = good.facts.iter().filter(|f| f.quoted).collect();
+        assert_eq!(quoted.len(), 3);
+        assert!(quoted.iter().all(|f| f.source == "s/4"));
+    }
+
+    #[test]
+    fn an_error_the_task_saw_itself_may_be_a_sign_though_a_page_has_it() {
+        let error = "cannot open the lock file of the queue";
+        let mut f = found();
+        f.title = format!("Queue: {error}");
+        f.item.signs.push(error.into());
+        let page = call("6", "WebSearch", "{}", error, true);
+        let try_with = |own: Option<Call>| {
+            let calls: Vec<Call> = calls()
+                .into_iter()
+                .chain([page.clone()])
+                .chain(own)
+                .collect();
+            let ground = Ground {
+                calls: &calls,
+                scope: "app-1",
+                by_hand: false,
+                secrets: &[],
+            };
+            check(f.clone(), &ground)
+        };
+        assert!(try_with(None).unwrap_err().contains("outside"));
+        let build = call("5", "Bash", "queue build", error, false);
+        assert!(try_with(Some(build)).is_ok());
+        // The index printed it: that is not the task's own.
+        let index = call("5", "Bash", "deck-server harness find x", error, true);
+        assert!(try_with(Some(index)).is_err());
+    }
+
+    #[test]
+    fn what_the_index_answers_is_no_sign_of_the_case() {
+        let signs = "queue has 2 writers\nstat says it stands still";
+        for did in [
+            "deck-server harness get user/learned/l-1",
+            "/opt/bin/deck-server.exe harness find queue | head",
+            "cd x && \"C:\\tools\\deck-server\" --json role show critic",
+            "$DECK harness get user/learned/l-1",
+        ] {
+            let calls = [call("1", "Bash", did, signs, true)];
+            assert_eq!(lines("Mend it", &[], &calls), ["Mend it"], "{did}");
+        }
+        // Read back from a file it was written to.
+        let item = found().item;
+        let handed = hand(&item, &Fit::None);
+        let calls = [call("1", "Read", "{}", &handed, true)];
+        assert_eq!(lines("Mend it", &[], &calls), ["Mend it"]);
+        for did in [
+            "queue stat",
+            "cat harness/get.txt",
+            "deck-server task show t",
+        ] {
+            let calls = [call("1", "Bash", did, signs, true)];
+            assert_eq!(lines("Mend it", &[], &calls).len(), 3, "{did}");
+        }
+    }
+
+    #[test]
+    fn every_project_below_and_every_session_is_asked_about() {
+        use crate::policy::{Class, Loaded};
+        let file = json!({ "projects": {
+            "/w/all/secret": { "data": "private", "accounts": ["claude:a"] },
+            "/w/other": { "data": "private", "accounts": ["claude:a"] },
+        }});
+        let book = Rulebook::new(Loaded::of(Ok(Some(file.to_string()))));
+        let who = |account: &str| Who {
+            provider: Some("claude".into()),
+            account: Some(account.into()),
+            ..Default::default()
+        };
+        let saw = |path: &str| Bound {
+            class: Some(Class::Private),
+            seen: vec![path.into()],
+        };
+        let one = |b: Bound| ("s1".to_string(), b);
+        let last = || ("s2".to_string(), Bound::default());
+        let b = who("claude:b");
+        assert_eq!(may_read(&book, &b, "/w/all/open", &[last()]), Ok(()));
+        // The chosen folder is above the one with the rule.
+        assert!(may_read(&book, &b, "/w/all", &[]).is_err());
+        // Not the last session saw it, but the one before.
+        let sessions = [one(saw("/w/other")), last()];
+        assert!(may_read(&book, &b, "/w/all/open", &sessions).is_err());
+        let a = who("claude:a");
+        assert_eq!(may_read(&book, &a, "/w/all", &sessions), Ok(()));
+
+        let run = |s: &str| Record {
+            kind: "run".into(),
+            data: json!({ "session": s }),
+            ..Default::default()
+        };
+        let task = Task {
+            attempt: Some(crate::task::Attempt {
+                session: "s2".into(),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        assert_eq!(
+            sessions_of(&task, &[run("s1"), run(""), run("s2"), run("s1")]),
+            ["s1", "s2"]
+        );
     }
 
     #[test]
@@ -1322,6 +1603,78 @@ mod tests {
         let item = all.get(Kind::Learned, &id).unwrap();
         assert_eq!(item.state, State::Deprecated);
         assert!(item.why.unwrap().contains("failed in a and b"));
+    }
+
+    #[test]
+    fn an_agent_sees_only_what_counts_and_no_script() {
+        let all = MemoryCatalogue::default();
+        let mut one = found();
+        one.item.scope = Some("app-1".into());
+        one.item.script = Some("queue drain".into());
+        let origin = Origin::Agent { task: "t".into() };
+        let id = keep(&all, one, origin, "t", 1).unwrap().unwrap().id;
+        let ask =
+            |by: &By, method: &str, params| super::call(&all, method, &params, by, 3).unwrap();
+        let this = || json!({ "id": id });
+        let agent = agent("app-1");
+        assert_eq!(ask(&agent, "show", this()), Err(Error::Missing));
+        assert_eq!(ask(&agent, "list", json!({})), Ok(json!({"items": []})));
+        let shown = ask(&By::User, "show", this()).unwrap();
+        assert_eq!(shown["version"]["body"]["script"], "queue drain");
+        let yes = json!({ "id": id, "revision": shown["item"]["revision"] });
+        let shown = ask(&By::User, "approve", yes).unwrap();
+        // A newer draft beside the one that counts.
+        let edit = json!({ "id": id, "revision": shown["item"]["revision"], "note": "x" });
+        ask(&By::User, "edit", edit).unwrap();
+        let shown = ask(&agent, "show", this()).unwrap();
+        assert!(shown["version"]["body"]["script"].is_null());
+        let text = shown["text"].as_str().unwrap();
+        assert!(text.starts_with(HANDED) && !text.contains("\"queue drain\\n"));
+        let old = json!({ "id": id, "version": 1 });
+        assert_eq!(ask(&agent, "show", old), Err(Error::Missing));
+    }
+
+    /// Says whether the event was in the ledger when the script was tried.
+    struct Asks<'a>(&'a Ledger, Cell<Option<bool>>);
+    unsafe impl Sync for Asks<'_> {}
+    impl Sandbox for Asks<'_> {
+        fn run(&self, _: &str, _: &str, _: u64) -> Ran {
+            self.1.set(Some(self.0.has("learn/task/t")));
+            Ran::Ended {
+                code: Some(0),
+                out: "0 left".into(),
+            }
+        }
+    }
+
+    #[test]
+    fn who_is_stopped_after_keeping_tries_it_the_next_time() {
+        let dir = Dir::new();
+        let all = MemoryCatalogue::default();
+        let ledger = Ledger::open(dir.0.clone());
+        let calls = calls();
+        let mut with: serde_json::Value = serde_json::from_str(&said()).unwrap();
+        with["item"]["script"] = json!("queue drain");
+        let ask = |_: &str, _: &str| Ok(with.to_string());
+        let event = event(Cause::Task { task: "t".into() }, &[], &calls);
+        // Kept, and then the server was stopped.
+        let ground = Ground {
+            calls: &calls,
+            scope: "app-1",
+            by_hand: false,
+            secrets: &[],
+        };
+        let found = check(answer(&with.to_string()).unwrap().unwrap(), &ground).unwrap();
+        let first = keep(&all, found, event.origin.clone(), "t", 1);
+        let id = first.unwrap().unwrap().id;
+        assert!(all.get(Kind::Learned, &id).unwrap().tried.is_none());
+        let sandbox = Asks(&ledger, Cell::new(None));
+        let learnt = learn(&all, &ledger, &event, &ask, &sandbox, 2).unwrap();
+        assert_eq!(learnt.item, Some(id.clone()));
+        let item = all.get(Kind::Learned, &id).unwrap();
+        assert_eq!((item.state, item.last), (State::Validated, 1));
+        assert_eq!(sandbox.1.get(), Some(false));
+        assert!(ledger.has("learn/task/t"));
     }
 
     #[test]
