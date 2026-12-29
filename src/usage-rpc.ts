@@ -1,0 +1,117 @@
+// The replies of `deck.usage.*` (server/crates/deck-usage/src/wire.rs says
+// what each field means). `src/fixtures/usage-rpc.json` is a sample of each.
+
+/** Where what stands in a cell; a reply brings it as `header`. */
+export const USAGE_HEADER = [
+  "in", "out", "cr", "cw", "calls", "ms", "est", "paid",
+  "no_in", "no_out", "no_cr", "no_cw", "no_ms", "no_est", "no_paid",
+  "more", "rest", "rest_ms", "rest_est",
+] as const;
+export type UsageField = (typeof USAGE_HEADER)[number];
+/** `null`: there is something, and none of it is known. Money: millionths of a USD. */
+export type UsageCell = (number | null)[];
+
+export interface UsageGroup { key: string; name: string | null; cell: UsageCell }
+export interface UsageSlice { rows: UsageGroup[]; other: { groups: number; cell: UsageCell } | null }
+export type UsageSliceName =
+  | "nodes" | "identities" | "providers" | "models" | "consumers" | "sources" | "stages" | "marks";
+
+export interface UsageCoverage {
+  from: number | null;
+  importing: boolean;
+  behind: number;
+  foreign: number;
+  unlisted: { compact: number; requests: number };
+  /** In the total. */
+  rest: UsageCell | null;
+  /** Beside the total, both. */
+  history_gap: UsageCell | null;
+  unsettled: UsageCell | null;
+  no_total: number;
+  undecided: number;
+  incomplete: number;
+  bad_lines: number;
+}
+
+export interface UsageReport {
+  v: number;
+  store_id: string;
+  now: number;
+  header: string[];
+  coverage: UsageCoverage;
+  total: UsageCell;
+  overhead: { known: UsageCell; unknown: UsageCell };
+  buckets: UsageCell[];
+  groups: Record<UsageSliceName, UsageSlice>;
+}
+
+export type UsageBy = "task" | "session" | "agent" | "stage" | "mark";
+export type UsageSort = "tokens" | "est" | "calls" | "ms";
+/** All that is named has to fit; the values are the keys of the groups. */
+export type UsageWhere = Partial<Record<
+  | "identity" | "provider" | "model" | "consumer" | "source" | "stage" | "mark" | "task" | "session" | "agent",
+  string
+>>;
+
+export interface UsageRow {
+  key: string;
+  title: string | null;
+  project: string | null;
+  first: number;
+  last: number;
+  cell: UsageCell;
+}
+export interface UsageDetail {
+  v: number;
+  store_id: string;
+  now: number;
+  header: string[];
+  by: UsageBy;
+  sort: UsageSort;
+  rows: UsageRow[];
+  next: string | null;
+}
+
+export interface UsageCall {
+  id: string;
+  rest: boolean;
+  at: number;
+  provider: string;
+  model: string;
+  plan: string | null;
+  identity: string | null;
+  session: string | null;
+  agent: string | null;
+  task: string | null;
+  consumer: string | null;
+  source: string | null;
+  stage: string | null;
+  mark: string | null;
+  in: number | null;
+  out: number | null;
+  cr: number | null;
+  cw: number | null;
+  ms: number | null;
+  est: number | null;
+  paid: number | null;
+  inc: string[];
+}
+export interface UsageCalls {
+  v: number;
+  store_id: string;
+  now: number;
+  rows: UsageCall[];
+  next: string | null;
+}
+
+export interface UsageReportAsk { edges: number[] }
+export interface UsageDetailAsk {
+  from: number;
+  to: number;
+  where?: UsageWhere;
+  by: UsageBy;
+  sort?: UsageSort;
+  cursor?: string;
+  limit?: number;
+}
+export interface UsageCallsAsk { from: number; to: number; where?: UsageWhere; cursor?: string; limit?: number }
