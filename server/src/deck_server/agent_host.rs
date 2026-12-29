@@ -37,6 +37,7 @@ use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deck_agent::echoes::{Next, Sends};
+use deck_agent::guard;
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
 use deck_agent::provider::{
@@ -385,16 +386,23 @@ impl Host {
     }
 
     /// What the server says of a tool call; `None`: it is away.
-    fn verdict(&self, call: &Call) -> Option<Value> {
+    fn verdict(&self, call: &Call, within: Duration) -> Option<Value> {
+        // A second for the answer to come back.
+        let until = deck_accounts::now_ms() + within.as_millis() as u64 - 1000;
         let asked = json!({ "id": "deck-agent:guard", "method": "deck.guard.check", "params": {
             "pane_id": self.pane_id, "tool_name": call.tool, "tool_input": call.input,
             "cwd": call.cwd, "session_id": self.session(),
-            "mark": self.mark(), "tool_use_id": call.id } });
+            "mark": self.mark(), "tool_use_id": call.id, "until_ms": until } });
         // (It may hang: beside this, which waits for so long.)
         let (tx, rx) = mpsc::channel();
         let socket = self.socket.clone();
         std::thread::spawn(move || tx.send(said_to(&socket, &asked)));
-        rx.recv_timeout(GUARD_WITHIN).ok()?
+        rx.recv_timeout(within).unwrap_or_else(|_| {
+            Some(match guard::unanswered(&call.tool) {
+                Some(no) => json!({ "decision": "deny", "reason": no.reason, "silent": true }),
+                None => json!({}),
+            })
+        })
     }
 
     /// The mark of the attempt that works here, as its processes have it.
@@ -456,13 +464,14 @@ impl Host {
 
     /// A tool call that the program waits with: ICE first, then the user.
     fn decide(&self, call: Call) {
-        let verdict = self.verdict(&call);
+        let verdict = self.verdict(&call, GUARD_WITHIN);
         let mode = self.current_settings().1;
         let answer = match asks::goes(verdict.as_ref(), mode.as_deref(), &call.tool) {
             asks::Goes::Now => provider::Answer::Allow { input: None },
             asks::Goes::No(why) => {
-                // (The server may have let it go: this mode does not.)
-                if verdict.is_none_or(|v| v["decision"] != "deny") {
+                // (The server may have let it go: this mode does not, or its
+                // answer came too late.)
+                if verdict.is_none_or(|v| v["decision"] != "deny" || v["silent"] == true) {
                     self.not_run(call.clone());
                 }
                 provider::Answer::Deny { why }
@@ -2718,6 +2727,8 @@ mod tests {
             assert_eq!(asked["method"], "deck.guard.check");
             assert_eq!(asked["params"]["mark"], mark);
             assert_eq!(asked["params"]["tool_use_id"], id);
+            let left = asked["params"]["until_ms"].as_u64().unwrap() - deck_accounts::now_ms();
+            assert!(left <= 9000, "the server knows how long this waits");
         }
         let refused = |id: &str| {
             let said = next();
@@ -2749,6 +2760,29 @@ mod tests {
         refused("c-4");
         h.stdin.lock().unwrap().take();
         child.wait().unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_server_that_is_silent_stops_all_but_reading() {
+        let dir = test_dir("silent");
+        let h = demo(&dir);
+        let server = crate::ipc::bind_local_listener(&h.socket).unwrap();
+        let of = |tool: &str| {
+            let call = Call {
+                id: "c".into(),
+                tool: tool.into(),
+                input: json!({}),
+                cwd: None,
+            };
+            let said = h.verdict(&call, Duration::from_millis(1100));
+            asks::goes(said.as_ref(), Some("bypassPermissions"), tool)
+        };
+        assert!(
+            matches!(of("Bash"), asks::Goes::No(why) if why.contains("did not answer in time"))
+        );
+        assert_eq!(of("Read"), asks::Goes::Now);
+        drop(server);
         std::fs::remove_dir_all(dir).unwrap();
     }
 
