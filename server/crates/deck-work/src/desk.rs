@@ -726,8 +726,9 @@ impl Desk<'_> {
             .as_mut()
             .filter(|a| a.n == n && a.ended_ms.is_none())
         {
-            Some(a) => a.kit = Some(kit.into()),
-            None => return Ok(task),
+            // A host asks each time it starts the program.
+            Some(a) if a.kit.as_deref() != Some(kit) => a.kit = Some(kit.into()),
+            _ => return Ok(task),
         }
         self.put(&task)
     }

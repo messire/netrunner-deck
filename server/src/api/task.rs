@@ -572,7 +572,7 @@ fn equip(task: &Task) -> Result<(), String> {
         super::harness::kit_for(task, a.n, &a.provider, model, role.as_ref())
     };
     // An item may change between the choice and the copy: then it is chosen anew.
-    let (kit, files) = match kit().or_else(|_| kit()) {
+    let (_, files) = match kit().or_else(|_| kit()) {
         Ok(kit) => kit,
         // Without the role it is another worker; without the rest it is one with less.
         Err(why) if role.is_some() => return Err(why),
@@ -583,12 +583,7 @@ fn equip(task: &Task) -> Result<(), String> {
     };
     let text = serde_json::to_vec(&files).map_err(|e| e.to_string())?;
     let path = files_of(&task.id, a.n);
-    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))?;
-    let hash = deck_constructs::digest(json!(kit).to_string().as_bytes());
-    let _alone = alone();
-    let desk = desk().map_err(|(_, why)| why)?;
-    let given = desk.given(&task.id, a.n, &hash);
-    given.map(drop).map_err(|(_, why)| why)
+    std::fs::write(&path, text).map_err(|e| format!("{}: {e}", path.display()))
 }
 
 fn files_of(task: &str, n: u32) -> std::path::PathBuf {
@@ -596,9 +591,16 @@ fn files_of(task: &str, n: u32) -> std::path::PathBuf {
     deck_work::kit::folder(&crate::session::data_dir(), &attempt).join("files.json")
 }
 
-/// The kit of attempt `n` as its program takes it.
+/// The kit of attempt `n` for the program that is about to take it. Only then
+/// it counts as given: `deck.task.kit` shows no kit that no session got.
 pub(crate) fn kit_files(task: &str, n: u32) -> Option<provider::KitFiles> {
-    serde_json::from_slice(&std::fs::read(files_of(task, n)).ok()?).ok()
+    let files = serde_json::from_slice(&std::fs::read(files_of(task, n)).ok()?).ok()?;
+    let attempt = deck_work::task::attempt_id(task, n);
+    let (kit, _) = deck_work::kit::read(&crate::session::data_dir(), &attempt);
+    let hash = deck_constructs::digest(json!(kit?).to_string().as_bytes());
+    let _alone = alone();
+    desk().ok()?.given(task, n, &hash).ok()?;
+    Some(files)
 }
 
 /// May this role be given in this task or its steps? One that an agent made counts in the task it was
@@ -632,8 +634,7 @@ fn closed(hands: &dyn Hands) -> Result<(), Refused> {
     };
     let works = |t: &Task| {
         let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
-        let open =
-            !t.at.over() && t.at != deck_constructs::turn::At::Starting && !a.pane.is_empty();
+        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
         (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
     };
     let now: Vec<_> = all.iter().filter_map(works).collect();
@@ -701,13 +702,12 @@ fn waiting(task: &str) -> Vec<String> {
 
 /// The kit of the last attempt, as it was written down for it.
 fn kit(task: &Task) -> deck_work::kit::Shown {
-    let read = || {
-        let name = deck_work::task::file_name(&task.run()?);
-        let dir = crate::session::data_dir().join("kits");
-        let text = std::fs::read(dir.join(name.strip_suffix(".json")?).join("kit.json")).ok()?;
-        serde_json::from_slice(&text).ok()
-    };
-    deck_work::kit::Shown { kit: read() }
+    let got = task.attempt.as_ref().is_some_and(|a| a.kit.is_some());
+    let run = task.run().filter(|_| got);
+    let read = |run: String| deck_work::kit::read(&crate::session::data_dir(), &run).0;
+    deck_work::kit::Shown {
+        kit: run.and_then(read),
+    }
 }
 
 fn told(desk: &Desk, id: &str) -> Result<String, Refused> {

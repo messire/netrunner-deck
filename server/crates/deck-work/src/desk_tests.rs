@@ -609,3 +609,16 @@ fn what_a_cut_attempt_began_outside_waits_for_a_look() {
     assert_eq!(t.effects[0].proof.as_deref(), Some("it is there"));
     assert!(t.effects_open.is_empty());
 }
+
+#[test]
+fn a_kit_is_noted_when_its_program_takes_it_and_once() {
+    let tasks = MemoryTasks::default();
+    let t = begun(&tasks, true);
+    let d = desk(&tasks, None);
+    assert_eq!(d.get(&t.id).unwrap().attempt.unwrap().kit, None);
+    let given = d.given(&t.id, 1, "h").unwrap();
+    assert_eq!(given.attempt.as_ref().unwrap().kit.as_deref(), Some("h"));
+    assert_eq!(d.given(&t.id, 1, "h").unwrap().rev, given.rev);
+    // Not that of an attempt that is not the one of now.
+    assert_eq!(d.given(&t.id, 2, "x").unwrap(), given);
+}
