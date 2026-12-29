@@ -74,10 +74,22 @@ impl Server {
             json!({ "v": 1, "providers": { "demo": demo } }),
         )
         .unwrap();
+        let child = Server::spawn(&dir);
+        let s = Server { dir, child };
+        until("the server", || s.ask("deck.task.list", json!({})).ok());
+        s
+    }
 
+    /// A server on what is below `dir`.
+    fn spawn(dir: &Path) -> Child {
+        let (bin, server) = (dir.join("bin"), env!("CARGO_BIN_EXE_deck-server"));
         let path = std::env::var_os("PATH").unwrap_or_default();
         let path = std::iter::once(bin).chain(std::env::split_paths(&path));
-        let log = std::fs::File::create(dir.join("log")).unwrap();
+        let log = std::fs::File::options()
+            .create(true)
+            .append(true)
+            .open(dir.join("log"))
+            .unwrap();
         let mut command = Command::new(server);
         for (name, _) in std::env::vars() {
             let not_ours = ["HERDR", "DECK", "CLAUDE", "ANTHROPIC"];
@@ -95,18 +107,25 @@ impl Server {
         ] {
             command.env(name, dir.join(to));
         }
-        let child = command
+        command
             .arg("--foreground")
             .env("PATH", std::env::join_paths(path).unwrap())
-            .current_dir(&dir)
+            .current_dir(dir)
             .stdin(Stdio::null())
             .stdout(log.try_clone().unwrap())
             .stderr(log)
             .spawn()
-            .unwrap();
-        let s = Server { dir, child };
-        until("the server", || s.ask("deck.task.list", json!({})).ok());
-        s
+            .unwrap()
+    }
+
+    /// The server is gone at once; its hosts are not. Then a new one.
+    fn killed(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+        self.child = Server::spawn(&self.dir);
+        until("the next server", || {
+            self.ask("deck.task.list", json!({})).ok()
+        });
     }
 
     fn data(&self) -> PathBuf {
@@ -372,4 +391,40 @@ fn both_reports_come_once_over_a_change_of_hands() {
     for own in &panes {
         assert_eq!(reports(own), 1, "{own} {:?}", given());
     }
+}
+
+/// #143: what was begun when the server was killed is known to the next one,
+/// and the attempt after it does not do it again before somebody looked.
+#[test]
+#[ignore = "kills a server: run by the owner, with tools/orch-check --server"]
+fn a_push_cut_by_a_killed_server_is_not_made_twice() {
+    let mut s = Server::start("killed");
+    let (pane, id) = s.task_here("ship the goal");
+    let push = "tool git push https://git.example.com/acme/shop.git work";
+    s.send(&pane, push);
+    let effect = |s: &Server| {
+        let state = s.task(&id)["effects"][0]["state"].clone();
+        (!state.is_null()).then_some(state)
+    };
+    assert_eq!(until("the push", || effect(&s)), "begun");
+    let session = s.task(&id)["attempt"]["session"].clone();
+
+    s.killed();
+    until("the chat", || s.chat(&pane));
+    let a = s.task(&id)["attempt"].take();
+    assert_eq!((&a["n"], &a["session"]), (&json!(1), &session));
+
+    let (_, second) = s.hand_over(&id, "demo-small");
+    assert_eq!(effect(&s).unwrap(), "unknown");
+    let answers = |text: &str| json!(s.rows(&second)).to_string().matches(text).count();
+    let refused = |n: usize| {
+        s.send(&pane, push);
+        until("an answer", || (answers("it refused") >= n).then_some(()));
+    };
+    refused(1);
+    let looked = json!({ "id": id, "effect": "E1", "done": true, "proof": "the branch is there" });
+    s.told("deck.task.effect", looked);
+    refused(2);
+    assert_eq!(answers("it ran"), 0);
+    assert_eq!(s.task(&id)["effects"].as_array().unwrap().len(), 1);
 }

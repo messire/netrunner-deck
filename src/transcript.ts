@@ -59,6 +59,10 @@ export function workerNotes(text: string): WorkerNote[] {
   }));
 }
 
+/** What it says of a task's steps, which are no workers: each as it stands there. */
+const stepNotes = (text: string): string =>
+  [...text.matchAll(/(?<=^\[deck:worker-events\] |; )task \S+ needs a look: [^();]* \(event [^)\s]+\)/g)].map(([said]) => said).join("; ");
+
 const quoted = (head: string, what: string, lines: string): ReplyHead => {
   const quote = lines.trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n");
   const own = /^message by=(user|assistant)(?: at=(\S+))?/.exec(what);
@@ -228,7 +232,10 @@ function blocksOf(o: Record<string, unknown>, line: string): Block[] {
   const deck = (text: string, mid = false): Block[] | null => {
     const head = headOf(text);
     const notes: Block[] = workerNotes(head).map((note) => ({ kind: "report", uuid, ts, note, mid }));
-    if (notes.length && head === text) return notes;
+    if (notes.length && head === text) {
+      const steps = stepNotes(head);
+      return steps ? [...notes, { kind: "system", uuid, ts, subtype: "workers", text: steps }] : notes;
+    }
     const signal = /^\[deck:worker-events\]\s*/.exec(head);
     // (Events may stand in what was left out, too.)
     if (signal) return [...notes, { kind: "system", uuid, ts, subtype: "workers", text: dropHead(text, signal[0].length) }];

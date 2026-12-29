@@ -21,6 +21,9 @@ const SCRIPT_MAX: u64 = 4 * 1024 * 1024;
 /// The files a call names, `(tool, input, cwd)`. `Err`: one it runs is not there.
 pub type Names = fn(&str, &Value, &str) -> Result<Vec<String>, String>;
 
+/// The values the server knows as secrets by now, each with its name.
+pub type Secrets = fn() -> Vec<(String, String)>;
+
 /// An answer of the user that its attempt has not heard.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Untold {
@@ -31,6 +34,7 @@ pub struct Untold {
 
 pub struct TaskBook {
     names: Names,
+    secrets: Secrets,
     path: PathBuf,
     key: Key,
     state: Mutex<State>,
@@ -51,10 +55,16 @@ impl TaskBook {
         };
         Ok(TaskBook {
             names,
+            secrets: Vec::new,
             key: Key::open(&root)?,
             state: Mutex::new(state),
             path,
         })
+    }
+
+    /// A call with one of these values is not kept.
+    pub fn knowing(self, secrets: Secrets) -> TaskBook {
+        TaskBook { secrets, ..self }
     }
 
     /// The digest of a call and of the files it names: a grant for `sh x.sh`
@@ -255,7 +265,7 @@ impl Book for TaskBook {
             book::Kind::Limit => Kind::Limit,
         };
         let input = effective(&ask.tool, &ask.call);
-        if has_secret(&input, &[]) {
+        if has_secret(&input, &(self.secrets)()) {
             return Err(SECRET.into());
         }
         if input.to_string().len() > CALL_MAX {
