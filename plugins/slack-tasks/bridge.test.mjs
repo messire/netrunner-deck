@@ -143,6 +143,7 @@ it("a task goes to MAIN once and its answer to the thread it came from", async (
   expect(deck.sent).toHaveLength(1);
   expect(deck.sent[0].pane_id).toBe("m");
   expect(deck.sent[0].from).toBeUndefined();
+  expect(deck.sent[0].origin).toBe("slack");
   expect(deck.sent[0].text.startsWith("collect the report\n")).toBe(true);
   expect(slack.calls.find((c) => c.method === "apps.connections.open").token).toBe("Bearer xapp-test");
   expect(slack.said()).toEqual([]);
@@ -347,6 +348,7 @@ it("the persona is in every message of the bot while it is on, from the next one
   expect(deck.asks[0].within_ms).toBeGreaterThan(3500);
   expect(deck.asks[0].within_ms).toBeLessThanOrEqual(5000);
   expect(deck.asks[0].system).toContain("calm");
+  expect(deck.asks[0]).toMatchObject({ component: "slack", origin: "slack", for: "styling" });
   expect(deck.reports.at(-1).error).toBeUndefined();
   deck.persona = { enabled: true, text: "loud" };
   await send(PLAIN);
@@ -507,7 +509,8 @@ it("the module names the connector's tools that write as the user, not a draft o
 describe("the bridge's own phrases", () => {
   const ID = "C1-1.1";
   const at = (name) => join(dir, "state", "tasks", name);
-  const marks = (word) => readdirSync(at("")).filter((name) => name.startsWith(`${ID}.${word}`));
+  // A `.tmp` is a mark being written: it counts for nothing (store.mjs).
+  const marks = (word) => readdirSync(at("")).filter((name) => name.startsWith(`${ID}.${word}`) && !name.endsWith(".tmp"));
   const kept = (name) => JSON.parse(readFileSync(at(`${ID}.${name}`), "utf8"));
   const looks = (n) => { const end = deck.looks + n; return until("more looks", () => deck.looks >= end); };
   /** The programs' clock goes on by this much; `timeouts` run faster by that factor. */

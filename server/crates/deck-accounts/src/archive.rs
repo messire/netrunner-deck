@@ -346,6 +346,16 @@ fn herdr_workspaces(dir: Option<PathBuf>) -> Described {
     out
 }
 
+/// The sessions that the server whose folder is `dir` ever had in a tab, as
+/// far as its snapshots still say.
+pub fn sessions_of(dir: &Path) -> HashSet<String> {
+    let spaces = herdr_workspaces(Some(dir.to_path_buf())).by_key;
+    let ids = spaces.keys().flat_map(|key| key.split('+'));
+    ids.filter(|id| looks_like_session_id(id))
+        .map(str::to_string)
+        .collect()
+}
+
 /// Ids open in Herdr right now, from the API when it answers (else `session.json`).
 
 // ---- Claude transcripts & history --------------------------------------------
@@ -526,7 +536,7 @@ fn title_cache() -> &'static TitleCache {
 }
 
 /// The session's name, from the end of its transcript; re-read only when the file has changed size.
-fn transcript_title(path: &Path) -> Option<String> {
+pub fn transcript_title(path: &Path) -> Option<String> {
     let len = std::fs::metadata(path).ok()?.len();
     if let Ok(cache) = title_cache().lock() {
         if let Some((seen, title)) = cache.get(path) {

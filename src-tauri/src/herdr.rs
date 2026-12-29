@@ -42,16 +42,17 @@ pub const CALL_TIMEOUT: Duration = Duration::from_secs(15);
 /// transcripts on a busy node) can take well over [`CALL_TIMEOUT`].
 pub const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// CYBERWARE's PREVIEW waits for the model; the server gives it 40 seconds.
+/// CYBERWARE's PREVIEW and learning from notes wait for a model; the server
+/// gives a preview 40 seconds.
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(45);
 
 /// How long one request may take: [`SCAN_TIMEOUT`] for the archive scan,
-/// [`PREVIEW_TIMEOUT`] for a persona's preview,
+/// [`PREVIEW_TIMEOUT`] for what waits for a model,
 /// [`CALL_TIMEOUT`] for everything else.
 pub fn deadline_for(method: &str) -> Duration {
     if method == "deck.archive.scan" {
         SCAN_TIMEOUT
-    } else if method == "deck.persona.preview" {
+    } else if matches!(method, "deck.persona.preview" | "deck.learn.from") {
         PREVIEW_TIMEOUT
     } else {
         CALL_TIMEOUT
@@ -582,6 +583,14 @@ mod tests {
 
     const SHORT: Duration = Duration::from_millis(150);
     const HANG: Duration = Duration::from_millis(1500);
+
+    #[test]
+    fn what_waits_for_a_model_has_its_time() {
+        for m in ["deck.persona.preview", "deck.learn.from"] {
+            assert_eq!(deadline_for(m), PREVIEW_TIMEOUT, "{m}");
+        }
+        assert_eq!(deadline_for("deck.learn.list"), CALL_TIMEOUT);
+    }
 
     #[test]
     fn a_command_whose_connection_was_ended_is_sent_again() {

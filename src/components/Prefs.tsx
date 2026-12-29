@@ -1,9 +1,10 @@
-import { For, Show, createResource, createSignal, onCleanup, onMount } from "solid-js";
+import { For, Show, createMemo, createResource, createSignal, onCleanup, onMount } from "solid-js";
 import { kept } from "../kept";
 import Reveal from "./Reveal";
 import { api } from "../api";
 import { dotOf, hintOf, labelOf, machineErrorOf, machineOfServer, machinesOf, type Probed, type ServerView, type ServersView } from "../servers";
 import AddHostDialog from "./AddHostDialog";
+import Providers from "./Providers";
 import Connections from "./Connections";
 import Ice from "./Ice";
 import Cyberware from "./Cyberware";
@@ -77,6 +78,7 @@ export default function Prefs(p: {
   updates: Updates;
   onClose: () => void;
 }) {
+  const pageIds = createMemo(() => p.accountPages.map((x) => x.id), undefined, { equals: (a, b) => a.join("\n") === b.join("\n") });
   let panel!: HTMLDivElement;
   let addBtn!: HTMLButtonElement;
   const [renaming, setRenaming] = createSignal<string | null>(null);
@@ -286,25 +288,26 @@ export default function Prefs(p: {
               <IconButton variant="quiet" label="close" onClick={close}>✕</IconButton>
             </div>
             <Show when={p.accountPages.length} fallback={<p class="micro">{wording.config.none}</p>}>
-            <For each={p.accountPages}>{(pg) => {
-              const cur = () => pg.settings;
-              const set = (patch: Partial<AutoSwitch>) => p.onAutoSwitch(pg.id, { ...cur(), ...patch });
+            {/* By id: a changed page keeps its section, and what is open in it. */}
+            <For each={pageIds()}>{(id) => <Show when={p.accountPages.find((x) => x.id === id)}>{(pg) => {
+              const cur = () => pg().settings;
+              const set = (patch: Partial<AutoSwitch>) => p.onAutoSwitch(pg().id, { ...cur(), ...patch });
               return (
-                <NodeSection kind="settings" name={pg.name}>
-                  <Show when={pg.mode !== "unmanaged"} fallback={<p class="micro">{pg.reachable ? wording.config.unmanaged : "not reachable now"}</p>}>
+                <NodeSection kind="settings" name={pg().name}>
+                  <Show when={pg().mode !== "unmanaged"} fallback={<p class="micro">{pg().reachable ? wording.config.unmanaged : "not reachable now"}</p>}>
                     <div class="chat-defaults notify-set">
                       <span class="lbl">AUTO-SWITCH</span>
-                      <span class="row-sw"><Switch checked={cur().enabled} label={wording.config.autoSwitchLabel(pg.name)} onChange={(enabled) => set({ enabled })} />
-                        <span class="micro">{pg.mode === "server" ? wording.config.autoSwitchNode : wording.config.autoSwitchDeck}</span></span>
+                      <span class="row-sw"><Switch checked={cur().enabled} label={wording.config.autoSwitchLabel(pg().name)} onChange={(enabled) => set({ enabled })} />
+                        <span class="micro">{pg().mode === "server" ? wording.config.autoSwitchNode : wording.config.autoSwitchDeck}</span></span>
                     </div>
-                    <Show when={pg.accounts.length} fallback={<p class="micro">{wording.config.noIdentities(pg.name)}</p>}>
+                    <Show when={pg().accounts.length} fallback={<p class="micro">{wording.config.noIdentities(pg().name)}</p>}>
                       <p class="micro">{wording.config.order}</p>
                       <div class="acc-order">
-                        <For each={ordered(pg.accounts, cur().order)}>
+                        <For each={ordered(pg().accounts, cur().order)}>
                           {(a, i) => {
                             const key = a.email.toLowerCase();
                             const move = (d: number) => {
-                              const list = ordered(pg.accounts, cur().order).map((x) => x.email.toLowerCase());
+                              const list = ordered(pg().accounts, cur().order).map((x) => x.email.toLowerCase());
                               const j = i() + d;
                               if (j < 0 || j >= list.length) return;
                               [list[i()], list[j]] = [list[j], list[i()]];
@@ -318,7 +321,7 @@ export default function Prefs(p: {
                                 <span class="nm" title={a.email}>{accountLabel(a)}</span>
                                 <span class="micro em">{a.email}{a.active ? ` · ${lexicon.states.active}` : ""}</span>
                                 <IconButton disabled={i() === 0} label="move up" onClick={() => move(-1)}>▲</IconButton>
-                                <IconButton disabled={i() === pg.accounts.length - 1} label="move down" onClick={() => move(1)}>▼</IconButton>
+                                <IconButton disabled={i() === pg().accounts.length - 1} label="move down" onClick={() => move(1)}>▼</IconButton>
                                 <Switch checked={included()} label={wording.config.autoSwitchTo}
                                   onChange={(on) => { const off = cur().excluded.filter((e) => e !== key); set({ excluded: on ? off : [...off, key] }); }} />
                               </div>
@@ -328,9 +331,10 @@ export default function Prefs(p: {
                       </div>
                     </Show>
                   </Show>
+                  <Show when={pg().reachable}><Providers node={pg().id} name={pg().name} /></Show>
                 </NodeSection>
               );
-            }}</For>
+            }}</Show>}</For>
             </Show>
             <p class="micro">{wording.config.names}</p>
           </div>

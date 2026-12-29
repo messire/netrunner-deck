@@ -40,7 +40,7 @@ use deck_agent::echoes::{Next, Sends};
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
 use deck_agent::provider::{
-    self, asks, catalog, claude, session, Adapter, Call, Launch, Start, Step, CLAUDE,
+    self, asks, catalog, claude, session, Adapter, Call, KitFiles, Launch, Start, Step, CLAUDE,
 };
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use deck_work::files::FileTasks;
@@ -226,6 +226,8 @@ struct Work {
     task: String,
     n: u32,
     token: Fence,
+    /// What it gets of the harness; `None`: all, as ever.
+    kit: Option<KitFiles>,
     /// On Windows its processes live no longer than this.
     tree: Arc<Tree>,
 }
@@ -487,6 +489,9 @@ impl Host {
 
     /// Numbers one event, keeps it for replay and sends it to the server.
     fn emit(&self, mut msg: Value) {
+        if msg["type"] == "result" && handover::origin(&msg).is_none() {
+            msg["deck_at"] = now_ms().into();
+        }
         let mut s = self.lock();
         s.seq += 1;
         let seq = s.seq;
@@ -860,6 +865,7 @@ impl Host {
             task: task.into(),
             n,
             token: Fence(word("token").unwrap_or_default().into()),
+            kit: serde_json::from_value(said["kit"].clone()).unwrap_or_default(),
             tree: Arc::new(Tree::of(&data, task, &attempt)),
         });
         drop(work);
@@ -1929,6 +1935,10 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         prompt.push(' ');
         prompt.push_str(&deck_agent::orchestra::worker_prompt());
     }
+    // (Not in the literal: what it locks stays locked until its end.)
+    let is_attempt = host.work().is_some();
+    let kit = host.work().as_ref().and_then(|w| w.kit.clone());
+    let bound = host.gate().is_bound();
     Start {
         session: match session {
             proto::Session::New(id) => provider::Session::New { id: id.into() },
@@ -1954,7 +1964,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
         // ICE: every tool call this `claude` makes is checked by its server
         // first (`deck-server guard`, ADR 0009), in every permission mode.
         // An attempt's hook also hears how its calls ended.
-        settings: match host.work().is_some() {
+        settings: match is_attempt {
             true => ice_settings(
                 ".ice-hook-task.json",
                 deck_agent::guard::hook_settings_of_a_task,
@@ -1962,8 +1972,8 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
             false => ice_settings_file(),
         }
         .map(Into::into),
-        bound: host.gate().is_bound(),
-        kit: None,
+        bound,
+        kit,
         args,
     }
 }
@@ -2028,6 +2038,15 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
         true => crate::api::accounts::login_email(),
         false => host.works_on(),
     };
+    let (id, at) = match session {
+        proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
+        proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
+    };
+    let base = match ours {
+        true => crate::api::usage::base(id, at.is_some()),
+        // The totals of the others begin with their program.
+        false => json!({ "models": {}, "settled": true }),
+    };
     let start = Start {
         program,
         ..start_of(host, session)
@@ -2042,6 +2061,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     if host.over(&work) {
         return Ok(-1);
     }
+    let started = now_ms();
     let mut child = match &work {
         Some((tree, token, ..)) => spawn(&launch, &|c| tree.spawn(c, token))?,
         None => spawn(&launch, &Command::spawn)?,
@@ -2057,14 +2077,13 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
         }
         host.stop_tree();
     }
-    let (id, at) = match session {
-        proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
-        proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
-    };
     let mut running = proto::running(id, account.as_deref());
     if !ours {
         running["provider"] = host.speaks().into();
     }
+    // For `deck.usage`: what its totals begin with.
+    running["usage_base"] = base;
+    running["deck_at"] = started.into();
     host.emit(running);
     // Beside the reading: each of the two pipes may be full of a long line.
     let writer = {

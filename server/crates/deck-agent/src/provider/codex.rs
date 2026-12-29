@@ -147,6 +147,8 @@ pub struct Codex {
     limits: Limits,
     /// Tokens of the turn, and the window.
     spent: Tokens,
+    /// All since the program started, by model: as `claude` tells them.
+    totals: BTreeMap<String, Tokens>,
     calls: u64,
     /// The message that is being written.
     said: Option<String>,
@@ -244,12 +246,6 @@ impl Rows {
                 row["result"] = json!(format!("connection error: {}", end.text));
             }
         }
-        if let Some((spent, window)) = end.spent {
-            row["modelUsage"] = json!({ self.model.clone(): {
-                "inputTokens": spent.input, "outputTokens": spent.out,
-                "cacheReadInputTokens": spent.cached, "cacheCreationInputTokens": spent.written,
-                "contextWindow": window } });
-        }
         row.to_string()
     }
 }
@@ -259,8 +255,6 @@ pub(super) struct End {
     pub fault: Option<Fault>,
     pub text: String,
     pub refused: Vec<String>,
-    /// Tokens, and the window if it is known.
-    pub spent: Option<(Tokens, Option<u64>)>,
 }
 
 /// Tokens of a call: `input` without those from the cache and to it.
@@ -271,6 +265,14 @@ pub(super) struct Tokens {
     pub written: u64,
     pub out: u64,
     pub window: u64,
+}
+
+impl Tokens {
+    fn usage(&self) -> Value {
+        json!({ "inputTokens": self.input, "outputTokens": self.out,
+            "cacheReadInputTokens": self.cached, "cacheCreationInputTokens": self.written,
+            "contextWindow": Some(self.window).filter(|w| *w > 0) })
+    }
 }
 
 fn status(fault: &Fault) -> Option<u16> {
@@ -704,15 +706,19 @@ impl Codex {
         }
     }
 
-    /// The messages of these turns are in the thread.
-    fn knows(&mut self, turns: &Value) {
+    /// The messages of these turns are in the thread. `false`: not all items of
+    /// them were told, so there may be more.
+    fn knows(&mut self, turns: &Value) -> bool {
         let turns = turns.as_array().into_iter().flatten();
+        let whole = turns.clone().all(|t| t["itemsView"] == "full");
         let items = turns.flat_map(|t| t["items"].as_array().into_iter().flatten());
         let ids = items.filter_map(|i| i["clientId"].as_str());
         self.known.extend(ids.map(str::to_string));
+        whole
     }
 
-    fn older(&mut self, step: &mut Step, cursor: &str, pages: u32) {
+    /// `cursor`: `None`: from the newest turn on.
+    fn older(&mut self, step: &mut Step, cursor: Option<&str>, pages: u32) {
         let params = json!({ "threadId": self.thread, "cursor": cursor, "limit": 20,
             "sortDirection": "desc", "itemsView": "full" });
         self.request(step, Want::Older(pages + 1), "thread/turns/list", params);
@@ -773,10 +779,23 @@ impl Codex {
             fault,
             text,
             refused,
-            spent: (self.calls > 0).then_some((spent, Some(spent.window).filter(|w| *w > 0))),
         });
-        if let (Some(ms), Ok(mut v)) = (ms, serde_json::from_str::<Value>(&row)) {
-            v["duration_ms"] = json!(ms);
+        if self.calls > 0 {
+            let all = self.totals.entry(self.rows.model.clone()).or_default();
+            all.input += spent.input;
+            all.cached += spent.cached;
+            all.written += spent.written;
+            all.out += spent.out;
+            all.window = spent.window;
+        }
+        if let Ok(mut v) = serde_json::from_str::<Value>(&row) {
+            if let Some(ms) = ms {
+                v["duration_ms"] = json!(ms);
+            }
+            if self.calls > 0 {
+                let all = self.totals.iter().map(|(m, t)| (m.clone(), t.usage()));
+                v["modelUsage"] = Value::Object(all.collect());
+            }
             row = v.to_string();
         }
         step.rows.push(row);
@@ -843,16 +862,17 @@ impl Codex {
                 }
                 self.thread = Some(text_of(&ok["thread"], "id").to_string());
                 self.rows.model = text_of(ok, "model").to_string();
-                self.knows(&ok["thread"]["turns"]);
+                let whole = self.knows(&ok["thread"]["turns"]);
                 match ok["turnsBackwardsCursor"].as_str() {
-                    Some(cursor) => self.older(step, cursor, 0),
+                    _ if !whole => self.older(step, None, 0),
+                    Some(cursor) => self.older(step, Some(cursor), 0),
                     None => {
                         self.open = true;
                         self.pump(step);
                     }
                 }
             }
-            Want::Older(_) if failed || !ok["data"].is_array() => {
+            Want::Older(_) if failed || !ok["data"].is_array() || !self.knows(&ok["data"]) => {
                 // Sent again it might be done twice; not echoed, it is nobody's.
                 self.doubted = self.queue.drain(..).map(|(id, _)| id).collect();
                 if !self.doubted.is_empty() {
@@ -861,16 +881,13 @@ impl Codex {
                 }
                 self.open = true;
             }
-            Want::Older(pages) => {
-                self.knows(&ok["data"]);
-                match ok["nextCursor"].as_str() {
-                    Some(cursor) if pages < PAGES => self.older(step, cursor, pages),
-                    _ => {
-                        self.open = true;
-                        self.pump(step);
-                    }
+            Want::Older(pages) => match ok["nextCursor"].as_str() {
+                Some(cursor) if pages < PAGES => self.older(step, Some(cursor), pages),
+                _ => {
+                    self.open = true;
+                    self.pump(step);
                 }
-            }
+            },
             // Its turn is over, and the message was echoed there.
             Want::Turn(id) if self.first.as_ref() != Some(&id) => {
                 let turn = &ok["turn"]["id"];

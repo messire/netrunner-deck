@@ -72,12 +72,10 @@ pub(crate) struct Host {
 static HOST: OnceLock<Host> = OnceLock::new();
 static TASKS: OnceLock<Arc<dyn Tasks>> = OnceLock::new();
 
-#[allow(dead_code)] // The host's track calls it.
 pub(crate) fn host_is(host: Host) {
     let _ = HOST.set(host);
 }
 
-#[allow(dead_code)] // The tasks' track calls it.
 pub(crate) fn tasks_are(tasks: Arc<dyn Tasks>) {
     let _ = TASKS.set(tasks);
 }
@@ -96,7 +94,6 @@ pub(crate) fn book(task: Option<&str>) -> Rulebook {
 
 /// The policy as it is at each question, for the other parts of the server.
 /// Folders may come as they were written.
-#[allow(dead_code)] // Tasks and the catalogue ask it.
 pub(crate) struct Now;
 
 impl Policy for Now {

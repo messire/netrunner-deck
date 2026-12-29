@@ -154,7 +154,9 @@ fn ask(system: &str, prompt: &str) -> Result<String, String> {
     let limits = settings()?;
     kept(|k| k.day.take(&limits, now_ms()))??;
     let stop = AtomicBool::new(false);
-    let said = super::ask::claude_answers(system, prompt, None, WITHIN, &stop);
+    let stage = deck_usage::stage::SERVICE;
+    let who = super::ask::of_component("learning", None, stage);
+    let said = super::ask::claude_answers(who, system, prompt, None, WITHIN, &stop);
     let tokens = said.as_ref().ok().and_then(|(_, cost)| {
         let of = |name: &str| cost[name].as_u64();
         let (read, write) = (of("cache_read"), of("cache_write"));

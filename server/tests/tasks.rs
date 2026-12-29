@@ -248,12 +248,12 @@ fn a_chat_becomes_a_task_and_changes_hands() {
     let shell = until("a shell", || {
         let rows = s.rows(first).into_iter();
         let said = rows.map(|r| r["message"]["content"].to_string());
-        let pids = said.filter_map(|t| {
+        let mut pids = said.filter_map(|t| {
             let (_, pid) = t.split_once("left ")?;
             let pid: String = pid.chars().take_while(char::is_ascii_digit).collect();
             Some(pid).filter(|p| !p.is_empty())
         });
-        pids.last()
+        pids.next_back()
     });
     assert!(runs(&shell));
     let draft = s.dir.join("work/draft.txt");

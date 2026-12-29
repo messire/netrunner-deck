@@ -359,6 +359,38 @@ export function buildWording(t: Terms) {
       cut: (n: number) => `the first ${n} rows`,
     },
 
+    /** Whom work can run on (#142): the providers of a node and their sign-ins. */
+    providers: {
+      title: "PROVIDERS",
+      about: `on whose models this ${node} can work`,
+      yes: "yes", no: (why: string) => `no: ${why}`, unknown: "not known",
+      ready: "READY", off: "OFF", notInstalled: "NOT INSTALLED", notUsable: "NOT USABLE", signedOut: "SIGNED OUT",
+      installHint: (version: string | null) => `Install its program on the machine of this ${node}${version ? `, version ${version} or newer` : ""}.`,
+      use: (title: string, name: string) => `use ${title} on ${name}`,
+      pays: "PAID BY", models: "MODELS", cannot: "CANNOT", notKnown: "NOT KNOWN IF IT CAN",
+      billing: { confirmed: "SUBSCRIPTION", local: "COSTS NOTHING", unknown: "NOT KNOWN", refused: "MAY COST EXTRA" } as Record<"confirmed" | "local" | "unknown" | "refused", string>,
+      billingHint: {
+        confirmed: "work may start by itself", local: "work may start by itself",
+        unknown: "nobody knows who pays: work starts only when you start it", refused: "a key, or credits beyond the plan: work starts only when you start it",
+      } as Record<"confirmed" | "local" | "unknown" | "refused", string>,
+      abilities: {
+        approvals: "ask before a call", interrupt: "be interrupted", steer: "take words in mid-turn", resume: "go on after a break", rewind: "go back in a talk", model: "change its model",
+        mode: "change its mode", images: "read pictures", usage: "tell its usage", limits: "tell its limits", bound: "be held to a data class", kit: "take a chosen kit",
+      } as Record<string, string>,
+      noModels: "none named yet", usual: "the usual one", context: (n: string) => `${n} tokens`, noImages: "no pictures",
+      hasRoom: "has room", usedUp: "used up", limitUnknown: "how much is left is not known",
+      until: (when: string, left: string) => `until ${when} (${left})`,
+      resets: "until it starts anew",
+      signOut: "SIGN OUT", sure: "SURE?",
+      stale: (why: string) => `Not up to date: ${why}`,
+      signIn: {
+        title: (name: string) => `SIGN IN TO ${name.toUpperCase()}`,
+        intro: (name: string) => `The program of ${name} signs in on that machine and keeps it there. Deck sees no password.`,
+        go: "SIGN IN", starting: "ONE MOMENT…", page: "The page opened in your browser. Sign in there; Deck goes on by itself.", code: "The page opened in your browser. Enter this code there; Deck goes on by itself.",
+        copyCode: "COPY CODE", copyLink: "COPY ADDRESS", waiting: "open until you finish there", lost: (why: string) => `No contact. The sign-in goes on there, Deck asks again: ${why}`, expired: "The time for this ran out. Start again.", failed: "The sign-in did not finish.",
+      },
+    },
+
     uplink: {
       summary: (n: number) => `what each PULL brought into a checkout · ${plural(n, "pull")} logged`,
       none: `▞ NO PULLS YET — right-click a worktree in ${sections.runs} → PULL · UPDATE`,
@@ -739,6 +771,114 @@ export function buildWording(t: Terms) {
         gone: "This is settled or taken back. There is nothing to answer any more.",
       } as Record<"lost" | "changed" | "gone", string>,
       openTask: `${verbs.open} ${entities.task.one}`, openBot: `${verbs.open} ${entities.construct.one}`, openRun: `${verbs.open} ${entities.run.one}`, openThread: `${verbs.open} THREAD`,
+    },
+
+    /** Tasks that outlive a session (#142): the panel, one of them, its questions. */
+    work: {
+      groups: { you: sections.decisions, running: states.executing, waiting: "NOT YET", lost: "NO CONTACT", over: "OVER" } as Record<"you" | "running" | "waiting" | "lost" | "over", string>,
+      none: `no ${tasks} here`, noneHint: `A ${task} appears when a ${run} takes one on. It goes on by itself when that ${run} ends.`,
+      nAsking: (n: number) => `${plural(n, "answer", "answers")} needed`,
+      here: `this ${run}`, parts: (n: number) => plural(n, "part", "parts"), more: (n: number) => `${n} MORE`,
+      since: (ago: string) => `for ${ago}`,
+      /** Why it does not go on, when its node says no more. */
+      on: {
+        account: `its ${quota} is used up`, user: "your answer", room: `room on the ${node}`, steps: "the parts before it", review: "a review", tree: "the one before to let go of the files",
+        effect: "nobody knows whether something was done", limit: "a limit of its own is reached", outside: "something outside",
+      } as Record<string, string>,
+      someAccount: `an ${identity} without a name`,
+      stale: (why: string) => `No contact, this may be out of date: ${why}`,
+      noAnswer: (why: string) => `No answer, so nothing is known: ${why}`,
+      notHere: `That ${task} is not in the list any more.`,
+      tabs: { label: "what to show", now: "NOW", work: "WORK", means: "MEANS" },
+      // What the user is needed for.
+      needed: sections.decisions, answer: "ANSWER", putOff: (when: string | null) => (when ? `put off until ${when}` : "put off"),
+      stuck: `It stands still until you say how to go on: change who does it under MEANS, or call it off.`,
+      settleHint: "It began, and nobody saw how it ended. Look there, then say what you found.", settleProof: "What you saw, and where",
+      there: "IT IS THERE", notThere: "IT IS NOT THERE",
+      // How it comes back after a break.
+      recovery: "HOW IT GOES ON", stopped: (who: string, why: string) => `${who} stopped${why && `: ${why}`}`,
+      whys: { limit: `${quota} used up`, network: "no network", overloaded: "too busy", auth: "signed out", denied: "not allowed any more" } as Record<string, string>,
+      choosing: "Someone else is chosen", chosen: (who: string) => `Chosen: ${who}`, taking: "It takes over the work", going: "It goes on",
+      goal: "GOAL", result: "RESULT", next: "NEXT", accept: "DONE WHEN", inParts: "PARTS",
+      role: "ROLE", roleVersion: (id: string, n: number) => `${id}, version ${n}`, by: "DONE BY", node: entities.node.one, folder: "FOLDER", files: "ITS FILES", attempt: "ATTEMPT", limits: "MAY TAKE",
+      limitsOf: (minutes: number | null, attempts: number | null, workers: number | null, tokens: number | null) =>
+        [minutes !== null && plural(minutes, "minute", "minutes"), attempts !== null && plural(attempts, "attempt", "attempts"), workers !== null && `${workers} at once`, tokens !== null && plural(tokens, "token", "tokens")].filter(Boolean).join(" · "),
+      // The work itself.
+      plan: "PLAN", after: (steps: string) => `after ${steps}`, writes: "changes files", reviews: (of: string) => `reviews ${of}`, noWork: "Nothing planned, checked or sent out yet.",
+      review: "REVIEWS", verdicts: { passed: "PASSED", changes: "NEEDS CHANGES", unable: "COULD NOT JUDGE" } as Record<string, string>, blocks: "MUST BE FIXED", aside: "BY THE WAY", clean: "nothing found",
+      effects: "SENT OUTSIDE", effectKinds: { push: "PUSH", pr: "PULL REQUEST", merge: "MERGE", publish: "PUBLISH", deploy: "DEPLOY", tool: "OTHER TOOL" } as Record<string, string>,
+      effectStates: { begun: "BEGAN", refused: "REFUSED", done: "DONE", unknown: "END NOT KNOWN", not_done: "NOT DONE" } as Record<string, string>,
+      switches: "WHO DID IT BEFORE", switched: (from: string, to: string) => `${from} → ${to}`,
+      // What it is done with.
+      route: "WHO WOULD DO IT NOW", ways: { pick: "NOW", wait: "NOT YET", never: "NOBODY" } as Record<"pick" | "wait" | "never", string>, notThem: "WHY NOT THE OTHERS",
+      hand: "HAND IT OVER", handHint: "The one at work is stopped, the next one goes on from what is noted.", why: "why", whyDefault: "by hand", handTo: (who: string) => `TO ${who}`, handAny: "LET IT CHOOSE",
+      allowed: "THE FOLDER ALLOWS", prefers: "THE ROLE PREFERS", prefersHint: "In this order, among what is allowed.", prefersNone: "nothing in particular", noRole: "It has no role.",
+      levels: { node: `THIS ${entities.node.one}`, project: "FOLDER", task: `THIS ${entities.task.one}` } as Record<"node" | "project" | "task", string>,
+      notLimited: "Not limited: there are no rules.", notLimitedHere: "The rules say nothing about this folder.", brokenRules: (why: string) => `The rules cannot be read, so all they may limit is refused: ${why}`,
+      parentRules: `The rules of the ${task} it is a part of hold too.`,
+      byWorkspace: "There are rules by workspace too; they may narrow it further.",
+      notCovered: "Not covered: a command that hides what it does in a script, an encoded path, a person who copies.",
+      rules: {
+        none: "none", providers: "PROVIDERS", accounts: entities.identity.many, models: "MODELS", nodes: entities.node.many, tools: "TOOLS", push: "PUSH FREELY TO", network: "NETWORK", data: "DATA CLASS",
+        effects: { push: "PUSH", pr: "PULL REQUEST", merge: "MERGE", publish: "PUBLISH", deploy: "DEPLOY", tool: "OTHER TOOLS" } as Record<string, string>,
+        words: { allow: "yes", ask: "asks you", deny: "no" } as Record<"allow" | "ask" | "deny", string>,
+      },
+      kit: "WHAT IT WAS GIVEN", kitNone: "nothing yet", insteadOf: (id: string) => `instead of ${id}`, kitMissing: "WHAT IT COULD NOT GET",
+      cancel: "CALL IT OFF", sure: "SURE?", openRun: `${verbs.open} ${entities.run.one}`,
+      alert: (where: string, what: string) => ({ title: states.inputRequired, body: `${where}: ${what}` }), alerts: (n: number) => ({ title: states.inputRequired, body: plural(n, `${task} needs you`, `${tasks} need you`) }),
+    },
+
+    /** Roles, what was learned and the index, beside the files of the harness (#142). */
+    catalog: {
+      modes: { roles: "ROLES", learned: "LEARNED", index: "SEARCH" } as Record<"roles" | "learned" | "index", string>,
+      modeHints: { roles: `who does what in a ${task}`, learned: `what earlier ${tasks} taught`, index: `what a ${task} can be given` } as Record<"roles" | "learned" | "index", string>,
+      search: { roles: "name, purpose…", learned: "sign, name, folder…", index: "what is it for?" } as Record<"roles" | "learned" | "index", string>,
+      none: { roles: "no roles yet", learned: "nothing learned yet" } as Record<"roles" | "learned", string>, typeWords: "say what it should do", pick: "PICK ONE",
+      origin: "made by", anyOrigin: "made by anyone", origins: { user: "you", builtin: "Deck", agent: `a ${task}`, import: "brought in", curator: "the curator" } as Record<"user" | "builtin" | "agent" | "import" | "curator", string>, itsTask: `that ${task}`,
+      showAway: "also put away", states: { draft: "DRAFT", validated: "TRIED", active: "IN USE", deprecated: "REPLACED", archived: "PUT AWAY" } as Record<"draft" | "validated" | "active" | "deprecated" | "archived", string>,
+      stateWhy: (state: string, why: string) => `${state}: ${why}`, pinned: "HELD FAST", pinHint: "the curator may not change it", unseenScript: "SCRIPT NOT READ", noneCounts: "NO VERSION IN USE", fromParent: (id: string) => `from ${id}`,
+      // What the user does to one.
+      newRole: "NEW ROLE", import: "BRING IN", edit: "CHANGE", clone: "COPY", export: "HAND OUT", exportHint: "copies it as text, to bring in elsewhere", copied: "Copied as text.", pin: "HOLD FAST", unpin: "LET GO",
+      putAway: "PUT AWAY", takeBack: "TAKE BACK", sure: "SURE?", editOld: "Only the version in use can be changed.", copyOld: "Only the version in use can be copied or handed out.",
+      movedOn: "It changed since you opened it. This is what you read, not what it is now.", readAgain: "READ IT AGAIN", firstOnes: (n: number) => `the first ${n}; more words find less`,
+      conflict: "It changed meanwhile, so nothing was done. This is how it is now.", conflictForm: "It changed since you opened it. What you wrote stays here: copy it, close this and open it again.", taken: "That short name is taken.",
+      // One role.
+      versions: "VERSIONS", version: (n: number) => `version ${n}`, counts: "in use", countsNot: "not in use", because: (why: string) => `Why: ${why}`, useVersion: (n: number) => `USE VERSION ${n}`,
+      diffOf: (from: number, to: number) => `from version ${from} to version ${to}, the one in use`, sameText: "They say the same.",
+      fields: { purpose: "purpose", instructions: "instructions", result: "result", accept: "done when", needs: "needs", prefer: "prefers", limits: "may take", may_delegate: "may hand on", parent: "takes from", scope: "where" } as Record<string, string>,
+      purpose: "PURPOSE", instructions: "INSTRUCTIONS", result: "RESULT", accept: "DONE WHEN", depends: "WHAT IT RESTS ON", parent: "TAKES FROM", noParent: "nothing", children: "GIVES TO", needs: "NEEDS", prefers: "PREFERS", mayTake: "MAY TAKE",
+      scope: "WHERE", everywhere: "everywhere", delegate: "MAY HAND PARTS ON", yes: "yes", no: "no",
+      uses: "WHERE IT WAS USED", notUsed: "nowhere yet", stat: (n: number, ok: number, used: number) => `version ${n}: ${ok} of ${used} went well`, wentWell: "WELL", wentWrong: "NOT WELL",
+      // The form of a role.
+      editTitle: (name: string) => `CHANGE ${name}`, name: "NAME", id: "SHORT NAME", idHint: "small letters, digits and dashes; it cannot be changed later", asId: "SHORT NAME HERE", asHint: "empty: as it is in the text",
+      note: "WHY", noteHint: "stands beside the version", parentHint: "What you leave empty comes from there.", onePerLine: "one on each line", needsHint: "one on each line: skill/review", prefersHint: "one on each line, the best first: provider or provider/model",
+      limits: { minutes: "MINUTES", attempts: "ATTEMPTS", workers: "AT ONCE", tokens: "TOKENS" } as Record<"minutes" | "attempts" | "workers" | "tokens", string>, scopeHint: "a folder; empty: everywhere",
+      badLimit: (which: string) => `${which}: a whole number above 0, or nothing`, needsTitle: "It needs a name.", badId: "The short name takes small letters, digits and dashes.", nothingChanged: "Nothing changed yet.",
+      create: "CREATE", saveVersion: (n: number) => `SAVE AS VERSION ${n}`,
+      importTitle: "BRING IN A ROLE", importText: "THE TEXT", importHint: "It is not used until you choose its version.", notARole: "This is not a role that was handed out.",
+      // One learned thing.
+      signs: "KNOWN BY", steps: "WHAT HELPED", check: "HOW TO SEE THAT IT HELPED", facts: "FACTS", guesses: "GUESSES", guessesHint: "Nobody has shown these.", forVersions: "FOR VERSIONS",
+      seenDone: "seen to work", notSeen: "not seen to work", quoted: (source: string) => `someone else's words: ${source}`, from: (source: string) => `from ${source}`,
+      script: "ITS SCRIPT", scriptHint: "Read it before you say yes. It may run by itself later.", approve: "USE IT", approveScript: "I READ THE SCRIPT, USE IT", approveHint: `${tasks} may get it from now on`, forgetHint: "it will not be learned again",
+      tried: "TRIED ON", triedNone: "nothing yet", cases: { fits: "a case that fits", looks_alike: "one that only looks like it", wrong_version: "another version" } as Record<"fits" | "looks_alike" | "wrong_version", string>,
+      needsSign: "It needs a sign to be known by.", stepsHint: "A command you change, or the words of a step without one, was never seen to work, and is marked so.", stepText: "what to do", stepCommand: "command", removeStep: (n: number) => `remove step ${n}`, addStep: "STEP", removeFact: (n: number) => `remove fact ${n}`,
+      learnPath: "folder or file with notes", learnHint: "one question to a model", learn: "LEARN FROM IT", learning: "READING…", learnt: "Something was learned from it.", learntNothing: (why: string) => `Nothing was learned${tail(why)}`,
+      // The index.
+      works: { yes: "works here", no: (why: string) => `does not work here: ${why}`, notTried: "not tried here" }, worksHere: "HERE", files: "FILES",
+    },
+
+    /** What betters the roles by itself (#142). */
+    curator: {
+      mode: "CURATOR", modeHint: "what betters the roles by itself, and what it changed",
+      about: "It changes a role, compares the two versions by what came of them, and keeps the better one.",
+      on: "LET IT CHANGE ROLES", onHint: "What you hold fast it leaves alone. Every change stands here, with a way back.",
+      questionsDay: "QUESTIONS A DAY", tokensDay: "TOKENS A DAY", save: "SAVE", badNumber: "A whole number, 0 for none.",
+      today: (n: number) => `today: ${plural(n, "question", "questions")}`, tokensToday: (n: number) => plural(n, "token", "tokens"), tokensUnknown: "tokens not known",
+      changes: "WHAT IT CHANGED", none: "nothing yet", versions: (from: number, to: number) => `version ${from} → ${to}`,
+      outcomes: { running: "BEING TRIED", taken: "KEPT", rejected: "TAKEN BACK", too_few: "TOO LITTLE SEEN" } as Record<"running" | "taken" | "rejected" | "too_few", string>,
+      why: "WHY", noWhy: "it did not say", withVersion: (n: number) => `WITH VERSION ${n}`, verdict: "SO FAR",
+      seenNone: "not used yet", seenDone: (done: number, all: number) => `${done} of ${all} done`, seenRounds: (n: number) => `${plural(n, "round", "rounds")} a ${task}`, seenTokens: (n: string) => `${n} tokens a ${task}`,
+      back: (n: number) => `BACK TO VERSION ${n}`, notInUse: "not in use now", inPart: `used in part of the ${tasks}`,
     },
 
     /** The queue of a bot (#121). */

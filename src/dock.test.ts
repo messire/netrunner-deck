@@ -1,12 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { CHAT_MIN, STRIP, constructsClosed, daemonsOf, daemonsShown, dockOf, liesOver, pressedOutside, setDaemons, togglePin, toggleTab } from "./dock";
+import { CHAT_MIN, STRIP, constructsClosed, daemonsOf, daemonsShown, dockOf, liesOver, pressedOutside, setDaemons, shownDock, togglePin, toggleTab } from "./dock";
 
 describe("the right strip (#74)", () => {
   it("a Deck from before the strip keeps QUICKHACKS as it stood", () => {
-    expect(dockOf(null, false)).toEqual({ open: "quickhacks", pinned: { quickhacks: true, constructs: false } });
+    expect(dockOf(null, false)).toEqual({ open: "quickhacks", pinned: { quickhacks: true, constructs: false, tasks: false } });
     expect(dockOf(null, true).open).toBeNull();
     expect(dockOf("not json", false).open).toBe("quickhacks");
-    expect(dockOf('{"open":"other","pinned":{"constructs":true}}', false)).toEqual({ open: null, pinned: { quickhacks: false, constructs: true } });
+    expect(dockOf('{"open":"other","pinned":{"constructs":true}}', false)).toEqual({ open: null, pinned: { quickhacks: false, constructs: true, tasks: false } });
+  });
+  it("a panel whose tab is not there is closed, and its saved state stays (#142)", () => {
+    const d = toggleTab(dockOf(null, true), "tasks");
+    expect(shownDock(d, ["quickhacks", "constructs"]).open).toBeNull();
+    expect(shownDock(d, ["quickhacks", "constructs", "tasks"])).toBe(d);
+    expect(dockOf(JSON.stringify(d), true).open).toBe("tasks");
   });
   it("one panel at a time; the same tab again closes it", () => {
     const d = toggleTab(dockOf(null, false), "constructs");

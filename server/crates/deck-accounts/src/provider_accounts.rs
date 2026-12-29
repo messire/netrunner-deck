@@ -108,7 +108,7 @@ pub fn claude<H: Http>(
     now: u64,
 ) -> Result<Vec<Account>, String> {
     let list = accounts.list_at(now)?;
-    let plans: HashMap<u32, (String, Option<String>)> = accounts.identities()?;
+    let plans: HashMap<u32, (String, Option<String>)> = accounts.plans()?;
     let limits = auto.limits(&list, now);
     let shown = list["accounts"]
         .as_array()

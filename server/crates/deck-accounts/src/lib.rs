@@ -702,7 +702,7 @@ impl<H: Http> Accounts<H> {
     }
 
     /// The identity (uuid) and the plan of every stored account, by number.
-    pub(crate) fn identities(&self) -> Result<HashMap<u32, (String, Option<String>)>> {
+    pub(crate) fn plans(&self) -> Result<HashMap<u32, (String, Option<String>)>> {
         let _guard = self.locked();
         let slots = self.load()?.1;
         let of = |s: &Slot| {
@@ -710,6 +710,15 @@ impl<H: Http> Accounts<H> {
             Some((s.number, (s.uuid()?.to_string(), plan)))
         };
         Ok(slots.iter().filter_map(of).collect())
+    }
+
+    /// The accounts kept here: the id of each and its email.
+    pub fn identities(&self) -> Vec<(String, String)> {
+        let slots = self.load().map(|(_, slots)| slots).unwrap_or_default();
+        slots
+            .iter()
+            .filter_map(|s| Some((s.uuid()?.to_string(), s.email().to_string())))
+            .collect()
     }
 
     fn index_path(&self) -> PathBuf {

@@ -689,3 +689,31 @@ fn only_worktrees_on_a_branch_on_disk_and_outside_temp_travel() {
     );
     assert_eq!(skipped.len(), 3);
 }
+
+#[test]
+fn a_moved_session_says_where_its_past_ends() {
+    let root = temp("last-row");
+    let main = root.join("s.jsonl");
+    let side = root.join("s");
+    std::fs::create_dir_all(side.join("subagents")).unwrap();
+    std::fs::write(
+        &main,
+        concat!(
+            r#"{"type":"user","uuid":"a","timestamp":"2026-01-01T10:00:00.000Z"}"#,
+            "\n",
+            r#"{"type":"assistant","uuid":"b","timestamp":"2026-01-01T10:00:05.000Z"}"#,
+            "\n",
+            r#"{"type":"last-prompt"}"#,
+            "\n",
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        side.join("subagents/agent-x.jsonl"),
+        r#"{"type":"assistant","uuid":"c","timestamp":"2026-01-01T10:00:09.000Z"}"#,
+    )
+    .unwrap();
+    let (last, at) = last_row(&main, &side);
+    assert_eq!(last.as_deref(), Some("b"));
+    assert_eq!(at, "2026-01-01T10:00:09.000Z");
+}
