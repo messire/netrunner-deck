@@ -1,7 +1,7 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
+import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from "solid-js";
 import { onThemeApplied } from "../theme/engine";
 import { wording } from "../lexicon/copy";
-import { atLeast, axisLabel, axisOf, blocksLit, columnLabel, count, exact, tickLabel, tokens, type Column, type Metric } from "../telemetry";
+import { atLeast, axisLabel, axisOf, blocksLit, columnLabel, count, exact, restText, tickLabel, type Column, type Metric } from "../telemetry";
 
 /** Room for the axis, the callout above the highest column and the days below. */
 const PAD = { left: 62, right: 28, top: 36, bottom: 40 };
@@ -36,7 +36,9 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
 
   const [active, setActive] = createSignal<number | null>(null);
   const [stop, setStop] = createSignal(0);
-  createEffect(on(() => p.columns.length, (n) => { setActive(null); setStop((s) => Math.min(s, Math.max(0, n - 1))); }));
+  // Every reply makes new columns; only another period makes other ones.
+  const period = createMemo(() => p.columns.map((c) => c.from).join());
+  createEffect(on(period, () => { setActive(null); setStop((s) => Math.min(s, Math.max(0, p.columns.length - 1))); }, { defer: true }));
 
   const axis = createMemo(() => axisOf(p.metric, Math.max(0, ...p.columns.map((c) => c.value ?? 0))));
   const plot = () => ({ w: Math.max(0, size().w - PAD.left - PAD.right), h: Math.max(0, size().h - PAD.top - PAD.bottom) });
@@ -62,11 +64,11 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
   const figureOf = (c: Column) => atLeast(exact(p.metric, c.value), c.gap);
   const facts = (c: Column): string => {
     if (c.noData) return wording.telemetry.noData;
-    const calls = wording.telemetry.calls(c.sum.calls, count(c.sum.calls));
+    const calls = wording.telemetry.calls(c.sum.calls, atLeast(count(c.sum.calls), c.callsGap));
     return p.metric === "calls" ? wording.telemetry.calls(c.value, figureOf(c)) : `${figureOf(c)} · ${calls}`;
   };
-  /** The part no call accounts for, when it is in the figure. */
-  const rest = (c: Column) => (p.metric === "tokens" && c.sum.rest ? `${tokens(c.sum.rest)} ${wording.telemetry.unlisted}` : null);
+  /** The part no call accounts for. */
+  const rest = (c: Column) => { const t = restText(c.sum, p.metric); return t && `${t} ${wording.telemetry.unlisted}`; };
   const say = (c: Column) => [columnLabel(c), facts(c), rest(c), p.missing].filter(Boolean).join(" · ");
 
   const els: HTMLElement[] = [];
@@ -96,18 +98,18 @@ export function UsageChart(p: { columns: readonly Column[]; metric: Metric; week
       <For each={axis().ticks}>{(t) => (
         <div class="uc-line" style={{ top: `${PAD.top + high() - y(t)}px` }}><Show when={p.columns.length}><span>{axisLabel(p.metric, t, axis().top)}</span></Show></div>
       )}</For>
-      <For each={p.columns}>{(c, i) => (
-        <div class="uc-col" classList={{ on: active() === i(), none: c.noData }} ref={(el) => { els[i()] = el; }} role="img" aria-label={say(c)} tabindex={stop() === i() ? 0 : -1}
-          style={{ left: `${PAD.left + step() * i()}px`, width: `${step()}px`, top: `${PAD.top}px`, height: `${high()}px`, "--uc-in": `${(step() - wide()) / 2}px` }}
-          onPointerEnter={() => setActive(i())} onFocus={() => { setStop(i()); setActive(i()); }} onBlur={() => setActive(null)} onKeyDown={(e) => onKey(e, i())}>
+      <Index each={p.columns}>{(col, i) => (
+        <div class="uc-col" classList={{ on: active() === i, none: col().noData }} ref={(el) => { els[i] = el; }} role="img" aria-label={say(col())} tabindex={stop() === i ? 0 : -1}
+          style={{ left: `${PAD.left + step() * i}px`, width: `${step()}px`, top: `${PAD.top}px`, height: `${high()}px`, "--uc-in": `${(step() - wide()) / 2}px` }}
+          onPointerEnter={() => setActive(i)} onFocus={() => { setStop(i); setActive(i); }} onBlur={() => setActive(null)} onKeyDown={(e) => onKey(e, i)}>
           <span class="uc-empty" style={shape(blocks())} />
-          <Show when={!c.noData && c.value}>
-            <span class="uc-fill" style={{ height: `${fillHeight(c)}px`, ...shape(lit(c)) }} />
-            <span class="uc-mark" style={{ bottom: `${y(c.value ?? 0)}px` }} />
+          <Show when={!col().noData && col().value}>
+            <span class="uc-fill" style={{ height: `${fillHeight(col())}px`, ...shape(lit(col())) }} />
+            <span class="uc-mark" style={{ bottom: `${y(col().value ?? 0)}px` }} />
           </Show>
-          <Show when={i() % every() === 0}><span class="uc-day">{tickLabel(c, p.week)}</span></Show>
+          <Show when={i % every() === 0}><span class="uc-day">{tickLabel(col(), p.week)}</span></Show>
         </div>
-      )}</For>
+      )}</Index>
       <Show when={callout()}>{(o) => (
         <>
           <svg class="uc-lead" aria-hidden="true"><polyline points={o().line} /></svg>

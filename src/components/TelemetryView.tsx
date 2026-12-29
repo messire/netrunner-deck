@@ -6,7 +6,7 @@ import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
 import { Button, IconButton, Notice, ShareBar, Tag, focusSoon, listenOutsidePress } from "../ui";
 import {
-  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, overheadOf, periodLabel, shareText, shares,
+  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, notesOf, notesText, overheadOf, periodLabel, shareText, shares,
   shifted, timeLabel, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
 } from "../telemetry";
 import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetryLoad";
@@ -53,7 +53,10 @@ export default function TelemetryView(p: { servers: ServerView[] }) {
   const loading = () => !!nodes().length && (!view() || (!view()!.answered && !view()!.missing.length));
   const failed = () => { const v = view(); return !!v && !v.answered && !!v.missing.length && !v.waiting.length; };
   const missing = () => { const v = view(); return v?.missing.length ? wording.telemetry.notIncluded(v.missing.map((m) => m.name).join(", ")) : null; };
-  const none = () => { const v = view(); return !!v?.answered && !busy() && !v.gap && !v.value; };
+  const notes = createMemo(() => notesOf(shown()?.replies ?? []));
+  const cover = () => notesText(notes(), metric());
+  /** Nothing was spent, or no node has anything of the period; unless something is still to be read. */
+  const none = () => { const v = view(); return !!v?.answered && !busy() && !v.value && (!v.gap || (!v.missing.length && !notes().importing.length && v.columns.every((c) => c.noData))); };
   const week = () => { const e = shown()?.edges; return !!e && e.length > 2 && e[1] - e[0] > 2 * 86_400_000; };
   /** Of what is on screen, which may be the period before. */
   const days = () => { const e = shown()?.edges; return e ? daysIn({ from: dayOf(new Date(e[0])), to: dayOf(new Date(e[e.length - 1] - 1)) }) : daysIn(period()); };
@@ -185,11 +188,12 @@ export default function TelemetryView(p: { servers: ServerView[] }) {
               <span class="sp" />
               <span class="micro">{wording.telemetry.extent(days(), `${loading() ? "…" : view()?.rows.length ?? 0} ${view()?.rows.length === 1 ? wording.telemetry.group[slice()] : wording.telemetry.slices[slice()]}`)}</span>
             </div>
-            <Show when={!loading() && (view()?.missing.length || view()?.waiting.length || view()?.since)}>
+            <Show when={!loading() && (view()?.missing.length || view()?.waiting.length || view()?.since || cover().length)}>
               <div class="tm-gaps micro" role="status">
                 <Show when={view()!.missing.length}><span class="bad">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</span><Button size="compact" onClick={again}>{wording.telemetry.retry}</Button></Show>
                 <Show when={view()!.waiting.length}><span>{wording.telemetry.waiting(view()!.waiting.join(", "))}</span></Show>
                 <Show when={view()!.since}>{(s) => <span>{wording.telemetry.since(dateLabel(s()))}</span>}</Show>
+                <Show when={cover().length}><span>{cover().join(" · ")}</span></Show>
               </div>
             </Show>
             <UsageChart columns={loading() ? [] : view()?.columns ?? []} metric={metric()} week={week()} missing={missing()} />

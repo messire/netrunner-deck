@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import sample from "./fixtures/usage-rpc.json";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 import {
-  GAP_FIELDS, METRICS, SLICES, atLeast, averageMs, axisLabel, axisOf, blocksLit, buildView, callLine, columnLabel, daysIn, duration, edgesOf, exact, gapOf, lastDays, mergePages, midnight, nextOf, overheadOf,
-  periodLabel, rowLine, shareText, shares, shifted, sumOf, tickLabel, tokens, tokensPerCall, usd, validPeriod, valueOf, whereOf, type Line, type NodeReply, type Page,
+  GAP_FIELDS, METRICS, SLICES, atLeast, averageMs, axisLabel, axisOf, blocksLit, buildView, callLine, columnLabel, daysIn, duration, edgesOf, exact, gapOf, lastDays, mergePages, midnight, nextOf, notesOf, notesText, overheadOf,
+  periodLabel, restText, rowLine, shareText, shares, shifted, sumOf, tickLabel, tokens, tokensPerCall, usd, validPeriod, valueOf, whereOf, type Line, type NodeReply, type Page,
 } from "./telemetry";
 import { USAGE_HEADER, type UsageCalls, type UsageCoverage, type UsageDetail, type UsageReport } from "./usage-rpc";
 
@@ -94,8 +94,8 @@ describe("gaps are never hidden", () => {
     for (const m of METRICS) expect(gapOf(c, m, EDGES[0]), m).toBe(false);
     const cell = sumlessCell(5);
     const cases: [Partial<UsageCoverage>, string][] = [
-      [{ importing: true }, "tokens usd calls time"], [{ behind: 1 }, "tokens usd calls time"], [{ undecided: 1 }, "tokens usd calls time"], [{ bad_lines: 1 }, "tokens usd calls time"],
-      [{ from: EDGES[2] }, "tokens usd calls time"], [{ no_total: 1 }, "tokens usd"], [{ history_gap: cell }, "tokens usd"], [{ unsettled: cell }, "tokens usd"],
+      [{ importing: true }, "tokens usd calls time"], [{ behind: 1 }, "tokens usd calls time"], [{ undecided: 1 }, ""], [{ bad_lines: 1 }, "tokens usd calls time"],
+      [{ from: EDGES[2] }, "tokens usd calls time"], [{ from: null }, "tokens usd calls time"], [{ no_total: 1 }, "tokens usd"], [{ history_gap: cell }, "tokens usd"], [{ unsettled: cell }, "tokens usd"],
       [{ unlisted: { compact: 1, requests: 0 } }, "calls time"], [{ unlisted: { compact: 0, requests: 2 } }, "calls time"],
       [{ foreign: 9 }, ""], [{ rest: cell }, ""], [{ incomplete: 3 }, ""], [{ history_gap: sumlessCell(0) }, ""],
     ];
@@ -140,6 +140,35 @@ describe("gaps are never hidden", () => {
     expect(v.rows.at(-1)!.kind).toBe("other");
     expect(buildView(EDGES, all, "identities", "tokens").rows.find((r) => r.kind === "unknown")!.value).toBeGreaterThan(0);
   });
+  it("a node with nothing yet has no data, in no column; beside others it leaves a gap", async () => {
+    const all = await demo(), nothing = withCoverage((await demo("empty"))[1], { from: null });
+    const alone = buildView(EDGES, [nothing], "nodes", "tokens");
+    expect([alone.columns.every((c) => c.noData), alone.gap, alone.since]).toEqual([true, true, null]);
+    const v = buildView(EDGES, [all[0], nothing], "nodes", "tokens");
+    expect([v.columns.some((c) => c.noData), v.gap, v.value]).toEqual([false, true, 12.4 * M]);
+  });
+  it("the part no call accounts for: a gap of CALLS, of TIME and USD where it did not say them; named in each metric", () => {
+    const cell = (part: Partial<Record<(typeof USAGE_HEADER)[number], number>>) => USAGE_HEADER.map((h) => part[h] ?? 0);
+    const sum = (part: Parameters<typeof cell>[0]) => sumOf(USAGE_HEADER, cell({ in: 5000, calls: 2, ...part }));
+    const bare = sum({ rest: 1200 }), told = sum({ rest: 1200, rest_ms: 8200, rest_est: 30_000 }), no = sum({});
+    expect([bare, told, no].map((s) => METRICS.filter((m) => s.gaps[m]).join(" "))).toEqual(["usd calls time", "calls", ""]);
+    expect(METRICS.map((m) => restText(bare, m))).toEqual(["1.20K", "1.20K", "1.20K", "1.20K"]);
+    expect(METRICS.map((m) => restText(told, m))).toEqual(["1.20K", "$0.03", "1.20K", "8.2s"]);
+    expect(restText(no, "tokens")).toBeNull();
+  });
+  it("what the nodes lack is named, amounts and all; a node behind two servers once", async () => {
+    const all = await demo(), cell = USAGE_HEADER.map((h) => (h === "in" ? 500_000 : h === "est" ? 2_500_000 : 0));
+    const a = withCoverage(all[0], { importing: true, behind: 2, undecided: 1, history_gap: cell, unlisted: { compact: 1, requests: 2 } }), b = withCoverage(all[1], { behind: 1, no_total: 1, history_gap: cell, unsettled: cell, bad_lines: 4 });
+    const n = notesOf([a, b, { ...a, id: "again" }, { id: "x", name: "x", error: "gone" }]);
+    expect(notesText(n, "tokens")).toEqual([
+      "old conversations are still being read: node-a", "3 files not read to the end yet", "4 lines could not be read", "1 process ended without a total", "1 conversation that may not be Deck's, not counted",
+      "not in the total: 1.00M of old conversations", "not in the total: 500.00K not proven",
+    ]);
+    expect(notesText(n, "usd").slice(-2)).toEqual(["not in the total: $5.00 of old conversations", "not in the total: $2.50 not proven"]);
+    expect(notesText(n, "calls")).toContain("3 requests not counted as calls");
+    expect(notesText(n, "time").at(-1)).toBe("not in the total: 500.00K TOKENS not proven");
+    expect(notesText(notesOf(all), "calls")).toEqual([]);
+  });
   it("no calls is 0, not unknown", async () => {
     const v = buildView(EDGES, await demo("empty"), "nodes", "tokens");
     expect([v.value, v.gap, v.rows[0].share]).toEqual([0, false, null]);
@@ -162,7 +191,11 @@ describe("the period", () => {
   it("local days, seven by default, moved by their own length", () => {
     expect(lastDays(7, new Date(2026, 11, 27, 15))).toEqual(WEEK);
     expect(shifted(WEEK, -1)).toEqual({ from: "2026-12-14", to: "2026-12-20" });
-    expect(shifted({ from: "2026-02-27", to: "2026-03-01" }, 1)).toEqual({ from: "2026-03-02", to: "2026-03-04" });
+    const now = new Date(2026, 11, 29, 12);
+    // Never beyond today, and as long as before.
+    expect(shifted(WEEK, 1, now)).toEqual({ from: "2026-12-23", to: "2026-12-29" });
+    expect(shifted({ from: "2026-12-14", to: "2026-12-20" }, 1, now)).toEqual(WEEK);
+    expect(shifted({ from: "2026-02-27", to: "2026-03-01" }, 1, now)).toEqual({ from: "2026-03-02", to: "2026-03-04" });
     expect([periodLabel(WEEK), periodLabel({ from: "2026-11-29", to: "2026-12-05" }), periodLabel({ from: "2026-12-29", to: "2027-01-04" }), periodLabel({ from: "2026-12-27", to: "2026-12-27" })])
       .toEqual(["21 – 27 DEC 2026", "29 NOV – 5 DEC 2026", "29 DEC 2026 – 4 JAN 2027", "27 DEC 2026"]);
   });

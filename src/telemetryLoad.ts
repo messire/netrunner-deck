@@ -62,7 +62,11 @@ export function createUsage(t: Transport, changed: () => void) {
 
   const settle = () => {
     // Nobody answered this period: its errors stand in for the old figures.
-    if (next && (next.replies.some((r) => r.report) || next.replies.every((r) => r.error !== undefined))) shown = next;
+    if (next && (next.replies.some((r) => r.report) || next.replies.every((r) => r.error !== undefined))) {
+      // What was opened meanwhile is of the old period.
+      if (shown && !same(shown.edges, next.edges)) closeAll();
+      shown = next;
+    }
     changed();
   };
   const ask = (at: Shown, n: Asked) => {

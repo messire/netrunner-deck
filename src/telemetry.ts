@@ -4,6 +4,7 @@
  * nodes is telemetryLoad.ts, the screen components/TelemetryView.tsx.
  */
 
+import { wording } from "./lexicon/copy";
 import type { UsageCall, UsageCell, UsageCoverage, UsageReport, UsageRow, UsageSort, UsageWhere } from "./usage-rpc";
 
 export const METRICS = ["tokens", "usd", "calls", "time"] as const;
@@ -20,21 +21,30 @@ export interface NodeReply { id: string; name: string; report?: UsageReport; err
 
 // ---- sums ---------------------------------------------------------------------------------------
 
-const FIGURES = ["in", "out", "cr", "cw", "calls", "ms", "est", "paid", "rest", "rest_ms"] as const;
+const FIGURES = ["in", "out", "cr", "cw", "calls", "ms", "est", "paid", "rest", "rest_ms", "rest_est"] as const;
 type Figure = (typeof FIGURES)[number];
 export type Gaps = Record<Metric, boolean>;
 export type Sum = Record<Figure, number | null> & { gaps: Gaps };
 
-export const emptySum = (): Sum => ({ in: null, out: null, cr: null, cw: null, calls: null, ms: null, est: null, paid: null, rest: null, rest_ms: null, gaps: { tokens: false, usd: false, calls: false, time: false } });
+export const emptySum = (): Sum => ({ in: null, out: null, cr: null, cw: null, calls: null, ms: null, est: null, paid: null, rest: null, rest_ms: null, rest_est: null, gaps: { tokens: false, usd: false, calls: false, time: false } });
 const plus = (a: number | null, b: number | null | undefined) => (b == null ? a : (a ?? 0) + b);
 /** The counts of a cell that say a figure is too low. */
 const GAP_COLS: Record<Metric, readonly string[]> = { tokens: ["no_in", "no_out", "no_cr", "no_cw"], usd: ["no_est"], calls: ["more"], time: ["no_ms"] };
 
-/** Adds a cell to `sum`: an unknown figure stays unknown beside known ones. */
+/**
+ * Adds a cell to `sum`: an unknown figure stays unknown beside known ones. The
+ * part no call accounts for has calls nobody counted, and a time and a price
+ * only where the process told them.
+ */
 export function addCell(sum: Sum, header: readonly string[], cell: UsageCell): Sum {
   const at = (name: string) => cell[header.indexOf(name)];
   for (const f of FIGURES) sum[f] = plus(sum[f], at(f));
   for (const m of METRICS) if (GAP_COLS[m].some((c) => (at(c) ?? 0) > 0)) sum.gaps[m] = true;
+  if (at("rest")) {
+    sum.gaps.calls = true;
+    if (!at("rest_ms")) sum.gaps.time = true;
+    if (!at("rest_est")) sum.gaps.usd = true;
+  }
   return sum;
 }
 export const sumOf = (header: readonly string[], cell: UsageCell) => addCell(emptySum(), header, cell);
@@ -53,6 +63,10 @@ export function tokensPerCall(s: Sum): number | null {
 }
 export const averageMs = (s: Sum) => (s.ms === null || !s.calls ? null : Math.max(0, s.ms - (s.rest_ms ?? 0)) / s.calls);
 
+/** How much of it no call accounts for, in the metric where it is known, else in tokens; null: nothing. */
+export const restText = (s: Sum, m: Metric): string | null =>
+  !s.rest ? null : m === "usd" && s.rest_est ? usd(s.rest_est) : m === "time" && s.rest_ms ? duration(s.rest_ms) : tokens(s.rest);
+
 // ---- what is missing ------------------------------------------------------------------------------
 
 /**
@@ -60,18 +74,21 @@ export const averageMs = (s: Sum) => (s.ms === null || !s.calls ? null : Math.ma
  * requests without an answer are nearly always there: they are a gap of CALLS
  * and TIME only. For TOKENS and USD they are in the process's total, unless it
  * said none (`no_total`). No gap: `foreign` (another node counts those calls),
- * `rest` (in the total), `incomplete` (each cell says what it lacks).
+ * `rest` and `incomplete` (each cell says what it lacks), `undecided` (most
+ * likely not Deck's, and there for ever: named, see `notesOf`).
  */
-const ANY = ["importing", "behind", "undecided", "bad_lines"] as const;
+const ANY = ["importing", "behind", "bad_lines"] as const;
 export const GAP_FIELDS: Record<Metric, readonly (keyof UsageCoverage)[]> = {
   tokens: [...ANY, "no_total", "history_gap", "unsettled"],
   usd: [...ANY, "no_total", "history_gap", "unsettled"],
   calls: [...ANY, "unlisted"],
   time: [...ANY, "unlisted"],
 };
+/** Where a node's data begin; one that has nothing yet: never. */
+const begin = (c: UsageCoverage) => c.from ?? Infinity;
 /** Whether a node's figures for the period from `from` on may be too low. */
 export function gapOf(c: UsageCoverage, m: Metric, from: number): boolean {
-  return (c.from !== null && c.from > from) || GAP_FIELDS[m].some((f) => {
+  return begin(c) > from || GAP_FIELDS[m].some((f) => {
     const v = c[f];
     // Cells and counts: a gap when anything in them is.
     if (v && typeof v === "object") return Object.values(v).some((n) => (n ?? 0) > 0);
@@ -79,9 +96,40 @@ export function gapOf(c: UsageCoverage, m: Metric, from: number): boolean {
   });
 }
 
+/** What the nodes say they lack, put together; the two sums stand beside the total. */
+export interface Notes { importing: string[]; behind: number; no_total: number; undecided: number; bad_lines: number; unlisted: number; history_gap: Sum | null; unsettled: Sum | null }
+export function notesOf(replies: readonly NodeReply[]): Notes {
+  const out: Notes = { importing: [], behind: 0, no_total: 0, undecided: 0, bad_lines: 0, unlisted: 0, history_gap: null, unsettled: null };
+  for (const { name, report } of onceEach(replies)) {
+    if (!report) continue;
+    const c = report.coverage;
+    if (c.importing) out.importing.push(name);
+    for (const f of ["behind", "no_total", "undecided", "bad_lines"] as const) out[f] += c[f];
+    out.unlisted += c.unlisted.compact + c.unlisted.requests;
+    for (const f of ["history_gap", "unsettled"] as const) { const cell = c[f]; if (cell?.some((n) => !!n)) out[f] = addCell(out[f] ?? emptySum(), report.header, cell); }
+  }
+  return out;
+}
+/** Those as words, for one metric. An amount nobody knows in it is said in tokens. */
+export function notesText(n: Notes, m: Metric): string[] {
+  const w = wording.telemetry.cover;
+  const amount = (s: Sum) => (m !== "calls" && valueOf(s, m) ? figure(m, valueOf(s, m)) : `${tokens(valueOf(s, "tokens"))} ${wording.telemetry.metrics.tokens}`);
+  return [
+    n.importing.length ? w.importing(n.importing.join(", ")) : null,
+    n.behind ? w.behind(n.behind) : null,
+    n.bad_lines ? w.badLines(n.bad_lines) : null,
+    n.no_total ? w.noTotal(n.no_total) : null,
+    // They make CALLS and TIME too low, not the others.
+    n.unlisted && (m === "calls" || m === "time") ? w.unlisted(n.unlisted) : null,
+    n.undecided ? w.undecided(n.undecided) : null,
+    n.history_gap ? w.historyGap(amount(n.history_gap)) : null,
+    n.unsettled ? w.unsettled(amount(n.unsettled)) : null,
+  ].filter((x): x is string => x !== null);
+}
+
 // ---- the view ---------------------------------------------------------------------------------------
 
-export interface Column { from: number; to: number; sum: Sum; value: number | null; gap: boolean; /** No node has data of this time. */ noData: boolean }
+export interface Column { from: number; to: number; sum: Sum; value: number | null; gap: boolean; /** The number of calls may be too low. */ callsGap: boolean; /** No node has data of this time. */ noData: boolean }
 export interface Row {
   id: string;
   key: string;
@@ -142,13 +190,14 @@ export function buildView(edges: readonly number[], all: readonly NodeReply[], s
   const away = missing.length + waiting.length > 0;
   const nodeGap = new Map(ok.map((r) => [r.id, gapOf(r.report.coverage, metric, edges[0])]));
   /** Such a gap has no place in time; one that begins with the data has. */
-  const placeless = away || ok.some((r) => gapOf({ ...r.report.coverage, from: null }, metric, edges[0]));
+  const placeless = (m: Metric) => away || ok.some((r) => gapOf({ ...r.report.coverage, from: 0 }, m, edges[0]));
+  const [everywhere, inCalls] = [placeless(metric), placeless("calls")];
 
   const columns = edges.slice(0, -1).map((from, i): Column => {
-    const has = ok.filter((r) => r.report.coverage.from === null || r.report.coverage.from < edges[i + 1]);
+    const has = ok.filter((r) => begin(r.report.coverage) < edges[i + 1]);
     const sum = has.reduce((s, r) => (r.report.buckets[i] ? addCell(s, r.report.header, r.report.buckets[i]) : s), emptySum());
-    const late = ok.some((r) => r.report.coverage.from !== null && r.report.coverage.from > from);
-    return { from, to: edges[i + 1], sum, value: valueOf(sum, metric), noData: !has.length, gap: placeless || late || sum.gaps[metric] };
+    const late = ok.some((r) => begin(r.report.coverage) > from);
+    return { from, to: edges[i + 1], sum, value: valueOf(sum, metric), noData: !has.length, gap: everywhere || late || sum.gaps[metric], callsGap: inCalls || late || sum.gaps.calls };
   });
 
   const total = ok.reduce((s, r) => addCell(s, r.report.header, r.report.total), emptySum());
@@ -217,7 +266,11 @@ export const daysIn = (p: Period) => Math.round((Date.UTC(...ymd(p.to)) - Date.U
 const ymd = (day: string): [number, number, number] => { const [y, m, d] = day.split("-").map(Number); return [y, m - 1, d]; };
 
 export const lastDays = (n: number, now = new Date()): Period => ({ from: dayOf(midnight(dayOf(now), 1 - n)), to: dayOf(now) });
-export const shifted = (p: Period, by: 1 | -1): Period => { const n = daysIn(p) * by; return { from: dayOf(midnight(p.from, n)), to: dayOf(midnight(p.to, n)) }; };
+/** The period before or after, as long; never beyond today. */
+export function shifted(p: Period, by: 1 | -1, now = new Date()): Period {
+  const n = daysIn(p), to = dayOf(midnight(p.to, n * by));
+  return to > dayOf(now) ? lastDays(n, now) : { from: dayOf(midnight(p.from, n * by)), to };
+}
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 export const validPeriod = (p: Period) => DAY.test(p.from) && DAY.test(p.to) && daysIn(p) >= 1 && daysIn(p) <= MAX_DAYS;
 
@@ -229,9 +282,7 @@ export function edgesOf(p: Period): number[] {
   return [...out, midnight(p.to, 1).getTime()];
 }
 
-const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-const WEEKDAYS = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
-const dayMonth = (d: Date) => `${d.getDate()} ${MONTHS[d.getMonth()]}`;
+const dayMonth = (d: Date) => `${d.getDate()} ${wording.telemetry.months[d.getMonth()]}`;
 /** `21 – 27 DEC 2026`. */
 export function periodLabel(p: Period): string {
   const a = midnight(p.from), b = midnight(p.to);
@@ -243,12 +294,12 @@ const lastDay = (c: { from: number; to: number }) => { const d = new Date(c.to);
 /** Under a column: `MON 21`; a week by its first day, `21 DEC`. */
 export function tickLabel(c: { from: number; to: number }, week: boolean): string {
   const d = new Date(c.from);
-  return week ? dayMonth(d) : `${WEEKDAYS[d.getDay()]} ${d.getDate()}`;
+  return week ? dayMonth(d) : `${wording.telemetry.weekdays[d.getDay()]} ${d.getDate()}`;
 }
 /** In the callout: `FRI 25 DEC`, `21 – 27 DEC`. */
 export function columnLabel(c: { from: number; to: number }): string {
   const a = new Date(c.from), b = lastDay(c);
-  if (dayOf(a) === dayOf(b)) return `${WEEKDAYS[a.getDay()]} ${dayMonth(a)}`;
+  if (dayOf(a) === dayOf(b)) return `${wording.telemetry.weekdays[a.getDay()]} ${dayMonth(a)}`;
   return `${a.getMonth() === b.getMonth() ? a.getDate() : dayMonth(a)} – ${dayMonth(b)}`;
 }
 export const dateLabel = (ms: number) => { const d = new Date(ms); return `${dayMonth(d)} ${d.getFullYear()}`; };
@@ -352,8 +403,8 @@ export function rowLine(under: string, node: string, level: Level, header: reado
 export function callLine(under: string, node: string, c: UsageCall): Line {
   const no = (v: number | null) => v === null;
   const sum: Sum = {
-    in: c.in, out: c.out, cr: c.cr, cw: c.cw, calls: c.rest ? null : 1, ms: c.ms, est: c.est, paid: c.paid, rest: null, rest_ms: null,
-    gaps: { tokens: no(c.in) || no(c.out) || no(c.cr) || no(c.cw), usd: no(c.est), calls: false, time: no(c.ms) },
+    in: c.in, out: c.out, cr: c.cr, cw: c.cw, calls: c.rest ? null : 1, ms: c.ms, est: c.est, paid: c.paid, rest: null, rest_ms: null, rest_est: null,
+    gaps: { tokens: no(c.in) || no(c.out) || no(c.cr) || no(c.cw), usd: no(c.est), calls: c.rest, time: no(c.ms) },
   };
   return { id: `${under}/${node}|${c.id}`, node, level: "call", key: c.id, title: c.model, project: null, stage: c.stage, mark: c.mark, at: c.at, rest: c.rest, sum, order: c.at };
 }

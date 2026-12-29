@@ -6,7 +6,7 @@
  * `?telemetry=` with one or more of, joined by commas: `nodes` (the four nodes
  * in place of the stand-in's servers), `partial` (one node lacks calls, one
  * began in mid-week), `offline`, `old` (a deck-server without it), `fail`
- * (every node), `empty`, `slow` (answers after 3 s), `never`, `many` (groups
+ * (every node), `empty`, `slow` (the first answer after 3 s, the others one by one), `never`, `many` (groups
  * with long names). Test hook: `window.__deckUsage` (what was asked).
  */
 import { USAGE_HEADER, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
@@ -66,9 +66,9 @@ export function telemetryScene(kinds: string) {
     cell[at("in")] = input; cell[at("out")] = out; cell[at("cw")] = cw; cell[at("cr")] = total - input - out - cw;
     cell[at("calls")] = calls; cell[at("ms")] = calls * 11_400;
     cell[at("est")] = Math.round(input * 5 + out * 25 + cw * 6.25 + cell[at("cr")]! * 0.5);
-    cell[at("rest")] = Math.round(input / 40); cell[at("no_paid")] = calls;
+    cell[at("no_paid")] = calls;
     if (node === 3) { cell[at("paid")] = 180_000; cell[at("no_paid")] = calls - 10; }
-    if (is.has("partial") && node === 1) { cell[at("no_cw")] = 3; cell[at("no_est")] = 3; cell[at("more")] = 1; cell[at("no_ms")] = 2; }
+    if (is.has("partial") && node === 1) { cell[at("no_cw")] = 3; cell[at("no_est")] = 3; cell[at("more")] = 1; cell[at("no_ms")] = 2; cell[at("rest")] = Math.round(input / 40); }
     return cell;
   };
   const from = (node: number, edges: number[]) => (is.has("partial") && node === 2 ? edges[2] + 9 * 3600 * K : null);
@@ -84,7 +84,7 @@ export function telemetryScene(kinds: string) {
     const stages = slice("stages");
     const coverage: UsageCoverage = {
       from: from(node, edges) ?? edges[0] - 90 * 86_400 * K, importing: false, behind: 0, foreign: 0, unlisted: { compact: 0, requests: 0 },
-      rest: null, history_gap: null, unsettled: null, no_total: 0, undecided: 0, incomplete: is.has("partial") && node === 1 ? 3 : 0, bad_lines: 0,
+      rest: null, history_gap: is.has("partial") && node === 1 ? USAGE_HEADER.map((h) => (h === "in" ? 410_000 : h === "out" ? 90_000 : 0)) : null, unsettled: null, no_total: is.has("partial") && node === 1 ? 2 : 0, undecided: is.has("partial") && node === 0 ? 1 : 0, incomplete: is.has("partial") && node === 1 ? 3 : 0, bad_lines: 0,
     };
     return {
       v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], coverage, total,
@@ -116,7 +116,7 @@ export function telemetryScene(kinds: string) {
     ((window as unknown as { __deckUsage?: unknown[] }).__deckUsage ??= []).push({ server, method, params });
     const node = nodeOf(server);
     if (is.has("never")) return new Promise(() => {});
-    await new Promise((r) => setTimeout(r, is.has("slow") ? 3000 : 20 + node * 15));
+    await new Promise((r) => setTimeout(r, is.has("slow") ? 3000 + node * 700 : 20 + node * 15));
     if (is.has("fail")) throw new Error("the server closed the connection");
     if (is.has("old") && node === 3) throw new Error("invalid request: unknown variant `deck.usage.report`");
     if (method === "report") return report(node, params.edges as number[]);
@@ -130,9 +130,10 @@ export function telemetryScene(kinds: string) {
       return { ...head, header: [...USAGE_HEADER], by: ask.by, sort: ask.sort ?? "tokens", rows: rows.slice(start, start + limit), next: next(rows.length) };
     }
     const n = Math.max(1, cell[at("calls")] ?? 1), each = split(cell, Array(n).fill(1));
+    const last = (i: number) => i === n - 1 && !!cell[at("rest")];
     const rows = each.map((c, i): UsageCall => ({
-      id: `msg_${n - i}`, rest: i === n - 1, at: ask.to - 3600_000 - i * 95_000, provider: "claude", model: "claude-opus-5", plan: "subscription", identity: null, session: "s-1", agent: null, task: "task-1",
-      consumer: "worker", source: "desktop", stage: "execution", mark: i === 2 ? "retry" : i === 5 ? "resume" : null, in: c[0], out: c[1], cr: c[2], cw: c[3], ms: i === n - 1 ? null : c[at("ms")], est: c[at("est")], paid: null, inc: [],
+      id: `msg_${n - i}`, rest: last(i), at: ask.to - 3600_000 - i * 95_000, provider: "claude", model: "claude-opus-5", plan: "subscription", identity: null, session: "s-1", agent: null, task: "task-1",
+      consumer: "worker", source: "desktop", stage: "execution", mark: i === 2 ? "retry" : i === 5 ? "resume" : null, in: c[0], out: c[1], cr: c[2], cw: c[3], ms: last(i) ? null : c[at("ms")], est: c[at("est")], paid: null, inc: [],
     }));
     return { ...head, rows: rows.slice(start, start + limit), next: next(n) };
   };

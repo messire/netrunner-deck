@@ -132,6 +132,20 @@ describe("the detail", () => {
     b.usage.toggle("m", ["a"], {}, "task");
     expect([b.usage.branch("m"), b.usage.branch("m/a|t"), b.cancelled]).toEqual([undefined, undefined, [b.calls[1].ticket]]);
   });
+  it("what was opened under the old figures closes when the new period's come", async () => {
+    const b = await open();
+    b.usage.load([40, 50], nodes("a", "b"));
+    b.usage.toggle("m", ["a"], {}, "task");
+    expect([b.usage.stale(), b.calls[2].params.from]).toEqual([true, 10]);
+    b.calls[0].ok(report(5));
+    await b.settle();
+    expect([b.usage.stale(), b.usage.branch("m"), b.cancelled]).toEqual([false, undefined, [b.calls[2].ticket]]);
+    // The second node's reply is of the same period: what is open by then stays.
+    b.usage.toggle("m", ["a"], {}, "task");
+    b.calls[1].ok(report(6));
+    await b.settle();
+    expect([b.usage.branch("m")!.busy, b.calls[3].params.from]).toEqual([true, 40]);
+  });
   it("a failed page can be asked for again; another metric closes all", async () => {
     const b = await open();
     b.usage.toggle("m", ["a", "b"], {}, "task");

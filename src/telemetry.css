@@ -47,13 +47,16 @@
 
 /* ---- the table ---- */
 .tm-table{margin-top:8px;min-width:860px}
-.tm-row{display:grid;grid-template-columns:minmax(170px,1.25fr) repeat(var(--tm-cols),minmax(106px,1fr)) minmax(160px,1.8fr);align-items:center;min-height:51px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--size-code-large) var(--font-mono);color:var(--text-default)}
+.tm-row{display:grid;grid-template-columns:minmax(150px,1.25fr) repeat(var(--tm-cols),minmax(112px,1fr)) minmax(150px,1.8fr);align-items:center;min-height:51px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--size-code-large) var(--font-mono);color:var(--text-default)}
 .tm-row>span{min-width:0;padding-right:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tm-row .tm-main{color:var(--text-figure);font-weight:var(--weight-strong)}
 .tm-th{min-height:36px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);color:var(--text-heading);font:var(--weight-strong) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading)}
-.tm-th>span{padding-right:0}
+.tm-th>span{padding-right:8px}
 .tm-th>span:first-child{padding-left:17px}
-.tm-row.sub{min-height:36px;font-size:var(--size-code)}
+/* A line of the detail: its name over its figures, for the whole width */
+.tm-row.sub{row-gap:3px;padding:7px 0;font-size:var(--size-code)}
+.tm-row.sub>.tm-name{grid-column:1/-1}
+.tm-row.sub>.tm-name+span{grid-column-start:2}
 .tm-row.note{min-height:34px;grid-template-columns:minmax(0,1fr)}
 .tm-row.note>span{white-space:normal;padding-left:35px}
 .tm-name{display:flex;align-items:center;gap:10px}
