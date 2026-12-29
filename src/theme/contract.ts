@@ -239,7 +239,7 @@ export const TOKEN_GROUPS = {
    *   `scroll-edge` the shadow along a scroll's moving edges (the `scroll` effect).
    */
   mark: {
-    "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image",
+    "view-glyph": "any", "seal-deck": "image", "seal-loadout": "image", "seal-uplink": "image", "seal-archive": "image", "seal-telemetry": "image",
     "seal-size": "length", "seal-lift": "length", "seal-ink": "color",
     "arrow-clip": "any", "arrow-clip-filter": "any", "mask-arrow": "image", "mask-arrow-filter": "image",
     "mask-connector": "image", "connector-height": "length", "rule-connector": "image", "rule-connector-width": "length",
@@ -274,6 +274,10 @@ export const TOKEN_GROUPS = {
     "key-height": "length", "key-cut": "length", "key-line": "color", "key-fill": "color", "key-label": "color",
     "key-cap-fill": "color", "key-cap-ink": "color", "key-cap-cut": "length", "key-cap-mask": "image", "key-cap-tilt": "any",
     "key-mask": "any"
+  },
+  /** The usage chart (#153): what is spent, the blocks above it, the mark at the exact value (also ShareBar's fill). */
+  chart: {
+    "chart-fill": "color", "chart-empty": "color", "chart-mark": "color"
   },
   /** QuotaBar geometry and the strength of its glow (docs/ui.md › QuotaBar). */
   quota: {

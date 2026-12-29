@@ -438,6 +438,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "frame-bracket": "0px",
     "frame-dash": "0px",
     // quota bar: flat rectangular segments, no glow
+    "chart-fill": p("blue"),
+    "chart-empty": p("bg-3"),
+    "chart-mark": p("ink-strong"),
     "quota-segment": "8px",
     "quota-gap": "2px",
     "quota-segment-min": "5px",
@@ -467,6 +470,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "seal-loadout": icon("loadout"),
     "seal-uplink": icon("uplink"),
     "seal-archive": icon("archive"),
+    "seal-telemetry": icon("telemetry"),
     "seal-size": "15px",
     "seal-lift": "-3px",
     "seal-ink": "currentColor",
