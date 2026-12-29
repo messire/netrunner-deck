@@ -75,15 +75,20 @@ impl FileTasks {
             private(&self.dir, 0o700)?;
         }
         let path = self.dir.join(file_name(&task.id));
-        let new = path.with_extension("new");
-        let mut f = std::fs::File::create(&new)?;
-        private(&new, 0o600)?;
-        f.write_all(&serde_json::to_vec_pretty(task)?)?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&new, &path)?;
-        sync_dir(&self.dir)
+        whole(&path, &serde_json::to_vec_pretty(task)?)
     }
+}
+
+/// The old file or the new one, never a part; on disk when it returns.
+pub(crate) fn whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let new = path.with_extension("new");
+    let mut f = std::fs::File::create(&new)?;
+    private(&new, 0o600)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&new, path)?;
+    path.parent().map_or(Ok(()), sync_dir)
 }
 
 impl Tasks for FileTasks {

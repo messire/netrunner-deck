@@ -541,6 +541,7 @@ pub(crate) fn start() {
             let ends = std::mem::take(&mut *ends_to_tell());
             ends.iter().for_each(|end| engine.worker_ended(end));
             engine.tick(Server.now_ms());
+            super::task::look(engine);
             std::thread::sleep(Duration::from_secs(1));
         }
     });

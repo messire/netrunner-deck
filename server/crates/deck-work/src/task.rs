@@ -52,6 +52,12 @@ pub struct Task {
     /// 0 to 9, 9 first; without one: 5.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub priority: Option<u8>,
+    /// The role its attempts take, by its id.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    /// Asked for by name: taken or waited for, never replaced.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fixed: Option<Choice>,
     /// Why it does not go on: with `waiting`, `held` and `queued`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub wait: Option<Wait>,

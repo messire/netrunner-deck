@@ -14,8 +14,8 @@ use crate::effects;
 use crate::policy::{strictest, Class, Rules};
 use crate::route::Choice;
 use crate::task::{
-    attempt_id, file_name, is_step, read_mark, Attempt, EffectSaid, Fence, Note, On, Open, RoleRef,
-    Show, StoreError, Switch, Task, Tasks, Wait,
+    attempt_id, file_name, is_step, read_mark, Attempt, EffectSaid, Fence, Handover, Note, On,
+    Open, RoleRef, Show, StoreError, Switch, Task, Tasks, Wait,
 };
 use crate::tree::Left;
 
@@ -282,6 +282,8 @@ impl Desk<'_> {
             cwd: cwd.ok_or_else(|| invalid("a task needs a folder"))?,
             parent: above.as_ref().map(|t| t.id.clone()),
             priority: o.priority.map(|p| p.min(9)),
+            role: o.role.clone(),
+            fixed: o.fixed.clone(),
             created_ms: self.now,
             moved_ms: self.now,
             at: if here.is_some() {
@@ -495,6 +497,24 @@ impl Desk<'_> {
         self.put(&task)
     }
 
+    /// It changes hands: the attempt of now ends, and the next one begins as
+    /// soon as its turn comes. `to` stays until it is said otherwise; without
+    /// it the router says to whom.
+    pub fn handover(&self, h: &Handover, by: &By) -> Result<Task, Refused> {
+        let mut task = self.mine(&h.id, by, &h.why)?;
+        same_rev(&task, Some(h.rev))?;
+        task.fixed = h.to.clone();
+        // Where it was held for this, it may go on now.
+        if task.wait.as_ref().is_some_and(|w| w.on == On::Account) {
+            self.goes_on(&mut task);
+        }
+        let task = self.put(&task)?;
+        match &task.attempt {
+            Some(a) => self.cut(&task.id, a.n, &format!("it changes hands: {}", h.why), None),
+            None => Ok(task),
+        }
+    }
+
     /// Writes the next attempt down before its program starts, with a token of
     /// its own: from now on the one before is late. `left` is what runs of the
     /// one before; unless it is gone, the task is held. The caller has asked
@@ -507,13 +527,7 @@ impl Desk<'_> {
         }
         let had = task.attempt.clone();
         if had.is_some() && *left != Left::Gone {
-            let what = match left {
-                Left::Runs(n) => format!("{n} processes of the attempt before still run"),
-                Left::CannotTell(why) => {
-                    format!("whether the attempt before still runs cannot be told: {why}")
-                }
-                Left::Gone => String::new(),
-            };
+            let what = left_words(left);
             self.held(&mut task, On::Tree, what.clone());
             self.put(&task)?;
             return Err(("not_ready", what));
@@ -576,7 +590,7 @@ impl Desk<'_> {
     /// there (`None`: not known yet, it is asked again)? What the ledger lacks
     /// is appended, a step whose parent does not know it is put there, and one
     /// that was to start and has no program goes back to the queue.
-    pub fn loaded(&self, runs: impl Fn(&Attempt) -> Option<bool>) -> Result<(), Refused> {
+    pub fn loaded(&self, runs: impl Fn(&Task) -> Option<bool>) -> Result<(), Refused> {
         for mut task in self.tasks.all().map_err(refused)? {
             self.tell(&task);
             if let Some(mut up) = task.parent.as_ref().and_then(|p| self.tasks.get(p).ok()) {
@@ -593,7 +607,7 @@ impl Desk<'_> {
             else {
                 continue;
             };
-            match (runs(&a), task.at) {
+            match (runs(&task), task.at) {
                 (Some(true), At::Starting) => drop(self.up(&task.id, a.n)?),
                 (Some(false), At::Starting) => {
                     self.ends(&mut task);
@@ -636,6 +650,16 @@ pub fn choice(a: &Attempt) -> Choice {
     }
 }
 
+pub(crate) fn left_words(left: &Left) -> String {
+    match left {
+        Left::Runs(n) => format!("{n} processes of the attempt before still run"),
+        Left::CannotTell(why) => {
+            format!("whether the attempt before still runs cannot be told: {why}")
+        }
+        Left::Gone => String::new(),
+    }
+}
+
 fn same_rev(task: &Task, rev: Option<u64>) -> Result<(), Refused> {
     match rev {
         Some(r) if r != task.rev => Err(refused(StoreError::Stale { rev: task.rev })),
@@ -643,7 +667,7 @@ fn same_rev(task: &Task, rev: Option<u64>) -> Result<(), Refused> {
     }
 }
 
-fn uuid() -> String {
+pub(crate) fn uuid() -> String {
     let r = deck_constructs::runs::random();
     format!(
         "{}-{}-4{}-8{}-{}",

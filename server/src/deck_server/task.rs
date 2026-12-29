@@ -5,11 +5,17 @@ use serde_json::{json, Map, Value};
 const USAGE: &str = "usage: deck-server task <command>
   open TITLE --goal TEXT [--accept TEXT]... [--here] [--id ID] [--cwd DIR] [--priority 0-9]
        [--minutes N] [--attempts N] [--workers N] [--tokens N]
+       [--role ROLE] [--to PROVIDER[/MODEL]]
                                 begins a task that outlives this session; --here: this session works on it.
                                 From a session that works on a task: a step of that task
   list                          the tasks of this server
   show [ID]                     one with its attempts, effects, reviews and steps
   brief [ID]                    what the next session of it is told
+  route [ID]                    which provider and model it would go to now, and why no other
+  kit [ID]                      what its last attempt got of the harness, and what is missing
+  holds [ID]                    what of it waits for the user
+  handover [ID] --why TEXT [--to PROVIDER[/MODEL]]
+                                it goes on with another one, in the same pane; that one is told by `brief`
   note KIND TEXT [--id ID] [--way W --conditions C]
                                 KIND: fact, hypothesis, attempt (needs --way and --conditions), decision, result, next
   effect E<N> --done | --not-done --proof TEXT [--id ID]
@@ -19,7 +25,7 @@ const USAGE: &str = "usage: deck-server task <command>
 Without ID: the task this session works on. Prints JSON (brief: text).";
 
 /// Each takes a value; the second half are numbers.
-const WORDS: [&str; 8] = [
+const WORDS: [&str; 11] = [
     "--goal",
     "--id",
     "--cwd",
@@ -28,6 +34,9 @@ const WORDS: [&str; 8] = [
     "--proof",
     "--result",
     "--accept",
+    "--role",
+    "--to",
+    "--why",
 ];
 const NUMBERS: [&str; 6] = [
     "--priority",
@@ -85,6 +94,14 @@ fn call(method: &str, mut params: Map<String, Value>) -> Result<Value, String> {
     )
 }
 
+/// `<provider>` or `<provider>/<model>`
+fn choice(word: &str) -> Value {
+    match word.split_once('/') {
+        Some((provider, model)) => json!({ "provider": provider, "model": model }),
+        None => json!({ "provider": word }),
+    }
+}
+
 /// The task the caller works on.
 fn mine() -> Result<String, String> {
     let own = call("show", Map::from_iter([("mine".into(), json!(true))]))?;
@@ -113,12 +130,26 @@ fn answer(args: &[String]) -> Result<Value, String> {
     match command.as_str() {
         "open" => {
             more.insert("title".into(), json!(word(1, "TITLE")?));
+            if let Some(to) = more.remove("to") {
+                more.insert("fixed".into(), choice(to.as_str().unwrap_or("")));
+            }
             if !more.contains_key("cwd") {
                 more.insert("cwd".into(), json!(here()?));
             }
         }
         "list" => drop(more.insert("from_cwd".into(), json!(here()?))),
-        "show" | "brief" | "done" => {
+        "handover" => {
+            let id = named(1, &more)?;
+            if !more.contains_key("rev") {
+                let task = call("show", Map::from_iter([("id".into(), id.clone())]))?;
+                more.insert("rev".into(), task["task"]["rev"].clone());
+            }
+            if let Some(to) = more.remove("to") {
+                more.insert("to".into(), choice(to.as_str().unwrap_or("")));
+            }
+            more.insert("id".into(), id);
+        }
+        "show" | "brief" | "done" | "route" | "kit" | "holds" => {
             let id = named(1, &more)?;
             more.insert("from_cwd".into(), json!(here()?));
             more.insert("id".into(), id);
