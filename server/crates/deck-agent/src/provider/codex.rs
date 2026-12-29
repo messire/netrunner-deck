@@ -927,8 +927,8 @@ impl Codex {
     }
 
     fn last_words(&self, turn: &Value) -> String {
-        let items = turn["items"].as_array().into_iter().flatten();
-        let last = items.filter(|i| i["type"] == "agentMessage").last();
+        let mut items = turn["items"].as_array().into_iter().flatten();
+        let last = items.rfind(|i| i["type"] == "agentMessage");
         last.map_or(self.words.as_str(), |i| text_of(i, "text"))
             .to_string()
     }
