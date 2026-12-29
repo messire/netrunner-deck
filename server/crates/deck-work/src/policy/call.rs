@@ -49,7 +49,7 @@ impl Rulebook {
         let limits = self.read().is_some_and(|f| !f.projects.is_empty());
         if call.strange && limits {
             out.decision = Decision::denied(
-                "a path of this call names a device or a share, or its commands stand too deep in each other, and nobody can tell what it reads: write it simpler, a path from its drive on".into(),
+                "a path of this call names a device or a share, or it holds too many paths or commands to look at each, and nobody can tell what it reads: write it simpler, a path from its drive on".into(),
             );
         }
         for root in who.cwd.iter().flat_map(|c| self.projects(c, false)) {

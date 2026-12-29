@@ -126,6 +126,20 @@ pub(super) fn unread(command: &str) -> bool {
     opened(command).1.unread
 }
 
+/// The brackets open since a `((`: in a sum `<<` begins no document.
+#[derive(Default)]
+struct Sum(usize);
+
+impl Sum {
+    fn see(&mut self, c: char, rest: &str) {
+        match c {
+            '(' if self.0 > 0 || rest.starts_with("((") => self.0 += 1,
+            ')' => self.0 = self.0.saturating_sub(1),
+            _ => {}
+        }
+    }
+}
+
 /// Copies from `at` to the end, or with `inner` to the `)` that closes it.
 fn open(
     all: &str,
@@ -136,6 +150,7 @@ fn open(
     deep: usize,
 ) -> usize {
     let (mut double, mut depth, mut ends) = (false, 0, Vec::<String>::new());
+    let mut sum = Sum::default();
     let take = |out: &mut String, taken: &mut Taken, text: String| {
         let sign = char::from_u32(TAKEN + taken.texts.len() as u32).unwrap_or(NO_TEXT);
         out.push(sign);
@@ -144,6 +159,9 @@ fn open(
     while let Some(c) = all[at..].chars().next() {
         let rest = &all[at..];
         at += c.len_utf8();
+        if !double {
+            sum.see(c, rest);
+        }
         match c {
             '\\' => {
                 out.push(c);
@@ -178,7 +196,13 @@ fn open(
             '(' if !double => depth += 1,
             ')' if !double && depth > 0 => depth -= 1,
             ')' if !double && inner => return at,
-            '<' if !double && rest.starts_with("<<") && !rest.starts_with("<<<") => {
+            // A string, no document.
+            '<' if !double && rest.starts_with("<<<") => {
+                out.push_str("<<<");
+                at += 2;
+                continue;
+            }
+            '<' if !double && sum.0 == 0 && rest.starts_with("<<") => {
                 let found = HERE.captures(rest).filter(|m| m[0].len() > 2);
                 if let Some(m) = found.filter(|m| m.get(0).is_some_and(|m| m.start() == 0)) {
                     let word = m.iter().skip(1).flatten().next();
@@ -238,9 +262,12 @@ pub(super) fn parts(command: &str) -> Vec<String> {
     let mut out = Vec::new();
     for p in all_pipelines(command) {
         let runs = p.parts.iter().any(|x| runs_text(program(x)));
+        // Another language is not read as commands.
+        let shell = p.parts.iter().any(|x| is_shell(program(x)));
+        let by = if shell { "sh" } else { "python3" };
         out.extend(p.parts);
         if runs && !p.fed.is_empty() {
-            out.push(format!("sh -c '{}'", p.fed.replace('\'', " ")));
+            out.push(format!("{by} -c '{}'", p.fed.replace('\'', " ")));
         }
     }
     out
@@ -312,11 +339,15 @@ pub(super) fn pipelines(command: &str) -> Vec<Pipeline> {
     let mut now = Pipeline::default();
     let mut part = String::new();
     let mut quote = None;
+    let mut sum = Sum::default();
     let mut ends: Vec<String> = Vec::new();
     let mut at = 0;
     while let Some(c) = command[at..].chars().next() {
         let rest = &command[at..];
         at += c.len_utf8();
+        if quote.is_none() {
+            sum.see(c, rest);
+        }
         match (quote, c) {
             (Some(q), _) => {
                 part.push(c);
@@ -344,7 +375,7 @@ pub(super) fn pipelines(command: &str) -> Vec<Pipeline> {
                 continue;
             }
             // `<<<` is a string, no document.
-            (None, '<') if rest.starts_with("<<") && !rest.starts_with("<<<") => {
+            (None, '<') if sum.0 == 0 && rest.starts_with("<<") && !rest.starts_with("<<<") => {
                 if let Some(m) = HERE
                     .captures(rest)
                     .filter(|m| m.get(0).is_some_and(|m| m.start() == 0))
@@ -581,6 +612,11 @@ mod tests {
                 &["cat", "curl", "echo"],
             ),
             ("echo '$(git push)'", &["echo"]),
+            ("read a <<<\"$x\"\nURL=$(gh pr create)", &["read", "gh"]),
+            ("read a <<<x\ngit push", &["read", "git"]),
+            ("x=$((1<<n))\nURL=$(gh pr create)", &["gh"]),
+            ("((x = (1) << n))\ngit push", &["x", "git"]),
+            ("cat <<EOF\n$(x)\nEOF\ny=$(git push)", &["cat", "git"]),
             ("echo $((1 + 2)) \\$(x)", &["echo"]),
             (
                 "git commit -m \"$(cat <<'EOF'\nDon't `git push`) $(x)\nEOF\n)\" && ls",
