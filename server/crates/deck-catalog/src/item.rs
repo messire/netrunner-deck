@@ -47,6 +47,10 @@ pub struct Item {
     pub tombstone: bool,
     /// The last uses, the newest last ([`USES_KEPT`]).
     pub uses: Vec<Use>,
+    /// Versions of others that the user or a trial has taken: from then on
+    /// they are for every task.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub taken: Vec<u32>,
 }
 
 pub const USES_KEPT: usize = 5;
@@ -85,6 +89,9 @@ pub struct Version {
     pub from: Option<u32>,
     /// Of the body ([`crate::hash`]).
     pub hash: String,
+    /// Of a role: its parents when it was made, `<id>@<version>`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parents: Vec<String>,
     pub body: Body,
 }
 

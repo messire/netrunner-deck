@@ -6,6 +6,20 @@ use serde::{Deserialize, Serialize};
 
 use crate::item::{Item, Kind, Origin, Resolved, State, Version};
 
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Missing => f.write_str("not there"),
+            Error::Conflict { revision } => write!(
+                f,
+                "it was changed meanwhile and is at revision {revision} now: look at it again"
+            ),
+            Error::Used(by) => write!(f, "it is used by {}", by.join(", ")),
+            Error::Invalid(why) | Error::UsersOwn(why) | Error::Disk(why) => f.write_str(why),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     Missing,
@@ -16,6 +30,8 @@ pub enum Error {
     /// It is used: by these.
     Used(Vec<String>),
     Invalid(String),
+    /// An agent asked for what only the user decides.
+    UsersOwn(String),
     Disk(String),
 }
 
@@ -26,6 +42,7 @@ impl Error {
             Error::Conflict { .. } => "conflict",
             Error::Used(_) => "in_use",
             Error::Invalid(_) => "invalid_params",
+            Error::UsersOwn(_) => "users_own",
             Error::Disk(_) => "catalog_error",
         }
     }
