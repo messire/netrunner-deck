@@ -1015,6 +1015,132 @@ await runReal("tab-strip", { query: "?tabs=30", storage: { "deck.selectedPane": 
   check("tab strip: one resize settles in a few observer calls, without a loop", after > calls && after - calls <= 6 && ro.calls === after && ro.errors.length === 0, JSON.stringify({ calls, after, ro }));
 });
 
+// Answering a message of the chat itself (#145): the quote goes to that chat only, once, and is never lost.
+const line = (type, uuid, text, min, o = {}) => JSON.stringify({ type, uuid, timestamp: `2026-12-01T10:0${min}:00.000Z`, message: type === "user" ? { content: text } : { id: `m-${uuid}`, content: [{ type: "text", text }] }, ...o });
+const TALK = [line("user", "u1", "Plan A or B?", 0), line("assistant", "a1", "Take plan A.", 1), line("user", "u2", "Plan A or B?", 2), line("assistant", "a2", "Take plan A.", 3)];
+const talk = (lines, query = "") => ({ storage: CHAT, query, init: { content: `window.__deckTranscript = ${JSON.stringify(lines)};` } });
+const INPUT = ".chat-row textarea", BAR = "#chat-reply";
+const replyTo = async (t, n) => { await t.page.locator(".msg:not(.pending) .msg-reply").nth(n).click(); await t.settle(); };
+const sent = (t) => t.page.evaluate(() => window.__deckSent ?? []);
+const typeIn = async (t, text) => { await t.page.click(INPUT); await t.page.keyboard.type(text); await t.settle(); };
+
+await run("reply-own", talk(TALK), async (t) => {
+  const box = () => t.page.evaluate(() => { const l = document.querySelector(".chat-log"); return [l.scrollHeight, ...[...l.children].flatMap((m) => [m.offsetTop, m.offsetHeight])].join(); });
+  // The stand-in's Claude is done talking.
+  await t.settle(5000);
+  const before = await box();
+  await t.page.locator(".msg.agent").first().hover(); await t.settle();
+  check("reply: showing the button moves nothing", (await box()) === before);
+  await replyTo(t, 2);
+  const marked = await t.page.evaluate(() => [...document.querySelectorAll(".chat-log .msg:not(.pending):not(.live)")].map((m) => m.classList.contains("answering")));
+  check("reply: of two equal messages the chosen one is marked", JSON.stringify(marked) === "[false,false,true,false]", JSON.stringify(marked));
+  check("reply: the input has the focus", await t.focusedIn(INPUT));
+  await typeIn(t, "/compact this one"); 
+  check("reply: a command is only words in an answer", (await t.live(".slash-pop, .slash-hint")) === 0);
+  await t.page.keyboard.press("Enter"); await t.settle();
+  const [one] = await sent(t);
+  check("reply: quote and words go in one message", one?.method === "send" && one.text.includes("message by=user at=2026-12-01T10:02:00.000Z]") && one.text.endsWith("\n> Plan A or B?\n\n/compact this one"), JSON.stringify(one));
+  const card = await t.page.locator(".msg.user.pending").innerText().catch(() => "");
+  check("reply: on its way it shows the quote without marks", card.includes("Plan A or B?") && !card.includes("[deck:"), card);
+  await typeIn(t, "plain"); await t.page.click(".chat-send"); await t.settle();
+  const all = await sent(t);
+  check("reply: the next message is an ordinary one", all.length === 2 && all[1].text === "plain" && !(await t.live(BAR)), JSON.stringify(all));
+});
+
+await run("reply-cancel", talk(TALK), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "words");
+  await replyTo(t, 0);
+  check("reply: another quote keeps the words", (await t.page.inputValue(INPUT)) === "words" && (await t.page.locator(BAR).innerText()).includes("YOU"));
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("reply: Esc drops the quote, not the words", !(await t.live(BAR)) && (await t.page.inputValue(INPUT)) === "words");
+  await replyTo(t, 1); await t.page.locator(`${BAR} button`).click(); await t.settle();
+  check("reply: so does ×", !(await t.live(BAR)) && (await t.page.inputValue(INPUT)) === "words");
+});
+
+await run("reply-edit", talk(TALK), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "words");
+  await t.page.locator(".msg.user").nth(1).hover(); await t.page.locator(".msg-edit").nth(1).click(); await t.settle();
+  check("edit over an answer: the input has the sent message", (await t.page.inputValue(INPUT)) === "Plan A or B?" && !(await t.live(BAR)));
+  await replyTo(t, 1);
+  check("reply while editing: refused with the reason, the edit stays", (await t.live(".chat-edit .re")) === 1 && !(await t.live(BAR)));
+  await t.page.click(INPUT); await t.page.keyboard.press("Escape"); await t.settle();
+  check("edit cancelled: words and quote are back", (await t.page.inputValue(INPUT)) === "words" && (await t.live(BAR)) === 1);
+});
+
+await run("reply-history", talk([...TALK, line("user", "u3", "[deck:reply-to message by=assistant at=2026-12-01T10:01:00.000Z] The user answers:\n> Take plan A.\n\nyes", 4)]), async (t) => {
+  const shown = await t.page.locator(".msg.user").last().innerText();
+  check("history: the quote stands apart, without marks", (await t.live(".msg.user .uquote")) === 1 && !shown.includes("[deck:") && /Take plan A\.[\s\S]*yes/.test(shown), shown);
+  await replyTo(t, 4); await typeIn(t, "sure"); await t.page.keyboard.press("Enter"); await t.settle();
+  check("an answer to an answer quotes that one only", (await sent(t))[0]?.text.endsWith(":\n> yes\n\nsure"), JSON.stringify(await sent(t)));
+  await t.page.locator(".msg.user:not(.pending)").nth(2).hover(); await t.page.locator(".msg-edit").nth(2).click(); await t.settle();
+  check("edit of an answer: only its words, the quote over the input", (await t.page.inputValue(INPUT)) === "yes" && (await t.live(".chat-edit .eq")) === 1);
+  await t.page.keyboard.type("!"); await t.page.keyboard.press("Enter"); await t.settle(12000);
+  const last = (await sent(t)).at(-1);
+  check("... and goes with its quote once", last?.method === "rewind" && last.text.split("> Take plan A.").length === 2 && last.text.endsWith("\n\nyes!"), JSON.stringify(last));
+});
+
+await run("reply-refused", talk(TALK, "?send=refused"), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle();
+  check("not delivered: words and quote are there", (await t.live(".msg.pending.failed .uquote")) === 1);
+  await t.page.locator(".msg.pending.failed button").first().click(); await t.settle();
+  check("EDIT brings both back", (await t.page.inputValue(INPUT)) === "yes" && (await t.live(BAR)) === 1);
+  await t.page.keyboard.press("Enter"); await t.settle();
+  const all = await sent(t);
+  check("sent again it has the quote once", all.length === 2 && all[0].text === all[1].text && all[1].text.split("> Take").length === 2, JSON.stringify(all));
+});
+
+for (const [name, query] of [["reply-unsure", "?send=unsure"], ["reply-older", "?send=unsure&node=older"]]) await run(name, talk(TALK, query), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "yes"); await t.page.keyboard.press("Enter"); await t.settle(15000);
+  check(`${name}: not confirmed, the quote is kept, nothing goes again by itself`, (await sent(t)).length === 1 && (await t.page.locator(".unsure").innerText()).includes("Take plan A."));
+  await t.page.locator(".xfer-warn:has(.unsure) button").nth(1).click(); await t.settle();
+  check(`${name}: EDIT brings words and quote back`, (await t.page.inputValue(INPUT)) === "yes" && (await t.live(BAR)) === 1);
+});
+
+const LONG = `${"long text ".repeat(4500)}the end`;
+const cut = JSON.stringify({ type: "assistant", uuid: "a9", timestamp: "2026-12-01T10:05:00.000Z", message: { id: "m-a9", content: [{ type: "text", text: { deck_elided: { offset: 77, bytes: LONG.length + 2, kind: "text", head: LONG.slice(0, 512) } } }] } });
+await run("reply-elided", talk([...TALK, cut]), async (t) => {
+  await t.page.evaluate(() => { window.__deckPart = () => { throw new Error("no link"); }; });
+  await replyTo(t, 4); await typeIn(t, "words"); 
+  check("long quote: why it could not be loaded", (await t.live(`${BAR} .re`)) === 1);
+  await t.page.evaluate(() => { window.__deckPart = () => new Promise((r) => { window.__load = r; }); });
+  await t.page.keyboard.press("Enter"); await t.settle();
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("long quote: nothing goes while it is loading", (await sent(t)).length === 0 && (await t.page.locator(".chat-send").isDisabled()) && (await t.page.inputValue(INPUT)) === "words");
+  await t.page.evaluate((text) => window.__load(text), LONG); await t.settle();
+  await t.page.keyboard.press("Enter"); await t.settle();
+  const all = await sent(t);
+  check("long quote: then it goes whole", all.length === 1 && all[0].text.endsWith(`the end\n\nwords`) && all[0].text.length > LONG.length, String(all[0]?.text.length));
+});
+
+await run("reply-session", talk(TALK), async (t) => {
+  await replyTo(t, 1); await typeIn(t, "yes");
+  await t.page.evaluate(() => window.__deckSession("another")); await t.settle(1500);
+  await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
+  check("another session in the tab: the answer stays, with the reason", (await sent(t)).length === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "yes");
+  await t.page.locator(`${BAR} button`).click(); await t.settle();
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("... without the quote it is an ordinary message", (await sent(t))[0]?.text === "yes");
+});
+
+await run("reply-main", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports" }, async (t) => {
+  const names = await t.page.evaluate(() => [...document.querySelectorAll(".chat-log button")].filter((b) => /^↩?\s*REPLY/.test(b.textContent.trim())).map((b) => [b.textContent.replace("↩", "").trim(), b.getAttribute("aria-label")]));
+  check("MAIN: its own button and those of its runs are named apart", names.some(([x]) => x === "REPLY TO MAIN") && names.some(([x]) => x === "REPLY") && names.every(([x, n]) => n?.startsWith(`${x}: `)), JSON.stringify(names));
+  await t.page.locator(".msg-reply").first().click(); await t.settle();
+  await typeIn(t, "to main"); await t.page.keyboard.press("Enter"); await t.settle();
+  const [one] = await sent(t);
+  check("MAIN: a local answer goes to MAIN only", one?.pane === "w1:p3" && one.text.endsWith("\n\nto main") && (await t.page.evaluate(() => window.__deckReplies.length)) === 0, JSON.stringify(one));
+  await t.page.locator('.run-acts button[aria-label="REPLY: Экспорт CSV"]').first().click(); await t.settle();
+  await typeIn(t, "to the run");
+  // Another chat and back: words and quote are still there, and not in the other one.
+  await t.page.locator('.msg:has(button[aria-label="REPLY: Экспорт CSV"]) .run-acts button:text-is("OPEN RUN")').first().click(); await t.settle();
+  const other = [await t.page.inputValue(INPUT), await t.live(BAR)];
+  await t.page.locator(".nav-b:has-text(\"BACK\")").click(); await t.settle();
+  check("another tab and back: words and quote stay with their chat", JSON.stringify(other) === '["",0]' && (await t.page.inputValue(INPUT)) === "to the run" && (await t.live(BAR)) === 1, JSON.stringify(other));
+  await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle(1500);
+  const to = await t.page.evaluate(() => window.__deckReplies);
+  check("MAIN: an addressed one goes to that run only", to.length === 1 && to[0].pane === "w1:p4" && (await sent(t)).length === 1, JSON.stringify(to));
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

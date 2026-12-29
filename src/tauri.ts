@@ -291,6 +291,7 @@ const fake = (() => {
     session: (pane) => (scene ? `fake-${pane}` : null),
   });
   const agentEmit = (msg: Record<string, unknown>) => nodeScene.say(msg);
+  (window as any).__deckSession = (id: string) => agentEmit({ type: "system", subtype: "init", session_id: id, model: "claude-opus-5-5", permissionMode: "default" });
   const history = historyScene(q.get("history"), "fake-session", (len) => emit("deck://transcript", { session_id: "fake-session", len }));
   const agentAsk = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
     agentEmit({ type: "control_request", request_id: id, request: { subtype: "can_use_tool", tool_name: tool, input, tool_use_id: `tu-${id}`, ...extra } });
@@ -358,12 +359,17 @@ const fake = (() => {
       case "node_fate": return (window as any).__deckFate ?? null;
       case "node_ack": case "node_told": case "node_dir": case "node_ask": case "lanes_get": case "chat_open": case "chat_close": case "chat_ack": return nodeScene.call(cmd, args);
       case "node_command": {
+        // Test hooks: `window.__deckSent` is every message the page gave to a chat; `window.__deckSession(id)`
+        // puts the talking chat into another session.
+        if (args.method === "send" || args.method === "rewind") ((window as any).__deckSent ??= []).push({ pane: args.paneId, method: args.method, ...(args.params as object) });
+        // `?send=refused`: every other message is refused, the first one too.
+        if (args.method === "send" && q.get("send") === "refused" && ++sends % 2) return { state: "refused", error: "the disk is full" };
         // `?send=unsure`: the link breaks before every other answer; that message did not arrive.
         if (args.method === "send" && q.get("send") === "unsure" && ++sends % 2) { await new Promise((r) => setTimeout(r, 1200)); return { state: "not_confirmed", error: "the link broke before the answer" }; }
         try { return { state: "ok", result: await agentCall(String(args.method), { ...((args.params ?? {}) as Record<string, unknown>), pane_id: args.paneId }) }; }
         catch (e) { return { state: "refused", error: String(e) }; }
       }
-      case "transcript_part": if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
+      case "transcript_part": if ((window as any).__deckPart) return (window as any).__deckPart(Number(args.offset)); if (!history) throw new Error("nothing was left out"); return history.part(Number(args.offset));
       case "agent_call": if (scene && ["reports", "reply", "run_close", "run_restore"].includes(String(args.method))) return scene.call(String(args.method), args.params as Record<string, unknown>); return agentCall(String(args.method), (args.params ?? {}) as Record<string, unknown>);
       case "transcript_read_before": if (history) return history.before(Number(args.before)); return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.

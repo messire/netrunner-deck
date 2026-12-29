@@ -1706,6 +1706,8 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .chat-reply .rq{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
 .chat-reply .ra{flex:none;color:var(--text-muted)}
 .chat-edit{flex-wrap:wrap}
+/* A long quote is cut at the chat's width; it does not make the chat wider. */
+.chat-reply,.chat-edit{min-width:0}
 .chat-reply .re,.chat-edit .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
 .chat-edit .eq{flex:0 0 100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
 /* The button to answer a message keeps its place in the header, and makes it no higher. */

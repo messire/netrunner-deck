@@ -65,6 +65,12 @@ retry after a lost answer safe: it is delivered once. The worker gets
 MAIN's conversation gets nothing: Deck shows the answer in its chat as the
 user's message, at its time (`repliesUnder`).
 
+A message of the chat itself (#145) is answered without an event: it is an
+ordinary message to the same session, sent and confirmed like every other. Its
+text begins with `[deck:reply-to message by=user|assistant at=TIME]` and the
+whole message quoted (`quoteHead`), which `replyOf` reads back. The answer is
+bound to the session the message stands in and goes to no other.
+
 **Close.** Only that run's tab (its pane, when the tab has more). A run with
 open workers of its own is refused; the group and the worktree stay. The owner
 is not woken for a run that was done.
