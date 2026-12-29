@@ -26,6 +26,7 @@ use crate::render_signal::RenderSignal;
 
 mod agent_detection;
 mod background_agent;
+mod child_wait;
 mod cursor;
 mod input;
 mod kitty_keyboard;
@@ -1737,6 +1738,7 @@ fn wait_for_processes_to_exit(
     timeout: std::time::Duration,
 ) -> bool {
     let deadline = std::time::Instant::now() + timeout;
+    let mut pause = std::time::Duration::from_millis(1);
     loop {
         let child_wait_completed =
             child_wait_completed.is_some_and(|flag| flag.load(Ordering::Acquire));
@@ -1753,7 +1755,9 @@ fn wait_for_processes_to_exit(
         if std::time::Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(std::time::Duration::from_millis(20));
+        // Many end at once, and a workspace closes its panes one by one.
+        std::thread::sleep(pause);
+        pause = (pause * 2).min(std::time::Duration::from_millis(20));
     }
 }
 
@@ -2737,6 +2741,10 @@ impl PaneRuntime {
     ) -> std::io::Result<Self> {
         crate::logging::pane_spawn_started(pane_id.raw(), rows, cols, scrollback_limit_bytes);
 
+        // Before there is a process: a pane is nothing without its threads.
+        crate::thread_spawn::check_room()
+            .inspect_err(|err| error!(pane = pane_id.raw(), err = %err, "{spawn_error_message}"))?;
+
         let (response_tx, _response_rx) = mpsc::channel::<Bytes>(1);
         let mut terminal = crate::ghostty::Terminal::new(cols, rows, scrollback_limit_bytes)
             .map_err(|e| std::io::Error::other(e.to_string()))?;
@@ -2762,7 +2770,7 @@ impl PaneRuntime {
         let spawned = crate::pty::backend::spawn_with_portable_pty(rows, cols, cmd)
             .inspect_err(|err| error!(pane = pane_id.raw(), err = %err, "{spawn_error_message}"))?;
 
-        // --- Child watcher task ---
+        // --- Child watcher ---
         let child_pid = Arc::new(AtomicU32::new(0));
         let reported_cwd = Arc::new(Mutex::new(None));
         let child_wait_completed = Arc::new(AtomicBool::new(false));
@@ -2771,37 +2779,12 @@ impl PaneRuntime {
         let full_lifecycle_authority_active = Arc::new(AtomicBool::new(false));
         let self_reported_agent_active = Arc::new(AtomicBool::new(false));
         {
-            let child_pid = child_pid.clone();
-            let child_wait_completed = child_wait_completed.clone();
-            let events = events.clone();
-            let rt = tokio::runtime::Handle::current();
-            let mut child = spawned.child;
+            let child = spawned.child;
             if let Some(pid) = child.process_id() {
                 child_pid.store(pid, Ordering::Release);
                 crate::logging::pane_spawned(pane_id.raw(), pid);
             }
-            tokio::task::spawn_blocking(move || {
-                let exit_reason = match child.wait() {
-                    Ok(status) => {
-                        let exit_reason = crate::platform::classify_child_exit(&status);
-                        let status_text = format!("{status:?}");
-                        crate::logging::pane_exited(pane_id.raw(), &status_text);
-                        exit_reason
-                    }
-                    Err(e) => {
-                        crate::logging::pane_exit_failed(pane_id.raw(), &e.to_string());
-                        crate::platform::ChildExitReason::WaitFailed
-                    }
-                };
-                child_wait_completed.store(true, Ordering::Release);
-                // Use blocking send — PaneDied is critical, must not be dropped
-                if let Err(e) = rt.block_on(events.send(AppEvent::PaneDied {
-                    pane_id,
-                    exit_reason,
-                })) {
-                    error!(pane = pane_id.raw(), err = %e, "failed to send PaneDied event");
-                }
-            });
+            child_wait::watch(pane_id, child, child_wait_completed.clone(), events.clone())?;
         }
 
         let io = {

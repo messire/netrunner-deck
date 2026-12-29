@@ -32,6 +32,7 @@ pub mod orchestra;
 pub mod orchestra_store;
 pub mod owed;
 pub mod pages;
+pub mod reaper;
 pub mod refusal;
 pub mod reports;
 pub mod room;
