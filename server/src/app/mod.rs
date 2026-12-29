@@ -143,7 +143,8 @@ pub struct App {
     startup_per_agent_delay: Duration,
     next_agent_resume_at: Option<Instant>,
     pub(crate) session_save_deadline: Option<Instant>,
-    pub(crate) session_save_thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) session_save_thread: Option<std::thread::JoinHandle<session::SessionSaved>>,
+    session_save_retry: deck_agent::retry::Retry,
     session_writer: Arc<std::sync::Mutex<crate::persist::SessionWriter>>,
     pane_exit_checkpoint_pending: bool,
     pub(crate) detached_process_children: Vec<std::process::Child>,
@@ -660,6 +661,7 @@ impl App {
             next_agent_resume_at: None,
             session_save_deadline: None,
             session_save_thread: None,
+            session_save_retry: Default::default(),
             session_writer,
             pane_exit_checkpoint_pending: false,
             detached_process_children: Vec::new(),
@@ -3231,6 +3233,7 @@ mod tests {
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         app.session_save_thread = Some(std::thread::spawn(move || {
             let _ = release_rx.recv();
+            Ok(())
         }));
 
         app.start_background_session_save();
@@ -3252,6 +3255,7 @@ mod tests {
         app.session_save_thread = Some(std::thread::spawn(move || {
             let _ = release_rx.recv();
             done_tx.send(()).unwrap();
+            Ok(())
         }));
         let releaser = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(30));
