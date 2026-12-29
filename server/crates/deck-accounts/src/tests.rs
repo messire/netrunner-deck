@@ -610,3 +610,43 @@ fn a_slot_holding_another_accounts_login_is_not_switched_to() {
         "login unchanged"
     );
 }
+
+#[test]
+fn before_the_login_changes_the_old_one_still_stands_and_may_hold_it() {
+    let p = paths();
+    let fake = Fake::default();
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u-1", "one@example.com", "t1");
+    accounts.list().unwrap();
+    live_login(&p, "u-2", "two@example.com", "t2");
+    accounts.list().unwrap();
+    assert_eq!(
+        accounts.id_of("One@example.com").as_deref(),
+        Some("claude:u-1")
+    );
+    assert_eq!(accounts.id_of("three@example.com"), None);
+
+    let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let (log, creds) = (seen.clone(), p.credentials());
+    accounts.before_login_changes(Box::new(move |to| {
+        let mut log = log.lock().unwrap();
+        log.push((
+            to.to_string(),
+            std::fs::read_to_string(&creds).unwrap().contains("\"t2\""),
+        ));
+        // The first time a program does not end.
+        if log.len() == 1 {
+            Err("a program is still there".into())
+        } else {
+            Ok(())
+        }
+    }));
+    assert!(accounts.switch(1).is_err());
+    assert_eq!(accounts.login_email().as_deref(), Some("two@example.com"));
+    assert!(accounts.switch(1).unwrap().live_changed);
+    assert_eq!(accounts.login_email().as_deref(), Some("one@example.com"));
+    // Already the login: nothing changes, nobody ends.
+    accounts.switch(1).unwrap();
+    let to = || ("claude:u-1".to_string(), true);
+    assert_eq!(*seen.lock().unwrap(), [to(), to()]);
+}

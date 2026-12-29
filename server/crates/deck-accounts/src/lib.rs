@@ -617,7 +617,12 @@ pub struct Accounts<H: Http> {
     /// Whose login each access token is (by its SHA-256), as the profile
     /// endpoint said: asked once per token.
     owners: Mutex<HashMap<String, String>>,
+    before: std::sync::OnceLock<Before>,
 }
+
+/// Asked with an account's id (`claude:<uuid>`) before the machine's login
+/// becomes it.
+pub type Before = Box<dyn Fn(&str) -> Result<()> + Send + Sync>;
 
 /// What a call changed: the active login is different now, so running
 /// agents should start `claude` again to pick it up.
@@ -636,11 +641,39 @@ impl<H: Http> Accounts<H> {
             usage: Mutex::new(HashMap::new()),
             owners: Mutex::new(HashMap::new()),
             logins: Mutex::new(HashMap::new()),
+            before: std::sync::OnceLock::new(),
         }
     }
 
     pub fn paths(&self) -> &Paths {
         &self.paths
+    }
+
+    /// `f` runs before every change of the login that is made here, while the
+    /// credentials are still the old ones: programs that may not work under
+    /// the new account end now (ADR 0018). If it fails, the login stays. The
+    /// store is locked meanwhile: `f` must not ask it.
+    pub fn before_login_changes(&self, f: Before) {
+        let _ = self.before.set(f);
+    }
+
+    fn leave_for(&self, slot: &Slot) -> Result<()> {
+        match (self.before.get(), slot.uuid()) {
+            (Some(before), uuid) => before(&format!("claude:{}", uuid.unwrap_or_default())),
+            (None, _) => Ok(()),
+        }
+    }
+
+    /// The id of the stored account with this email; `None` also when two
+    /// have it.
+    pub fn id_of(&self, email: &str) -> Option<String> {
+        let _guard = self.locked();
+        let slots = self.load().ok()?.1;
+        let mut of = slots
+            .iter()
+            .filter(|s| !email.is_empty() && s.email().eq_ignore_ascii_case(email));
+        let one = of.next().filter(|_| of.next().is_none())?;
+        Some(format!("claude:{}", one.uuid()?))
     }
 
     /// The store and the live files are ours, also against another server of
@@ -1173,6 +1206,7 @@ impl<H: Http> Accounts<H> {
                         target.email()
                     ));
                 }
+                self.leave_for(target)?;
                 self.write_live(target)?;
                 self.save_index(Some(number), &slots)?;
                 true
@@ -1309,9 +1343,12 @@ impl<H: Http> Accounts<H> {
                     slots.len() - 1
                 }
             };
-            self.save_slot(&slots[index])?;
             number = slots[index].number;
             let make_live = activate || !signed_in || active.is_none() || active == Some(number);
+            if make_live && active != Some(number) {
+                self.leave_for(&slots[index])?;
+            }
+            self.save_slot(&slots[index])?;
             if make_live {
                 self.write_live(&slots[index])?;
             }
