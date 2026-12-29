@@ -309,10 +309,10 @@ fn both_reports_come_once_over_a_change_of_hands() {
     }
     let (first, second) = s.hand_over(&id, "demo-large");
     let given = || [s.given(&first), s.given(&second)].concat();
+    // (`<pane> [<title>] turn <n> completed (event <id>)`, several in a line.)
     let reports = |of: &str| {
-        let all = given();
-        let its = |t: &&String| t.contains(&format!("pane {of}")) || t.contains(&format!("{of}:"));
-        all.iter().filter(its).count()
+        let all = given().join(" ").replace(';', " ");
+        all.matches(&format!(" {of} [")).count()
     };
     for own in &panes {
         until("its report", || (reports(own) > 0).then_some(()));
