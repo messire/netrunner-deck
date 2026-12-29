@@ -26,6 +26,14 @@ pub struct Named {
 /// So many of a command are looked at: each may ask the disk.
 const MOST: usize = 400;
 
+/// Were there perhaps more than these, which nobody looked at?
+pub fn too_many(all: &[Named]) -> bool {
+    all.len() >= MOST
+}
+
+#[cfg(test)]
+thread_local!(static ASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) });
+
 /// What the shell puts in place of a name, as far as it is known here.
 fn variable(name: &str) -> Option<String> {
     const KNOWN: [&str; 7] = [
@@ -158,6 +166,8 @@ pub fn real(path: &str, cwd: &str) -> String {
     } else {
         let mut head = whole.as_path();
         loop {
+            #[cfg(test)]
+            ASKED.set(ASKED.get() + 1);
             match std::fs::canonicalize(head) {
                 Ok(p) => {
                     let tail = whole.strip_prefix(head).unwrap_or(Path::new(""));
@@ -586,6 +596,10 @@ fn in_shell(command: &str, cwd: &str) -> Vec<Named> {
                 || (matches!(program.as_str(), "sed" | "perl")
                     && all.iter().any(|w| w.text.starts_with("-i")));
             let mut add = |text: &str| {
+                // Each word may hold many.
+                if out.len() >= MOST {
+                    return;
+                }
                 if text.is_empty() || text.contains("://") || text.len() > 4096 {
                     return;
                 }
@@ -656,6 +670,10 @@ fn in_shell(command: &str, cwd: &str) -> Vec<Named> {
 /// can say what would run.
 pub fn files(tool: &str, input: &Value, cwd: &str) -> Result<Vec<String>, String> {
     let mut out: Vec<String> = Vec::new();
+    let all = named(tool, input, cwd);
+    if too_many(&all) {
+        return Err("it names too many paths to look at each".into());
+    }
     if matches!(tool, "Bash" | "PowerShell") {
         if unread(tool, input) {
             return Err("commands stand too deep in each other to be read".into());
@@ -667,7 +685,7 @@ pub fn files(tool: &str, input: &Value, cwd: &str) -> Result<Vec<String>, String
             out.push(s);
         }
     }
-    let all = named(tool, input, cwd).into_iter().map(|n| n.path);
+    let all = all.into_iter().map(|n| n.path);
     out.extend(all.filter(|p| Path::new(p).is_file()));
     out.sort();
     out.dedup();
@@ -879,6 +897,39 @@ mod tests {
         assert_eq!(main_of(&d.0), None);
         assert_eq!(trees_of(&main), [tree]);
         assert_eq!(trees_of(&d.0), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_long_document_asks_the_disk_only_so_often() {
+        let d = Dir::new("long");
+        let own = Own {
+            roots: vec![d.0.clone()],
+            cwd: d.0.clone(),
+        };
+        let paths: String = (0..50_000)
+            .map(|i| format!("data/{i}/x.csv, 'b'\n"))
+            .collect();
+        let text = "Some `words` of a page, no path.\n".repeat(30_000);
+        for (body, many) in [(paths, true), (text, false)] {
+            assert!(body.len() > 900_000);
+            for run in ["python3 - <<'EOF'", "bash <<'EOF'", "cat > x <<'EOF'"] {
+                let call = json!({ "command": format!("{run}\n{body}EOF\n") });
+                ASKED.set(0);
+                let all = named("Bash", &call, &d.0);
+                own.changed_by("Bash", &call);
+                assert!(ASKED.get() < 10 * MOST, "{run}: {}", ASKED.get());
+                let reads = run.starts_with("cat");
+                assert_eq!(too_many(&all), many && !reads, "{run}");
+                // Many paths, or a page in another language, are no reason of ICE's.
+                if many || !run.starts_with("bash") {
+                    assert!(!unread("Bash", &call), "{run}");
+                }
+                assert_eq!(
+                    files("Bash", &call, &d.0).is_err(),
+                    too_many(&all) || unread("Bash", &call)
+                );
+            }
+        }
     }
 
     #[test]

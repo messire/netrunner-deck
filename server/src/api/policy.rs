@@ -311,7 +311,9 @@ pub(crate) fn call_of(tool: &str, input: &Value, cwd: &str) -> Call {
         (kind, effects::target(&said, &git), d.dir)
     };
     let named = paths::named(tool, input, cwd);
-    let strange = paths::unread(tool, input) || named.iter().any(|n| paths::strange(&n.path));
+    let strange = paths::unread(tool, input)
+        || paths::too_many(&named)
+        || named.iter().any(|n| paths::strange(&n.path));
     let path = |n: paths::Named| CallPath {
         path: n.path,
         deep: n.deep,
