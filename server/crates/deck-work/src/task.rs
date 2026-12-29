@@ -94,6 +94,10 @@ pub struct Attempt {
     pub since_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ended_ms: Option<u64>,
+    /// Its program ran before the task began, so it has no mark and no token
+    /// until it is started again: who it is, its pane says.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unmarked: bool,
     /// Never shown and never in the ledger: replies go out through [`Task::shown`].
     #[serde(skip_serializing_if = "Fence::is_empty")]
     pub token: Fence,
@@ -321,11 +325,15 @@ pub fn file_name(id: &str) -> String {
 /// folder when it opens, and an attempt outlives a restart of the server.
 pub const MARKS: &str = "attempts";
 
+/// The name of a task in its marks.
+pub fn who(task: &str) -> String {
+    format!("task-{}", &deck_constructs::digest(task.as_bytes())[..16])
+}
+
 /// The mark of an attempt's processes, in the variable `run::MARK_ENV`, in the
 /// form of `runs::mark`. `runs::here` and `runs::whose` read bots' alone.
 pub fn mark(data: &Path, task: &str, n: u32, token: &Fence) -> String {
-    let who = format!("task-{}", &deck_constructs::digest(task.as_bytes())[..16]);
-    deck_constructs::runs::mark(&data.join(MARKS), &who, &format!("a{n}"), &token.0)
+    deck_constructs::runs::mark(&data.join(MARKS), &who(task), &format!("a{n}"), &token.0)
 }
 
 /// Of a mark: the task (`task-<hash>`), the attempt's number, the token.

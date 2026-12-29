@@ -15,6 +15,7 @@ pub mod policy;
 pub mod review;
 pub mod route;
 pub mod task;
+pub mod tree;
 
 /// Are tasks switched on? `text`: that of `<config>/orchestra.json`. Only
 /// `"tasks": true` is a yes.
