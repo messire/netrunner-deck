@@ -4,54 +4,57 @@
 //! between the servers of one machine). Limits: `<config>/orchestra.json`.
 //!
 //! `api/agent.rs` calls in here with its registry locked; nothing here
-//! calls back into it.
+//! calls back into it. So nothing is written meanwhile: a change notes the
+//! files, and a thread ([`start`]) writes them, or whoever must know that they
+//! are there ([`flush`]).
 
-use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+use std::io;
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use deck_agent::disk::Disk;
 use deck_agent::orchestra_store::Store;
 
 /// The store, locked. Take it after the agent registry's lock, never
 /// before.
-pub(crate) fn store() -> Guard {
+pub(crate) fn store() -> MutexGuard<'static, Store> {
     static STORE: OnceLock<Mutex<Store>> = OnceLock::new();
-    Guard(
-        STORE
-            .get_or_init(|| {
-                let socket = crate::api::socket_path();
-                Mutex::new(Store::open(
-                    deck_agent::orchestra::dir(&socket),
-                    crate::config::config_dir().join("orchestra.json"),
-                    socket.with_file_name("work"),
-                ))
-            })
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner),
-    )
+    STORE
+        .get_or_init(|| {
+            let socket = crate::api::socket_path();
+            Mutex::new(Store::open(
+                deck_agent::orchestra::dir(&socket),
+                crate::config::config_dir().join("orchestra.json"),
+                socket.with_file_name("work"),
+                Arc::clone(disk()),
+            ))
+        })
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Logs a write the store could not make when it is let go.
-pub(crate) struct Guard(MutexGuard<'static, Store>);
+/// Where the store writes.
+pub(crate) fn disk() -> &'static Arc<Disk> {
+    static DISK: OnceLock<Arc<Disk>> = OnceLock::new();
+    DISK.get_or_init(|| {
+        let disk = Disk::default();
+        disk.write_later();
+        Arc::new(disk)
+    })
+}
 
-impl std::ops::Deref for Guard {
-    type Target = Store;
-    fn deref(&self) -> &Store {
-        &self.0
+/// All that was noted is on disk when this returns. Never with the registry or
+/// the store held: what waited for the disk takes them.
+pub(crate) fn flush() {
+    for err in disk().flush() {
+        tracing::warn!(%err, "orchestration store");
     }
 }
 
-impl std::ops::DerefMut for Guard {
-    fn deref_mut(&mut self) -> &mut Store {
-        &mut self.0
-    }
-}
-
-impl Drop for Guard {
-    fn drop(&mut self) {
-        if let Some(err) = self.0.error.take() {
-            tracing::warn!(%err, "orchestration store");
-        }
-        if let Some(err) = self.0.reports.error.take() {
-            tracing::warn!(%err, "worker reports");
-        }
-    }
+/// The thread that writes what nobody waits for. (It does not open the store.)
+pub(crate) fn start() -> io::Result<()> {
+    crate::thread_spawn::spawn_named("deck-journal", || loop {
+        disk().wait();
+        flush();
+    })?;
+    Ok(())
 }

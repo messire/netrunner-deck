@@ -18,8 +18,8 @@ use deck_agent::work::{same_dir, task_file_name};
 use deck_agent::Status;
 use serde_json::{json, Value};
 
-use super::{now_ms, operate, registry, Agent, Reply};
-use crate::api::orchestra::store;
+use super::{kept, now_ms, operate, registry, Agent, Registry, Reply};
+use crate::api::orchestra::{flush, store};
 use crate::thread_spawn::{spawn_named, spawn_named_with};
 
 /// How long a request for reports waits for the search for old ones.
@@ -301,8 +301,17 @@ pub(super) fn reply(params: &Value) -> Reply {
     let (event, session, run) = run_of(params)?;
     let words = text(params, "text").unwrap_or_default();
     let reply_id = text(params, "reply_id").map(str::to_string);
-    let mut reg = registry();
-    let Some(pane) = live_pane(&reg, &session, &run.pane) else {
+    kept(|reg| answer_run(reg, params, (event, session, run), words, reply_id))
+}
+
+fn answer_run(
+    reg: &mut Registry,
+    params: &Value,
+    (event, session, run): (String, String, Run),
+    words: &str,
+    reply_id: Option<String>,
+) -> Reply {
+    let Some(pane) = live_pane(reg, &session, &run.pane) else {
         return Err(if run.closed_ms.is_some() {
             (
                 "run_closed",
@@ -347,7 +356,7 @@ pub(super) fn reply(params: &Value) -> Reply {
         return Err(("invalid_params", "the answer is empty".into()));
     }
     let sent = operate(
-        &mut reg,
+        reg,
         "send",
         &pane,
         &json!({ "text": reply_text(&event, turn, &quote, words), "images": params.get("images").cloned().unwrap_or(json!([])), "for_owner": true }),
@@ -461,6 +470,8 @@ pub(super) fn close(params: &Value) -> Reply {
             "record": read_json(&record),
         }),
     );
+    // Where it stood is known before it goes.
+    flush();
     if working {
         let _ = super::operation("interrupt", &pane, &json!({}));
         std::thread::sleep(Duration::from_millis(300));
@@ -480,6 +491,7 @@ pub(super) fn close(params: &Value) -> Reply {
     }
     let _ = std::fs::remove_file(record);
     store().reports.closed(&session, now_ms());
+    flush();
     Ok(json!({ "state": "closed" }))
 }
 
@@ -620,6 +632,7 @@ pub(super) fn restore(params: &Value) -> Reply {
         let _ = super::adopt(&pane, &json!({ "owner": owner }));
         // It comes back with nothing to do for its owner.
         store().settle(&pane);
+        flush();
     }
     move_records(&session, &run.pane, &pane, &run.place);
     let begun = Instant::now();
@@ -670,23 +683,24 @@ fn wait_for(begun: Instant, limit: Duration, mut done: impl FnMut() -> bool) -> 
 /// `deck.agent.title`: `work start` names the task of a session it opened.
 pub(super) fn title(pane: &str, params: &Value) -> Reply {
     let title = text(params, "title").ok_or(("invalid_params", "title is required".to_string()))?;
-    let reg = registry();
-    let agent = reg.get(pane).filter(|a| !a.epoch.is_empty()).ok_or((
-        "agent_not_found",
-        format!("no headless agent in pane {pane}"),
-    ))?;
-    let session = agent
-        .tracker
-        .session_id
-        .as_deref()
-        .ok_or(("agent_not_found", "the session has no id yet".to_string()))?;
-    let seen = Seen {
-        session,
-        pane,
-        owner: agent.started_by.as_deref(),
-    };
-    store().run_open(&seen, Some(title));
-    Ok(json!({ "pane_id": pane, "title": title }))
+    kept(|reg| {
+        let agent = reg.get(pane).filter(|a| !a.epoch.is_empty()).ok_or((
+            "agent_not_found",
+            format!("no headless agent in pane {pane}"),
+        ))?;
+        let session = agent
+            .tracker
+            .session_id
+            .as_deref()
+            .ok_or(("agent_not_found", "the session has no id yet".to_string()))?;
+        let seen = Seen {
+            session,
+            pane,
+            owner: agent.started_by.as_deref(),
+        };
+        store().run_open(&seen, Some(title));
+        Ok(json!({ "pane_id": pane, "title": title }))
+    })
 }
 
 /// `deck.agent.titles`: what the owner's open workers are called.

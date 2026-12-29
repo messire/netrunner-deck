@@ -186,7 +186,8 @@ Where each field of today's `AgentLive` comes from:
 only the hash, so no directory ever stands before a record in the stream.
 
 `deck.agent.subscribe` stays for older Decks and for plugins (docs/plugins.md). Its replay gets small because `Backlog` (host and server) now keeps only
-the newest `commands_changed`, as it does `init`.
+the newest `commands_changed`, as it does `init`. At most 1 MB waits for each such client: one that reads more slowly gets what waits, then its stream ends,
+and it subscribes again with `epoch` and `after_seq`, as after any break (Decks from before this do so by themselves). It holds up nobody else.
 
 ## Pages of history (`deck.transcript.page`)
 
@@ -309,6 +310,16 @@ before a compaction, or that went in under the uuid of another message. The host
 The next `claude` gets `--resume` as soon as the session's file exists, also when the last one ended before its first answer: it refuses to create a
 session that is there. An edited message goes before all others and keeps its cut point until it is taken, so each `claude` until then opens the
 conversation cut back to there. A `claude` that was being started on the conversation of before is stopped and given nothing.
+
+*An interrupt right after a message.* The server and the host give `claude` both in the order they came in. (An interrupt goes before other orders that wait
+only while a turn runs.) Between Deck and the server an interrupt is more urgent than a message, so while the chat is at rest Deck gives it only after the
+messages on their way at that time were answered, and what is sent after it goes after it. And while no turn runs it is for the messages that `claude` has not begun: the host notes that, also for the next `claude`
+and the next host, and interrupts again when `claude` begins with one of them. So such a message may begin, and is stopped; it is not taken back. One that is
+sent after the interrupt runs. As `claude` takes all that waits into one turn, and an interrupt ends all of it, the host holds back what came after the
+interrupt until the turn of the stopped message is over, or `claude` says that there is none; a `claude` that ends, and the next host, get the stopped one
+first again. After two minutes without a word from an idle `claude` the held ones are given all the same, and the message is no longer stopped. Reports of
+workers and the host's own "go on" are not the user's: an interrupt while no turn runs does not stop them. (One that `claude` was given beside the message
+before the interrupt came can still share its turn, and end with it.) (What `claude` itself does with an interrupt that it reads before it has begun is not measured; none of this depends on it.)
 
 What a host cannot deliver or tell, it says in a `deck_host` event:
 
@@ -441,8 +452,24 @@ time, for chats that say they have open requests, until it has read them (a HOLD
 during a long read. A read ends after 15 s of silence or after 10 minutes. One that broke or ran out is tried again after a growing pause, up to 16
 lists; a request that three reads did not find is looked for only when its chat is opened. Deck says that the node is older and what is missing for
 chats that are not on screen: sign-in requests, notes, models, commands, and what happened while Deck was away. A stock Herdr has no chats at all,
-only its tree. No mass replay in any combination. Update order: any; servers first is better. Rolling back either side needs nothing: the old methods
-stay, and an older Deck does not look at the copy.
+only its tree. No mass replay in any combination. Update order: any; servers first is better.
+
+*Rolling back.* Deck: install the older version; it does not look at the copy, and the old methods stay. A server: `deck-server update` to the older
+version (or UPDATES), which makes the bots ready for it first ([constructs.md](../constructs.md)). Conversations, tabs and the journal of workers stay. What
+is lost depends on the system and on how old the older version is:
+
+* On Linux and macOS a live handover leaves the hosts running, and nothing of this is lost.
+* On Windows, and wherever the server was stopped and started, the panes start again. The model and the permission mode stay: the session is saved
+  with the command that starts a pane again, and they are in it. Except BYPASS (`bypassPermissions`): that is only in the file a host leaves at a clean
+  stop, so after a kill, or under an older version, the chat asks again. An older version tells the mode again only with the agent's next turn; until then the
+  chat shows none. Its own hosts save a command without them, so there both are lost at the next stop.
+* A version that does not know the files a host leaves loses, at that stop, the messages that `claude` had not taken, open questions and running turns,
+  as it does at each stop of its own. The files stay, and a server of this version that runs there later delivers their messages: look through the
+  queues before going back.
+* Older releases do not tell a busy MAIN of each worker's turn. That is so without a rollback too; `deck-server work result` has the results.
+
+So: let running turns end, answer the open questions, then go back. The same holds for the first update from such a version to this
+one, as the old server is the one that stops.
 
 ## Not chosen
 

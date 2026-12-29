@@ -74,6 +74,14 @@ Rust side with synthetic data, so the UI can be checked without a server.
 `scripts/fake-herdr.mjs <silent|slow <ms>|ack-error|close-after-ack|ok>` is a fake server for
 connection tests (point Deck at it with `HERDR_SOCKET_PATH`).
 
+Before a push, `node scripts/neutral.mjs` looks for private data in the working tree and in the
+commits that are not published yet: home paths, e-mail and private addresses, links to chats and
+trackers, and the names in your own list, `~/.config/netrunner-deck/neutral-words.txt` (or
+`DECK_NEUTRAL_WORDS`). The list has an entry per line, `entry => path` allows it in one file, and it
+never goes into the repository. The check never prints a value; for names it prints only the number
+of matches, and `--where` adds the places. To run it by itself, put `exec node scripts/neutral.mjs`
+into `.git/hooks/pre-push`. Its tests: `node --test scripts/neutral.test.mjs`.
+
 ## Environment variables
 
 | Variable | Effect |

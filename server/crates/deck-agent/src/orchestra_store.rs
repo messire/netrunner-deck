@@ -6,21 +6,25 @@
 //!
 //! * `journal.json`: MAIN flags, who started whom, the worker events with
 //!   their delivery state (recorded → acked → processed) and the
-//!   automatic-cycle counters. Written whole on every change, to a
+//!   automatic-cycle counters. Written whole after every change, to a
 //!   temporary file that is synced and renamed over the old one: after a
 //!   crash the file is the old state or the new one, never a part.
 //! * `results/<pane>.json`: the reply of every turn a worker finished
 //!   (`work result ID --turn N`), written the same way.
 //!
+//! The server writes them with its locks let go ([`crate::disk`]).
+//!
 //! The limits are a file of their own in the server's config folder
 //! ([`Limits`]), read each time they are asked for.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
+use crate::disk::{Disk, Part};
 use crate::orchestra::{
     self as rules, CycleStop, Event, Kind, Limits, Results, Stage, State, TurnResult,
 };
@@ -48,8 +52,7 @@ pub struct Store {
     resumed: HashSet<String>,
     /// Which conversation stands behind each worker event (ADR 0012).
     pub reports: Reports,
-    /// The last write that failed, for the server's log.
-    pub error: Option<String>,
+    disk: Arc<Disk>,
 }
 
 /// What `deck.agent.list` adds for a pane.
@@ -66,29 +69,20 @@ fn now_ms() -> u64 {
         .unwrap_or_default()
 }
 
-/// Writes `text` so that a crash leaves the old file or the new one, never
-/// a part: a synced temporary file renamed over it.
-pub(crate) fn write_durably(path: &Path, text: &str) -> std::io::Result<()> {
-    use std::io::Write as _;
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let tmp = path.with_extension("json.tmp");
-    let mut file = std::fs::File::create(&tmp)?;
-    file.write_all(text.as_bytes())?;
-    file.sync_all()?;
-    drop(file);
-    std::fs::rename(&tmp, path)
-}
-
 impl Store {
     /// Opens the store in `dir` (reads the journal a server left there).
-    pub fn open(dir: PathBuf, limits_file: PathBuf, records_dir: PathBuf) -> Store {
+    /// It writes through `disk`.
+    pub fn open(
+        dir: PathBuf,
+        limits_file: PathBuf,
+        records_dir: PathBuf,
+        disk: Arc<Disk>,
+    ) -> Store {
         let state = std::fs::read_to_string(dir.join("journal.json"))
             .map(|t| State::from_json(&t))
             .unwrap_or_default();
         Store {
-            reports: Reports::open(&dir),
+            reports: Reports::open(&dir, Arc::clone(&disk)),
             dir,
             limits_file,
             records_dir,
@@ -97,7 +91,7 @@ impl Store {
             closing: HashSet::new(),
             last_cleanup_ms: 0,
             resumed: HashSet::new(),
-            error: None,
+            disk,
         }
     }
 
@@ -111,23 +105,21 @@ impl Store {
             .join(crate::work::task_file_name(worker))
     }
 
-    fn save(&mut self) {
-        if let Err(err) = write_durably(&self.journal_path(), &self.state.to_json().to_string()) {
-            self.error = Some(format!("orchestration journal not written: {err}"));
-        }
+    fn save(&self) {
+        let text = self.state.to_json().to_string();
+        self.disk.put(Part::Journal, self.journal_path(), text);
     }
 
     fn read_results(&self, worker: &str) -> Results {
-        std::fs::read_to_string(self.results_path(worker))
+        self.disk
+            .read(Part::Result, &self.results_path(worker))
             .map(|t| Results::from_json(&t))
             .unwrap_or_default()
     }
 
-    fn write_results(&mut self, worker: &str, results: &Results) {
-        if let Err(err) = write_durably(&self.results_path(worker), &results.to_json().to_string())
-        {
-            self.error = Some(format!("results of {worker} not written: {err}"));
-        }
+    fn write_results(&self, worker: &str, results: &Results) {
+        let text = results.to_json().to_string();
+        self.disk.put(Part::Result, self.results_path(worker), text);
     }
 
     pub fn limits(&self) -> Limits {
@@ -188,7 +180,7 @@ impl Store {
                 // The pane id of an earlier, closed worker: its results are
                 // not this one's.
                 if self.read_results(worker).closed_ms.is_some() {
-                    let _ = std::fs::remove_file(self.results_path(worker));
+                    self.disk.remove(Part::Result, self.results_path(worker));
                 }
             }
         }
@@ -365,6 +357,23 @@ impl Store {
         added
     }
 
+    /// Tells `owner` what became of its worker: the event for the journal, and
+    /// the words of the conversation (`seen`) behind it. The event goes first:
+    /// one that has its words counts as told when a host replays it.
+    pub fn tell(
+        &mut self,
+        seen: Option<&Seen>,
+        (worker, owner): (&str, &str),
+        id: String,
+        (turn, kind): (u64, Kind),
+        text: Option<&str>,
+    ) {
+        self.worker_event(worker, owner, id.clone(), turn, kind);
+        if let Some(seen) = seen {
+            self.note_report(seen, &id, turn, kind, text);
+        }
+    }
+
     /// The reply of a worker's finished turn, kept for `work result --turn`.
     /// Keeps the reply of a worker's turn and says which turn it is. Turns
     /// are counted here, on disk (the server's own count starts again with
@@ -490,6 +499,12 @@ impl Store {
         let (id, events) = self.state.take_due(owner, now_ms(), keeps)?;
         self.save();
         Some((id, rules::signal_text(&events, |w| self.label_of(w))))
+    }
+
+    /// The signal was taken and not sent after all: it is due again at once.
+    pub fn not_sent(&mut self, owner: &str, id: &str) {
+        self.state.not_sent(owner, id);
+        self.save();
     }
 
     /// See [`State::signals_lost`].
@@ -698,7 +713,7 @@ impl Store {
             .flatten()
         {
             let path = entry.path();
-            let Ok(text) = std::fs::read_to_string(&path) else {
+            let Some(text) = self.disk.read(Part::Result, &path) else {
                 continue;
             };
             let results = Results::from_json(&text);
@@ -709,7 +724,7 @@ impl Store {
                     && name == Some(crate::work::task_file_name(&e.worker).as_str())
             });
             if results.expired(now, held) {
-                let _ = std::fs::remove_file(&path);
+                self.disk.remove(Part::Result, path);
             }
         }
     }
@@ -755,6 +770,7 @@ fn full(limits: &Limits, busy: usize, overload: impl FnOnce() -> Option<String>)
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -771,6 +787,7 @@ mod tests {
             dir.join("orchestra"),
             dir.join("config").join("orchestra.json"),
             dir.join("work"),
+            Arc::default(),
         )
     }
 
@@ -887,7 +904,7 @@ mod tests {
         assert_eq!(s.keep_result("w1:p2", "e1/5", Some("first"), false), 1);
         assert_eq!(s.next_turn("w1:p2"), 3);
         assert_eq!(s.next_turn("w1:p9"), 1);
-        assert!(s.error.is_none());
+        assert!(s.disk.flush().is_empty());
 
         // The server restarts: everything is read back from disk.
         let mut s = open(&dir);
