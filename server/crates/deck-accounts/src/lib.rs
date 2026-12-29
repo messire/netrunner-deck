@@ -667,6 +667,17 @@ impl<H: Http> Accounts<H> {
         Some(email.to_lowercase())
     }
 
+    /// The identity (uuid) and the plan of every stored account, by number.
+    pub(crate) fn identities(&self) -> Result<HashMap<u32, (String, Option<String>)>> {
+        let _guard = self.locked();
+        let slots = self.load()?.1;
+        let of = |s: &Slot| {
+            let plan = str_of(s.oauth(), "subscriptionType").map(str::to_string);
+            Some((s.number, (s.uuid()?.to_string(), plan)))
+        };
+        Ok(slots.iter().filter_map(of).collect())
+    }
+
     fn index_path(&self) -> PathBuf {
         self.paths.store.join("accounts.json")
     }
