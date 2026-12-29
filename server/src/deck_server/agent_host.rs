@@ -28,18 +28,20 @@
 //! may have missed. If the server stops, it asks its hosts first to leave what
 //! they have to the hosts of the next one (`Host::leave`, ADR 0017).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::process::{Child, ChildStdin, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Mutex, PoisonError, TryLockError};
+use std::sync::{Arc, Mutex, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deck_agent::echoes::{Next, Sends};
 use deck_agent::handover::{self, Cut, GoOn, Last, Left};
 use deck_agent::owed::went_on_note;
-use deck_agent::provider::{self, claude, Adapter, Launch, Start};
+use deck_agent::provider::{
+    self, asks, catalog, claude, session, Adapter, Call, Launch, Start, Step, CLAUDE,
+};
 use deck_agent::{proto, Backlog, Op, Status, Tracker};
 use serde_json::{json, Value};
 
@@ -47,6 +49,9 @@ use crate::ipc::{connect_local_stream, LocalStream};
 
 /// Set in a pane `deck-server work start` opened: the pane that opened it.
 pub(crate) const STARTED_BY_ENV: &str = "DECK_WORK_STARTED_BY";
+/// Set in a pane that begins on another provider than Claude (ADR 0018). A
+/// session that has begun knows its own ([`session::head`]).
+pub(crate) const PROVIDER_ENV: &str = "DECK_PROVIDER";
 
 /// The machine name the runtime paragraph gives.
 fn server_name() -> String {
@@ -54,11 +59,12 @@ fn server_name() -> String {
 }
 
 const USAGE: &str =
-    "usage: deck-server agent [--resume SESSION_ID] [--model MODEL] [--permission-mode MODE]";
+    "usage: deck-server agent [--resume SESSION_ID] [--provider NAME] [--model MODEL] [--permission-mode MODE]";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 struct Options {
     resume: Option<String>,
+    provider: Option<String>,
     model: Option<String>,
     permission_mode: Option<String>,
 }
@@ -74,6 +80,7 @@ fn parse_options(args: &[String]) -> Result<Options, String> {
         };
         match arg.as_str() {
             "--resume" => options.resume = Some(value()?),
+            "--provider" => options.provider = Some(value()?),
             "--model" => options.model = Some(value()?),
             "--permission-mode" => options.permission_mode = Some(value()?),
             other => return Err(format!("unknown argument {other}\n{USAGE}")),
@@ -167,6 +174,17 @@ struct Host {
     over: AtomicBool,
     /// Speaks for the program (ADR 0018). Never held while anything is waited for.
     adapter: Mutex<Box<dyn Adapter>>,
+    /// Whose program `adapter` speaks to ...
+    speaks: Mutex<String>,
+    /// ... and whose is started next: that of the conversation.
+    provider: Mutex<String>,
+    /// The rest is of other providers than Claude: the conversation as it is kept,
+    log: Mutex<session::Log>,
+    /// calls the user is asked about,
+    cards: Mutex<HashMap<String, Call>>,
+    /// and lines that wait for whoever writes.
+    owed: Mutex<VecDeque<String>>,
+    me: Weak<Host>,
 }
 
 fn not_running() -> io::Error {
@@ -193,11 +211,220 @@ impl Host {
     /// The lines for the program's input that do this.
     fn lines_for(&self, ops: Vec<provider::Op>) -> Result<Vec<String>, String> {
         let mut adapter = self.adapter();
-        let mut lines = Vec::new();
+        let (mut lines, mut more) = (Vec::new(), Step::default());
         for op in &ops {
-            lines.extend(adapter.op(op).map_err(|no| no.message)?.write);
+            let step = adapter.op(op).map_err(|no| no.message)?;
+            lines.extend(step.write);
+            more.rows.extend(step.rows);
+            more.calls.extend(step.calls);
         }
+        drop(adapter);
+        self.later(more);
         Ok(lines)
+    }
+
+    fn speaks(&self) -> String {
+        let speaks = self.speaks.lock().unwrap_or_else(PoisonError::into_inner);
+        speaks.clone()
+    }
+
+    fn provider(&self) -> String {
+        let provider = self.provider.lock().unwrap_or_else(PoisonError::into_inner);
+        provider.clone()
+    }
+
+    fn set_provider(&self, provider: &str) {
+        *self.provider.lock().unwrap_or_else(PoisonError::into_inner) = provider.into();
+    }
+
+    fn cards(&self) -> std::sync::MutexGuard<'_, HashMap<String, Call>> {
+        self.cards.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Where the conversations of other providers are kept.
+    fn sessions(&self) -> std::path::PathBuf {
+        self.socket.with_file_name("sessions")
+    }
+
+    /// Whose the conversation on disk is.
+    fn provider_of(&self, session: &str) -> String {
+        session::head(&self.sessions(), session).map_or(CLAUDE.into(), |h| h.provider)
+    }
+
+    /// Does what an adapter wants beside lines that are written at once. On
+    /// its own thread: whoever calls may hold what this waits for.
+    fn later(&self, step: Step) {
+        if step == Step::default() {
+            return;
+        }
+        let Some(host) = self.me.upgrade() else {
+            return;
+        };
+        let mut owed = self.owed.lock().unwrap_or_else(PoisonError::into_inner);
+        owed.extend(step.write);
+        drop(owed);
+        std::thread::spawn(move || {
+            {
+                let mut stdin = host.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                let mut owed = host.owed.lock().unwrap_or_else(PoisonError::into_inner);
+                let lines: Vec<String> = owed.drain(..).collect();
+                drop(owed);
+                if let Some(pipe) = stdin.as_mut() {
+                    let _ = write_all_lines(pipe, &lines);
+                }
+            }
+            for row in &step.rows {
+                if let Ok(msg) = serde_json::from_str(&host.kept(row)) {
+                    host.hear(msg);
+                }
+            }
+            for call in step.calls {
+                host.decide(call);
+            }
+        });
+    }
+
+    /// The rows for a line of the program. Those of Claude are its own lines.
+    fn rows(&self, step: Step) -> Vec<String> {
+        let rows = step.rows;
+        self.later(Step {
+            rows: Vec::new(),
+            ..step
+        });
+        rows.iter().map(|row| self.kept(row)).collect()
+    }
+
+    /// A row of another provider goes to disk; `claude` does that itself.
+    fn kept(&self, row: &str) -> String {
+        if self.speaks() == CLAUDE {
+            return row.into();
+        }
+        let Ok(msg) = serde_json::from_str::<Value>(row) else {
+            return row.into();
+        };
+        let began = msg["type"] == "system" && msg["subtype"] == "init";
+        let mut log = self.log.lock().unwrap_or_else(PoisonError::into_inner);
+        let kept = log.row(msg, now_ms());
+        drop(log);
+        match kept {
+            Ok(msg) => {
+                if began {
+                    self.used.store(true, Ordering::Relaxed);
+                }
+                msg.to_string()
+            }
+            Err(err) => {
+                let text = format!("this conversation is not kept: {err}");
+                self.emit(proto::host_state("log", Some(&text)));
+                row.into()
+            }
+        }
+    }
+
+    /// What the server says of a tool call; `None`: it is away.
+    fn verdict(&self, call: &Call) -> Option<Value> {
+        let asked = json!({ "id": "deck-agent:guard", "method": "deck.guard.check", "params": {
+            "pane_id": self.pane_id, "tool_name": call.tool, "tool_input": call.input,
+            "cwd": call.cwd, "session_id": self.session() } });
+        let mut stream = connect_local_stream(&self.socket).ok()?;
+        write_line(&mut stream, &asked.to_string()).ok()?;
+        let mut reply = String::new();
+        BufReader::new(stream).read_line(&mut reply).ok()?;
+        let mut reply: Value = serde_json::from_str(&reply).ok()?;
+        reply.get_mut("result").map(Value::take)
+    }
+
+    /// A tool call that the program waits with: ICE first, then the user.
+    fn decide(&self, call: Call) {
+        let verdict = self.verdict(&call);
+        let mode = self.current_settings().1;
+        let answer = match asks::goes(verdict.as_ref(), mode.as_deref(), &call.tool) {
+            asks::Goes::Now => provider::Answer::Allow { input: None },
+            asks::Goes::No(why) => provider::Answer::Deny { why },
+            asks::Goes::Card => {
+                let card = asks::card(&call);
+                self.cards().insert(call.id.clone(), call);
+                self.emit(card);
+                return;
+            }
+        };
+        let call = call.id;
+        let lines = self.lines_for(vec![provider::Op::Answer { call, answer }]);
+        let told = lines.and_then(|l| self.write_stdin(&l).map_err(|e| e.to_string()));
+        if let Err(err) = told {
+            self.emit(proto::host_state(
+                "log",
+                Some(&format!("not answered: {err}")),
+            ));
+        }
+    }
+
+    /// Why the provider cannot do it.
+    fn lacks(&self, op: &Op) -> Option<String> {
+        let provider = self.provider();
+        if provider == CLAUDE {
+            return None;
+        }
+        let can = catalog::can(&provider);
+        can.need(&provider, asks::needs(op)?)
+            .err()
+            .map(|no| no.message)
+    }
+
+    /// Whether it takes a message now.
+    fn takes(&self, idle: bool) -> bool {
+        use deck_agent::provider::{Ability, Able};
+        let speaks = self.speaks();
+        idle || speaks == CLAUDE || catalog::can(&speaks).get(Ability::Steer) == Able::Yes
+    }
+
+    /// Another provider than Claude: its program says nothing of a change that
+    /// it took, so that is noted once it is written.
+    fn apply_other(&self, op: &Op, n: u64) -> Result<(), String> {
+        let ops = asks::ops(op, n, &self.cards())?;
+        for one in ops {
+            let note = match &one {
+                provider::Op::Model(model) => {
+                    let model = Some(model.as_str()).filter(|m| !m.is_empty());
+                    Some(proto::settings(Some(model), None))
+                }
+                provider::Op::Mode(mode) => Some(proto::settings(None, Some(mode))),
+                _ => None,
+            };
+            let interrupts = matches!(one, provider::Op::Interrupt { .. });
+            let lines = self.lines_for(vec![one])?;
+            let told = match interrupts {
+                true => self.interrupt(&lines),
+                false => self.write_stdin(&lines),
+            };
+            told.map_err(|e| e.to_string())?;
+            if let Some(note) = note {
+                self.emit(note);
+            }
+        }
+        if let Op::Respond { request_id, .. } = op {
+            self.cards().remove(request_id);
+        }
+        Ok(())
+    }
+
+    /// What the program said, for everybody.
+    fn hear(&self, msg: Value) {
+        // Before a turn's end is known: a message that waits is taken
+        // now. And only when a turn is known to run is its message
+        // taken. So nobody stops `claude` in between.
+        self.sends().alive(now_ms());
+        let said = msg.clone();
+        self.emit(msg);
+        let (stopped, unsure) = {
+            let mut sends = self.sends();
+            (sends.is_stopped(&said), sends.heard(&said))
+        };
+        if stopped {
+            self.interrupted.store(true, Ordering::Relaxed);
+        }
+        self.feed_when_ready();
+        self.note_unsure(&unsure);
     }
 
     /// Numbers one event, keeps it for replay and sends it to the server.
@@ -314,6 +541,9 @@ impl Host {
     /// the first message: it may have ended before the echo, or a hook may have
     /// blocked that message.
     fn exists(&self) -> bool {
+        if self.provider() != CLAUDE {
+            return session::head(&self.sessions(), &self.session()).is_some();
+        }
         if !self.used.load(Ordering::Relaxed) {
             let session = self.session();
             let id = std::slice::from_ref(&session);
@@ -338,6 +568,8 @@ impl Host {
         let mut args = Vec::new();
         if self.exists() {
             args.extend(["--resume".to_string(), self.session()]);
+        } else if self.provider() != CLAUDE {
+            args.extend(["--provider".to_string(), self.provider()]);
         }
         let (model, mode) = self.current_settings();
         if let Some(model) = model.filter(|m| !m.is_empty()) {
@@ -453,6 +685,9 @@ impl Host {
         };
         while !self.retired.load(Ordering::Relaxed) {
             let idle = self.idle();
+            if !self.takes(idle) {
+                return;
+            }
             let next = self.sends().next(idle, now_ms());
             let ops = match next {
                 None => return,
@@ -471,10 +706,13 @@ impl Host {
 
     /// The same when `claude` said something, or was silent for long. Beside the
     /// reading: it may have to be read before it takes more.
-    fn feed_when_ready(self: &Arc<Self>) {
+    fn feed_when_ready(&self) {
         let idle = self.idle();
-        if self.sends().ready(idle, now_ms()) && !self.feeding.swap(true, Ordering::Relaxed) {
-            let host = Arc::clone(self);
+        let ready = self.takes(idle) && self.sends().ready(idle, now_ms());
+        if ready && !self.feeding.swap(true, Ordering::Relaxed) {
+            let Some(host) = self.me.upgrade() else {
+                return;
+            };
             std::thread::spawn(move || {
                 let mut stdin = host.stdin.lock().unwrap_or_else(PoisonError::into_inner);
                 host.feeding.store(false, Ordering::Relaxed);
@@ -565,6 +803,7 @@ impl Host {
         let now = now_ms();
         if first {
             if let Some(session) = left.opens(self.options.resume.as_deref(), now) {
+                self.set_provider(&self.provider_of(session));
                 self.set_session(session.to_string());
                 self.used.store(true, Ordering::Relaxed);
             }
@@ -572,6 +811,10 @@ impl Host {
         let session = self.session();
         let (same, ours) = (left.session == session, left.is_for(&session, now));
         if first && ours {
+            // (Not begun: nothing on disk says whose it is.)
+            if let Some(provider) = left.provider.as_deref().filter(|_| !left.exists) {
+                self.set_provider(provider);
+            }
             let model = left.model.as_deref().filter(|m| !m.is_empty());
             let model = model.map(|m| proto::settings(Some(Some(m)), None));
             let mode = left.mode.as_deref();
@@ -640,10 +883,23 @@ impl Host {
     }
 
     fn apply(&self, op: Op) {
+        if let Some(why) = self.lacks(&op) {
+            match &op {
+                Op::Send { id: Some(id), .. } | Op::Rewind { id: Some(id), .. } => {
+                    self.note_dropped(std::slice::from_ref(id), &why);
+                }
+                _ => {
+                    let text = format!("not delivered: {why}");
+                    self.emit(proto::host_state("log", Some(&text)));
+                }
+            }
+            return;
+        }
         match &op {
             Op::Resume { session_id } => {
                 let left = {
                     let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
+                    self.set_provider(&self.provider_of(session_id));
                     self.set_session(session_id.clone());
                     self.used.store(true, Ordering::Relaxed);
                     self.stop_claude();
@@ -737,9 +993,13 @@ impl Host {
             Op::Interrupt => self.interrupt(&lines),
             _ => self.write_stdin(&lines),
         };
-        let result = claude::ops(&op, n)
-            .and_then(|ops| self.lines_for(ops))
-            .and_then(|lines| write(lines).map_err(|e| e.to_string()));
+        let result = if self.speaks() == CLAUDE {
+            claude::ops(&op, n)
+                .and_then(|ops| self.lines_for(ops))
+                .and_then(|lines| write(lines).map_err(|e| e.to_string()))
+        } else {
+            self.apply_other(&op, n)
+        };
         match (result, &op) {
             (Ok(()), Op::Respond { request_id, .. }) => self.emit(proto::resolved(request_id)),
             (Ok(()), _) => {}
@@ -875,6 +1135,7 @@ impl Host {
             open: false,
             model,
             mode,
+            provider: Some(self.provider()).filter(|p| p != CLAUDE),
         }
     }
 
@@ -1115,15 +1376,48 @@ fn is_main(host: &Host) -> bool {
         .unwrap_or(false)
 }
 
+/// Whoever speaks to the conversation's provider, from now on.
+fn adapt(host: &Host, session: &str) -> Result<Option<std::path::PathBuf>, String> {
+    let provider = host.provider();
+    if provider == CLAUDE && host.speaks() == CLAUDE {
+        return Ok(None);
+    }
+    let file = catalog::File::load(&crate::config::config_dir());
+    let title = catalog::title(&provider);
+    if !file.enabled(&provider) {
+        return Err(format!("{title} is switched off on this machine"));
+    }
+    let adapter = catalog::adapter(&provider)
+        .ok_or_else(|| format!("this deck-server cannot speak to {title}"))?;
+    *host.adapter() = adapter;
+    *host.speaks.lock().unwrap_or_else(PoisonError::into_inner) = provider.clone();
+    host.cards().clear();
+    let mut owed = host.owed.lock().unwrap_or_else(PoisonError::into_inner);
+    owed.clear();
+    drop(owed);
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let mut log = host.log.lock().unwrap_or_else(PoisonError::into_inner);
+    log.open(&provider, session, &cwd, None);
+    Ok(file
+        .providers
+        .get(&provider)
+        .and_then(|e| e.program.clone()))
+}
+
 /// What the program is to be started with.
 fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
+    // The provider's own name of a conversation of Deck's.
+    let native = |id: &str| {
+        let head = (host.provider() != CLAUDE).then(|| session::head(&host.sessions(), id));
+        head.flatten().map_or(id.to_string(), |h| h.native)
+    };
     // Not the options it started with: a mode or model changed in the chat
     // stays after a restart (an account switch restarts every agent).
     let (model, mode) = host.current_settings();
     let mode = mode.filter(|m| proto::set_permission_mode("check", m).is_ok());
     let mut args = Vec::new();
     // Files attached in the chat are saved there; reading them needs no prompt.
-    if let Ok(dir) = deck_agent::attach::ensure_dir() {
+    if let (Ok(dir), true) = (deck_agent::attach::ensure_dir(), host.speaks() == CLAUDE) {
         args.extend(["--add-dir".into(), dir.to_string_lossy().into_owned()]);
     }
     let main = is_main(host);
@@ -1144,7 +1438,7 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
             proto::Session::New(id) => provider::Session::New { id: id.into() },
             proto::Session::Resume(id) => provider::Session::Resume {
                 id: id.into(),
-                native: id.into(),
+                native: native(id),
             },
             proto::Session::ResumeAt(id, at) => provider::Session::ResumeAt {
                 id: id.into(),
@@ -1184,6 +1478,7 @@ fn spawn(launch: &Launch) -> io::Result<Child> {
             // Herdr's own Claude hooks would claim the pane for `herdr:claude`;
             // this host reports the pane itself.
             .env_remove(crate::HERDR_ENV_VAR)
+            .env_remove(PROVIDER_ENV)
             // No one can answer a git login prompt here: fail instead of waiting.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never");
@@ -1207,10 +1502,18 @@ fn spawn(launch: &Launch) -> io::Result<Child> {
 fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> {
     // This one is what a restart asked for until now wants.
     host.restart_pending.store(false, Ordering::Relaxed);
+    let (proto::Session::New(opens)
+    | proto::Session::Resume(opens)
+    | proto::Session::ResumeAt(opens, _)) = session;
+    let program = adapt(host, opens).map_err(io::Error::other)?;
+    let ours = host.speaks() == CLAUDE;
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
-    let account = crate::api::accounts::login_email();
-    let start = start_of(host, session);
+    let account = crate::api::accounts::login_email().filter(|_| ours);
+    let start = Start {
+        program,
+        ..start_of(host, session)
+    };
     let launch = host.adapter().launch(&start);
     let launch = launch.map_err(|no| io::Error::other(no.message))?;
     let mut child = spawn(&launch)?;
@@ -1222,7 +1525,11 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
         proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
         proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
     };
-    host.emit(proto::running(id, account.as_deref()));
+    let mut running = proto::running(id, account.as_deref());
+    if !ours {
+        running["provider"] = host.speaks().into();
+    }
+    host.emit(running);
     // Beside the reading: each of the two pipes may be full of a long line.
     let writer = {
         let (host, id) = (Arc::clone(host), id.to_string());
@@ -1240,7 +1547,13 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
         })
     };
     let said = BufReader::new(stdout).lines().map_while(Result::ok);
-    for line in said.flat_map(|line| host.adapter().line(&line).rows) {
+    let said = said.map(|line| host.adapter().line(&line));
+    // (Not for a host that ends: how the turn stood is what counts then.)
+    let last = std::iter::once_with(|| match host.retired.load(Ordering::Relaxed) {
+        true => Step::default(),
+        false => host.adapter().ended(None),
+    });
+    for line in said.chain(last).flat_map(|step| host.rows(step)) {
         match serde_json::from_str::<Value>(&line) {
             Ok(msg) if msg.is_object() => {
                 let confirmed = deck_agent::control_success_id(&msg).and_then(|id| {
@@ -1256,21 +1569,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
                         .remove(id)
                         .map(|_| format!("Claude did not change it: {why}"))
                 });
-                // Before a turn's end is known: a message that waits is taken
-                // now. And only when a turn is known to run is its message
-                // taken. So nobody stops `claude` in between.
-                host.sends().alive(now_ms());
-                let said = msg.clone();
-                host.emit(msg);
-                let (stopped, unsure) = {
-                    let mut sends = host.sends();
-                    (sends.is_stopped(&said), sends.heard(&said))
-                };
-                if stopped {
-                    host.interrupted.store(true, Ordering::Relaxed);
-                }
-                host.feed_when_ready();
-                host.note_unsure(&unsure);
+                host.hear(msg);
                 if let Some(note) = confirmed {
                     host.emit(note);
                 }
@@ -1337,10 +1636,13 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let resumed = options.resume.is_some();
     let session_id = options.resume.clone().unwrap_or_else(new_session_id);
     let (reports, states) = mpsc::channel();
-    let host = Arc::new(Host {
+    let epoch = format!("{}-{}", std::process::id(), now_ns() / 1_000_000);
+    let socket = std::path::PathBuf::from(socket);
+    let log = session::Log::new(&socket.with_file_name("sessions"), &epoch);
+    let host = Arc::new_cyclic(|me| Host {
         pane_id,
-        socket: socket.into(),
-        epoch: format!("{}-{}", std::process::id(), now_ns() / 1_000_000),
+        socket,
+        epoch,
         stream: Mutex::new(Stream {
             seq: 0,
             sent: 0,
@@ -1368,8 +1670,23 @@ pub(crate) fn run(args: &[String]) -> i32 {
         retired: AtomicBool::new(false),
         over: AtomicBool::new(false),
         adapter: Mutex::new(Box::new(claude::Claude::default())),
+        speaks: Mutex::new(CLAUDE.into()),
+        provider: Mutex::new(CLAUDE.into()),
+        log: Mutex::new(log),
+        cards: Mutex::default(),
+        owed: Mutex::default(),
+        me: me.clone(),
     });
-    println!("Claude Code runs here without a terminal; Netrunner Deck shows this pane as a chat.");
+    let named = options.provider.clone();
+    let named = named.or_else(|| std::env::var(PROVIDER_ENV).ok().filter(|p| !p.is_empty()));
+    match (&options.resume, named) {
+        (Some(session), _) => host.set_provider(&host.provider_of(session)),
+        (None, Some(provider)) => host.set_provider(&provider),
+        (None, None) => {}
+    }
+    let title = host.provider();
+    let title = catalog::title(&title);
+    println!("{title} runs here without a terminal; Netrunner Deck shows this pane as a chat.");
     // Before anybody else speaks for this chat.
     host.take_left(true);
     println!("session {}", host.session());
@@ -1404,9 +1721,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
             continue;
         }
         if let Err(err) = ran {
+            let provider = host.provider();
             host.emit(proto::host_state(
                 "exited",
-                Some(&format!("could not run claude: {err}")),
+                Some(&format!("could not run {provider}: {err}")),
             ));
         }
         if host.restarting.swap(false, Ordering::Relaxed) {
@@ -1442,8 +1760,11 @@ mod tests {
             "opus",
             "--permission-mode",
             "plan",
+            "--provider",
+            "demo",
         ]))
         .unwrap();
+        assert_eq!(o.provider.as_deref(), Some("demo"));
         assert_eq!(o.resume.as_deref(), Some("abc"));
         assert_eq!(o.model.as_deref(), Some("opus"));
         assert!(parse_options(&args(&["--resume"])).is_err());
@@ -1483,6 +1804,12 @@ mod tests {
             retired: AtomicBool::new(false),
             over: AtomicBool::new(false),
             adapter: Mutex::new(Box::new(claude::Claude::default())),
+            speaks: Mutex::new(CLAUDE.into()),
+            provider: Mutex::new(CLAUDE.into()),
+            log: Mutex::default(),
+            cards: Mutex::default(),
+            owed: Mutex::default(),
+            me: Weak::new(),
         }
     }
 
@@ -1574,6 +1901,92 @@ mod tests {
         assert_eq!(h.left(false).messages.len(), 1);
         let ids = [1, 2].map(|_| h.left_as(false, "same").messages[0].id.clone());
         assert_eq!(ids, ["same", "same"]);
+    }
+
+    /// A chat on the demo provider, without its program.
+    fn demo(dir: &std::path::Path) -> Arc<Host> {
+        let h = Arc::new_cyclic(|me| Host {
+            socket: dir.join("s.sock"),
+            log: Mutex::new(session::Log::new(&dir.join("sessions"), "e")),
+            speaks: Mutex::new("demo".into()),
+            provider: Mutex::new("demo".into()),
+            adapter: Mutex::new(catalog::adapter("demo").unwrap()),
+            me: me.clone(),
+            ..host(Options::default())
+        });
+        h.log.lock().unwrap().open("demo", "sid", dir, None);
+        let start = start_of(&h, proto::Session::New("sid"));
+        assert!(
+            start.args.is_empty(),
+            "Claude's arguments are not for others"
+        );
+        h.adapter().launch(&start).unwrap();
+        h
+    }
+
+    fn hears(h: &Host, line: &str) {
+        let step = h.adapter().line(line);
+        for row in h.rows(step) {
+            h.hear(serde_json::from_str(&row).unwrap());
+        }
+    }
+
+    fn events(h: &Host) -> Vec<Value> {
+        let all = h.lock().backlog.since(None);
+        all.iter()
+            .map(|e| serde_json::from_str(&e.msg).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_chat_on_another_provider() {
+        let dir = test_dir("demo");
+        let h = demo(&dir);
+        // Not begun: the next host is told whose it is.
+        assert_eq!(h.continue_args(), ["--provider", "demo"]);
+        assert_eq!(h.left(false).provider.as_deref(), Some("demo"));
+        hears(&h, r#"{"hello":"sid"}"#);
+        assert_eq!(h.continue_args()[..2], ["--resume", "sid"]);
+        assert_eq!(h.provider_of("sid"), "demo");
+        assert_eq!(h.provider_of("another"), CLAUDE);
+
+        // What it cannot do is said, and nothing is kept for it.
+        let edit = json!({ "at": "u", "text": "x", "uuid": "m-0" });
+        h.apply(Op::from_request("rewind", &edit).unwrap());
+        let last = events(&h).pop().unwrap();
+        assert_eq!(last["dropped"], json!(["m-0"]));
+        let why = "the demo keeps no history";
+        assert!(last["detail"].as_str().unwrap().contains(why));
+        h.apply(Op::from_request("set", &json!({ "permission_mode": "plan" })).unwrap());
+        let last = events(&h).pop().unwrap();
+        assert!(last["detail"]
+            .as_str()
+            .unwrap()
+            .contains("permission modes"));
+
+        // A message is kept until it is taken, and a call is asked about.
+        h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": "m-1" })).unwrap());
+        assert_eq!(h.sends().len(), 1);
+        let echo = json!({ "type": "user", "uuid": "m-1", "isReplay": true,
+            "message": { "content": "do" } });
+        h.hear(echo);
+        assert!(h.sends().is_empty());
+        assert!(!h.idle() && h.takes(false));
+        let step = h
+            .adapter()
+            .line(r#"{"call":"c","tool":"Bash","input":{"command":"ls"}}"#);
+        // (The server is away: nothing runs unseen.)
+        h.decide(step.calls[0].clone());
+        let last = events(&h).pop().unwrap();
+        assert!(last["detail"].as_str().unwrap().contains("not answered"));
+        assert!(h.cards().is_empty());
+        let end = h.adapter().ended(None);
+        h.rows(end)
+            .iter()
+            .for_each(|row| h.hear(serde_json::from_str(row).unwrap()));
+        assert_eq!(events(&h).pop().unwrap()[provider::OUTCOME], "lost");
+        assert!(h.idle());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

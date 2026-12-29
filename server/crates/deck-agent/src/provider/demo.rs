@@ -162,7 +162,10 @@ impl Adapter for Demo {
         } else if let Some(id) = v["taken"].as_str() {
             self.working = true;
             if let Some(at) = self.given.iter().position(|(g, _)| g == id) {
-                step.rows.push(self.given.remove(at).1);
+                let mut row: Value =
+                    serde_json::from_str(&self.given.remove(at).1).unwrap_or(Value::Null);
+                row["isReplay"] = json!(true);
+                step.rows.push(row.to_string());
             }
         } else if let Some(text) = v["text"].as_str() {
             step.rows.push(
@@ -226,7 +229,8 @@ mod tests {
             row: row.clone(),
         };
         assert_eq!(demo.op(&say).unwrap().write.len(), 1);
-        assert_eq!(demo.line(r#"{"taken":"m-1"}"#).rows, [row]);
+        let echo = r#"{"isReplay":true,"type":"user","uuid":"m-1"}"#;
+        assert_eq!(demo.line(r#"{"taken":"m-1"}"#).rows, [echo]);
         let step = demo.line(r#"{"call":"c-1","tool":"Bash","input":{"command":"ls"}}"#);
         assert_eq!(step.calls[0].tool, "Bash");
         let answer = Answer::Deny { why: "no".into() };

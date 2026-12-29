@@ -207,6 +207,8 @@ struct Agent {
     idle_ms: u64,
     /// Stays when another host takes the pane.
     owed: Owed,
+    /// Whose program it is, if not Claude's.
+    provider: Option<String>,
     /// The account its `claude` runs on, for the limits it reports.
     login: Login,
     /// "continue"s sent in a row after turns that ended on an API or
@@ -233,6 +235,11 @@ struct Agent {
 }
 
 impl Agent {
+    /// It has a host, and that runs on the machine's Claude login.
+    fn is_claudes(&self) -> bool {
+        !self.epoch.is_empty() && self.provider.is_none()
+    }
+
     /// A different host process took the pane: start its stream afresh.
     fn adopt(&mut self, pane_id: &str, epoch: &str) {
         if self.epoch == epoch {
@@ -246,6 +253,7 @@ impl Agent {
         self.last_seq = None;
         self.not_yet = None;
         self.login = Login::default();
+        self.provider = None;
         self.answered.clear();
         self.answers = Answers::default();
         self.echoes = Echoes::default();
@@ -330,7 +338,7 @@ impl Agent {
         let (info, by_bot) = (store.info(pane_id), store.started_by_bot(pane_id));
         drop(store);
         let owner = self.started_by.as_deref();
-        json!({
+        let mut v = json!({
             "pane_id": pane_id,
             "epoch": self.epoch,
             "connected": self.host_connected,
@@ -349,7 +357,11 @@ impl Agent {
             "failed": self.tracker.meter.turn_failed,
             "last_activity_ms": self.last_activity_ms,
             "meter": self.tracker.meter.to_json(self.tracker.model.as_deref()),
-        })
+        });
+        if let Some(provider) = &self.provider {
+            v["provider"] = json!(provider);
+        }
+        v
     }
 }
 
@@ -1563,7 +1575,7 @@ fn tell_user(reg: &mut HashMap<String, Agent>, pane_id: &str, text: &str) {
 /// machine's account changed; `claude` reads its login when it starts).
 pub(crate) fn restart_all() {
     let mut reg = registry();
-    for agent in reg.values_mut().filter(|a| !a.epoch.is_empty()) {
+    for agent in reg.values_mut().filter(|a| a.is_claudes()) {
         deliver(agent, &Op::Restart);
     }
 }
@@ -1577,7 +1589,7 @@ pub(crate) fn login_changed(by_auto_switch: bool) -> usize {
     let mut continued = 0;
     // One look at them all: a limit reported meanwhile comes before it (its
     // turn is among the cut ones) or after it (`Login::left_behind`).
-    for agent in registry().values_mut().filter(|a| !a.epoch.is_empty()) {
+    for agent in registry().values_mut().filter(|a| a.is_claudes()) {
         agent.login.changed(by_auto_switch);
         let cut = agent.tracker.meter.limit_hit && !agent.owed.late;
         if by_auto_switch && cut && !agent.owed.continue_pending {
@@ -2035,6 +2047,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     let running = msg.get("type").and_then(Value::as_str) == Some("deck_host")
         && msg.get("state").and_then(Value::as_str) == Some("running");
     if running {
+        agent.provider = msg["provider"].as_str().map(str::to_string);
         runs::came_up(pane_id, agent.tracker.session_id.as_deref());
     }
     if running && agent.owed.continue_pending {

@@ -8,18 +8,20 @@
 //! What a translator makes of any program, in rows: `deck_host running`,
 //! `system/init`, the `control_response` to [`crate::INIT_REQUEST_ID`] with
 //! `account.email` (the account the *program* uses), the echo of a message
-//! once it is taken, text deltas, `assistant`, `tool_result {is_error}`,
+//! once it is taken (its row with `isReplay: true`), text deltas, `assistant`, `tool_result {is_error}`,
 //! `can_use_tool`, `rate_limit_event`, and exactly one `result` a turn with
 //! [`OUTCOME`] and [`REFUSED_TOOLS`].
 //!
 //! ICE keeps its rules: tools are named `Bash`, `PowerShell`, `Read`,
 //! `Write`, `mcp__...`; any other is `other__<name>` and gets `ask`.
 
+pub mod asks;
 pub mod catalog;
 pub mod claude;
 pub mod codex;
 pub mod demo;
 pub mod gemini;
+pub mod session;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
