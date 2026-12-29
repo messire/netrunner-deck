@@ -415,6 +415,7 @@ dependencies = [
  "deck-accounts",
  "deck-agent",
  "deck-constructs",
+ "deck-usage",
  "futures-util",
  "ghostty-vt",
  "interprocess",
@@ -441,6 +442,16 @@ dependencies = [
  "windows-sys",
  "wmi",
  "zbus",
+]
+
+[[package]]
+name = "deck-usage"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "time",
 ]
 
 [[package]]

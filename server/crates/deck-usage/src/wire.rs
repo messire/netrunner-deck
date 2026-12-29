@@ -1,0 +1,331 @@
+//! `deck.usage.*`, the contract with Deck. `src/fixtures/usage-rpc.json` is a
+//! sample of each reply and `src/usage-rpc.ts` has the same types; a test on
+//! each side holds them together.
+//!
+//! * `deck.usage.report {edges}` → [`Report`]
+//! * `deck.usage.detail {from, to, where?, by, sort?, cursor?, limit?}` → [`Detail`]
+//! * `deck.usage.calls {from, to, where?, cursor?, limit?}` → [`Calls`]
+//!
+//! Times are unix ms of the node's clock, money is in millionths of a USD.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+pub const VERSION: u32 = 1;
+/// The most columns a report has (Deck's days or weeks).
+pub const MAX_BUCKETS: usize = 93;
+/// The groups named in one slice; the rest of them is `other`.
+pub const MAX_GROUPS: usize = 30;
+pub const DETAIL_MOST: usize = 50;
+pub const CALLS_MOST: usize = 100;
+/// A group whose value is not known. It is never put into `other`.
+pub const UNKNOWN: &str = "unknown";
+
+/// What stands where in a [`Cell`].
+///
+/// `in` to `paid` are sums of what is known, the `rest` included; `null`:
+/// there is something, and none of it is known. `no_*` count the calls that
+/// lack it. `more`: runs with calls nobody listed, so `calls` is "at least".
+/// `rest*`: the part of tokens, ms and est that no call accounts for.
+pub const HEADER: [&str; 19] = [
+    "in", "out", "cr", "cw", "calls", "ms", "est", "paid", "no_in", "no_out", "no_cr", "no_cw",
+    "no_ms", "no_est", "no_paid", "more", "rest", "rest_ms", "rest_est",
+];
+
+pub type Cell = [Option<u64>; HEADER.len()];
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReportAsk {
+    /// n + 1 rising times for n columns; Deck makes them, so days are its own.
+    pub edges: Vec<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Report {
+    pub v: u32,
+    /// Two servers of one user answer from the same store: count it once.
+    pub store_id: String,
+    pub now: u64,
+    pub header: Vec<String>,
+    pub coverage: Coverage,
+    pub total: Cell,
+    pub overhead: Overhead,
+    /// One for each two neighbouring edges.
+    pub buckets: Vec<Cell>,
+    pub groups: Groups,
+}
+
+/// All that is not `execution`; how much of the spend has no stage goes with
+/// it, always.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overhead {
+    pub known: Cell,
+    pub unknown: Cell,
+}
+
+/// Each slice adds up to `total`, but for `marks`: a call may bear none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Groups {
+    /// One, by `store_id`: Deck names and joins the nodes.
+    pub nodes: Slice,
+    /// By the account's uuid.
+    pub identities: Slice,
+    pub providers: Slice,
+    pub models: Slice,
+    /// `main`, `worker`, `session`, `construct/<id>`, `component/<name>`.
+    pub consumers: Slice,
+    /// `desktop`, `slack`, `api`, `schedule`, `internal`.
+    pub sources: Slice,
+    /// `execution`, `coordination`, `review`, `recheck`, `monitoring`,
+    /// `messages`, `styling`, `service`.
+    pub stages: Slice,
+    /// `retry`, `resume`, `compact`, `switch`.
+    pub marks: Slice,
+}
+
+/// The largest first.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Slice {
+    pub rows: Vec<Group>,
+    pub other: Option<Other>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Group {
+    pub key: String,
+    /// What the node calls it, where the key says nothing (an account).
+    pub name: Option<String>,
+    pub cell: Cell,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Other {
+    pub groups: u64,
+    pub cell: Cell,
+}
+
+/// What is not in the figures, or not for sure. Of the period asked for,
+/// but for `from`, `importing`, `behind` and `undecided`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Coverage {
+    /// The oldest there is; `null`: nothing yet.
+    pub from: Option<u64>,
+    /// The first reading of the old conversations is under way.
+    pub importing: bool,
+    /// Files with something not read yet.
+    pub behind: u64,
+    /// Calls that came with a moved conversation: spent on another node.
+    pub foreign: u64,
+    pub unlisted: Unlisted,
+    /// The part of the total that no call accounts for; `null`: none.
+    pub rest: Option<Cell>,
+    /// Beside the total: what old conversations say they spent and do not list.
+    pub history_gap: Option<Cell>,
+    /// Beside the total: such a part of processes whose start is not proven.
+    pub unsettled: Option<Cell>,
+    /// Processes without a usable total: they may have spent more.
+    pub no_total: u64,
+    /// Conversations nobody can tell to be Deck's: not counted.
+    pub undecided: u64,
+    /// Calls that lack something.
+    pub incomplete: u64,
+    pub bad_lines: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unlisted {
+    /// Compactions; what they cost is in no call.
+    pub compact: u64,
+    /// Requests without an answer.
+    pub requests: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum By {
+    Task,
+    Session,
+    Agent,
+    Stage,
+    Mark,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Sort {
+    #[default]
+    Tokens,
+    Est,
+    Calls,
+    Ms,
+}
+
+/// Which records: all that is named has to fit. The names are those of
+/// `where`, the values the keys of the groups, [`UNKNOWN`] among them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct Where {
+    pub identity: Option<String>,
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub consumer: Option<String>,
+    pub source: Option<String>,
+    pub stage: Option<String>,
+    pub mark: Option<String>,
+    pub task: Option<String>,
+    pub session: Option<String>,
+    pub agent: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DetailAsk {
+    pub from: u64,
+    pub to: u64,
+    #[serde(default, rename = "where")]
+    pub only: Where,
+    pub by: By,
+    #[serde(default)]
+    pub sort: Sort,
+    pub cursor: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Detail {
+    pub v: u32,
+    pub store_id: String,
+    pub now: u64,
+    pub header: Vec<String>,
+    pub by: By,
+    pub sort: Sort,
+    /// By `sort`, the largest first; equal ones by key.
+    pub rows: Vec<Row>,
+    /// For the next page; `null`: this was the last one.
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Row {
+    pub key: String,
+    /// Looked up when asked, never stored; `null`: not known any more.
+    pub title: Option<String>,
+    /// The name of a session's folder.
+    pub project: Option<String>,
+    /// The first and the last call in the period.
+    pub first: u64,
+    pub last: u64,
+    pub cell: Cell,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CallsAsk {
+    pub from: u64,
+    pub to: u64,
+    #[serde(default, rename = "where")]
+    pub only: Where,
+    pub cursor: Option<String>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Calls {
+    pub v: u32,
+    pub store_id: String,
+    pub now: u64,
+    /// The newest first.
+    pub rows: Vec<Call>,
+    pub next: Option<String>,
+}
+
+/// One call, or the rest of a process (`rest`: no call of its own).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Call {
+    pub id: String,
+    pub rest: bool,
+    pub at: u64,
+    pub provider: String,
+    pub model: String,
+    /// `subscription`, `api`; `null`: not known.
+    pub plan: Option<String>,
+    pub identity: Option<String>,
+    pub session: Option<String>,
+    /// The type of the subagent; `null`: the conversation itself.
+    pub agent: Option<String>,
+    pub task: Option<String>,
+    pub consumer: Option<String>,
+    pub source: Option<String>,
+    pub stage: Option<String>,
+    pub mark: Option<String>,
+    #[serde(rename = "in")]
+    pub input: Option<u64>,
+    pub out: Option<u64>,
+    pub cr: Option<u64>,
+    pub cw: Option<u64>,
+    pub ms: Option<u64>,
+    pub est: Option<u64>,
+    pub paid: Option<u64>,
+    /// What is missing or guessed, by the names above.
+    pub inc: Vec<String>,
+}
+
+/// The samples as a map of method to reply.
+pub type Samples = BTreeMap<String, serde_json::Value>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLES: &str = include_str!("../../../../src/fixtures/usage-rpc.json");
+
+    fn same<T: Serialize + for<'a> Deserialize<'a>>(name: &str) -> T {
+        let samples: Samples = serde_json::from_str(SAMPLES).unwrap();
+        let reply: T = serde_json::from_value(samples[name].clone()).unwrap();
+        assert_eq!(serde_json::to_value(&reply).unwrap(), samples[name]);
+        reply
+    }
+
+    fn sum(cells: impl Iterator<Item = Cell>) -> Cell {
+        cells.fold([Some(0); HEADER.len()], |mut all, cell| {
+            for (a, c) in all.iter_mut().zip(cell) {
+                *a = Some(a.unwrap_or(0) + c.unwrap_or(0));
+            }
+            all
+        })
+    }
+
+    #[test]
+    fn the_samples_are_the_contract() {
+        let r: Report = same("deck.usage.report");
+        assert_eq!(r.header, HEADER);
+        let total = sum([r.total].into_iter());
+        assert_eq!(sum(r.buckets.iter().copied()), total);
+        let g = &r.groups;
+        for slice in [
+            &g.nodes,
+            &g.identities,
+            &g.providers,
+            &g.models,
+            &g.consumers,
+            &g.sources,
+            &g.stages,
+        ] {
+            let other = slice.other.iter().map(|o| o.cell);
+            assert_eq!(sum(slice.rows.iter().map(|r| r.cell).chain(other)), total);
+        }
+        let _: Detail = same("deck.usage.detail");
+        let _: Calls = same("deck.usage.calls");
+    }
+}
