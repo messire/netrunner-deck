@@ -12,7 +12,7 @@
 //! * **Once.** The protocol takes no id of a message: it counts as taken when
 //!   the program shows any work on it. Before that nobody knows.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 
 use serde_json::{json, Value};
@@ -70,6 +70,8 @@ enum Want {
 #[derive(Debug)]
 struct Asked {
     rpc: Value,
+    /// The tool it is about.
+    item: String,
     allow: Option<String>,
     reject: Option<String>,
     /// The calls made of it without an answer yet: tool and input.
@@ -107,6 +109,9 @@ pub struct Gemini {
     given: Option<String>,
     asked: Vec<Asked>,
     refused: Vec<String>,
+    /// The tools that were refused: such a one is an error, also if the
+    /// program says that it is done.
+    denied: BTreeSet<String>,
     items: BTreeMap<String, Item>,
     /// The words since the last tool, and what kind they are.
     said: String,
@@ -337,6 +342,7 @@ impl Gemini {
             _ => text,
         };
         let refused = std::mem::take(&mut self.refused);
+        self.denied.clear();
         step.rows.push(self.rows.result(End {
             outcome,
             fault,
@@ -513,7 +519,8 @@ impl Gemini {
         if over {
             if let Some(item) = self.items.remove(&id) {
                 let text = output(&item.call);
-                let result = |id: &String| self.rows.tool_result(id, &text, status == "failed");
+                let bad = status == "failed" || self.denied.contains(&id);
+                let result = |id: &String| self.rows.tool_result(id, &text, bad);
                 step.rows.extend(item.shown.iter().map(result));
             }
         }
@@ -555,6 +562,7 @@ impl Gemini {
         };
         let asked = Asked {
             rpc: rpc.clone(),
+            item,
             // Never for always: the next call would not be asked about.
             allow: by("allow_once"),
             reject: by("reject_once"),
@@ -594,6 +602,7 @@ impl Gemini {
         let asked = self.asked.remove(at);
         let option = if allowed { asked.allow } else { asked.reject };
         if !allowed {
+            self.denied.insert(asked.item.clone());
             if !self.refused.contains(&tool) {
                 self.refused.push(tool);
             }
@@ -637,29 +646,48 @@ fn models_of(option: &Value) -> Vec<Model> {
         .collect()
 }
 
+/// Why the settings make it work with a key and not with a Google plan.
+fn key(text: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let set = v["modelProvider"].as_str()? == "gemini";
+    set.then(|| "Antigravity is set to work with a key".into())
+}
+
 /// What the user's settings of the program say of who pays, and whether they
-/// let calls run unasked.
-fn settings(text: Option<&str>) -> (Billing, Option<String>, bool) {
-    let read = text.and_then(|t| serde_json::from_str::<Value>(t).ok());
-    let v = read.unwrap_or_default();
-    let allow = &v["permissions"]["allow"];
-    let unasked = allow.as_array().is_some_and(|a| !a.is_empty());
-    let (billing, why) = if v["modelProvider"] == "gemini" {
-        (Billing::Refused, "Antigravity is set to work with a key")
+/// ask before every call. No file: the program's own way, which asks.
+fn settings(text: Option<&str>) -> (Billing, Option<String>, Able) {
+    let v = match text.map(serde_json::from_str::<Value>) {
+        None => json!({}),
+        Some(Ok(v)) if v.is_object() => v,
+        Some(_) => {
+            let why = "Antigravity's settings cannot be read";
+            return (Billing::Unknown, Some(why.into()), Able::Unknown);
+        }
+    };
+    let asks = match &v["permissions"]["allow"] {
+        Value::Null => Able::Yes,
+        Value::Array(rules) if rules.is_empty() => Able::Yes,
+        _ => Able::No {
+            why: "rules in the user's settings let calls run unasked".into(),
+        },
+    };
+    let (billing, why) = if let Some(why) = text.and_then(key) {
+        return (Billing::Refused, Some(why), asks);
     } else {
         match v["useG1Credits"].as_bool() {
             Some(true) => (Billing::Refused, "credits go on after the plan's limit"),
-            Some(false) => return (Billing::Confirmed, None, unasked),
+            Some(false) => return (Billing::Confirmed, None, asks),
             None => (
                 Billing::Unknown,
                 "it is not set whether credits go on after the plan's limit",
             ),
         }
     };
-    (billing, Some(why.into()), unasked)
+    (billing, Some(why.into()), asks)
 }
 
-/// A look at the program. `text`: what is in the user's [`SETTINGS`].
+/// A look at the program. `text`: what is in the user's [`SETTINGS`]; `None`:
+/// there is no such file.
 pub fn look(env: &ProbeEnv, text: Option<&str>) -> Probe {
     let mut probe = Probe {
         can: can(),
@@ -683,11 +711,13 @@ pub fn look(env: &ProbeEnv, text: Option<&str>) -> Probe {
     if probe.support != Able::Yes {
         return probe;
     }
-    let (billing, why, unasked) = settings(text);
+    let (billing, why, asks) = settings(text);
     (probe.billing, probe.billing_why) = (billing, why);
-    if unasked {
-        let why = "rules in the user's settings let calls run unasked".into();
-        probe.can.0.insert(Ability::Approvals, Able::No { why });
+    probe.can.0.insert(Ability::Approvals, asks);
+    if let Some(why) = text.and_then(key) {
+        // Not even a person's message goes to a key.
+        probe.signed_in = Able::No { why };
+        return probe;
     }
     probe.signed_in = match run(&["login", "--status"]).map(|r| r.code) {
         Ok(Some(0)) => Able::Yes,

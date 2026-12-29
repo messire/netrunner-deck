@@ -31,6 +31,10 @@ pub const LEAST: [u64; 3] = [0, 180, 0];
 pub const FAULT: &str = "deck_fault";
 /// The field of the `system/init` row with the provider's own session id.
 pub const NATIVE: &str = "native";
+/// So many pages of 20 turns are read when a thread is opened again. A message
+/// that comes a second time is one of the last before the program ended.
+const PAGES: u32 = 5;
+const DOUBT: &str = "it is not known whether Codex has this message already: look at the conversation, and write it again if not";
 /// Keys in the environment would be billed by use: the program gets none.
 const KEYS: &[&str] = &["OPENAI_API_KEY", "CODEX_API_KEY", "CODEX_ACCESS_TOKEN"];
 
@@ -63,6 +67,8 @@ enum Want {
     Account,
     Models,
     Thread,
+    /// Older turns of a thread that is opened again: so many pages before.
+    Older(u32),
     Turn(String),
     Steer(String),
     Other,
@@ -117,8 +123,14 @@ pub struct Codex {
     given: Vec<(String, String)>,
     /// The messages the thread had when it was opened again.
     known: BTreeSet<String>,
+    /// Messages of which nobody knows whether the thread has them.
+    doubted: BTreeSet<String>,
     /// `turn/start` was written, its answer has not come.
     starting: bool,
+    /// The message of it, until the answer or the end of the turn.
+    first: Option<String>,
+    /// The turn before this one: what is still said of it is late.
+    over: Option<String>,
     turn: Option<String>,
     /// `system/init` was said for this turn: whoever reads it takes it for
     /// work that goes on.
@@ -686,10 +698,24 @@ impl Codex {
                 if let Some(model) = &self.model {
                     params["model"] = json!(model);
                 }
-                self.starting = true;
+                (self.starting, self.first) = (true, Some(id.clone()));
                 self.request(step, Want::Turn(id), "turn/start", params);
             }
         }
+    }
+
+    /// The messages of these turns are in the thread.
+    fn knows(&mut self, turns: &Value) {
+        let turns = turns.as_array().into_iter().flatten();
+        let items = turns.flat_map(|t| t["items"].as_array().into_iter().flatten());
+        let ids = items.filter_map(|i| i["clientId"].as_str());
+        self.known.extend(ids.map(str::to_string));
+    }
+
+    fn older(&mut self, step: &mut Step, cursor: &str, pages: u32) {
+        let params = json!({ "threadId": self.thread, "cursor": cursor, "limit": 20,
+            "sortDirection": "desc", "itemsView": "full" });
+        self.request(step, Want::Older(pages + 1), "thread/turns/list", params);
     }
 
     fn taken(&mut self, step: &mut Step, id: &str) {
@@ -754,7 +780,9 @@ impl Codex {
             row = v.to_string();
         }
         step.rows.push(row);
-        (self.turn, self.starting, self.no_steer, self.stop) = (None, false, false, false);
+        self.over = self.turn.take().or(self.over.take());
+        (self.starting, self.no_steer, self.stop) = (false, false, false);
+        self.first = None;
         (self.calls, self.said, self.error) = (0, None, None);
         self.said_init = false;
         self.words.clear();
@@ -813,16 +841,43 @@ impl Codex {
                 if let Err(refusal) = ours(ok, self.sandbox) {
                     return self.stop(step, refusal, None);
                 }
-                let id = text_of(&ok["thread"], "id").to_string();
-                let turns = ok["thread"]["turns"].as_array().into_iter().flatten();
-                let items = turns.flat_map(|t| t["items"].as_array().into_iter().flatten());
-                self.known = items
-                    .filter_map(|i| i["clientId"].as_str())
-                    .map(str::to_string)
-                    .collect();
+                self.thread = Some(text_of(&ok["thread"], "id").to_string());
                 self.rows.model = text_of(ok, "model").to_string();
-                (self.thread, self.open) = (Some(id), true);
-                self.pump(step);
+                self.knows(&ok["thread"]["turns"]);
+                match ok["turnsBackwardsCursor"].as_str() {
+                    Some(cursor) => self.older(step, cursor, 0),
+                    None => {
+                        self.open = true;
+                        self.pump(step);
+                    }
+                }
+            }
+            Want::Older(_) if failed || !ok["data"].is_array() => {
+                // Sent again it might be done twice; not echoed, it is nobody's.
+                self.doubted = self.queue.drain(..).map(|(id, _)| id).collect();
+                if !self.doubted.is_empty() {
+                    let text = DOUBT.to_string();
+                    self.end(step, Outcome::Lost, Some(Fault::Lost), text, None);
+                }
+                self.open = true;
+            }
+            Want::Older(pages) => {
+                self.knows(&ok["data"]);
+                match ok["nextCursor"].as_str() {
+                    Some(cursor) if pages < PAGES => self.older(step, cursor, pages),
+                    _ => {
+                        self.open = true;
+                        self.pump(step);
+                    }
+                }
+            }
+            // Its turn is over, and the message was echoed there.
+            Want::Turn(id) if self.first.as_ref() != Some(&id) => {
+                let turn = &ok["turn"]["id"];
+                if self.stopped.is_some() && turn.is_string() {
+                    let params = json!({ "threadId": self.thread, "turnId": turn });
+                    self.request(step, Want::Other, "turn/interrupt", params);
+                }
             }
             Want::Turn(id) if failed => {
                 self.taken(step, &id);
@@ -834,8 +889,8 @@ impl Codex {
                 self.pump(step);
             }
             Want::Turn(id) => {
+                self.first = None;
                 self.taken(step, &id);
-                // It may be over already: then its end was read before this.
                 if self.starting {
                     self.began(step, text_of(&ok["turn"], "id"));
                 }
@@ -850,7 +905,15 @@ impl Codex {
                 self.no_steer = self.turn.is_some();
                 self.pump(step);
             }
-            Want::Steer(id) => self.taken(step, &id),
+            Want::Steer(id) if self.busy() && self.said_init => self.taken(step, &id),
+            Want::Steer(id) => {
+                // Taken by the turn that is over: no other follows for it.
+                if let Some(at) = self.given.iter().position(|(g, _)| *g == id) {
+                    let (id, row) = self.given.remove(at);
+                    step.rows.extend(self.rows.known(&id, &row));
+                    self.known.insert(id);
+                }
+            }
             Want::Other => {}
         }
     }
@@ -874,6 +937,8 @@ impl Codex {
             return;
         }
         match method {
+            "turn/started" | "turn/completed"
+                if self.over.is_some() && self.over.as_deref() == p["turn"]["id"].as_str() => {}
             "turn/started" if self.stopped.is_none() => self.began(step, text_of(&p["turn"], "id")),
             "item/autoApprovalReview/started" => {
                 self.interrupt(step);
@@ -905,6 +970,13 @@ impl Codex {
             "error" if p["willRetry"] != true => self.error = Some(self.why(&p["error"])),
             "turn/completed" if self.busy() => {
                 let turn = &p["turn"];
+                // Over before the answer to its start: the message comes first.
+                if let Some(id) = self.first.take() {
+                    self.taken(step, &id);
+                }
+                if self.turn.is_none() {
+                    self.turn = turn["id"].as_str().map(str::to_string);
+                }
                 let (outcome, fault, text) = match text_of(turn, "status") {
                     "completed" => (Outcome::Completed, None, self.last_words(turn)),
                     "interrupted" => (Outcome::Interrupted, None, "interrupted".into()),
@@ -1145,6 +1217,13 @@ fn ours(reply: &Value, sandbox: &str) -> Result<(), Refusal> {
     if who != Some("user") {
         return Err(not_ours(who.unwrap_or("nobody knows whom")));
     }
+    // The user's settings may name another one, which is not the plan's.
+    if reply["modelProvider"] != "openai" {
+        return Err(Refusal {
+            code: RefusalCode::Billing,
+            message: "Codex works with another provider here than the ChatGPT plan".into(),
+        });
+    }
     if reply["approvalPolicy"] != "untrusted" {
         return Err(protocol("Codex does not ask before its calls".into()));
     }
@@ -1185,8 +1264,9 @@ fn input(row: &str) -> Value {
         .collect()
 }
 
-/// A look at one account's program: what it is, and its limits as they stand.
-pub fn look(env: &ProbeEnv) -> (Probe, Limits) {
+/// A look at one account's program: what it is, and its limits as they stand;
+/// `None`: it did not say, which is no news about them.
+pub fn look(env: &ProbeEnv) -> (Probe, Option<Limits>) {
     let mut probe = Probe {
         can: can(),
         at_ms: env.now_ms,
@@ -1199,14 +1279,14 @@ pub fn look(env: &ProbeEnv) -> (Probe, Limits) {
         within_ms: 20_000,
     };
     let Ok(said) = (env.run)(&ask(&["--version"], vec![], 0)) else {
-        return (probe, Limits::default());
+        return (probe, None);
     };
     probe.installed = true;
     probe.version = super::numbers(&said.out).map(|[a, b, c]| format!("{a}.{b}.{c}"));
     probe.support = tried(probe.version.as_deref(), LEAST);
     // Without a slot there is no account to look at, and ~/.codex is the user's.
     if probe.support != Able::Yes || env.home.is_none() {
-        return (probe, Limits::default());
+        return (probe, None);
     }
     let line = |id: u64, method: &str, params| {
         json!({ "id": id, "method": method, "params": params }).to_string()
@@ -1219,7 +1299,7 @@ pub fn look(env: &ProbeEnv) -> (Probe, Limits) {
         line(4, "account/rateLimits/read", json!({})),
     ];
     let Ok(ran) = (env.run)(&ask(&["app-server"], lines, 4)) else {
-        return (probe, Limits::default());
+        return (probe, None);
     };
     let replies: Vec<Value> = ran
         .out
@@ -1240,20 +1320,23 @@ pub fn look(env: &ProbeEnv) -> (Probe, Limits) {
                 probe.billing_why = Some(no.message.clone());
             }
             probe.signed_in = Able::No { why: no.message };
-            return (probe, Limits::default());
+            return (probe, None);
         }
-        None => return (probe, Limits::default()),
+        None => return (probe, None),
     }
     probe.login = reply(2)
         .and_then(|r| r["account"]["email"].as_str())
         .map(str::to_string);
     probe.models = reply(3).map(models_of).unwrap_or_default();
-    let mut limits = Limits::default();
-    if let Some(all) = reply(4) {
-        limits.take(&all["rateLimits"]);
-    }
-    probe.limit = limits.limit();
-    (probe.billing, probe.billing_why) = limits.billing();
+    let snapshot = reply(4).map(|all| &all["rateLimits"]);
+    let limits = snapshot.filter(|s| s.is_object()).map(|s| {
+        let mut limits = Limits::default();
+        limits.take(s);
+        limits
+    });
+    let shown = limits.clone().unwrap_or_default();
+    probe.limit = shown.limit();
+    (probe.billing, probe.billing_why) = shown.billing();
     (probe, limits)
 }
 
@@ -1320,6 +1403,9 @@ impl Adapter for Codex {
             Op::Say { id, row } => {
                 if let Some(why) = &self.stopped {
                     return Err(why.clone());
+                }
+                if self.doubted.contains(id) {
+                    return Err(protocol(DOUBT.into()));
                 }
                 self.queue.push_back((id.clone(), row.clone()));
                 self.pump(&mut step);
