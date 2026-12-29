@@ -15,7 +15,7 @@
     "permissions": { "network": true, "actions": [{ "kind": "test.write", "target": "acme/app" }] },
     "config": { "url": "@URL", "feed": "report" } },
   "queue": { "contract": 2, "name": "Night work", "goal": "Every task is done", "life": { "kind": "persistent" },
-    "trigger": { "kind": "event" }, "queue": { "active": 3 },
+    "trigger": { "kind": "interval", "every_s": 60 }, "queue": { "active": 3 },
     "work": { "agent": { "prompt": "Do the task.", "workspace": "@FOLDER" } }, "retry": { "attempts": 5, "backoff_s": 10 } },
   "old-watch": { "contract": 1, "name": "Watch", "about": "Watches acme/app",
     "trigger": { "kind": "interval", "every_s": 10 },
