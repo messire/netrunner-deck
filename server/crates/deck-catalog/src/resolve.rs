@@ -117,7 +117,15 @@ pub fn assign(
     if item.state == State::Archived {
         return Err(Error::Invalid(format!("the role {id} is archived")));
     }
-    let resolved = resolved(all, id, 0).map_err(|e| match e {
+    // While none counts, the last one is there for the task it was made in.
+    let own = item.active == 0
+        && item.last > 0
+        && all
+            .version(Kind::Role, id, item.last)?
+            .origin
+            .usable_in(task);
+    let n = if own { item.last } else { item.active };
+    let resolved = resolved(all, id, n).map_err(|e| match e {
         Error::Missing => Error::Invalid(format!("no version of the role {id} counts yet")),
         e => e,
     })?;
@@ -129,7 +137,7 @@ pub fn assign(
     let names = resolved.parents.iter().filter_map(|p| p.split_once('@'));
     for name in std::iter::once(id).chain(names.map(|(up, _)| up)) {
         let item = all.get(Kind::Role, name)?;
-        let version = all.version(Kind::Role, name, 0)?;
+        let version = all.version(Kind::Role, name, if name == id { n } else { 0 })?;
         if !item.taken.contains(&version.n) && !version.origin.usable_in(task) {
             return Err(Error::Invalid(format!(
                 "the role {name} was not made by the user: until they take it, it is for the task that made it"

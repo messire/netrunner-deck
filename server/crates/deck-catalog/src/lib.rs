@@ -12,6 +12,7 @@ pub mod resolve;
 pub mod store;
 #[cfg(test)]
 mod tests;
+pub mod words;
 
 pub use disk::Disk;
 pub use item::{Body, Item, Kind, Learned, Limits, Origin, Resolved, Role, State, Version};

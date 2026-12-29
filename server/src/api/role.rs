@@ -1,11 +1,85 @@
-//! `deck.role.*`: the roles of the catalogue (ADR 0018).
+//! `deck.role.*`: the roles of the catalogue (ADR 0018), for the user in Deck
+//! and for agents; what they do is in `deck_catalog::ops`. Off until
+//! `orchestra.json` says `"tasks": true`.
 //! The methods are in `deck_work::api`, a sample of each reply in
 //! `server/fixtures/orch`.
 
+use std::sync::OnceLock;
+
+use deck_catalog::ops::By;
+use deck_catalog::{builtin, Disk};
+use deck_work::task::{read_mark, Task};
 use serde_json::Value;
 
+use super::machine::now_ms;
 use super::opt_in::{unknown, Refused};
 
-pub(crate) fn answer(method: &str, _params: &Value) -> Result<Value, Refused> {
-    Err(unknown("deck.role.", method))
+pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
+    if !switched_on() {
+        return Err(unknown("deck.role.", method));
+    }
+    let used_by = |role: &str| {
+        let tasks = open_tasks().into_iter();
+        let tasks = tasks.filter(|t| {
+            let attempt = t.attempt.as_ref();
+            attempt.is_some_and(|a| a.role.as_ref().is_some_and(|r| r.id == role))
+        });
+        tasks.map(|t| t.id).collect()
+    };
+    let by = by(params);
+    let reply = deck_catalog::ops::call(catalogue(), method, params, &by, &used_by, now_ms());
+    match reply {
+        None => Err(unknown("deck.role.", method)),
+        Some(r) => r.map_err(|e| (e.code(), e.to_string())),
+    }
+}
+
+/// Are tasks, and with them roles and the index, switched on?
+pub(crate) fn switched_on() -> bool {
+    let path = crate::config::config_dir().join("orchestra.json");
+    deck_work::tasks_on(std::fs::read_to_string(path).ok().as_deref())
+}
+
+/// The catalogue of this user, with the roles this build brings along.
+pub(crate) fn catalogue() -> &'static Disk {
+    static ALL: OnceLock<Disk> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let all = Disk::new(crate::config::config_dir().join("catalog"));
+        if let Err(err) = builtin::install(&all, now_ms()) {
+            tracing::warn!(%err, "the roles of this build are not in the catalogue");
+        }
+        all
+    })
+}
+
+/// The caller's pane and mark come with every request of an agent; without
+/// them it is the user, in Deck.
+pub(crate) fn by(params: &Value) -> By {
+    let agent = ["pane", "mark"].iter().any(|k| params[k].is_string());
+    match agent {
+        false => By::User,
+        true => By::Agent(task_of(params).map(|t| t.id)),
+    }
+}
+
+/// The open task whose attempt the caller is.
+pub(crate) fn task_of(params: &Value) -> Option<Task> {
+    let mark = params["mark"].as_str().and_then(read_mark);
+    let pane = params["pane"].as_str().filter(|p| !p.is_empty());
+    open_tasks()
+        .into_iter()
+        .find(|t| match (&mark, &t.attempt) {
+            (Some((_, _, token)), _) => t.current(token),
+            (None, Some(a)) => a.ended_ms.is_none() && pane == Some(a.pane.as_str()),
+            _ => false,
+        })
+}
+
+/// The tasks that are not over, from their files.
+fn open_tasks() -> Vec<Task> {
+    let dir = std::fs::read_dir(crate::session::data_dir().join("tasks"));
+    let files = dir.into_iter().flatten().flatten().map(|e| e.path());
+    let files = files.filter(|p| p.extension().is_some_and(|x| x == "json"));
+    let tasks = files.filter_map(|p| serde_json::from_slice(&std::fs::read(p).ok()?).ok());
+    tasks.filter(|t: &Task| !t.at.over()).collect()
 }

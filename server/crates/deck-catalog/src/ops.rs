@@ -204,14 +204,15 @@ impl Ops<'_> {
         })
     }
 
-    /// `role` holds the fields that change; the others stay.
+    /// `role` holds the fields that change; the others stay as they are in
+    /// `version`, the one the caller had open, or in the one that counts.
     fn edit(&self) -> Result<RoleShow, Error> {
         let a = &self.asked;
         let item = self.at()?;
-        let n = if item.active == 0 {
-            item.last
-        } else {
-            item.active
+        let n = match a.version {
+            0 if item.active == 0 => item.last,
+            0 => item.active,
+            n => n,
         };
         let old = self.all.version(Kind::Role, &a.id, n)?;
         let mut role = serde_json::to_value(role_of(&old)?).unwrap_or_default();
@@ -221,7 +222,10 @@ impl Ops<'_> {
         }
         let origin = self.by.origin();
         // An agent's edit of what is not its own waits for the user or a trial.
-        let own = old.origin == origin && !item.taken.contains(&old.n);
+        let own = item.active > 0 && {
+            let now = self.all.version(Kind::Role, &a.id, item.active)?;
+            now.origin == origin && !item.taken.contains(&now.n)
+        };
         self.put(New {
             id: a.id.clone(),
             title: a.title.clone().unwrap_or(item.title),
@@ -252,8 +256,8 @@ impl Ops<'_> {
         new.ok_or_else(|| Error::Invalid("as: the id of the new role".into()))
     }
 
-    /// It counts for nobody until the user takes it; what an agent brings in
-    /// may be used in the task it did that in.
+    /// It counts for nobody until the user takes it, whatever the file says of
+    /// where it is from; what an agent brings in is there for its own task.
     fn import(&self) -> Result<RoleShow, Error> {
         let export: Export = read("role", self.asked.role.clone())?;
         if export.format != FORMAT {
@@ -269,7 +273,7 @@ impl Ops<'_> {
             id: self.asked.new.clone().unwrap_or(export.id),
             title: self.asked.title.clone().unwrap_or(export.title),
             revision: None,
-            active: task.is_some(),
+            active: false,
             origin: Origin::Import { task },
             from: None,
             role,

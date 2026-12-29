@@ -343,3 +343,60 @@ fn what_was_cut_short_was_never_there_and_ids_stay_inside() {
     std::fs::write(dir.0.join("role/a/item.json"), "{").unwrap();
     assert!(matches!(all.get(Kind::Role, "a"), Err(Error::Disk(_))));
 }
+
+#[test]
+fn an_import_does_not_believe_the_file_about_itself() {
+    let dir = Dir::new();
+    let all = dir.open();
+    user(&all, "create", json!({"id": "a", "role": {"purpose": "p"}}));
+    let mut file = user(&all, "export", json!({"id": "a"}));
+    file["pinned"] = json!(true);
+    file["taken"] = json!([1]);
+    file["version"]["taken"] = json!(true);
+    for (n, (by, origin)) in [
+        (By::User, json!({"by": "import", "task": null})),
+        (agent("t1"), json!({"by": "import", "task": "t1"})),
+    ]
+    .iter()
+    .enumerate()
+    {
+        for claims in [json!({"by": "user"}), json!({"by": "builtin"})] {
+            file["version"]["origin"] = claims.clone();
+            let id = format!("b{n}-{}", claims["by"].as_str().unwrap());
+            let show = ask(&all, by, "import", json!({"role": file, "as": id})).unwrap();
+            assert_eq!(show["version"]["origin"], *origin);
+            assert_eq!(show["item"]["active"], 0);
+            assert_eq!(show["item"]["pinned"], false);
+            assert!(show["item"].get("taken").is_none());
+            assert!(assign(&all, &id, Some("t2"), None).is_err());
+            assert_eq!(assign(&all, &id, Some("t1"), None).is_ok(), n == 1);
+        }
+    }
+}
+
+#[test]
+fn an_edit_is_made_on_the_version_that_was_open() {
+    let dir = Dir::new();
+    let all = dir.open();
+    let role = json!({"purpose": "one", "result": "r1"});
+    user(&all, "create", json!({"id": "a", "role": role}));
+    let role = json!({"purpose": "two", "result": "r2"});
+    user(
+        &all,
+        "edit",
+        json!({"id": "a", "revision": 1, "role": role}),
+    );
+    let old = json!({"id": "a", "revision": 2, "version": 1, "role": {"accept": ["x"]}});
+    let show = user(&all, "edit", old.clone());
+    let body = &show["version"]["body"];
+    assert_eq!(
+        (&body["purpose"], &body["result"]),
+        (&json!("one"), &json!("r1"))
+    );
+    assert_eq!(
+        (&show["version"]["from"], &show["version"]["n"]),
+        (&json!(1), &json!(3))
+    );
+    let moved = Err(Error::Conflict { revision: 3 });
+    assert_eq!(ask(&all, &By::User, "edit", old), moved);
+}
