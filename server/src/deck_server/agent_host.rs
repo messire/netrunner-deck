@@ -1960,6 +1960,9 @@ mod tests {
     use super::*;
     use deck_work::policy::{Decision, Questions, What};
 
+    /// A message's id is a uuid, or it gets another.
+    const M1: &str = "00000000-0000-4000-8000-000000000001";
+
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }
@@ -2188,10 +2191,14 @@ mod tests {
         assert_eq!(h.provider_of("another"), CLAUDE);
 
         // What it cannot do is said, and nothing is kept for it.
-        let edit = json!({ "at": "u", "text": "x", "uuid": "m-0" });
+        let edit =
+            json!({ "at": "u", "text": "x", "uuid": "00000000-0000-4000-8000-000000000000" });
         h.apply(Op::from_request("rewind", &edit).unwrap());
         let last = events(&h).pop().unwrap();
-        assert_eq!(last["dropped"], json!(["m-0"]));
+        assert_eq!(
+            last["dropped"],
+            json!(["00000000-0000-4000-8000-000000000000"])
+        );
         let why = "the demo keeps no history";
         assert!(last["detail"].as_str().unwrap().contains(why));
         h.apply(Op::from_request("set", &json!({ "permission_mode": "plan" })).unwrap());
@@ -2202,10 +2209,10 @@ mod tests {
             .contains("permission modes"));
 
         // A message is kept until it is taken, and a call is asked about.
-        h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": "m-1" })).unwrap());
+        h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": M1 })).unwrap());
         assert_eq!(h.sends().len(), 1);
-        turn(&h, "m-1");
-        hears(&h, r#"{"taken":"m-1"}"#);
+        turn(&h, M1);
+        hears(&h, &json!({ "taken": M1 }).to_string());
         assert!(h.sends().is_empty());
         assert!(!h.idle() && h.takes(false));
         let step = h
@@ -2293,7 +2300,7 @@ mod tests {
     fn what_may_not_go_out_is_kept_and_no_program_starts() {
         let dir = test_dir("closed");
         let send = |h: &Host| {
-            h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": "m-1" })).unwrap())
+            h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": M1 })).unwrap())
         };
         let closed = Closed::default();
         let h = demo_under(&dir, Box::new(closed.clone()));
@@ -2312,11 +2319,7 @@ mod tests {
             .unwrap()
             .contains("not this account"));
         // The next host is given it, and asks for itself.
-        assert!(h
-            .left(false)
-            .messages
-            .iter()
-            .all(|m| m.held && m.id == "m-1"));
+        assert!(h.left(false).messages.iter().all(|m| m.held && m.id == M1));
         closed.0.store(false, Ordering::Relaxed);
         assert_eq!(h.may_start(), Some(false));
         assert!(!h.is_withheld() && h.left(false).messages.iter().all(|m| !m.held));
