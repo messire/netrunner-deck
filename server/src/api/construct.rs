@@ -241,6 +241,10 @@ impl Host for Server {
         crate::api::agent::children_of(bot)
     }
 
+    fn open_tasks(&self) -> Option<std::collections::HashSet<String>> {
+        crate::api::task::open_ids()
+    }
+
     fn sessions(&self, bot: &str) -> Vec<Session> {
         let open = crate::api::agent::sessions_of_bot(bot);
         if open.is_empty() {
@@ -318,7 +322,7 @@ impl Host for Server {
 
 /// A request to this server's own socket, as `work close` makes it: panes are
 /// the main loop's.
-fn ask_self(method: &str, params: Value) -> Result<Value, String> {
+pub(crate) fn ask_self(method: &str, params: Value) -> Result<Value, String> {
     let line = json!({ "id": "deck-construct", "method": method, "params": params }).to_string();
     let reply = crate::send_line(&line).ok_or("the server does not answer")?;
     let reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
