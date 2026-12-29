@@ -147,6 +147,8 @@ pub(crate) fn saved() {
     if !is_on() {
         return;
     }
+    // What they told is on disk before they go.
+    crate::api::orchestra::flush();
     let begun = Instant::now();
     let mut now = stop();
     now.saved = true;

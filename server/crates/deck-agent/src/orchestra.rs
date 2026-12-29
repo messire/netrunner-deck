@@ -686,6 +686,14 @@ impl State {
         Some((id, out))
     }
 
+    /// This signal was never given to a host.
+    pub fn not_sent(&mut self, owner: &str, id: &str) {
+        let signal = |e: &&mut Event| e.owner == owner && e.signal.as_deref() == Some(id);
+        for e in self.events.iter_mut().filter(signal) {
+            (e.sent_ms, e.kept) = (None, false);
+        }
+    }
+
     /// The host of `owner` has these signals no more (`None`: it is another
     /// one): they are sent again. Returns those there are.
     pub fn signals_lost(&mut self, owner: &str, ids: Option<&[String]>) -> Vec<String> {
@@ -1285,6 +1293,18 @@ mod tests {
         assert!(!s.has_open_event("a"));
         assert_eq!(s.events[0].stage, Stage::Processed);
         assert_eq!(s.events[2].stage, Stage::Recorded);
+    }
+
+    #[test]
+    fn a_signal_that_was_never_sent_is_due_at_once() {
+        let mut s = State::default();
+        s.record(ev("a/e/1", "a", "m", Kind::Completed, 0));
+        let (id, _) = s.take_due("m", 10, true).unwrap();
+        s.not_sent("other", &id);
+        assert!(s.owners_due(20).is_empty());
+        s.not_sent("m", &id);
+        assert!(s.due_again("m", 20).is_empty(), "nothing to look for");
+        assert_eq!(s.take_due("m", 20, true).unwrap().0, id);
     }
 
     #[test]

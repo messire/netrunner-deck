@@ -19,6 +19,7 @@
 pub mod attach;
 pub mod chat;
 pub mod courier;
+pub mod disk;
 pub mod echoes;
 pub mod fates;
 pub mod guard;
