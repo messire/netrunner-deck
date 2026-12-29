@@ -70,6 +70,25 @@ struct Watched {
     /// `None`: asked of the server; `Some(path)`: a local file (maybe not there yet).
     file: Option<Option<PathBuf>>,
     len: u64,
+    /// The length the view was told of last.
+    told: Option<u64>,
+}
+
+impl Watched {
+    /// It is `len` long now. Whether the view has to read: it grew since the
+    /// last look, or is not what the view's last read found (`shown`). The
+    /// first look alone cannot tell what was written before it.
+    fn look(&mut self, len: u64, shown: Option<u64>) -> bool {
+        let grew = self.len != UNKNOWN_LEN && self.len != len;
+        // (Told once for a length: a read that finds another one each time
+        // would go on for ever.)
+        let missed = shown.is_some_and(|shown| shown != len) && self.told != Some(len);
+        self.len = len;
+        if grew || missed {
+            self.told = Some(len);
+        }
+        grew || missed
+    }
 }
 
 /// What a server lacks of `deck.transcript.*`.
@@ -87,7 +106,7 @@ pub struct Watch {
     /// Servers that answered `deck.transcript.*` with "unknown method", and when.
     lacks: Mutex<HashMap<String, (Lacks, Instant)>>,
     reads: Reads,
-    unasked: Unasked,
+    shown: Shown,
 }
 
 /// Which conversation a read is of: its server and its id.
@@ -116,23 +135,25 @@ impl Reads {
     }
 }
 
-/// The chat that was last shown from Deck's copy, and where that ended. The
-/// first look at its transcript compares with this: nothing else would tell
-/// the view what was written before that look.
+/// How long the transcript was that the view read last, from the server or
+/// from Deck's copy. The next look compares with this: what was written
+/// between that read and the first look would else never be told.
 #[derive(Default)]
-struct Unasked(Mutex<Option<(Of, u64)>>);
+struct Shown(Mutex<Option<(Of, u64)>>);
 
-impl Unasked {
-    fn note(&self, server: Option<&str>, id: &str, end: u64) {
-        let of = (server.unwrap_or("").to_string(), id.to_string());
-        *lock(&self.0) = Some((of, end));
+impl Shown {
+    fn note(&self, server: Option<&str>, chunk: &Chunk) {
+        let of = (server.unwrap_or("").to_string(), chunk.session_id.clone());
+        // (The copy does not know how long the file is.)
+        let len = if chunk.stale { chunk.end } else { chunk.len };
+        *lock(&self.0) = Some((of, len));
     }
 
-    /// Whether a transcript that is `len` long now is not what was shown. Once.
-    fn differs(&self, server: Option<&str>, id: &str, len: u64) -> bool {
+    /// Of this transcript, once.
+    fn take(&self, server: Option<&str>, id: &str) -> Option<u64> {
         let mut noted = lock(&self.0);
         let of_it = noted.take_if(|(of, _)| of.0 == server.unwrap_or("") && of.1 == id);
-        of_it.is_some_and(|(_, end)| end != len)
+        of_it.map(|(_, len)| len)
     }
 }
 
@@ -213,10 +234,7 @@ pub fn read_on(
             None => cache::tail(copy, session_id, tail.unwrap_or(u64::MAX), fetch),
         },
     )?;
-    if chunk.stale {
-        let watch = app.state::<Watch>();
-        watch.unasked.note(server, session_id, chunk.end);
-    }
+    app.state::<Watch>().shown.note(server, &chunk);
     Ok(chunk)
 }
 
@@ -576,6 +594,7 @@ pub fn watch(
                 id,
                 file,
                 len,
+                told: None,
             })
         }
     };
@@ -620,19 +639,10 @@ fn poll_once(app: &AppHandle, server_polled: &mut Instant) -> Option<(String, u6
         if path.is_none() {
             *path = find_transcript(&w.id);
         }
-        let len = path
-            .as_ref()
-            .and_then(|p| std::fs::metadata(p).ok())
-            .map(|m| m.len())
-            .unwrap_or(w.len);
         // (Without a file nothing can be said of what was shown.)
-        let unasked = &state.unasked;
-        let differs = path.is_some() && unasked.differs(w.server.as_deref(), &w.id, len);
-        if len == w.len && !differs {
-            return None;
-        }
-        w.len = len;
-        return Some((w.id.clone(), len));
+        let len = std::fs::metadata(path.as_ref()?).ok()?.len();
+        let shown = state.shown.take(w.server.as_deref(), &w.id);
+        return w.look(len, shown).then(|| (w.id.clone(), len));
     }
     if server_polled.elapsed() < SERVER_POLL {
         return None;
@@ -656,10 +666,8 @@ fn poll_once(app: &AppHandle, server_polled: &mut Instant) -> Option<(String, u6
         }
         Err(_) => return None,
     };
-    let differs = state.unasked.differs(server.as_deref(), &id, len);
-    let grew = differs || (w.len != UNKNOWN_LEN && w.len != len);
-    w.len = len;
-    grew.then_some((id, len))
+    let shown = state.shown.take(server.as_deref(), &id);
+    w.look(len, shown).then_some((id, len))
 }
 
 #[cfg(test)]
@@ -713,19 +721,69 @@ mod tests {
         assert!(!reads.of(None, "a").is_cancelled());
     }
 
-    /// Whichever comes first, the look or the copy.
+    fn watched() -> Watched {
+        Watched {
+            server: None,
+            id: "a".into(),
+            file: None,
+            len: UNKNOWN_LEN,
+            told: None,
+        }
+    }
+
+    fn read_to(id: &str, end: u64, len: u64, stale: bool) -> Chunk {
+        Chunk {
+            session_id: id.into(),
+            path: String::new(),
+            start: 0,
+            end,
+            len,
+            more: false,
+            reset: false,
+            stale,
+            lines: Vec::new(),
+        }
+    }
+
     #[test]
-    fn what_came_after_the_copy_is_told_once() {
-        let unasked = Unasked::default();
-        assert!(!unasked.differs(None, "a", 900));
-        unasked.note(None, "a", 700);
+    fn a_read_is_noted_for_its_own_transcript_once() {
+        let shown = Shown::default();
+        shown.note(None, &read_to("a", 700, 700, true));
         // Another chat, or the same id elsewhere.
-        assert!(!unasked.differs(None, "b", 900));
-        assert!(!unasked.differs(Some("node"), "a", 900));
-        assert!(unasked.differs(None, "a", 900));
-        assert!(!unasked.differs(None, "a", 900));
-        unasked.note(None, "a", 900);
-        assert!(!unasked.differs(None, "a", 900));
+        assert_eq!(shown.take(None, "b"), None);
+        assert_eq!(shown.take(Some("node"), "a"), None);
+        assert_eq!(shown.take(None, "a"), Some(700));
+        assert_eq!(shown.take(None, "a"), None);
+        // A line that is still being written is not news, its end is.
+        shown.note(None, &read_to("a", 700, 730, false));
+        assert_eq!(shown.take(None, "a"), Some(730));
+    }
+
+    /// The answer is written after the view's read and before the first look:
+    /// whichever of the two comes back first, the view is told.
+    #[test]
+    fn what_was_written_before_the_first_look_is_told_once() {
+        let mut read_first = watched();
+        assert!(read_first.look(900, Some(700)));
+        assert!(!read_first.look(900, Some(900)));
+        assert!(!read_first.look(900, None));
+        assert!(read_first.look(950, None));
+
+        let mut look_first = watched();
+        assert!(!look_first.look(900, None));
+        assert!(look_first.look(900, Some(700)));
+        assert!(!look_first.look(900, Some(900)));
+
+        let mut nothing_new = watched();
+        assert!(!nothing_new.look(700, Some(700)));
+    }
+
+    #[test]
+    fn a_read_that_never_agrees_is_not_asked_for_again_and_again() {
+        let mut w = watched();
+        assert!(w.look(900, Some(700)));
+        assert!(!w.look(900, Some(700)));
+        assert!(w.look(901, Some(700)));
     }
 
     #[test]
