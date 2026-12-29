@@ -2000,9 +2000,12 @@ impl TerminalState {
         let other_authority = self.hook_authority.as_ref().is_some_and(|authority| {
             authority.source != resume.source || authority.agent_label != resume.agent
         });
-        let other_process = self
-            .detected_agent
-            .is_some_and(|agent| crate::detect::agent_label(agent) != resume.agent);
+        // (The host of a deck-server agent runs `claude` below it.)
+        let other_process = self.detected_agent.is_some_and(|agent| {
+            crate::detect::agent_label(agent) != resume.agent
+                && !(agent == Agent::Claude
+                    && crate::agent_resume::is_deck_agent_source(&resume.source, &resume.agent))
+        });
         if other_authority || other_process {
             self.set_reported_resume(None);
         }

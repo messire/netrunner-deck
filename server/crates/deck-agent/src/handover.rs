@@ -102,6 +102,24 @@ pub fn cut_result(session: &str, why: &str) -> Value {
         "result": format!("deck-server was restarted and cut this turn off. It does not go on by itself: {why}.") })
 }
 
+/// What starts a pane again when its server does. The model and the mode are in
+/// it for a server that is older than the file above, and for one that was
+/// killed.
+pub fn resume_argv(session: &str, (model, mode): (Option<String>, Option<String>)) -> Vec<String> {
+    let mut argv = ["deck-server", "agent", "--resume", session]
+        .map(String::from)
+        .to_vec();
+    // (The server refuses a command with one of these.)
+    let bad = |c: char| c.is_control() || c == '\'';
+    if let Some(model) = model.filter(|m| !m.is_empty() && !m.contains(bad)) {
+        argv.extend(["--model".to_string(), model]);
+    }
+    if let Some(mode) = mode.filter(|m| proto::set_permission_mode("check", m).is_ok()) {
+        argv.extend(["--permission-mode".to_string(), mode]);
+    }
+    argv
+}
+
 /// The message that goes on with a turn cut for the `cuts`th time in a row.
 pub fn go_on(id: &str, text: &str, cuts: u32) -> Message {
     Message {
@@ -672,6 +690,38 @@ mod tests {
         l.order(&order("send", json!({ "text": "two" })));
         assert_eq!(l.messages.len(), 1);
         assert_eq!(l.opens(Some("s"), 5), Some("other"));
+    }
+
+    #[test]
+    fn a_pane_comes_back_with_its_model_and_mode_under_an_older_server_too() {
+        let argv = |model: Option<&str>, mode: Option<&str>| {
+            resume_argv("sid", (model.map(String::from), mode.map(String::from))).join(" ")
+        };
+        let plain = "deck-server agent --resume sid";
+        assert_eq!(argv(None, None), plain);
+        assert_eq!(
+            argv(Some("opus[1m]"), Some("plan")),
+            format!("{plain} --model opus[1m] --permission-mode plan")
+        );
+        // The server would refuse the first, and no host start with the second.
+        assert_eq!(argv(Some("it's"), Some("no such")), plain);
+    }
+
+    #[test]
+    fn an_interrupt_no_host_read_is_for_what_was_sent_before_it() {
+        let order =
+            |method: &str, params: Value| Order::new(&Op::from_request(method, &params).unwrap());
+        let stopped = |l: &Left| l.messages.iter().map(|m| m.stopped).collect::<Vec<_>>();
+        let mut l = left("s", &["kept"]);
+        l.order(&order("send", json!({ "text": "one" })));
+        l.order(&order("interrupt", json!({})));
+        l.order(&order("send", json!({ "text": "two" })));
+        assert_eq!(stopped(&l), [true, true, false]);
+        // A turn ran: that one only.
+        let mut l = left("s", &["kept"]);
+        l.messages.insert(0, go_on("g", "go", 1));
+        l.order(&order("interrupt", json!({})));
+        assert_eq!(stopped(&l), [true, false]);
     }
 
     #[test]

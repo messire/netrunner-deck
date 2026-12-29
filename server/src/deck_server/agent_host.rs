@@ -199,6 +199,8 @@ impl Host {
             self.going_on().1 = 0;
         }
         let line = deck_agent::event_line(seq, &msg);
+        // The pane's command to come back names them.
+        let set = (msg["type"] == "deck_settings").then(|| s.tracker.status());
         if let Some(out) = s.out.as_mut() {
             if write_line(out, &line).is_ok() {
                 s.sent = seq;
@@ -207,8 +209,10 @@ impl Host {
             }
         }
         drop(s);
-        if let Some(status) = changed {
+        if let Some(status) = changed.or(set) {
             let _ = self.reports.send(status);
+        }
+        if let Some(status) = changed {
             if self.retired.load(Ordering::Relaxed) {
                 return;
             }
@@ -975,7 +979,8 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
         // that there is nothing to archive or resume.
         if host.used.load(Ordering::Relaxed) {
             params["agent_session_id"] = json!(session);
-            params["resume_argv"] = json!(["deck-server", "agent", "--resume", session]);
+            let argv = handover::resume_argv(&session, host.current_settings());
+            params["resume_argv"] = json!(argv);
         }
         let request = json!({
             "id": format!("deck-agent:report:{}", now_ns()),
