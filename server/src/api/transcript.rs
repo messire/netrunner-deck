@@ -87,7 +87,7 @@ fn looks_like_session_id(s: &str) -> bool {
 /// Claude Code's projects folder: under `CLAUDE_CONFIG_DIR` if set, else in
 /// the user's home. On Windows the home is `USERPROFILE` (a server started
 /// by Windows has no `HOME`; one started from Git Bash has both).
-fn projects_dir() -> Option<PathBuf> {
+pub(crate) fn projects_dir() -> Option<PathBuf> {
     let var = |name: &str| std::env::var_os(name).filter(|v| !v.is_empty());
     let claude = match var("CLAUDE_CONFIG_DIR") {
         Some(dir) => PathBuf::from(dir),
@@ -100,7 +100,7 @@ fn projects_dir() -> Option<PathBuf> {
 
 /// `<projects>/<any dir>/<id>.jsonl`: the project directory name is a
 /// mangled cwd, so the file is found by its name.
-fn find(session_id: &str) -> Option<PathBuf> {
+pub(crate) fn find(session_id: &str) -> Option<PathBuf> {
     if !looks_like_session_id(session_id) {
         return None;
     }

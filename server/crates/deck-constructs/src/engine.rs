@@ -82,6 +82,13 @@ pub struct Whole<'a> {
     pub on: &'a (dyn Fn(Sign) + Sync),
 }
 
+/// For which bot the engine asks Claude.
+pub struct Asker<'a> {
+    pub run: &'a RunRef,
+    /// It is a round of its check, not a trial and not about the bot.
+    pub checks: bool,
+}
+
 /// A session a bot started (`work start` in one of its runs) that is open.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct Child {
@@ -133,6 +140,18 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<(String, Value), AskError> {
         self.ask(system, prompt, model, stop)
             .map(|text| (text, Value::Null))
+    }
+    /// The same, and `asker` says for whom, so that the node can tell what
+    /// was spent on it.
+    fn ask_for(
+        &self,
+        _asker: &Asker,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
+        self.ask_cost(system, prompt, model, stop)
     }
     /// Claude Code with all its tools; its last words. They go to `whole.on`
     /// before anything the run started is ended.
@@ -1895,9 +1914,14 @@ impl Engine {
     ) -> Result<(String, Value), AskError> {
         self.count(p)?;
         let mark = runs::random();
+        let asker = Asker {
+            run: &p.who,
+            checks: !p.trial,
+        };
+        let prompt = prompt_of(instruction, e, &mark);
         let (answer, cost) = self
             .host
-            .ask_cost(SYSTEM, &prompt_of(instruction, e, &mark), model, &p.stop)
+            .ask_for(&asker, SYSTEM, &prompt, model, &p.stop)
             .map_err(|e| said::taken_error(e, &self.known_secrets()))?;
         if answer.trim().is_empty() || answer.len() > DATA_MAX {
             return Err(AskError::Failed("no usable answer".into()));

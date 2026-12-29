@@ -5,13 +5,14 @@
 use serde_json::{json, Value};
 
 pub const USAGE: &str = "usage: deck-server work <command> [--json]
-  start --title T [--key K] [--worktree] [--cwd DIR] [--model M] TASK|-
+  start --title T [--key K] [--worktree] [--for review] [--cwd DIR] [--model M] TASK|-
                                                     open a session, TASK as its first message, T its name for the
                                                     user: 1-3 words, by meaning, in the language of the request
                                                     (--same-title: no context tells it from an open one);
                                                     with --key, your live session of that key gets TASK instead;
                                                     with --worktree, it works in its own branch and git worktree
                                                     made from the current commit (nothing is merged for you)
+                                                    (--for review: it reviews work; only counts what that costs)
                                                     (--loop: TASK may be a /loop, for a bot the user wants to talk with)
   task [ID]                                         the task a session was started with (default: your own),
                                                     and its worktree, branch and base commit if it has one
@@ -44,6 +45,8 @@ pub struct Args {
     pub model: Option<String>,
     pub key: Option<String>,
     pub worktree: bool,
+    /// `--for review`: the session looks at the work of others.
+    pub review: bool,
     pub same_title: bool,
     pub looped: bool,
     pub turn: Option<u64>,
@@ -78,6 +81,10 @@ pub fn parse(args: &[String]) -> Result<Args, String> {
             "--model" => out.model = Some(value()?),
             "--key" => out.key = Some(value()?.trim().to_string()).filter(|k| !k.is_empty()),
             "--worktree" => out.worktree = true,
+            "--for" => match value()?.as_str() {
+                "review" => out.review = true,
+                other => return Err(format!("--for takes review, not {other}")),
+            },
             "--same-title" => out.same_title = true,
             "--loop" => out.looped = true,
             "--turn" | "--cycles" | "--depth" | "--workers" => {
@@ -568,6 +575,14 @@ mod tests {
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_session_can_be_started_for_a_review() {
+        let start = |what: &str| parse(&args(&["start", "--for", what, "look", "at", "it"]));
+        assert!(start("review").unwrap().review);
+        assert!(start("fun").is_err());
+        assert!(!parse(&args(&["start", "x"])).unwrap().review);
     }
 
     #[test]

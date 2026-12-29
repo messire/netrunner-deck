@@ -32,7 +32,7 @@ pub mod spec;
 pub mod store;
 pub mod turn;
 
-pub use engine::{AskError, Child, Engine, Host, Refusal, Whole};
+pub use engine::{AskError, Asker, Child, Engine, Host, Refusal, Whole};
 pub use hold::Ice;
 pub use life::Session;
 pub use queue::WorkerEnd;

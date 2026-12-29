@@ -232,6 +232,11 @@ pub(crate) fn login_email() -> Option<String> {
     accounts().login_email()
 }
 
+/// The accounts of this machine: the id of each and its email.
+pub(crate) fn identities() -> Vec<(String, String)> {
+    accounts().identities()
+}
+
 /// A session whose `claude` started on `account` was refused at the plan's
 /// limit (`until_ms`: the reset of that account's 5-hour or weekly window, if
 /// said): check now (or after the pause), even if the usage figures do not

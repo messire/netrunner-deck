@@ -185,6 +185,9 @@ impl Host {
 
     /// Numbers one event, keeps it for replay and sends it to the server.
     fn emit(&self, mut msg: Value) {
+        if msg["type"] == "result" && handover::origin(&msg).is_none() {
+            msg["deck_at"] = now_ms().into();
+        }
         let mut s = self.lock();
         s.seq += 1;
         let seq = s.seq;
@@ -1161,16 +1164,22 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     // Read before it starts: a login changed in between makes the server
     // start it again anyway.
     let account = crate::api::accounts::login_email();
+    let (id, at) = match session {
+        proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
+        proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
+    };
+    let base = crate::api::usage::base(id, at.is_some());
+    let started = now_ms();
     let mut child = spawn_claude(host, session)?;
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take().expect("piped stdin");
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
-    let (id, at) = match session {
-        proto::Session::New(id) | proto::Session::Resume(id) => (id, None),
-        proto::Session::ResumeAt(id, at) => (id, Some(at.to_string())),
-    };
-    host.emit(proto::running(id, account.as_deref()));
+    let mut running = proto::running(id, account.as_deref());
+    // For `deck.usage`: what its totals begin with.
+    running["usage_base"] = base;
+    running["deck_at"] = started.into();
+    host.emit(running);
     // Beside the reading: each of the two pipes may be full of a long line.
     let writer = {
         let (host, id) = (Arc::clone(host), id.to_string());

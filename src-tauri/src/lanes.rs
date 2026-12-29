@@ -106,6 +106,9 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
         | "deck.server.info"
         | "plugin.log.list"
         | "deck.persona.list"
+        | "deck.usage.report"
+        | "deck.usage.detail"
+        | "deck.usage.calls"
         // As long as an attachment.
         | "deck.transcript.part"
         | "deck.transfer.export.read"

@@ -359,7 +359,7 @@ fn answer_run(
         reg,
         "send",
         &pane,
-        &json!({ "text": reply_text(&event, turn, &quote, words), "images": params.get("images").cloned().unwrap_or(json!([])), "for_owner": true }),
+        &json!({ "text": reply_text(&event, turn, &quote, words), "images": params.get("images").cloned().unwrap_or(json!([])), "for_owner": true, "origin": params.get("origin") }),
     )?;
     let id = reply_id.unwrap_or_else(|| format!("{event}#{}", now_ms()));
     store()

@@ -105,9 +105,12 @@ export function parts(text, max = PART) {
 /** The bot whose persona this is (`[deck.persona]` in both manifests). */
 export const GROUP = "deck.slack-bot";
 
-/** The question to the model, by the deck-server and on the machine's subscription. */
+/**
+ * The question to the model, by the deck-server and on the machine's subscription.
+ * All that is asked is the bot's voice; the names are for the usage report, an older server ignores them.
+ */
 export const ask = ({ system, prompt }, within = WITHIN_MS) =>
-  server("deck.ask", { system, prompt, model: "sonnet", within_ms: within }, within + 5000).then((r) => r.text);
+  server("deck.ask", { system, prompt, model: "sonnet", within_ms: within, component: "slack", origin: "slack", for: "styling" }, within + 5000).then((r) => r.text);
 
 /** Whether the bot has a persona now. */
 export const hasPersona = () =>
