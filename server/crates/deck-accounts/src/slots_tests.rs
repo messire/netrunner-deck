@@ -333,3 +333,15 @@ fn a_second_sign_in_for_a_slot_ends_the_first() {
     w.slots.cancel(&other).unwrap();
     w.wait(&other, |at| at.state == At::Failed);
 }
+
+#[test]
+fn a_slot_without_its_login_is_not_signed_in() {
+    let w = World::new();
+    let one = w.sign_in(None, Some("one@example.com")).account.unwrap();
+    // Killed after the slot was noted and before the login came into it.
+    std::fs::remove_file(w.slots.home(&one).unwrap().join("auth.json")).unwrap();
+    assert!(!w.slots.list().unwrap()[0].signed_in);
+    assert_eq!(w.slots.active(), None);
+    let again = w.sign_in(Some(&one), Some("one@example.com"));
+    assert_eq!((again.state, w.slots.active()), (At::Done, Some(one)));
+}

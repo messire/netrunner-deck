@@ -132,7 +132,7 @@ impl Slots {
     /// The account new sessions take, if it is signed in.
     pub fn active(&self) -> Option<String> {
         let file = self.inner.load().ok()?;
-        let of = |s: &&Slot| Some(&s.uuid) == file.active.as_ref() && s.seen.signed_in;
+        let of = |s: &&Slot| Some(&s.uuid) == file.active.as_ref() && self.inner.signed(s);
         file.slots.iter().find(of).map(|s| self.inner.id(s))
     }
 
@@ -193,7 +193,7 @@ impl ProviderAccounts for Slots {
             title: s.email.clone(),
             plan: s.seen.plan.clone(),
             active: file.active.as_ref() == Some(&s.uuid),
-            signed_in: s.seen.signed_in,
+            signed_in: inner.signed(s),
             billing: s.seen.billing,
             billing_why: s.seen.billing_why.clone(),
             limit: match s.seen.limit {
@@ -285,6 +285,12 @@ impl ProviderAccounts for Slots {
 impl Inner {
     fn id(&self, slot: &Slot) -> String {
         format!("{}:{}", self.provider, slot.uuid)
+    }
+
+    /// Noted so, and the login is there: a server may have been killed between
+    /// the two.
+    fn signed(&self, slot: &Slot) -> bool {
+        slot.seen.signed_in && self.root.join(&slot.uuid).join("auth.json").is_file()
     }
 
     fn load(&self) -> Result<File> {
@@ -454,7 +460,7 @@ impl Inner {
                 None => file.slots.push(slot),
             }
             // The user's choice is kept as long as it can work.
-            let works = |s: &Slot| Some(&s.uuid) == file.active.as_ref() && s.seen.signed_in;
+            let works = |s: &Slot| Some(&s.uuid) == file.active.as_ref() && self.signed(s);
             if !file.slots.iter().any(works) {
                 file.active = Some(uuid.into());
             }
