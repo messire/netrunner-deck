@@ -28,7 +28,8 @@
 //!   seq, msg}}`. A new host in the pane is announced with
 //!   `deck.agent.reset {pane_id, epoch}`. The client sends nothing more.
 //!   A pane with no host yet can be subscribed to; its events come when
-//!   the host connects.
+//!   the host connects. A client that falls too far behind gets what waits
+//!   for it, then the stream ends (`deck_agent::listeners`).
 //! * `deck.agent.send {pane_id, text, images?: [{media_type, data}]}`,
 //!   `deck.agent.respond {pane_id, request_id, response}`,
 //!   `deck.agent.interrupt {pane_id}`,
@@ -142,6 +143,7 @@ use deck_agent::fates::{Fate, Fates};
 use deck_agent::hold::{Held as Locked, Timed};
 use deck_agent::hosts::{self, Gate, Incoming, Sending, Silence, Unsent, Workers};
 use deck_agent::links::{Next, Place};
+use deck_agent::listeners::{self, Lines, Listener};
 use deck_agent::ops::{Begin, Ops};
 use deck_agent::orchestra::{Kind, Verdict};
 use deck_agent::owed::{Held, Owed};
@@ -182,7 +184,7 @@ struct Agent {
     host_connected: bool,
     inbox: Inbox,
     /// By a number of their own.
-    subscribers: Vec<(u64, mpsc::Sender<Arc<str>>)>,
+    subscribers: Vec<(u64, Listener)>,
     /// Who has this chat on screen.
     watchers: Vec<Arc<watch::Watcher>>,
     /// Requests a client answered whose close has not come back from the
@@ -264,14 +266,8 @@ impl Agent {
     }
 
     fn broadcast(&mut self, line: &Arc<str>) {
-        self.subscribers.retain(|(_, tx)| {
-            QUEUED.fetch_add(line.len(), Ordering::Relaxed);
-            let sent = tx.send(line.clone()).is_ok();
-            if !sent {
-                QUEUED.fetch_sub(line.len(), Ordering::Relaxed);
-            }
-            sent
-        });
+        // (One that is too far behind comes again from where it was.)
+        self.subscribers.retain(|(_, client)| client.tell(line));
     }
 
     /// A signal about its workers can go to it now: it is there, idle,
@@ -416,13 +412,13 @@ pub(crate) fn registry_stats() -> Value {
     REGISTRY.get_or_init(Default::default).stats()
 }
 
-/// Bytes that wait for clients of `deck.agent.subscribe` and `chat`.
+/// Bytes that wait for clients of `deck.agent.chat`.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
 /// Clients of `deck.agent.subscribe`: with none an event needs no line.
 static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn queued_bytes() -> usize {
-    QUEUED.load(Ordering::Relaxed)
+    QUEUED.load(Ordering::Relaxed) + listeners::waiting()
 }
 
 /// Gives the node the agent's record as it is now, and says the `rev` that
@@ -2281,18 +2277,17 @@ fn not_written(agent: &mut Agent, order: &Order) {
     }
 }
 
-/// Writes what comes from `rx` until the peer goes, the sender is dropped or
+/// Writes what comes until the peer goes, the other end is dropped or
 /// the server stops; looks for the first and the last every `quiet`.
-fn pump<T>(
-    rx: &mpsc::Receiver<T>,
+fn pump(
+    lines: &Lines,
     quiet: Duration,
     stream: &mut LocalStream,
     running: &AtomicBool,
-    mut write: impl FnMut(&mut LocalStream, T) -> io::Result<()>,
 ) -> io::Result<()> {
     loop {
-        match rx.recv_timeout(quiet) {
-            Ok(next) => write(stream, next)?,
+        match lines.next(quiet) {
+            Ok(line) => write_line(stream, &line)?,
             Err(RecvTimeoutError::Timeout) => {
                 if !running.load(Ordering::Relaxed) || local_stream_peer_closed(stream)? {
                     return Ok(());
@@ -2311,7 +2306,7 @@ fn subscribe(
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
-    let (tx, rx) = mpsc::channel::<Arc<str>>();
+    let (client, lines) = listeners::listener();
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     SUBSCRIBERS.fetch_add(1, Ordering::Relaxed);
     let (head, current, replay) = {
@@ -2322,7 +2317,7 @@ fn subscribe(
         } else {
             None
         };
-        agent.subscribers.push((number, tx));
+        agent.subscribers.push((number, client));
         (
             agent.summary(pane_id),
             agent.epoch.clone(),
@@ -2336,16 +2331,7 @@ fn subscribe(
             write_line(stream, &event_line(pane_id, &current, e.seq, &e.msg))?;
         }
         drop(replay);
-        pump(
-            &rx,
-            Duration::from_secs(1),
-            stream,
-            running,
-            |stream, line| {
-                QUEUED.fetch_sub(line.len(), Ordering::Relaxed);
-                write_line(stream, &line)
-            },
-        )
+        pump(&lines, Duration::from_secs(1), stream, running)
     })();
     SUBSCRIBERS.fetch_sub(1, Ordering::Relaxed);
     {
@@ -2358,7 +2344,5 @@ fn subscribe(
             }
         }
     }
-    let left: usize = rx.try_iter().map(|line| line.len()).sum();
-    QUEUED.fetch_sub(left, Ordering::Relaxed);
     closed_is_fine(result)
 }

@@ -186,7 +186,8 @@ Where each field of today's `AgentLive` comes from:
 only the hash, so no directory ever stands before a record in the stream.
 
 `deck.agent.subscribe` stays for older Decks and for plugins (docs/plugins.md). Its replay gets small because `Backlog` (host and server) now keeps only
-the newest `commands_changed`, as it does `init`.
+the newest `commands_changed`, as it does `init`. At most 1 MB waits for each such client: one that reads more slowly gets what waits, then its stream ends,
+and it subscribes again with `epoch` and `after_seq`, as after any break (Decks from before this do so by themselves). It holds up nobody else.
 
 ## Pages of history (`deck.transcript.page`)
 
