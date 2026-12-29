@@ -162,7 +162,7 @@ describe("search", () => {
 const DELIVERED: [file: RegExp, text: RegExp, why: string][] = [
   [/^App\.tsx:/, /setActionError\(nativeError\(m\)\)/, "an error line"],
   [/^App\.tsx:/, /set(Xfer|Hx)State\(\{ step: \{ phase: wording\.transfer\.phase\.complete/, "the last step of a finished transfer, with its result"],
-  [/^components\/ChatView\.tsx:/, /setError\(wording\.comms\.(uploadFailed|deckOnly)\)/, "an error line"],
+  [/^components\/ChatView\.tsx:/, /setError\(wording\.comms\.(uploadFailed|deckOnly|replyMoved)\)/, "an error line"],
   [/^components\/HarnessSync\.tsx:/, /setNotice\(wording\.loadoutSync\.(applied|failed)\(/, "the result line of a sync"],
 ];
 

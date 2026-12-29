@@ -2,10 +2,10 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount, untrack, type 
 import { Button, IconButton } from "../ui";
 import { MdText } from "./LeftOut";
 import type { createTip } from "../ui";
-import { actionsOf, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
-import type { WorkerNote } from "../transcript";
+import { actionsOf, isLocal, quoteLine, type Report, type ReplyDraft, type ShownReply } from "../reports";
+import type { ReplyHead, WorkerNote } from "../transcript";
 import { reportWords, told, type Short } from "../brief";
-import { baseName, splitAttachments } from "../attach";
+import { baseName, sizeLabel, splitAttachments } from "../attach";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 
@@ -54,7 +54,7 @@ export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "
     <div class={`run-acts${stays() ? " stays" : ""}`}>
       <Show when={p.name}>{(n) => <span class="run-name" title={n()}>{n()}</span>}</Show>
       <Show when={p.report.state === "closed"} fallback={
-        <Button size="compact" variant="quiet" icon="↩" disabled={!can().reply} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
+        <Button size="compact" variant="quiet" icon="↩" disabled={!can().reply} aria-label={`${wording.comms.reply}: ${p.report.title}`} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
       }><span class="run-closed">✓ {wording.comms.runClosed}</span></Show>
       <Show when={p.error}>{(e) => <span class="run-err" title={e()}>{e()}</span>}</Show>
       <span class="sp" />
@@ -119,13 +119,26 @@ export function GivenReplyCard(p: { reply: ShownReply; title: string | undefined
   );
 }
 
-/** Over the input while the user answers a report: whom, what, and why the last try did not go. */
-export function ReplyBar(p: { draft: ReplyDraft; report: Report | undefined; sending: boolean; onDrop: () => void }) {
+/** The message an answer quotes, over the user's own words; whose it was and when, when that is known. */
+export function Quote(p: { of: ReplyHead; when: (ts: number) => string }) {
+  return <div class="uquote"><Show when={p.of.by}>{(by) => <div class="uq-who">{authorOf(by())} {p.when(p.of.at ?? 0)}</div>}</Show>{p.of.quote}</div>;
+}
+export const authorOf = (by: "user" | "assistant") => (by === "user" ? "YOU" : "CLAUDE");
+
+/** From here on the bar tells how long the quote is. */
+const LONG_QUOTE = 32 * 1024;
+/** Over the input while the user answers a report or a message: whom, what, and why the last try did not go. `here`: what this chat is called. */
+export function ReplyBar(p: { draft: ReplyDraft; report: Report | undefined; here: string; when: (ts: number) => string; sending: boolean; onDrop: () => void }) {
+  const own = () => (isLocal(p.draft) ? p.draft : undefined);
+  const to = () => (own() ? p.here : p.report?.title);
+  const size = createMemo(() => (own() && !own()!.raw ? new Blob([p.draft.quote]).size : 0));
   return (
-    <div class={`chat-editing chat-reply${p.draft.error ? " bad" : ""}`} role="status">
-      <span class="rt">↩ {wording.comms.replyTo} · <b title={p.report?.title}>{p.report?.title ?? "…"}</b></span>
+    <div id="chat-reply" class={`chat-editing chat-reply${p.draft.error ? " bad" : ""}`} role="status">
+      <span class="rt">↩ {wording.comms.replyTo} · <b title={to()}>{to() ?? "…"}</b></span>
+      <Show when={own()}>{(d) => <span class="ra">{authorOf(d().by)} {p.when(d().at)}<Show when={size() >= LONG_QUOTE}> · {sizeLabel(size())}</Show></span>}</Show>
       <span class="rq" title={p.draft.quote.slice(0, 1500)}>{quoteLine(p.draft.quote)}</span>
       <Show when={p.sending}><span class="run-wait">{wording.comms.pending.sending}</span></Show>
+      <Show when={own()?.raw && !p.draft.error}><span class="run-wait">{wording.comms.leftOut.loading}</span></Show>
       <IconButton size="compact" variant="quiet" label={wording.comms.dropReply} title={wording.comms.dropReply} disabled={p.sending} onClick={() => p.onDrop()}>×</IconButton>
       <Show when={p.draft.error}>{(e) => <div class="re">{e()}</div>}</Show>
     </div>

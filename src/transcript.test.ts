@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters } from "./transcript";
+import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters, readAgent, readUser, withQuotes } from "./transcript";
+import { wholeText } from "./elided";
 
 const line = (o: unknown) => JSON.stringify(o);
 
@@ -284,5 +285,29 @@ describe("a message of the user that no block is made of", () => {
   it("one that is shown is said once", () => {
     expect(parseLine(line(said("go"))).map((b) => b.kind)).toEqual(["user"]);
     expect(parseLine(line({ ...said("go"), isMeta: true }))).toEqual([]);
+  });
+});
+
+describe("an answer whose text was left out (#145)", () => {
+  const head = "[deck:reply-to message by=user] The user refers to this:\n";
+  const long = "w ".repeat(20_000);
+  const load = async (raw: string) => {
+    const [it_] = buildChat(parseLine(JSON.stringify({ type: "user", uuid: "u", message: { content: { deck_elided: { offset: 7, bytes: raw.length, kind: "text", head: raw.slice(0, 512) } } } }))).items;
+    if (it_.kind !== "user") throw new Error("not the user's");
+    return { it: it_, read: readUser(await wholeText(it_.text, async () => raw)) };
+  };
+  it("a quote that ends in the known beginning is not lost, nor any word after it", async () => {
+    const { it: i, read } = await load(`${head}> short\n\n${long}end`);
+    expect([i.reply?.quote, read.text]).toEqual(["short", `${long}end`]);
+  });
+  it("a quote that goes on, and a file list, are taken off once it is loaded", async () => {
+    const { it: i, read } = await load(`${head}> ${long}q\n\nmine\n\n[Attached files]\n- /up/a.txt`);
+    expect(i.reply).toBeUndefined();
+    expect(read).toMatchObject({ text: "mine", files: ["/up/a.txt"], reply: { quote: `${long}q`, by: "user" } });
+  });
+  it("the agent's words come without Deck's marks", () => expect(readAgent("[deck:note]\nshort\n[deck:details]\nrest\n[deck:nothing-to-add]")).toBe("short\n\nrest"));
+  it("drawn, every quote stands apart: also in messages that were taken as one", () => {
+    expect(withQuotes(`first\n${head}> a\n> b\n\nsecond`)).toEqual(["first\n", { head: `${head}> a\n> b\n\n`, quote: "a\nb", by: "user" }, "second"]);
+    expect(withQuotes("> plain")).toEqual(["> plain"]);
   });
 });

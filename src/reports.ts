@@ -6,7 +6,7 @@
  * open tab: Deck names the event, the server knows its session. Pure;
  * ChatView keeps the state and makes the calls.
  */
-import type { ChatItem, WorkerNote } from "./transcript";
+import type { ChatItem, ReplyHead, WorkerNote } from "./transcript";
 
 /** `offline`: the run is there but does not answer now (its host is starting, its link is down). */
 export type RunLife = "open" | "closed" | "offline";
@@ -108,7 +108,7 @@ export function actionsOf(r: Report | undefined): { reply: boolean; open: boolea
  * Bound to the event, so neither a rename nor another run of the same title
  * changes where it goes; the title shown is looked up while it is shown.
  */
-export interface ReplyDraft {
+export interface ReportReply {
   event: string;
   quote: string;
   /** The quoted words are the owner's own message about the report, not the report itself: sent along. */
@@ -119,8 +119,43 @@ export interface ReplyDraft {
   tried?: { id: string; body: string };
 }
 
+/**
+ * An answer to a message of the chat itself: an ordinary message to the same
+ * session, with the quote before it. The quote is taken at the click, so
+ * nothing that is loaded or said later changes it; `session` is where it goes
+ * and nowhere else.
+ */
+export interface LocalReply {
+  /** The message (`messageId`), to mark it in the chat. */
+  message: string;
+  session: string;
+  by: "user" | "assistant";
+  /** When it was written (ms; 0: not known). */
+  at: number;
+  quote: string;
+  /** Part of the message is not loaded yet (src/elided.ts): `quote` is only how it begins, and is not sent. */
+  raw?: string;
+  error?: string;
+}
+export type ReplyDraft = ReportReply | LocalReply;
+export const isLocal = (d: ReplyDraft | undefined): d is LocalReply => !!d && "message" in d;
+
+/** Words of the user or the agent that can be answered in their own chat. */
+export const quotable = (it: ChatItem): it is Extract<ChatItem, { kind: "user" | "assistant" }> =>
+  (it.kind === "user" || (it.kind === "assistant" && !it.summary)) && !!it.text.trim() && !it.text.startsWith("[Request interrupted by user");
+/** (The parts of one message around its tool calls have one key.) */
+export const messageId = (it: ChatItem): string => `${it.key}@${it.ts}`;
+
+/** What stands before the user's words in such an answer; `replyOf` (src/transcript.ts) reads it back. */
+export function quoteHead(d: Pick<LocalReply, "by" | "at" | "quote">): string {
+  const which = d.by === "assistant" ? "The user answers this earlier message of yours" : "The user refers to this earlier message of their own";
+  const lines = d.quote.replace(/\r\n?/g, "\n").split("\n").map((l) => `> ${l}`).join("\n");
+  return `[deck:reply-to message by=${d.by}${d.at ? ` at=${new Date(d.at).toISOString()}` : ""}] ${which} in this conversation, quoted in full. The user's new message follows the quote:\n${lines}\n\n`;
+}
+export const headOfReply = (d: LocalReply): ReplyHead => ({ head: quoteHead(d), quote: d.quote, by: d.by, ...(d.at ? { at: d.at } : {}) });
+
 /** The id to send `body` with: the last try's own for the same answer, else a new one. */
-export function attemptOf(d: ReplyDraft, body: string, fresh: () => string): { id: string; body: string } {
+export function attemptOf(d: ReportReply, body: string, fresh: () => string): { id: string; body: string } {
   return d.tried?.body === body ? d.tried : { id: fresh(), body };
 }
 
@@ -136,9 +171,9 @@ export function withReply(all: ReplyDrafts, pane: string, d: ReplyDraft | null):
  * the answer stays bound with the reason. `sent` is what was tried: an
  * answer to another report started meanwhile is left alone.
  */
-export function afterReply(all: ReplyDrafts, pane: string, sent: ReplyDraft, error?: string): ReplyDrafts {
+export function afterReply(all: ReplyDrafts, pane: string, sent: ReportReply, error?: string): ReplyDrafts {
   const now = all[pane];
-  if (!now || now.event !== sent.event || now.quote !== sent.quote) return all;
+  if (!now || isLocal(now) || now.event !== sent.event || now.quote !== sent.quote) return all;
   return withReply(all, pane, error === undefined ? null : { ...now, tried: sent.tried, error });
 }
 

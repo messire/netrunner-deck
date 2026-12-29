@@ -486,6 +486,13 @@ export function buildWording(t: Terms) {
       replyHint: (title: string) => `answer here; it goes to ${title}`,
       replyTo: "REPLY TO",
       dropReply: "stop replying, keep the text",
+      /** An answer to a message of the chat itself (#145), where answers to other runs stand beside it. */
+      replyMain: "REPLY TO MAIN",
+      replyHere: `REPLY TO THIS ${entities.run.one}`,
+      replyMoved: `not sent: this tab shows another ${run} now`,
+      replyNotRead: (e: string) => `not sent: the quoted message could not be loaded: ${e}`,
+      replyBusy: "a sent message is being changed in the input: send it or cancel first",
+      replyHeld: "the input answers or changes another message now",
       replyClosed: (title: string) => `not sent: ${title} is ${phrases.closed.toLowerCase()}`,
       openRun: `${verbs.open} ${entities.run.one}`,
       openRunHint: `go to this ${run}'s tab`,

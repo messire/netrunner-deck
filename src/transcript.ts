@@ -35,8 +35,11 @@ export type Block =
 
 /** One event of a `[deck:worker-events]` line: which run it is about is the server's to say (by `event`). */
 export interface WorkerNote { event: string; worker: string; label: string; turn: number; what: "completed" | "failed" | "blocked" | "closed" }
-/** The words before the user's own in an answer to a report: `head` as sent, `quote` the message answered. */
-export interface ReplyHead { head: string; quote: string }
+/**
+ * The words before the user's own in an answer: `head` as sent, `quote` the message answered.
+ * `by` and `at` (its author and time) only when it is one of this conversation (`quoteHead`, src/reports.ts).
+ */
+export interface ReplyHead { head: string; quote: string; by?: "user" | "assistant"; at?: number }
 
 /** All an orchestrator writes when a worker's report, which stands right above, needs no word from it: not shown. */
 const SILENT_TAG = "[deck:nothing-to-add]";
@@ -56,14 +59,40 @@ export function workerNotes(text: string): WorkerNote[] {
   }));
 }
 
-/** An answer to a report, taken apart; null for any other text. */
+const quoted = (head: string, what: string, lines: string): ReplyHead => {
+  const quote = lines.trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n");
+  const own = /^message by=(user|assistant)(?: at=(\S+))?/.exec(what);
+  if (!own) return { head, quote: told(quote).text };
+  const at = Date.parse(own[2] ?? "");
+  return { head, quote, by: own[1] as "user" | "assistant", ...(Number.isFinite(at) ? { at } : {}) };
+};
+/** An answer to a report or to a message, taken apart; null for any other text. */
 export function replyOf(text: string): { reply: ReplyHead; text: string } | null {
   const head = headOf(text);
-  const m = /^\[deck:reply-to [^\]]*\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(head);
+  const m = /^\[deck:reply-to ([^\]]*)\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/.exec(head);
   // (The quote may go on in what was left out: where the user's own words begin is not known then.)
   if (!m || (head !== text && m[0].length === head.length)) return null;
-  return { reply: { head: m[0], quote: told(m[1].trimEnd().split("\n").map((l) => l.replace(/^> ?/, "")).join("\n")).text }, text: dropHead(text, m[0].length) };
+  return { reply: quoted(m[0], m[1], m[2]), text: dropHead(text, m[0].length) };
 }
+/** A text as it is drawn, its quotes apart: one that was left out until now, or several messages that were taken as one. */
+export function withQuotes(text: string): (string | ReplyHead)[] {
+  const out: (string | ReplyHead)[] = [];
+  let at = 0;
+  for (const m of text.matchAll(/^\[deck:reply-to ([^\]]*)\][^\n]*\n((?:>[^\n]*(?:\n|$))+)\n?/gm)) {
+    if (m.index > at) out.push(text.slice(at, m.index));
+    out.push(quoted(m[0], m[1], m[2]));
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
+/** The user's words, once what was left out of them is there: without the quote before them and the file list after them. */
+export function readUser(raw: string): { text: string; files: string[]; reply?: ReplyHead } {
+  const r = replyOf(raw);
+  return { ...splitAttachments(r ? r.text : raw), ...(r ? { reply: r.reply } : {}) };
+}
+/** The same for the agent's words: without Deck's marks. */
+export const readAgent = (raw: string): string => told(spoken(raw)).text;
 
 /**
  * How a background task ended, as Claude Code tells the model: a

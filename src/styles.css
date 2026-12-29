@@ -1704,7 +1704,17 @@ textarea.arc-q.ps-text{resize:vertical;font:var(--size-text)/var(--leading-body)
 .chat-reply{flex-wrap:wrap;align-items:center;color:var(--entity-agent)}
 .chat-reply .rt{flex:none;max-width:50%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .chat-reply .rq{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
-.chat-reply .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
+.chat-reply .ra{flex:none;color:var(--text-muted)}
+.chat-edit{flex-wrap:wrap}
+.chat-reply .re,.chat-edit .re{flex:0 0 100%;color:var(--text-danger);overflow-wrap:anywhere}
+.chat-edit .eq{flex:0 0 100%;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted)}
+/* The button to answer a message keeps its place in the header, and makes it no higher. */
+.msg .who .msg-reply{margin:-8px 0 -8px 10px;vertical-align:middle;opacity:0}
+.who.feed .msg-reply{flex:none;align-self:center;margin-left:0}
+.msg:hover .who .msg-reply,.msg:focus-within .who .msg-reply,.msg.answering .who .msg-reply{opacity:1}
+@media (hover:none){.msg .who .msg-reply{opacity:1}}
+.msg.answering .bub{outline:var(--border-hairline) dashed var(--entity-agent);outline-offset:3px}
+.uq-who{font:var(--size-meta-compact) var(--font-mono);color:var(--text-label)}
 .uquote{margin-bottom:6px;padding-left:10px;border-left:var(--border-marker) solid var(--entity-agent);color:var(--text-muted);white-space:pre-wrap;overflow-wrap:anywhere;max-height:9em;overflow:auto}
 
 /* Moving between sessions: bookmarks above the sidebar, BACK and the star beside the tabs, LATEST over a chat. */
