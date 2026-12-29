@@ -15,11 +15,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
+use crate::disk::{Disk, Part};
 use crate::orchestra::Kind;
-use crate::orchestra_store::write_durably;
 
 /// How a user's answer to a report starts in the worker's conversation.
 pub const REPLY_TAG: &str = "[deck:reply-to";
@@ -174,11 +175,11 @@ pub struct Reports {
     dir: PathBuf,
     runs: BTreeMap<String, Run>,
     by_event: BTreeMap<String, String>,
-    pub error: Option<String>,
+    disk: Arc<Disk>,
 }
 
 impl Reports {
-    pub fn open(dir: &Path) -> Reports {
+    pub fn open(dir: &Path, disk: Arc<Disk>) -> Reports {
         let v: Value = std::fs::read_to_string(dir.join("runs.json"))
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
@@ -196,7 +197,7 @@ impl Reports {
             dir: dir.to_path_buf(),
             runs,
             by_event,
-            error: None,
+            disk,
         }
     }
 
@@ -207,17 +208,16 @@ impl Reports {
     }
 
     fn texts(&self, session: &str) -> Value {
-        std::fs::read_to_string(self.texts_path(session))
-            .ok()
+        self.disk
+            .read(Part::Words, &self.texts_path(session))
             .and_then(|t| serde_json::from_str(&t).ok())
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}))
     }
 
-    fn write_texts(&mut self, session: &str, v: &Value) {
-        if let Err(err) = write_durably(&self.texts_path(session), &v.to_string()) {
-            self.error = Some(format!("reports of {session} not written: {err}"));
-        }
+    fn write_texts(&self, session: &str, v: &Value) {
+        self.disk
+            .put(Part::Words, self.texts_path(session), v.to_string());
     }
 
     fn save(&mut self) {
@@ -235,7 +235,7 @@ impl Reports {
                         self.by_event.remove(e);
                     }
                 }
-                let _ = std::fs::remove_file(self.texts_path(&session));
+                self.disk.remove(Part::Words, self.texts_path(&session));
             }
         }
         let all: serde_json::Map<String, Value> = self
@@ -243,11 +243,8 @@ impl Reports {
             .iter()
             .map(|(s, r)| (s.clone(), r.to_json()))
             .collect();
-        if let Err(err) =
-            write_durably(&self.dir.join("runs.json"), &Value::Object(all).to_string())
-        {
-            self.error = Some(format!("runs not written: {err}"));
-        }
+        let text = Value::Object(all).to_string();
+        self.disk.put(Part::Runs, self.dir.join("runs.json"), text);
     }
 
     /// The run of a conversation that works in a pane now; a new one gets
@@ -529,6 +526,10 @@ mod tests {
         dir
     }
 
+    fn open(dir: &Path) -> Reports {
+        Reports::open(dir, Arc::default())
+    }
+
     fn seen<'a>(session: &'a str, pane: &'a str) -> Seen<'a> {
         Seen {
             session,
@@ -577,14 +578,14 @@ mod tests {
     #[test]
     fn an_old_event_joins_its_run_with_its_own_time() {
         let dir = temp("old");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.note_old("A", &old("p2/e/1", "one", 5));
         assert_eq!(r.session_of("p2/e/1"), None);
         r.open_run(&seen("A", "p2"), Some("Import".into()), 50);
         r.note("A", "p2/e/9", 2, Kind::Completed, Some("two"), 60);
         r.note_old("A", &old("p2/e/1", "one", 5));
         r.note_old("A", &old("p2/e/9", "other", 5));
-        let r = Reports::open(&dir);
+        let r = open(&dir);
         assert_eq!(r.run("A").unwrap().events, ["p2/e/1", "p2/e/9"]);
         assert_eq!(r.event("p2/e/1").unwrap()["at"], 5);
         assert_eq!(r.event("p2/e/9").unwrap()["text"], "two");
@@ -599,7 +600,7 @@ mod tests {
     #[test]
     fn each_event_leads_to_its_own_conversation_over_restarts() {
         let dir = temp("link");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.open_run(&seen("A", "p2"), Some("Import".into()), 1);
         r.open_run(&seen("B", "p3"), Some("Import".into()), 1);
         r.note("A", "p2/e/1", 1, Kind::Completed, Some("a one"), 2);
@@ -607,7 +608,7 @@ mod tests {
         r.note("A", "p2/e/9", 2, Kind::Completed, Some("a two"), 4);
         // Seen again in a replay: nothing changes.
         r.note("A", "p2/e/1", 7, Kind::Failed, None, 9);
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         assert_eq!(r.session_of("p2/e/1"), Some("A"));
         assert_eq!(r.session_of("p3/e/1"), Some("B"));
         assert_eq!(r.event("p2/e/1").unwrap()["text"], "a one");
@@ -620,7 +621,7 @@ mod tests {
         // Restored elsewhere: same run, same events, same title.
         assert_eq!(r.came_up("A", "p8", 7).as_deref(), Some("Import"));
         assert_eq!(r.came_up("A", "p8", 8), None);
-        let r = Reports::open(&dir);
+        let r = open(&dir);
         let a = r.run("A").unwrap();
         assert_eq!((a.pane.as_str(), a.closed_ms), ("p8", None));
         assert_eq!(a.events.len(), 2);
@@ -630,7 +631,7 @@ mod tests {
     #[test]
     fn a_hand_over_leads_to_its_run_before_it_said_anything() {
         let dir = temp("handed");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.handed("A", "p2/e/handed-1", "M", 1);
         assert!(r.handed_by("M").is_empty(), "no such run yet");
         r.open_run(&seen("A", "p2"), Some("Import".into()), 1);
@@ -643,7 +644,7 @@ mod tests {
         r.closed("A", 6);
         // Another conversation takes the pane.
         r.open_run(&seen("C", "p2"), Some("Stranger".into()), 7);
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         let of = |r: &Reports, by: &str| -> Vec<(String, u64)> {
             let all = r.handed_by(by).into_iter();
             all.map(|h| (h.event, h.at_ms)).collect()
@@ -667,7 +668,7 @@ mod tests {
     #[test]
     fn a_title_is_given_once_and_changed_only_by_a_rename() {
         let dir = temp("title");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.open_run(&seen("A", "p2"), Some("Calendar".into()), 1);
         r.open_run(&seen("B", "p3"), Some("Calendar".into()), 1);
         r.open_run(&seen("A", "p2"), Some("Generated again".into()), 2);
@@ -678,7 +679,7 @@ mod tests {
         // The pane of a closed run says nothing about it any more.
         r.renamed("p2", "Stranger");
         r.came_up("A", "p9", 4);
-        let r = Reports::open(&dir);
+        let r = open(&dir);
         assert_eq!(r.run("A").unwrap().title, "Leave calendar");
         assert_eq!(r.run("B").unwrap().title, "Calendar");
         assert_eq!(r.open_titles("m").len(), 2);
@@ -688,7 +689,7 @@ mod tests {
     #[test]
     fn an_answer_is_delivered_once_and_kept_with_its_message() {
         let dir = temp("reply");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.open_run(&seen("A", "p2"), None, 1);
         r.note("A", "p2/e/1", 1, Kind::Completed, Some("Open a PR?"), 2);
         assert!(r.is_new_reply("p2/e/1", "r1"));
@@ -696,7 +697,7 @@ mod tests {
         assert!(!r.is_new_reply("p2/e/1", "r1"));
         assert!(r.is_new_reply("p2/e/1", "r2"));
         // The same answer sent again after a restart is known too.
-        assert!(!Reports::open(&dir).is_new_reply("p2/e/1", "r1"));
+        assert!(!open(&dir).is_new_reply("p2/e/1", "r1"));
         let e = r.event("p2/e/1").unwrap();
         assert_eq!(e["replies"][0]["text"], "Yes");
         let text = reply_text("p2/e/1", 1, "Open a PR?\nOr wait?", "Yes");
@@ -708,7 +709,7 @@ mod tests {
     #[test]
     fn old_closed_runs_go_open_ones_stay() {
         let dir = temp("prune");
-        let mut r = Reports::open(&dir);
+        let mut r = open(&dir);
         r.open_run(&seen("open", "p0"), None, 0);
         for n in 0..MAX_CLOSED {
             r.runs.insert(

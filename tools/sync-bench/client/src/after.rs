@@ -827,9 +827,18 @@ fn cursor(address: &str, agents: &Arc<Agents>) -> Value {
     })
 }
 
+/// So many pings and first pages make a run of `probes`.
+const EACH: u64 = 100;
+
+/// Whether so many were answered: a run that had time for fewer proves nothing,
+/// though none of them failed.
+fn reached(calls: &Value) -> bool {
+    let answered = |kind: &str| calls[kind]["count"].as_u64().unwrap_or(0);
+    ["ping", "transcript"].iter().all(|kind| answered(kind) >= EACH)
+}
+
 /// Until there were 100 of each, or `seconds` are over.
 fn probes(address: &str, agents: &Arc<Agents>, seconds: u64) -> Value {
-    const EACH: u64 = 100;
     let bench = Bench::new(address);
     let deck = Deck::start(&bench, agents, &Arc::default(), None);
     let over = Cancel::default();
@@ -850,14 +859,33 @@ fn probes(address: &str, agents: &Arc<Agents>, seconds: u64) -> Value {
     let lanes = lanes::lanes();
     over.cancel();
     let _ = history.join();
+    let calls = json!(bench.calls());
     let report = json!({
+        "wanted": EACH,
+        "reached": reached(&calls),
         "seconds": bench.ms() / 1000,
         "streams": bench.streams.load(Relaxed),
         "start": deck.start_report("cold"),
-        "calls": bench.calls(),
+        "calls": calls,
         "lanes": lanes,
         "check": deck.check(),
     });
     deck.stop();
     report
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fewer_probes_than_wanted_are_not_a_pass() {
+        let calls = |pings: u64, pages: u64| {
+            json!({ "ping": { "count": pings, "failed": 0 }, "transcript": { "count": pages, "failed": 0 } })
+        };
+        assert!(reached(&calls(101, 100)));
+        assert!(!reached(&calls(101, 67)));
+        assert!(!reached(&calls(99, 100)));
+        assert!(!reached(&json!({})));
+    }
 }

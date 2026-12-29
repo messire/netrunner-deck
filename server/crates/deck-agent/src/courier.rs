@@ -31,6 +31,8 @@ pub enum Kind {
     Leave,
     /// Lost, or done for nothing, if the host goes meanwhile.
     Lasting,
+    /// Ends the turn that runs. While none does, it is for the messages before it.
+    Interrupt,
     /// Means something only now.
     AtOnce,
 }
@@ -53,7 +55,8 @@ impl Order {
                 Op::Upgrade => Kind::Upgrade,
                 Op::Restart => Kind::Restart,
                 Op::Leave { .. } => Kind::Leave,
-                Op::Interrupt | Op::Note { .. } => Kind::AtOnce,
+                Op::Interrupt => Kind::Interrupt,
+                Op::Note { .. } => Kind::AtOnce,
                 Op::Send { .. } | Op::Set { .. } | Op::Resume { .. } | Op::Rewind { .. } => {
                     Kind::Lasting
                 }
@@ -291,9 +294,14 @@ impl Courier {
                 self.asked_ms = None;
             } else {
                 // What it has not read when it goes is lost.
-                let now =
-                    |o: &Order| matches!(o.kind, Kind::Answer(_) | Kind::AtOnce | Kind::Leave);
-                let at = self.queue.iter().position(now)?;
+                let message = self.queue.iter().position(|o| o.words.is_some());
+                let now = |(at, o): (usize, &Order)| match o.kind {
+                    Kind::Answer(_) | Kind::AtOnce | Kind::Leave => true,
+                    // Before the message it is for, it would stop nothing.
+                    Kind::Interrupt => view.idle_since.is_none() || message.is_none_or(|m| at < m),
+                    _ => false,
+                };
+                let at = self.queue.iter().enumerate().position(now)?;
                 self.left = self.queue[at].kind == Kind::Leave;
                 return self.queue.remove(at);
             }
@@ -556,7 +564,7 @@ mod tests {
         c.take(answer("r"));
         c.take(Order::new(&Op::Interrupt));
         assert_eq!(c.next(50_001, idle(41_000, true)), Some(answer("r")));
-        assert_eq!(c.next(50_002, BUSY).unwrap().kind, Kind::AtOnce);
+        assert_eq!(c.next(50_002, BUSY).unwrap().kind, Kind::Interrupt);
         assert_eq!(c.next(90_000, BUSY), None);
         assert_eq!(c.next(90_000, idle(89_000, false)), None);
         assert!(c.pause().unwrap() < Duration::from_secs(1));
@@ -581,6 +589,33 @@ mod tests {
         );
         assert_eq!(c.next(190_000, idle(80_000, true)), None);
         assert_eq!(c.pause(), None);
+    }
+
+    #[test]
+    fn an_interrupt_does_not_overtake_the_message_it_is_for() {
+        let interrupt = Order::new(&Op::Interrupt);
+        let asked = || {
+            let mut c = Courier::new(true);
+            assert_eq!(c.next(10_000, idle(0, true)).unwrap().kind, Kind::Upgrade);
+            c
+        };
+        let mut c = asked();
+        // Nothing waits: there is nothing to keep it for.
+        c.take(interrupt.clone());
+        assert_eq!(c.next(10_001, idle(0, true)), Some(interrupt.clone()));
+        c.take(send("a"));
+        c.take(interrupt.clone());
+        assert_eq!(c.next(10_002, idle(0, true)), None);
+        // To the host that stays ...
+        let later = 10_000 + UPGRADE_MS;
+        assert_eq!(c.next(later, idle(0, true)), Some(send("a")));
+        assert_eq!(c.next(later, idle(0, true)), Some(interrupt.clone()));
+        // ... or to the one after it.
+        let mut c = asked();
+        c.take(send("a"));
+        c.take(interrupt.clone());
+        assert_eq!(c.next(10_001, idle(0, true)), None);
+        assert_eq!(c.rest().collect::<Vec<_>>(), [send("a"), interrupt]);
     }
 
     #[test]

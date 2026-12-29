@@ -8,7 +8,8 @@
 #
 # RATE (bytes/s), RTT (ms), LOSS, WORK and CUT (s, mode `cut`) come from the
 # environment. Prints one JSON object: what the client measured, the link's
-# counters and the server's.
+# counters and the server's. Exit status 3: that is whole, but the client did not
+# reach what the mode wants (`reached` is false).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 server=$1 client=$2 mode=$3 seconds=$4
@@ -157,7 +158,10 @@ while kill -0 "${pids[client]}" 2>/dev/null; do
     mv "$work/done.tmp" "$work/done"
   fi
 done
-wait "${pids[client]}" || { tail "$work/client.err" >&2; exit 1; }
+status=0
+wait "${pids[client]}" || status=$?
+[ $status = 0 ] || tail "$work/client.err" >&2
+[ $status = 0 ] || [ $status = 3 ] || exit 1
 wait "${pids[conns]}" || true
 ssh_now=$(cat "$work/conns")
 after=$(mem)
@@ -178,3 +182,4 @@ for when, name in (("before", "sync-before"), ("after", "sync-stats")):
         pass  # A server from before the node stream writes none.
 print(json.dumps(r, indent=1))
 PY
+exit $status
