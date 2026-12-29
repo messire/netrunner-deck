@@ -930,6 +930,7 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .dc-own h4{margin-top:4px}
 .dc-own .micro{margin:0}
 .dlgbox.wiz.ct-box{width:min(780px,70vw)}
+.ct-box .dlgt{padding-right:var(--dialog-seal-size)}
 .dc-go{margin:10px 0 12px;gap:6px}
 .dc-words{display:block}
 .dlgbox.wiz .dc-words textarea.arc-q{font-size:var(--size-text)}
