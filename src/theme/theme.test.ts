@@ -257,6 +257,15 @@ describe("contrast", () => {
     expect(low(zen.variants.light!)).toEqual([]);
   });
 
+  it("the marks of a run that failed or is not known stand out on their plate in all five variants (#111)", () => {
+    const five = [netrunner.variants.dark!, zen.variants.dark!, zen.variants.light!, classic.variants.dark!, classic.variants.light!];
+    for (const v of five) {
+      const ground = parseColour(resolveToken(v, "surface-app"))!;
+      const plate = over(coloursIn(resolveToken(v, "surface-plate"))[0], ground);
+      for (const ink of ["danger", "text-muted"] as TokenName[]) expect(contrast(over(coloursIn(resolveToken(v, ink))[0], plate), plate), ink).toBeGreaterThanOrEqual(3);
+    }
+  });
+
   /** ZEN-FIX-02 #32: labels on Zen's coloured marks and tinted controls, as ui.css and styles.css lay them. */
   it("Zen's labels on tinted controls, the ACTIVE mark and the create buttons pass in both modes", () => {
     const zenLow = (v: ThemeVariant) => {

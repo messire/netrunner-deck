@@ -255,6 +255,19 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
     expect(cell(t)).toEqual({ mark, label: `W · ${word} · M · atlas` });
     expect(bookmark(t, "W")).toEqual({ mark, title: `W · M · NODE-1 · ${word}`, label: `W · M · NODE-1 · ${word}` });
   });
+  it.each(table)("the rows of a MAIN and of a standalone run have it too: %s, failed %s: mark %s, %s (#111)", (status, failed, mark, word) => {
+    const t = tree(status, failed);
+    t.agents = t.agents!.map((a) => ({ ...a, agent_status: status }));
+    t.roles = [{ pane_id: "m", main: true, failed }, { pane_id: "w", main: false, failed }] as never;
+    const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
+    const rows = [...s.matchAll(/<span class="ss-st (\w?)[^>]*>/g)];
+    expect(rows.map((r) => [r[1], attr(r[0], "title")])).toEqual([[mark, word], [mark, word]]);
+  });
+  it("a row's mark has a shape of its own for a failure and for a state that is not known", () => {
+    const css = readFileSync(new URL("ui.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.ss-st\.f:after\{[^}]*linear-gradient\(45deg[^}]*linear-gradient\(-45deg/);
+    expect(css).toMatch(/\.ss-st\.u:after\{[^}]*dashed/);
+  });
   it("a pane without an agent is no chat: its own status", () => {
     expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "u", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
   });
