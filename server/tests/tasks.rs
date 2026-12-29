@@ -1,0 +1,325 @@
+//! Tasks on a real server with the demo provider (ADR 0018, #134): its panes,
+//! their hosts and programs, all below a folder of its own. No account, no
+//! network, and what answers to `claude` here is the demo's program too.
+//!
+//! It takes `fake_agent`: `cargo build -p deck-agent --example fake_agent`.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+struct Server {
+    dir: PathBuf,
+    child: Child,
+}
+
+#[cfg(windows)]
+fn dial(socket: &Path) -> std::io::Result<impl Read + Write> {
+    let pipe = format!(r"\\.\pipe\{}", socket.display());
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(pipe)
+}
+#[cfg(unix)]
+fn dial(socket: &Path) -> std::io::Result<impl Read + Write> {
+    std::os::unix::net::UnixStream::connect(socket)
+}
+
+fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let begun = Instant::now();
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(begun.elapsed() < Duration::from_secs(60), "not yet: {what}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn runs(pid: &str) -> bool {
+    let filter = format!("PID eq {pid}");
+    let (program, args) = match cfg!(windows) {
+        true => ("tasklist", ["/NH", "/FI", &filter]),
+        false => ("ps", ["-ostat=,pid=", "-p", pid]),
+    };
+    let out = Command::new(program).args(args).output().unwrap();
+    let out = String::from_utf8_lossy(&out.stdout).into_owned();
+    out.contains(pid) && !out.trim().starts_with('Z')
+}
+
+impl Server {
+    fn start(name: &str) -> Server {
+        let dir = std::env::temp_dir().join(format!("deck-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (bin, config) = (dir.join("bin"), dir.join("config/deck-server-dev"));
+        for d in [&bin, &config, &dir.join("home"), &dir.join("work")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let exe = std::env::consts::EXE_SUFFIX;
+        let server = Path::new(env!("CARGO_BIN_EXE_deck-server"));
+        let demo = server
+            .with_file_name("examples")
+            .join(format!("fake_agent{exe}"));
+        std::fs::copy(&demo, bin.join(format!("claude{exe}"))).expect("fake_agent is not built");
+        let write = |name: &str, v: Value| std::fs::write(config.join(name), v.to_string());
+        write("orchestra.json", json!({ "tasks": true })).unwrap();
+        let demo = json!({ "enabled": true, "program": demo });
+        write(
+            "providers.json",
+            json!({ "v": 1, "providers": { "demo": demo } }),
+        )
+        .unwrap();
+
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let path = std::iter::once(bin).chain(std::env::split_paths(&path));
+        let log = std::fs::File::create(dir.join("log")).unwrap();
+        let mut command = Command::new(server);
+        for (name, _) in std::env::vars() {
+            let not_ours = ["HERDR", "DECK", "CLAUDE", "ANTHROPIC"];
+            if not_ours.iter().any(|p| name.starts_with(p)) {
+                command.env_remove(name);
+            }
+        }
+        for (name, to) in [
+            ("XDG_CONFIG_HOME", "config"),
+            ("XDG_STATE_HOME", "state"),
+            ("HOME", "home"),
+            ("USERPROFILE", "home"),
+            ("APPDATA", "home"),
+            ("LOCALAPPDATA", "home"),
+        ] {
+            command.env(name, dir.join(to));
+        }
+        let child = command
+            .arg("--foreground")
+            .env("PATH", std::env::join_paths(path).unwrap())
+            .current_dir(&dir)
+            .stdin(Stdio::null())
+            .stdout(log.try_clone().unwrap())
+            .stderr(log)
+            .spawn()
+            .unwrap();
+        let s = Server { dir, child };
+        until("the server", || s.ask("deck.task.list", json!({})).ok());
+        s
+    }
+
+    fn data(&self) -> PathBuf {
+        self.dir.join("config/deck-server-dev")
+    }
+
+    fn ask(&self, method: &str, params: Value) -> Result<Value, String> {
+        let mut to = dial(&self.data().join("herdr.sock")).map_err(|e| e.to_string())?;
+        let line = json!({ "id": "test", "method": method, "params": params });
+        writeln!(to, "{line}").map_err(|e| e.to_string())?;
+        let mut reply = String::new();
+        let read = BufReader::new(to).read_line(&mut reply);
+        read.map_err(|e| e.to_string())?;
+        let mut reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
+        match reply["error"].is_null() {
+            true => Ok(reply["result"].take()),
+            false => Err(reply["error"].to_string()),
+        }
+    }
+
+    fn told(&self, method: &str, params: Value) -> Value {
+        let said = self.ask(method, params);
+        said.unwrap_or_else(|e| panic!("{method}: {e}"))
+    }
+
+    fn task(&self, id: &str) -> Value {
+        self.told("deck.task.show", json!({ "id": id }))["task"].take()
+    }
+
+    fn chat(&self, pane: &str) -> Option<Value> {
+        let all = self.told("deck.agent.list", json!({}));
+        let mut all = all["agents"].as_array().unwrap().iter();
+        let its = |a: &&Value| a["pane_id"] == pane && a["connected"] == true;
+        all.find(its).cloned()
+    }
+
+    fn send(&self, pane: &str, text: &str) {
+        let send = json!({ "pane_id": pane, "text": text });
+        self.told("deck.agent.send", send);
+    }
+
+    /// The rows of a session, as its file has them.
+    fn rows(&self, session: &str) -> Vec<Value> {
+        let file = self.data().join(format!("sessions/{session}.jsonl"));
+        let text = std::fs::read_to_string(file).unwrap_or_default();
+        let rows = text.lines().filter_map(|l| serde_json::from_str(l).ok());
+        rows.collect()
+    }
+
+    /// What the session's program was given, and took.
+    fn given(&self, session: &str) -> Vec<String> {
+        let rows = self.rows(session).into_iter();
+        let rows = rows.filter(|r| r["type"] == "user");
+        rows.map(|r| r["message"]["content"].to_string()).collect()
+    }
+
+    /// The task's attempt `n` works.
+    fn works(&self, id: &str, n: u64) -> Value {
+        until(&format!("attempt {n} of {id}"), || {
+            let task = self.task(id);
+            let a = &task["attempt"];
+            (task["at"] == "running" && a["n"] == n).then(|| a.clone())
+        })
+    }
+
+    /// A chat on the demo that became a task: its pane and the task.
+    fn task_here(&self, goal: &str) -> (String, String) {
+        let made = self.told(
+            "workspace.create",
+            json!({ "cwd": self.dir.join("work"), "label": "w", "env": { "DECK_PROVIDER": "demo" } }),
+        );
+        let pane = made["root_pane"]["pane_id"].as_str().unwrap().to_string();
+        let first = until("the chat", || {
+            let chat = self.chat(&pane)?;
+            chat["session_id"].as_str().map(str::to_string)
+        });
+        self.send(&pane, "planted-in-the-chat");
+        until("its words", || {
+            (!self.given(&first).is_empty()).then_some(())
+        });
+        let open = json!({ "pane": pane, "here": true, "title": "Main", "goal": goal });
+        let id = self.told("deck.task.open", open);
+        let id = id["task"]["id"].as_str().unwrap().to_string();
+        // The same conversation, and its program under a mark.
+        let a = until("a marked program", || {
+            let a = self.task(&id)["attempt"].take();
+            (a["unmarked"] != true).then_some(a)
+        });
+        assert_eq!((&a["n"], a["session"].as_str()), (&json!(1), Some(&*first)));
+        (pane, id)
+    }
+
+    /// The task goes to the demo's `model`: its sessions before and after.
+    fn hand_over(&self, id: &str, model: &str) -> (String, String) {
+        let task = self.task(id);
+        let (rev, first) = (&task["rev"], &task["attempt"]["session"]);
+        let to = json!({ "provider": "demo", "model": model });
+        let handover = json!({ "id": id, "rev": rev, "to": to, "why": "a test" });
+        self.told("deck.task.handover", handover);
+        let next = self.works(id, 2);
+        assert_eq!(next["pane"], task["attempt"]["pane"], "the same chat");
+        assert_ne!(&next["session"], first);
+        let word = |v: &Value| v.as_str().unwrap().to_string();
+        (word(first), word(&next["session"]))
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        // The hosts outlive their server: with their panes they go.
+        let all = self.ask("pane.list", json!({})).unwrap_or_default();
+        for pane in all["panes"].as_array().into_iter().flatten() {
+            let _ = self.ask("pane.close", json!({ "pane_id": pane["pane_id"] }));
+        }
+        if cfg!(windows) {
+            let pid = self.child.id().to_string();
+            let all = Command::new("taskkill").args(["/F", "/T", "/PID", &pid]);
+            drop(all.output());
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        if std::thread::panicking() {
+            let log = std::fs::read_to_string(self.dir.join("log")).unwrap_or_default();
+            eprintln!("{}\n{log}", self.dir.display());
+        } else {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+}
+
+#[test]
+fn a_chat_becomes_a_task_and_changes_hands() {
+    let s = Server::start("hands");
+    let (pane, id) = s.task_here("ship the goal");
+    let first = s.task(&id)["attempt"]["session"].clone();
+    let first = first.as_str().unwrap();
+
+    // It leaves a shell, and a file nobody committed.
+    s.send(&pane, "linger now");
+    let shell = until("a shell", || {
+        let rows = s.rows(first).into_iter();
+        let said = rows.map(|r| r["message"]["content"].to_string());
+        let pids = said.filter_map(|t| {
+            let (_, pid) = t.split_once("left ")?;
+            let pid: String = pid.chars().take_while(char::is_ascii_digit).collect();
+            Some(pid).filter(|p| !p.is_empty())
+        });
+        pids.last()
+    });
+    assert!(runs(&shell));
+    let draft = s.dir.join("work/draft.txt");
+    std::fs::write(&draft, "half done").unwrap();
+
+    let (_, second) = s.hand_over(&id, "demo-small");
+    assert!(!runs(&shell), "what the attempt before left is gone");
+    assert_eq!(std::fs::read_to_string(draft).unwrap(), "half done");
+    let rows = until("its answer", || {
+        let rows = s.rows(&second);
+        rows.iter().any(|r| r["type"] == "result").then_some(rows)
+    });
+    let given = s.given(&second);
+    assert_eq!(given.len(), 1, "{given:?}");
+    assert!(given[0].contains("ship the goal"), "{}", given[0]);
+    let all = json!(rows).to_string();
+    assert!(all.contains("demo-small: "), "on the model it was given to");
+    assert!(
+        !all.contains("planted-in-the-chat"),
+        "not what the one before heard"
+    );
+
+    // Its tab is closed: the task goes on in another one.
+    s.told("pane.close", json!({ "pane_id": pane }));
+    let third = s.works(&id, 3);
+    assert_ne!(third["pane"].as_str(), Some(&*pane));
+}
+
+#[test]
+fn both_reports_come_once_over_a_change_of_hands() {
+    let s = Server::start("workers");
+    let (pane, id) = s.task_here("lead");
+    // It is in a turn: what comes meanwhile is not taken before the change.
+    s.send(&pane, "hang on");
+    until("a turn", || {
+        (s.chat(&pane)?["status"] == "working").then_some(())
+    });
+    let demo = json!({ "provider": "demo", "account": null, "model": "demo-large" });
+    let mut panes = Vec::new();
+    for name in ["one", "two"] {
+        let goal = format!("goal-{name}");
+        let open = json!({ "pane": pane, "id": name, "title": name, "goal": goal, "fixed": demo });
+        s.told("deck.task.open", open);
+        let a = s.works(&format!("{id}/{name}"), 1);
+        let (own, session) = (a["pane"].as_str().unwrap(), a["session"].as_str().unwrap());
+        assert_ne!(own, pane, "a pane of its own");
+        let given = until("its brief", || {
+            Some(s.given(session)).filter(|g| !g.is_empty())
+        });
+        assert!(given.len() == 1 && given[0].contains(&goal), "{given:?}");
+        assert_eq!(s.chat(own).unwrap()["started_by"].as_str(), Some(&*pane));
+        panes.push(own.to_string());
+    }
+    let (first, second) = s.hand_over(&id, "demo-large");
+    let given = || [s.given(&first), s.given(&second)].concat();
+    let reports = |of: &str| {
+        let all = given();
+        let its = |t: &&String| t.contains(&format!("pane {of}")) || t.contains(&format!("{of}:"));
+        all.iter().filter(its).count()
+    };
+    for own in &panes {
+        until("its report", || (reports(own) > 0).then_some(()));
+    }
+    // Longer than after which one that was not taken is sent again.
+    std::thread::sleep(Duration::from_secs(12));
+    for own in &panes {
+        assert_eq!(reports(own), 1, "{own} {:?}", given());
+    }
+}

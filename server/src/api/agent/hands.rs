@@ -45,12 +45,15 @@ pub(super) fn fault_of(msg: &Value) -> Option<&'static str> {
     }
 }
 
-/// The attempt in `pane` was refused. On its own thread: it takes the tasks'
+/// The attempt in `pane` that `session` is was refused: a host that comes back
+/// repeats how the one before ended. On its own thread: it takes the tasks'
 /// lock, and ends the program.
-pub(super) fn refused(pane: &str, fault: &'static str) {
-    let pane = pane.to_string();
+pub(super) fn refused(pane: &str, fault: &'static str, session: Option<&str>) {
+    let (pane, Some(session)) = (pane.to_string(), session.map(str::to_string)) else {
+        return;
+    };
     let tell = move || match crate::api::task::of_pane(&pane) {
-        Ok(Some((id, a))) if a.ended_ms.is_none() => {
+        Ok(Some((id, a))) if is_its(&a, &session) => {
             let said = crate::api::task::stopped(&id, a.n, fault, None);
             if let Err((_, why)) = said {
                 tracing::warn!(task = %id, %why, "a refused attempt");
@@ -62,6 +65,10 @@ pub(super) fn refused(pane: &str, fault: &'static str) {
     if let Err(err) = spawn_named("deck-refused", tell) {
         tracing::warn!(%err, "a refused attempt is not told");
     }
+}
+
+fn is_its(a: &Attempt, session: &str) -> bool {
+    a.ended_ms.is_none() && a.session == session
 }
 
 fn tell_host(pane: &str, id: &str, n: u32, end: bool) -> Reply {
@@ -98,7 +105,9 @@ impl Hands for Panes {
         let cwd = task.worktree.as_ref().unwrap_or(&task.cwd);
         let owner = crate::api::task::pane_above(task);
         let place = owner.as_deref().map(place_of).unwrap_or(Value::Null);
-        let (pane, unnamed) = runs::open_tab(cwd, &task.title, &place)?;
+        // Its host starts nothing before it asked what.
+        let env = json!({ crate::agent_host::TASK_ENV: "1" });
+        let (pane, unnamed) = runs::open_tab(cwd, &task.title, &place, &env)?;
         if unnamed && !task.title.is_empty() {
             runs::name_tab(&pane, &task.title);
         }
@@ -114,7 +123,7 @@ impl Hands for Panes {
         while !is_up(&a.pane, &a.session) {
             // A new pane's host asks by itself; the one that is there waits for this.
             let told = tell_host(&a.pane, &task.id, a.n, false);
-            if begun.elapsed() >= UP {
+            if begun.elapsed() >= UP || runs::pane_gone(&a.pane) {
                 self.end_attempt(&task.id, a);
                 let why = told.err().map(|(_, why)| why);
                 return Err(why.unwrap_or_else(|| "its program did not start in time".into()));
@@ -188,6 +197,17 @@ fn place_of(pane: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_of_the_attempt_before_is_not_this_ones() {
+        let mut now = Attempt {
+            session: "s-2".into(),
+            ..Attempt::default()
+        };
+        assert!(!is_its(&now, "s-1") && is_its(&now, "s-2"));
+        now.ended_ms = Some(1);
+        assert!(!is_its(&now, "s-2"));
+    }
 
     #[test]
     fn only_another_providers_refusal_ends_an_attempt() {

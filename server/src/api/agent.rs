@@ -1158,6 +1158,11 @@ fn admit(params: &Value) -> Reply {
     )
 }
 
+/// Whether the pane is closed. (Not if nobody can say.)
+pub(crate) fn pane_gone(pane: &str) -> bool {
+    runs::pane_gone(pane)
+}
+
 /// `deck.agent.adopt {pane_id, owner}`: that pane's session is `owner`'s
 /// worker (said by `work start` for a pane it did not open itself with the
 /// owner in its environment: a worktree's).
@@ -2143,7 +2148,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
     }
     drop(guard);
     if let Some(fault) = hands::fault_of(&msg).filter(|_| ours) {
-        hands::refused(pane_id, fault);
+        hands::refused(pane_id, fault, msg["session_id"].as_str());
     }
     if let Some(refusal) = refusal {
         crate::api::accounts::note_limit(refusal.account, refusal.until_ms);

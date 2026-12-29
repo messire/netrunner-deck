@@ -102,9 +102,8 @@ pub(crate) fn open_ids() -> Option<std::collections::HashSet<String>> {
     Some(all.map(|t| t.id).collect())
 }
 
-/// Until `api/policy.rs` reads the file: there is none, and nothing is limited.
 fn policy() -> &'static dyn Policy {
-    &deck_work::fake::Allows
+    &super::policy::Now
 }
 
 fn read<T: DeserializeOwned>(params: &Value) -> Result<T, Refused> {
@@ -396,7 +395,9 @@ impl Node for Here {
 
     fn pane(&self, task: &Task) -> Result<String, String> {
         match (&task.attempt, HANDS.get()) {
-            (Some(a), _) if !a.pane.is_empty() => Ok(a.pane.clone()),
+            (Some(a), _) if !a.pane.is_empty() && !super::agent::pane_gone(&a.pane) => {
+                Ok(a.pane.clone())
+            }
             (_, Some(hands)) => hands.pane(task),
             _ => Err("nobody starts programs here".into()),
         }
@@ -427,6 +428,9 @@ pub(crate) fn look(engine: &Engine) {
         }
         *last = now;
     }
+    if let Err((_, why)) = closed(*hands) {
+        tracing::warn!(%why, "attempts without a pane");
+    }
     let begun = {
         let _alone = alone();
         desk().and_then(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
@@ -452,13 +456,52 @@ pub(crate) fn look(engine: &Engine) {
             }
             Err(why) => {
                 tracing::warn!(task = %task.id, %why, "an attempt did not start");
-                stopped(&task.id, n, "lost", None)
+                let pane = task.attempt.as_ref().map_or("", |a| &a.pane);
+                match super::agent::pane_gone(pane) {
+                    // That says nothing about who was to work there.
+                    true => cut(&task.id, n),
+                    false => stopped(&task.id, n, "lost", None),
+                }
             }
         };
         if let Err((_, why)) = done {
             tracing::warn!(task = %task.id, %why, "an attempt");
         }
     }
+}
+
+fn cut(id: &str, n: u32) -> Result<(), Refused> {
+    let _alone = alone();
+    desk()?.cut(id, n, "its tab was closed", None).map(drop)
+}
+
+/// Attempts whose tab was closed do not work any more, and give their place
+/// back. Seen twice: a server that just started may not have all its panes.
+fn closed(hands: &dyn Hands) -> Result<(), Refused> {
+    static GONE: Mutex<Vec<(String, u32)>> = Mutex::new(Vec::new());
+    let all = {
+        let _alone = alone();
+        let all = desk()?.tasks.all();
+        all.map_err(deck_work::desk::refused)?
+    };
+    let works = |t: &Task| {
+        let a = t.attempt.as_ref().filter(|a| a.ended_ms.is_none())?;
+        let open = !t.at.over() && t.at != At::Starting && !a.pane.is_empty();
+        (open && super::agent::pane_gone(&a.pane)).then(|| (t.id.clone(), a.n))
+    };
+    let now: Vec<_> = all.iter().filter_map(works).collect();
+    let before = {
+        let mut gone = GONE.lock().unwrap_or_else(PoisonError::into_inner);
+        std::mem::replace(&mut *gone, now.clone())
+    };
+    for t in &all {
+        let its = |(id, _): &&(String, u32)| *id == t.id;
+        if let Some((id, n)) = now.iter().find(its).filter(|g| before.contains(g)) {
+            cut(id, *n)?;
+            hands.end(t);
+        }
+    }
+    Ok(())
 }
 
 /// Whoever made a plan hears of its steps the way they hear of their workers.

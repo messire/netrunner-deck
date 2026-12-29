@@ -73,7 +73,7 @@ fn live_pane(reg: &HashMap<String, Agent>, session: &str, first: &str) -> Option
     reg.iter().find(|(_, a)| has(a)).map(|(p, _)| p.clone())
 }
 
-fn pane_gone(pane: &str) -> bool {
+pub(super) fn pane_gone(pane: &str) -> bool {
     call("pane.get", json!({ "pane_id": pane })).is_err_and(|e| e.contains("not found"))
 }
 
@@ -498,7 +498,12 @@ pub(super) fn close(params: &Value) -> Reply {
 /// A tab in `cwd` for a session that comes back: in the space that shows
 /// this folder, else the space it was in, else the folder's own space.
 /// Says the new pane and whether its tab still needs its name.
-pub(super) fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String, bool), String> {
+pub(super) fn open_tab(
+    cwd: &str,
+    title: &str,
+    place: &Value,
+    env: &Value,
+) -> Result<(String, bool), String> {
     let list = call("workspace.list", json!({}))?;
     let spaces = list["workspaces"].as_array().cloned().unwrap_or_default();
     let id = |w: &Value| w["workspace_id"].as_str().map(str::to_string);
@@ -520,7 +525,7 @@ pub(super) fn open_tab(cwd: &str, title: &str, place: &Value) -> Result<(String,
     let new_tab = |space: &str| {
         call(
             "tab.create",
-            json!({ "workspace_id": space, "cwd": cwd, "label": title, "focus": false }),
+            json!({ "workspace_id": space, "cwd": cwd, "label": title, "focus": false, "env": env }),
         )
     };
     let (opened, unnamed) = match space {
@@ -622,7 +627,7 @@ pub(super) fn restore(params: &Value) -> Reply {
     if !Path::new(&cwd).is_dir() {
         return Err(failed(format!("its folder is gone: {cwd}")));
     }
-    let (pane, unnamed) = open_tab(&cwd, &run.title, &run.place).map_err(failed)?;
+    let (pane, unnamed) = open_tab(&cwd, &run.title, &run.place, &json!({})).map_err(failed)?;
     if unnamed && !run.title.is_empty() {
         name_tab(&pane, &run.title);
     }

@@ -58,6 +58,11 @@ pub(crate) const STARTED_BY_ENV: &str = "DECK_WORK_STARTED_BY";
 /// Set in a pane that begins on another provider than Claude (ADR 0018). A
 /// session that has begun knows its own ([`session::head`]).
 pub(crate) const PROVIDER_ENV: &str = "DECK_PROVIDER";
+/// Set for a pane that is opened for a task: nothing runs in it before the
+/// server said what.
+pub(crate) const TASK_ENV: &str = "DECK_TASK";
+/// So long the server may take to say it.
+const SAYS_WITHIN: Duration = Duration::from_secs(2);
 
 /// The machine name the runtime paragraph gives.
 fn server_name() -> String {
@@ -207,6 +212,12 @@ struct Host {
     work: Mutex<Option<Work>>,
     /// Its attempt is over: no program runs until somebody says something.
     halted: AtomicBool,
+    /// The last attempt that was ended here: no message brings it back.
+    ended: Mutex<Option<(String, u32)>>,
+    /// The model the pane was opened with is another provider's.
+    moved: AtomicBool,
+    /// What the server keeps of the tasks, and whether it has any.
+    tasks: Written,
 }
 
 struct Work {
@@ -223,6 +234,8 @@ enum Turn {
     Runs,
     /// The attempt here is over, and the next one has not begun.
     Rests,
+    /// A task's, and the server does not say which attempt's.
+    Unknown,
 }
 
 fn not_running() -> io::Error {
@@ -564,7 +577,8 @@ impl Host {
             .tracker
             .model
             .clone()
-            .or_else(|| self.options.model.clone());
+            .or_else(|| self.options.model.clone())
+            .filter(|m| !self.moved.load(Ordering::Relaxed) || s.tracker.model.as_ref() == Some(m));
         let mode = s
             .tracker
             .permission_mode
@@ -740,8 +754,7 @@ impl Host {
                 return;
             }
             let raised = self.raised();
-            let says = self.gate().before(&*self.policy, &raised);
-            if !self.heed(says) {
+            if !self.heed(|gate| gate.before(&*self.policy, &raised)) {
                 return;
             }
             let next = self.sends().next(idle, now_ms());
@@ -786,22 +799,35 @@ impl Host {
     /// Asks the server before each start of a program whether a task works
     /// here, and takes its attempt over.
     fn turn(&self) -> Turn {
-        let mut reply = self.ask("deck.agent.attempt");
-        for _ in 0..5 {
-            if reply.is_ok() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(200));
-            reply = self.ask("deck.agent.attempt");
+        if !self.is_a_tasks() {
+            return Turn::Runs;
         }
-        let said = reply.map(|(_, line)| serde_json::from_str::<Value>(&line).unwrap_or_default());
+        // (It may hang: beside this, which waits for so long.)
+        let (tx, rx) = mpsc::channel();
+        if let Some(host) = self.me.upgrade() {
+            std::thread::spawn(move || tx.send(host.ask("deck.agent.attempt")));
+        }
+        let said = rx.recv_timeout(SAYS_WITHIN).ok().and_then(Result::ok);
+        let said = said.and_then(|(_, line)| serde_json::from_str::<Value>(&line).ok());
         match said {
-            Ok(said) if said.get("result").is_some() => self.take_turn(&said["result"]),
-            // It has no tasks, or is away: a chat goes on. An attempt does not
-            // without a word that it is still the one.
-            _ if self.work().is_none() => Turn::Runs,
-            _ => Turn::Rests,
+            Some(said) if said.get("result").is_some() => self.take_turn(&said["result"]),
+            _ => Turn::Unknown,
         }
+    }
+
+    /// Whether a task may work here, by what is on this disk: no other chat
+    /// waits for the server.
+    fn is_a_tasks(&self) -> bool {
+        if self.work().is_some() || std::env::var_os(TASK_ENV).is_some() {
+            return true;
+        }
+        let here = |t: &Task| {
+            let pane = t.attempt.as_ref().map(|a| &a.pane);
+            !t.at.over() && pane == Some(&self.pane_id)
+        };
+        // One that cannot be read may be this chat's.
+        let any = |dir: &Written| dir.all().map_or(true, |all| all.iter().any(here));
+        self.tasks.0.is_dir() && any(&self.tasks)
     }
 
     fn take_turn(&self, said: &Value) -> Turn {
@@ -815,6 +841,9 @@ impl Host {
             return Turn::Rests;
         }
         let n = n as u32;
+        if self.is_ended(task, n) {
+            return Turn::Rests;
+        }
         let mut work = self.work();
         if work.as_ref().is_some_and(|w| w.task == task && w.n == n) {
             return Turn::Runs;
@@ -840,7 +869,11 @@ impl Host {
         }
         let edits = {
             let _stdin = self.stdin.lock().unwrap_or_else(PoisonError::into_inner);
-            self.set_provider(word("provider").unwrap_or(CLAUDE));
+            let provider = word("provider").unwrap_or(CLAUDE);
+            if provider != self.provider() {
+                self.moved.store(true, Ordering::Relaxed);
+            }
+            self.set_provider(provider);
             self.set_session(session.into());
             self.used.store(false, Ordering::Relaxed);
             self.turned.store(false, Ordering::Relaxed);
@@ -863,6 +896,8 @@ impl Host {
                 None => None,
             }
         };
+        // Before its tree is looked at: a program started from now on sees it.
+        *self.ended.lock().unwrap_or_else(PoisonError::into_inner) = Some((task.into(), n));
         self.halted.store(true, Ordering::Relaxed);
         self.restarting.store(true, Ordering::Relaxed);
         match tree {
@@ -871,6 +906,19 @@ impl Host {
             Some(tree) => drop(tree.end(Duration::from_secs(3))),
             None => self.stop_tree(),
         }
+    }
+
+    /// Whether what is to be started, or was just now, may not run any more.
+    fn over(&self, work: &Option<(Arc<Tree>, Fence, String, u32)>) -> bool {
+        let ended = |(_, _, task, n): &(_, _, String, u32)| self.is_ended(task, *n);
+        self.halted.load(Ordering::Relaxed) || work.as_ref().is_some_and(ended)
+    }
+
+    fn is_ended(&self, task: &str, n: u32) -> bool {
+        let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
+        ended
+            .as_ref()
+            .is_some_and(|(t, last)| t == task && n <= *last)
     }
 
     /// What the session is bound by, on disk. If that cannot be read: the strictest.
@@ -912,8 +960,7 @@ impl Host {
 
     /// What the session became by its folder or by what it was given stays with
     /// it, also where it is opened next.
-    fn keep_class(&self) -> Result<(), String> {
-        let class = self.gate().class();
+    fn keep_class(&self, class: Option<Class>) -> Result<(), String> {
         if class <= self.raised().class {
             return Ok(());
         }
@@ -941,13 +988,19 @@ impl Host {
         }
     }
 
-    /// Does what the gate says. `true`: messages may be written.
-    fn heed(&self, says: Says) -> bool {
-        let says = match says {
-            Says::Go => self.keep_class().map_or_else(Says::No, |()| Says::Go),
-            other => other,
-        };
+    /// Asks the gate and does what it says. `true`: messages may be written.
+    /// One step for whoever else asks: an answer about the program before does
+    /// not open what was shut for the next one.
+    fn heed(&self, asked: impl FnOnce(&mut Gate) -> Says) -> bool {
+        let mut gate = self.gate();
+        let mut says = asked(&mut gate);
+        if says == Says::Go {
+            says = self
+                .keep_class(gate.class())
+                .map_or_else(Says::No, |()| Says::Go);
+        }
         self.sends().shut(says != Says::Go);
+        drop(gate);
         if let Says::No(why) = &says {
             self.withhold(why);
         }
@@ -986,8 +1039,7 @@ impl Host {
         let login = login.and_then(Value::as_str);
         let account = login.and_then(|l| account_id(&self.speaks(), l));
         msg["account_id"] = json!(account);
-        let says = self.gate().named(&*self.policy, account);
-        if self.heed(says) {
+        if self.heed(|gate| gate.named(&*self.policy, account)) {
             self.feed_when_ready();
         }
     }
@@ -1004,23 +1056,25 @@ impl Host {
         }
         let (raised, provider) = (self.raised(), self.provider());
         let login = || login_id(&provider);
-        let says = self.gate().look(&*self.policy, &raised, login, now_ms());
-        self.heed(says);
+        self.heed(|gate| gate.look(&*self.policy, &raised, login, now_ms()));
     }
 
     /// Whether a program may be started: `Some(true)`: with its first question alone.
     fn may_start(&self) -> Option<bool> {
-        let says = self.gate().begin(&*self.policy, self.who(), now_ms());
+        let who = self.who();
+        let mut gate = self.gate();
+        let says = gate.begin(&*self.policy, who, now_ms());
+        self.sends().shut(says != Says::Go);
+        let bound = gate.is_bound();
+        drop(gate);
         if let Says::No(why) = &says {
-            self.sends().shut(true);
             self.withhold(why);
             // (Nothing was stopped.)
             self.restarting.store(false, Ordering::Relaxed);
             return None;
         }
-        self.sends().shut(says != Says::Go);
         *self.withheld.lock().unwrap_or_else(PoisonError::into_inner) = None;
-        Some(self.gate().is_bound())
+        Some(bound)
     }
 
     /// The user's interrupt. While no turn runs it is for the messages before it.
@@ -1547,7 +1601,8 @@ impl Host {
     }
 }
 
-/// The tasks as the server wrote them, for their rules: read each time.
+/// The tasks as the server wrote them: read each time.
+#[derive(Clone)]
 struct Written(std::path::PathBuf);
 
 impl Written {
@@ -1861,6 +1916,7 @@ fn spawn(launch: &Launch, start: &dyn Fn(&mut Command) -> io::Result<Child>) -> 
             // this host reports the pane itself.
             .env_remove(crate::HERDR_ENV_VAR)
             .env_remove(PROVIDER_ENV)
+            .env_remove(TASK_ENV)
             // No one can answer a git login prompt here: fail instead of waiting.
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GCM_INTERACTIVE", "never");
@@ -1909,18 +1965,21 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     let work = host
         .work()
         .as_ref()
-        .map(|w| (Arc::clone(&w.tree), w.token.clone()));
+        .map(|w| (Arc::clone(&w.tree), w.token.clone(), w.task.clone(), w.n));
+    if host.over(&work) {
+        return Ok(-1);
+    }
     let mut child = match &work {
-        Some((tree, token)) => spawn(&launch, &|c| tree.spawn(c, token))?,
+        Some((tree, token, ..)) => spawn(&launch, &|c| tree.spawn(c, token))?,
         None => spawn(&launch, &Command::spawn)?,
     };
     let stdout = child.stdout.take().expect("piped stdout");
     let stderr = child.stderr.take().expect("piped stderr");
     let stdin = child.stdin.take().expect("piped stdin");
     *host.child.lock().unwrap_or_else(PoisonError::into_inner) = Some(child);
-    if host.halted.load(Ordering::Relaxed) {
+    if host.over(&work) {
         // Said while it was started.
-        if let Some((tree, _)) = &work {
+        if let Some((tree, ..)) = &work {
             tree.end(Duration::from_secs(3));
         }
         host.stop_tree();
@@ -2046,7 +2105,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let socket = std::path::PathBuf::from(socket);
     let log = session::Log::new(&socket.with_file_name("sessions"), &epoch);
     let tasks = Written(crate::session::data_dir().join("tasks"));
-    crate::api::policy::tasks_are(Arc::new(tasks));
+    crate::api::policy::tasks_are(Arc::new(tasks.clone()));
     let host = Arc::new_cyclic(|me| Host {
         pane_id,
         bounds: crate::config::config_dir(),
@@ -2092,6 +2151,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         login: Mutex::default(),
         work: Mutex::default(),
         halted: AtomicBool::new(false),
+        ended: Mutex::default(),
+        moved: AtomicBool::new(false),
+        tasks,
     });
     let named = options.provider.clone();
     let named = named.or_else(|| std::env::var(PROVIDER_ENV).ok().filter(|p| !p.is_empty()));
@@ -2118,6 +2180,7 @@ pub(crate) fn run(args: &[String]) -> i32 {
     let _ = host.reports.send(Status::Idle);
 
     let mut pause = Duration::from_secs(1);
+    let mut away = false;
     loop {
         if host.retired.load(Ordering::Relaxed) {
             host.over.store(true, Ordering::Relaxed);
@@ -2128,11 +2191,23 @@ pub(crate) fn run(args: &[String]) -> i32 {
             std::thread::sleep(Duration::from_millis(100));
             continue;
         }
-        if let Turn::Rests = host.turn() {
-            host.halted.store(true, Ordering::Relaxed);
-            let text = "the task of this chat waits for its next attempt; messages are kept";
-            host.emit(proto::host_state("log", Some(text)));
-            continue;
+        match host.turn() {
+            Turn::Runs => away = false,
+            Turn::Rests => {
+                host.halted.store(true, Ordering::Relaxed);
+                let text = "the task of this chat waits for its next attempt; messages are kept";
+                host.emit(proto::host_state("log", Some(text)));
+                continue;
+            }
+            Turn::Unknown => {
+                if !std::mem::replace(&mut away, true) {
+                    let text =
+                        "deck-server does not say yet what this chat works on; messages are kept";
+                    host.emit(proto::host_state("log", Some(text)));
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
         }
         let started = Instant::now();
         let session_id = host.session();
@@ -2264,6 +2339,9 @@ mod tests {
             login: Mutex::default(),
             work: Mutex::default(),
             halted: AtomicBool::new(false),
+            ended: Mutex::default(),
+            moved: AtomicBool::new(false),
+            tasks: Written("no such folder".into()),
         }
     }
 
@@ -2560,8 +2638,10 @@ mod tests {
         // Closed by its folder, and so wherever it is opened next.
         let shut = Box::new(deck_work::fake::Denies(String::new()));
         let who = h.who();
-        h.gate().begin(&*shut, who, 0);
-        assert!(h.heed(Says::Go));
+        assert!(h.heed(|gate| {
+            gate.begin(&*shut, who, 0);
+            Says::Go
+        }));
         assert_eq!(
             bound::read(&dir, "sid").unwrap().class,
             Some(Class::Private)
@@ -2622,9 +2702,50 @@ mod tests {
         // What is still said to the one before does nothing.
         h.halt("t", 1);
         assert!(!h.halted.load(Ordering::Relaxed));
+        // Without a model it takes its provider's, not the one of the pane.
+        let mut bare = turn(3, "s-3", "claude", false);
+        bare["model"] = Value::Null;
+        assert!(matches!(h.take_turn(&bare), Turn::Runs));
+        assert_eq!(h.current_settings().0, None);
+        assert!(!h.continue_args().contains(&"--model".to_string()));
         // Over: a chat as any other.
         assert!(matches!(h.take_turn(&Value::Null), Turn::Runs) && h.work().is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn only_a_tasks_chat_waits_for_the_server() {
+        let dir = test_dir("whose");
+        let h = demo(&dir);
+        assert!(!h.is_a_tasks() && matches!(h.turn(), Turn::Runs));
+        // As a host that was replaced: it knows of the task from the disk alone.
+        let dir = dir.join("tasks");
+        let tasks = FileTasks::open(dir.clone()).unwrap();
+        let attempt = |pane: &str| Attempt {
+            n: 1,
+            pane: pane.into(),
+            ..Attempt::default()
+        };
+        let task = |id: &str, pane: &str| Task {
+            id: id.into(),
+            attempt: Some(attempt(pane)),
+            ..Task::default()
+        };
+        let h = Arc::new_cyclic(|me| Host {
+            pane_id: "p-1".into(),
+            tasks: Written(dir.clone()),
+            socket: dir.join("nobody.sock"),
+            me: me.clone(),
+            ..host(Options::default())
+        });
+        tasks.put(&task("other", "p-2")).unwrap();
+        assert!(matches!(h.turn(), Turn::Runs));
+        tasks.put(&task("own", "p-1")).unwrap();
+        assert!(
+            matches!(h.turn(), Turn::Unknown),
+            "nothing starts without its mark"
+        );
+        std::fs::remove_dir_all(dir.parent().unwrap()).unwrap();
     }
 
     #[test]
@@ -2662,9 +2783,25 @@ mod tests {
         h.child.lock().unwrap().take().unwrap().wait().unwrap();
         assert_eq!(tree.look(), Left::Gone);
         assert!(h.halted.load(Ordering::Relaxed));
+        // Also if it was between the server's word and its start.
+        let kept = |h: &Host| {
+            let work = h.work();
+            let w = work.as_ref().unwrap();
+            Some((Arc::clone(&w.tree), w.token.clone(), w.task.clone(), w.n))
+        };
         // The user writes: it is asked again whether something may run.
         h.apply(Op::from_request("send", &json!({ "text": "do", "uuid": M1 })).unwrap());
         assert!(!h.halted.load(Ordering::Relaxed) && h.sends().len() == 1);
+        assert!(
+            h.over(&kept(&h)),
+            "a message does not bring the attempt back"
+        );
+        assert!(matches!(h.take_turn(&said), Turn::Rests));
+        assert!(matches!(
+            h.take_turn(&json!({ "task": "t", "n": 2, "token": "y", "session": "s-2" })),
+            Turn::Runs
+        ));
+        assert!(!h.over(&kept(&h)));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
