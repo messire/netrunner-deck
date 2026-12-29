@@ -5,7 +5,7 @@ import {
   CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
   type Elsewhere, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
-import { lexicon } from "../lexicon";
+import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, Dialog, IconButton, Notice, Tag } from "../ui";
 
@@ -272,7 +272,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
 
       <Show when={rows().length}>
         <div class="hs-sum">
-          <span class="micro">{rows().length} objects · {leftName()} ⇄ {rightName()}</span>
+          <span class="micro">{plural(rows().length, "object")} · {leftName()} ⇄ {rightName()}</span>
           <Tag selected={!filter()} count={rows().length} onClick={() => setFilter(null)}>ALL</Tag>
           <For each={STATUS_ORDER.filter((s) => counts()[s])}>{(s) => (
             <Tag color={STATUS[s].color} selected={filter() === s} count={counts()[s]} onClick={() => setFilter(filter() === s ? null : s)}>{STATUS[s].label}</Tag>

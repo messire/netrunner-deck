@@ -552,8 +552,8 @@ pub struct Node {
     sent: Mutex<Sent>,
     bell: Mutex<Bell>,
     rung: Condvar,
-    /// The panes whose message is on its way, once for each message.
-    sending: Mutex<Vec<String>>,
+    /// Messages on their way and interrupts that wait for them, oldest first.
+    sending: Mutex<Vec<ops::OnItsWay>>,
     sent_one: Condvar,
     leash: Leash,
     /// For `deck.agent.replies`.

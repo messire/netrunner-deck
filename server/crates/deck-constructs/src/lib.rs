@@ -7,6 +7,7 @@
 
 pub mod backup;
 pub mod book;
+pub mod diff;
 pub mod engine;
 pub mod heavy;
 pub mod hold;
@@ -20,6 +21,7 @@ pub mod postmortem;
 pub mod queue;
 pub mod relay;
 pub mod release;
+mod room;
 pub mod run;
 pub mod runs;
 pub mod said;

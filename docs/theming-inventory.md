@@ -291,7 +291,7 @@ triangle, error cross) stay literal.
 - `text-transform:uppercase` (11 places) → `case-display`; the 7 `none` stay
   (they undo an inherited value, not a look).
 - Other weights and letter-spacing: weight and tracking roles since the review
-  (§12). Sizes and line heights stay literal (they set the density #18 keeps).
+  (§12). Sizes and line heights: roles since TH-08 #25 (§15).
 
 ## 8. Motion
 
@@ -374,7 +374,7 @@ warning triangle on `attention`), `interactive-hover-solid` +
 Typography and geometry (§7, §5): 116 `letter-spacing`, 93 weights, 115 border
 widths and 7 radii of `styles.css` / `ui.css` read `weight-*`, `tracking-*`,
 `border-*` and `radius-*` ([theming.md › Type and geometry](theming.md#type-and-geometry)).
-Left literal: sizes, line heights, `0` / `400` resets, the contours and markers
+Left literal here (sizes and line heights became roles later, §15): `0` / `400` resets, the contours and markers
 of chamfered constructions (#19), outline widths, `50%`.
 
 Fields: `.palette-input`, `.addhost .hf input` and `.sec-table input` take the
@@ -426,3 +426,77 @@ the native limitations: [theming.md › Terminal](theming.md#terminal),
 | --- | --- |
 | `.pin .path` on a selected row (`text-muted` on `tree-fill-selected`; found in the fixture's light QA capture: the path of the selected INPUT REQUIRED row was unreadable on its fill) | `text-on-selected-muted`, the ink of a row's secondary text on a selected fill; Netrunner Dark keeps `mauve-500`, the colour it had (0 pixel differences), and the pair is listed under the contrast threshold like the other Netrunner selection inks |
 | `.car` on the active DECK view tab (`text-accent` on `accent-brand`; in the fixture's light mode a blue caret on a purple tab, 1.05:1) | `text-on-brand-accent`; Netrunner Dark keeps `cyan-400` |
+
+## 15. Type and control roles (TH-08 #25)
+
+Every literal size, line height and control metric of `styles.css` and `ui.css`
+became the role in the middle column; its value there (left) is Netrunner's
+now, from `DECK_TYPE` in `src/theme/shared.ts`. Roles with one value are apart
+on purpose. Consumers are the rules that read the role (the first selector of
+each, at most four). What stays literal, and why: `TYPE_ALLOWED` and `ALLOWED`
+in `src/theme/hardcoded.test.ts`, [theming.md › Type and geometry](theming.md#type-and-geometry).
+
+| Value | Role | Consumers |
+| --- | --- | --- |
+| 14px | `size-text` | `html`, `.palette`, `.archive`, `.arc-q` and 10 more |
+| 13px | `size-text-small` | `.tool-io`, `.msg.sys`, `.slash-it .sd`, `.slash-hint .sd` and 11 more |
+| 13.5px | `size-text-dense` | `.fold b`, `.tool-head b`, `.ask-own`, `.hraw` and 2 more |
+| 16px | `size-message` | `.msg .bub`, `.chat-input textarea`, `.chat-hl` |
+| 14.5px | `size-message-reading` | `.cm-opt`, `.ask-qt`, `.chat-field .ghost`, `.msg .bub` |
+| 15px | `size-document` | `.hmd` |
+| 14px | `size-heading` | `.plate`, `.tab`, `.rp-hd .nm`, `.wt-tab .nm` and 2 more |
+| 15px | `size-heading-large` | `.bio .acc`, `.hk-n`, `.wiz-cmd`, `.prefs .phead h3` and 1 more |
+| 16px | `size-title` | `.arc-empty`, `.hvh-t .nm`, `.bio .acc` |
+| 14px | `size-name` | `.row.tab .nm`, `.row.pane .nm`, `.ss .nm`, `.slash-it .sn` and 3 more |
+| 16px | `size-name-large` | `.row.repo .nm` |
+| 15px | `size-name-medium` | `.row.space .nm` |
+| 13px | `size-name-small` | `.rp-hd .cnt`, `.cm-opt .n`, `.hcat .wt-tab .nm`, `.ss.hf .nm` and 5 more |
+| 12.5px | `size-label` | `.zone`, `.th`, `.keys`, `.menu` and 22 more |
+| 12px | `size-label-small` | `.msg.sys .who`, `.compact-head`, `.dlgbox.newtab .cm-opt .hint`, `.dock-n` and 7 more |
+| 11px | `size-label-tiny` | `.fold-stats span`, `.ask-tag`, `.vtab .car`, `.acc-where` and 1 more |
+| 13px | `size-control` | `.ui-btn` |
+| 11px | `size-control-compact` | `.ui-btn.ui-sm`, `.ui-key` |
+| 12px | `size-badge` | `.bio .num`, `.ui-mark` |
+| 10px | `size-badge-compact` | `.ui-mark.ui-sm` |
+| 12.5px | `size-field` | `.asel`, `.sec-table input`, `.ui-field` |
+| 15px | `size-field-large` | `.palette-input` |
+| 17px | `size-field-prompt` | `.arc-q.wide` |
+| 11.5px | `size-meta` | `.micro`, `.map .hd`, `.keys b`, `.menu-item .num` and 17 more |
+| 11px | `size-meta-compact` | `.msg.user.pending .pend-fail`, `.msg .who .msg-edit`, `.chat-editing`, `.ask-held` and 36 more |
+| 10.5px | `size-caption` | `.tag`, `.map .lg`, `.kind`, `.rv-tab` and 39 more |
+| 10px | `size-caption-tiny` | `.tr-tg`, `.oc-peek`, `.oc-tag`, `.oc-more` and 3 more |
+| 9px | `size-micro` | `.xterm .dlg-top:after`, `.ui-enso-n small`, `.ui-enso-w` |
+| 12.5px | `size-code` | `.offline`, `.keys .right`, `.ss.as .ac-name.none`, `.compact-body` and 13 more |
+| 12px | `size-code-small` | `.wt-cnt`, `.tr-btn.wt .tab`, `.tr-btn.repo .tab`, `.fold .sum` and 21 more |
+| 14px | `size-code-large` | `.arc-q.clone-target` |
+| 26px | `size-code-display` | `.gh-code` |
+| 13px | `size-figure` | `.zone .pct`, `.clock`, `.pulse-strip`, `.wiz-cmd .sa` and 4 more |
+| 14px | `size-figure-large` | `.cnt`, `.fold-stats span b`, `.ui-enso-n`, `.ui-q-pc` |
+| 16px | `size-glyph` | `.car`, `.chat-attach`, `.chat-drop`, `.gear` and 1 more |
+| 15px | `size-glyph-chrome` | `.win button`, `.hs-tri .ar` |
+| 12.5px | `size-glyph-small` | `.row .add`, `.ss .add` |
+| 14px | `size-glyph-remove` | `.chat-pending .x` |
+| 13px | `size-glyph-remove-small` | `.fchip .x` |
+| 1.05em | `size-md-heading` | `.mdtext h1` |
+| .88em | `size-md-code` | `.mdtext code` |
+| 1.5 | `leading-body` | `html`, `.hmd`, `.dc-a`, `.dc-a.mono` and 6 more |
+| 1.4 | `leading-field` | `.ss.as .desc`, `.cm-opt`, `.ask-qt`, `.chat-field .ghost` and 5 more |
+| 1.55 | `leading-message` | `.msg .bub` |
+| 1.45 | `leading-message-dense` | `.msg .bub` |
+| 1.5 | `leading-code` | `.compact-body`, `.chat-panel` |
+| 1.45 | `leading-code-dense` | `.hraw`, `.addhost .herr`, `.ag-detail pre` |
+| 1.55 | `leading-diff` | `.hs-diff` |
+| 1.35 | `leading-dense` | `.ag-label`, `.ui-tip` |
+| 1.6 | `leading-loose` | `.ct-text`, `.ct-wish`, `.hk-empty` |
+| 29px | `control-height` | `.hs-mode button`, `.ui-btn`, `.ui-btn.ui-sq` |
+| 21px | `control-height-compact` | `.ui-btn.ui-sm`, `.ui-btn.ui-sq.ui-sm` |
+| 13px | `control-pad` | `.ui-btn` |
+| 8px | `control-pad-compact` | `.ui-btn.ui-sm` |
+| 8px | `control-gap` | `.ui-btn` |
+| 6px | `control-gap-compact` | `.ui-btn.ui-sm` |
+| 21px | `mark-height` | `.ui-mark` |
+| 16px | `mark-height-compact` | `.ui-mark.ui-sm` |
+| 8px | `mark-pad` | `.ui-mark` |
+| 5px | `mark-pad-compact` | `.ui-mark.ui-sm` |
+| 8px | `mark-gap` | `.ui-mark` |
+| 5px | `mark-gap-compact` | `.ui-mark.ui-sm` |

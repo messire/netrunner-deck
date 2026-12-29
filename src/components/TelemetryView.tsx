@@ -1,0 +1,245 @@
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { inTauri, invoke } from "../tauri";
+import { Rows } from "../rows";
+import { labelOf, type ServerView } from "../servers";
+import { wording } from "../lexicon/copy";
+import { lexicon } from "../lexicon";
+import { Button, IconButton, Notice, ShareBar, Tag, focusSoon, listenOutsidePress } from "../ui";
+import {
+  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, notesOf, notesText, overheadOf, periodLabel, shareText, shares,
+  shifted, timeLabel, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
+} from "../telemetry";
+import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetryLoad";
+import type { UsageWhere } from "../usage-rpc";
+import { UsageChart } from "./UsageChart";
+import "../telemetry.css";
+
+/** A row of the table: a group, a line of its detail, or what stands below the lines. */
+type Item =
+  | { id: string; depth: number; kind: "row"; row: Row }
+  | { id: string; depth: number; kind: "line"; line: Line; where: UsageWhere; share: number | null }
+  | { id: string; depth: number; kind: "foot"; path: string; busy: boolean; error: string | null; more: boolean; none: boolean }
+  | { id: string; depth: number; kind: "about"; row: Row };
+
+/** Through the Rust side (src-tauri/src/usage.rs). */
+const overTauri: Transport = {
+  call: (server, method, params, ticket) => invoke("usage_call", { server, method, params, ticket }),
+  cancel: (ticket) => void invoke("usage_cancel", { ticket }).catch(() => {}),
+};
+/** An older deck-server does not know the method. */
+const tooOld = (e: string) => /unknown variant|unknown (?:\w+ )?method|not a deck machine method/i.test(e);
+
+/** TELEMETRY: what the model calls of the nodes cost. Asks them only while it is open. */
+export default function TelemetryView(p: { servers: ServerView[] }) {
+  const [period, setPeriod] = createSignal<Period>(lastDays(7));
+  const [metric, setMetric] = createSignal<Metric>("tokens");
+  const [slice, setSlice] = createSignal<Slice>("nodes");
+  const [rev, setRev] = createSignal(0);
+  const usage = createUsage(overTauri, () => setRev((n) => n + 1));
+  onCleanup(usage.stop);
+
+  // A stock Herdr has no calls of Deck's: nothing is missing without it.
+  const nodes = createMemo((): Asked[] => p.servers.filter((s) => s.kind === "deck-server").map((s) => ({ id: s.id, name: labelOf(s), down: s.status.state === "offline" ? s.status.error ?? "offline" : null })),
+    [], { equals: (a: Asked[], b: Asked[]) => JSON.stringify(a) === JSON.stringify(b) });
+  createEffect(on([period, nodes], ([at, who]) => usage.load(edgesOf(at), who)));
+  const again = () => usage.load(edgesOf(period()), nodes(), true);
+  createEffect(on([metric, slice], ([m]) => usage.closeDetail(m), { defer: true }));
+
+  const shown = createMemo(() => { rev(); return usage.shown(); }, undefined, { equals: false });
+  const stale = () => { rev(); return usage.stale(); };
+  const busy = () => { rev(); return usage.waiting(); };
+  const view = createMemo(() => { const s = shown(); return s && nodes().length ? buildView(s.edges, s.replies, slice(), metric()) : null; });
+  /** Nothing to draw yet, or nobody answered. */
+  const loading = () => !!nodes().length && (!view() || (!view()!.answered && !view()!.missing.length));
+  const failed = () => { const v = view(); return !!v && !v.answered && !!v.missing.length && !v.waiting.length; };
+  const missing = () => { const v = view(); return v?.missing.length ? wording.telemetry.notIncluded(v.missing.map((m) => m.name).join(", ")) : null; };
+  const notes = createMemo(() => notesOf(shown()?.replies ?? []));
+  const cover = () => notesText(notes(), metric());
+  /** Nothing was spent, or no node has anything of the period; unless something is still to be read. */
+  const none = () => { const v = view(); return !!v?.answered && !busy() && !v.value && (!v.gap || (!v.missing.length && !notes().importing.length && v.columns.every((c) => c.noData))); };
+  const week = () => { const e = shown()?.edges; return !!e && e.length > 2 && e[1] - e[0] > 2 * 86_400_000; };
+  /** Of what is on screen, which may be the period before. */
+  const days = () => { const e = shown()?.edges; return e ? daysIn({ from: dayOf(new Date(e[0])), to: dayOf(new Date(e[e.length - 1] - 1)) }) : daysIn(period()); };
+
+  // ---- names --------------------------------------------------------------------------------------
+  const reason = (e: string) => (tooOld(e) ? wording.telemetry.reasons.old : /offline|not reachable|not connected|no answer/i.test(e) ? wording.telemetry.reasons.offline : wording.telemetry.reasons.failed);
+  const nameOf = (r: Row): string => {
+    const w = wording.telemetry;
+    if (r.kind !== "group") return r.kind === "unknown" ? w.unknown : w.other;
+    if (slice() === "consumers") { const [kind, name] = [r.key.split("/")[0], r.key.split("/").slice(1).join("/")]; return `${w.consumer[kind] ?? kind}${name ? ` · ${r.name ?? name}` : ""}`; }
+    if (slice() === "sources") return w.source[r.key] ?? r.key;
+    return r.name ?? r.key;
+  };
+  const lineName = (l: Line): string => {
+    const w = wording.telemetry;
+    if (l.level === "call") return l.rest ? w.unlisted : `${timeLabel(l.at!)} · ${l.title}`;
+    if (l.key === "unknown") return w.unknown;
+    return l.level === "stage" ? w.stage[l.key] ?? l.key : l.title ?? l.key;
+  };
+
+  // ---- the table ------------------------------------------------------------------------------------
+  interface Col { head: string; value: (s: Sum, gap: boolean) => string; title?: (s: Sum) => string; main?: boolean }
+  const unit = createMemo(() => unitFor(view()?.value ?? null));
+  const token = (k: "in" | "out" | "cr" | "cw") => ({ value: (s: Sum) => tokens(s[k], unit()), title: (s: Sum) => count(s[k]) });
+  const cols = (): Col[] => {
+    const h = wording.telemetry.heads, m = metric();
+    const main = (head: string): Col => ({ head, main: true, value: (s, gap) => atLeast(figure(m, valueOf(s, m), unit()), gap), title: (s) => (m === "tokens" ? count(valueOf(s, m)) : "") });
+    if (m === "tokens") return [{ head: h.in, ...token("in") }, { head: h.out, ...token("out") }, { head: h.cr, ...token("cr") }, { head: h.cw, ...token("cw") }, main(h.total)];
+    if (m === "usd") return [{ head: h.charged, value: (s) => usd(s.paid) }, main(h.estimate)];
+    if (m === "calls") return [main(h.calls), { head: h.perCall, value: (s) => tokens(tokensPerCall(s)) }];
+    return [main(h.time), { head: h.calls, value: (s) => count(s.calls) }, { head: h.average, value: (s) => duration(averageMs(s)) }];
+  };
+
+  const items = createMemo<Item[]>(() => {
+    rev();
+    const v = view(), out: Item[] = [];
+    const under = (path: string, depth: number, whole: number | null) => {
+      const b = usage.branch(path);
+      if (!b) return;
+      const parts = shares(b.lines.map((l) => valueOf(l.sum, metric())), whole, false);
+      b.lines.forEach((line, i) => {
+        out.push({ id: line.id, depth, kind: "line", line, where: b.where, share: parts[i] });
+        under(line.id, depth + 1, valueOf(line.sum, metric()));
+      });
+      if (b.busy || b.error || b.more || !b.lines.length) out.push({ id: `${path}/foot`, depth, kind: "foot", path, busy: b.busy, error: b.error, more: b.more, none: !b.lines.length });
+    };
+    for (const row of v?.rows ?? []) {
+      out.push({ id: row.id, depth: 0, kind: "row", row });
+      if (slice() === "nodes" && usage.branch(row.id)) out.push({ id: `${row.id}/about`, depth: 1, kind: "about", row });
+      under(row.id, 1, row.value);
+    }
+    return out;
+  });
+  const drawn = createMemo(() => items().slice(0, MAX_LINES));
+  const opened = (id: string) => { rev(); return !!usage.branch(id); };
+  const openRow = (r: Row) => usage.toggle(r.id, r.nodes, whereOf(slice(), r.key), LEVELS[0]);
+  const openLine = (l: Line, where: UsageWhere) => usage.toggle(l.id, [l.node], { ...where, [l.level]: l.key }, LEVELS[LEVELS.indexOf(l.level) + 1] as Level);
+
+  const Name = (q: { id: string; depth: number; name: string; can: boolean; open: () => void; note?: string }) => (
+    <span class="tm-name" role="cell" style={{ "padding-left": `${17 + q.depth * 18}px` }}>
+      <Show when={q.can} fallback={<span class="tm-leaf" title={q.name}>{q.name}</span>}>
+        <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.name} onClick={() => q.open()}><i class={opened(q.id) ? "arr on" : "arr"} aria-hidden="true" /><span>{q.name}</span></button>
+      </Show>
+      <Show when={q.note}><small title={q.note}>{q.note}</small></Show>
+    </span>
+  );
+  const Cells = (q: { sum: Sum; gap: boolean; share: number | null; approx: boolean }) => (
+    <>
+      <For each={cols()}>{(c) => <span role="cell" classList={{ "tm-main": c.main }} title={c.title?.(q.sum)}>{c.value(q.sum, q.gap)}</span>}</For>
+      <span role="cell"><ShareBar pct={q.share} text={shareText(q.share, valueOf(q.sum, metric()), q.approx)} /></span>
+    </>
+  );
+  /** A node's stages, how much of it is overhead and what nobody can name. */
+  const about = (r: Row): string => {
+    const o = overheadOf(shown()?.replies.filter((x) => r.nodes.includes(x.id)) ?? []);
+    if (!o) return UNKNOWN;
+    const w = wording.telemetry, pc = (n: number) => `${view()?.approx ? "~" : ""}${n > 0 && n < 1 ? "<1" : Math.round(n)}%`;
+    const rest = r.sum.rest ? ` · ${tokens(r.sum.rest)} ${w.unlisted}` : "";
+    return `${w.overhead} ${pc(o.overhead)} · ${w.unknown} ${pc(o.unknown)} — ${o.stages.filter((s) => s.stage !== "unknown").map((s) => `${w.stage[s.stage] ?? s.stage} ${pc(s.share)}`).join(" · ")}${rest}`;
+  };
+
+  // ---- the period -------------------------------------------------------------------------------------
+  const [asking, setAsking] = createSignal<Period | null>(null);
+  let pick!: HTMLDivElement;
+  createEffect(on(() => asking() !== null, (is) => { if (is) onCleanup(listenOutsidePress(window, (t) => pick.contains(t), () => setAsking(null))); }));
+  const apply = () => { const a = asking(); if (a && validPeriod(a)) { setAsking(null); setPeriod(a); } };
+  const atEnd = () => period().to >= dayOf(new Date());
+
+  return (
+    <section class="telemetry" aria-busy={busy()}>
+      <div class="tm-head">
+        <span class="plate">{lexicon.sections.telemetry}</span>
+        <div class="tm-pick" role="group" aria-label={wording.telemetry.metric}>
+          <For each={METRICS}>{(m) => <Button variant={metric() === m ? "primary" : "secondary"} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</Button>}</For>
+        </div>
+        <span class="sp" />
+        <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); setAsking(null); } }}>
+          <IconButton label={wording.telemetry.earlier} onClick={() => setPeriod(shifted(period(), -1))}>‹</IconButton>
+          <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} ▾</Button>
+          <IconButton label={wording.telemetry.later} disabled={atEnd()} onClick={() => setPeriod(shifted(period(), 1))}>›</IconButton>
+          <Show when={asking() !== null}>
+            <form class="tm-ask" role="dialog" aria-label={wording.telemetry.period} onSubmit={(e) => { e.preventDefault(); apply(); }}>
+              <label>{wording.telemetry.from}<input ref={(el) => focusSoon(() => el)} class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.from} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, from: e.currentTarget.value })} /></label>
+              <label>{wording.telemetry.to}<input class="ui-field" type="date" max={dayOf(new Date())} value={asking()!.to} aria-invalid={!validPeriod(asking()!)} onInput={(e) => setAsking({ ...asking()!, to: e.currentTarget.value })} /></label>
+              <Button type="submit" variant="primary" disabled={!validPeriod(asking()!)} title={validPeriod(asking()!) ? undefined : wording.telemetry.badPeriod(MAX_DAYS)}>{wording.telemetry.apply}</Button>
+            </form>
+          </Show>
+        </div>
+        <Button icon="↻" disabled={!nodes().length} onClick={again}>{wording.telemetry.refresh}</Button>
+      </div>
+      <div class="tm-head tm-by">
+        <span class="micro">{wording.telemetry.groupBy}</span>
+        <div class="tm-pick" role="group" aria-label={wording.telemetry.groupBy}>
+          <For each={SLICES}>{(s) => <Button variant={slice() === s ? "primary" : "secondary"} aria-current={slice() === s ? "true" : undefined} onClick={() => setSlice(s)}>{wording.telemetry.slices[s]}</Button>}</For>
+        </div>
+        <span class="sp" />
+        <Show when={!inTauri}><Tag>{wording.telemetry.demo}</Tag></Show>
+      </div>
+
+      <Show when={nodes().length} fallback={<div class="arc-empty">{wording.telemetry.noNodes}</div>}>
+        <Show when={!failed()} fallback={
+          <div class="tm-fail"><Notice tone="danger">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</Notice><Button onClick={again}>{wording.telemetry.retry}</Button></div>
+        }>
+          <div class="tm-body" classList={{ stale: stale() }}>
+            <div class="tm-total" title={metric() === "tokens" && view()?.answered ? count(view()!.value) : undefined}>
+              <span>{wording.telemetry.totals[metric()]}</span>
+              <b>{loading() ? "…" : atLeast(figure(metric(), view()?.value ?? null), !!view()?.gap)}</b>
+              <Show when={wording.telemetry.notes[metric()]}>{(n) => <small>{n()}</small>}</Show>
+              <span class="sp" />
+              <span class="micro">{wording.telemetry.extent(days(), `${loading() ? "…" : view()?.rows.length ?? 0} ${view()?.rows.length === 1 ? wording.telemetry.group[slice()] : wording.telemetry.slices[slice()]}`)}</span>
+            </div>
+            <Show when={!loading() && (view()?.missing.length || view()?.waiting.length || view()?.since || cover().length)}>
+              <div class="tm-gaps micro" role="status">
+                <Show when={view()!.missing.length}><span class="bad">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</span><Button size="compact" onClick={again}>{wording.telemetry.retry}</Button></Show>
+                <Show when={view()!.waiting.length}><span>{wording.telemetry.waiting(view()!.waiting.join(", "))}</span></Show>
+                <Show when={view()!.since}>{(s) => <span>{wording.telemetry.since(dateLabel(s()))}</span>}</Show>
+                <Show when={cover().length}><span>{cover().join(" · ")}</span></Show>
+              </div>
+            </Show>
+            <UsageChart columns={loading() ? [] : view()?.columns ?? []} metric={metric()} week={week()} missing={missing()} />
+            <Show when={!none()} fallback={<div class="arc-empty">{wording.telemetry.none}</div>}>
+              <div class="tm-table" role="table" aria-label={wording.telemetry.slices[slice()]} style={{ "--tm-cols": cols().length }}>
+                <div class="tm-row tm-th" role="row">
+                  <span role="columnheader">{wording.telemetry.group[slice()]}</span>
+                  <For each={cols()}>{(c) => <span role="columnheader" aria-sort={c.main ? "descending" : undefined}>{c.head}{c.main ? " ↓" : ""}</span>}</For>
+                  <span role="columnheader">{wording.telemetry.heads.share}</span>
+                </div>
+                <Rows each={drawn()}>{(item) => {
+                  // An id never changes its kind.
+                  const as = <K extends Item["kind"]>(_: K) => item() as Extract<Item, { kind: K }>;
+                  switch (item().kind) {
+                    case "row": return (
+                      <div class="tm-row" role="row">
+                        <Name id={as("row").id} depth={0} name={nameOf(as("row").row)} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
+                        <Cells sum={as("row").row.sum} gap={as("row").row.gap} share={as("row").row.share} approx={!!view()?.approx} />
+                      </div>
+                    );
+                    case "line": return (
+                      <div class="tm-row sub" role="row">
+                        <Name id={as("line").id} depth={item().depth} name={lineName(as("line").line)} can={as("line").line.level !== "call"} open={() => openLine(as("line").line, as("line").where)}
+                          note={[as("line").line.project, as("line").line.stage && !as("line").line.rest ? wording.telemetry.stage[as("line").line.stage!] : null, as("line").line.mark ? wording.telemetry.mark[as("line").line.mark!] : null].filter(Boolean).join(" · ")} />
+                        <Cells sum={as("line").line.sum} gap={as("line").line.sum.gaps[metric()]} share={as("line").share} approx />
+                      </div>
+                    );
+                    case "about": return <div class="tm-row note" role="row"><span role="cell" class="micro">{about(as("about").row)}</span></div>;
+                    case "foot": return (
+                      <div class="tm-row note" role="row"><span role="cell" class="micro" style={{ "padding-left": `${17 + item().depth * 18}px` }}>
+                        <Show when={!as("foot").busy} fallback="…">
+                          <Show when={as("foot").error}>{(e) => <span class="bad">{reason(e())} </span>}</Show>
+                          <Show when={as("foot").more || as("foot").error} fallback={as("foot").none ? wording.telemetry.none : ""}>
+                            <Button size="compact" onClick={() => usage.more(as("foot").path)}>{as("foot").error ? wording.telemetry.retry : wording.telemetry.more}</Button>
+                          </Show>
+                        </Show>
+                      </span></div>
+                    );
+                  }
+                }}</Rows>
+                <Show when={items().length > MAX_LINES}><div class="tm-row note" role="row"><span role="cell" class="micro">{wording.telemetry.cut(MAX_LINES)}</span></div></Show>
+              </div>
+            </Show>
+          </div>
+        </Show>
+      </Show>
+    </section>
+  );
+}

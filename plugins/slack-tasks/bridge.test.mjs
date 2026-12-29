@@ -37,6 +37,7 @@ function fakeSlack() {
         "users.info": { user: { profile: { display_name: s.users?.[params.user] ?? "" } } },
         "files.getUploadURLExternal": { upload_url: `http://127.0.0.1:${port}/upload`, file_id: "F1" },
       }[method] ?? {};
+      if (s.refuse[method]) res.setHeader("retry-after", "1");
       res.end(JSON.stringify(s.refuse[method] ? { ok: false, error: s.refuse[method] } : { ok: true, ...answer }));
     });
   });
@@ -78,7 +79,7 @@ function fakeDeck() {
       if (method === "deck.persona.report") d.reports.push(params);
       if (method === "deck.agent.list") d.looks++;
       if (method === "deck.ask") { d.asks.push(params); d.asked?.(); }
-      const error = d.fail?.[method];
+      const error = d.fail?.[method] ?? d.refuse?.(method, params);
       if (error) { c.end(`${JSON.stringify({ id, error })}\n`); return; }
       const styled = () => JSON.stringify(Object.fromEntries(Object.entries(JSON.parse(params.prompt).blocks).map(([n, b]) => [n, `${d.break ? "7" : "Indeed"}, ${b}`])));
       const result = { "deck.persona.get": { ...d.persona, state_dir: join(dir, "bot"), config_dirs: [join(dir, "config")] }, "deck.ask": method === "deck.ask" && { text: styled() }, "deck.agent.list": { agents: d.agents }, "plugin.list": { plugins: [{ plugin_id: params.plugin_id, enabled: d.enabled }] } }[method] ?? {};
@@ -217,6 +218,25 @@ it("speaks once for a task that all left without an answer, over a restart too",
   expect(slack.said()).toEqual([]);
 });
 
+it("a task that is refused holds up none of the others, and is given once that passes", async () => {
+  const dirOf = join(dir, "state", "tasks");
+  mkdirSync(dirOf);
+  for (const [n, id] of ["C1-1.1", "C1-2.2"].entries()) writeFileSync(join(dirOf, `${id}.json`), JSON.stringify({ id, channel: "C1", ts: id.slice(3), thread: id.slice(3), text: "x", files: [], at: Date.now() - 1000 + n }));
+  deck.agents = [MAIN];
+  const first = (s) => s.text.includes("C1-1.1.json");
+  deck.refuse = (method, params) => method === "deck.agent.send" && first(params) && { code: "refused", message: "not now" };
+  // The first look only: what comes after it does not count.
+  env.DECK_SLACK_TICK_MS = "3000";
+  const bridge = run("bridge.mjs");
+  await until("both were tried", () => deck.sent.length === 2);
+  expect(deck.looks).toBe(1);
+  expect(deck.sent.map(first)).toEqual([true, false]);
+  await until("the refusal is told", () => bridge.err.includes("C1-1.1: not now"));
+  deck.refuse = null;
+  await until("the first one too", () => deck.sent.length === 3);
+  expect(first(deck.sent[2])).toBe(true);
+}, 15_000);
+
 it("ends when deck-server is gone", async () => {
   const bridge = run("bridge.mjs");
   await until("it listens", () => slack.sockets.length);
@@ -238,6 +258,31 @@ it("a key that Slack refuses ends it, so that CYBERWARE shows it", async () => {
   expect(await bridge.code).toBe(1);
   expect(bridge.err.trim()).toMatch(/ask the user to renew it in KEY VAULT$/);
 });
+
+it.each(["auth.test", "apps.connections.open"])("a refusal of the key by %s ends it at the first try", async (method) => {
+  slack.refuse[method] = "invalid_auth";
+  const bridge = run("bridge.mjs");
+  expect(await bridge.code).toBe(1);
+  expect(slack.calls.filter((c) => c.method === method)).toHaveLength(1);
+});
+
+it.each([
+  ["auth.test", "hangs"], ["apps.connections.open", "hangs"],
+  ["auth.test", "ratelimited"], ["apps.connections.open", "ratelimited"], ["apps.connections.open", "internal_error"],
+])("%s: %s is tried again after a pause, and tasks arrive then", async (method, what) => {
+  env.DECK_SLACK_OPEN_MS = "500";
+  if (what === "hangs") slack.silent = method;
+  else slack.refuse[method] = what;
+  deck.agents = [MAIN];
+  const bridge = run("bridge.mjs");
+  await until("the first try failed", () => /timeout|refused/.test(bridge.err));
+  expect(bridge.child.exitCode).toBe(null);
+  slack.silent = null;
+  slack.refuse = {};
+  await until("it listens", () => bridge.err.includes("listening"));
+  slack.event("e1", task);
+  await until("MAIN has it", () => deck.sent.length);
+}, 15_000);
 
 it("sends as the bot only while that is switched on, and never hides a failure", async () => {
   const send = "../slack-send/send.mjs";
@@ -635,6 +680,8 @@ describe("the bridge's own phrases", () => {
     rmSync(at(`${ID}.answered`));
     deck.asked = null;
     slack.post = busy;
+    // A look may have seen the answer: then the rest is counted anew.
+    await becomesDue("silent");
     await until("refused again", () => slack.said().length === 2 && !marks("silent").includes(`${ID}.silent-sending`));
     slack.post = null;
     writeFileSync(at(`${ID}.answered`), "");

@@ -194,6 +194,11 @@ impl Host for Server {
         })
     }
 
+    fn place(&self, starting: usize) -> Result<(), u32> {
+        crate::api::agent::worker_slot(starting)
+            .map_err(|_| crate::api::orchestra::store().limits().workers.unwrap_or(0))
+    }
+
     fn ask(
         &self,
         system: &str,
@@ -234,6 +239,10 @@ impl Host for Server {
 
     fn children(&self, bot: &str) -> Vec<Child> {
         crate::api::agent::children_of(bot)
+    }
+
+    fn open_tasks(&self) -> Option<std::collections::HashSet<String>> {
+        crate::api::task::open_ids()
     }
 
     fn sessions(&self, bot: &str) -> Vec<Session> {
@@ -313,7 +322,7 @@ impl Host for Server {
 
 /// A request to this server's own socket, as `work close` makes it: panes are
 /// the main loop's.
-fn ask_self(method: &str, params: Value) -> Result<Value, String> {
+pub(crate) fn ask_self(method: &str, params: Value) -> Result<Value, String> {
     let line = json!({ "id": "deck-construct", "method": method, "params": params }).to_string();
     let reply = crate::send_line(&line).ok_or("the server does not answer")?;
     let reply: Value = serde_json::from_str(&reply).map_err(|e| e.to_string())?;
@@ -532,6 +541,7 @@ pub(crate) fn start() {
             let ends = std::mem::take(&mut *ends_to_tell());
             ends.iter().for_each(|end| engine.worker_ended(end));
             engine.tick(Server.now_ms());
+            super::task::look(engine);
             std::thread::sleep(Duration::from_secs(1));
         }
     });

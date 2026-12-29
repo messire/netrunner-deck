@@ -6,13 +6,13 @@ import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
 import { codeBody, codeSpans } from "../codespans";
-import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, written, type ChatItem, type ChatState, type ToolCall } from "../transcript";
+import { maybeSilent, spoken, ChatBuilder, fmtDuration, meterText, parseLine, turnFooters, type Block, LEFT_OUT, readAgent, readUser, withQuotes, written, type ChatItem, type ChatState, type ReplyHead, type ToolCall } from "../transcript";
 import { hasMarks, piecesOf, wholeText, withoutMarks, type Elided } from "../elided";
 import { blankOf, createReads, isCancelled, joinOf, newestOf, readsOn, type ReadEnd } from "../pages";
 import { LatePicture, MdText, PartsProvider, Pieces, blobUrl, type Parts } from "./LeftOut";
 import { MODE_LABEL, cliMode, inputHint, menuOf, type CliMenu, type InputHint } from "../dialogue";
 import { IMAGE_PASTE_KEY } from "../keys";
-import { baseName, newUploadId, sizeLabel, uploadFile } from "../attach";
+import { newUploadId, sizeLabel, splitAttachments, uploadFile } from "../attach";
 import { debounceTrailing } from "../events";
 import { serverOf } from "../servers";
 import AskCard from "./AskCard";
@@ -27,8 +27,8 @@ import { createConfirming, restsOf } from "../confirm";
 import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
-import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip } from "./RunReport";
-import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type ShownReply } from "../reports";
+import { Brief, GivenReplyCard, ReplyBar, ReportCard, RunActs, Who, type TitleTip, Quote, authorOf, SentFiles } from "./RunReport";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type ReplyDraft, type ReplyDrafts, type Reports, type RunDoing, type RunFailures, type ShownReply, headOfReply, isLocal, messageId, quotable, quoteLine, type LocalReply, type ReportReply } from "../reports";
 import { lexicon, runState } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { ActionCard, Button, CardActions, Dialog, KeyButton, Notice, Option, createTip, cursorAfter, type ButtonVariant } from "../ui";
@@ -72,6 +72,13 @@ const drafts = new Map<string, { text: string; pasted: string[] }>();
  * Kept here like the drafts: the answer goes on while another tab is shown.
  */
 const [replies, setReplies] = createSignal<ReplyDrafts>({});
+/**
+ * The sent message each chat's input is changing (headless): which one, where
+ * the conversation goes back to (`at`, null = it was the first message), in
+ * which session, what it answered, and what the input held before.
+ */
+interface Edit { key: string; at: string | null; session: string; reply?: ReplyHead; before: { text: string; pasted: string[]; reply?: ReplyDraft } }
+const [edits, setEdits] = createSignal<Readonly<Record<string, Edit>>>({});
 const [replying, setReplying] = createSignal<ReadonlySet<string>>(new Set());
 const [delivered, setDelivered] = createSignal<{ pane: string } | null>(null);
 /** What the server last said about each chat's reports, so a tab switched back shows its titles at once. */
@@ -82,7 +89,8 @@ const pendings = createPendings();
  * Files attached for the next message, per pane (src/attach.ts). Module-level
  * so an upload keeps reporting into its own pane while another tab is shown.
  */
-type Attachment = SentFile;
+/** `held`: it belongs to what the input held before an edit, and waits there (still going up, maybe). */
+type Attachment = SentFile & { held?: true };
 const [attachments, setAttachments] = createSignal<Record<string, Attachment[]>>({});
 const patchAttachment = (pane: string, id: string, patch: Partial<Attachment>) =>
   setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).map((a) => (a.id === id ? { ...a, ...patch } : a)) }));
@@ -188,7 +196,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     f.builder = new ChatBuilder();
     f.builder.push(f.blocks);
     calm = true;
+    const button = document.activeElement?.closest(".msg-reply");
+    const focused = button && scroller?.contains(button) ? button.getAttribute("data-message") : null;
     setChat(f.builder.state());
+    // Every message is drawn anew: the keyboard goes on from the same button.
+    if (focused) [...scroller.querySelectorAll<HTMLElement>(".msg-reply")].find((b) => b.dataset.message === focused)?.focus({ preventScroll: true });
     requestAnimationFrame(() => { calm = false; });
   };
   const parts: Parts = {
@@ -214,6 +226,14 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       f.pictures.set(e.offset, got);
       got.catch(() => f.pictures.delete(e.offset));
       return got;
+    },
+    grow: (at, change) => {
+      const end = atBottom(), height = scroller.scrollHeight;
+      const above = !!at && at.getBoundingClientRect().bottom < scroller.getBoundingClientRect().top;
+      change();
+      if (end) { toEnd(); followEnd(); }
+      // (Not every webview keeps the place by itself.)
+      else if (above && !CSS.supports("overflow-anchor", "auto")) scroller.scrollTop += scroller.scrollHeight - height;
     },
     line: async (e) => {
       const f = cur, turn = f.turn;
@@ -257,9 +277,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   let disposed = false;
 
   // `※ 13s · done 23:54` after each answered turn; the open turn gets its footer once the agent stops.
-  // Editing a sent message (headless): the message, and where the
-  // conversation goes back to (`at`, null = it was the first message).
-  const [editing, setEditing] = createSignal<{ key: string; at: string | null; before: string; head?: string } | null>(null);
+  const editing = () => edits()[p.paneId];
+  const setEditing = (e: Edit | null) => { setBarNote(""); setEdits(({ [p.paneId]: _, ...rest }) => (e ? { ...rest, [p.paneId]: e } : rest)); };
+  /** Why what the user just asked of the input is not done, said over it. */
+  const [barNote, setBarNote] = createSignal<"" | "replyBusy" | "replyMoved">("");
   // Sent an edit: the edited message and what followed it are hidden until
   // the transcript has the new branch (the builder drops the old one then).
   const [cut, setCut] = createSignal<string | null>(null);
@@ -270,7 +291,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     return at < 0 ? items : items.slice(0, at);
   });
   createEffect(on(() => chat().items, (items) => { const k = cut(); if (k && !items.some((it) => it.key === k)) setCut(null); }));
-  createEffect(on(() => p.paneId, () => { setEditing(null); setCut(null); }, { defer: true }));
+  createEffect(on(() => p.paneId, () => { setBarNote(""); setCut(null); }, { defer: true }));
 
   // Reports of the runs this chat started (ADR 0012): the server says which
   // run is behind each one, what it is called now and whether it is still
@@ -302,7 +323,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     try {
       const got = await api.reports(pane, ids, p.sessionId);
       knownReports.set(pane, got);
-      if (!disposed && pane === p.paneId) setReports(got);
+      if (!disposed && pane === p.paneId) { setReports(got); setRunError((m) => stillFailed(m, got)); }
     } catch { /* an older server, or no link: the last answer stays, without one there are no actions */ }
   };
   const readReportsSoon = debounceTrailing(() => { void readReports(); }, 200);
@@ -312,23 +333,20 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const mine = createMemo(() => {
     const t = p.tree;
     if (!t || (!events().length && !handing())) return "";
-    const runs = new Set([...(t.roles ?? []).filter((r) => r.started_by === p.paneId).map((r) => r.pane_id), ...Object.values(reports()).map((r) => r.pane_id)]);
-    const panes = t.panes.filter((x) => runs.has(x.pane_id));
-    const tabs = new Set(panes.map((x) => x.tab_id));
-    return JSON.stringify([panes.map((x) => [x.pane_id, x.label, x.agent_session?.value]), t.tabs.filter((x) => tabs.has(x.tab_id)).map((x) => x.label)]);
+    return runsSeen(t, p.paneId, reports());
   });
   createEffect(on(() => [events(), handing(), mine()], () => readReportsSoon()));
 
   /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
-  const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, "closing" | "restoring">>>({});
-  const [runError, setRunError] = createSignal<Readonly<Record<string, string>>>({});
+  const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, RunDoing>>>({});
+  const [runError, setRunError] = createSignal<RunFailures>({});
   const [stopAsk, setStopAsk] = createSignal<{ event: string; title: string } | null>(null);
-  const onRun = async (event: string, doing: "closing" | "restoring", work: () => Promise<void>) => {
+  const onRun = async (event: string, doing: RunDoing, work: () => Promise<void>) => {
     const run = report(event)?.run;
     if (!run || runBusy()[run]) return;
     setRunBusy((m) => ({ ...m, [run]: doing }));
     setRunError(({ [run]: _, ...rest }) => rest);
-    try { await work(); } catch (e) { setRunError((m) => ({ ...m, [run]: reasonOf(e) })); }
+    try { await work(); } catch (e) { setRunError((m) => ({ ...m, [run]: { doing, why: reasonOf(e) } })); }
     await readReports();
     p.onRunsChanged?.();
     setRunBusy(({ [run]: _, ...rest }) => rest);
@@ -358,18 +376,48 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // Answering one report: the input stays the same, what it sends goes to the report's run.
   const replyTo = () => replies()[p.paneId];
   const replySending = () => replying().has(p.paneId);
+  /** The words of a sent message that is being changed are not thrown away for an answer. */
+  const freeToReply = () => {
+    if (editing()) setBarNote("replyBusy");
+    return !editing() && !replySending();
+  };
+  /** The answer to a message of this chat: what it quotes is taken now, whatever comes or is loaded later. */
+  const startLocal = (it: ChatItem) => {
+    if (!quotable(it) || !freeToReply()) return;
+    const d: LocalReply = { message: messageId(it), session: cur.id || p.sessionId, by: it.kind, at: it.ts, quote: withQuotes(withoutMarks(it.text)).filter((x) => typeof x === "string").join("") || "…", ...(hasMarks(it.text) ? { raw: it.text } : {}) };
+    setReplies((all) => withReply(all, p.paneId, d));
+    if (d.raw) void loadQuote(p.paneId, d);
+    input.focus();
+  };
+  /** All of a quoted message that is not here yet; none of it is sent before. */
+  const loadQuote = async (pane: string, from: LocalReply) => {
+    const d = { ...from, error: undefined };
+    setReplies((all) => (all[pane] === from ? withReply(all, pane, d) : all));
+    let next: LocalReply;
+    try {
+      const whole = await wholeText(d.raw ?? "", parts.text);
+      next = { ...d, raw: undefined, quote: d.by === "user" ? readUser(whole).text : readAgent(whole) };
+    } catch (e) { next = { ...d, error: wording.comms.replyNotRead(String(e)) }; }
+    setReplies((all) => (all[pane] === d ? withReply(all, pane, next) : all));
+  };
+  /** Whether it can go now; if not, the bar says why. An answer goes to the session of its message only. */
+  const localReady = (d: LocalReply): boolean => {
+    if (d.session !== p.sessionId) { setReplies((all) => withReply(all, p.paneId, { ...d, error: wording.comms.replyMoved })); return false; }
+    if (d.raw && d.error) void loadQuote(p.paneId, d);
+    return !d.raw;
+  };
+  const replyLabel = () => (isMain() ? wording.comms.replyMain : events().length || handed().size ? wording.comms.replyHere : wording.comms.reply);
   const startReply = (event: string, quote: string, own: boolean) => {
-    if (!actionsOf(report(event)).reply || replySending()) return;
-    cancelEdit();
+    if (!actionsOf(report(event)).reply || !freeToReply()) return;
     setReplies((all) => withReply(all, p.paneId, { event, quote, own }));
     input.focus();
   };
   const dropReply = () => { if (!replySending()) setReplies((all) => withReply(all, p.paneId, null)); input.focus(); };
-  const sendReply = async (to: ReplyDraft, body: { text: string; images: unknown[] }, sent: Attachment[]) => {
+  const sendReply = async (to: ReportReply, body: { text: string; images: unknown[] }, sent: Attachment[]) => {
     const pane = p.paneId;
     const known = report(to.event);
     const tried = attemptOf(to, JSON.stringify(body), () => `r${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
-    const draft: ReplyDraft = { ...to, tried, error: undefined };
+    const draft: ReportReply = { ...to, tried, error: undefined };
     setReplies((all) => withReply(all, pane, draft));
     if (known?.state === "closed") { setReplies((all) => afterReply(all, pane, draft, wording.comms.replyClosed(known.title))); return; }
     setReplying((s) => new Set(s).add(pane));
@@ -395,11 +443,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
     input.style.height = "";
   }, { defer: true }));
+  const eventOf = (d: ReplyDraft) => (isLocal(d) ? undefined : d.event);
+  /** What an answer to this chat's own run goes to. */
+  const here = () => (isMain() ? "MAIN" : chat().title ?? pane()?.label ?? pane()?.title ?? "CLAUDE");
+  /** What a message on its way quotes. */
+  const quoteIn = (m: Pending): ReplyHead | undefined => (m.edit ? m.edit.reply : m.reply && headOfReply(m.reply));
   const titleTip = createTip<string>();
   /** The row of actions for a message about the report `event`; `words`: the owner's own message, quoted instead of the report; `named`: one of several runs under it. */
   const acts = (event: string, words?: string, named = () => false) => (
     <Show when={report(event)}>{(r) => (
-      <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]} on={{
+      <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]?.why} on={{
         onReply: () => startReply(event, words !== undefined ? withoutMarks(words) : (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
         onClose: () => void closeRun(event),
@@ -646,7 +699,10 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       setPend((l) => (given && e instanceof NotConfirmed ? unsure(l, m.id) : setPendingState(l, m.id, "failed", reasonOf(e))), pane);
     }
   };
+  /** It answers or replaces something of another session than the one shown now. */
+  const moved = (m: Pending) => !!m.session && m.session !== p.sessionId;
   const retry = (m: Pending) => {
+    if (moved(m)) { setError(wording.comms.replyMoved); return; }
     const next = sending(m);
     setPend((l) => l.map((x) => (x.id === m.id ? next : x)));
     void deliver(p.paneId, next);
@@ -671,19 +727,39 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (it.kind !== "user" || it.at === undefined) return;
     if (replySending()) return;
     const pane = p.paneId;
-    let words: string;
-    try { words = await wholeText(it.text, parts.text); } catch (e) { setError(String(e)); return; }
+    const session = cur.id || p.sessionId;
+    let was: { text: string; reply?: ReplyHead } = it;
+    // (Its quote and its files may stand in what was left out.)
+    if (hasMarks(it.text)) try { was = { reply: it.reply, ...readUser(await wholeText(it.text, parts.text)) }; } catch (e) { setError(String(e)); return; }
     if (disposed || pane !== p.paneId || replySending()) return;
+    // Files put to the edit that is left now are not this one's.
+    if (editing()) setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).filter((a) => a.held) }));
+    setEditing({ key: it.key, at: it.at, session, reply: was.reply, before: editing()?.before ?? setAside(replyTo()) });
+    setPasted([]);
     setReplies((all) => withReply(all, p.paneId, null));
-    setEditing({ key: it.key, at: it.at, before: editing() ? editing()!.before : draft(), head: it.reply?.head });
-    setDraft(words);
+    setDraft(was.text);
     queueMicrotask(() => { grow(); input.focus(); input.setSelectionRange(input.value.length, input.value.length); });
   };
   const cancelEdit = () => {
     const e = editing();
     if (!e) return;
+    leaveEdit(e);
+  };
+  /** What the input holds, put away for an edit: none of it goes with that. */
+  const setAside = (reply?: ReplyDraft): Edit["before"] => {
+    setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).map((a) => ({ ...a, held: true as const })) }));
+    return { text: draft(), pasted: pasted(), reply };
+  };
+  /** The input holds again what it held before the edit. */
+  const leaveEdit = (e: Edit) => {
     setEditing(null);
-    setDraft(e.before);
+    setDraft(e.before.text);
+    setPasted(e.before.pasted);
+    setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).flatMap(({ held, ...a }) => (held ? [a] : [])) }));
+    const back = e.before.reply;
+    setReplies((all) => withReply(all, p.paneId, back ?? null));
+    // (Its quote may have been on its way when the edit began.)
+    if (isLocal(back) && back.raw && !back.error) void loadQuote(p.paneId, back);
     queueMicrotask(grow);
   };
   /** The user saw that it arrived, or does not want it any more. */
@@ -691,17 +767,22 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** Those that wait for the user's word stand at the input, the others at the end of the chat. */
   const doubtful = createMemo(() => pend().filter((m) => m.state === "unsure"));
   const onTheWay = createMemo(() => pend().filter((m) => m.state !== "unsure"));
+  /** It answers or replaces one message, and the input already does so with another. */
+  const inputTaken = (m: Pending) => !!(m.edit || m.reply) && !!(editing() || replyTo());
   /** A failed message back into the input, with its pictures and files; an edit goes on as one. */
   const unsend = (m: Pending) => {
+    if (inputTaken(m)) return;
     drop(m);
-    if (m.edit && !editing() && !replyTo()) setEditing({ ...m.edit, before: draft() });
-    if (m.edit && editing()?.key === m.edit.key) setDraft(m.text); else setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
-    setPasted((l) => [...m.images, ...l]);
+    if (m.edit) setEditing({ ...m.edit, session: m.session ?? p.sessionId, before: setAside() });
+    if (m.reply) setReplies((all) => withReply(all, p.paneId, m.reply!));
+    if (m.edit) setDraft(m.text); else setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
+    setPasted((l) => (m.edit ? m.images : [...m.images, ...l]));
     setAttachments((all) => ({ ...all, [p.paneId]: [...(m.attached ?? []), ...(all[p.paneId] ?? [])] }));
     queueMicrotask(() => { grow(); input.focus(); });
   };
   /** What Enter and the SEND button both check: something to send. */
-  const canSend = () => !!draft().trim() || pasted().length > 0 || files().length > 0;
+  const canSend = () => (!!draft().trim() || pasted().length > 0 || files().length > 0) && !quoteLoading();
+  const quoteLoading = () => { const d = replyTo(); return isLocal(d) && !!d.raw && !d.error; };
   // A send to the CLI's own input awaits it before the draft is cleared: a second press meanwhile is dropped.
   let typing = false;
   const send = async () => {
@@ -713,18 +794,20 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       if (list.some((a) => !a.path)) { setError("the files are still uploading; send once they are ready"); return; }
       const pane = p.paneId;
       const to = replyTo();
-      if (to) { await sendReply(to, bodyOf({ text, images: pasted(), attached: list }), list); return; }
+      if (isLocal(to)) { if (!localReady(to)) return; }
+      else if (to) { await sendReply(to, bodyOf({ text, images: pasted(), attached: list }), list); return; }
       const edit = editing(), at = Date.now();
+      if (edit && edit.session !== p.sessionId) { setBarNote("replyMoved"); return; }
       // Shown at once, dimmed; the input is free for the next message.
       const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, uuid: newUuid(), text, images: pasted(), files: list.map((a) => a.name), attached: list, at, seen: seenAt(chat().items, at), state: "sending",
-        ...(edit ? { edit: { key: edit.key, at: edit.at, head: edit.head } } : {}) };
+        ...(edit ? { edit: { key: edit.key, at: edit.at, reply: edit.reply }, session: edit.session } : to ? { reply: { ...to, error: undefined }, session: to.session } : {}) };
       setPend((l) => [...l, msg], pane);
       lastSent = text;
       setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
       setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
       input.style.height = "";
       followEnd();
-      if (edit) setEditing(null);
+      if (edit) leaveEdit(edit); else if (to) setReplies((all) => withReply(all, pane, null));
       await deliver(pane, msg);
       return;
     }
@@ -781,14 +864,15 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     const known = new Map(slashItems(p.harness ?? [], pane()?.cwd).filter((x) => x.kind !== "builtin").map((x) => [x.name, x]));
     return own.map((c) => known.get(c.name) ?? { name: c.name, kind: "builtin" as const, description: c.description, source: "claude code", args: c.argumentHint || undefined });
   });
-  const slashQ = () => slashQuery(draft());
+  /** (In an answer a command is only words: it stands behind the quote.) */
+  const slashQ = () => (replyTo() || editing()?.reply ? null : slashQuery(draft()));
   const slash = createMemo(() => { const q = slashQ(); return q === null ? [] : slashMatches(slashAll(), q); });
   const [slashAt, setSlashAt] = createSignal(0);
   const [slashOff, setSlashOff] = createSignal(false); // Esc hides the popup for the current word
   createEffect(on(slashQ, () => { setSlashAt(0); setSlashOff(false); }));
   const slashOpen = () => slash().length > 0 && !slashOff();
   // The command already typed: its argument hint and description stay visible above the input while arguments are written.
-  const typed = createMemo(() => slashCurrent(slashAll(), draft()));
+  const typed = createMemo(() => (replyTo() || editing()?.reply ? null : slashCurrent(slashAll(), draft())));
   const complete = (name: string) => { setDraft(`/${name} `); queueMicrotask(() => { grow(); input.setSelectionRange(input.value.length, input.value.length); input.focus(); }); };
 
   const onKey = (e: KeyboardEvent) => {
@@ -830,7 +914,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   onCleanup(() => keep(draftPane));
   // Any file (attach button, drop, or a file copied in Explorer and pasted)
   // goes up to the pane's server at once; the message names where it was saved.
-  const files = () => attachments()[p.paneId] ?? [];
+  const files = createMemo(() => (attachments()[p.paneId] ?? []).filter((a) => !a.held));
   const addFiles = (list: File[]) => {
     if (!list.length) return;
     if (!headless()) { setError(wording.comms.deckOnly); return; }
@@ -879,9 +963,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       reader.readAsDataURL(file);
     }, (err) => setError(String(err)));
   };
-  // A new session in the same pane starts with an empty agent input; a tab switch keeps the pane's own (see `keep`).
+  // A new session in the same terminal starts with an empty agent input; a tab switch keeps the pane's own (see `keep`).
   // Props re-notify on every tree refresh with the same values, so compare: only a real session change clears.
-  createEffect(on(() => [p.paneId, p.sessionId] as const, ([pane, sid], prev) => { if (prev?.[0] === pane && prev[1] !== sid) setPasted([]); }, { defer: true }));
+  createEffect(on(() => [p.paneId, p.sessionId] as const, ([pane, sid], prev) => { if (!headless() && prev?.[0] === pane && prev[1] !== sid) setPasted([]); }, { defer: true }));
   const grow = () => { input.style.height = ""; input.style.height = `${Math.min(input.scrollHeight, 180)}px`; syncHl(); };
   // Code spans in the draft get a chip painted behind the textarea's own text
   // (a textarea cannot style parts of its text); the layer scrolls with it.
@@ -942,11 +1026,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const [modelMenu, setModelMenu] = createSignal(false);
   const [modeMenu, setModeMenu] = createSignal(false);
   const interrupt = async () => {
-    const wasWorking = status() !== "idle";
-    try { await api.command(p.paneId, "interrupt"); } catch (e) { setError(why(e)); return; }
+    const wasWorking = status() !== "idle", pane = p.paneId;
+    try { await api.command(pane, "interrupt"); } catch (e) { setError(why(e)); return; }
     // Like Claude Code: the message the stopped turn answered goes back to
     // the input, to be added to and sent again in its place.
-    if (!wasWorking || editing() || replyTo() || draft().trim()) return;
+    if (pane !== p.paneId || !wasWorking || editing() || replyTo() || draft().trim()) return;
     const last = [...chat().items].reverse().find((it) => it.kind === "user");
     if (last && last.kind === "user" && last.at !== undefined) await startEdit(last);
   };
@@ -1081,6 +1165,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
                 acts={it.kind === "assistant" && !it.summary ? <Show when={handedBy(it.key).length} fallback={it.about ? acts(it.about, it.text) : undefined}>
                   <For each={handedBy(it.key)}>{(event) => acts(event, it.text, () => handedBy(it.key).length > 1)}</For>
                 </Show> : undefined}
+                answering={isLocal(replyTo()) && (replyTo() as LocalReply).message === messageId(it)}
+                reply={headless() && quotable(it) ? { label: replyLabel(), to: here(), on: () => startLocal(it) } : undefined}
                 editing={editing()?.key === it.key} onEdit={headless() && it.kind === "user" && it.at !== undefined ? () => void startEdit(it) : undefined} /></Show>}>{(rep) => (
                 <Show when={!hidden().has(rep.key)}><ReportCard note={rep.note} report={report(rep.note.event)} when={clock(rep.ts)} md={md} tip={titleTip} enter={enters(rep)} aside={said().get(rep.key)} acts={acts(rep.note.event)} /></Show>
               )}</Show>
@@ -1103,12 +1189,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
           <For each={onTheWay()}>{(m) => (
             <div class={`msg user pending ${m.state}`}><div class="bub">
               <div class="who">YOU <span class="when">{clock(m.at)} · {wording.comms.pending[m.state === "queued" && status() === "idle" ? "sending" : m.state]}</span></div>
+              <Show when={quoteIn(m)}>{(q) => <Quote of={q()} when={clock} />}</Show>
               <Show when={m.text}><div class="utext"><UserText text={m.text} /></div></Show>
               <Show when={m.images.length}><div class="chat-thumbs"><For each={m.images}>{(src) => <img class="thumb" src={src} />}</For></div></Show>
               <Show when={m.files.length}><div class="chat-files sent"><For each={m.files}>{(name) => <div class="fchip ok"><span class="fn">{name}</span></div>}</For></div></Show>
               <Show when={m.state === "failed"}>
                 <div class="pend-fail">{m.error}</div>
-                <CardActions align="end"><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button></CardActions>
+                <CardActions align="end"><Button disabled={inputTaken(m)} title={inputTaken(m) ? wording.comms.replyHeld : undefined} onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button></CardActions>
               </Show>
             </div></div>
           )}</For>
@@ -1176,16 +1263,19 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         </Reveal>
         <For each={doubtful()}>{(m) => (
           <Notice tone="warning">
-            <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}</div>
+            <div class="unsure"><b>{wording.comms.pending.unsure}</b> <span class="micro">{clock(m.at)}</span> {m.text || m.files.join(", ") || wording.comms.images(m.images.length)}<Show when={quoteIn(m)}>{(q) => <div class="micro">↩ {quoteLine(q().quote)}</div>}</Show></div>
             <CardActions align="end" note={m.silent && !m.hint ? undefined : <span class="micro">{wording.comms.unsureHint}</span>}>
-              <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
+              <Button onClick={() => drop(m)}>{wording.comms.pendingDrop}</Button><Button disabled={inputTaken(m)} title={inputTaken(m) ? wording.comms.replyHeld : undefined} onClick={() => unsend(m)}>{wording.comms.pendingEdit}</Button><Button variant="secondary" onClick={() => retry(m)}>{wording.comms.pendingRetry}</Button>
             </CardActions>
           </Notice>
         )}</For>
-        <Show when={editing()}>
-          <div class="chat-editing"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span></div>
-        </Show>
-        <Show when={replyTo()}>{(d) => <ReplyBar draft={d()} report={report(d().event)} sending={replySending()} onDrop={dropReply} />}</Show>
+        <Show when={editing()}>{(e) => (
+          <div class="chat-editing chat-edit" role="status"><span>✎ {wording.comms.editing}</span><span class="sp" /><span class="lnk" onClick={cancelEdit}>{wording.comms.editCancel}</span>
+            <Show when={e().reply}>{(r) => <div class="eq">↩ {quoteLine(r().quote)}</div>}</Show>
+            <Show when={barNote()}>{(n) => <div class="re">{wording.comms[n() as "replyBusy" | "replyMoved"]}</div>}</Show>
+          </div>
+        )}</Show>
+        <Show when={replyTo()}>{(d) => <ReplyBar draft={d()} report={report(eventOf(d()))} here={here()} when={clock} sending={replySending()} onDrop={dropReply} />}</Show>
         <div class="chat-input">
           <span class="chat-prompt">❯</span>
           <Show when={headless()}>
@@ -1215,7 +1305,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
             )}</Show>
             <Show when={ghost()}>{(g) => <div class="ghost">{g()} <kbd onClick={takeGhost} title="take the suggestion (or press Tab)">TAB</kbd></div>}</Show>
             <div class="chat-hl" ref={hl} aria-hidden="true"><For each={codeSpans(draft())}>{(s) => (s.kind === "text" ? s.text : <mark>{s.text}</mark>)}</For>{"\n"}</div>
-            <textarea ref={input} rows={1} value={draft()} readOnly={replySending()} placeholder={ghost() ? "" : "message"}
+            <textarea ref={input} rows={1} value={draft()} readOnly={replySending()} aria-describedby={replyTo() ? "chat-reply" : undefined} placeholder={ghost() ? "" : "message"}
               onInput={(e) => { setDraft(e.currentTarget.value); histAt = -1; grow(); }} onScroll={syncHl} onKeyDown={onKey} onPaste={onPaste} spellcheck={false} />
           </div>
           <KeyButton class="chat-send" keyName={wording.comms.sendKey} label={wording.comms.send} shortcut="Enter" disabled={!canSend() || replySending()}
@@ -1252,7 +1342,11 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
 }
 
 /** The user's own text: plain, except `inline code` and ```fenced``` blocks, shown like the agent's. */
-const UserText = (p: { text: string }) => <Pieces text={p.text} draw={(t) => <UserWords text={t} />} />;
+const UserText = (p: { text: string }) => <Pieces text={p.text} draw={(t) => {
+  // (Of a text that was left out the files stand in it, too.)
+  const { text, files } = splitAttachments(t);
+  return <><For each={withQuotes(text)}>{(x) => (typeof x === "string" ? <UserWords text={x} /> : <Quote of={x} when={clock} />)}</For><SentFiles paths={files} /></>;
+}} />;
 function UserWords(p: { text: string }) {
   // A block is its own line, so the newlines around it would only add blank lines.
   const spans = () => codeSpans(p.text).map((s, i, all) => (s.kind !== "text" ? s : {
@@ -1261,7 +1355,16 @@ function UserWords(p: { text: string }) {
   return <For each={spans()}>{(s) => (s.kind === "text" ? s.text : s.kind === "code" ? <code>{codeBody(s)}</code> : <pre class="ublock"><code>{codeBody(s)}</code></pre>)}</For>;
 }
 
+/** ↩ in a message's header: answers it in its own chat. Its place is kept while it is not shown. */
+interface ReplyAct { label: string; /** Whom it goes to. */ to: string; on: () => void }
+const ReplyButton = (p: { it: ChatItem & { kind: "user" | "assistant" }; act?: ReplyAct; on?: boolean }) => (
+  <Show when={p.act}>{(a) => (
+    <Button size="compact" variant="quiet" icon="↩" class="msg-reply" data-message={messageId(p.it)} aria-pressed={!!p.on} aria-label={`${a().label}: ${authorOf(p.it.kind)}, ${clock(p.it.ts)}`} title={wording.comms.replyHint(a().to)} onClick={() => a().on()}>{a().label}</Button>
+  )}</Show>
+);
+
 function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: () => void;
+  reply?: ReplyAct; /** The input answers this message now. */ answering?: boolean;
   /** A MAIN's chat: a long message shows its short part. */
   brief?: boolean;
   /** An orchestrator's chat: each of Claude's messages names the task it is about, when it is about one. */
@@ -1270,19 +1373,19 @@ function Item(p: { it: ChatItem; enter?: boolean; editing?: boolean; onEdit?: ()
   switch (it.kind) {
     case "user":
       return (
-        <div class={`msg user${p.editing ? " editing" : ""}`}><div class="bub">
-          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show></div>
-          <Show when={it.reply}>{(r) => <div class="uquote">{r().quote}</div>}</Show>
+        <div class={`msg user${p.editing ? " editing" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
+          <div class="who">YOU <span class="when">{clock(it.ts)}</span><Show when={p.onEdit}>{(f) => <span class="msg-edit" title={wording.comms.editHint} onClick={f()}>✎ {wording.comms.pendingEdit}</span>}</Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>
+          <Show when={it.reply}>{(r) => <Quote of={r()} when={clock} />}</Show>
           <Show when={it.text}><div class="utext"><UserText text={it.text} /></div></Show>
           <Show when={it.images.length}><div class="chat-thumbs"><For each={it.images}>{(src) => (hasMarks(src) ? <SentPicture src={src} /> : src ? <img class="thumb" src={src} onClick={() => setZoom(src)} title="click to view" /> : <span class="thumb none">image</span>)}</For></div></Show>
-          <Show when={it.files.length}><div class="chat-files sent"><For each={it.files}>{(path) => <div class="fchip ok" title={path}><span class="fn">{baseName(path)}</span></div>}</For></div></Show>
+          <SentFiles paths={it.files} />
         </div></div>
       );
     case "assistant":
       return (
-        <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}`}><div class="bub">
-          <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show></div>}>
-            <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show></Who>
+        <div class={`msg agent${it.summary ? " summary" : ""}${p.enter ? " msg-enter" : ""}${p.answering ? " answering" : ""}`}><div class="bub">
+          <Show when={p.feed} fallback={<div class="who">CLAUDE <span class="when">{clock(it.ts)}</span><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></div>}>
+            <Who title={p.title} when={clock(it.ts)} tip={p.tip}><Show when={it.summary}><span class="tag">· summary</span></Show><ReplyButton it={it} act={p.reply} on={p.answering} /></Who>
           </Show>
           <Show when={p.brief && !it.summary} fallback={<MdText text={it.text} md={md} />}>
             <Brief short={shortOf(it, it.handed)} full={it.text} md={md} />

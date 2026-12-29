@@ -6,15 +6,20 @@ pub mod api;
 pub mod apply;
 pub mod brief;
 pub mod curate;
+pub mod desk;
 pub mod effects;
 pub mod fake;
+pub mod files;
 pub mod kit;
 pub mod learn;
 pub mod plan;
 pub mod policy;
 pub mod review;
 pub mod route;
+pub mod steps;
 pub mod task;
+pub mod tree;
+pub mod wait;
 
 /// Are tasks switched on? `text`: that of `<config>/orchestra.json`. Only
 /// `"tasks": true` is a yes.

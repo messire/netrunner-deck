@@ -108,6 +108,8 @@ pub enum Kind {
     Failed,
     /// Its tab was closed.
     Closed,
+    /// A step of a plan needs a look: `worker` is the task's id, there is no turn.
+    Step,
 }
 
 impl Kind {
@@ -117,6 +119,7 @@ impl Kind {
             Kind::Completed => "completed",
             Kind::Failed => "failed",
             Kind::Closed => "closed",
+            Kind::Step => "step",
         }
     }
 
@@ -126,6 +129,7 @@ impl Kind {
             "completed" => Kind::Completed,
             "failed" => Kind::Failed,
             "closed" => Kind::Closed,
+            "step" => Kind::Step,
             _ => return None,
         })
     }
@@ -191,7 +195,7 @@ impl Event {
         json!({
             "event_id": self.id, "worker_id": self.worker, "owner_id": self.owner,
             // A close is not part of a turn.
-            "turn_id": (self.kind != Kind::Closed).then_some(self.turn),
+            "turn_id": (!matches!(self.kind, Kind::Closed | Kind::Step)).then_some(self.turn),
             "type": self.kind.as_str(), "created_at": self.created_ms,
             "status": self.stage.as_str(), "sent_at": self.sent_ms, "acked_at": self.acked_ms,
             "processed_at": self.processed_ms, "signal_id": self.signal,
@@ -473,6 +477,8 @@ pub struct State {
     pub bots: BTreeMap<String, BotRun>,
     /// Sessions that worked for a bot until the user wrote in them.
     pub taken: BTreeSet<String>,
+    /// worker pane → how deep its owner was, which is closed since.
+    pub under: BTreeMap<String, u32>,
 }
 
 impl State {
@@ -502,6 +508,11 @@ impl State {
         let taken = v.get("taken").and_then(Value::as_array);
         for w in taken.into_iter().flatten().filter_map(Value::as_str) {
             s.taken.insert(w.to_string());
+        }
+        let under = v.get("under").and_then(Value::as_object);
+        for (w, depth) in under.into_iter().flatten() {
+            let depth = depth.as_u64().unwrap_or(0).min(64) as u32;
+            s.under.insert(w.clone(), depth);
         }
         for (w, o) in v
             .get("owners")
@@ -569,6 +580,7 @@ impl State {
             "cycles": cycles,
             "settled": self.settled,
             "taken": self.taken,
+            "under": self.under,
             "bots": self.bots.iter().map(|(w, b)| (w.clone(), b.to_json())).collect::<serde_json::Map<_, _>>(),
         })
     }
@@ -628,6 +640,9 @@ impl State {
         let mut at = pane;
         while let Some(owner) = self.owners.get(at) {
             depth += 1;
+            if let Some(above) = self.under.get(at) {
+                return depth + above;
+            }
             at = owner;
             if depth >= 64 {
                 break;
@@ -800,6 +815,14 @@ impl State {
             self.events.len(),
             self.cycles.len(),
         );
+        // Those it started stay as deep as they were.
+        let depth = self.depth(pane);
+        if depth > 0 {
+            for (worker, _) in self.owners.iter().filter(|(_, o)| *o == pane) {
+                self.under.entry(worker.clone()).or_insert(depth);
+            }
+        }
+        self.under.remove(pane);
         self.mains.remove(pane);
         self.owners.remove(pane);
         self.settled.remove(pane);
@@ -835,6 +858,13 @@ impl State {
         }
         pair.count += 1;
         Ok(pair.count)
+    }
+
+    /// The message of the last round was not taken: it was none.
+    pub fn uncycle(&mut self, owner: &str, worker: &str) {
+        if let Some(pair) = self.cycles.get_mut(&pair_key(owner, worker)) {
+            pair.count = pair.count.saturating_sub(1);
+        }
     }
 
     /// The user wrote in `pane`: its rounds with its own workers start
@@ -887,6 +917,13 @@ pub fn signal_text(events: &[Event], label: impl Fn(&str) -> Option<String>) -> 
                 Kind::Completed => format!("turn {} completed", e.turn),
                 Kind::Failed => format!("turn {} failed", e.turn),
                 Kind::Closed => "was closed".to_string(),
+                Kind::Step => {
+                    let id = &e.worker;
+                    return format!(
+                        "step {id} needs a look: deck-server task show {id} (event {})",
+                        e.id
+                    );
+                }
             };
             format!("{name} {what} (event {})", e.id)
         })
@@ -925,9 +962,14 @@ pub fn event_mark(id: &str) -> String {
     format!("(event {id})")
 }
 
+/// Whether the server says this to an owner, not the user.
+pub fn is_signal(text: &str) -> bool {
+    text.trim_start().starts_with(SIGNAL_TAG)
+}
+
 /// The event ids a signal line names; empty for any other text.
 pub fn signal_ids(text: &str) -> Vec<String> {
-    if !text.trim_start().starts_with(SIGNAL_TAG) {
+    if !is_signal(text) {
         return Vec::new();
     }
     let mut out = Vec::new();
@@ -1428,12 +1470,35 @@ mod tests {
     }
 
     #[test]
+    fn a_message_that_was_not_taken_is_no_round() {
+        let mut s = State::default();
+        for _ in 0..20 {
+            assert_eq!(s.cycle("m", "a", 2), Ok(1));
+            s.uncycle("m", "a");
+        }
+        assert_eq!(s.cycle("m", "a", 2), Ok(1));
+        assert_eq!(s.cycle("m", "a", 2), Ok(2));
+        assert!(s.cycle("m", "a", 2).is_err());
+    }
+
+    #[test]
     fn depth_follows_who_started_whom() {
         let mut s = State::default();
         s.mains.insert("m".into());
         s.owners.insert("a".into(), "m".into());
         s.owners.insert("b".into(), "a".into());
         assert_eq!((s.depth("m"), s.depth("a"), s.depth("b")), (0, 1, 2));
+        // One in the middle closes, also over a restart.
+        s.owners.insert("c".into(), "b".into());
+        s.forget_pane("a");
+        let mut s = State::from_json(&s.to_json().to_string());
+        assert_eq!((s.depth("a"), s.depth("b"), s.depth("c")), (0, 2, 3));
+        s.forget_pane("b");
+        assert_eq!((s.depth("b"), s.depth("c")), (0, 3));
+        s.forget_pane("c");
+        assert!(s.under.is_empty());
+        s.owners.insert("a".into(), "m".into());
+        s.owners.insert("b".into(), "a".into());
         // A loop in the file does not hang.
         s.owners.insert("m".into(), "b".into());
         assert_eq!(s.depth("m"), 64);

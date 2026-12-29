@@ -59,6 +59,7 @@ export const standard: Vocabulary = {
     appearance: "APPEARANCE",
     decisions: "DECISIONS",
     ledger: "RECORDS",
+    telemetry: "STATISTICS",
   }),
 
   verbs: {

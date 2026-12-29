@@ -48,7 +48,8 @@ Nothing below is marked passed unless it was run in this step; what was not run 
 | `src-tauri/tauri.conf.json` | `backgroundColor #0B0609` | the only colour before any script; pinned to Netrunner Dark's `surface-app` by two tests |
 | `@xterm/xterm/css/xterm.css` | `#000` / `#FFF` | overridden in `styles.css` by `term-*` tokens |
 | terminal buffer | program output (ANSI, 256-colour, truecolor) | raw output is never rewritten; `term-min-contrast` lifts it when painted |
-| business values | quota thresholds 40/70/90 %, layout sizes, font sizes, line heights | not tokens (density and business rules) |
+| business values | quota thresholds 40/70/90 %, layout sizes | not tokens (business rules and layout) |
+| fixed boxes | line heights that fit text into a box, xterm's row height | geometry, not type; each listed with its reason in `hardcoded.test.ts` (`TYPE_ALLOWED`, `ALLOWED`). Other sizes and line heights are roles (`size-*`, `leading-*`, `control-*`, `mark-*`) |
 
 ## Cross-check: #24 registry, #17 token map, #18 inventory
 

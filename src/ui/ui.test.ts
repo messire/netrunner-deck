@@ -48,6 +48,28 @@ describe("Button", () => {
   });
 });
 
+describe("the row under a report (RunActs, #59)", () => {
+  const row = async (o: { state: "open" | "closed" | "offline"; pane_id?: string | null; error?: string }) => {
+    const { RunActs } = await vite.ssrLoadModule("/src/components/RunReport.tsx") as { RunActs: (p: never) => never };
+    const report = { run: "a", title: "CI", restorable: true, turn: 1, type: "completed", at: 0, pane_id: null, ...o };
+    return web.renderToString(() => web.createComponent(RunActs, { report, error: o.error, on: {} } as never)).replace(/<!--.*?-->/g, "");
+  };
+  it("a closed run: CLOSED stays in view with RESTORE RUN alone; the server away: the reason is on screen", async () => {
+    const { wording } = await vite.ssrLoadModule("/src/lexicon/copy.ts") as typeof import("../lexicon/copy");
+    const closed = await row({ state: "closed" });
+    expect(closed).toContain("run-acts stays");
+    expect(closed).toContain(wording.comms.runClosed);
+    expect(closed).toContain(wording.comms.restoreRun);
+    expect(closed).not.toContain(`>${wording.comms.closeRun}<`);
+    const away = await row({ state: "open", pane_id: "w1:p4", error: "link down" });
+    expect(away).toContain("run-acts stays");
+    expect(away).toMatch(/run-err[^>]*>link down</);
+    expect(away).toContain(wording.comms.closeRun);
+    const off = await row({ state: "offline", pane_id: "w1:p4" });
+    expect(off.match(/<button[^>]*disabled/g)).toHaveLength(2);
+  });
+});
+
 describe("Tag and Badge", () => {
   it("a tag without an action is plain text", () => {
     const s = html("Tag", { children: "#Docs", count: 0 });
@@ -255,14 +277,69 @@ describe("RunMark: a bookmark and the matrix say the same of a run (#103)", () =
     expect(cell(t)).toEqual({ mark, label: `W · ${word} · M · atlas` });
     expect(bookmark(t, "W")).toEqual({ mark, title: `W · M · NODE-1 · ${word}`, label: `W · M · NODE-1 · ${word}` });
   });
+  it.each(table)("the rows of a MAIN and of a standalone run have it too: %s, failed %s: mark %s, %s (#111)", (status, failed, mark, word) => {
+    const t = tree(status, failed);
+    t.agents = t.agents!.map((a) => ({ ...a, agent_status: status }));
+    t.roles = [{ pane_id: "m", main: true, failed }, { pane_id: "w", main: false, failed }] as never;
+    const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
+    const rows = [...s.matchAll(/<span class="ss-st (\w?)[^>]*>/g)];
+    expect(rows.map((r) => [r[1], attr(r[0], "title")])).toEqual([[mark, word], [mark, word]]);
+  });
+  it("a row's mark has a shape of its own for a failure and for a state that is not known", () => {
+    const css = readFileSync(new URL("ui.css", import.meta.url), "utf8");
+    expect(css).toMatch(/\.ss-st\.f:after\{[^}]*linear-gradient\(45deg[^}]*linear-gradient\(-45deg/);
+    expect(css).toMatch(/\.ss-st\.u:after\{[^}]*dashed/);
+  });
   it("a pane without an agent is no chat: its own status", () => {
     expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "u", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
   });
+  it("of a server that cannot be reached is told from a live one by its mark and a word (#113)", () => {
+    const t = tree("working", false);
+    const s = draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => true });
+    expect(markOf(s.match(/<i class="oc-mk[^>]*>/)![0])).toBe("u");
+    expect(s).toContain(">OFFLINE<");
+    expect(s).not.toContain("EXECUTING");
+    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · M · NODE-1 · OFFLINE");
+    expect(draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => false })).not.toContain("OFFLINE");
+  });
+  it("of a closed session stays in the list, says so and can be removed (#113)", () => {
+    const s = draw("Bookmarks", { tree: tree("idle", false), list: [{ pane: "gone", session: "s1", name: "report", closed: Date.UTC(2026, 0, 1, 12) }, { pane: "waits", session: null }], selectedPane: null, serverName: () => undefined });
+    expect(s.match(/class="bm-line"/g)).toHaveLength(1);
+    expect(s).toContain(">report<");
+    expect(s).toContain(">CLOSED<");
+    expect(s).toMatch(/title="report · CLOSED · kept until [^"]*2026[^"]*, back when the run is restored"/);
+    expect(s).toContain('aria-label="REMOVE BOOKMARK: report"');
+    expect(s).not.toMatch(/<button class="bm-it/);
+  });
   it("a new status shows on the same bookmark, not set again", () => {
     const next = tree("idle", true);
-    expect(follow(list, indexTree(next))).toBe(list);
+    const named = [{ pane: "w", session: null, name: "W" }, { pane: "sh", session: null, name: "SH" }];
+    expect(follow(named, indexTree(next))).toBe(named);
     expect([bookmark(tree("working", false), "W").mark, bookmark(next, "W").mark]).toEqual(["w", "f"]);
   });
+});
+
+describe("the diff between two versions of a bot (#73)", () => {
+  const draw = async (d: unknown) => {
+    const BotDiff = (await vite.ssrLoadModule("/src/components/BotDiff.tsx")).default as (p: never) => never;
+    return web.renderToString(() => web.createComponent(BotDiff, { d } as never)).replace(/<!--.*?-->/g, "");
+  };
+  it("shows the fields of bot.json and the lines of each file, what goes and what comes", async () => {
+    const s = await draw({
+      from: 1, version: 3,
+      files: [{ path: "check.py", change: "changed", lines: ["@@ -1,2 +1,2 @@", " import json", "-LIMIT = 10", "+LIMIT = 50"] }, { path: "lib.py", change: "added", lines: ["@@ -0,0 +1,1 @@", "+x = 1 < 2"] }],
+      spec: [{ field: "limits.timeout_s", from: 30, to: 60 }, { field: "goal", from: null, to: "less noise" }],
+    });
+    expect(s).toContain("VERSION 1 → 3");
+    expect([...s.matchAll(/<div class="(\w+)\s*">([^<]*)</g)].map((m) => [m[1], m[2]])).toEqual([
+      ["del", "-limits.timeout_s: 30"], ["add", "+limits.timeout_s: 60"], ["add", "+goal: less noise"],
+      ["f", "@@ -1,2 +1,2 @@"], ["same", " import json"], ["del", "-LIMIT = 10"], ["add", "+LIMIT = 50"],
+      ["f", "@@ -0,0 +1,1 @@"], ["add", "+x = 1 &lt; 2"],
+    ]);
+    expect(s).toContain("check.py · changed");
+    expect(s).toContain("lib.py · added");
+  });
+  it("says so when nothing differs", async () => expect(await draw({ from: 1, version: 2, files: [], spec: [] })).toContain("no differences"));
 });
 
 // ---- Source scans -------------------------------------------------------------------

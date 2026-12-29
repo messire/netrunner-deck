@@ -10,7 +10,7 @@ const MIN = 60_000, HOUR = 60 * MIN, DAY = 24 * HOUR;
 const ago = (ms: number) => Date.now() - ms;
 const LONG = "a path with a name that does not end where one would like it to, ".repeat(4);
 
-export const FEATURES = ["life", "ledger", "holds", "queue", "migration", "postmortem"];
+export const FEATURES = ["life", "ledger", "holds", "queue", "migration", "postmortem", "diff"];
 
 export function lifeScene(kinds: string[], nodes: Record<string, Obj[]>, bot: (id: string, name: string, trigger: object, o?: Obj) => Obj) {
   const on = (k: string) => kinds.includes(k);
@@ -85,9 +85,9 @@ export function lifeScene(kinds: string[], nodes: Record<string, Obj[]>, bot: (i
   const migrations: Record<string, Obj | null> = { local: null, vps: null };
   if (on("migration")) {
     migrations.vps = { version: 1, of: 1, state: "", unreadable: [{ what: "bot-a4f1c09e", why: "state.json: invalid type at line 1 column 212" }],
-      others: [{ kind: "chat", name: "PR bot", advice: "It repeats /review every 5 minutes, as Wallet PR Reviewer does. Close it if you do not need both." }, { kind: "schedule", name: "nightly-report", advice: "A schedule of the system. It writes the same report as Invoice Collector." }],
+      others: [{ kind: "chat", name: "PR bot", advice: "It repeats /review every 5 minutes, as Shop PR Reviewer does. Close it if you do not need both." }, { kind: "schedule", name: "nightly-report", advice: "A schedule of the system. It writes the same report as Invoice Collector." }],
       bots: [
-        { id: "bot-1", name: "Wallet PR Reviewer", class: "permanent", step: "done", reason: "Its source has no end: new pull requests keep coming.", evidence: ["31 open pull requests", "last event 12 min ago"], before: side(1, 2, 1), after: side(2, 3, 1, { kind: "persistent", end: "stop" }), open: [], undo: true },
+        { id: "bot-1", name: "Shop PR Reviewer", class: "permanent", step: "done", reason: "Its source has no end: new pull requests keep coming.", evidence: ["31 open pull requests", "last event 12 min ago"], before: side(1, 2, 1), after: side(2, 3, 1, { kind: "persistent", end: "stop" }), open: [], undo: true },
         { id: "bot-4", name: "Log Watcher", class: "active", step: "done", reason: "Bound to one incident that is still open.", evidence: { incident: "INC-7", state: "open", assignee: "changed on Dec 12" }, before: side(1, 1, 5), after: side(2, 2, 5, { kind: "until", source: "incidents", id: "INC-7", condition: "INC-7 is closed", end: "archive" }), open: ["one alert without an answer"], undo: true },
         { id: "bot-z3", name: "Old Log Watcher", class: "duplicate", step: "done", reason: "Same source, action, target, rights and period as Log Watcher, and younger.", evidence: ["created 9 days after it"], before: side(1, 1, 5), after: null, open: [], undo: true },
         { id: "bot-u", name: "Room Finder", class: "unclear", step: "kept", reason: "Its calendar could not be read, so nothing was changed.", evidence: null, before: side(1, 4, 60), after: null, open: ["looked at again every day"], undo: false },

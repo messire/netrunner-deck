@@ -23,7 +23,7 @@ interface Inks {
   "paper-0": string; "paper-1": string; "paper-2": string; "paper-3": string; "paper-4": string; "paper-field": string;
   ink: string; "ink-strong": string; "ink-soft": string; "ink-dim": string; "ink-faint": string; "ink-wash": string; "on-fill": string;
   rule: string; "rule-soft": string; "rule-field": string; "rule-quiet": string; "rule-stroke": string;
-  vermilion: string; "vermilion-deep": string; "vermilion-ink": string; "vermilion-soft": string;
+  vermilion: string; "vermilion-deep": string; "vermilion-ink": string; "vermilion-soft": string; "vermilion-wet": string; "vermilion-pressed": string;
   carmine: string; "carmine-ink": string; moss: string; "moss-ink": string; sage: string; ochre: string; "ochre-ink": string;
   indigo: string; "indigo-ink": string; plum: string; umber: string; shade: string;
   focus: string; selection: string; "on-tint-accent": string; "on-tint-danger": string; "on-tint-success": string; "on-tint-warning": string;
@@ -38,7 +38,7 @@ const DARK: Inks = {
   "paper-0": "#1f1d1a", "paper-1": "#24211d", "paper-2": "#2c2924", "paper-3": "#353029", "paper-4": "#3e3830", "paper-field": "#1a1816",
   ink: "#e9e0cf", "ink-strong": "#f4ecdc", "ink-soft": "#b3a893", "ink-dim": "#c8bda8", "ink-faint": "#8b8273", "ink-wash": "#e9e0cf", "on-fill": "#f6eee0",
   rule: "#4a443b", "rule-soft": "#3a352e", "rule-field": "#7a7163", "rule-quiet": "#958a76", "rule-stroke": "#8a8070",
-  vermilion: "#a8462f", "vermilion-deep": "#963d2a", "vermilion-ink": "#e08466", "vermilion-soft": "#c9654a",
+  vermilion: "#a8462f", "vermilion-deep": "#963d2a", "vermilion-ink": "#e08466", "vermilion-soft": "#c9654a", "vermilion-wet": "#8a3623", "vermilion-pressed": "#6b2919",
   carmine: "#d9574d", "carmine-ink": "#ec8478", moss: "#9fb582", "moss-ink": "#b4c99a", sage: "#8ea38a", ochre: "#d8a657", "ochre-ink": "#e6bd78",
   indigo: "#8fa9b8", "indigo-ink": "#a9c0cc", plum: "#b490a0", umber: "#a98c6c", shade: "#0b0a09",
   focus: "#e6c98f", selection: "#5a4636", "on-tint-accent": "#f5c6b4", "on-tint-danger": "#f8c1b8", "on-tint-success": "#d6e6c4", "on-tint-warning": "#f7e6c8",
@@ -52,7 +52,7 @@ const LIGHT: Inks = {
   "paper-0": "#f3ebdb", "paper-1": "#efe6d4", "paper-2": "#e7dcc8", "paper-3": "#ddd1bb", "paper-4": "#d3c6ae", "paper-field": "#f8f3e8",
   ink: "#2a2520", "ink-strong": "#1a1612", "ink-soft": "#685d50", "ink-dim": "#574d42", "ink-faint": "#857a6b", "ink-wash": "#3a3128", "on-fill": "#fbf6ec",
   rule: "#cfc1a8", "rule-soft": "#ddd0b8", "rule-field": "#8f8372", "rule-quiet": "#7f7363", "rule-stroke": "#7a6f62",
-  vermilion: "#a8412b", "vermilion-deep": "#9a3a28", "vermilion-ink": "#983522", "vermilion-soft": "#c0654d",
+  vermilion: "#a8412b", "vermilion-deep": "#9a3a28", "vermilion-ink": "#983522", "vermilion-soft": "#c0654d", "vermilion-wet": "#883221", "vermilion-pressed": "#682517",
   carmine: "#a82c2c", "carmine-ink": "#9e2828", moss: "#4c6a3a", "moss-ink": "#435f33", sage: "#6b7f62", ochre: "#b8792a", "ochre-ink": "#8a4f10",
   indigo: "#3d5d74", "indigo-ink": "#355369", plum: "#7a4f62", umber: "#7b6146", shade: "#3c2d1e",
   focus: "#a86a1c", selection: "#e3c7a6", "on-tint-accent": "#621c0e", "on-tint-danger": "#6c1616", "on-tint-success": "#2a3d1f", "on-tint-warning": "#5e360a",
@@ -466,6 +466,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "frame-bracket": "0px",
     "frame-dash": "0px",
     // quota bar: discrete flat-brush prints
+    "chart-fill": p("vermilion-ink"),
+    "chart-empty": a("ink", dark ? ".13" : ".1"),
+    "chart-mark": p("ink-strong"),
     "quota-segment": "9px",
     "quota-gap": "3px",
     "quota-segment-min": "6px",
@@ -486,8 +489,9 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "leading-message": "1.6",
     // brush
     "mask-plate": asset("mask-plate.svg"),
-    // the selected run (#55): a wide vermilion stroke, dry at its right end
-    "mask-plate-selected": brush(30, 46),
+    // the selected run (#55): a wide vermilion stroke, dry at its right end; the dry part is
+    // shorter than the row's padding, so the kind at the right stands on full ink (#32)
+    "mask-plate-selected": brush(30, 18),
     // under text an even wash, dry brush only round its edges; the rim a separate broken line
     "mask-message": edges(12),
     "mask-message-rim": rims(3, 5),
@@ -535,6 +539,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "seal-loadout": asset("seal-loadout.svg"),
     "seal-uplink": asset("seal-uplink.svg"),
     "seal-archive": asset("seal-archive.svg"),
+    "seal-telemetry": asset("seal-telemetry.svg"),
     "seal-size": "15px",
     "seal-lift": "-2px",
     "seal-ink": dark ? p("vermilion-soft") : p("vermilion"),
@@ -630,10 +635,13 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "key-cut": "0px",
     "key-line": p("vermilion-deep"),
     "key-fill": p("vermilion"),
+    // a wetter, darker stroke under the pointer, darker still while pressed (#38)
+    "key-fill-hover": p("vermilion-wet"),
+    "key-fill-pressed": p("vermilion-pressed"),
     "key-label": p("on-fill"),
     "key-cap-fill": p("paper-field"),
     "key-cap-ink": p("ink-strong"),
-    "key-mask": brush(24, 38),
+    "key-mask": brush(24, 30),
     "key-cap-cut": "0px",
     "key-cap-mask": asset("mask-key-cap.svg"),
     "key-cap-tilt": "-2deg",

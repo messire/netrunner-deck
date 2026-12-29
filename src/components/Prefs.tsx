@@ -21,7 +21,7 @@ import { ordered, type AccountsMode, type AutoSwitch } from "../accountPrefs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import type { NodeNote } from "./Orchestrators";
-import { Badge, Button, IconButton, InlineEdit, NodeSection, Switch, createArmed, focusSoon } from "../ui";
+import { Badge, Button, IconButton, InlineEdit, NodeSection, Switch, createArmed, focusSoon, holdFocus } from "../ui";
 
 /** Preferences → ACCOUNTS: one connected server's accounts and AUTO-SWITCH settings. */
 export interface AccountPage {
@@ -104,10 +104,9 @@ export default function Prefs(p: {
   };
 
   onMount(() => {
-    const prev = document.activeElement as HTMLElement | null;
     focusSoon(() => (rows().length ? panel.querySelector<HTMLElement>(".pbody:not([hidden]) button:not(:disabled)") : addBtn));
-    onCleanup(() => prev?.focus?.());
   });
+  holdFocus(() => panel);
   const onKey = (e: KeyboardEvent) => {
     if (e.key === "Escape" && armed()) { e.preventDefault(); e.stopPropagation(); arming.disarm(); }
     else if (e.key === "Escape" && !renaming() && !adding()) { e.preventDefault(); e.stopPropagation(); close(); }

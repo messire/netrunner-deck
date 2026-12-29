@@ -594,7 +594,7 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
     let mut done: HashMap<String, String> = HashMap::new();
     let mut claims: HashMap<String, (String, String)> = HashMap::new();
     let mut resources: HashMap<String, (String, String)> = HashMap::new();
-    let mut starting = 0;
+    let mut starting = engine.places.coming();
     let said = |name: &str, id: &str, c: &Claimed| {
         format!("done by {name} ({id}) as {}: {}", c.key, c.result)
     };
@@ -701,6 +701,7 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
 
     let over = engine.load.over();
     let mut whys: HashMap<String, String> = HashMap::new();
+    let mut waiting = Vec::new();
     for r in ready {
         let Some(live) = bots.get_mut(&r.bot) else {
             continue;
@@ -732,6 +733,15 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
                 format!("{k} of {b} works with {what}")
             })
         };
+        let folder = live.bot.spec.whole().map(|(_, dir)| dir);
+        let blocked = blocked.or_else(|| {
+            let of = [folder, wish.resource.as_deref()];
+            let by = of
+                .into_iter()
+                .flatten()
+                .find_map(|f| engine.places.writer(f))?;
+            Some(format!("{by} works in its folder"))
+        });
         if blocked.is_some() {
             if let Some(t) = live.tasks.tasks.get_mut(&r.key) {
                 t.blocked = blocked;
@@ -739,9 +749,16 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
             continue;
         }
         let why = over.clone().or_else(|| closed(live, now)).or_else(|| {
-            match engine.host.may_ask_beside(starting) {
+            // A task whose turn comes first keeps its place.
+            let weight = if r.cut { u64::MAX } else { r.weight };
+            let before = engine.places.before(weight, now);
+            match engine.host.may_ask_beside(starting + before) {
                 Ok(()) => None,
-                Err(AskError::Later { reason, .. } | AskError::Failed(reason)) => Some(reason),
+                Err(AskError::Later { reason, .. }) => {
+                    waiting.push((r.bot.clone(), weight));
+                    Some(reason)
+                }
+                Err(AskError::Failed(reason)) => Some(reason),
             }
         });
         if let Some(why) = why {
@@ -757,6 +774,8 @@ pub(crate) fn fill(engine: &Arc<Engine>, bots: &mut BTreeMap<String, Live>, now:
         claims.extend(wish.claim.map(|c| (c, mine.clone())));
         resources.extend(wish.resource.map(|w| (w, mine)));
     }
+
+    engine.places.bots_wait(waiting);
 
     if all_blocked(bots) != had_blocked {
         engine.touched();

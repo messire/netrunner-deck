@@ -36,6 +36,15 @@ const RESERVATION: Duration = Duration::from_secs(90);
 /// A refusal: the API error code and what to tell the caller.
 pub type Refusal = (&'static str, String);
 
+/// The place of a worker that does not work yet, and so is not counted.
+#[derive(Debug)]
+struct Slot {
+    owner: String,
+    /// `None`: its session has not connected.
+    worker: Option<String>,
+    at: Instant,
+}
+
 pub struct Store {
     dir: PathBuf,
     limits_file: PathBuf,
@@ -43,8 +52,7 @@ pub struct Store {
     /// names it in a signal).
     records_dir: PathBuf,
     state: State,
-    /// Slots given to starts whose session has not connected yet, by owner.
-    reservations: Vec<(String, Instant)>,
+    slots: Vec<Slot>,
     /// Workers their own owner is closing: no `closed` signal for those.
     closing: HashSet<String>,
     last_cleanup_ms: u64,
@@ -87,7 +95,7 @@ impl Store {
             limits_file,
             records_dir,
             state,
-            reservations: Vec::new(),
+            slots: Vec::new(),
             closing: HashSet::new(),
             last_cleanup_ms: 0,
             resumed: HashSet::new(),
@@ -165,26 +173,36 @@ impl Store {
     /// nothing, and the journal knows. Returns the owner.
     pub fn adopt_owner(&mut self, worker: &str, started_by: Option<&str>) -> Option<String> {
         if let Some(owner) = started_by {
-            // One reserved slot of that owner is now a session.
-            if let Some(at) = self.reservations.iter().position(|(o, _)| o == owner) {
-                self.reservations.remove(at);
+            // One slot of that owner is now this session's, until it works.
+            let new = self.state.owners.get(worker).map(String::as_str) != Some(owner);
+            let mut free = self.slots.iter_mut().filter(|s| s.worker.is_none());
+            if let Some(slot) = free.find(|s| new && s.owner == owner) {
+                slot.worker = Some(worker.to_string());
+                slot.at = Instant::now();
             }
-            if self.state.owners.get(worker).map(String::as_str) != Some(owner) {
-                self.state
-                    .owners
-                    .insert(worker.to_string(), owner.to_string());
-                self.state.settled.remove(worker);
-                self.state.bots.remove(worker);
-                self.state.taken.remove(worker);
-                self.save();
-                // The pane id of an earlier, closed worker: its results are
-                // not this one's.
-                if self.read_results(worker).closed_ms.is_some() {
-                    self.disk.remove(Part::Result, self.results_path(worker));
-                }
-            }
+            self.own(worker, owner);
         }
         self.state.owners.get(worker).cloned()
+    }
+
+    /// `worker` is `owner`'s from now on. No start was admitted for it (a run
+    /// that is open again), so it takes no slot.
+    pub fn own(&mut self, worker: &str, owner: &str) {
+        if self.state.owners.get(worker).map(String::as_str) != Some(owner) {
+            self.state
+                .owners
+                .insert(worker.to_string(), owner.to_string());
+            self.state.under.remove(worker);
+            self.state.settled.remove(worker);
+            self.state.bots.remove(worker);
+            self.state.taken.remove(worker);
+            self.save();
+            // The pane id of an earlier, closed worker: its results are
+            // not this one's.
+            if self.read_results(worker).closed_ms.is_some() {
+                self.disk.remove(Part::Result, self.results_path(worker));
+            }
+        }
     }
 
     /// The run `by` of a bot started `worker`: known from now on, also after
@@ -551,6 +569,12 @@ impl Store {
         result
     }
 
+    /// ... and it was not taken.
+    pub fn uncycle(&mut self, owner: &str, worker: &str) {
+        self.state.uncycle(owner, worker);
+        self.save();
+    }
+
     /// The user wrote in that chat: its automatic rounds start again.
     pub fn user_wrote(&mut self, pane: &str) {
         if self.state.user_wrote(pane) {
@@ -560,15 +584,15 @@ impl Store {
 
     fn busy(&mut self, working: usize) -> usize {
         let now = Instant::now();
-        self.reservations
-            .retain(|(_, at)| now.duration_since(*at) < RESERVATION);
-        working + self.reservations.len()
+        self.slots
+            .retain(|s| now.duration_since(s.at) < RESERVATION);
+        working + self.slots.len()
     }
 
     /// `work start` asks before it opens anything: may `parent` have one
     /// more worker? `working` is how many workers work on this server now.
-    /// A yes holds a slot until the new session connects (or 90 s), so two
-    /// starts at once cannot both take the last one.
+    /// A yes holds a slot until the new session works (90 s at most, and again
+    /// from when it connects), so two starts cannot both take the last one.
     pub fn admit(
         &mut self,
         parent: Option<&str>,
@@ -599,19 +623,54 @@ impl Store {
             ));
         }
         if let Some(parent) = parent {
-            self.reservations.push((parent.to_string(), Instant::now()));
+            self.slots.push(Slot {
+                owner: parent.to_string(),
+                worker: None,
+                at: Instant::now(),
+            });
         }
         Ok(json!({ "depth": depth, "working": busy, "limits": limits.to_json() }))
     }
 
     /// A start that was admitted opened nothing after all: its slot is free.
     pub fn release(&mut self, parent: Option<&str>) {
-        if let Some(at) = parent.and_then(|p| self.reservations.iter().position(|(o, _)| o == p)) {
-            self.reservations.remove(at);
+        let its = |s: &Slot| s.worker.is_none() && Some(s.owner.as_str()) == parent;
+        if let Some(at) = self.slots.iter().position(its) {
+            self.slots.remove(at);
         }
     }
 
-    /// An agent sends an idle worker more work: that takes a slot too.
+    /// `worker` works now and is counted as such, or it will not.
+    pub fn slot_over(&mut self, worker: &str) {
+        self.slots.retain(|s| s.worker.as_deref() != Some(worker));
+    }
+
+    /// An agent sends an idle worker more work: that takes a slot too, held
+    /// until it works. `false`: it had one already.
+    pub fn slot_for(
+        &mut self,
+        worker: &str,
+        working: usize,
+        overload: impl FnOnce() -> Option<String>,
+    ) -> Result<bool, Refusal> {
+        self.busy(0);
+        if self
+            .slots
+            .iter()
+            .any(|s| s.worker.as_deref() == Some(worker))
+        {
+            return Ok(false);
+        }
+        self.slot_free(working, overload)?;
+        self.slots.push(Slot {
+            owner: self.state.owners.get(worker).cloned().unwrap_or_default(),
+            worker: Some(worker.to_string()),
+            at: Instant::now(),
+        });
+        Ok(true)
+    }
+
+    /// Whether one more may work now; nothing is held.
     pub fn slot_free(
         &mut self,
         working: usize,
@@ -661,6 +720,7 @@ impl Store {
         if let Some(session) = session {
             self.reports.closed(session, now_ms());
         }
+        self.slot_over(pane);
         let by_owner = self.closing.remove(pane);
         let mut changed = false;
         if let Some(owner) = owner {
@@ -1025,6 +1085,40 @@ mod tests {
     }
 
     #[test]
+    fn a_slot_is_held_until_its_worker_works() {
+        let dir = temp("slots");
+        let mut s = open(&dir);
+        let calm = || None;
+        s.set_limits(&json!({ "workers": 1 })).unwrap();
+        for worker in ["a", "b"] {
+            s.adopt_owner(worker, Some("m"));
+        }
+        // Two messages to idle workers, before a turn begins.
+        assert_eq!(s.slot_for("a", 0, calm), Ok(true));
+        assert_eq!(s.slot_for("b", 0, calm).unwrap_err().0, "worker_limit");
+        assert_eq!(s.slot_for("a", 0, calm), Ok(false), "it has its slot");
+        // It works, and is counted; then it is idle again.
+        s.slot_over("a");
+        assert!(s.slot_for("b", 1, calm).is_err());
+        assert_eq!(s.slot_for("b", 0, calm), Ok(true));
+        // Closed before it worked.
+        s.pane_closed("b", "1", None);
+        // A run that is open again has no slot, and takes none from a start.
+        assert!(s.admit(Some("m"), 0, calm).is_ok());
+        s.own("old", "m");
+        s.slot_over("old");
+        assert!(s.slot_free(0, calm).is_err());
+        s.adopt_owner("new", Some("m"));
+        // Its host links again: that is no other start.
+        s.slot_over("new");
+        assert!(s.admit(Some("m"), 0, calm).is_ok());
+        s.adopt_owner("new", Some("m"));
+        s.slot_over("new");
+        assert!(s.slot_free(0, calm).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn admission_holds_depth_and_the_number_of_workers() {
         let dir = temp("admit");
         let mut s = open(&dir);
@@ -1066,8 +1160,13 @@ mod tests {
         assert!(s.admit(Some("root"), 1, hot).is_ok());
         s.release(Some("root"));
         assert_eq!(s.slot_free(2, calm).unwrap_err().0, "worker_limit");
-        // Its session connected and is idle: the slot is free again.
+        // Its session connected and is idle: the slot is held until it works.
         s.adopt_owner("new", Some("root"));
+        assert_eq!(
+            s.admit(Some("root"), 2, calm).unwrap_err().0,
+            "worker_limit"
+        );
+        s.slot_over("new");
         assert!(s.slot_free(2, calm).is_ok());
         // An admitted start that opened nothing gives its slot back.
         assert!(s.admit(Some("root"), 2, calm).is_ok());

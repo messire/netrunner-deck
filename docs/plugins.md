@@ -128,6 +128,8 @@ These stay as they are; Deck itself follows a node by other methods
 ([ADR 0017](adr/0017-node-sync.md)). `deck.agent.subscribe` first says again what
 the server keeps of the chat's current turn; to go on after a break without
 that, give the `epoch` and the last `seq` you had as `epoch` and `after_seq`.
+The stream ends when more than 1 MB waits for you to read it: subscribe again
+the same way, and you go on from where you were.
 To know how all chats are, ask `deck.agent.list` instead of subscribing to each.
 `deck.transcript.read {session_id, from?, tail?}` still gives a chat's history,
 at most 4 MB at once.

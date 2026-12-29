@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, withReply, type Report, type ReplyDraft, type ReplyDrafts } from "./reports";
-import { ChatBuilder, parseLine, type ChatItem } from "./transcript";
+import { actionsOf, afterReply, attemptOf, eventsOf, handedIn, quoteLine, reasonOf, repliesUnder, runsSeen, stillFailed, withReply, type Report, type RunFailures, type ReplyDraft, type ReplyDrafts, headOfReply, messageId, quotable, quoteHead, type LocalReply, type ReportReply } from "./reports";
+import type { Tree } from "./api";
+import { ChatBuilder, parseLine, type ChatItem, buildChat } from "./transcript";
 
 const report = (o: Partial<Report> = {}): Report => ({ run: "s1", title: "Тесты CI", state: "open", restorable: false, pane_id: "w1:p4", turn: 1, type: "completed", at: 0, ...o });
-const draft = (event: string, o: Partial<ReplyDraft> = {}): ReplyDraft => ({ event, quote: "q", own: false, ...o });
+const draft = (event: string, o: Partial<ReportReply> = {}): ReportReply => ({ event, quote: "q", own: false, ...o });
 const M = "w1:p1";
 
 describe("what a report offers (#58, #59)", () => {
@@ -20,25 +21,67 @@ describe("what a report offers (#58, #59)", () => {
   });
 });
 
+describe("a run that changes elsewhere (#59)", () => {
+  const tree = (panes: string[]) => ({
+    roles: panes.map((pane_id) => ({ pane_id, main: false, started_by: M })),
+    panes: [M, ...panes].map((pane_id) => ({ pane_id, tab_id: `t:${pane_id}`, label: null })),
+    tabs: [M, ...panes].map((id) => ({ tab_id: `t:${id}`, label: id })),
+  }) as unknown as Pick<Tree, "roles" | "panes" | "tabs">;
+  const two = (state: Report["state"], pane_id: string | null) => ({
+    "a/1": report({ run: "a", state, pane_id, restorable: true }), "a/2": report({ run: "a", turn: 2, state, pane_id, restorable: true }),
+    "b/1": report({ run: "b", pane_id: "w1:p5" }),
+  });
+
+  it("closed from its own tab: the reports are asked about again, and all of them offer RESTORE RUN only", () => {
+    const open = two("open", "w1:p4");
+    const before = runsSeen(tree(["w1:p4", "w1:p5"]), M, open);
+    expect(runsSeen(tree(["w1:p4", "w1:p5"]), M, open)).toBe(before);
+    expect(runsSeen(tree(["w1:p5"]), M, open)).not.toBe(before);
+    const now = two("closed", null);
+    for (const e of ["a/1", "a/2"] as const) expect(actionsOf(now[e])).toEqual({ reply: false, open: false, close: false, restore: true });
+    expect(actionsOf(now["b/1"])).toMatchObject({ reply: true, close: true });
+  });
+  it("a tab of a run that is not this chat's changes nothing", () => {
+    const mine = { "a/1": report({ run: "a" }) };
+    const t = tree(["w1:p4"]), other = { ...t, panes: [...t.panes, { pane_id: "w2:p1", tab_id: "x" }] } as typeof t;
+    expect(runsSeen(other, M, mine)).toBe(runsSeen(t, M, mine));
+  });
+
+  const failed = (doing: "closing" | "restoring"): RunFailures => ({ a: { doing, why: "link down" } });
+  it("CLOSE RUN with the server away: the reason stays while the run is open or silent, and goes once it is closed after all", () => {
+    const f = failed("closing");
+    expect(stillFailed(f, two("open", "w1:p4"))).toBe(f);
+    expect(stillFailed(f, two("offline", "w1:p4"))).toBe(f);
+    expect(stillFailed(f, two("closed", null))).toEqual({});
+    // Nothing known of the run: nothing to take back.
+    expect(stillFailed(f, {})).toBe(f);
+  });
+  it("RESTORE RUN with the server away: the same the other way round; another run's failure is left alone", () => {
+    const f: RunFailures = { ...failed("restoring"), b: { doing: "closing", why: "refused" } };
+    expect(stillFailed(f, two("closed", null))).toBe(f);
+    expect(stillFailed(f, two("open", "w1:p9"))).toEqual({ b: { doing: "closing", why: "refused" } });
+  });
+});
+
 describe("the answer being written (#58)", () => {
   it("is bound to the event: two runs of one title stay apart, A → B → A", () => {
     let all: ReplyDrafts = withReply({}, M, draft("a/1"));
     all = withReply(all, M, draft("b/1"));
-    expect(all[M].event).toBe("b/1");
+    expect((all[M] as ReportReply).event).toBe("b/1");
     all = withReply(all, M, draft("a/1"));
-    expect(all[M].event).toBe("a/1");
+    expect((all[M] as ReportReply).event).toBe("a/1");
     expect(withReply(all, M, null)).toEqual({});
   });
   it("delivered: the chat sends to its own run again; another chat's answer is untouched", () => {
     const all = withReply(withReply({}, M, draft("a/1")), "w1:p9", draft("c/1"));
-    expect(afterReply(all, M, all[M])).toEqual({ "w1:p9": draft("c/1") });
+    expect(afterReply(all, M, all[M] as ReportReply)).toEqual({ "w1:p9": draft("c/1") });
   });
   it("not delivered: stays bound, with the reason, and the same answer keeps its id", () => {
     const sent = draft("a/1", { tried: { id: "r1", body: "да" } });
     const all = afterReply(withReply({}, M, draft("a/1")), M, sent, "closed");
     expect(all[M]).toMatchObject({ event: "a/1", error: "closed", tried: { id: "r1" } });
-    expect(attemptOf(all[M], "да", () => "r2").id).toBe("r1");
-    expect(attemptOf(all[M], "нет", () => "r2").id).toBe("r2");
+    expect(attemptOf(all[M] as ReportReply, "да", () => "r2").id).toBe("r1");
+    expect(attemptOf(all[M] as ReportReply, "нет", () => "r2").id).toBe("r2");
   });
   it("an answer to B begun while A's was on its way is left alone", () => {
     const all = withReply({}, M, draft("b/1"));
@@ -125,5 +168,38 @@ describe("the user's answers in the owner's chat", () => {
     const known = new Map();
     const one = repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0];
     expect(repliesUnder(items, { "a/1": rep({ text: "t", at: 50 }) }, known).get("m2")![0]).toBe(one);
+  });
+});
+
+describe("an answer to a message of the chat itself (#145)", () => {
+  const user = (uuid: string, content: string) => JSON.stringify({ type: "user", uuid, message: { content } });
+  const at = Date.parse("2026-12-28T18:32:05.120Z");
+  const d = (quote: string, o: Partial<LocalReply> = {}): LocalReply => ({ message: "m1@1", session: "s1", by: "assistant", at, quote, ...o });
+  const read = (text: string) => buildChat(parseLine(user("1", text))).items[0];
+  it("the quote goes whole, before the user's words, and is read back as it was", () => {
+    for (const [quote, by, words] of [["one\n\n  two", "assistant", "yes"], ["> old\n```\n# x\n```", "user", "> mine\n\nmore"], ["[deck:details]\nx", "assistant", "ok"], ["x".repeat(5000), "user", "-"]] as const) {
+      const head = quoteHead(d(quote, { by }));
+      expect(read(head + words)).toMatchObject({ kind: "user", text: words, reply: { head, quote, by, at } });
+    }
+    expect(read(quoteHead(d("a\r\nb\rc")) + "x")).toMatchObject({ reply: { quote: "a\nb\nc" } });
+  });
+  it("without a known time none is said", () => {
+    expect(quoteHead(d("a", { at: 0 }))).toMatch(/^\[deck:reply-to message by=assistant\] /);
+    expect(headOfReply(d("a", { at: 0 }))).not.toHaveProperty("at");
+  });
+  it("only words of the user and the agent can be answered; an answer to an answer quotes that one only", () => {
+    const kinds = [read(quoteHead(d("first")) + "second"), ...buildChat([
+      ...parseLine(user("2", "[deck:worker-events] p4 turn 1 completed (event a/1)")),
+      ...parseLine(JSON.stringify({ type: "assistant", uuid: "a2", message: { id: "m2", content: [{ type: "thinking", thinking: "hm" }, { type: "text", text: "done" }] } })),
+    ]).items, read("[Request interrupted by user]")];
+    expect(kinds.map((it) => quotable(it))).toEqual([true, false, false, true, false]);
+    const it_ = kinds[0];
+    expect(quoteHead(d(it_.kind === "user" ? it_.text : ""))).not.toContain("first");
+  });
+  it("two messages of one text are two; a report's answer that ends meanwhile leaves it alone", () => {
+    const [a, b] = buildChat([...parseLine(user("1", "go")), ...parseLine(user("2", "go"))]).items;
+    expect(messageId(a)).not.toBe(messageId(b));
+    const all = withReply({}, M, d("a"));
+    expect(afterReply(all, M, draft("a/1"))).toBe(all);
   });
 });

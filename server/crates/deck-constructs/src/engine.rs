@@ -24,7 +24,7 @@ use crate::schedule;
 use crate::settings::Settings;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
-use crate::{backup, hold, life, load, migrate, place, postmortem, queue};
+use crate::{backup, diff, hold, life, load, migrate, place, postmortem, queue};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -102,6 +102,11 @@ pub trait Host: Send + Sync + 'static {
     fn may_ask_beside(&self, starting: usize) -> Result<(), AskError> {
         let _ = starting;
         self.may_ask()
+    }
+    /// Is there a place for one more worker of any provider, beside `starting`
+    /// on their way? `Err`: how many there are.
+    fn place(&self, starting: usize) -> Result<(), u32> {
+        self.may_ask_beside(starting).map_err(|_| 0)
     }
     /// How busy this node is.
     fn load(&self) -> load::Load {
@@ -183,6 +188,11 @@ pub trait Host: Send + Sync + 'static {
     /// What works beside the bots: only told, never changed.
     fn others(&self) -> migrate::Others {
         migrate::Others::default()
+    }
+    /// The tasks of chats that are not over (ADR 0018), for the ledger's size;
+    /// `None`: nobody knows. Never called with the engine's lock held.
+    fn open_tasks(&self) -> Option<std::collections::HashSet<String>> {
+        None
     }
     /// The nodes Deck told of (`relay`); none while there is no Deck.
     fn nodes(&self) -> Vec<Value> {
@@ -311,6 +321,8 @@ pub struct Engine {
     pub(crate) ledger: Ledger,
     pub(crate) hold_key: hold::Key,
     pub(crate) load: load::Gate,
+    /// The places tasks took beside the bots (`turn::Room`).
+    pub(crate) places: crate::room::Places,
     bots: Mutex<BTreeMap<String, Live>>,
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
@@ -547,6 +559,7 @@ impl Engine {
             archive: Mutex::new(archive),
             resting_ms: AtomicU64::new(0),
             load: load::Gate::default(),
+            places: Default::default(),
             owner: owner.into(),
             ledger,
             hold_key: hold::Key::open(&root)?,
@@ -670,7 +683,12 @@ impl Engine {
 
     // ---- the ledger ----
 
-    pub(crate) fn known_secrets(&self) -> Vec<(String, String)> {
+    /// The node's one ledger, for tasks too. Never with the engine's lock held.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    pub fn known_secrets(&self) -> Vec<(String, String)> {
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -2191,7 +2209,7 @@ impl Engine {
             return answer;
         }
         let id = text(params, "id")?;
-        if !matches!(method, "get" | "history" | "files") && life::holds(self, id) {
+        if !matches!(method, "get" | "history" | "files" | "diff") && life::holds(self, id) {
             return Err(life::refusal(self, id));
         }
         match method {
@@ -2230,6 +2248,24 @@ impl Engine {
                         .map_or(b.meta.version, |v| v as u32);
                     json!({ "version": v, "files": b.files(v), "spec": b.spec_of(v).ok() })
                 })
+            }
+            // `from` to `version`; without them, from the running one to the newest.
+            "diff" => {
+                return self.read(id, |b| {
+                    let named = |k: &str| params.get(k).and_then(Value::as_u64).map(|v| v as u32);
+                    let to = named("version").unwrap_or(b.meta.last_version);
+                    let before = || b.versions().into_iter().rfind(|v| *v < to);
+                    let from = named("from")
+                        .or((b.meta.version != to).then_some(b.meta.version))
+                        .or_else(before)
+                        .ok_or(("not_found", format!("there is no version before {to}")))?;
+                    let spec = |v| b.spec_of(v).map_err(|e| ("not_found", e));
+                    let (old, new) = (json!(spec(from)?), json!(spec(to)?));
+                    Ok(json!({
+                        "from": from, "version": to,
+                        "files": diff::files(&b.files(from), &b.files(to)), "spec": diff::fields(&old, &new),
+                    }))
+                })?
             }
             _ => {}
         }

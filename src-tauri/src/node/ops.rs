@@ -64,18 +64,23 @@ fn never_sent(err: &HerdrError) -> bool {
         if source.kind() != std::io::ErrorKind::ConnectionAborted)
 }
 
-/// A message that is on its way to a pane, until this is dropped.
+/// A message on its way to a pane, or an interrupt that waits for some.
+#[derive(Debug)]
+pub(super) struct OnItsWay {
+    n: u64,
+    pane: String,
+    interrupt: bool,
+}
+
+/// ... until this is dropped.
 struct Sending<'a> {
     node: &'a Node,
-    pane: &'a str,
+    n: u64,
 }
 
 impl Drop for Sending<'_> {
     fn drop(&mut self) {
-        let mut sending = lock(&self.node.sending);
-        if let Some(at) = sending.iter().position(|p| p == self.pane) {
-            sending.swap_remove(at);
-        }
+        lock(&self.node.sending).retain(|o| o.n != self.n);
         self.node.sent_one.notify_all();
     }
 }
@@ -116,34 +121,45 @@ impl State {
 }
 
 impl Node {
-    fn sends<'a>(&'a self, pane: &'a str) -> Sending<'a> {
-        lock(&self.sending).push(pane.into());
-        Sending { node: self, pane }
-    }
-
     /// An interrupt is more urgent than a message and would overtake it. While
-    /// the chat is at rest it can only be for the message on its way, so it goes
-    /// after that; else it would stop nothing, and the message would run.
-    fn waits_for_the_message(&self, pane: &str) {
+    /// the chat is at rest it can only be for the messages on their way, so it
+    /// goes after those; else it would stop nothing, and they would run. What is
+    /// sent after it goes after it, as it is not for that. Each waits only for
+    /// older ones, so none for ever.
+    fn in_order(&self, pane: &str, interrupt: bool) -> Option<Sending<'_>> {
+        static N: AtomicU64 = AtomicU64::new(0);
         let idle = || {
             let state = lock(&self.state);
             let agent = state.fold.agent(pane);
             agent.is_some_and(|a| text(a.set, "status") == Some("idle"))
         };
+        let at_rest = !interrupt || idle();
         let mut sending = lock(&self.sending);
-        // (A turn that begins meanwhile is not to wait for: looked at twice a second.)
-        while sending.iter().any(|p| p == pane) && !self.leash.ended() {
-            drop(sending);
-            if !idle() {
-                return;
+        let its = |o: &OnItsWay| o.pane == pane && o.interrupt != interrupt;
+        if interrupt && !(at_rest && sending.iter().any(its)) {
+            return None;
+        }
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        sending.push(OnItsWay {
+            n,
+            pane: pane.into(),
+            interrupt,
+        });
+        // (Dropped after the lock.)
+        let this = Sending { node: self, n };
+        while sending.iter().any(|o| o.n < n && its(o)) && !self.leash.ended() {
+            // A turn that begins meanwhile is not to wait for: looked at twice a
+            // second.
+            let half = Duration::from_millis(500);
+            let woken = self.sent_one.wait_timeout(sending, half);
+            drop(woken.unwrap_or_else(PoisonError::into_inner));
+            if interrupt && !idle() {
+                return Some(this);
             }
             sending = lock(&self.sending);
-            if sending.iter().any(|p| p == pane) {
-                let half = Duration::from_millis(500);
-                let woken = self.sent_one.wait_timeout(sending, half);
-                sending = woken.unwrap_or_else(PoisonError::into_inner).0;
-            }
         }
+        drop(sending);
+        Some(this)
     }
 
     /// `deck.agent.<method>` for a pane, once. Blocks until its outcome is
@@ -158,10 +174,11 @@ impl Node {
             _ => return refused("the params are not an object"),
         };
         params["pane_id"] = json!(pane);
-        let _sending = matches!(method, "send" | "rewind").then(|| self.sends(pane));
-        if method == "interrupt" {
-            self.waits_for_the_message(pane);
-        }
+        let _on_its_way = match method {
+            "send" | "rewind" => self.in_order(pane, false),
+            "interrupt" => self.in_order(pane, true),
+            _ => None,
+        };
         let answers = text(&params, "request_id")
             .filter(|_| method == "respond")
             .map(|id| (pane.to_string(), id.to_string()));
