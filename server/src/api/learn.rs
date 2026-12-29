@@ -133,7 +133,9 @@ fn may_ask(folder: &str, task: Option<(&Task, &[Record])>) -> Result<(), String>
         let mut bound = bound::read(&crate::config::config_dir(), &id)?;
         // It may have worked in another folder than the task has now.
         let folders = deck_accounts::archive::folders_of(&id).unwrap_or_default();
-        bound.seen.extend(folders.iter().map(|f| paths::real(f, "")));
+        bound
+            .seen
+            .extend(folders.iter().map(|f| paths::real(f, "")));
         sessions.push((id, bound));
     }
     let task = task.map(|(t, _)| t.id.clone());
