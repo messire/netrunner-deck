@@ -12,7 +12,9 @@ fn re(pattern: &str) -> Regex {
 
 /// What only the user does, in Deck: no command and no relay has it.
 static USERS_OWN: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\bdeck\.(construct\.(approve|hold\.answer|migration\.undo)|guard\.(set|unlock))\b")
+    re(
+        r"\bdeck\.(construct\.(approve|hold\.answer|migration\.undo)|guard\.(set|unlock)|policy\.set|providers\.set|task\.hold\.answer|learn\.(approve|curator\.set)|role\.(create|edit|clone|import|pin|archive|delete|rollback))\b",
+    )
 });
 /// How a program in another language speaks to the server's socket.
 static SOCKET: LazyLock<Regex> = LazyLock::new(|| {
@@ -43,10 +45,10 @@ static HERE_STRING: LazyLock<Regex> = LazyLock::new(|| re(r#"(?s)@'\r?\n.*?\n'@|
 
 /// Programs joined by `|`.
 #[derive(Debug, Default)]
-struct Pipeline {
-    parts: Vec<String>,
+pub(super) struct Pipeline {
+    pub(super) parts: Vec<String>,
     /// What its here-documents hold.
-    fed: String,
+    pub(super) fed: String,
 }
 
 /// Words that stand before the program they start.
@@ -67,8 +69,31 @@ const SHELLS: &[&str] = &[
 ];
 const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"];
 
+/// Its programs one after the other, each with its words; what is fed to one by
+/// a here-document is left out unless it is read as a program.
+pub(super) fn parts(command: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for p in pipelines(command) {
+        let runs = p.parts.iter().any(|x| runs_text(program(x)));
+        out.extend(p.parts);
+        if runs && !p.fed.is_empty() {
+            out.push(format!("sh -c '{}'", p.fed.replace('\'', " ")));
+        }
+    }
+    out
+}
+
+pub(super) fn is_shell(name: &str) -> bool {
+    SHELLS.contains(&name)
+}
+
+/// Does it run what it is given as text?
+pub(super) fn runs_text(name: &str) -> bool {
+    SHELLS.contains(&name) || speaks(name)
+}
+
 /// The program a part starts, without its folder.
-fn program(part: &str) -> &str {
+pub(super) fn program(part: &str) -> &str {
     let name = first(part);
     // `work heavy` starts what stands behind it.
     match HEAVY.find(part).filter(|_| name == "deck-server") {
@@ -119,7 +144,7 @@ impl Pipeline {
 }
 
 /// The command line as pipelines, with quotes and here-documents kept whole.
-fn pipelines(command: &str) -> Vec<Pipeline> {
+pub(super) fn pipelines(command: &str) -> Vec<Pipeline> {
     let mut out = Vec::new();
     let mut now = Pipeline::default();
     let mut part = String::new();

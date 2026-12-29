@@ -147,6 +147,11 @@ pub trait Book: Send + Sync {
     fn open(&self, task: Option<&str>) -> Vec<Shown>;
     /// What the next session of this work is told, once.
     fn tell(&self, subject: &Subject) -> Vec<Shown>;
+    /// This attempt is over. `cut`: not in order, so a call it was let through
+    /// may have run or not, and what it was told the next one hears again.
+    fn over(&self, _subject: &Subject, _cut: bool) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 /// A book in memory.

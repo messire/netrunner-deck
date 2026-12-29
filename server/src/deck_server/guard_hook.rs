@@ -8,13 +8,34 @@
 //! machine's `guards.json` and applied without the lock. The hook never
 //! fails the call by itself: a broken input lets it pass. A bot's call that
 //! needs the user is refused then, and written down for the engine of the
-//! bots (`deck_constructs::hold::spool`).
+//! bots (`deck_constructs::hold::spool`). What `policy.json` limits, and what a
+//! task's attempt does outside its worktree, is refused until the server is back.
 
 use std::io::Read;
 
 use deck_agent::guard;
 use deck_constructs::hold::{self, Spooled};
 use serde_json::{json, Value};
+
+/// The mark of the task's attempt this runs in.
+fn attempt_mark() -> Option<String> {
+    let mark = std::env::var(deck_constructs::run::MARK_ENV).ok()?;
+    deck_work::task::read_mark(&mark).map(|_| mark)
+}
+
+/// Tells the server how a call of an attempt ended. Not heard: its effect
+/// stays begun, and nobody repeats it blindly.
+fn tell_end(how: guard::Ended, call: &Value) {
+    let line = json!({
+        "id": "deck-guard",
+        "method": "deck.guard.ended",
+        "params": {
+            "mark": attempt_mark(), "tool_name": call["tool_name"], "tool_input": call["tool_input"],
+            "tool_use_id": call["tool_use_id"], "ok": how.ok, "left": how.left, "url": how.url,
+        },
+    });
+    let _ = crate::send_line(&line.to_string());
+}
 
 fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) -> Option<Value> {
     let line = json!({
@@ -23,6 +44,7 @@ fn ask_server(pane: Option<&str>, run: Option<&(String, String)>, call: &Value) 
         "params": {
             "pane_id": pane, "bot": run.map(|r| &r.0), "run": run.map(|r| &r.1), "tool_name": call["tool_name"], "tool_input": call["tool_input"],
             "cwd": call["cwd"], "session_id": call["session_id"],
+            "mark": attempt_mark(), "tool_use_id": call["tool_use_id"],
         },
     })
     .to_string();
@@ -90,6 +112,11 @@ pub(crate) fn run() -> i32 {
         return 0;
     };
     let input = call.get("tool_input").cloned().unwrap_or(Value::Null);
+    let event = call["hook_event_name"].as_str().unwrap_or_default();
+    if let Some(how) = guard::ended(event, &input, &call["tool_response"]) {
+        tell_end(how, &call);
+        return 0;
+    }
     let pane = std::env::var(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .ok()
         .filter(|p| !p.is_empty());
@@ -109,7 +136,28 @@ pub(crate) fn run() -> i32 {
                 }
                 None => guard::Who::Chat,
             };
-            let verdict = guard::check_for(who, &crate::api::guard::config(), tool, &input, false);
+            let config = crate::api::guard::config_in(call["cwd"].as_str());
+            let verdict = guard::check_for(who, &config, tool, &input, false);
+            // A policy, or a task's mark: what needs the server waits for it.
+            let by = crate::api::policy::By {
+                pane: pane.as_deref(),
+                run: run.as_ref().map(|r| r.1.as_str()),
+                cwd: call["cwd"].as_str(),
+                session: call["session_id"].as_str(),
+            };
+            let attempt = attempt_mark().is_some();
+            let no = (verdict.action != Some(guard::Action::Deny))
+                .then(|| crate::api::policy::away(&by, tool, &input, attempt))
+                .flatten();
+            if let Some(reason) = no {
+                let no = guard::Verdict {
+                    action: Some(guard::Action::Deny),
+                    rule: Some("policy".into()),
+                    reason,
+                };
+                println!("{}", guard::hook_output(&no).unwrap_or_default());
+                return 0;
+            }
             let asks = verdict.action == Some(guard::Action::Ask);
             if asks && spool(pane, &call, &input, &verdict) {
                 crate::api::guard::away(&verdict)

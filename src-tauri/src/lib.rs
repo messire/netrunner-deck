@@ -1271,6 +1271,7 @@ pub fn run() {
         .manage(PendingUpdate(std::sync::Mutex::new(None)))
         .setup(|app| {
             init_tracing(app.handle());
+            deck_accounts::machine::ask_first(archive::may_leave);
             let data_dir = data_dir(app.handle()).unwrap_or_else(std::env::temp_dir);
             #[cfg(windows)]
             {
