@@ -40,6 +40,7 @@ import { createNewsTeller, type Item } from "./newsTeller";
 import { createMtimeReads } from "./mtimeReads";
 import Palette, { type PaletteItem } from "./components/Palette";
 import ArchiveView from "./components/ArchiveView";
+import TelemetryView from "./components/TelemetryView";
 import PromptBox from "./components/PromptBox";
 import NewTabBox, { type TabKind } from "./components/NewTabBox";
 import QuickHacks from "./components/QuickHacks";
@@ -461,8 +462,8 @@ export default function App() {
   // ---- ARCHIVE (cold storage): closed spaces that can be restored ----------
   // HARNESS, UPLINK, ARCHIVE and QUICKHACKS follow the deck tab's scope: the
   // data of each server comes from its own machine (sources.ts).
-  type View = "deck" | "harness" | "archive" | "uplink";
-  const [view, setViewRaw] = createSignal<View>((["harness", "archive", "uplink"] as const).find((v) => v === remembered("deck.view")) ?? "deck");
+  type View = "deck" | "harness" | "archive" | "uplink" | "telemetry";
+  const [view, setViewRaw] = createSignal<View>((["harness", "archive", "uplink", "telemetry"] as const).find((v) => v === remembered("deck.view")) ?? "deck");
   const setView = (v: View) => { setViewRaw(v); remember("deck.view", v); };
   /** The servers HARNESS / UPLINK / ARCHIVE / QUICKHACKS show. */
   const viewServers = createMemo(() => shownServers(connected(), shown()));
@@ -1412,6 +1413,7 @@ export default function App() {
           <button class={`vtab ${view() === "harness" ? "on" : ""}`} onClick={() => setView("harness")} title={wording.title.loadout}><span class="vname"><i class="vseal" data-view="loadout" aria-hidden="true" /> {lexicon.sections.loadout}</span></button>
           <button class={`vtab ${view() === "uplink" ? "on" : ""}`} onClick={() => setView("uplink")} title={wording.title.uplink}><span class="vname"><i class="vseal" data-view="uplink" aria-hidden="true" /> {lexicon.sections.uplink}{unseenUpdates() ? ` · ${unseenUpdates()}` : ""}</span></button>
           <button class={`vtab ${view() === "archive" ? "on" : ""}`} onClick={() => setView("archive")} title={wording.title.archives}><span class="vname"><i class="vseal" data-view="archive" aria-hidden="true" /> {lexicon.sections.archives}{archiveClosed() ? ` · ${archiveClosed()}` : ""}</span></button>
+          <button class={`vtab ${view() === "telemetry" ? "on" : ""}`} onClick={() => setView("telemetry")} title={wording.title.telemetry}><span class="vname"><i class="vseal" data-view="telemetry" aria-hidden="true" /> {lexicon.sections.telemetry}</span></button>
         </div>
         <span class={`micro link ${linkBad() ? "bad" : ""}`} title={connected().map((s) => `${s.name}: ${errorOf(s.id) ?? s.status.state}${nodeMark(s.id) ? ` · ${nodeMark(s.id)!.title}` : ""}`).join("\n")}>{linkLabel()}</span>
         <Reveal as="menu" when={actionError()}>{(m) => <span class="micro toast" title={m()}>✕ {m()}</span>}</Reveal>
@@ -1439,6 +1441,9 @@ export default function App() {
       </Show>
       <Show when={view() === "archive"}>
         <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
+      </Show>
+      <Show when={view() === "telemetry"}>
+        <TelemetryView servers={viewServers()} />
       </Show>
       <Show when={view() === "deck"}>
       <Sidebar

@@ -15,7 +15,9 @@ export type SectionKey =
   | "uplink" | "daemons" | "deckConfig" | "commandInterface" | "keyVault" | "comms" | "connections" | "alerts" | "rigControl" | "updates"
   | "ice" | "cyberware" | "persona" | "appearance"
   /** In the bots' panel: what waits for the user's word, and what the bots noted. */
-  | "decisions" | "ledger";
+  | "decisions" | "ledger"
+  /** What the model calls of the nodes cost. */
+  | "telemetry";
 
 export type VerbKey =
   | "new" | "add" | "init" | "execute" | "resume" | "abort" | "terminate" | "establish" | "close" | "switch" | "scan" | "rescan" | "refresh"

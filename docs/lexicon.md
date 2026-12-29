@@ -298,6 +298,7 @@ The sentences built with these words are in `copy.ts`: `constructs`, `decide`, `
 | --- | --- | --- | --- | --- |
 | `entities.task` | GIG, GIGS | TASK, TASKS | TASK, TASKS | what a runner in Night City is hired for |
 | `sections.decisions` | YOUR CALL | DECISIONS | DECISIONS | what waits for the user's word; REQUEST is a chat's |
+| `sections.telemetry` | TELEMETRY | STATISTICS | ABACUS | what the model calls of the nodes cost (#153); its other words are in `copy.ts`, `telemetry` |
 | `sections.ledger` | MEMORY | RECORDS | RECORDS | what a construct remembers of its way: decisions, attempts, results |
 | `states.succeeded` | GIG DONE | DONE | DONE | how a life ended |
 | `states.calledOff` | CALLED OFF | CANCELLED | CANCELLED | FLATLINED means that something broke |

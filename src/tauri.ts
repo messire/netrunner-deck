@@ -14,6 +14,7 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
+import { telemetryNodes, telemetryScene } from "./standin-telemetry";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
 let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[] = [
@@ -140,6 +141,13 @@ const fake = (() => {
     { id: "herdr-dev/decktest", name: "herdr-dev · decktest", kind: "herdr", address: "\\\\.\\pipe\\C:\\Users\\me\\AppData\\Roaming\\herdr-dev\\sessions\\decktest\\herdr.sock", connected: false, manual: false, found: true, new: true, status: { ...online } },
     { id: "dev@build-box.example.com/deck-server", name: "deck-server @ dev@build-box.example.com", kind: "deck-server", address: "dev@build-box.example.com:/home/dev/.config/deck-server/herdr.sock", connected: q.get("xfer") === "1", manual: true, found: true, new: false, remote: true, machine: "dev@build-box.example.com", status: { state: "online", version: "0.4.0", protocol: 22 } },
   ];
+  // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
+  const usageKinds = q.get("telemetry") ?? "";
+  const usage = telemetryScene(usageKinds);
+  if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
+    ...n, kind: "deck-server", address: `${n.name}.sock`, connected: true, manual: false, found: true, new: false,
+    status: usageKinds.split(",").includes("offline") && i === 2 ? { state: "offline", error: "no answer within 20s" } : { ...online },
+  })));
   // Saved machines the last scan could not reach (`?servers=0` has none).
   const unreachable: { machine: string; error: string }[] = q.get("servers") === "0" ? [] : [{ machine: "dev@old-box.example.com:2222", error: "ssh dev@old-box.example.com:2222: no answer within 20s" }];
   const view = () => ({ servers: servers.filter((s) => s.connected || s.found || s.manual).map((s) => ({ ...s })), scanned: true, unreachable: unreachable.map((m) => ({ ...m })) });
@@ -505,6 +513,8 @@ const fake = (() => {
         }
       }
       // `?xfer=1`: clone, GitHub sign-in and COPY TO / MOVE TO answer like a deck-server would.
+      case "usage_call": return usage(String(args.server), String(args.method), args.params as Record<string, unknown>);
+      case "usage_cancel": return null;
       case "machine_call": {
         const m = String(args.method), p = (args.params ?? {}) as Record<string, unknown>;
         const jobs = ((window as any).__deckJobs ??= new Map<string, { kind: string; at: number; extra: Record<string, unknown> }>()) as Map<string, { kind: string; at: number; extra: Record<string, unknown> }>;

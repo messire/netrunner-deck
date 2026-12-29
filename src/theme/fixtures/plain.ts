@@ -391,6 +391,9 @@ const tokens: Tokens = {
   "frame-bracket": "0px",
   "frame-dash": "0px",
   // its own quota geometry (wider segments, a lower bar) and no glow
+  "chart-fill": p("quota-0"),
+  "chart-empty": p("line-subtle"),
+  "chart-mark": p("quota-3"),
   "quota-segment": "10px",
   "quota-gap": "2px",
   "quota-segment-min": "6px",

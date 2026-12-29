@@ -397,6 +397,9 @@ const tokens: Tokens = {
   "frame-bracket": "64px",
   "frame-dash": "2px",
   // quota bar
+  "chart-fill": p("red-500"),
+  "chart-empty": p("crimson-950"),
+  "chart-mark": p("cyan-400"),
   "quota-segment": "8px",
   "quota-gap": "2px",
   "quota-segment-min": "6px",
