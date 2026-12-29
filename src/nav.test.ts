@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { Pane, Tree } from "./api";
 import { backTo, follow, loadMarks, paneName, revealAt, saveMarks, shownPane, toggleMark, visit } from "./nav";
@@ -108,6 +109,15 @@ describe("a session's name", () => {
     expect(names).toEqual(["tab a", "review", "pwsh"]);
     expect([...chatsOf(t).values()].map((c) => c.label)).toEqual(names.slice(0, 2)); // a shell is no chat
     expect(buildForest(t).roots.flatMap((r) => (r.kind === "space" ? r.tabs : [])).flatMap((x) => x.sessions).map((s) => s.row)).toEqual(expect.arrayContaining(names));
+  });
+  it("is the same one in CONSTRUCTS, the list of MAINs and MAKE MAIN's retry (#112)", () => {
+    const app = readFileSync(new URL("./App.tsx", import.meta.url), "utf8");
+    for (const place of [/const name = paneName\(/, /chatName: .*paneName\(/, /const mainChats = [^;]*paneName\(/]) expect(app).toMatch(place);
+    // A tab's label is not a session's name: App never takes it for one.
+    expect(app).not.toMatch(/tabs\b[^;\n]*\)\??\.label|\btab\??\.label/);
+    // Two sessions of one split tab have two names.
+    const t = split();
+    expect(["b", "c"].map((id) => paneName(indexTree(t), id))).toEqual(["review", "pwsh"]);
   });
   it("follows a new label: each tree has its own index", () => {
     const t = tree(pane("a"));

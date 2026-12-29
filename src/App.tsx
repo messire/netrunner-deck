@@ -728,7 +728,7 @@ export default function App() {
       try { await api.agentCall(paneId, "main", { on: true }); refetchTree(); return; } catch (e) { last = String(e); }
       await sleep(1500);
     }
-    const name = fullTree()?.tabs.find((t) => t.tab_id === fullTree()?.panes.find((x) => x.pane_id === paneId)?.tab_id)?.label ?? paneId;
+    const name = paneName(fullIndex(), paneId) || paneId;
     setMainRetry({ pane: paneId, name, error: last });
     showError(wording.sidebar.orchestra.mainFailed(name, last));
   };
@@ -736,7 +736,7 @@ export default function App() {
   const [moveAsked, setMoveAsked] = createSignal<{ name: string; from: string; to: string; answer: (yes: boolean) => void } | null>(null);
   const bots = createConstructs({
     servers: connected,
-    chatName: (id) => { const pane = fullTree()?.panes.find((x) => x.pane_id === id); return pane ? fullTree()?.tabs.find((t) => t.tab_id === pane.tab_id)?.label ?? pane.label ?? id : null; },
+    chatName: (id) => (fullIndex().panes.has(id) ? paneName(fullIndex(), id) || id : null),
     // An agent wants a bot on another node: the user says yes or no, then it goes like a move of their own.
     askMove: async (id, from, to) => {
       const at = (n: string) => bots.nodes().find((x) => x.id === n);
@@ -746,11 +746,9 @@ export default function App() {
       await bots.move(id, from, to);
     },
   });
-  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => {
-    const pane = fullIndex().panes.get(r.pane_id);
-    const tab = pane && fullIndex().tabs.get(pane.tab_id);
-    return { pane: r.pane_id, name: tab?.label ?? pane?.label ?? r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" };
-  }));
+  const mainChats = createMemo((): MainChat[] => (fullTree()?.roles ?? []).filter((r) => r.main).map((r) => (
+    { pane: r.pane_id, name: paneName(fullIndex(), r.pane_id) || r.pane_id, node: connected().find((s) => s.id === serverOf(r.pane_id))?.name ?? "" }
+  )));
   const newMain = (server: string) => { setMainIntent(true); newRepo(server); };
   const newRunIn = (server: string) => { setMainIntent(false); newRepo(server); };
   // "+" next to SESSIONS: open a repository as a space, then ask what to run in it.
