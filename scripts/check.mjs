@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 /**
  * The checks a change needs: chosen from the diff, run, and remembered for exactly this state of the files.
  *

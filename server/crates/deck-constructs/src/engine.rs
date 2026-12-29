@@ -103,6 +103,11 @@ pub trait Host: Send + Sync + 'static {
         let _ = starting;
         self.may_ask()
     }
+    /// Is there a place for one more worker of any provider, beside `starting`
+    /// on their way? `Err`: how many there are.
+    fn place(&self, starting: usize) -> Result<(), u32> {
+        self.may_ask_beside(starting).map_err(|_| 0)
+    }
     /// How busy this node is.
     fn load(&self) -> load::Load {
         // What a test finds does not depend on what else this machine does.
@@ -183,6 +188,11 @@ pub trait Host: Send + Sync + 'static {
     /// What works beside the bots: only told, never changed.
     fn others(&self) -> migrate::Others {
         migrate::Others::default()
+    }
+    /// The tasks of chats that are not over (ADR 0018), for the ledger's size;
+    /// `None`: nobody knows. Never called with the engine's lock held.
+    fn open_tasks(&self) -> Option<std::collections::HashSet<String>> {
+        None
     }
     /// The nodes Deck told of (`relay`); none while there is no Deck.
     fn nodes(&self) -> Vec<Value> {
@@ -311,6 +321,8 @@ pub struct Engine {
     pub(crate) ledger: Ledger,
     pub(crate) hold_key: hold::Key,
     pub(crate) load: load::Gate,
+    /// The places tasks took beside the bots (`turn::Room`).
+    pub(crate) places: crate::room::Places,
     bots: Mutex<BTreeMap<String, Live>>,
     migration: Mutex<Kept<migrate::State>>,
     /// Records of code that held the engine's lock, until `write_notes`.
@@ -547,6 +559,7 @@ impl Engine {
             archive: Mutex::new(archive),
             resting_ms: AtomicU64::new(0),
             load: load::Gate::default(),
+            places: Default::default(),
             owner: owner.into(),
             ledger,
             hold_key: hold::Key::open(&root)?,
@@ -670,7 +683,12 @@ impl Engine {
 
     // ---- the ledger ----
 
-    pub(crate) fn known_secrets(&self) -> Vec<(String, String)> {
+    /// The node's one ledger, for tasks too. Never with the engine's lock held.
+    pub fn ledger(&self) -> &Ledger {
+        &self.ledger
+    }
+
+    pub fn known_secrets(&self) -> Vec<(String, String)> {
         self.secrets
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

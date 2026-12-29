@@ -1,11 +1,624 @@
 //! `deck.task.*`: tasks, their attempts, effects, plan, reviews and holds (ADR 0018).
 //! The methods are in `deck_work::api`, a sample of each reply in
-//! `server/fixtures/orch`.
+//! `server/fixtures/orch`. What may be done is `deck_work::desk`'s to say.
+//!
+//! A call of an agent names its `pane`, and the `mark` of its environment; one
+//! without either is the user's. All of it is off until `<config>/orchestra.json`
+//! says `"tasks": true`.
 
-use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
+
+use deck_accounts::provider_accounts as accounts;
+use deck_agent::provider::{self as provider, catalog};
+use deck_constructs::book::{Answer as Said, Book, List as Holds};
+use deck_constructs::engine::Engine;
+use deck_work::brief::{self, Of};
+use deck_work::desk::{By, Desk};
+use deck_work::files::FileTasks;
+use deck_work::plan::Plan;
+use deck_work::policy::{Policy, What, Who};
+use deck_work::route::{self, Candidate, Choice};
+use deck_work::task::{Attempt, EffectSaid, Handover, List, Note, Open, RoleRef, Task, Tasks};
+use deck_work::tree::{Left, Tree};
+use deck_work::wait::{self, Hands, Node, Rests};
+use serde::de::DeserializeOwned;
+use serde_json::{json, Value};
 
 use super::opt_in::{unknown, Refused};
 
-pub(crate) fn answer(method: &str, _params: &Value) -> Result<Value, Refused> {
-    Err(unknown("deck.task.", method))
+/// Who starts and ends the programs of attempts: set once by the pane's side.
+/// Until then no task begins by itself, and none changes hands.
+pub(crate) static HANDS: OnceLock<&'static dyn Hands> = OnceLock::new();
+/// The holds of tasks, once there is a book of them.
+pub(crate) static BOOK: OnceLock<&'static dyn Book> = OnceLock::new();
+/// An account, a login, a limit or the policy changed: whoever waits for one
+/// is looked at again, once.
+pub(crate) static NEWS: AtomicBool = AtomicBool::new(false);
+
+fn on() -> bool {
+    let path = crate::config::config_dir().join("orchestra.json");
+    deck_work::tasks_on(std::fs::read_to_string(path).ok().as_deref())
+}
+
+/// The tasks of this server. An error is said each time and tried again.
+fn files() -> Result<&'static FileTasks, Refused> {
+    static FILES: OnceLock<FileTasks> = OnceLock::new();
+    if let Some(files) = FILES.get() {
+        return Ok(files);
+    }
+    let files =
+        FileTasks::open(crate::session::data_dir().join("tasks")).map_err(|e| ("disk", e))?;
+    for (path, why) in files.broken() {
+        tracing::warn!(path = %path.display(), %why, "a task that cannot be read");
+    }
+    Ok(FILES.get_or_init(|| files))
+}
+
+/// One change at a time: what is read stays true until it is written.
+fn alone() -> MutexGuard<'static, ()> {
+    static ALONE: Mutex<()> = Mutex::new(());
+    ALONE.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The desk, for the time [`alone`] is held.
+fn desk() -> Result<Desk<'static>, Refused> {
+    static LOADED: AtomicBool = AtomicBool::new(false);
+    let engine = super::construct::engine();
+    let desk = Desk {
+        tasks: files()?,
+        ledger: engine.map(|e| e.ledger()),
+        secrets: engine.map(|e| e.known_secrets()).unwrap_or_default(),
+        now: deck_accounts::now_ms(),
+    };
+    // Not before there is a ledger to tell.
+    if engine.is_some() && !LOADED.swap(true, Ordering::Relaxed) {
+        let runs = |t: &Task| match tree(t)?.look() {
+            Left::Gone => Some(false),
+            Left::Runs(_) => Some(true),
+            Left::CannotTell(_) => None,
+        };
+        if let Err(e) = desk.loaded(runs) {
+            LOADED.store(false, Ordering::Relaxed);
+            return Err(e);
+        }
+    }
+    Ok(desk)
+}
+
+/// The tasks that are not over, for the ledger's size; `None`: not known.
+pub(crate) fn open_ids() -> Option<std::collections::HashSet<String>> {
+    let files = on().then(files)?.ok()?;
+    if !files.broken().is_empty() {
+        return None;
+    }
+    let open = |t: &Task| !t.at.over();
+    let all = files.all().ok()?.into_iter().filter(open);
+    Some(all.map(|t| t.id).collect())
+}
+
+/// Until `api/policy.rs` reads the file: there is none, and nothing is limited.
+fn policy() -> &'static dyn Policy {
+    &deck_work::fake::Allows
+}
+
+fn read<T: DeserializeOwned>(params: &Value) -> Result<T, Refused> {
+    serde_json::from_value(params.clone()).map_err(|e| ("invalid_params", e.to_string()))
+}
+
+fn word<'a>(params: &'a Value, name: &str) -> Option<&'a str> {
+    let word = params.get(name).and_then(Value::as_str);
+    word.filter(|w| !w.is_empty())
+}
+
+fn id(params: &Value) -> Result<&str, Refused> {
+    word(params, "id").ok_or(("invalid_params", "id is required".into()))
+}
+
+fn by(params: &Value) -> By {
+    let own = |name| word(params, name).map(str::to_string);
+    By {
+        pane: own("pane"),
+        mark: own("mark"),
+    }
+}
+
+/// What the policy knows of the caller; `None`: the user, who sees all.
+fn who(desk: &Desk, by: &By, params: &Value) -> Result<Option<Who>, Refused> {
+    if *by == By::default() {
+        return Ok(None);
+    }
+    let task = desk.of_caller(by)?;
+    let attempt = task.as_ref().and_then(|t| t.attempt.clone());
+    let attempt = attempt.unwrap_or_default();
+    let some = |s: String| Some(s).filter(|s| !s.is_empty());
+    Ok(Some(Who {
+        cwd: match &task {
+            Some(t) => Some(t.cwd.clone()),
+            None => word(params, "from_cwd").map(Into::into),
+        },
+        class: task.as_ref().and_then(|t| t.class),
+        task: task.map(|t| t.id),
+        session: some(attempt.session),
+        provider: some(attempt.provider),
+        account: attempt.account,
+        model: attempt.model,
+        ..Default::default()
+    }))
+}
+
+fn sees(who: &Option<Who>, task: &Task) -> bool {
+    let project = task.cwd.clone();
+    who.as_ref()
+        .is_none_or(|w| policy().decide(w, &What::See { project }).allowed())
+}
+
+/// The session of the caller's pane, as the first attempt of a task.
+fn here(pane: Option<&str>) -> Result<Attempt, Refused> {
+    let none = || {
+        (
+            "invalid_params",
+            "here: only a chat of Deck can be one".to_string(),
+        )
+    };
+    let pane = pane.ok_or_else(none)?;
+    let all =
+        super::construct::ask_self("deck.agent.list", json!({})).map_err(|e| ("not_ready", e))?;
+    let mut all = all["agents"].as_array().into_iter().flatten();
+    let chat = all.find(|a| a["pane_id"] == pane).ok_or_else(none)?;
+    let own = |name: &str| chat[name].as_str().map(str::to_string);
+    Ok(Attempt {
+        pane: pane.into(),
+        session: own("session_id").unwrap_or_default(),
+        provider: own("provider").unwrap_or("claude".into()),
+        model: own("model"),
+        ..Default::default()
+    })
+}
+
+fn open(params: &Value, by: &By) -> Result<Task, Refused> {
+    let mut o: Open = read(params)?;
+    if let Some(cwd) = &o.cwd {
+        let real = std::fs::canonicalize(cwd).ok().filter(|p| p.is_dir());
+        let real = real.ok_or_else(|| ("invalid_params", format!("{cwd} is no folder")))?;
+        let real = real.to_string_lossy();
+        // Not in the form with `\\?\`, which programs do not take.
+        o.cwd = Some(real.strip_prefix(r"\\?\").unwrap_or(&real).into());
+    }
+    // It asks the registry: before anything is locked.
+    let first = o.here.then(|| here(by.pane.as_deref())).transpose()?;
+    let class = o.cwd.as_deref().and_then(|c| policy().class_of(c));
+    let _alone = alone();
+    desk()?.open(&o, by, first, class, None)
+}
+
+// ---- whose turn it is ----
+
+fn tree(task: &Task) -> Option<Tree> {
+    let a = task.attempt.as_ref()?;
+    Some(Tree::of(&crate::session::data_dir(), &task.id, a))
+}
+
+fn rests() -> MutexGuard<'static, Rests> {
+    static RESTS: OnceLock<Mutex<Rests>> = OnceLock::new();
+    let open = || Mutex::new(Rests::open(&crate::session::data_dir().join("rests.json")));
+    let rests = RESTS.get_or_init(open);
+    rests.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the other parts of this server know, asked once for one look; a part
+/// that is not there knows nothing.
+#[derive(Default)]
+struct Here {
+    providers: std::cell::OnceCell<Vec<catalog::Shown>>,
+    accounts: std::cell::OnceCell<Vec<accounts::Account>>,
+}
+
+fn asked<T: DeserializeOwned>(answer: Result<Value, Refused>) -> Option<T> {
+    serde_json::from_value(answer.ok()?).ok()
+}
+
+fn billing(b: accounts::Billing) -> route::Billing {
+    match b {
+        accounts::Billing::Confirmed => route::Billing::Confirmed,
+        accounts::Billing::Local => route::Billing::Local,
+        accounts::Billing::Unknown => route::Billing::Unknown,
+        accounts::Billing::Refused => route::Billing::Refused,
+    }
+}
+fn own_billing(b: provider::Billing) -> route::Billing {
+    match b {
+        provider::Billing::Confirmed => route::Billing::Confirmed,
+        provider::Billing::Local => route::Billing::Local,
+        provider::Billing::Unknown => route::Billing::Unknown,
+        provider::Billing::Refused => route::Billing::Refused,
+    }
+}
+fn limit(l: &accounts::Limit) -> route::Limit {
+    match l {
+        accounts::Limit::HasRoom => route::Limit::HasRoom,
+        accounts::Limit::UsedUp { until_ms } => route::Limit::UsedUp {
+            until_ms: *until_ms,
+        },
+        accounts::Limit::NotKnown => route::Limit::NotKnown,
+    }
+}
+
+impl Node for Here {
+    fn ways(&self, task: &Task) -> Vec<Candidate> {
+        let none = json!({});
+        let providers = self.providers.get_or_init(|| {
+            let list: Option<catalog::List> = asked(super::providers::answer("list", &none));
+            list.unwrap_or_default().providers
+        });
+        let known = self.accounts.get_or_init(|| {
+            let list: Option<accounts::List> = asked(super::providers::answer("accounts", &none));
+            list.unwrap_or_default().accounts
+        });
+        let mut out = Vec::new();
+        for p in providers {
+            if !p.enabled || p.support != provider::Able::Yes {
+                continue;
+            }
+            // Claude is this machine's login: AUTO-SWITCH says which one that is.
+            let claude = p.id == provider::CLAUDE;
+            let own = known.iter().filter(|a| a.provider == p.id);
+            let own: Vec<_> = own.filter(|a| !claude || a.active).map(Some).collect();
+            let own = if own.is_empty() { vec![None] } else { own };
+            let usual = p.models.iter().find(|m| m.usual);
+            // Without a name: the one it takes by itself.
+            let models = std::iter::once((None, usual));
+            let models = models.chain(p.models.iter().map(|m| (Some(m.id.clone()), Some(m))));
+            for (model, about) in models {
+                for a in &own {
+                    let mut who = Who {
+                        task: Some(task.id.clone()),
+                        cwd: Some(task.cwd.clone()),
+                        class: task.class,
+                        provider: Some(p.id.clone()),
+                        account: a.map(|a| a.id.clone()),
+                        ..Default::default()
+                    };
+                    who.model = model.clone().or(about.map(|m| m.id.clone()));
+                    out.push(Candidate {
+                        choice: Choice {
+                            provider: p.id.clone(),
+                            account: a.filter(|_| !claude).map(|a| a.id.clone()),
+                            model: model.clone(),
+                        },
+                        signed_in: a.map_or(p.signed_in == provider::Able::Yes, |a| a.signed_in),
+                        billing: a.map_or(own_billing(p.billing), |a| billing(a.billing)),
+                        limit: a.map_or(route::Limit::NotKnown, |a| limit(&a.limit)),
+                        can: can(&p.can),
+                        context: about.and_then(|m| m.context),
+                        images: about.is_some_and(|m| m.images),
+                        policy: policy().decide(&who, &What::Send),
+                        running: 0,
+                        rest_until_ms: None,
+                    });
+                }
+            }
+        }
+        out
+    }
+
+    fn role(&self, task: &Task) -> Result<Option<(RoleRef, Vec<String>)>, String> {
+        let Some(id) = &task.role else {
+            return Ok(None);
+        };
+        let shown = super::role::answer("show", &json!({ "id": id })).map_err(|(_, why)| why)?;
+        let shown: deck_catalog::store::RoleShow =
+            serde_json::from_value(shown).map_err(|e| e.to_string())?;
+        let r = shown.resolved;
+        let role = RoleRef {
+            id: r.id,
+            version: r.version,
+            hash: r.hash,
+        };
+        Ok(Some((role, r.role.prefer)))
+    }
+
+    fn spent(&self, task: &Task) -> u64 {
+        HANDS.get().map_or(0, |h| h.spent(task).tokens())
+    }
+
+    fn quiet_ms(&self, task: &Task) -> Option<u64> {
+        HANDS.get()?.quiet_ms(task)
+    }
+
+    /// Theirs is the list's.
+    fn order(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn left(&self, task: &Task) -> Left {
+        let look = tree(task).map_or(Left::Gone, |t| t.look());
+        match (HANDS.get(), look) {
+            (_, Left::Gone) => Left::Gone,
+            (Some(hands), _) => hands.end(task),
+            (None, left) => left,
+        }
+    }
+
+    fn pane(&self, task: &Task) -> Result<String, String> {
+        match (&task.attempt, HANDS.get()) {
+            (Some(a), _) if !a.pane.is_empty() => Ok(a.pane.clone()),
+            (_, Some(hands)) => hands.pane(task),
+            _ => Err("nobody starts programs here".into()),
+        }
+    }
+}
+
+fn can(all: &provider::Abilities) -> std::collections::BTreeMap<String, bool> {
+    let known = all.0.iter().filter_map(|(a, able)| match able {
+        provider::Able::Yes => Some((a.word().to_string(), true)),
+        provider::Able::No { .. } => Some((a.word().to_string(), false)),
+        provider::Able::Unknown => None,
+    });
+    known.collect()
+}
+
+/// Once a second, by the thread of the bots: whose turn it is begins.
+pub(crate) fn look(engine: &Engine) {
+    static LAST: Mutex<u64> = Mutex::new(0);
+    let Some(hands) = HANDS.get().filter(|_| on()) else {
+        return;
+    };
+    let now = deck_accounts::now_ms();
+    let news = NEWS.swap(false, Ordering::Relaxed);
+    {
+        let mut last = LAST.lock().unwrap_or_else(PoisonError::into_inner);
+        if !news && now.abs_diff(*last) < 5_000 {
+            return;
+        }
+        *last = now;
+    }
+    let begun = {
+        let _alone = alone();
+        desk().and_then(|d| d.turn(engine, &Here::default(), route::route, &mut rests(), news))
+    };
+    let turn = begun.unwrap_or_else(|(_, why)| {
+        tracing::warn!(%why, "tasks that wait");
+        Default::default()
+    });
+    let marked = |t: &&Task| t.attempt.as_ref().is_some_and(|a| !a.unmarked);
+    turn.ended
+        .iter()
+        .filter(marked)
+        .for_each(|t| drop(hands.end(t)));
+    if let Err((_, why)) = tell() {
+        tracing::warn!(%why, "steps that need a look");
+    }
+    for task in turn.begun {
+        let n = task.attempt.as_ref().map_or(0, |a| a.n);
+        let done = match hands.start(&task) {
+            Ok(()) => {
+                let _alone = alone();
+                desk().and_then(|d| d.up(&task.id, n)).map(drop)
+            }
+            Err(why) => {
+                tracing::warn!(task = %task.id, %why, "an attempt did not start");
+                stopped(&task.id, n, "lost", None)
+            }
+        };
+        if let Err((_, why)) = done {
+            tracing::warn!(task = %task.id, %why, "an attempt");
+        }
+    }
+}
+
+/// Whoever made a plan hears of its steps the way they hear of their workers.
+fn tell() -> Result<(), Refused> {
+    let _alone = alone();
+    let desk = desk()?;
+    for t in desk.to_tell()? {
+        let who = (t.step.as_str(), t.to.as_str());
+        let kind = (0, deck_agent::orchestra::Kind::Step);
+        super::orchestra::store().tell(None, who, t.event.clone(), kind, None);
+        desk.was_told(&t);
+    }
+    Ok(())
+}
+
+/// The program of attempt `n` stopped, with the word of `provider::Fault`.
+pub(crate) fn stopped(id: &str, n: u32, fault: &str, until: Option<u64>) -> Result<(), Refused> {
+    let _alone = alone();
+    let desk = desk()?;
+    desk.stopped(&mut rests(), id, n, fault, until).map(drop)
+}
+
+/// The user's alone: an agent does not answer for them.
+fn users_own(by: &By) -> Result<(), Refused> {
+    if *by == By::default() {
+        return Ok(());
+    }
+    Err(("users_own", "only the user answers what is asked".into()))
+}
+
+fn seen(desk: &Desk, by: &By, params: &Value) -> Result<Task, Refused> {
+    let task = desk.get(id(params)?);
+    let who = who(desk, by, params)?;
+    // Not even that it is there.
+    let none = || ("not_found", "there is no such task".to_string());
+    task.and_then(|t| if sees(&who, &t) { Ok(t) } else { Err(none()) })
+}
+
+/// What waits for the user, a line each.
+fn waiting(task: &str) -> Vec<String> {
+    let open = BOOK.get().map(|b| b.open(Some(task))).unwrap_or_default();
+    let line = |h: deck_constructs::book::Shown| match h.call["question"].as_str() {
+        Some(q) => format!("{}: {q}", h.id),
+        None => format!("{} ({}): {}", h.id, h.rule, h.risk),
+    };
+    open.into_iter().map(line).collect()
+}
+
+/// The kit of the last attempt, as it was written down for it.
+fn kit(task: &Task) -> deck_work::kit::Shown {
+    let read = || {
+        let name = deck_work::task::file_name(&task.run()?);
+        let dir = crate::session::data_dir().join("kits");
+        let text = std::fs::read(dir.join(name.strip_suffix(".json")?).join("kit.json")).ok()?;
+        serde_json::from_slice(&text).ok()
+    };
+    deck_work::kit::Shown { kit: read() }
+}
+
+fn told(desk: &Desk, id: &str) -> Result<String, Refused> {
+    let task = desk.get(id)?;
+    let kept = |id: &String| desk.tasks.get(id).ok();
+    let children: Vec<Task> = task.children.iter().filter_map(kept).collect();
+    let mut above = Vec::new();
+    let mut up = task.parent.as_ref().and_then(kept);
+    while let Some(t) = up {
+        up = t.parent.as_ref().and_then(kept);
+        above.push(t);
+    }
+    let folder = task.worktree.as_ref().unwrap_or(&task.cwd);
+    let of = Of {
+        above: &above,
+        children: &children,
+        holds: waiting(id),
+        now: Some(brief::look(std::path::Path::new(folder))),
+    };
+    Ok(brief::brief(desk.ledger, &task, of))
+}
+
+pub(crate) fn answer(method: &str, params: &Value) -> Result<Value, Refused> {
+    if !on() {
+        return Err(unknown("deck.task.", method));
+    }
+    let by = by(params);
+    let shown = |desk: &Desk, id: &str| desk.show(id).map(|s| json!(s));
+    let task = match method {
+        "open" => open(params, &by)?,
+        "list" => {
+            let _alone = alone();
+            let desk = desk()?;
+            let who = who(&desk, &by, params)?;
+            let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+            let mut tasks: Vec<_> = all.iter().filter(|t| sees(&who, t)).collect();
+            tasks.sort_by_key(|t| (std::cmp::Reverse(t.created_ms), t.id.clone()));
+            return Ok(json!(List {
+                tasks: tasks.into_iter().map(Task::short).collect(),
+                now_ms: desk.now,
+            }));
+        }
+        "show" | "brief" => {
+            let desk = {
+                let _alone = alone();
+                desk()?
+            };
+            let own = if params["mine"] == true {
+                let none = || ("not_found", "this session works on no task".to_string());
+                Some(desk.of_caller(&by)?.ok_or_else(none)?.id)
+            } else {
+                None
+            };
+            let id = own.as_deref().map_or_else(|| id(params), Ok)?;
+            let who = who(&desk, &by, params)?;
+            if !sees(&who, &desk.get(id)?) {
+                // Not even that it is there.
+                return Err(("not_found", "there is no such task".into()));
+            }
+            if method == "brief" {
+                return Ok(json!({ "text": told(&desk, id)? }));
+            }
+            return shown(&desk, id);
+        }
+        "note" => {
+            let _alone = alone();
+            desk()?.note(&read::<Note>(params)?, params, &by)?
+        }
+        "effect" => {
+            let _alone = alone();
+            desk()?.effect(&read::<EffectSaid>(params)?, &by)?
+        }
+        "plan" => {
+            let plan: Plan = read(&params["plan"])?;
+            let rev = params["rev"].as_u64();
+            let rev = rev.ok_or(("invalid_params", "rev is required".to_string()))?;
+            let role = |id: &str| {
+                let shown = super::role::answer("show", &json!({ "id": id }));
+                shown.map(drop).map_err(|(_, why)| why)
+            };
+            let _alone = alone();
+            desk()?.plan(id(params)?, rev, plan, &by, &role)?
+        }
+        "handover" => {
+            let hands = HANDS.get().ok_or_else(|| unknown("deck.task.", method))?;
+            let h: Handover = read(params)?;
+            let task = {
+                let _alone = alone();
+                desk()?.handover(&h, &by)?
+            };
+            if task.attempt.is_some() {
+                hands.end(&task);
+            }
+            NEWS.store(true, Ordering::Relaxed);
+            task
+        }
+        "route" => {
+            let (task, all) = {
+                let _alone = alone();
+                let desk = desk()?;
+                let all = desk.tasks.all().map_err(deck_work::desk::refused)?;
+                (seen(&desk, &by, params)?, all)
+            };
+            let here = Here::default();
+            let prefer = here.role(&task).map_err(|e| ("not_found", e))?;
+            let prefer = prefer.map(|(_, p)| p).unwrap_or_default();
+            // Its own attempt does not stand in its way.
+            let others: Vec<Task> = all.into_iter().filter(|t| t.id != task.id).collect();
+            let now = deck_accounts::now_ms();
+            let at_work = wait::at_work(&others);
+            let routed = wait::routed(&task, prefer, &here, route::route, &rests(), &at_work, now);
+            return Ok(json!(routed));
+        }
+        "kit" => {
+            let _alone = alone();
+            return Ok(json!(kit(&seen(&desk()?, &by, params)?)));
+        }
+        "holds" | "hold.answer" => {
+            let book = BOOK.get().ok_or_else(|| unknown("deck.task.", method))?;
+            let task = {
+                let _alone = alone();
+                seen(&desk()?, &by, params)?
+            };
+            if method == "hold.answer" {
+                users_own(&by)?;
+                let said: Said = read(params)?;
+                let hold = word(params, "hold").unwrap_or("");
+                if !book.open(Some(&task.id)).iter().any(|h| h.id == hold) {
+                    return Err(("not_found", format!("the task asks nothing under {hold}")));
+                }
+                let seq = params["seq"].as_u64().unwrap_or(0);
+                book.answer(hold, seq, &said, deck_accounts::now_ms())
+                    .map_err(|e| ("conflict", e))?;
+            }
+            let holds = book.open(Some(&task.id));
+            return Ok(json!(Holds { holds }));
+        }
+        "done" | "cancel" => {
+            let lock = alone();
+            let desk = desk()?;
+            let (id, rev) = (id(params)?, params.get("rev").and_then(Value::as_u64));
+            if method == "done" {
+                desk.done(id, rev, word(params, "result").unwrap_or(""), &by)?
+            } else {
+                let gone = desk.cancel(id, rev, &by)?;
+                drop(lock);
+                // A chat that was there before its task is the user's to close.
+                let marked = |t: &&Task| t.attempt.as_ref().is_some_and(|a| !a.unmarked);
+                if let Some(hands) = HANDS.get() {
+                    gone.iter().filter(marked).for_each(|t| drop(hands.end(t)));
+                }
+                // The task itself is the first.
+                gone.into_iter().next().expect("itself at least")
+            }
+        }
+        _ => return Err(unknown("deck.task.", method)),
+    };
+    let _alone = alone();
+    shown(&desk()?, &task.id)
 }
