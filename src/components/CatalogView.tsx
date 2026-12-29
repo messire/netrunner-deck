@@ -1,6 +1,6 @@
 import { For, Match, Show, Switch as Pick, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import type { HarnessFound, HarnessWhole, Learnt } from "../catalog";
-import { isAway, matchLearned, matchRoles, worksText, type OriginKind } from "../catalogRules";
+import { FOUND_MAX, isAway, isCut, matchLearned, matchRoles, worksText, type OriginKind } from "../catalogRules";
 import type { Catalog } from "../catalogStore";
 import { plain } from "../constructs";
 import { kept } from "../kept";
@@ -31,7 +31,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
   const [asked, setAsked] = createSignal("");
   createEffect(on([words, () => p.mode], ([text, mode]) => { if (mode !== "index") return; const t = setTimeout(() => setAsked(text.trim()), 250); onCleanup(() => clearTimeout(t)); }));
   const found = createPart(() => (p.mode === "index" && asked() ? JSON.stringify([asked(), refs()]) : null), async () => {
-    const all = await Promise.allSettled(refs().map(async (n) => ({ ...n, items: (await orch<HarnessFound>(n.id, "harness.find", { words: asked(), limit: 50 })).items })));
+    const all = await Promise.allSettled(refs().map(async (n) => ({ ...n, items: (await orch<HarnessFound>(n.id, "harness.find", { words: asked(), limit: FOUND_MAX })).items })));
     const good = all.flatMap((r) => (r.status === "fulfilled" ? [r.value] : [])), bad = all.flatMap((r, i) => (r.status === "rejected" ? [{ name: refs()[i]?.name ?? "", why: plain(r.reason) }] : []));
     return { good, bad };
   });
@@ -45,7 +45,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
   const total = () => nodes().reduce((n, x) => n + (p.mode === "roles" ? dataOf(x.roles)!.roles.length : p.mode === "learned" ? dataOf(x.learned)!.items.length : 0), 0);
   /** Nodes that did not answer, with or without something from before. */
   const lost = () => [...p.cat.nodes().flatMap((n) => { const x = n[p.mode]; return x.is === "lost" ? [{ name: n.name, why: x.why }] : []; }), ...(p.mode === "index" ? found.data()?.bad ?? [] : [])];
-  const empty = () => { if (p.mode !== "index") return total() ? wording.common.nothingMatches : w().none[p.mode]; if (!asked()) return w().typeWords; return found.part().is === "here" ? wording.common.nothingMatches : wording.common.scanning; };
+  const empty = () => { if (!nodes().length) return lost().length ? "" : wording.common.scanning; if (p.mode !== "index") return total() ? wording.common.nothingMatches : w().none[p.mode]; if (!asked()) return w().typeWords; return found.part().is === "here" ? wording.common.nothingMatches : wording.common.scanning; };
   const [making, setMaking] = createSignal<"new" | "import" | null>(null);
   const picked = createMemo(() => (p.picked?.mode === p.mode && p.picked.id ? p.picked : null));
   const isPicked = (r: Row) => picked()?.node === r.node && picked()?.id === r.id;
@@ -55,11 +55,18 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
 
   const [learnNode, setLearnNode] = createSignal(""), [path, setPath] = createSignal(""), [learning, setLearning] = createSignal(false), [learnt, setLearnt] = createSignal<string | null>(null);
   const learnAt = () => (nodes().some((n) => n.id === learnNode()) ? learnNode() : nodes()[0]?.id ?? "");
+  let alive = true;
+  onCleanup(() => { alive = false; });
   const learnFrom = async () => {
     const node = learnAt();
     if (!node || learning() || !path().trim()) return;
+    const began = picked();
     setLearning(true); setLearnt(null);
-    try { const r = await orch<Learnt>(node, "learn.from", { path: path().trim() }); setLearnt(r.item ? w().learnt : w().learntNothing(r.why ?? "")); if (r.item) { await p.cat.again(node, ["learned"]); if (p.mode === "learned") open(node, r.item); } } catch (e) { setLearnt(plain(e)); } finally { setLearning(false); }
+    try {
+      const r = await orch<Learnt>(node, "learn.from", { path: path().trim() }); setLearnt(r.item ? w().learnt : w().learntNothing(r.why ?? "")); await p.cat.again(node, ["learned"]);
+      // It took a while: what the user opened since, and may be writing in, stays.
+      if (r.item && alive && !began && !picked() && p.mode === "learned") open(node, r.item);
+    } catch (e) { setLearnt(plain(e)); void p.cat.again(node, ["learned"]); } finally { setLearning(false); }
   };
 
   return (
@@ -71,12 +78,12 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
         <Show when={p.mode === "roles"}><select class="asel" aria-label={w().origin} onChange={(e) => setOrigin(e.currentTarget.value as OriginKind | "")}><option value="">{w().anyOrigin}</option><For each={ORIGINS}>{(o) => <option value={o} selected={o === origin()}>{w().origins[o]}</option>}</For></select></Show>
         <Show when={p.mode !== "index"}><span class="cv-sw"><Switch checked={away()} label={w().showAway} onChange={setAway} /><span class="micro">{w().showAway}</span></span></Show>
         <span class="sp" />
-        <Show when={p.mode === "roles"}><Button icon="+" onClick={() => setMaking("new")}>{w().newRole}</Button><Button onClick={() => setMaking("import")}>{w().import}</Button></Show>
+        <Show when={p.mode === "roles" && nodes().length > 0}><Button icon="+" onClick={() => setMaking("new")}>{w().newRole}</Button><Button onClick={() => setMaking("import")}>{w().import}</Button></Show>
       </div>
       <For each={lost()}>{(l) => <Notice tone="warning"><span role="alert">{l.name}: {wording.work.noAnswer(l.why)}</span></Notice>}</For>
       <div class="hsplit">
         <div class="hlist cv-list" data-mode={p.mode}>
-          <Show when={p.mode === "learned"}>
+          <Show when={p.mode === "learned" && nodes().length > 0}>
             <form class="ct-row tk-do" onSubmit={(e) => { e.preventDefault(); void learnFrom(); }}>
               <NodePick nodes={refs()} value={learnAt()} onPick={setLearnNode} />
               <input class="arc-q" aria-label={w().learnPath} placeholder={w().learnPath} title={w().learnHint} value={path()} disabled={learning()} onInput={(e) => setPath(e.currentTarget.value)} />
@@ -91,6 +98,7 @@ export default function CatalogView(p: { mode: CatalogMode; cat: Catalog; modeTo
               <span class="dc-w">{[r.more, nodes().length > 1 && r.nodeName].filter(Boolean).join(" · ")}</span>
             </button>
           )}</For>
+          <Show when={p.mode === "index" && rows().length > 0 && isCut(found.data()?.good ?? [])}><p class="micro" role="status">{w().firstOnes(FOUND_MAX)}</p></Show>
           <Show when={!rows().length}><div class="arc-empty">{empty()}</div></Show>
         </div>
         <div />

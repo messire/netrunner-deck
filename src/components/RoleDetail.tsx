@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
 import type { RoleDiff, RoleExport, RoleShow } from "../catalog";
 import { childrenOf, goodId, isAway } from "../catalogRules";
@@ -10,7 +10,7 @@ import { wording } from "../lexicon/copy";
 import { dataOf } from "../orch";
 import { createPart, orch } from "../orchPart";
 import { Badge, Button, Notice, Tag, createArmed } from "../ui";
-import { trialOf } from "../curatorRules";
+import { trialOf, useOf } from "../curatorRules";
 import { TrialCard } from "./CuratorView";
 import { DiffFields, Fact, Lost, OriginText, Sect, Uses } from "./OrchParts";
 import { RoleForm } from "./RoleForm";
@@ -33,12 +33,15 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
   const [busy, setBusy] = createSignal(false), [error, setError] = createSignal<string | null>(null), [said, setSaid] = createSignal<string | null>(null);
   const [editing, setEditing] = createSignal<RoleShow | null>(null), [cloning, setCloning] = createSignal<string | null>(null);
   const arming = createArmed<string>();
+  // The user may have gone to another one before the answer came: then it moves nothing.
+  let alive = true;
+  onCleanup(() => { alive = false; });
   const run = async (work: () => Promise<void>) => {
     if (busy()) return;
     setBusy(true); setError(null); setSaid(null);
     try { await work(); } catch (e) { setError(/\b(conflict|stale)\b/.test(String(e)) ? w().conflict : plain(e)); void show.again(); } finally { setBusy(false); void p.cat.again(p.node, ["roles", "curator"]); }
   };
-  const change = (method: string, params: Record<string, unknown>) => void run(async () => { const x = await orch<RoleShow>(p.node, method, { id: p.id, revision: r()!.item.revision, ...params }); setSeen(null); setLast(x); await show.again(); });
+  const change = (method: string, params: Record<string, unknown>) => void run(async () => { const at = seen(), x = await orch<RoleShow>(p.node, method, { id: p.id, revision: r()!.item.revision, ...params }); if (seen() === at) { setSeen(null); setLast(x); } await show.again(); });
   const copy = () => void run(async () => { await api.clipboardWriteText(JSON.stringify(await orch<RoleExport>(p.node, "role.export", { id: p.id }), null, 2)); setSaid(w().copied); });
   const titleOf = (id: string) => roles().find((x) => x.id === id)?.title ?? id;
 
@@ -53,15 +56,15 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
           </div></div>
           <div class="cv-acts">
             <Button size="compact" disabled={busy() || isAway(item()) || old() !== null} title={old() ? w().editOld : undefined} onClick={() => setEditing(structuredClone(x()))}>{w().edit}</Button>
-            <Button size="compact" disabled={busy()} onClick={() => setCloning(cloning() === null ? `${item().id}-2` : null)}>{w().clone}</Button>
-            <Button size="compact" disabled={busy()} title={w().exportHint} onClick={copy}>{w().export}</Button>
+            <Button size="compact" disabled={busy() || old() !== null} title={old() ? w().copyOld : undefined} onClick={() => setCloning(cloning() === null ? `${item().id}-2` : null)}>{w().clone}</Button>
+            <Button size="compact" disabled={busy() || old() !== null} title={old() ? w().copyOld : w().exportHint} onClick={copy}>{w().export}</Button>
             <Button size="compact" disabled={busy()} title={w().pinHint} aria-pressed={item().pinned} onClick={() => change("role.pin", { pinned: !item().pinned })}>{item().pinned ? w().unpin : w().pin}</Button>
             <Button size="compact" disabled={busy()} onClick={() => change("role.archive", { archived: item().state !== "archived" })}>{item().state === "archived" ? w().takeBack : w().putAway}</Button>
-            <Button size="compact" variant="danger" disabled={busy()} confirm={w().sure} armed={arming.is("delete")} {...arming.confirm()} onClick={() => arming.press("delete", () => void run(async () => { await orch(p.node, "role.delete", { id: p.id, revision: item().revision }); p.onGone(); }))}>{lexicon.verbs.delete}</Button>
+            <Button size="compact" variant="danger" disabled={busy()} confirm={w().sure} armed={arming.is("delete")} {...arming.confirm()} onClick={() => arming.press("delete", () => void run(async () => { await orch(p.node, "role.delete", { id: p.id, revision: item().revision }); if (alive) p.onGone(); }))}>{lexicon.verbs.delete}</Button>
           </div>
           <Show when={cloning() !== null}><div class="ct-row tk-do">
             <input class="arc-q" aria-label={w().asId} value={cloning()!} disabled={busy()} onInput={(e) => setCloning(e.currentTarget.value)} />
-            <Button size="compact" disabled={busy() || !goodId(cloning()!)} onClick={() => void run(async () => { const c = await orch<RoleShow>(p.node, "role.clone", { id: p.id, as: cloning() }); p.onRole(c.item.id); })}>{w().clone}</Button>
+            <Button size="compact" disabled={busy() || old() !== null || !goodId(cloning()!)} onClick={() => void run(async () => { const c = await orch<RoleShow>(p.node, "role.clone", { id: p.id, as: cloning() }); if (alive) p.onRole(c.item.id); })}>{w().clone}</Button>
             <Show when={!goodId(cloning()!)}><span class="micro">{w().badId}</span></Show>
           </div></Show>
           <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
@@ -70,7 +73,7 @@ export default function RoleDetail(p: { node: string; nodeName: string; id: stri
 
           <Sect title={w().versions}>
             <div class="ct-tags"><For each={versions()}>{(v) => <Tag selected={v.n === x().version.n} onClick={() => setSeen(v.n)}>{v.n}{v.n === item().active ? " ✓" : ""}</Tag>}</For></div>
-            <p class="ct-text">{w().version(x().version.n)} · {x().version.n === item().active ? w().counts : w().countsNot} · <OriginText o={x().version.origin} onTask={p.onTask} /> · {dateOf(x().version.at_ms)}</p>
+            <p class="ct-text">{w().version(x().version.n)} · {{ all: w().counts, part: wording.curator.inPart, not: w().countsNot }[useOf(x().version.n, item().active, trial())]} · <OriginText o={x().version.origin} onTask={p.onTask} /> · {dateOf(x().version.at_ms)}</p>
             <Show when={x().version.note}>{(t) => <p class="ct-text">{w().because(t())}</p>}</Show>
             <Show when={x().version.n !== item().active}><Button size="compact" variant="caution" disabled={busy() || isAway(item())} onClick={() => change("role.rollback", { version: x().version.n })}>{w().useVersion(x().version.n)}</Button></Show>
             <Lost part={diff.part()} />

@@ -839,7 +839,8 @@ export function buildWording(t: Terms) {
       stateWhy: (state: string, why: string) => `${state}: ${why}`, pinned: "HELD FAST", pinHint: "the curator may not change it", unseenScript: "SCRIPT NOT READ", noneCounts: "NO VERSION IN USE", fromParent: (id: string) => `from ${id}`,
       // What the user does to one.
       newRole: "NEW ROLE", import: "BRING IN", edit: "CHANGE", clone: "COPY", export: "HAND OUT", exportHint: "copies it as text, to bring in elsewhere", copied: "Copied as text.", pin: "HOLD FAST", unpin: "LET GO",
-      putAway: "PUT AWAY", takeBack: "TAKE BACK", sure: "SURE?", editOld: "Only the version in use can be changed.",
+      putAway: "PUT AWAY", takeBack: "TAKE BACK", sure: "SURE?", editOld: "Only the version in use can be changed.", copyOld: "Only the version in use can be copied or handed out.",
+      movedOn: "It changed since you opened it. This is what you read, not what it is now.", readAgain: "READ IT AGAIN", firstOnes: (n: number) => `the first ${n}; more words find less`,
       conflict: "It changed meanwhile, so nothing was done. This is how it is now.", conflictForm: "It changed since you opened it. What you wrote stays here: copy it, close this and open it again.", taken: "That short name is taken.",
       // One role.
       versions: "VERSIONS", version: (n: number) => `version ${n}`, counts: "in use", countsNot: "not in use", because: (why: string) => `Why: ${why}`, useVersion: (n: number) => `USE VERSION ${n}`,
@@ -860,7 +861,7 @@ export function buildWording(t: Terms) {
       seenDone: "seen to work", notSeen: "not seen to work", quoted: (source: string) => `someone else's words: ${source}`, from: (source: string) => `from ${source}`,
       script: "ITS SCRIPT", scriptHint: "Read it before you say yes. It may run by itself later.", approve: "USE IT", approveScript: "I READ THE SCRIPT, USE IT", approveHint: `${tasks} may get it from now on`, forgetHint: "it will not be learned again",
       tried: "TRIED ON", triedNone: "nothing yet", cases: { fits: "a case that fits", looks_alike: "one that only looks like it", wrong_version: "another version" } as Record<"fits" | "looks_alike" | "wrong_version", string>,
-      needsSign: "It needs a sign to be known by.", stepsHint: "A command you change was never seen to work, and is marked so.", stepText: "what to do", stepCommand: "command", removeStep: (n: number) => `remove step ${n}`, addStep: "STEP", removeFact: (n: number) => `remove fact ${n}`,
+      needsSign: "It needs a sign to be known by.", stepsHint: "A command you change, or the words of a step without one, was never seen to work, and is marked so.", stepText: "what to do", stepCommand: "command", removeStep: (n: number) => `remove step ${n}`, addStep: "STEP", removeFact: (n: number) => `remove fact ${n}`,
       learnPath: "folder or file with notes", learnHint: "one question to a model", learn: "LEARN FROM IT", learning: "READING…", learnt: "Something was learned from it.", learntNothing: (why: string) => `Nothing was learned${tail(why)}`,
       // The index.
       works: { yes: "works here", no: (why: string) => `does not work here: ${why}`, notTried: "not tried here" }, worksHere: "HERE", files: "FILES",
@@ -877,7 +878,7 @@ export function buildWording(t: Terms) {
       outcomes: { running: "BEING TRIED", taken: "KEPT", rejected: "TAKEN BACK", too_few: "TOO LITTLE SEEN" } as Record<"running" | "taken" | "rejected" | "too_few", string>,
       why: "WHY", noWhy: "it did not say", withVersion: (n: number) => `WITH VERSION ${n}`, verdict: "SO FAR",
       seenNone: "not used yet", seenDone: (done: number, all: number) => `${done} of ${all} done`, seenRounds: (n: number) => `${plural(n, "round", "rounds")} a ${task}`, seenTokens: (n: string) => `${n} tokens a ${task}`,
-      back: (n: number) => `BACK TO VERSION ${n}`, notInUse: "not in use now",
+      back: (n: number) => `BACK TO VERSION ${n}`, notInUse: "not in use now", inPart: `used in part of the ${tasks}`,
     },
 
     /** The queue of a bot (#121). */

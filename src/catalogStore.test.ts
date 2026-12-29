@@ -24,6 +24,9 @@ it("a node that never answered is known as such, not as one with nothing", async
   await vi.advanceTimersByTimeAsync(0);
   expect(x.cat.nodes().find((n) => n.id === "b")!.roles).toMatchObject({ is: "lost" });
   expect(x.cat.having("roles").map((n) => n.id)).toEqual(["a"]);
+  x.setNodes([{ id: "b", name: "b" }]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect([x.cat.having("roles"), x.cat.offers("roles")]).toEqual([[], true]);
   x.dispose();
 });
 it("a slow node is not asked over again while it still answers, and its answer counts", async () => {

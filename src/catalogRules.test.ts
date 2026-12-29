@@ -4,8 +4,8 @@ import learnedSample from "../server/fixtures/orch/deck.learn.show.json";
 import list from "../server/fixtures/orch/deck.role.list.json";
 import learnList from "../server/fixtures/orch/deck.learn.list.json";
 import shown from "../server/fixtures/orch/deck.role.show.json";
-import type { Learned, LearnedShort, Role, RoleShort } from "./catalog";
-import { EMPTY_ROLE, badLimit, changedRole, childrenOf, fieldsOf, goodId, idFrom, learnedOut, matchLearned, matchRoles, parseRole, statsOf, stepWith } from "./catalogRules";
+import type { Learned, LearnedShort, LearnedShow, Role, RoleShort } from "./catalog";
+import { EMPTY_ROLE, badLimit, changedRole, childrenOf, fieldsOf, goodId, idFrom, isCut, isMoved, learnedOut, matchLearned, matchRoles, parseRole, statsOf, stepWith } from "./catalogRules";
 
 const roles = list.result.roles as RoleShort[], role = shown.result.version.body as unknown as Role;
 const all = { words: "", origin: "" as const, away: false };
@@ -58,6 +58,19 @@ describe("a learned item in fields", () => {
     expect(stepWith(step, { text: "Clear it" }, step).call).toEqual(step.call);
     expect(stepWith({ text: "", command: null, call: null }, { command: "x" }).call).toBeNull();
   });
+  it("without a command its words are what was seen: others drop the proof, the old ones bring it back", () => {
+    const bare = { ...step, command: null }, other = stepWith(bare, { text: "Something else" }, bare);
+    expect(other.call).toBeNull();
+    expect(stepWith(other, { text: bare.text }, bare).call).toEqual(step.call);
+    expect(stepWith(step, { command: "" }, step).call).toBeNull();
+  });
+  it("is another one than was read when its revision, version or text moved", () => {
+    const read = learnedSample.result as unknown as LearnedShow;
+    expect(isMoved(read, structuredClone(read))).toBe(false);
+    expect(isMoved(read, { ...read, item: { ...read.item, revision: read.item.revision + 1 } })).toBe(true);
+    expect(isMoved(read, { ...read, version: { ...read.version, hash: "0" } })).toBe(true);
+  });
+  it("as many as were asked for may not be all", () => expect([isCut([{ items: Array(49) }]), isCut([{ items: [] }, { items: Array(50) }])]).toEqual([false, true]));
   it("goes out without empty lines and steps", () => {
     const out = learnedOut({ ...item, signs: [" a ", ""], steps: [...item.steps, { text: " ", command: null, call: null }], script: " " });
     expect([out.signs, out.steps.length, out.script]).toEqual([["a"], 1, null]);

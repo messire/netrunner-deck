@@ -1,5 +1,5 @@
 /** What the screens make of the catalogue a node tells of (#142). Pure: no window, no node. */
-import type { CatalogItem, Learned, LearnedShort, LearnedStep, Origin, Role, RoleExport, RoleShort, Works } from "./catalog";
+import type { CatalogItem, Learned, LearnedShort, LearnedShow, LearnedStep, Origin, Role, RoleExport, RoleShort, Works } from "./catalog";
 import { wording } from "./lexicon/copy";
 import type { Limits } from "./tasks";
 
@@ -59,11 +59,20 @@ export function parseRole(text: string): RoleExport | null {
 
 // ---- a learned item in fields ----
 
-/** The proof of a step is the call it was seen in: another command was never seen, so its proof goes; the old command brings it back. Other words keep it. */
+/**
+ * The proof of a step is the call it was seen in, of its command or, without one, of its words: what was changed was never
+ * seen, so the proof goes, and what stood there brings it back. Other words beside the same command keep it.
+ */
 export function stepWith(s: LearnedStep, change: { text?: string; command?: string }, was?: LearnedStep): LearnedStep {
-  const command = change.command === undefined ? s.command : change.command.trim() ? change.command : null;
-  return { text: change.text ?? s.text, command, call: command === s.command ? s.call : was && command === was.command ? was.call : null };
+  const command = change.command === undefined ? s.command : change.command.trim() ? change.command : null, text = change.text ?? s.text, seen = was ?? s;
+  return { text, command, call: command === seen.command && (command !== null || text === seen.text) ? seen.call : null };
 }
+/** Is it another one than the user read? Then nothing said of the one read goes for it. */
+export const isMoved = (read: LearnedShow, now: LearnedShow) => read.item.revision !== now.item.revision || read.version.n !== now.version.n || read.version.hash !== now.version.hash;
+/** So many are asked of a node at a time; as many as that may not be all. */
+export const FOUND_MAX = 50;
+export const isCut = (lists: { items: unknown[] }[]) => lists.some((l) => l.items.length >= FOUND_MAX);
+
 /** As it goes out: no empty lines, no empty steps. */
 export const learnedOut = (x: Learned): Learned => {
   const lines = (l: string[]) => l.map((s) => s.trim()).filter(Boolean);

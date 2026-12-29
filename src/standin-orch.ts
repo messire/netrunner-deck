@@ -4,7 +4,7 @@
  *
  * `?orch=` with one or more of, joined by commas: `on` (the samples), `long` (many, with long names), `empty`,
  * `fail` (every method but the lists refuses), `lost` (nothing answers after the first round), `hidden` (a policy hid
- * all but one task), `off:<part>` (that part is unknown: `off:policy`), `mute:<part>` (it never answers), `nopolicy`, `broken` (the policy cannot be read).
+ * all but one task), `off:<part>` (that part is unknown: `off:policy`), `mute:<part>` (it never answers), `slow:<part>` (it answers after 2 s), `moves` (a learned item is another one at every look), `nopolicy`, `broken` (the policy cannot be read).
  * Test hook: `window.__deckOrch` (what was asked).
  */
 const samples = import.meta.glob("../server/fixtures/orch/*.json", { import: "default" }) as Record<string, () => Promise<{ request: { params: unknown }; result: unknown }>>;
@@ -19,6 +19,7 @@ export function orchScene(kinds: string) {
   const has = (k: string) => kinds.split(",").includes(k);
   const off = kinds.split(",").filter((k) => k.startsWith("off:")).map((k) => `deck.${k.slice(4)}.`);
   const mute = kinds.split(",").filter((k) => k.startsWith("mute:")).map((k) => `deck.${k.slice(5)}`);
+  const slow = kinds.split(",").filter((k) => k.startsWith("slow:")).map((k) => `deck.${k.slice(5)}`);
   const asked: { method: string; params: Any }[] = ((window as Any).__deckOrch = []);
   /** What a method answers now; a change writes here. */
   const now = new Map<string, Any>();
@@ -50,6 +51,7 @@ export function orchScene(kinds: string) {
     if (m === "deck.providers.list" && has("empty")) return { providers: r.providers.filter((x: Any) => x.id === "gemini") };
     if (m === "deck.policy.get") { if (has("nopolicy")) return { state: "none", why: null, file: null }; if (has("broken")) return { state: "broken", why: "line 3: a comma is missing", file: null }; }
     if (m === "deck.harness.find" && has("empty")) return { items: [] };
+    if (m === "deck.harness.find" && has("long")) return { items: Array.from({ length: 70 }, (_, i) => ({ ...r.items[0], id: `${r.items[0].id}-${i}`, name: `${i + 1} ${LONG}` })) };
     return r;
   };
   let polls = 0;
@@ -60,6 +62,7 @@ export function orchScene(kinds: string) {
     asked.push({ method: m, params: structuredClone(p) });
     await new Promise((r) => setTimeout(r, 60));
     if (off.some((x) => m.startsWith(x))) throw new Error(`the server refused ${m}: unknown_method: unknown method ${m}`);
+    if (slow.some((x) => m.startsWith(x))) await new Promise((r) => setTimeout(r, 2000));
     if (mute.some((x) => m.startsWith(x))) throw new Error("no answer within 20s");
     if (has("lost") && asked.length > 12) throw new Error("no answer within 20s");
     if (has("fail") && !READS.test(m)) throw new Error(`the server refused ${m}: denied: /work/acme does not allow this`);
@@ -98,7 +101,7 @@ export function orchScene(kinds: string) {
         case "deck.role.edit": { const s = await sample("deck.role.show"); if (p.revision !== s.item.revision) throw new Error(`the server refused ${m}: conflict: another change came first`);
           const n = ++s.item.last; s.item.active = n; s.item.revision++; Object.assign(s.version, { n, note: p.note, from: n - 1, origin: { by: "user" }, body: { ...s.version.body, ...p.role } }); Object.assign(s.resolved, { version: n, role: { ...s.resolved.role, ...p.role } }); s.versions.unshift({ n, at_ms: s.version.at_ms, origin: { by: "user" }, note: p.note, hash: s.version.hash });
           await role(p.id, (r) => { r.active = r.last = n; }); return s; }
-        case "deck.harness.find": { const r = await sample(m), all = p.words.toLowerCase().split(/\s+/); return { items: r.items.filter((x: Any) => all.every((t: string) => `${x.id} ${x.name} ${x.about}`.toLowerCase().includes(t))) }; }
+        case "deck.harness.find": { const r = await sample(m), all = p.words.toLowerCase().split(/\s+/); return { items: r.items.filter((x: Any) => all.every((t: string) => `${x.id} ${x.name} ${x.about}`.toLowerCase().includes(t))).slice(0, p.limit) }; }
         case "deck.role.delete": { if (p.id === "reviewer") throw new Error(`the server refused ${m}: in_use: reviewer-sql takes from it`); const l = await sample("deck.role.list"); l.roles = l.roles.filter((r: Any) => r.id !== p.id); return l; }
         case "deck.learn.delete": { const l = await sample("deck.learn.list"); l.items = l.items.filter((r: Any) => r.item.id !== p.id); return l; }
         case "deck.learn.show": { const s = await sample(m), l = (await sample("deck.learn.list")).items.find((x: Any) => x.item.id === p.id); return !l || l.item.id === s.item.id ? s : { item: l.item, version: { ...s.version, body: { ...s.version.body, signs: l.signs, scope: l.scope, steps: [{ text: "Run only the tests of what changed", command: null, call: null }], check: null, script: l.unseen_script ? "#!/bin/sh\nnpm test -- --changed\n" : null } }, tried: [] }; }
@@ -107,6 +110,8 @@ export function orchScene(kinds: string) {
         default: return sample(m);
       }
     };
-    return structuredClone(await answer());
+    const r = structuredClone(await answer());
+    if (has("moves") && m === "deck.learn.show") { const n = asked.filter((x) => x.method === m).length; r.item.revision += n; r.version.body.script = `#!/bin/sh\necho ${n}`; }
+    return r;
   };
 }

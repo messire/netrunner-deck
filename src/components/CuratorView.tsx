@@ -1,7 +1,7 @@
 import { For, Show, createMemo, createSignal, type JSX } from "solid-js";
 import type { Curator, RoleDiff, RoleShow } from "../catalog";
 import type { Catalog, CatalogNode } from "../catalogStore";
-import { dayLimit, seenText, trialsOf, type Trial } from "../curatorRules";
+import { changedDay, dayLimit, seenText, trialsOf, useOf, type Trial } from "../curatorRules";
 import { dateOf, plain } from "../constructs";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
@@ -38,7 +38,7 @@ function NodeCurator(p: { n: CatalogNode; cat: Catalog; onRole: (id: string, ver
   const set = async (x: Partial<Curator["settings"]>) => {
     if (busy()) return;
     setBusy(true); setError(null);
-    try { await orch<Curator>(p.n.id, "learn.curator.set", { ...c()!.settings, ...x }); await p.cat.again(p.n.id, ["curator"]); if ("questions_a_day" in x) { setQuestions(null); setTokens(null); } } catch (e) { setError(plain(e)); } finally { setBusy(false); }
+    try { await orch<Curator>(p.n.id, "learn.curator.set", x); await p.cat.again(p.n.id, ["curator"]); if (!("on" in x)) { setQuestions(null); setTokens(null); } } catch (e) { setError(plain(e)); } finally { setBusy(false); }
   };
   const typed = () => { const s = c()!.settings, q = questions() === null ? s.questions_a_day : dayLimit(questions()!), t = tokens() === null ? s.tokens_a_day : dayLimit(tokens()!); return { q, t, bad: q === null || t === null, same: q === s.questions_a_day && t === s.tokens_a_day }; };
   return (
@@ -49,7 +49,7 @@ function NodeCurator(p: { n: CatalogNode; cat: Catalog; onRole: (id: string, ver
         <div class="ct-row"><Switch checked={x().settings.on} disabled={busy()} label={w().on} onChange={(on) => void set({ on })} /><span>{w().on}</span></div>
         <p class="micro">{w().onHint}</p>
         <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
-        <form class="ct-row cu-day" onSubmit={(e) => { e.preventDefault(); const v = typed(); if (!v.bad && !v.same) void set({ questions_a_day: v.q!, tokens_a_day: v.t! }); }}>
+        <form class="ct-row cu-day" onSubmit={(e) => { e.preventDefault(); const v = typed(); if (!v.bad && !v.same) void set(changedDay(x().settings, v.q!, v.t!)); }}>
           <label class="cv-f"><span class="ct-k">{w().questionsDay}</span><input class="arc-q" inputmode="numeric" value={questions() ?? x().settings.questions_a_day} disabled={busy()} onInput={(e) => setQuestions(e.currentTarget.value)} /></label>
           <label class="cv-f"><span class="ct-k">{w().tokensDay}</span><input class="arc-q" inputmode="numeric" value={tokens() ?? x().settings.tokens_a_day} disabled={busy()} onInput={(e) => setTokens(e.currentTarget.value)} /></label>
           <Button type="submit" size="compact" disabled={busy() || typed().bad || typed().same}>{w().save}</Button>
@@ -83,7 +83,7 @@ export function TrialCard(p: { node: string; t: Trial; cat: Catalog; onRole?: (i
     <article class="cu-t" data-trial={`${p.t.role}|${p.t.new}`}>
       <div class="ct-row"><Show when={p.onRole} fallback={<b>{w().versions(p.t.old, p.t.new)}</b>}>{(go) => <button type="button" class="tk-link" onClick={() => go()(p.t.role, p.t.new)}>{role()?.title ?? p.t.role} · {w().versions(p.t.old, p.t.new)}</button>}</Show>
         <Badge size="compact" tone={TONE[p.t.outcome]}>{w().outcomes[p.t.outcome]}</Badge><span class="micro">{dateOf(p.t.since_ms)}</span><span class="sp" />
-        <Show when={inUse()} fallback={<Show when={role()}><span class="micro">{w().notInUse}</span></Show>}><Button size="compact" variant="caution" disabled={busy()} confirm={wording.catalog.sure} armed={arming.is("back")} {...arming.confirm()} onClick={() => arming.press("back", () => void back())}>{w().back(p.t.old)}</Button></Show></div>
+        <Show when={inUse()} fallback={<Show when={role()}><span class="micro">{useOf(p.t.new, role()!.active, p.t) === "part" ? w().inPart : w().notInUse}</span></Show>}><Button size="compact" variant="caution" disabled={busy()} confirm={wording.catalog.sure} armed={arming.is("back")} {...arming.confirm()} onClick={() => arming.press("back", () => void back())}>{w().back(p.t.old)}</Button></Show></div>
       <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
       <dl class="ct-facts">
         <Fact k={w().why}>{made.data() ? made.data()!.version.note || w().noWhy : <Show when={made.part().is === "lost"} fallback={wording.common.scanning}><Lost part={made.part()} /></Show>}</Fact>

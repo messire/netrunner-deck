@@ -56,11 +56,11 @@ export default function HarnessView(p: Props) {
   type Mode = "catalogue" | "sync" | "curator" | CatalogMode;
   const CATALOG: readonly CatalogMode[] = ["roles", "learned", "index"];
   const [wanted, setModeRaw] = createSignal<Mode>((() => { try { const m = localStorage.getItem("deck.harness.mode") as Mode; return m === "sync" || m === "curator" || CATALOG.includes(m as CatalogMode) ? m : "catalogue"; } catch { return "catalogue"; } })());
-  // Roles, what was learned and the index (#142): offered where a node has them.
+  // Roles, what was learned and the index (#142): offered where a node has them, or did not say.
   const cat = createCatalog({ nodes: () => p.nodes, ask: orch });
-  const offered = createMemo(() => CATALOG.filter((m) => cat.having(m).length > 0), undefined, { equals: (a, b) => a.join() === b.join() });
+  const offered = createMemo(() => CATALOG.filter((m) => cat.offers(m)), undefined, { equals: (a, b) => a.join() === b.join() });
   const catalogMode = createMemo(() => offered().find((m) => m === wanted()) ?? null);
-  const curated = createMemo(() => cat.having("curator").length > 0);
+  const curated = createMemo(() => cat.offers("curator"));
   const mode = () => (wanted() === "sync" ? "sync" : wanted() === "curator" && curated() ? "curator" : catalogMode() ?? "catalogue");
   const [picked, setPicked] = createSignal<CatalogPick | null>(null);
   const pick = (x: CatalogPick | null) => { setPicked(x); if (x) setMode(x.mode); };

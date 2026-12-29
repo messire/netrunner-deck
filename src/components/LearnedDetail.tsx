@@ -1,7 +1,7 @@
-import { For, Show, createEffect, createSignal } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup } from "solid-js";
 import { createStore, unwrap } from "solid-js/store";
 import type { Learned, LearnedShow, LearnedStep } from "../catalog";
-import { isAway, learnedOut, stepWith } from "../catalogRules";
+import { isAway, isMoved, learnedOut, stepWith } from "../catalogRules";
 import type { Catalog } from "../catalogStore";
 import { dateOf, plain } from "../constructs";
 import { lexicon } from "../lexicon";
@@ -19,26 +19,33 @@ export default function LearnedDetail(p: { node: string; nodeName: string; id: s
   const w = () => wording.catalog;
   const show = createPart(() => `${p.node}|${p.id}`, () => orch<LearnedShow>(p.node, "learn.show", { id: p.id }), 15_000);
   const [busy, setBusy] = createSignal(false), [error, setError] = createSignal<string | null>(null), [editing, setEditing] = createSignal<LearnedShow | null>(null);
+  /** What the user reads: it stays as it was opened, a script too, and a yes is for exactly that. */
+  const [read, setRead] = createSignal<LearnedShow | undefined>();
+  createEffect(() => { const d = show.data(); if (d && !read()) setRead(d); });
+  const moved = () => { const a = read(), b = show.data(); return !!a && !!b && isMoved(a, b); };
+  const take = (d: LearnedShow) => { show.put(d); setRead(d); };
+  let alive = true;
+  onCleanup(() => { alive = false; });
   const arming = createArmed<string>();
   const run = async (work: () => Promise<void>) => {
     if (busy()) return;
     setBusy(true); setError(null);
     try { await work(); } catch (e) { setError(isConflict(e) ? w().conflict : plain(e)); void show.again(); } finally { setBusy(false); void p.cat.again(p.node, ["learned"]); }
   };
-  // An approval is of what is on the screen: the script and the revision go together.
-  const approve = (x: LearnedShow) => void run(async () => show.put(await orch<LearnedShow>(p.node, "learn.approve", { id: p.id, revision: x.item.revision })));
+  const approve = (x: LearnedShow) => void run(async () => take(await orch<LearnedShow>(p.node, "learn.approve", { id: p.id, revision: x.item.revision })));
   return (
-    <Show when={show.data()} fallback={<Lost part={show.part()} />}>{(x) => {
+    <Show when={read()} fallback={<Lost part={show.part()} />}>{(x) => {
       const b = () => x().version.body, item = () => x().item;
       return (
         <div class="cv-d" data-learned={item().id}>
           <div class="hvh"><div class="hvh-l"><div class="hvh-t"><span class="nm">{item().title}</span><Badge tone={item().state === "active" ? "success" : "neutral"}>{w().states[item().state]}</Badge></div><div class="hvh-p">{item().id} · {p.nodeName}</div></div></div>
           <div class="cv-acts">
-            <Show when={item().state === "draft" || item().state === "validated"}><Button size="compact" variant="success" disabled={busy()} title={w().approveHint} onClick={() => approve(x())}>{b().script ? w().approveScript : w().approve}</Button></Show>
-            <Button size="compact" disabled={busy() || isAway(item())} onClick={() => setEditing(structuredClone(x()))}>{w().edit}</Button>
-            <Button size="compact" variant="danger" disabled={busy()} title={w().forgetHint} confirm={w().sure} armed={arming.is("delete")} {...arming.confirm()} onClick={() => arming.press("delete", () => void run(async () => { await orch(p.node, "learn.delete", { id: p.id, revision: item().revision }); p.onGone(); }))}>{lexicon.verbs.delete}</Button>
+            <Show when={item().state === "draft" || item().state === "validated"}><Button size="compact" variant="success" disabled={busy() || moved()} title={w().approveHint} onClick={() => approve(x())}>{b().script ? w().approveScript : w().approve}</Button></Show>
+            <Button size="compact" disabled={busy() || moved() || isAway(item())} onClick={() => setEditing(structuredClone(x()))}>{w().edit}</Button>
+            <Button size="compact" variant="danger" disabled={busy() || moved()} title={w().forgetHint} confirm={w().sure} armed={arming.is("delete")} {...arming.confirm()} onClick={() => arming.press("delete", () => void run(async () => { await orch(p.node, "learn.delete", { id: p.id, revision: item().revision }); if (alive) p.onGone(); }))}>{lexicon.verbs.delete}</Button>
           </div>
           <Show when={error()}>{(e) => <Notice tone="danger"><span role="alert">{e()}</span></Notice>}</Show>
+          <Show when={moved()}><Notice tone="warning"><p role="alert">{w().movedOn}</p><Button size="compact" onClick={() => setRead(show.data())}>{w().readAgain}</Button></Notice></Show>
           <Lost part={show.part()} />
           <p class="ct-text">{w().version(x().version.n)} · <OriginText o={x().version.origin} onTask={p.onTask} /> · {dateOf(x().version.at_ms)}</p>
           <Show when={x().version.note}>{(t) => <p class="ct-text">{w().because(t())}</p>}</Show>
@@ -52,7 +59,7 @@ export default function LearnedDetail(p: { node: string; nodeName: string; id: s
           <dl class="ct-facts"><Fact k={w().scope}>{b().scope ?? w().everywhere}</Fact><Show when={b().versions.length}><Fact k={w().forVersions}>{b().versions.join(", ")}</Fact></Show></dl>
           <Sect title={w().tried}><Show when={x().tried.length} fallback={<p class="ct-text">{w().triedNone}</p>}><ul class="ct-log"><For each={x().tried}>{(t) => <li>{w().cases[t.case]} <Badge size="compact" tone={t.ok ? "success" : "danger"}>{t.ok ? w().wentWell : w().wentWrong}</Badge><p class="micro">{t.seen}</p></li>}</For></ul></Show></Sect>
           <Sect title={w().uses}><Uses uses={item().uses} onTask={p.onTask} /></Sect>
-          <Show when={editing()} keyed>{(of) => <LearnedForm node={p.node} of={of} onClose={() => setEditing(null)} onDone={(d) => { setEditing(null); show.put(d); void p.cat.again(p.node, ["learned"]); }} />}</Show>
+          <Show when={editing()} keyed>{(of) => <LearnedForm node={p.node} of={of} onClose={() => setEditing(null)} onDone={(d) => { setEditing(null); take(d); void p.cat.again(p.node, ["learned"]); }} />}</Show>
         </div>
       );
     }}</Show>

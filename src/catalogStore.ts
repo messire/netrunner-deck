@@ -37,6 +37,8 @@ export function createCatalog(p: { nodes: () => { id: string; name: string }[]; 
   onCleanup(() => { clearInterval(timer); newest.clear(); });
   /** The nodes that have a part; one that has not is not there at all. */
   const having = (part: CatalogPart) => nodes().filter((x) => dataOf<unknown>(x[part]) !== undefined);
-  return { nodes, having, again };
+  /** Is there something to show of a part: what a node has of it, or why it did not say. */
+  const offers = (part: CatalogPart) => nodes().some((x) => x[part].is === "here" || x[part].is === "lost");
+  return { nodes, having, offers, again };
 }
 export type Catalog = ReturnType<typeof createCatalog>;

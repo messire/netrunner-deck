@@ -2884,6 +2884,15 @@
  "wording.catalog.takeBack": "TAKE BACK",
  "wording.catalog.sure": "SURE?",
  "wording.catalog.editOld": "Only the version in use can be changed.",
+ "wording.catalog.copyOld": "Only the version in use can be copied or handed out.",
+ "wording.catalog.movedOn": "It changed since you opened it. This is what you read, not what it is now.",
+ "wording.catalog.readAgain": "READ IT AGAIN",
+ "wording.catalog.firstOnes#0": "the first 2; more words find less",
+ "wording.catalog.firstOnes#1": "the first 1; more words find less",
+ "wording.catalog.firstOnes#2": "the first x; more words find less",
+ "wording.catalog.firstOnes#3": "the first true; more words find less",
+ "wording.catalog.firstOnes#4": "the first false; more words find less",
+ "wording.catalog.firstOnes#5": "the first 0; more words find less",
  "wording.catalog.conflict": "It changed meanwhile, so nothing was done. This is how it is now.",
  "wording.catalog.conflictForm": "It changed since you opened it. What you wrote stays here: copy it, close this and open it again.",
  "wording.catalog.taken": "That short name is taken.",
@@ -3026,7 +3035,7 @@
  "wording.catalog.cases.looks_alike": "one that only looks like it",
  "wording.catalog.cases.wrong_version": "another version",
  "wording.catalog.needsSign": "It needs a sign to be known by.",
- "wording.catalog.stepsHint": "A command you change was never seen to work, and is marked so.",
+ "wording.catalog.stepsHint": "A command you change, or the words of a step without one, was never seen to work, and is marked so.",
  "wording.catalog.stepText": "what to do",
  "wording.catalog.stepCommand": "command",
  "wording.catalog.removeStep#0": "remove step 2",
@@ -3131,5 +3140,6 @@
  "wording.curator.back#3": "BACK TO VERSION true",
  "wording.curator.back#4": "BACK TO VERSION false",
  "wording.curator.back#5": "BACK TO VERSION 0",
- "wording.curator.notInUse": "not in use now"
+ "wording.curator.notInUse": "not in use now",
+ "wording.curator.inPart": "used in part of the gigs"
 }
