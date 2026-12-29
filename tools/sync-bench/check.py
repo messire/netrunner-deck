@@ -880,8 +880,12 @@ def fates(b, build):
     check("one that waits for the turn is with claude", wait("next", "begun", False, 4), fate("next"))
     check("and is taken after it", wait("next", "taken", True), fate("next"))
     check("one that never came is not known", fate("never") == {"state": "unknown", "written": False}, fate("never"))
+    # (Its host leaves with the server; a pane that is restored starts the next
+    # one with the same conversation.)
+    session = next(a for a in b.call("deck.agent.list")["result"]["agents"] if a["pane_id"] == pane)["session_id"]
     b.stop(b.server)
     b.start_server()
+    b.start_agent(pane, "--resume", session)
     link()
     check("a new server finds it in the conversation", (fate("told") or {}).get("written") is True, fate("told"))
     old = Host(b, "check:older", OLDER)
