@@ -1328,6 +1328,31 @@ fn an_interrupt_does_not_overtake_the_message_it_is_for() {
         lock(&deck.server.held).remove(send);
         assert_eq!((others, before), (1, 1), "it would come before the message");
         until("the interrupt", || (interrupts() == 2).then_some(()));
+        // What is sent after it does not delay it, and is not hit by it.
+        until("sent", || lock(&deck.node.sending).is_empty().then_some(()));
+        let from = lock(&deck.server.calls).len();
+        lock(&deck.server.held).insert(send);
+        threads.spawn(|| deck.node.command("w1:p2", "send", json!({ "text": "A" })));
+        until("sent", || {
+            (deck.server.called(send).len() == 2).then_some(())
+        });
+        threads.spawn(|| deck.node.command("w1:p2", "interrupt", json!({})));
+        until("pressed", || {
+            (lock(&deck.node.sending).len() == 2).then_some(())
+        });
+        threads.spawn(|| deck.node.command("w1:p2", "send", json!({ "text": "B" })));
+        until("sent too", || {
+            (lock(&deck.node.sending).len() == 3).then_some(())
+        });
+        a_while();
+        lock(&deck.server.held).remove(send);
+        until("all", || lock(&deck.node.sending).is_empty().then_some(()));
+        let calls = lock(&deck.server.calls)[from..].to_vec();
+        let ours = calls.iter().filter(|(m, _)| m == send || m == interrupt);
+        let order: Vec<&str> = ours
+            .map(|(m, params)| params["text"].as_str().unwrap_or(m))
+            .collect();
+        assert_eq!(order, ["A", interrupt, "B"]);
 
         // A turn runs: it is for that one, and goes at once.
         lock(&deck.server.held).insert(send);
@@ -1338,12 +1363,12 @@ fn an_interrupt_does_not_overtake_the_message_it_is_for() {
                 .command("w1:p2", "send", json!({ "text": "more" }))
         });
         until("sent", || {
-            (deck.server.called(send).len() == 2).then_some(())
+            (deck.server.called(send).len() == 4).then_some(())
         });
         deck.node.command("w1:p2", "interrupt", json!({}));
         let at_once = interrupts();
         lock(&deck.server.held).remove(send);
-        assert_eq!(at_once, 3);
+        assert_eq!(at_once, 4);
     });
 }
 

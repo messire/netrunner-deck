@@ -7,7 +7,7 @@ Status: **Accepted with amendment** (2026-11-03). Предложено 2026-10-2
 
 Область действия сегодня: только панели Herdr (терминальный вид TERM). Панели deck-server — чаты
 без терминала ([ADR 0003](0003-headless-claude.md), [ADR 0004](0004-chat-only-panes-and-accounts.md)).
-Поля `cursor`/`alternate_screen` и событие `pane.output_changed` — расширения форка `herdr-punk`;
+Поля `cursor`/`alternate_screen` и событие `pane.output_changed` — расширения форка Herdr, из которого взят deck-server (`server/NOTICE`);
 на upstream Herdr Deck работает без них (оценка курсора, поллинг).
 
 ## Поправка 2026-11-03
@@ -55,7 +55,7 @@ recent`, из которых вырезано поле ввода CLI (закр�
    гарантирует хвостовую доставку).
 
 
-Пути к форку Herdr ниже — относительно `/home/claude/herdr-fork/herdr` (ветка `feat/accounts-sidebar-section`, HEAD с `src/app/output_events.rs`). Пути Deck — относительно корня репозитория. Всё, что не удалось установить по коду, помечено «не установлено».
+Пути к форку Herdr ниже — относительно корня форка (ветка `feat/accounts-sidebar-section`, HEAD с `src/app/output_events.rs`). Пути Deck — относительно корня репозитория. Всё, что не удалось установить по коду, помечено «не установлено».
 
 ## Контекст
 

@@ -671,7 +671,7 @@ const fake = (() => {
       // A fresh pull with PR links and a long title, and an older "already up to date" one.
       case "uplink_list": case "uplink_seen": case "uplink_remove": return { updates: [
         { id: "u2", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "af81b7e", to: "c41d09a", at_ms: Date.now() - 300_000, seen: cmd !== "uplink_list" ? true : false, server: "deck-server/try", commits: [
-          { sha: "c41d09a1", title: "feat(ui): archive and harness on the session tree's shapes, one column grid for every level, stable widths while deleting", pr: 214, url: "https://example.invalid/pull/214", author: "khagen", at_ms: Date.now() - 900_000 },
+          { sha: "c41d09a1", title: "feat(ui): archive and harness on the session tree's shapes, one column grid for every level, stable widths while deleting", pr: 214, url: "https://example.invalid/pull/214", author: "octo", at_ms: Date.now() - 900_000 },
           { sha: "b77e2c03", title: "fix(server): pulls run outside Deck are logged from the reflog", pr: null, url: null, author: "someone-with-a-very-long-name", at_ms: Date.now() - 3600_000 },
         ] },
         { id: "u1", repo: "netrunner-deck", path: "C:/Workspace/netrunner-deck", branch: "main", from: "1db958d", to: "2ab34cd", at_ms: Date.now() - 86400_000, commits: [], seen: true, server: "deck-server/try" }] };
