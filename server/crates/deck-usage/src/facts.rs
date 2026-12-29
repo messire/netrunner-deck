@@ -1,0 +1,190 @@
+//! What a server knows and no transcript says: who sent a message, which
+//! process ran on which account, what that process said it spent, and which
+//! conversations came from another node. Each server writes its own files;
+//! every one reads them all.
+
+use std::collections::{BTreeMap, HashMap};
+
+use serde::{Deserialize, Serialize};
+
+use crate::figures::Usages;
+use crate::record::{Record, Who};
+
+/// A message the server passed on to a conversation.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Origin {
+    pub msg: String,
+    pub sess: String,
+    pub at: u64,
+    #[serde(flatten)]
+    pub who: Who,
+    /// The conversation reviews somebody's work.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub review: bool,
+}
+
+/// A `claude` that was started: `<session>/<host epoch>/<start>`, or a run
+/// without a session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Proc {
+    pub key: String,
+    pub sess: Option<String>,
+    pub at: u64,
+    #[serde(flatten)]
+    pub who: Who,
+    /// Its totals begin with these; `None`: not known.
+    pub base: Option<Usages>,
+    /// That is proven for this kind of start.
+    pub settled: bool,
+}
+
+/// What it said it had spent when a turn was over; it only grows.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Total {
+    pub key: String,
+    /// The number of the event: a replay has the same.
+    pub seq: u64,
+    pub at: u64,
+    pub usage: Usages,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ms: Option<u64>,
+    /// It had subagents, whose calls its stream does not tell.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub sub: bool,
+}
+
+/// A conversation that came from another node.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Import {
+    pub sess: String,
+    /// The last row it came with, and that row's time over there.
+    pub last: Option<String>,
+    pub last_at: u64,
+    pub at: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Line {
+    Call(Box<Record>),
+    Origin(Origin),
+    Proc(Proc),
+    Total(Total),
+    Import(Import),
+}
+
+#[derive(Debug, Default)]
+pub struct Facts {
+    origins: HashMap<String, Origin>,
+    /// By session, as they were sent.
+    sent: HashMap<String, Vec<(u64, String)>>,
+    /// What each conversation works on right now, as far as it said so.
+    current: HashMap<String, String>,
+    pub procs: BTreeMap<String, Proc>,
+    started: HashMap<String, Vec<(u64, String)>>,
+    pub totals: HashMap<String, Vec<Total>>,
+    imports: HashMap<String, Import>,
+    /// By day.
+    pub calls: BTreeMap<String, Vec<Record>>,
+    pub bad: u64,
+}
+
+fn put(list: &mut Vec<(u64, String)>, at: u64, id: &str) {
+    if !list.iter().any(|(_, i)| i == id) {
+        let to = list.partition_point(|(a, _)| *a <= at);
+        list.insert(to, (at, id.to_string()));
+    }
+}
+
+fn before(list: Option<&Vec<(u64, String)>>, at: u64) -> Option<&str> {
+    let list = list?;
+    let n = list.partition_point(|(a, _)| *a <= at);
+    Some(&list.get(n.checked_sub(1)?)?.1)
+}
+
+impl Facts {
+    pub fn take(&mut self, line: Line) {
+        match line {
+            Line::Call(r) => self.calls.entry(crate::day_of(r.at)).or_default().push(*r),
+            Line::Origin(o) => {
+                put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
+                self.origins.entry(o.msg.clone()).or_insert(o);
+            }
+            Line::Proc(p) => {
+                if let (Some(sess), false) = (&p.sess, self.procs.contains_key(&p.key)) {
+                    put(self.started.entry(sess.clone()).or_default(), p.at, &p.key);
+                }
+                self.procs.entry(p.key.clone()).or_insert(p);
+            }
+            Line::Total(t) => {
+                let list = self.totals.entry(t.key.clone()).or_default();
+                match list.iter_mut().find(|o| o.seq == t.seq) {
+                    Some(old) if old.at <= t.at => {}
+                    Some(old) => *old = t,
+                    None => {
+                        let to = list.partition_point(|o| o.seq < t.seq);
+                        list.insert(to, t);
+                    }
+                }
+            }
+            Line::Import(i) => {
+                let old = self.imports.entry(i.sess.clone()).or_default();
+                if i.at >= old.at {
+                    *old = i;
+                }
+            }
+        }
+    }
+
+    pub fn origin(&self, msg: &str) -> Option<&Origin> {
+        self.origins.get(msg)
+    }
+
+    /// The last message this conversation was sent until `at`.
+    pub fn sent_before(&self, sess: &str, at: u64) -> Option<&Origin> {
+        self.origins.get(before(self.sent.get(sess), at)?)
+    }
+
+    /// `sess` took this message in: from now on it works on that.
+    pub fn taken(&mut self, sess: &str, msg: &str) {
+        if self.origins.contains_key(msg) {
+            self.current.insert(sess.to_string(), msg.to_string());
+        }
+    }
+
+    /// What `sess` works on.
+    pub fn works_on(&self, sess: &str) -> Option<&Origin> {
+        let now = self.current.get(sess).and_then(|m| self.origins.get(m));
+        now.or_else(|| self.sent_before(sess, u64::MAX))
+    }
+
+    /// The process of `sess` a call at `at` came from.
+    pub fn proc_at(&self, sess: &str, at: u64) -> Option<&Proc> {
+        self.procs.get(before(self.started.get(sess), at)?)
+    }
+
+    /// When the process after `proc` started on its conversation.
+    pub fn next_start(&self, proc: &Proc) -> Option<u64> {
+        let list = self.started.get(proc.sess.as_ref()?)?;
+        list.iter().map(|(at, _)| *at).find(|at| *at > proc.at)
+    }
+
+    /// Since when `sess` is Deck's; `None`: nothing says it is.
+    pub fn since(&self, sess: &str) -> Option<u64> {
+        let first = |l: Option<&Vec<(u64, String)>>| l?.first().map(|(at, _)| *at);
+        let (sent, started) = (first(self.sent.get(sess)), first(self.started.get(sess)));
+        sent.into_iter().chain(started).min()
+    }
+
+    pub fn import(&self, sess: &str) -> Option<&Import> {
+        self.imports.get(sess)
+    }
+
+    pub fn has_process(&self, sess: &str) -> bool {
+        self.started.contains_key(sess)
+    }
+}

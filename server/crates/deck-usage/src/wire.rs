@@ -6,7 +6,8 @@
 //! * `deck.usage.detail {from, to, where?, by, sort?, cursor?, limit?}` → [`Detail`]
 //! * `deck.usage.calls {from, to, where?, cursor?, limit?}` → [`Calls`]
 //!
-//! Times are unix ms of the node's clock, money is in millionths of a USD.
+//! Times are unix ms of the node's clock; those of a request are full quarters
+//! of an hour (every zone's midnight is). Money is in millionths of a USD.
 
 use std::collections::BTreeMap;
 
@@ -183,6 +184,7 @@ pub struct Where {
     pub mark: Option<String>,
     pub task: Option<String>,
     pub session: Option<String>,
+    /// `main`: the conversation itself.
     pub agent: Option<String>,
 }
 
