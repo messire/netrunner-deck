@@ -287,7 +287,8 @@ function wordsOfFile(given, env, root) {
   const chosen = given ?? (env.DECK_NEUTRAL_WORDS || null);
   const file = resolve(chosen ?? join(homedir(), ".config", "netrunner-deck", "neutral-words.txt"));
   if (!existsSync(file)) { if (chosen) throw new Stop("the list of private names cannot be read"); return null; }
-  const inside = relative(realpathSync(root), realpathSync(file));
+  // `native`: on Windows only that one turns a short name (RUNNER~1) into the long one git tells.
+  const inside = relative(realpathSync.native(root), realpathSync.native(file));
   if (!inside.startsWith("..") && !isAbsolute(inside)) throw new Stop("the list of private names lies inside the repository; move it out");
   try { return readWords(readFileSync(file, "utf8")); } catch { throw new Stop("the list of private names cannot be read"); }
 }
