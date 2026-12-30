@@ -48,6 +48,7 @@ end earlier, at some 3000, with the system's terminals (`kernel.pty.max`).
 
 The rest of what only a real server shows (requests, inboxes, a claude that restarts, workers, the tree):
 `tools/sync-bench/check.py path/to/deck-server [case]`, a few minutes. Without a case all run beside each other.
+As root also `full_disk`: the folder of the server on a small tmpfs that is filled.
 
 ## The first update of an older server (#160)
 

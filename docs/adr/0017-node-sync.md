@@ -461,6 +461,12 @@ lists; a request that three reads did not find is looked for only when its chat 
 chats that are not on screen: sign-in requests, notes, models, commands, and what happened while Deck was away. A stock Herdr has no chats at all,
 only its tree. No mass replay in any combination. Update order: any; servers first is better, but on Windows Deck first ("The first update").
 
+*The limit: old pages of a long chat over a slow link.* `deck.transcript.read` of such a server knows where to begin but not where to end: a page brings all
+that comes after it too, up to 4 MB, and the old bridge sends that as one line. At 100 KB/s, 190 ms and 1% loss (measured, one run): the newest 512 KB in 5 s; from 1 MB
+before the end 11 s; the first older page, as Deck asks for it (from 1.5 MB), 17 s; from 2.5 MB 28 s; 4 MB 45 s. Deck waits 15 s, so what is further back than about
+1.3 MB does not come over such a link: the chat says that the read timed out, what is there stays, and it is no lost link. Smaller steps would gain one page
+and make each one dearer on a quick link, so there are none. A connection that really gets some 400 KB/s has all pages in time (reckoned: 4 MB in 11 s). An update of the server ends it: `deck.transcript.page`.
+
 *Rolling back.* Deck: install the older version; it does not look at the copy, and the old methods stay. A server: `deck-server update` to the older
 version (or UPDATES), which makes the bots ready for it first ([constructs.md](../constructs.md)). Conversations, tabs and the journal of workers stay. What
 is lost depends on the system and on how old the older version is:
