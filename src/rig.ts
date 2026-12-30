@@ -5,7 +5,7 @@
  * started again; Deck only shows that.
  */
 import { wording } from "./lexicon/copy";
-import type { BotsLeft, NodeUpdate } from "./updates";
+import type { BotsLeft, NodeUpdate, Postponed } from "./updates";
 
 export interface RigInfo {
   version: string;
@@ -20,7 +20,12 @@ export interface RigInfo {
   update?: NodeUpdate;
 }
 
-export type RigPhase = { state: "rebooting" } | { state: "restored"; bots?: BotsLeft | null } | { state: "failed"; error: string };
+export type RigPhase = { state: "rebooting" } | { state: "restored"; bots?: BotsLeft | null } | { state: "failed"; error: string } | { state: "postponed"; by: Postponed };
+
+/** The update was not begun: the server would lose something by it, or nobody can tell (`update_guard.rs`). Nothing changed there. */
+export class UpdatePostponed extends Error {
+  constructor(readonly by: Postponed) { super("postponed"); }
+}
 
 /** Pure. The harness on that machine is newer than what its sessions run. */
 export const needsReboot = (i: RigInfo | undefined) => !!i?.can_restart && !!i.restart_pending;
@@ -45,7 +50,9 @@ export const rebootNote = (os: string | undefined) => (os === "windows"
  * server that went said of them.
  */
 export async function rebootRig(call: (method: string) => Promise<RigInfo>, wait: (ms: number) => Promise<void>, tries = 80, method = "deck.server.restart"): Promise<RigInfo & { bots?: BotsLeft | null }> {
-  const { started_ms: before } = await call(method);
+  const first: RigInfo & { postponed?: Postponed } = await call(method);
+  if (first.postponed) throw new UpdatePostponed(first.postponed);
+  const before = first.started_ms;
   let bots: BotsLeft | null = null;
   for (let i = 0; i < tries; i++) {
     await wait(1500);

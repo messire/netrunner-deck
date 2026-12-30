@@ -24,7 +24,7 @@ import { agentOf, nodes } from "./nodeStore";
 import { NotConfirmed, laneFault, markOfNode, polled, type LaneInfo } from "./node";
 import KeyBar from "./components/KeyBar";
 import { RebootDialog, Warn, type Rigs } from "./components/RigControl";
-import { installOnRig, needsReboot, rebootRig, type RigInfo, type RigPhase } from "./rig";
+import { installOnRig, needsReboot, rebootRig, UpdatePostponed, type RigInfo, type RigPhase } from "./rig";
 import { loadChannel, needsChannel, nodeOffer, saveChannel, type Channel, type DeckUpdate } from "./updates";
 import type { Updates } from "./components/Updates";
 import { buildLine } from "./build";
@@ -1386,8 +1386,9 @@ export default function App() {
       installOnRig((m) => api.machine<RigInfo>(id, m), sleep)
         // What is to be told of the bots stays until the next look.
         .then(async ({ bots, ...i }) => { setRigInfo((s) => ({ ...s, [id]: i })); setUpd(id, { state: "restored", bots }); await sleep(6000); if (!bots && updPhase()[id]?.state === "restored") setUpd(id); })
-        .catch((e) => setUpd(id, { state: "failed", error: String(e).replace(/^Error: /, "") }));
+        .catch((e) => setUpd(id, e instanceof UpdatePostponed ? { state: "postponed", by: e.by } : { state: "failed", error: String(e).replace(/^Error: /, "") }));
     },
+    chatName: (id, pane) => paneName(fullIndex(), tagId(id, pane)) || pane,
     check: checkAll,
     checking,
   };

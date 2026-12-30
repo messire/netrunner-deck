@@ -71,7 +71,9 @@ Deck (Tauri: Rust + Solid)
   скачивает, проверяет SHA-256 и передаёт панели новому процессу без остановки
   (`server.live_handoff`; на Windows — перезапуск). `deck-server update` просит о том же работающий
   сервер, поэтому сессия, из которой его вызвали, может закрыться раньше. Локальные сборки не
-  обновляются. Порядок обновления узлов, проверка и откат: [constructs.md](constructs.md#updating-a-node-and-going-back).
+  обновляются. Перед `install` Deck и новый `deck-server update` спрашивают старый сервер, не потеряет ли
+  он очередь, открытые вопросы и ходы (`deck_accounts::update_guard`); если потеряет или не ответил,
+  обновление откладывается ([ADR 0017](adr/0017-node-sync.md), "The first update"). Порядок обновления узлов, проверка и откат: [constructs.md](constructs.md#updating-a-node-and-going-back).
 - Каждая панель — `deck-server agent` (хост, `server/src/deck_server/agent_host.rs`): запускает
   `claude -p` на stream-json control protocol и ретранслирует его на сервер. Хост добавляет
   `--append-system-prompt` с коротким описанием среды и убирает из окружения `claude`

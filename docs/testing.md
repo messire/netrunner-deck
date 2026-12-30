@@ -23,6 +23,8 @@ is kept in the git folder for all worktrees and used again only for the same fil
 **OPEN** is what the checks do not show; say it when you hand over:
 
 - `tools/sync-bench`: for the node protocol and what lives through a cut or a restart (ADR 0017). Started by hand, on Linux as root or in WSL, with ip and sshd.
+- `tools/sync-bench/first_update.py`: the first update of an older deck-server, with a real old binary (#160). Started by hand, on Linux; Windows' own part (pipes, the
+  installer) is shown by nothing.
 - `tools/orch-check`: the orchestra as a whole on made-up providers (#143), a line for each criterion. With `--server` it starts and kills servers of its own.
 - `tools/usage-scenarios`: what fixed pieces of work cost, before and after a saving (ADR 0019). Started by hand, on Linux or in WSL.
 - What in `server/src` has no test: see below.

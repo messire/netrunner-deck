@@ -476,7 +476,7 @@ const fake = (() => {
         return null;
       }
       case "notify": console.info("[notify]", args.title, "—", args.body); return null;
-      // `?update=1` in the browser shows update offers; PREVIEW has a newer one, and STABLE then goes back.
+      // `?update=1` in the browser (or `postponed`) shows update offers; PREVIEW has a newer one, and STABLE then goes back.
       case "update_check": {
         if (!new URLSearchParams(location.search).has("update")) return null;
         return args.preview ? { version: "9.10.0-preview.1", older: false } : { version: "9.9.9", older: false };
@@ -592,6 +592,8 @@ const fake = (() => {
             return invoke("machine_call", { ...args, method: "deck.server.info" });
           }
           case "deck.server.update.install": {
+            // `?update=postponed`: an older server that would lose what waits there.
+            if (new URLSearchParams(location.search).get("update") === "postponed") return { postponed: { why: "stops", turns: ["w1:p1"], holds: ["w1:p2"], away: [], error: null } };
             const u = (window as any).__deckUpd; const before = u.started;
             u.release = u.channel === "preview" ? "9.10.0-preview.1" : "9.9.9"; u.until = Date.now() + 3000; u.started = u.until;
             return { started_ms: before };

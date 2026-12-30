@@ -48,3 +48,14 @@ end earlier, at some 3000, with the system's terminals (`kernel.pty.max`).
 
 The rest of what only a real server shows (requests, inboxes, a claude that restarts, workers, the tree):
 `tools/sync-bench/check.py path/to/deck-server [case]`, a few minutes. Without a case all run beside each other.
+
+## The first update of an older server (#160)
+
+    git worktree add --detach /tmp/old 1e8acd6
+    (cd /tmp/old/server && HERDR_BUILD_COMMIT=old cargo build --bin deck-server)
+    (cd server && HERDR_BUILD_COMMIT=new cargo build --bin deck-server)
+    tools/sync-bench/first_update.py /tmp/old/server/target/debug/deck-server server/target/debug/deck-server [case]
+
+No root. `live_*`: the old server hands over, with a queue, a question and a running turn, under a storm of messages, at rest. `fails`:
+a wrong checksum, a build that never is ready, then a good one. `stops_*`: a server that stops, as on Windows (`ping` says so, the rest is the old server's
+own answer): busy, a message during the look, at rest and by hand. `loses`: what a plain stop of the old one loses. `unknown`: no answer, a host without a link.

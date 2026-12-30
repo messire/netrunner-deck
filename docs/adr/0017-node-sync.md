@@ -458,7 +458,7 @@ time, for chats that say they have open requests, until it has read them (a HOLD
 during a long read. A read ends after 15 s of silence or after 10 minutes. One that broke or ran out is tried again after a growing pause, up to 16
 lists; a request that three reads did not find is looked for only when its chat is opened. Deck says that the node is older and what is missing for
 chats that are not on screen: sign-in requests, notes, models, commands, and what happened while Deck was away. A stock Herdr has no chats at all,
-only its tree. No mass replay in any combination. Update order: any; servers first is better.
+only its tree. No mass replay in any combination. Update order: any; servers first is better, but on Windows Deck first ("The first update").
 
 *Rolling back.* Deck: install the older version; it does not look at the copy, and the old methods stay. A server: `deck-server update` to the older
 version (or UPDATES), which makes the bots ready for it first ([constructs.md](../constructs.md)). Conversations, tabs and the journal of workers stay. What
@@ -470,12 +470,55 @@ is lost depends on the system and on how old the older version is:
   stop, so after a kill, or under an older version, the chat asks again. An older version tells the mode again only with the agent's next turn; until then the
   chat shows none. Its own hosts save a command without them, so there both are lost at the next stop.
 * A version that does not know the files a host leaves loses, at that stop, the messages that `claude` had not taken, open questions and running turns,
-  as it does at each stop of its own. The files stay, and a server of this version that runs there later delivers their messages: look through the
-  queues before going back.
+  as it does at each stop of its own. The files stay, and a server of this version that runs there later delivers their messages, however old they are.
+  **So a message can be delivered twice**: left in a file, sent again by hand to the older version, and delivered from the file after the next update.
+  Before that update look at the files beside the server's socket, `<socket>.left-<pane>`: they are JSON. Only a person can tell whether a message was
+  sent again; such a file is moved away by hand, and nothing does it by itself.
 * Older releases do not tell a busy MAIN of each worker's turn. That is so without a rollback too; `deck-server work result` has the results.
 
-So: let running turns end, answer the open questions, then go back. The same holds for the first update from such a version to this
-one, as the old server is the one that stops.
+So: let running turns end, answer the open questions, then go back. UPDATES and `deck-server update` do not begin a way back that stops the server
+while something is open ("The first update", below). They know it by the release's version; older code under a newer version (Preview) is not noticed.
+
+## The first update (#160)
+
+What a server does with waiting messages, open questions and running turns when it goes is in its own code. One from before this ADR (up to
+0.26.0-preview.16) and 0.26.0-preview.17, which came before the files of a stop, cannot be changed any more. So whoever asks a server to update asks it
+first (`server/crates/deck-accounts/src/update_guard.rs`; Deck in `src-tauri/src/machine.rs`, `deck-server update` of the new build, the installer on
+Windows by `deck-server update --check`), and goes by what it says, not by its version:
+
+| The running server | Known by | Update |
+|---|---|---|
+| hands its panes over alive (Linux, macOS; old ones too) | `live_handoff` in the reply to `ping` | begins; hosts, queues, questions and turns stay. Not while a host is not linked: orders for it are only in the server's memory |
+| stops, and its hosts leave what they have | it knows `deck.agent.left` (since 0.26.0-preview.18) | begins; it takes no orders meanwhile |
+| the same, and the release is an older one | `older` in its offer | begins only when nothing is open |
+| stops and hands nothing over (Windows, up to 0.26.0-preview.17) | `unknown method deck.agent.left` | **never begins from here** |
+| did not answer, or something else | | does not begin |
+
+A postponed update changes nothing: the server goes on, its queues stay, and UPDATES names what is open and the steps. Trying again is always safe.
+
+*Why an old server that stops is not updated when it is idle either.* Between the look and its end it downloads (up to 5 minutes), lets bots finish (up
+to a minute) and takes messages all the time; no request keeps them out or calls the update off. A person can see to it that nobody writes. An old server
+also cannot say how many messages wait, only that a turn runs, and nothing of a "continue" that is due after a failure or an account switch.
+
+*By hand*, for such a server:
+
+1. Let the turns end and answer the open questions; UPDATES and `deck-server update` list the chats.
+2. Let nobody write there: close every other Deck, pause the bots.
+3. On its machine, each after the one before said that it is done: `deck-server stop`, `deck-server update`, `deck-server start` (Windows:
+   `%LOCALAPPDATA%\deck-server\bin`). With no server running `update` only changes the binary. Or stop it and run the new installer.
+
+A message sent between 1 and the stop is lost with the old server. If in doubt look for it in the chat before you send it again: one that `claude` had
+taken is there, and would be done twice.
+
+*When it fails.* A download, a checksum or a build that does not start change nothing. If a live handover fails the old server goes on with all it has;
+the new binary is in place, and the next try loads it again. The hosts link to the old server again first: a try before that is postponed. After a
+failure by hand the old binary is still there (Windows: `deck-server.old.exe`), and `deck-server start` starts what is in place.
+
+*What nobody can prevent.* An older Deck, or `deck-server update` typed on the older binary, asks nothing. So on Windows update Deck first, and the server
+from it. Builds from before the channels (ADR 0008) install updates by themselves; `{"enabled": false}` in the `update.json` of such a node stops that.
+A REBOOT of an old Windows server loses the same: Deck says that running turns are cut. In a live handover a message can still be lost if the old
+process ends between taking it and writing it to the host. The case `live_storm` of `tools/sync-bench/first_update.py` looks for that
+and has not met it in 4 runs with some 1300 messages each.
 
 ## Not chosen
 

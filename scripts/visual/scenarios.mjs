@@ -2,7 +2,7 @@
  * Visual-regression scenarios for the browser stand-in (see README.md).
  *
  * A scenario: { name, query?, storage?, load?, steps?, expect? }
- *   query    appended to the base URL, e.g. "?xfer=1" (src/tauri.ts reads ?signin ?servers=0|down|legacy ?remote=1 ?xfer=1 ?update=1 ?rig=old ?orchestra=1|states|big|reports)
+ *   query    appended to the base URL, e.g. "?xfer=1" (src/tauri.ts reads ?signin ?servers=0|down|legacy ?remote=1 ?xfer=1 ?update=1|postponed ?rig=old ?orchestra=1|states|big|reports)
  *   storage  localStorage seeded before the app's first script runs (every scenario starts with an empty storage)
  *   load     fake ms to run after navigation (default 2500)
  *   steps    in order; each step is followed by `settle` fake ms (default 600, or `wait` for a pure wait):
@@ -157,6 +157,7 @@ export const scenarios = [
   { name: "prefs-rig-control-old", expect: ".prefs", query: "?rig=old", steps: prefsSection("RIG CONTROL") },
   { name: "prefs-updates", expect: ".prefs", steps: prefsSection("UPDATES") },
   { name: "prefs-updates-offers", expect: ".prefs", query: "?update=1", steps: prefsSection("UPDATES") },
+  { name: "prefs-updates-postponed", expect: '.prefs .rig-st:has-text("POSTPONED")', query: "?update=postponed", steps: [...prefsSection("UPDATES"), { click: '.prefs button[aria-label^="UPDATE deck"]' }, { click: '.prefs button[aria-label^="UPDATE deck"]' }] },
   // DECK CONFIG › OPTICS (#22): theme, colour mode, lexicon. The stored mode Netrunner lacks shows its
   // fallback line; an id this Deck does not know shows the default family's; arrows pick in a group.
   { name: "prefs-appearance", expect: ".prefs .ui-choice", steps: prefsSection("OPTICS") },
