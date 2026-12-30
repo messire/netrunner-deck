@@ -113,6 +113,8 @@ describe("derived labels", () => {
     expect(wording.rig.reboot(2)).toBe("REBOOT NODES");
     expect(wording.transfer.done({ move: true, name: "atlas", from: "a", to: "b", path: "~/atlas", branches: 1, runs: 2 }))
       .toBe("Moved atlas to b (~/atlas): 1 branch, 2 runs, opened there; removed from a.");
+    expect(wording.transfer.done({ move: true, name: "atlas", from: "a", to: "b", path: "~/atlas", branches: 1, runs: 2, left: "it changed" }))
+      .toBe("Copied atlas to b (~/atlas): 1 branch, 2 runs, opened there. a was not emptied: it changed");
   });
 });
 

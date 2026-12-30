@@ -652,7 +652,7 @@ pub mod fake {
     }
 
     /// Answers a request as its params say: `bytes` of text, `hang`, or
-    /// `lines` and then nothing.
+    /// `lines` and then nothing. `/quiet` never says anything.
     struct Server {
         /// The whole request must be here by then, as at a real server.
         until: Instant,
@@ -672,7 +672,7 @@ pub mod fake {
             count(&CAME, &self.1, 1);
             let v: Value = serde_json::from_slice(&self.0.request).unwrap();
             let params = &v["params"];
-            if params["hang"] == true {
+            if params["hang"] == true || self.1 == "/quiet" {
                 return Ok(buf.len());
             }
             let Some(mut reply) = self.0.reply.take() else {

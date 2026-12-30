@@ -205,15 +205,21 @@ fn worktree_lists_are_read() {
         vec![
             Worktree {
                 path: "/r".into(),
-                branch: Some("main".into())
+                branch: Some("main".into()),
+                head: Some("abc".into()),
+                bare: false,
             },
             Worktree {
                 path: "/wt/feat".into(),
-                branch: Some("feat/x".into())
+                branch: Some("feat/x".into()),
+                head: Some("def".into()),
+                bare: false,
             },
             Worktree {
                 path: "/wt/d".into(),
-                branch: None
+                branch: None,
+                head: Some("123".into()),
+                bare: false,
             },
         ]
     );
@@ -534,6 +540,30 @@ fn personal_harness_items_copy_with_a_conflict_choice() {
     let _ = std::fs::remove_dir_all(&dst_root);
 }
 
+/// A link inside a skill does not travel: the export says which item is not whole.
+#[cfg(unix)]
+#[test]
+fn a_harness_item_with_a_link_inside_is_told() {
+    let root = temp("hlink");
+    let t = Transfer::new(places(&root));
+    let skills = root.join(".claude/skills");
+    for name in ["whole", "linked"] {
+        std::fs::create_dir_all(skills.join(name).join("docs")).unwrap();
+        std::fs::write(skills.join(name).join("SKILL.md"), "text").unwrap();
+    }
+    std::fs::write(root.join("shared.md"), "shared").unwrap();
+    std::os::unix::fs::symlink(root.join("shared.md"), skills.join("linked/docs/shared.md"))
+        .unwrap();
+    let items = json!(["skills/whole", "skills/linked", "skills/none"]);
+    let job = t
+        .export_start(&json!({ "kind": "harness", "items": items }))
+        .unwrap();
+    let packed = wait(&t, job["job"].as_str().unwrap());
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    assert_eq!(packed["incomplete"], json!(["skills/linked"]));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A branch sent to a machine that already has the repository joins it as a
 /// worktree in that server's worktrees folder; the checkout there is untouched.
 #[test]
@@ -671,6 +701,8 @@ fn only_worktrees_on_a_branch_on_disk_and_outside_temp_travel() {
     let wt = |path: &str, branch: Option<&str>| Worktree {
         path: path.into(),
         branch: branch.map(str::to_string),
+        head: None,
+        bare: false,
     };
     let list = vec![
         wt("/r", Some("main")),
@@ -721,4 +753,638 @@ fn a_moved_session_says_where_its_past_ends() {
     let (last, at) = last_row(&main, &side);
     assert_eq!(last.as_deref(), Some("b"));
     assert_eq!(at, "2026-01-01T10:00:09.000Z");
+}
+
+/// A repository `atlas` with one commit and the linked worktree `wt-feat`, and
+/// a conversation in it.
+struct Source {
+    root: PathBuf,
+    t: Transfer,
+    repo: PathBuf,
+    feat: PathBuf,
+    transcript: PathBuf,
+}
+
+impl Source {
+    fn new(name: &str) -> Self {
+        let root = temp(name);
+        let repo = root.join("atlas");
+        std::fs::create_dir_all(&repo).unwrap();
+        git(&repo, &["init", "-q", "-b", "main"]);
+        std::fs::write(repo.join(".gitignore"), "*.log\n").unwrap();
+        std::fs::write(repo.join("a.txt"), "one\n").unwrap();
+        commit(&repo, "first");
+        let feat = root.join("wt-feat");
+        worktree(&repo, &["-b", "feat/x"], &feat);
+        let projects = root.join(".claude/projects");
+        let dir = projects.join(project_dir_name(&feat.to_string_lossy()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let transcript = dir.join(format!("{SID}.jsonl"));
+        std::fs::write(&transcript, "{\"type\":\"user\",\"uuid\":\"a\"}\n").unwrap();
+        Source {
+            t: Transfer::new(places(&root)),
+            root,
+            repo,
+            feat,
+            transcript,
+        }
+    }
+
+    fn params(&self, whole: bool) -> Value {
+        json!({
+            "kind": "repo", "repo": self.repo, "whole": whole, "move": true,
+            "worktrees": [{ "path": self.feat, "branch": "feat/x" }],
+            "sessions": [{ "session_id": SID, "cwd": self.feat }],
+        })
+    }
+
+    fn pack(&self, whole: bool) -> Value {
+        let job = self.t.export_start(&self.params(whole)).unwrap();
+        wait(&self.t, job["job"].as_str().unwrap())
+    }
+
+    fn remove(&self, whole: bool, expect: &Value) -> Value {
+        let mut params = self.params(whole);
+        params["expect"] = expect.clone();
+        let job = self.t.remove_start(&params).unwrap();
+        wait(&self.t, job["job"].as_str().unwrap())
+    }
+
+    fn is_whole(&self) -> bool {
+        self.repo.join("a.txt").is_file() && self.feat.is_dir() && self.transcript.is_file()
+    }
+}
+
+fn worktree(repo: &Path, args: &[&str], at: &Path) {
+    let at = at.to_string_lossy();
+    git(
+        repo,
+        &[&["worktree", "add", "-q"], args, &[at.as_ref()]].concat(),
+    );
+}
+
+fn append(path: &Path, text: &str) {
+    let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+    f.write_all(text.as_bytes()).unwrap();
+}
+
+/// What no pack carries stops a move before anything is packed (#172).
+#[test]
+fn a_move_that_would_lose_something_is_refused_before_packing() {
+    type Make = fn(&Source);
+    let cases: &[(&str, bool, &str, Make)] = &[
+        ("edited", true, "uncommitted changes in", |s| {
+            worktree(&s.repo, &["--detach"], &s.root.join("wt-loose"));
+            std::fs::write(s.root.join("wt-loose/a.txt"), "two\n").unwrap();
+        }),
+        ("newfile", true, "uncommitted changes in", |s| {
+            worktree(&s.repo, &["--detach"], &s.root.join("wt-loose"));
+            std::fs::write(s.root.join("wt-loose/b.txt"), "two\n").unwrap();
+        }),
+        ("loose", true, "commits on no branch in", |s| {
+            worktree(&s.repo, &["--detach"], &s.root.join("wt-loose"));
+            std::fs::write(s.root.join("wt-loose/a.txt"), "two\n").unwrap();
+            commit(&s.root.join("wt-loose"), "loose");
+        }),
+        ("stash", true, "stashed changes", |s| {
+            std::fs::write(s.repo.join("a.txt"), "two\n").unwrap();
+            let me = ["-c", "user.name=t", "-c", "user.email=t@example.com"];
+            git(&s.repo, &[&me[..], &["stash", "-q"]].concat());
+        }),
+        ("nested", false, "the repository", |s| {
+            std::fs::create_dir_all(s.feat.join("vendor/lib")).unwrap();
+            git(&s.feat.join("vendor/lib"), &["init", "-q", "-b", "main"]);
+            std::fs::write(s.feat.join("vendor/lib/x"), "x").unwrap();
+            commit(&s.feat.join("vendor/lib"), "inside");
+        }),
+        ("inner", false, "the worktree", |s| {
+            worktree(&s.repo, &["-b", "inner"], &s.feat.join("inner"));
+        }),
+        #[cfg(unix)]
+        ("link", false, "the link", |s| {
+            std::os::unix::fs::symlink(&s.repo, s.feat.join("shared")).unwrap();
+        }),
+        ("skipped", false, "a.txt that git does not see", |s| {
+            git(&s.feat, &["update-index", "--skip-worktree", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+        }),
+        ("assumed", true, "uncommitted changes in", |s| {
+            let loose = s.root.join("wt-loose");
+            worktree(&s.repo, &["--detach"], &loose);
+            git(&loose, &["update-index", "--assume-unchanged", "a.txt"]);
+            std::fs::write(loose.join("a.txt"), "two\n").unwrap();
+        }),
+        ("staged-edit", false, "the staged version of", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+            git(&s.feat, &["add", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "three\n").unwrap();
+        }),
+        ("staged-gone", true, "the staged version of", |s| {
+            std::fs::write(s.repo.join("b.txt"), "two\n").unwrap();
+            git(&s.repo, &["add", "b.txt"]);
+            std::fs::remove_file(s.repo.join("b.txt")).unwrap();
+        }),
+        ("lfs", false, "Git LFS", |s| {
+            std::fs::write(s.feat.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+            std::fs::write(s.feat.join("big.bin"), "big").unwrap();
+            commit(&s.feat, "big");
+        }),
+        ("lfs-elsewhere", true, "Git LFS", |s| {
+            std::fs::create_dir_all(s.repo.join(".git/lfs/objects/ab")).unwrap();
+        }),
+        ("submodule", true, "the submodule", |s| {
+            let lib = s.root.join("lib");
+            std::fs::create_dir_all(&lib).unwrap();
+            git(&lib, &["init", "-q", "-b", "main"]);
+            std::fs::write(lib.join("x"), "x").unwrap();
+            commit(&lib, "lib");
+            let add = ["-c", "protocol.file.allow=always", "submodule", "add", "-q"];
+            git(
+                &s.repo,
+                &[&add[..], &[&lib.to_string_lossy(), "lib"]].concat(),
+            );
+            commit(&s.repo, "with lib");
+            assert_eq!(s.pack(true)["state"], json!("done"), "a clean one travels");
+            std::fs::write(s.repo.join("lib/x"), "mine").unwrap();
+        }),
+    ];
+    for (name, whole, said, make) in cases {
+        let s = Source::new(name);
+        make(&s);
+        let end = s.pack(*whole);
+        assert_eq!(end["state"], json!("failed"), "{name}: {end}");
+        assert!(
+            end["message"].as_str().unwrap().contains(said),
+            "{name}: {end}"
+        );
+        assert!(s.is_whole(), "{name}");
+        // A Deck that knows nothing of it is not let through either.
+        let end = s.remove(*whole, &Value::Null);
+        assert_eq!(end["state"], json!("failed"), "{name}: {end}");
+        assert!(s.is_whole(), "{name}");
+        // A copy takes nothing away and goes as ever.
+        let mut copy = s.params(*whole);
+        copy["move"] = json!(false);
+        let job = s.t.export_start(&copy).unwrap();
+        let end = wait(&s.t, job["job"].as_str().unwrap());
+        assert_eq!(end["state"], json!("done"), "{name}: {end}");
+        let _ = std::fs::remove_dir_all(&s.root);
+    }
+}
+
+#[test]
+fn a_move_out_of_a_place_that_may_not_be_emptied_is_refused_before_packing() {
+    let mut s = Source::new("place");
+    s.t.places.removable = Some(s.root.join("elsewhere"));
+    std::fs::create_dir_all(s.root.join("elsewhere")).unwrap();
+    let end = s.pack(true);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    let end = s.remove(true, &Value::Null);
+    assert!(end["message"].as_str().unwrap().contains("not inside"));
+    assert!(s.is_whole(), "the conversation is still there too");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// Work done between the packing and the removal is not deleted (#172).
+#[test]
+fn what_changed_after_packing_stops_the_removal() {
+    type Change = fn(&Source);
+    let cases: &[(&str, bool, &str, Change)] = &[
+        ("commit", false, "feat/x", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+            commit(&s.feat, "later");
+        }),
+        ("edit", false, "the uncommitted changes in", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+        }),
+        ("file", false, "later.txt", |s| {
+            std::fs::write(s.feat.join("later.txt"), "x").unwrap();
+        }),
+        ("branch", true, "other", |s| {
+            git(&s.repo, &["branch", "other"]);
+        }),
+        ("tree", true, "wt-later", |s| {
+            worktree(&s.repo, &["--detach"], &s.root.join("wt-later"));
+        }),
+        ("session", false, SID, |s| {
+            append(&s.transcript, "{\"type\":\"user\",\"uuid\":\"b\"}\n");
+        }),
+        ("subagent", true, SID, |s| {
+            let side = s.transcript.with_extension("").join("subagents");
+            std::fs::create_dir_all(&side).unwrap();
+            std::fs::write(side.join("agent-x.jsonl"), "{\"uuid\":\"c\"}\n").unwrap();
+        }),
+    ];
+    for (name, whole, said, change) in cases {
+        let s = Source::new(name);
+        let packed = s.pack(*whole);
+        assert_eq!(packed["state"], json!("done"), "{name}: {packed}");
+        change(&s);
+        let end = s.remove(*whole, &packed["fingerprint"]);
+        assert_eq!(end["state"], json!("failed"), "{name}: {end}");
+        assert!(
+            end["message"].as_str().unwrap().contains(said),
+            "{name}: {end}"
+        );
+        assert!(s.is_whole(), "{name}");
+        let _ = std::fs::remove_dir_all(&s.root);
+    }
+}
+
+#[test]
+fn an_unchanged_repository_goes_with_its_clean_loose_and_inner_worktrees() {
+    let s = Source::new("same");
+    let loose = s.root.join("wt-loose");
+    worktree(&s.repo, &["--detach"], &loose);
+    std::fs::write(loose.join("run.log"), "ignored").unwrap();
+    worktree(&s.repo, &["-b", "inner"], &s.repo.join("trees/inner"));
+    std::fs::write(s.repo.join("a.txt"), "two\n").unwrap();
+    std::fs::write(s.feat.join("new.txt"), "new\n").unwrap();
+    let packed = s.pack(true);
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    // What Claude notes when it closes is no new turn, and a fetch is no work.
+    append(&s.transcript, "{\"type\":\"last-prompt\"}\n");
+    git(&s.repo, &["update-ref", "refs/remotes/origin/main", "main"]);
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!s.repo.exists() && !s.feat.exists() && !loose.exists());
+    assert!(!s.transcript.exists());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// What git is told not to look at is no obstacle while it is as committed,
+/// nor are files that a sparse checkout leaves out, nor what is only staged.
+#[test]
+fn a_move_takes_flagged_files_without_an_edit() {
+    let s = Source::new("flagged");
+    for name in ["b.txt", "c.txt"] {
+        std::fs::write(s.feat.join(name), "one\n").unwrap();
+    }
+    commit(&s.feat, "more");
+    git(&s.feat, &["update-index", "--assume-unchanged", "a.txt"]);
+    git(
+        &s.feat,
+        &["update-index", "--skip-worktree", "b.txt", "c.txt"],
+    );
+    std::fs::remove_file(s.feat.join("c.txt")).unwrap();
+    std::fs::write(s.feat.join("d.txt"), "new\n").unwrap();
+    git(&s.feat, &["add", "d.txt"]);
+    let packed = s.pack(true);
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// Git says `proj` of a bare `proj/.git`, and nothing of the files in it.
+#[test]
+fn files_beside_a_bare_repository_stop_a_move() {
+    let from = Source::new("bare-beside");
+    // The repository in the folder's `.git`, and the folder itself as the repository.
+    beside_a_bare_repository(&from, "proj", ".git");
+    beside_a_bare_repository(&from, "depot", "");
+    let _ = std::fs::remove_dir_all(&from.root);
+}
+
+fn beside_a_bare_repository(from: &Source, name: &str, git_dir: &str) {
+    let proj = from.root.join(name);
+    let clone = ["clone", "-q", "--bare", "."];
+    let git_dir = proj.join(git_dir);
+    git(
+        &from.repo,
+        &[&clone[..], &[&git_dir.to_string_lossy()]].concat(),
+    );
+    let main = proj.join("trees").join("main");
+    git(
+        &git_dir,
+        &["worktree", "add", "-q", &main.to_string_lossy(), "main"],
+    );
+    // `git worktree remove` leaves the folder above.
+    std::fs::create_dir_all(proj.join("feature")).unwrap();
+    let params = json!({ "kind": "repo", "repo": main, "whole": true, "move": true });
+    let end = |from: &Source| {
+        let job = from.t.export_start(&params).unwrap();
+        wait(&from.t, job["job"].as_str().unwrap())
+    };
+    let packed = end(from);
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    for loose in [proj.join("notes.txt"), proj.join("trees").join("notes.txt")] {
+        std::fs::write(&loose, "only here").unwrap();
+        let mut removal = params.clone();
+        removal["expect"] = packed["fingerprint"].clone();
+        let job = from.t.remove_start(&removal);
+        let gone = job.map(|j| wait(&from.t, j["job"].as_str().unwrap())["state"].clone());
+        assert_ne!(gone.ok(), Some(json!("done")));
+        assert!(loose.is_file() && main.is_dir());
+        let again = end(from);
+        assert_eq!(again["state"], json!("failed"), "{again}");
+        assert!(
+            again.to_string().contains("beside the bare repository"),
+            "{again}"
+        );
+        std::fs::remove_file(&loose).unwrap();
+    }
+}
+
+/// The main entry of a bare repository has no files and no branch of its own.
+#[test]
+fn a_bare_repository_with_worktrees_moves_whole() {
+    let (from, to) = (Source::new("bare"), temp("bare-to"));
+    let dst = Transfer::new(places(&to));
+    let bare = from.root.join("depot.git");
+    let clone = ["clone", "-q", "--bare", "."];
+    git(
+        &from.repo,
+        &[&clone[..], &[&bare.to_string_lossy()]].concat(),
+    );
+    let (main, next) = (from.root.join("wt-main"), from.root.join("wt-next"));
+    git(
+        &bare,
+        &["worktree", "add", "-q", &main.to_string_lossy(), "main"],
+    );
+    worktree(&bare, &["-b", "next"], &next);
+    std::fs::write(next.join("new.txt"), "new\n").unwrap();
+    let mut params = json!({ "kind": "repo", "repo": main, "whole": true, "move": true });
+    let job = from.t.export_start(&params).unwrap();
+    let packed = wait(&from.t, job["job"].as_str().unwrap());
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    let done = relay(
+        &from.t,
+        &params,
+        &dst,
+        "repo",
+        Some(to.join("depot")),
+        "skip",
+    );
+    assert_eq!(done["state"], json!("done"), "{done}");
+    let there = PathBuf::from(done["worktrees"][1]["path"].as_str().unwrap());
+    assert!(there.join("new.txt").is_file());
+    params["expect"] = packed["fingerprint"].clone();
+    let job = from.t.remove_start(&params).unwrap();
+    let end = wait(&from.t, job["job"].as_str().unwrap());
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!bare.exists() && !main.exists() && !next.exists());
+    let _ = std::fs::remove_dir_all(&from.root);
+    let _ = std::fs::remove_dir_all(&to);
+}
+
+/// One machine under two addresses: what "arrives" there is the source itself.
+#[test]
+fn a_move_to_its_own_machine_is_refused_there() {
+    let s = Source::new("self");
+    let skill = s.root.join(".claude/skills/drain");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "Drain it.").unwrap();
+    let harness = json!({ "kind": "harness", "items": ["skills/drain"], "move": true });
+    // The other address may come with another folder for Deck's own files.
+    let mut there = places(&s.root);
+    there.work = s.root.join("work-too");
+    for t in [Transfer::new(places(&s.root)), Transfer::new(there)] {
+        for (params, target) in [
+            (s.params(false), Some(s.repo.clone())),
+            (s.params(true), Some(s.root.join("other-name"))),
+            (harness.clone(), None),
+        ] {
+            let kind = params["kind"].as_str().unwrap();
+            let end = relay(&s.t, &params, &t, kind, target, "overwrite");
+            assert_eq!(end["state"], json!("failed"), "{end}");
+            let said = end["message"].as_str().unwrap();
+            assert!(said.contains("the same machine"), "{end}");
+        }
+    }
+    assert!(s.is_whole() && skill.join("SKILL.md").is_file());
+    assert!(!s.root.join("other-name").exists());
+    // A copy goes as ever.
+    let mut copy = s.params(false);
+    copy["move"] = json!(false);
+    let to = Some(s.repo.clone());
+    let end = relay(&s.t, &copy, &s.t, "repo", to, "skip");
+    assert_eq!(end["state"], json!("done"), "{end}");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// Without a first commit the staged files are nowhere else.
+#[test]
+fn staged_files_of_a_repository_without_commits_travel() {
+    let (from, to) = (temp("staged"), temp("staged-to"));
+    let (src, dst) = (Transfer::new(places(&from)), Transfer::new(places(&to)));
+    let repo = from.join("fresh");
+    std::fs::create_dir_all(&repo).unwrap();
+    git(&repo, &["init", "-q", "-b", "main"]);
+    std::fs::write(repo.join("draft.md"), "draft").unwrap();
+    git(&repo, &["add", "draft.md"]);
+    let export = json!({ "kind": "repo", "repo": repo, "whole": true, "move": true });
+    let done = relay(&src, &export, &dst, "repo", Some(to.join("fresh")), "skip");
+    assert_eq!(done["state"], json!("done"), "{done}");
+    assert!(to.join("fresh/draft.md").is_file());
+    let _ = std::fs::remove_dir_all(&from);
+    let _ = std::fs::remove_dir_all(&to);
+}
+
+/// The source of a copy that is made twice, and the machine it goes to.
+struct Twice {
+    s: Source,
+    root: PathBuf,
+    t: Transfer,
+}
+
+impl Twice {
+    fn new(name: &str) -> Self {
+        let root = temp(&format!("{name}-to"));
+        Twice {
+            s: Source::new(name),
+            t: Transfer::new(places(&root)),
+            root,
+        }
+    }
+
+    /// The whole repository with its conversation, as a copy.
+    fn copy(&self) -> Value {
+        let mut params = self.s.params(true);
+        params["move"] = json!(false);
+        let to = Some(self.root.join("atlas"));
+        relay(&self.s.t, &params, &self.t, "repo", to, "skip")
+    }
+
+    /// The user deletes the folders by hand; the conversation stays.
+    fn delete_folders(&self) {
+        std::fs::remove_dir_all(self.root.join("atlas")).unwrap();
+        std::fs::remove_dir_all(self.root.join("worktrees")).unwrap();
+    }
+
+    fn transcript(&self) -> PathBuf {
+        let projects = self.root.join(".claude/projects");
+        let file = format!("{SID}.jsonl");
+        pack::files_under(&projects)
+            .unwrap()
+            .into_iter()
+            .find(|(rel, _)| rel.ends_with(&file))
+            .unwrap()
+            .1
+    }
+}
+
+impl Drop for Twice {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.s.root);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn row(uuid: &str) -> String {
+    format!("{}\n", json!({ "type": "user", "uuid": uuid }))
+}
+
+fn uuids(transcript: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(transcript).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["uuid"].to_string())
+        .collect()
+}
+
+/// A second copy never cuts what was said on the target since the first (#182).
+#[test]
+fn a_second_copy_keeps_the_longer_conversation() {
+    let c = Twice::new("longer");
+    let sub = |t: &Path| t.with_extension("").join("subagents/agent-x.jsonl");
+    std::fs::create_dir_all(sub(&c.s.transcript).parent().unwrap()).unwrap();
+    std::fs::write(sub(&c.s.transcript), row("s1")).unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, &row("b"));
+    append(&sub(&there), &row("s2"));
+
+    c.delete_folders();
+    let again = c.copy();
+    assert_eq!(again["state"], json!("done"), "{again}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""]);
+    assert_eq!(uuids(&sub(&there)), ["\"s1\"", "\"s2\""]);
+    assert_eq!(again["sessions"][0]["id"], json!(SID));
+
+    // The source went on from there: now its conversation is the longer one.
+    append(&c.s.transcript, &row("b"));
+    append(&c.s.transcript, &row("c"));
+    append(&sub(&c.s.transcript), &row("s2"));
+    append(&sub(&c.s.transcript), &row("s3"));
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!(uuids(&there).len(), 3);
+    assert_eq!(uuids(&sub(&there)).len(), 3);
+}
+
+/// Claude's own notes have no `uuid` and are written on each side when it
+/// closes: they are no turn and keep no conversation apart (#182).
+#[test]
+fn notes_without_a_uuid_do_not_part_two_conversations() {
+    const NOTE: &str = "{\"type\":\"last-prompt\"}\n";
+    let c = Twice::new("notes");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, NOTE);
+    append(&c.s.transcript, &row("b"));
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""]);
+
+    append(&c.s.transcript, NOTE);
+    append(&there, &row("c"));
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\"", "\"c\""]);
+}
+
+#[test]
+fn which_of_two_transcripts_goes_on() {
+    let (a, b) = (row("a"), row("b"));
+    let (note, other) = ("{\"type\":\"x\"}\n", "{\"type\":\"y\"}\n");
+    // A file without any `uuid` (a journal of subagents) is compared whole.
+    assert_eq!(holds(note, &format!("{note}{other}")), Some(false));
+    assert_eq!(holds(&format!("{note}{other}"), note), Some(true));
+    assert_eq!(holds(note, other), None);
+    // The same turns: notes that only follow come along, others stay.
+    assert_eq!(holds(&a, &format!("{a}{note}")), Some(false));
+    assert_eq!(
+        holds(&format!("{a}{note}"), &format!("{a}{other}")),
+        Some(true)
+    );
+    assert_eq!(
+        holds(&format!("{note}{a}"), &format!("{a}{b}")),
+        Some(false)
+    );
+    assert_eq!(
+        holds(&format!("{a}{b}"), &format!("{a}{note}{note}")),
+        Some(true)
+    );
+    assert_eq!(holds(&format!("{a}{note}"), &b), None);
+}
+
+#[test]
+fn a_conversation_that_went_two_ways_is_refused_by_name() {
+    let c = Twice::new("apart");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, &row("mine"));
+    append(&c.s.transcript, &row("yours"));
+    c.delete_folders();
+    // An empty folder is as free as none and is left as it was.
+    std::fs::create_dir_all(c.root.join("atlas")).unwrap();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(SID), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"mine\""]);
+    let left = std::fs::read_dir(c.root.join("atlas")).unwrap().count();
+    assert_eq!(left, 0, "no half of a repository is left");
+    assert!(pack::files_under(&c.root.join("worktrees"))
+        .unwrap()
+        .is_empty());
+}
+
+/// A join that failed leaves no record that the next one takes for a checkout.
+#[test]
+fn a_join_can_be_repeated_after_it_failed() {
+    let c = Twice::new("rejoin");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.root.join("atlas");
+    let next = c.s.root.join("wt-next");
+    worktree(&c.s.repo, &["-b", "next"], &next);
+    std::fs::write(next.join("new.txt"), "new\n").unwrap();
+    let transcript = c.transcript();
+    append(&transcript, &row("mine"));
+    append(&c.s.transcript, &row("yours"));
+    let join = |session: bool| {
+        let mut params = json!({
+            "kind": "repo", "repo": c.s.repo, "whole": false,
+            "worktrees": [{ "path": c.s.feat }, { "path": next }],
+        });
+        if session {
+            params["sessions"] = c.s.params(false)["sessions"].clone();
+        }
+        relay(&c.s.t, &params, &c.t, "repo", Some(there.clone()), "skip")
+    };
+    let checkouts = || git(&there, &["worktree", "list", "--porcelain"]);
+    let before = checkouts();
+    std::fs::write(c.s.feat.join("wip.txt"), "wip\n").unwrap();
+    let end = join(true);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert_eq!(checkouts(), before, "no record of the worktree is left");
+    let feat = c.root.join("worktrees/atlas/feat-x");
+    assert!(
+        !feat.join("wip.txt").exists(),
+        "the checkout there is as it was"
+    );
+
+    // An older server left the record of a folder that is gone.
+    let gone = c.root.join("worktrees/atlas/next");
+    git(
+        &there,
+        &["worktree", "add", "-q", &gone.to_string_lossy(), "next"],
+    );
+    std::fs::remove_dir_all(&gone).unwrap();
+    let end = join(false);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    let path = PathBuf::from(end["worktrees"][1]["path"].as_str().unwrap());
+    assert_eq!(git(&path, &["rev-parse", "--abbrev-ref", "HEAD"]), "next");
+    assert!(path.join("new.txt").is_file());
 }

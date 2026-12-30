@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, clientUse, pairRepos, scopeRows, skipChange, diffLines, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
+import { actionsOf, bulkPick, elsewhereOf, nextAction, baseAfter, comparedBefore, expectedOf, clientUse, pairRepos, scopeRows, skipChange, diffLines, filterRows, foldDiff, groupRows, planOf, textsOf, type SyncRow } from "./harness-sync";
 
 const row = (id: string, status: SyncRow["status"], action: SyncRow["action"], here: string | null, there: string | null): SyncRow => {
   const [kind, name] = [id.split("/")[0], id.slice(id.indexOf("/") + 1)];
@@ -27,6 +27,18 @@ describe("harness sync", () => {
     expect(baseAfter(rows, plan, { "skill/pr": "n" })).toEqual({
       "skill/review": "a", "skill/pr": "n", "mcp/gh": "x", "hook/Stop": "n", "agent/tester": "t", "skill/old": null,
     });
+  });
+
+  it("tells each machine what it had, for every action", () => {
+    const all = [...rows, row("rule/gone", "delthere", "delete_here", "o", null), row("skill/new", "newhere", "push", "n", null)];
+    expect(expectedOf(all, planOf(all, { "mcp/gh": "push" }))).toEqual({
+      push: { "skill/pr": "o", "mcp/gh": "y", "skill/new": null },
+      pull: { "hook/Stop": "o", "agent/tester": null },
+      deleteHere: { "rule/gone": "o" },
+      deleteThere: { "skill/old": "o" },
+    });
+    expect(comparedBefore(new Error("the server refused deck.harness.sync.put: changed since the comparison: skill/pr; nothing was written"))).toBe(true);
+    expect(comparedBefore("link down")).toBe(false);
   });
 
   it("offers the default first", () => {

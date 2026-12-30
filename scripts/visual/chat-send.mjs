@@ -40,7 +40,7 @@ const runs = profile ? 1 : Number(opt("runs", "5"));
 // ---- the build, served as files ------------------------------------------------------------
 const dist = join(root, ".local/chat-send", profile ? "names" : "dist");
 process.chdir(root); // vite.config.ts asks git where it stands
-await build({ root, configFile: join(root, "vite.config.ts"), logLevel: "error", build: { outDir: dist, emptyOutDir: true, sourcemap: false, ...(profile ? { minify: false } : {}) } });
+await build({ root, define: { "import.meta.env.DEV": "true" }, configFile: join(root, "vite.config.ts"), logLevel: "error", build: { outDir: dist, emptyOutDir: true, sourcemap: false, ...(profile ? { minify: false } : {}) } });
 const TYPES = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", png: "image/png", svg: "image/svg+xml", webp: "image/webp" };
 const server = createServer((req, res) => {
   const path = normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)).replace(/^[\\/]+/, "") || "index.html";

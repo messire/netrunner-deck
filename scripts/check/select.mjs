@@ -55,7 +55,7 @@ const PACKAGES = [
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
-  [/^src-tauri\/src\/((bridge|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
+  [/^src-tauri\/src\/((bridge|data_file|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
   [/^src-tauri\//, ["tauri"]],
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
@@ -90,11 +90,13 @@ const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-versi
 const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */
 const SCREENS = [
-  [/^(ChatView|AskCard|RunReport|Think|SignInCard|LeftOut)\b/, ["held-newline", "appearance-settings-chat", "switch-cycles-chat"], /^deck-chat-/],
+  [/^(ChatView|AskCard|RunReport|Think|SignInCard|LeftOut)\b/, ["held-newline", "appearance-settings-chat", "switch-cycles-chat", "markdown-chat", "late-choice", "late-cli-paste", "late-cli-send", "late-headless", "late-stop"], /^deck-chat-/],
   [/^(Bot|Construct|Personas)/, ["decision-keyboard", "decision-double", "decision-changed", "decision-words", "decision-lost", "bot-menu"], /^sidebar-/],
-  [/^(Prefs|Appearance|Connections|Cyberware|Ice|RigControl|Secrets|Updates|AddHostDialog|GitHubSignInCard)\b/, ["add-node", "add-identity", "appearance-settings", "appearance-invalid", "effects-switch"], /^(prefs-|dialog-add-|update-offer)/],
-  [/^(Sidebar|SideDock|AgentsPanel|Bookmarks|Orchestrators|ServerSections|ServerMenu|ContextMenu)\b/, ["rename", "armed-confirm", "lexicon-switch-menu", "bot-menu"], /^(sidebar-|menu-)/],
-  [/^(ArchiveView|HarnessView|HarnessSync|HarnessTransferDialog)\b/, ["armed-confirm"], /^(archives|loadout|dialog-harness)/],
+  [/^(Prefs|Appearance|Connections|Cyberware|Ice|RigControl|Secrets|Updates|AddHostDialog|GitHubSignInCard)\b/, ["add-node", "add-identity", "appearance-settings", "appearance-invalid", "effects-switch", "vault-save", "github-sign-in", "accounts-of-node"], /^(prefs-|dialog-add-|update-offer)/],
+  [/^(Sidebar|SideDock|AgentsPanel|Bookmarks|Orchestrators|ServerSections|ServerMenu|ContextMenu)\b/, ["rename", "armed-confirm", "lexicon-switch-menu", "bot-menu", "accounts-of-node", "uplink-of-node"], /^(sidebar-|menu-)/],
+  [/^(ArchiveView|HarnessView|HarnessSync|HarnessTransferDialog)\b/, ["armed-confirm", "loadout-failures", "markdown-loadout-ordinary", "markdown-loadout-hostile"], /^(archives|loadout|dialog-harness)/],
+  [/^TerminalView\b/, ["terminal-pane-switch", "terminal-theme-switch"], /^deck-terminal/],
+  [/^QuickHacks\b/, ["quickhack-steps"], /^quickhacks-/],
   [/^TabBar\b/, ["new-tab", "tab-strip"], /^(tabbar|deck-terminal|hover-vtab)/],
 ];
 /** The looks shared parts are shown in; the first one is the default and is compared in all scenarios, the others in LOOK_SAMPLE. */

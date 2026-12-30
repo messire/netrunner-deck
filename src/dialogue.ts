@@ -192,13 +192,6 @@ export function promptLine(lines: string[]): number {
   return -1;
 }
 
-/** Widest line of a snapshot, in cells: the PTY's column count when the CLI draws full-width rules. */
-export function snapshotCols(lines: string[], widthOf: WidthOf = defaultWidthOf): number {
-  let w = 0;
-  for (const line of lines) w = Math.max(w, lineWidth(line, widthOf));
-  return w;
-}
-
 const RULE_RUN = /[─━═]{2,}/; // stateless; `new RegExp(RULE_RUN, "g")` for iteration
 /**
  * A line that is only horizontal rules (Claude Code's input box, separators)

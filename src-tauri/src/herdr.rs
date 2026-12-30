@@ -46,16 +46,23 @@ pub const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 /// gives a preview 40 seconds.
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// How long one request may take: [`SCAN_TIMEOUT`] for the archive scan,
-/// [`PREVIEW_TIMEOUT`] for what waits for a model,
-/// [`CALL_TIMEOUT`] for everything else.
+/// `git pull` and `git worktree remove` take what the repository needs, and
+/// the server does not stop them when Deck stops waiting.
+const GIT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A part of a file is up to 1.4 MB on its way, and a slow line has 50 KB/s.
+const PART_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long one request may take.
 pub fn deadline_for(method: &str) -> Duration {
-    if method == "deck.archive.scan" {
-        SCAN_TIMEOUT
-    } else if matches!(method, "deck.persona.preview" | "deck.learn.from") {
-        PREVIEW_TIMEOUT
-    } else {
-        CALL_TIMEOUT
+    match method {
+        "deck.archive.scan" => SCAN_TIMEOUT,
+        "deck.persona.preview" | "deck.learn.from" => PREVIEW_TIMEOUT,
+        "deck.uplink.pull" | "deck.archive.delete" => GIT_TIMEOUT,
+        "deck.agent.attach" | "deck.transfer.export.read" | "deck.transfer.import.write" => {
+            PART_TIMEOUT
+        }
+        _ => CALL_TIMEOUT,
     }
 }
 
@@ -63,7 +70,8 @@ pub fn deadline_for(method: &str) -> Duration {
 /// server at the same time. On this machine few: Herdr's listener is an
 /// `interprocess` local socket, and on Windows a client that connects while no
 /// pipe instance is free gets `ERROR_PIPE_BUSY`. P4 has its number twice, for
-/// archives and for the rest: a scan takes minutes, git waits for its remotes.
+/// archives and for the rest: a scan or a delete takes minutes, git waits for
+/// its remotes.
 const LOCAL_CALLS: [usize; 5] = [2, 2, 2, 1, 1];
 
 /// The same for a server reached over SSH: its round trips are long.
@@ -503,50 +511,43 @@ fn classify_line(line: &str) -> LineClass {
 /// Returns `Ok(())` only when `on_event` returns `false` (the consumer is
 /// gone). Every other way out is an error so the caller can report the link
 /// as down: the server refusing the subscription (`Api`), closing the stream
-/// (`Io`, "event stream closed"), or a transport failure (`Io`/`Connect`).
+/// (`Io`, "event stream closed"), a transport failure (`Io`/`Connect`), or
+/// `cancel`, which ends it at once however quiet the server is (`Cancelled`).
 ///
 /// Long-lived by design: it takes no call slot and its reads have no deadline
 /// (an idle stream is normal); the caller already runs it on a dedicated thread.
 pub fn subscribe(
     endpoint: &Endpoint,
     types: &[&str],
+    cancel: &Cancel,
     mut on_event: impl FnMut(Value) -> bool,
 ) -> Result<()> {
     let subscriptions: Vec<Value> = types.iter().map(|t| json!({ "type": t })).collect();
     let params = json!({ "subscriptions": subscriptions });
     // The ack, and any line without an event, is not for the consumer.
-    stream("events.subscribe", endpoint, params, &mut |line| {
+    stream("events.subscribe", endpoint, params, cancel, &mut |line| {
         line.get("event").is_none() || on_event(line)
     })
 }
 
 /// A long-lived request whose reply is a stream of lines (`deck.agent.subscribe`):
 /// every JSON object line goes to `on_line`, the head reply included, until it
-/// returns `false` (`Ok`). An `error` reply, the stream closing or a transport
-/// failure is an `Err`. It takes no call slot and has no deadline; the caller
-/// runs it on its own thread.
+/// returns `false` (`Ok`). An `error` reply, the stream closing, a transport
+/// failure or `cancel`, which ends it at once whether or not a line comes, is
+/// an `Err`. It takes no call slot and has no deadline; the caller runs it on
+/// its own thread.
 pub fn stream(
     method: &str,
     endpoint: &Endpoint,
     params: Value,
-    on_line: &mut dyn FnMut(Value) -> bool,
-) -> Result<()> {
-    stream_with(method, endpoint, params, None, on_line)
-}
-
-/// [`stream`] that `cancel` ends at once, whether or not a line comes.
-pub fn stream_with(
-    method: &str,
-    endpoint: &Endpoint,
-    params: Value,
-    cancel: Option<&Cancel>,
+    cancel: &Cancel,
     on_line: &mut dyn FnMut(Value) -> bool,
 ) -> Result<()> {
     let need = Need {
         method,
         prio: lane_of(method).1,
         deadline: Instant::now() + STREAM_CONNECT,
-        cancel,
+        cancel: Some(cancel),
     };
     let mut reader = ask(endpoint, need, params, true)?;
     let mut line = String::new();
@@ -590,6 +591,39 @@ mod tests {
             assert_eq!(deadline_for(m), PREVIEW_TIMEOUT, "{m}");
         }
         assert_eq!(deadline_for("deck.learn.list"), CALL_TIMEOUT);
+    }
+
+    /// At 50 KB/s, and with a pause of the line in it.
+    #[test]
+    fn a_part_of_a_file_has_time_on_a_slow_line() {
+        let base64 = |bytes: u64| bytes * 4 / 3;
+        for (method, part) in [
+            ("deck.agent.attach", 1024 * 1024),
+            ("deck.transfer.export.read", crate::machine::CHUNK),
+            ("deck.transfer.import.write", crate::machine::CHUNK),
+        ] {
+            let needs = Duration::from_secs(base64(part) / 50_000);
+            assert!(deadline_for(method) > needs * 3, "{method}");
+        }
+    }
+
+    #[test]
+    fn git_that_works_long_is_waited_for_and_keeps_no_chat_from_opening() {
+        let here = Endpoint::Local("/long-git".into());
+        for method in ["deck.uplink.pull", "deck.archive.delete"] {
+            assert_eq!(deadline_for(method), Duration::from_secs(600), "{method}");
+            let prio = lane_of(method).1;
+            let slots = call_slots(&here, method, prio);
+            let held: Vec<_> =
+                std::iter::from_fn(|| slots.acquire_until(Instant::now(), None)).collect();
+            assert!(!held.is_empty());
+            for person in ["deck.transcript.page", "deck.agent.send", "deck.agent.node"] {
+                let slots = call_slots(&here, person, lane_of(person).1);
+                let free = slots.acquire_until(Instant::now(), None);
+                assert!(free.is_some(), "{person} beside {method}");
+            }
+        }
+        assert_eq!(deadline_for("deck.uplink.fetch"), CALL_TIMEOUT);
     }
 
     #[test]
@@ -772,20 +806,47 @@ mod tests {
         let at = server("stream");
         let mut seen = 0;
         let lines = json!({ "lines": true });
-        let ended = stream("deck.agent.node", &at, lines, &mut |_| {
+        let cancel = Cancel::default();
+        let ended = stream("deck.agent.node", &at, lines, &cancel, &mut |_| {
             seen += 1;
             seen < 3
         });
         assert!(ended.is_ok() && seen == 3);
-        let cancel = Cancel::default();
         let stop = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(SHORT);
             stop.cancel();
         });
         let hang = json!({ "hang": true });
-        let ended = stream_with("deck.agent.chat", &at, hang, Some(&cancel), &mut |_| true);
+        let ended = stream("deck.agent.chat", &at, hang, &cancel, &mut |_| true);
         assert!(matches!(ended, Err(HerdrError::Cancelled { .. })));
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn a_subscription_to_a_quiet_server_ends_on_cancel() {
+        let at = Endpoint::parse("dev@quiet.example.com:/quiet").unwrap();
+        lanes::pretend(&at.machine(), |_, traffic| Ok(fake::link(traffic)));
+        let cancel = Cancel::default();
+        let events = {
+            let (at, cancel) = (at.clone(), cancel.clone());
+            std::thread::spawn(move || subscribe(&at, &["pane.focused"], &cancel, |_| true))
+        };
+        let within = |what: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !what() && began.elapsed() < HANG {
+                std::thread::sleep(SHORT / 10);
+            }
+            what()
+        };
+        assert!(within(&|| fake::requests("/quiet") == 1));
+        assert!(!events.is_finished());
+        cancel.cancel();
+        assert!(within(&|| events.is_finished()));
+        let ended = events.join().unwrap();
+        assert!(matches!(ended, Err(HerdrError::Cancelled { .. })));
+        // The server is rid of it too.
+        assert!(within(&|| fake::halves("/quiet") == 0));
         lanes::close(&at.machine());
     }
 

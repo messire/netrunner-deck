@@ -234,8 +234,11 @@ export function buildWording(t: Terms) {
       running: "a transfer is already running",
       /** The start button after a failed run. */
       again: (move: boolean) => `${move ? verbs.move : verbs.copy} AGAIN`,
-      done: (o: { move: boolean; name: string; from: string; to: string; path: string; branches: number; runs: number }) =>
-        `${o.move ? "Moved" : "Copied"} ${o.name} to ${o.to} (${o.path}): ${plural(o.branches, "branch", "branches")}, ${count(o.runs, "run")}, opened there${o.move ? `; removed from ${o.from}` : ""}.`,
+      done: (o: { move: boolean; name: string; from: string; to: string; path: string; branches: number; runs: number; left?: string }) =>
+        `${o.move && !o.left ? "Moved" : "Copied"} ${o.name} to ${o.to} (${o.path}): ${plural(o.branches, "branch", "branches")}, ${count(o.runs, "run")}, opened there${o.left ? `. ${o.from} was not emptied: ${o.left}` : `${o.move ? `; removed from ${o.from}` : ""}.`}`,
+      olderSource: "deck-server there is older than this Deck and cannot tell whether something changed since",
+      onlyJoined: "the repository was already on the other side, and only the branches with a worktree joined it",
+      ignoredGo: "Ignored files (.env, local databases) do not travel and are deleted too.",
       doneTitle: `TRANSFER ${states.complete}`,
       phase: { complete: "Complete" },
       stopped: `✕ ${states.failed.toLowerCase()}`,
@@ -256,6 +259,20 @@ export function buildWording(t: Terms) {
       staysHint: "settings, MCP and hooks do not travel",
       running: `a ${loadout} transfer is already running`,
       noLink: `no ${link} to that ${node}`,
+      /** `skipped`, `partly`, `rest`: the items by name; a COPY removes nothing and names only what is incomplete. */
+      transferred: (o: { move: boolean; left?: string; from: string; to: string; gone: number; copied: number; renamed: number; skipped: string[]; partly: string[]; rest: string[] }) => {
+        const head = !o.move || o.left ? `Copied to ${o.to}` : o.gone ? `Moved to ${o.to}` : `Nothing moved to ${o.to}`;
+        const said = `${head}: ${o.copied} copied${o.renamed ? ` (${o.renamed} kept as -2)` : ""}${o.skipped.length ? `, ${o.skipped.length} skipped` : ""}.`;
+        const symlinks = "a symlink inside did not travel";
+        if (o.left) return `${said} ${o.from} was not emptied: ${o.left}`;
+        if (!o.move) return `${said}${o.partly.length ? ` Not whole there: ${o.partly.join(", ")} (${symlinks}).` : ""}`;
+        const stays = [
+          o.skipped.length ? `${o.skipped.join(", ")} (skipped)` : "",
+          o.partly.length ? `${o.partly.join(", ")} (${symlinks})` : "",
+          o.rest.length ? `${o.rest.join(", ")} (not sent)` : "",
+        ].filter(Boolean);
+        return `${said}${stays.length ? ` Still on ${o.from}: ${stays.join("; ")}.` : ""}`;
+      },
       transferDone: `${entities.loadout.one} TRANSFER ${states.complete}`,
       transferError: (m: string) => `${loadout} transfer: ${m}`,
       personalCrumb: `› personal ${loadout} (~/.claude)`,
@@ -363,7 +380,6 @@ export function buildWording(t: Terms) {
     providers: {
       title: "PROVIDERS",
       about: `on whose models this ${node} can work`,
-      yes: "yes", no: (why: string) => `no: ${why}`, unknown: "not known",
       ready: "READY", off: "OFF", notInstalled: "NOT INSTALLED", notUsable: "NOT USABLE", signedOut: "SIGNED OUT",
       installHint: (version: string | null) => `Install its program on the machine of this ${node}${version ? `, version ${version} or newer` : ""}.`,
       use: (title: string, name: string) => `use ${title} on ${name}`,
@@ -1000,6 +1016,7 @@ export function buildWording(t: Terms) {
       none: `${empty.activeLinks}. The ${sections.keyVault} lives on a ${node}'s machine.`,
       unsaved: `Unsaved ${sections.keyVault} changes: SAVE or RELOAD first.`,
       noTarget: `no ${link} to another machine`,
+      changed: "The file on the machine is not the one that was read here: nothing was saved. RELOAD reads it again and drops what you typed.",
     },
     connections: {
       none: `${empty.activeLinks}. ${sections.connections} live on a ${node}'s machine.`,

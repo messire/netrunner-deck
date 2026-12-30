@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::replace::{replace_file, Access};
+
 const HOME_TOKEN: &str = "{{HOME}}";
 const REPO_TOKEN: &str = "{{REPO}}";
 
@@ -327,17 +329,6 @@ pub(crate) fn mtime(p: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-pub(crate) fn read_json(path: &Path) -> Map<String, Value> {
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| match v {
-            Value::Object(m) => Some(m),
-            _ => None,
-        })
-        .unwrap_or_default()
-}
-
 pub(crate) fn description(bytes: &[u8]) -> Option<String> {
     let text = std::str::from_utf8(bytes).ok()?;
     let (fm, _) = crate::harness::split_frontmatter(text)?;
@@ -352,47 +343,169 @@ fn skip_file(name: &str) -> bool {
     name == ".DS_Store" || name == "Thumbs.db" || name.ends_with('~')
 }
 
-/// Every file under `dir`, by `/`-separated path inside it.
-pub(crate) fn files_in(dir: &Path) -> BTreeMap<String, Vec<u8>> {
-    fn walk(dir: &Path, prefix: &str, out: &mut BTreeMap<String, Vec<u8>>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let p = e.path();
-            if p.is_dir() {
-                walk(&p, &format!("{prefix}{name}/"), out);
-            } else if p.is_file() && !skip_file(&name) {
-                if let Ok(bytes) = std::fs::read(&p) {
-                    out.insert(format!("{prefix}{name}"), bytes);
-                }
-            }
-        }
-    }
-    let mut out = BTreeMap::new();
-    walk(dir, "", &mut out);
-    out
+/// What was read, and what could not be. An object that is missing here looks
+/// deleted to SYNC, so only a read without failures may be compared; whoever
+/// just uses what is there ([`crate::harness_index`]) takes the objects.
+#[derive(Debug, Default)]
+pub struct Read {
+    pub objects: Vec<(Obj, Content)>,
+    /// One text for each file or folder, with its path.
+    pub failed: Vec<String>,
 }
 
-/// `dir/**/*.md` by name without `.md` (`git/sync`).
-fn markdown(dir: &Path) -> Vec<(String, PathBuf)> {
-    fn walk(dir: &Path, prefix: &str, out: &mut Vec<(String, PathBuf)>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
+impl Read {
+    fn whole(self) -> crate::Result<Vec<(Obj, Content)>> {
+        if self.failed.is_empty() {
+            Ok(self.objects)
+        } else {
+            Err(self.failed.join("; "))
+        }
+    }
+}
+
+/// The value, or its default and the reason on the list.
+pub(crate) fn or_failed<T: Default>(r: crate::Result<T>, failed: &mut Vec<String>) -> T {
+    r.unwrap_or_else(|e| {
+        failed.push(e);
+        T::default()
+    })
+}
+
+fn cannot_read(path: &Path, e: std::io::Error) -> String {
+    format!("cannot read {}: {e}", path.display())
+}
+
+fn absent(e: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{NotADirectory, NotFound};
+    matches!(e.kind(), NotFound | NotADirectory)
+}
+
+/// `None`: nothing there (also a link that leads nowhere).
+fn there(path: &Path) -> crate::Result<Option<std::fs::Metadata>> {
+    match std::fs::metadata(path) {
+        Ok(m) => Ok(Some(m)),
+        Err(e) if absent(&e) => Ok(None),
+        Err(e) => Err(cannot_read(path, e)),
+    }
+}
+
+/// `None`: no such file.
+pub(crate) fn read_file(path: &Path) -> crate::Result<Option<Vec<u8>>> {
+    if !there(path)?.is_some_and(|m| m.is_file()) {
+        return Ok(None);
+    }
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if absent(&e) => Ok(None),
+        Err(e) => Err(cannot_read(path, e)),
+    }
+}
+
+/// The files in `dir` (with `deep`, in every subfolder too), by
+/// `/`-separated path inside it. No such folder: none.
+pub(crate) fn list(dir: &Path, deep: bool, failed: &mut Vec<String>) -> Vec<(String, PathBuf)> {
+    fn walk(
+        dir: &Path,
+        prefix: &str,
+        deep: bool,
+        out: &mut Vec<(String, PathBuf)>,
+        failed: &mut Vec<String>,
+    ) {
+        let entries = match std::fs::read_dir(dir).and_then(|rd| rd.collect::<Result<Vec<_>, _>>())
+        {
+            Ok(entries) => entries,
+            Err(e) if absent(&e) => return,
+            Err(e) => return failed.push(cannot_read(dir, e)),
         };
-        for e in rd.flatten() {
+        for e in entries {
             let name = e.file_name().to_string_lossy().to_string();
             let p = e.path();
-            if p.is_dir() {
-                walk(&p, &format!("{prefix}{name}/"), out);
-            } else if let Some(stem) = name.strip_suffix(".md") {
-                out.push((format!("{prefix}{stem}"), p));
+            match there(&p) {
+                Ok(Some(m)) if m.is_dir() => {
+                    if deep {
+                        walk(&p, &format!("{prefix}{name}/"), deep, out, failed);
+                    }
+                }
+                Ok(Some(m)) if m.is_file() => out.push((format!("{prefix}{name}"), p)),
+                Ok(_) => {}
+                Err(e) => failed.push(e),
             }
         }
     }
     let mut out = Vec::new();
-    walk(dir, "", &mut out);
+    walk(dir, "", deep, &mut out, failed);
+    out.sort();
+    out
+}
+
+/// Every file under `dir`, by `/`-separated path inside it.
+fn files_in(dir: &Path) -> crate::Result<BTreeMap<String, Vec<u8>>> {
+    let mut failed = Vec::new();
+    let mut out = BTreeMap::new();
+    for (rel, path) in list(dir, true, &mut failed) {
+        if skip_file(rel.rsplit('/').next().unwrap_or(&rel)) {
+            continue;
+        }
+        if let Some(bytes) = or_failed(read_file(&path), &mut failed) {
+            out.insert(rel, bytes);
+        }
+    }
+    if failed.is_empty() {
+        Ok(out)
+    } else {
+        Err(failed.join("; "))
+    }
+}
+
+/// One skill folder.
+pub(crate) struct Skill {
+    pub name: String,
+    pub files: BTreeMap<String, Vec<u8>>,
+    pub description: Option<String>,
+    /// Of its newest file.
+    pub mtime_ms: u64,
+}
+
+/// The folders of `dir` with a `SKILL.md`, by name. `skip` leaves one out
+/// before it is read.
+pub(crate) fn skills_in(
+    dir: &Path,
+    skip: &dyn Fn(&Path) -> bool,
+    failed: &mut Vec<String>,
+) -> Vec<Skill> {
+    let entries = match std::fs::read_dir(dir).and_then(|rd| rd.collect::<Result<Vec<_>, _>>()) {
+        Ok(entries) => entries,
+        Err(e) if absent(&e) => return Vec::new(),
+        Err(e) => {
+            failed.push(cannot_read(dir, e));
+            return Vec::new();
+        }
+    };
+    let mut paths: Vec<PathBuf> = entries.iter().map(|e| e.path()).collect();
+    paths.sort();
+    let mut out = Vec::new();
+    for path in paths {
+        let main = or_failed(there(&path.join("SKILL.md")), failed);
+        if !main.is_some_and(|m| m.is_file()) || skip(&path) {
+            continue;
+        }
+        match files_in(&path) {
+            Ok(files) => out.push(Skill {
+                name: path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                description: files.get("SKILL.md").and_then(|b| description(b)),
+                mtime_ms: files
+                    .keys()
+                    .map(|r| mtime(&path.join(r)))
+                    .max()
+                    .unwrap_or(0),
+                files,
+            }),
+            Err(e) => failed.push(e),
+        }
+    }
     out
 }
 
@@ -437,28 +550,42 @@ pub(crate) fn mcp_with_private(new: &Value, old: Option<&Value>) -> Value {
 /// Every object of these harnesses as it travels: the other clients' own ones
 /// included, MCP servers without their private part. [`objects_in`] is the
 /// Claude harness alone and whole, what `harness_render` makes the other
-/// clients' files from on this same machine.
-pub fn objects(scopes: &[Scope]) -> Vec<(Obj, Content)> {
-    scopes
-        .iter()
-        .flat_map(|sc| {
-            let mut all = objects_in(sc);
-            for (o, c) in all.iter_mut().filter(|(o, _)| o.kind == "mcp") {
-                if let Content::Json(v) = c {
-                    *v = mcp_public(v);
-                    o.hash = hash(c);
-                }
+/// clients' files from on this same machine. A file that cannot be read is an
+/// error with its path.
+pub fn objects(scopes: &[Scope]) -> crate::Result<Vec<(Obj, Content)>> {
+    read(scopes).whole()
+}
+
+/// [`objects`] as far as they can be read.
+pub fn read(scopes: &[Scope]) -> Read {
+    let mut out = Read::default();
+    for sc in scopes {
+        let mut one = read_in(sc);
+        for (o, c) in one.objects.iter_mut().filter(|(o, _)| o.kind == "mcp") {
+            if let Content::Json(v) = c {
+                *v = mcp_public(v);
+                o.hash = hash(c);
             }
-            if let Some(h) = &sc.clients {
-                all.extend(crate::harness_clients::objects(h));
-            }
-            all
-        })
-        .collect()
+        }
+        out.objects.append(&mut one.objects);
+        out.failed.append(&mut one.failed);
+        if let Some(h) = &sc.clients {
+            let mut own = crate::harness_clients::read(h);
+            out.objects.append(&mut own.objects);
+            out.failed.append(&mut own.failed);
+        }
+    }
+    out
 }
 
 /// Every object of one harness with its content.
-pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
+pub fn objects_in(sc: &Scope) -> crate::Result<Vec<(Obj, Content)>> {
+    read_in(sc).whole()
+}
+
+/// [`objects_in`] as far as they can be read.
+pub(crate) fn read_in(sc: &Scope) -> Read {
+    let mut failed = Vec::new();
     let mut out: Vec<(Obj, Content)> = Vec::new();
     let scope = sc.key.clone().unwrap_or_default();
     let mut push =
@@ -478,7 +605,7 @@ pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
         };
     let ch = &sc.claude;
     for (name, path) in &sc.instructions {
-        if let Ok(bytes) = std::fs::read(path) {
+        if let Some(bytes) = or_failed(read_file(path), &mut failed) {
             let file = name.rsplit('/').next().unwrap_or(name).to_string();
             push(
                 "instructions",
@@ -489,34 +616,26 @@ pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
             );
         }
     }
-    if let Ok(rd) = std::fs::read_dir(ch.join("skills")) {
-        let mut dirs: Vec<_> = rd
-            .flatten()
-            .filter(|e| e.path().join("SKILL.md").is_file())
-            .collect();
-        dirs.sort_by_key(|e| e.file_name());
-        for e in dirs {
-            let name = e.file_name().to_string_lossy().to_string();
-            let files = files_in(&e.path());
-            let desc = files.get("SKILL.md").and_then(|b| description(b));
-            let newest = files
-                .keys()
-                .map(|r| mtime(&e.path().join(r)))
-                .max()
-                .unwrap_or(0);
-            push("skill", &name, Content::Files(files), newest, desc);
-        }
+    for s in skills_in(&ch.join("skills"), &|_| false, &mut failed) {
+        push(
+            "skill",
+            &s.name,
+            Content::Files(s.files),
+            s.mtime_ms,
+            s.description,
+        );
     }
     for kind in ["agent", "command", "rule"] {
-        let mut found = markdown(&ch.join(folder_of(kind)));
-        found.sort();
-        for (name, path) in found {
-            if let Ok(bytes) = std::fs::read(&path) {
+        for (rel, path) in list(&ch.join(folder_of(kind)), true, &mut failed) {
+            let Some(name) = rel.strip_suffix(".md") else {
+                continue;
+            };
+            if let Some(bytes) = or_failed(read_file(&path), &mut failed) {
                 let desc = description(&bytes);
-                let file = format!("{}.md", name.rsplit('/').next().unwrap_or(&name));
+                let file = format!("{}.md", name.rsplit('/').next().unwrap_or(name));
                 push(
                     kind,
-                    &name,
+                    name,
                     Content::Files(BTreeMap::from([(file, bytes)])),
                     mtime(&path),
                     desc,
@@ -525,7 +644,7 @@ pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
         }
     }
     let settings_path = ch.join("settings.json");
-    let settings = read_json(&settings_path);
+    let settings = or_failed(read_json_strict(&settings_path), &mut failed);
     let st = mtime(&settings_path);
     for (k, v) in &settings {
         if !PRIVATE_SETTINGS.contains(&k.as_str()) {
@@ -550,7 +669,8 @@ pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
         }
     }
     let gt = mtime(&sc.mcp);
-    if let Some(Value::Object(servers)) = read_json(&sc.mcp).get("mcpServers") {
+    let config = or_failed(read_json_strict(&sc.mcp), &mut failed);
+    if let Some(Value::Object(servers)) = config.get("mcpServers") {
         for (name, v) in servers {
             push(
                 "mcp",
@@ -567,7 +687,10 @@ pub fn objects_in(sc: &Scope) -> Vec<(Obj, Content)> {
         ka.cmp(&kb)
             .then_with(|| a.0.name.to_lowercase().cmp(&b.0.name.to_lowercase()))
     });
-    out
+    Read {
+        objects: out,
+        failed,
+    }
 }
 
 // ---- writing ---------------------------------------------------------------------------
@@ -618,7 +741,7 @@ pub fn parse_id(id: &str) -> crate::Result<(Option<&str>, &str, &str)> {
     Ok((key, kind, name))
 }
 
-/// A text file to change: missing is empty, unreadable is an error (never overwritten).
+/// A text file: missing is empty, unreadable is an error (never overwritten).
 pub(crate) fn read_text_strict(path: &Path) -> crate::Result<String> {
     match std::fs::read_to_string(path) {
         Ok(t) => Ok(t),
@@ -627,17 +750,17 @@ pub(crate) fn read_text_strict(path: &Path) -> crate::Result<String> {
     }
 }
 
-/// A JSON file to change: missing is empty, unreadable is an error (never overwritten).
+/// A JSON file: missing is empty, unreadable is an error (never overwritten, never compared).
 pub(crate) fn read_json_strict(path: &Path) -> crate::Result<Map<String, Value>> {
-    let text = match std::fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
+    json_of(path, &read_text_strict(path)?)
+}
+
+/// The JSON object `text` of `path` is; no text, no entries.
+pub(crate) fn json_of(path: &Path, text: &str) -> crate::Result<Map<String, Value>> {
     if text.trim().is_empty() {
         return Ok(Map::new());
     }
-    match serde_json::from_str::<Value>(&text) {
+    match serde_json::from_str::<Value>(text) {
         Ok(Value::Object(m)) => Ok(m),
         _ => Err(format!(
             "{} is not a JSON object; left as it is",
@@ -647,21 +770,31 @@ pub(crate) fn read_json_strict(path: &Path) -> crate::Result<Map<String, Value>>
 }
 
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> crate::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension(format!("sync-{}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace {}: {e}", path.display())
-    })
+    replace_file(path, bytes, Access::Kept)
 }
 
-pub(crate) fn write_json(path: &Path, m: Map<String, Value>) -> crate::Result<()> {
+pub(crate) fn write_json(path: &Path, m: Map<String, Value>, access: Access) -> crate::Result<()> {
     let text = serde_json::to_string_pretty(&Value::Object(m)).map_err(|e| e.to_string())?;
-    write_file(path, format!("{text}\n").as_bytes())
+    replace_file(path, format!("{text}\n").as_bytes(), access)
+}
+
+/// Makes `dir` this skill: files it no longer has go away.
+pub(crate) fn write_skill(dir: &Path, files: &BTreeMap<String, Vec<u8>>) -> crate::Result<()> {
+    if !files.contains_key("SKILL.md") {
+        return Err("SKILL.md is missing".into());
+    }
+    for rel in files.keys() {
+        check_rel(rel)?;
+    }
+    for old in files_in(dir)?.keys() {
+        if !files.contains_key(old) {
+            remove(&dir.join(old))?;
+        }
+    }
+    for (rel, bytes) in files {
+        replace_file(&dir.join(rel), bytes, Access::KeptOrScript)?;
+    }
+    Ok(())
 }
 
 /// Files of an object must stay inside it.
@@ -711,24 +844,7 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
             let dir = ch.join("skills").join(name);
             match content {
                 None => remove_dir(&dir),
-                Some(Content::Files(files)) => {
-                    if !files.contains_key("SKILL.md") {
-                        return Err(format!("{id}: SKILL.md is missing"));
-                    }
-                    for rel in files.keys() {
-                        check_rel(rel)?;
-                    }
-                    // Files the skill no longer has go away with it.
-                    for old in files_in(&dir).keys() {
-                        if !files.contains_key(old) {
-                            remove(&dir.join(old))?;
-                        }
-                    }
-                    for (rel, bytes) in files {
-                        write_file(&dir.join(rel), bytes)?;
-                    }
-                    Ok(())
-                }
+                Some(Content::Files(files)) => write_skill(&dir, files),
                 Some(_) => Err("a skill is a folder".into()),
             }
         }
@@ -783,7 +899,7 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
                     m.insert("hooks".into(), Value::Object(hooks));
                 }
             }
-            write_json(&path, m)
+            write_json(&path, m, Access::Kept)
         }
         "mcp" => {
             let path = &sc.mcp;
@@ -806,7 +922,12 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
                 Some(_) => return Err("an MCP server is JSON".into()),
             }
             m.insert("mcpServers".into(), Value::Object(servers));
-            write_json(path, m)
+            // The personal one holds the login's identity and the keys of the servers.
+            let access = match sc.key {
+                None => Access::Owner,
+                Some(_) => Access::Kept,
+            };
+            write_json(path, m, access)
         }
         _ => Err(format!("bad object kind {kind}")),
     }
@@ -1061,7 +1182,8 @@ fn text<'a>(params: &'a Value, key: &str) -> crate::Result<&'a str> {
 /// - `manifest {}` → `{machine, objects: [Obj], clients: [name]}`
 /// - `compare {peer, objects: [Obj]}` → `{rows: [Row], last_sync_ms}` (here = this machine)
 /// - `get {ids}` → `{objects: {id: content | null}}`
-/// - `put {objects: {id: content | null}}` → `{written: [id], objects: [Obj]}`
+/// - `put {objects: {id: content | null}, expected?: {id: hash | null}}` → `{written: [id], objects: [Obj]}`;
+///   `expected` is what this machine had at the comparison (`null`: nothing): if one differs now, nothing is written
 /// - `record {peer, hashes: {id: hash | null}}` → `{last_sync_ms}`
 /// - `render {}` → the files of the other clients, made again (see `harness_render`)
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
@@ -1105,7 +1227,7 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
     let sc = scopes(pl, &repos_of(params)?)?;
     match method {
         "manifest" => {
-            let objects: Vec<Obj> = objects(&sc).into_iter().map(|(o, _)| o).collect();
+            let objects: Vec<Obj> = objects(&sc)?.into_iter().map(|(o, _)| o).collect();
             Ok(json!({
                 "machine": machine_id(pl)?,
                 "objects": objects,
@@ -1118,7 +1240,7 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
             let theirs: Vec<Obj> =
                 serde_json::from_value(params.get("objects").cloned().unwrap_or_else(|| json!([])))
                     .map_err(|e| format!("objects: {e}"))?;
-            let mine: Vec<Obj> = objects(&sc).into_iter().map(|(o, _)| o).collect();
+            let mine: Vec<Obj> = objects(&sc)?.into_iter().map(|(o, _)| o).collect();
             let b = base(pl, peer)?;
             Ok(
                 json!({ "machine": machine_id(pl)?, "rows": compare(&mine, &theirs, &b), "last_sync_ms": b.at_ms, "skipped": b.skip }),
@@ -1134,7 +1256,7 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
         }
         "get" => {
             let ids = ids_of(params);
-            let all = objects(&sc);
+            let all = objects(&sc)?;
             let mut out = Map::new();
             for id in ids {
                 let c = all
@@ -1150,6 +1272,27 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
                 .get("objects")
                 .and_then(Value::as_object)
                 .ok_or("objects is required")?;
+            // What cannot be read here, or changed since the comparison, stops the
+            // call before its first write.
+            let expected: BTreeMap<String, Option<String>> = match params.get("expected") {
+                None | Some(Value::Null) => BTreeMap::new(),
+                Some(v) => {
+                    serde_json::from_value(v.clone()).map_err(|e| format!("expected: {e}"))?
+                }
+            };
+            let mine = objects(&sc)?;
+            let moved = expected.iter().filter(|(id, hash)| {
+                let now = mine.iter().find(|(o, _)| o.id == **id);
+                now.map(|(o, _)| &o.hash) != hash.as_ref()
+            });
+            let moved: Vec<&str> = moved.map(|(id, _)| id.as_str()).collect();
+            if !moved.is_empty() {
+                // Deck knows this refusal by its first words.
+                return Err(format!(
+                    "changed since the comparison: {}; nothing was written",
+                    moved.join(", ")
+                ));
+            }
             let mut written = Vec::new();
             if !objs.is_empty() {
                 // Before the first write: a failure halfway has changed things too.
@@ -1160,7 +1303,7 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
                 put(&sc, id, c.as_ref()).map_err(|e| format!("{id}: {e}"))?;
                 written.push(id.clone());
             }
-            let now: Vec<Obj> = objects(&sc)
+            let now: Vec<Obj> = objects(&sc)?
                 .into_iter()
                 .map(|(o, _)| o)
                 .filter(|o| written.contains(&o.id))
@@ -1183,6 +1326,10 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
 mod tests {
     use super::*;
 
+    fn read_json(path: &Path) -> Map<String, Value> {
+        read_json_strict(path).unwrap()
+    }
+
     fn places(tag: &str) -> Places {
         let root = std::env::temp_dir().join(format!("deck-hsync-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1198,6 +1345,7 @@ mod tests {
 
     fn ids(pl: &Places) -> Vec<(String, String)> {
         objects(&[Scope::personal(pl)])
+            .unwrap()
             .into_iter()
             .map(|(o, _)| (o.id, o.hash))
             .collect()
@@ -1263,7 +1411,7 @@ mod tests {
             key: "app-1".into(),
             root: repo,
         };
-        let all = objects(&scopes(&pl, &[repo]).unwrap());
+        let all = objects(&scopes(&pl, &[repo]).unwrap()).unwrap();
         let ids: Vec<&str> = all.iter().map(|(o, _)| o.id.as_str()).collect();
         assert_eq!(ids, ["instructions/CLAUDE.md"]);
         for id in ["learned/l-1", "catalog/learned", "role/critic"] {
@@ -1298,7 +1446,7 @@ mod tests {
         )
         .unwrap();
 
-        let got = objects(&[Scope::personal(&a)]);
+        let got = objects(&[Scope::personal(&a)]).unwrap();
         let names: Vec<&str> = got.iter().map(|(o, _)| o.id.as_str()).collect();
         assert_eq!(
             names,
@@ -1354,6 +1502,7 @@ mod tests {
         let a = places("c");
         std::fs::write(a.claude_home.join("CLAUDE.md"), "v1").unwrap();
         let m1: Vec<Obj> = objects(&[Scope::personal(&a)])
+            .unwrap()
             .into_iter()
             .map(|(o, _)| o)
             .collect();
@@ -1369,6 +1518,7 @@ mod tests {
         .unwrap();
         std::fs::write(a.claude_home.join("CLAUDE.md"), "v2").unwrap();
         let m2: Vec<Obj> = objects(&[Scope::personal(&a)])
+            .unwrap()
             .into_iter()
             .map(|(o, _)| o)
             .collect();
@@ -1435,6 +1585,215 @@ mod tests {
         assert!(changed_ms(&a) > 0);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_leaves_the_rights_of_files_and_closes_the_one_with_keys() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = places("rights");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let set = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let skill = a.claude_home.join("skills/review");
+        std::fs::create_dir_all(skill.join("scripts")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "old").unwrap();
+        std::fs::write(skill.join("scripts/run"), "echo old").unwrap();
+        set(&skill.join("scripts/run"), 0o755);
+        std::fs::write(a.claude_home.join("settings.json"), "{}").unwrap();
+        set(&a.claude_home.join("settings.json"), 0o640);
+        std::fs::write(&a.global_config, "{}").unwrap();
+        set(&a.global_config, 0o644);
+        let repo = a.home.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
+        set(&repo.join(".mcp.json"), 0o644);
+        let files = json!({ "files": {
+            "SKILL.md": b64("new"), "scripts/run": b64("echo new"),
+            "scripts/new": b64("#!/bin/sh\n"), "scripts/data": b64("x"),
+        }});
+        call_in(
+            &a,
+            "put",
+            &json!({
+                "repos": [{ "key": "app", "root": repo }],
+                "objects": {
+                    "skill/review": files, "copilot-skill/review": files,
+                    "setting/model": { "json": "opus" },
+                    "mcp/gh": { "json": { "command": "gh" } },
+                    "@app:mcp/gh": { "json": { "command": "gh" } },
+                },
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(skill.join("scripts/run")).unwrap(),
+            "echo new"
+        );
+        assert_eq!(mode(&skill.join("scripts/run")), 0o755);
+        for dir in [&skill, &a.home.join(".copilot/skills/review")] {
+            assert_eq!(mode(&dir.join("scripts/new")) & 0o100, 0o100);
+            assert_eq!(mode(&dir.join("scripts/data")) & 0o111, 0);
+        }
+        assert_eq!(mode(&a.claude_home.join("settings.json")), 0o640);
+        assert_eq!(mode(&a.global_config), 0o600);
+        assert_eq!(mode(&repo.join(".mcp.json")), 0o644);
+        // Nothing is left beside them.
+        assert_eq!(std::fs::read_dir(skill.join("scripts")).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_put_writes_only_over_what_was_compared() {
+        let a = places("expected");
+        let rule = |n: &str| a.claude_home.join(format!("rules/{n}.md"));
+        std::fs::create_dir_all(a.claude_home.join("rules")).unwrap();
+        for n in ["one", "two"] {
+            std::fs::write(rule(n), n).unwrap();
+        }
+        let hashes: BTreeMap<String, String> = ids(&a).into_iter().collect();
+        let (one, two) = (&hashes["rule/one"], &hashes["rule/two"]);
+        let text = |n: &str| std::fs::read_to_string(rule(n)).ok();
+        let new = json!({ "files": { "x.md": "bmV3" } }); // "new"
+        let put = |objects: Value, expected: Value| {
+            call_in(
+                &a,
+                "put",
+                &json!({ "objects": objects, "expected": expected }),
+            )
+        };
+        let refused = |objects: Value, expected: Value, names: &str| {
+            let err = put(objects, expected).unwrap_err();
+            let start = format!("changed since the comparison: {names};");
+            assert!(err.starts_with(&start), "{err}");
+            assert_eq!(changed_ms(&a), 0);
+        };
+
+        // Changed, deleted and made here meanwhile; the other object of the call waits too.
+        refused(
+            json!({ "rule/one": new, "rule/two": new }),
+            json!({ "rule/one": one, "rule/two": "old" }),
+            "rule/two",
+        );
+        refused(
+            json!({ "rule/one": null, "rule/two": null }),
+            json!({ "rule/one": one, "rule/two": "old" }),
+            "rule/two",
+        );
+        refused(
+            json!({ "rule/one": new, "rule/gone": new }),
+            json!({ "rule/one": null, "rule/gone": "old" }),
+            "rule/gone, rule/one",
+        );
+        assert_eq!(text("one").as_deref(), Some("one"));
+        assert_eq!(text("two").as_deref(), Some("two"));
+        assert_eq!(text("gone"), None);
+
+        // As it was compared: written, made and deleted.
+        put(
+            json!({ "rule/one": new, "rule/three": new, "rule/two": null }),
+            json!({ "rule/one": one, "rule/three": null, "rule/two": two }),
+        )
+        .unwrap();
+        assert_eq!(text("one").as_deref(), Some("new"));
+        assert_eq!(text("three").as_deref(), Some("new"));
+        assert_eq!(text("two"), None);
+        // An older Deck says nothing of it.
+        call_in(&a, "put", &json!({ "objects": { "rule/one": null } })).unwrap();
+        assert_eq!(text("one"), None);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_an_error_and_not_a_deletion() {
+        let a = places("broken");
+        let repo = a.home.join("app");
+        std::fs::create_dir_all(repo.join(".claude")).unwrap();
+        let repos = json!([{ "key": "app", "root": repo }]);
+        let good = json!({ "model": "opus", "hooks": { "Stop": [] } }).to_string();
+        let servers = json!({ "mcpServers": { "gh": { "command": "gh" } } }).to_string();
+        let files = [
+            (a.claude_home.join("settings.json"), &good),
+            (a.global_config.clone(), &servers),
+            (repo.join(".claude").join("settings.json"), &good),
+            (repo.join(".mcp.json"), &servers),
+        ];
+        for (path, text) in &files {
+            std::fs::write(path, text).unwrap();
+        }
+        let ask = |method: &str, mut params: Value| {
+            params["repos"] = repos.clone();
+            call_in(&a, method, &params)
+        };
+        let theirs = ask("manifest", json!({})).unwrap()["objects"].clone();
+        let hashes: Map<String, Value> = theirs
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|o| (o["id"].as_str().unwrap().into(), o["hash"].clone()))
+            .collect();
+        assert_eq!(hashes.len(), 6);
+        ask("record", json!({ "peer": "p1", "hashes": hashes })).unwrap();
+        let compare = || ask("compare", json!({ "peer": "p1", "objects": theirs }));
+
+        for (path, text) in &files {
+            std::fs::write(path, format!("{text},")).unwrap();
+            for broken in [
+                ask("manifest", json!({})),
+                compare(),
+                ask("get", json!({ "ids": ["setting/model"] })),
+                ask(
+                    "put",
+                    json!({ "objects": { "rule/x": { "files": { "x.md": "" } } } }),
+                ),
+            ] {
+                let err = broken.unwrap_err();
+                assert!(err.contains(&*path.to_string_lossy()), "{err}");
+            }
+            assert!(!a.claude_home.join("rules/x.md").exists());
+            std::fs::write(path, text).unwrap();
+        }
+
+        // Really gone is still a deletion, one entry or the whole file.
+        std::fs::write(&files[0].0, r#"{"model": "opus"}"#).unwrap();
+        std::fs::remove_file(&files[3].0).unwrap();
+        let rows = compare().unwrap()["rows"].clone();
+        let deleted: Vec<&str> = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|r| r["action"] == "delete_there")
+            .map(|r| r["id"].as_str().unwrap())
+            .collect();
+        assert_eq!(deleted, ["@app:mcp/gh", "hook/Stop"]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_file_of_a_skill_that_cannot_be_read_is_an_error() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let a = places("unreadable");
+        let skill = a.claude_home.join("skills/review");
+        std::fs::create_dir_all(&skill).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "x").unwrap();
+        // A link that leads nowhere is no file, as before.
+        symlink(a.home.join("nowhere"), skill.join("old")).unwrap();
+        assert_eq!(ids(&a).len(), 1);
+        let manifest = || call_in(&a, "manifest", &json!({}));
+        // A file whose reading fails for every user, root too.
+        symlink("/proc/self/mem", skill.join("data")).unwrap();
+        let err = manifest().unwrap_err();
+        assert!(err.contains("skills/review/data"), "{err}");
+        std::fs::remove_file(skill.join("data")).unwrap();
+        // Closed folders: root reads them all the same.
+        let set = |mode: u32| {
+            std::fs::set_permissions(&skill, std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        set(0o000);
+        let closed = std::fs::read_dir(&skill).is_err();
+        let read = manifest();
+        set(0o755);
+        assert_eq!(read.is_err(), closed);
+    }
+
     #[test]
     fn mcp_env_and_headers_stay_on_their_machine() {
         let a = places("ma");
@@ -1473,7 +1832,7 @@ mod tests {
         );
         assert_eq!(r["objects"][0]["hash"], m(&b)[0]["hash"]);
         // The other clients' files on this machine are made from the whole server.
-        let whole = objects_in(&Scope::personal(&b));
+        let whole = objects_in(&Scope::personal(&b)).unwrap();
         assert!(whole
             .iter()
             .any(|(_, c)| matches!(c, Content::Json(v) if v["env"]["T"] == "two")));

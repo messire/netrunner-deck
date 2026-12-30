@@ -18,6 +18,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{json, Value};
 
 use super::fold::{text, Fold};
+pub use crate::data_file::replace;
 
 const SCHEMA: u64 = 1;
 /// A log this long is folded into a new `state.json`.
@@ -46,16 +47,6 @@ pub fn folder(root: &Path, address: &str) -> PathBuf {
             (hash ^ u128::from(byte)).wrapping_mul(0x0000000001000000000000000000013b)
         });
     root.join(format!("{hash:032x}"))
-}
-
-/// Whole or not at all, also when the machine stops meanwhile.
-pub fn replace(path: &Path, content: &[u8]) -> io::Result<()> {
-    let tmp = path.with_extension("tmp");
-    let mut file = File::create(&tmp)?;
-    file.write_all(content)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(&tmp, path)
 }
 
 /// Its owner is the only Deck that writes in the folder.

@@ -15,7 +15,7 @@
 
 import { splitAttachments } from "./attach";
 import { handsOn, told } from "./brief";
-import { dropHead, elidedOf, firstLineOf, hasMarks, headOf, markOf, withMarks, withoutMarks } from "./elided";
+import { dropHead, elidedOf, hasMarks, headOf, markOf, withMarks, withoutMarks } from "./elided";
 export type Block =
   /** `reply`: the user's answer to one of this session's reports, given in its owner's chat (ADR 0012). */
   | { kind: "user"; uuid: string; ts: number; text: string; images: string[]; parent?: string; reply?: ReplyHead; sent?: string }
@@ -543,27 +543,6 @@ export function buildChat(blocks: Block[]): ChatState {
   const b = new ChatBuilder();
   b.push(blocks);
   return b.state();
-}
-
-/** A background task still running: a pending `Agent`/`Task` call, or a `Bash` started with `run_in_background`. */
-export interface Background { id: string; kind: "agent" | "shell"; label: string; since: number; detail?: string }
-
-/** Every background task without a result yet, oldest first — the CLI's own panel cuts this list, the transcript does not. */
-export function backgroundTasks(items: ChatItem[]): Background[] {
-  const out: Background[] = [];
-  for (const it of items) {
-    if (it.kind !== "tools") continue;
-    for (const c of it.calls) {
-      if (c.result !== undefined) continue;
-      const input = rec(c.input) ?? {};
-      if (c.name === "Agent" || c.name === "Task") {
-        out.push({ id: c.id, kind: "agent", label: str(input.description) || firstLineOf(str(input.prompt)).slice(0, 80) || c.name, since: c.ts, detail: str(input.subagent_type) || undefined });
-      } else if (c.name === "Bash" && input.run_in_background === true) {
-        out.push({ id: c.id, kind: "shell", label: str(input.description) || firstLineOf(str(input.command)).slice(0, 80), since: c.ts });
-      }
-    }
-  }
-  return out;
 }
 
 /** Per user turn: when it was asked, when the agent last acted, and how long that took (ms); `open` while no later turn exists. */

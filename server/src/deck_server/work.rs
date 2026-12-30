@@ -55,7 +55,7 @@ use deck_agent::work::{
     same_dir, session_with_key, state_of, task_file_name, task_record, task_text, title_of,
     title_problem, wait_code, wait_over, Args,
 };
-use deck_agent::worktrees::Plan;
+use deck_agent::worktrees::{self, Plan};
 use serde_json::{json, Value};
 
 fn call(method: &str, params: Value) -> Result<Value, String> {
@@ -396,7 +396,7 @@ fn start(a: &Args) -> Result<Value, String> {
         let mut w = w.clone();
         w["pane_id"] = json!(id);
         w["session_id"] = kept["session_id"].clone();
-        keep_worktree(&w)?;
+        worktrees::keep(&worktrees_dir(), &w)?;
     }
     keep_record(&id, &kept)?;
     call("deck.agent.title", json!({ "pane_id": id, "title": title }))?;
@@ -487,30 +487,10 @@ fn open_isolated(
     Ok((created, Some(worktree)))
 }
 
-fn worktrees_dir() -> std::path::PathBuf {
-    records_dir().join("worktrees")
-}
-
 /// What `work start --worktree` made, kept until `work clean` removes it:
 /// the only worktrees `work` ever deletes.
-fn keep_worktree(w: &Value) -> Result<(), String> {
-    let dir = worktrees_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join(task_file_name(w["branch"].as_str().unwrap_or("worktree")));
-    std::fs::write(&path, w.to_string()).map_err(|e| format!("{}: {e}", path.display()))
-}
-
-fn kept_worktrees() -> Vec<(std::path::PathBuf, Value)> {
-    std::fs::read_dir(worktrees_dir())
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let path = e.path();
-            let v: Value = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
-            Some((path, v))
-        })
-        .collect()
+fn worktrees_dir() -> std::path::PathBuf {
+    records_dir().join("worktrees")
 }
 
 /// Removes a worktree `work` made and its branch. The caller checked that
@@ -564,7 +544,9 @@ fn clean(a: &Args) -> Result<Value, String> {
     let mut removed = Vec::new();
     let mut refused = serde_json::Map::new();
     let mut matched = std::collections::HashSet::new();
-    for (file, w) in kept_worktrees() {
+    let all = worktrees::kept(&worktrees_dir());
+    for (file, w) in &all {
+        let name = worktrees::name_of(w, &all);
         let branch = w["branch"].as_str().unwrap_or_default().to_string();
         let pane = w["pane_id"].as_str().unwrap_or_default().to_string();
         let named = a.words.iter().find(|x| {
@@ -578,7 +560,7 @@ fn clean(a: &Args) -> Result<Value, String> {
         }
         if me.is_some() && w["owner"].as_str() != me.as_deref() {
             if !a.done {
-                refused.insert(branch, json!("not started by you"));
+                refused.insert(name, json!("not started by you"));
             }
             continue;
         }
@@ -593,23 +575,23 @@ fn clean(a: &Args) -> Result<Value, String> {
         if open {
             if !a.done {
                 refused.insert(
-                    branch,
+                    name,
                     json!(format!("session {pane} is still open: close it first")),
                 );
             }
             continue;
         }
-        if let Some(why) = deck_agent::worktrees::holds_work(&w, &git) {
-            refused.insert(branch, json!(why));
+        if let Some(why) = deck_agent::worktrees::holds_work(w, &git) {
+            refused.insert(name, json!(why));
             continue;
         }
-        match remove_worktree(&w) {
+        match remove_worktree(w) {
             Ok(()) => {
-                let _ = std::fs::remove_file(&file);
+                let _ = std::fs::remove_file(file);
                 removed.push(branch);
             }
             Err(e) => {
-                refused.insert(branch, json!(e));
+                refused.insert(name, json!(e));
             }
         }
     }

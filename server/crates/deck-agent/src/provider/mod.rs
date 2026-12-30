@@ -145,7 +145,7 @@ pub struct Start {
     pub program: Option<PathBuf>,
     /// Text for the end of the system prompt.
     pub prompt: Option<String>,
-    /// The settings file with ICE's hook.
+    /// The settings file with ICE's hook. Claude does not start without one.
     pub settings: Option<PathBuf>,
     /// The session works under a data class: what cannot be asked about or
     /// switched off, and read back, is a refusal.

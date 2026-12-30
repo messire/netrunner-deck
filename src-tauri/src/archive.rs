@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::data_file::DataFile;
 use crate::runtime::{self, Runtime, SharedRuntime};
 
 pub use deck_accounts::archive::{
@@ -95,7 +96,7 @@ pub struct RepoGroup {
 }
 
 pub struct Store {
-    path: PathBuf,
+    file: DataFile,
     saved: Mutex<Saved>,
     /// Description queue: ids waiting for the single worker thread.
     queue: Mutex<SummaryQueue>,
@@ -111,11 +112,8 @@ struct SummaryQueue {
 
 impl Store {
     pub fn open(dir: &Path) -> Store {
-        let path = dir.join("archive.json");
-        let mut saved = std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| serde_json::from_str::<Saved>(&text).ok())
-            .unwrap_or_default();
+        let (file, saved) = DataFile::open::<Saved>(dir.join("archive.json"));
+        let mut saved = saved.unwrap_or_default();
         // A `pending` left over from a previous run is not being written by
         // anyone; a failure caused by the machine (memory, process spawn) rather
         // than by the transcript is worth another try.
@@ -135,7 +133,7 @@ impl Store {
             }
         }
         Store {
-            path,
+            file,
             saved: Mutex::new(saved),
             queue: Mutex::new(SummaryQueue::default()),
         }
@@ -151,7 +149,7 @@ impl Store {
             .lock()
             .map_err(|_| "archive store poisoned".to_string())?;
         let out = f(&mut guard);
-        save(&self.path, &guard)?;
+        self.file.save(&*guard)?;
         Ok(out)
     }
 
@@ -173,16 +171,6 @@ impl Store {
     fn record(&self, id: &str, f: impl FnOnce(&mut Record)) -> Result<(), String> {
         self.update(|s| f(s.records.entry(id.to_string()).or_default()))
     }
-}
-
-fn save(path: &Path, saved: &Saved) -> Result<(), String> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
-    }
-    let text = serde_json::to_string_pretty(saved).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, text).map_err(|e| format!("write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| format!("replace {}: {e}", path.display()))
 }
 
 /// Errors that say nothing about the session: out of memory, paging file,

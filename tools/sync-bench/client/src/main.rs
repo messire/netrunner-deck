@@ -22,6 +22,9 @@ mod after;
 #[path = "../../../../src-tauri/src/bridge.rs"]
 mod bridge;
 #[allow(dead_code)]
+#[path = "../../../../src-tauri/src/data_file.rs"]
+mod data_file;
+#[allow(dead_code)]
 #[path = "../../../../src-tauri/src/endpoint.rs"]
 mod endpoint;
 #[allow(dead_code)]

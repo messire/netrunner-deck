@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { canBe, dropHead, elidedOf, firstLineOf, hasMarks, headOf, markOf, piecesOf, pictureType, wholeText, withMarks, withoutMarks } from "./elided";
 import { settle, shows, taken, unsure, type Pending } from "./pending";
 import { subAgents } from "./subagents";
-import { ChatBuilder, backgroundTasks, buildChat, maybeSilent, parseLine, spoken, toolSummary, turnFooters, written, type ChatItem } from "./transcript";
+import { ChatBuilder, buildChat, maybeSilent, parseLine, spoken, toolSummary, turnFooters, written, type ChatItem } from "./transcript";
 
 const left = (offset = 10, bytes = 5000, kind = "text") => ({ deck_elided: { offset, bytes, kind } });
 const line = (o: unknown) => JSON.stringify(o);
@@ -102,7 +102,6 @@ describe("every reader of a transcript takes an elided string", () => {
       turnFooters(items); written(items, "some words of the agent");
       for (const it of items) if (it.kind === "assistant") { spoken(it.text); maybeSilent(it.text); }
       for (const it of items) if (it.kind === "tools") for (const c of it.calls) toolSummary(c.name, c.input);
-      backgroundTasks(items);
     }).not.toThrow();
   });
 });

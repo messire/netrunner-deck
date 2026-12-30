@@ -5,7 +5,8 @@
  * in-memory stand-in answers the same commands with synthetic data: enough to
  * look at and drive the UI (menus, palette, rendering) without Herdr. The
  * stand-in never ships behaviour of its own — every command maps to what
- * the Rust side would answer.
+ * the Rust side would answer. It is there in development only: a production
+ * build leaves it and its data out, and answers nothing outside Tauri.
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -26,10 +27,10 @@ let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> =
-  inTauri ? tauriInvoke : (cmd, args) => fake.invoke(cmd, args ?? {}) as Promise<any>;
+  inTauri || !import.meta.env.DEV ? tauriInvoke : (cmd, args) => fake.invoke(cmd, args ?? {}) as Promise<any>;
 
 export const listen: <T>(event: string, cb: (e: { payload: T }) => void) => Promise<UnlistenFn> =
-  inTauri ? tauriListen : (event, cb) => fake.listen(event, cb as (e: { payload: unknown }) => void);
+  inTauri || !import.meta.env.DEV ? tauriListen : (event, cb) => fake.listen(event, cb as (e: { payload: unknown }) => void);
 
 export const getCurrentWindow = inTauri
   ? tauriWindow
@@ -51,7 +52,7 @@ export const setWindowBackground: (rgb: [number, number, number]) => Promise<voi
 // ---------------------------------------------------------------------------
 type Listener = (e: { payload: unknown }) => void;
 
-const fake = (() => {
+const fake = !import.meta.env.DEV ? undefined as never : (() => {
   const listeners = new Map<string, Set<Listener>>();
   const emit = (event: string, payload: unknown) => {
     const e = payload as { server?: string; event?: string } | null;
@@ -302,6 +303,8 @@ const fake = (() => {
     session: (pane) => (scene ? `fake-${pane}` : null),
   });
   const agentEmit = (msg: Record<string, unknown>) => nodeScene.say(msg);
+  // Test hook: `window.__deckSay(message)` is one more message of the talking chat's stream.
+  (window as any).__deckSay = agentEmit;
   (window as any).__deckSession = (id: string) => agentEmit({ type: "system", subtype: "init", session_id: id, model: "claude-opus-5-5", permissionMode: "default" });
   const history = historyScene(q.get("history"), "fake-session", (len) => emit("deck://transcript", { session_id: "fake-session", len }));
   const agentAsk = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
@@ -363,7 +366,13 @@ const fake = (() => {
   const calls = ((window as any).__deckCalls ??= { invoke: {}, listen: {} }) as { invoke: Record<string, number>; listen: Record<string, number> };
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
+    // Test hook: `window.__deckAnswer(cmd, args)` answers in the stand-in's place, late or with an error; `undefined` leaves it to it.
+    const own = await (window as any).__deckAnswer?.(cmd, args);
+    if (own !== undefined) return own;
     await new Promise((r) => setTimeout(r, 30));
+    // Test hook: the commands (and `machine_call` methods) that fail, each with its reason.
+    const refused = (window as any).__deckRefuse?.[cmd === "machine_call" ? String(args.method) : cmd];
+    if (refused) throw new Error(refused);
     switch (cmd) {
       case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
       // Test hook: `window.__deckFate` is what the node says of a message; else it is of an older build.
@@ -390,7 +399,6 @@ const fake = (() => {
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
       case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if ((window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: lines.length, len: lines.length, lines: lines.slice(Number(args.from ?? 0)) }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
-      case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);
       case "servers_list": case "servers_seen":
         if (legacy) throw new Error(`Command ${cmd} not found`);
@@ -419,11 +427,6 @@ const fake = (() => {
         return changed();
       }
       case "server_forget": { const i = servers.findIndex((x) => x.id === args.id); if (i >= 0) servers.splice(i, 1); return changed(); }
-      case "server_add": {
-        const path = String(args.address).trim().replace(/^\\\\\.\\pipe\\/, "");
-        if (!servers.some((x) => x.id === path)) servers.push({ id: path, name: path, kind: "herdr", address: `\\\\.\\pipe\\${path}`, connected: true, manual: true, found: false, new: false, status: { state: "offline", error: `herdr server is not reachable at \\\\.\\pipe\\${path}: The system cannot find the file specified. (os error 2) — is herdr server running?` } });
-        return changed();
-      }
       case "herdr_pane_read": {
         const paneId = String(args.paneId);
         // Test hook: a page script may script the snapshots (`window.__deckPaneRead`)
@@ -629,7 +632,7 @@ const fake = (() => {
           case "deck.harness.sync.manifest": {
             const here = args.server !== "deck-server/try";
             const o = (id: string, hash: string) => ({ id, scope: "", kind: id.split("/")[0], name: id.slice(id.indexOf("/") + 1), hash, mtime_ms: Date.now() });
-            return { machine: here ? "pc" : "node", clients: ["codex"], objects: here ? [o("instructions/CLAUDE.md", "aa11"), o("mcp/gh", "bb22"), o("skill/sql-pro", "cc33"), o("skill/deploy", "dd44")] : [o("instructions/CLAUDE.md", "aa99"), o("skill/sql-old-name", "cc33"), o("agent/tester", "ee55")] };
+            return { machine: here || (window as any).__deckSameMachine ? "pc" : "node", clients: ["codex"], objects: here ? [o("instructions/CLAUDE.md", "aa11"), o("mcp/gh", "bb22"), o("skill/sql-pro", "cc33"), o("skill/deploy", "dd44")] : [o("instructions/CLAUDE.md", "aa99"), o("skill/sql-old-name", "cc33"), o("agent/tester", "ee55")] };
           }
           case "deck.harness.sync.compare": {
             const here = args.server !== "deck-server/try";
@@ -648,7 +651,7 @@ const fake = (() => {
           case "deck.transfer.status": {
             const j = jobs.get(String(p.job))!; const t = age(String(p.job));
             if (t < 1200) return { state: "running", phase: j.kind === "export" ? "Packing history" : j.kind === "import" ? "Checking out main" : "Removing", percent: Math.round(t / 12) };
-            if (j.kind === "export") return { state: "done", phase: "Packing sessions", percent: 100, size: 3_400_000 };
+            if (j.kind === "export") return { state: "done", phase: "Packing sessions", percent: 100, size: 3_400_000, fingerprint: {} };
             if (j.kind === "import" && j.extra.kind === "harness") return { state: "done", percent: 100, copied: ["skills/deploy"], skipped: ["CLAUDE.md"], renamed: [] };
             if (j.kind === "import") return { state: "done", percent: 100, path: j.extra.path, worktrees: [{ path: j.extra.path, branch: "main", root: true }], sessions: [{ id: "fake-session", cwd: j.extra.path }] };
             return { state: "done", percent: 100 };

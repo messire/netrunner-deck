@@ -32,9 +32,9 @@ pub(crate) const FILE: &str = "tasks.json";
 
 /// A task no session of which ends by a time of its own (`task_max_s` asks).
 pub(crate) const NO_END: Duration = Duration::from_secs(400 * 86400);
-/// After the account's limit a task is tried again at the latest after this:
+/// After the account's limit a task or an event is tried again at the latest after this:
 /// another account may have been switched to.
-const LIMIT_AGAIN_MS: u64 = 600_000;
+pub(crate) const LIMIT_AGAIN_MS: u64 = 600_000;
 /// How often the processes of a silent session are looked at, at most.
 const SAMPLE_MS: u64 = 30_000;
 /// No tick for so long: the machine slept, and so did the sessions.

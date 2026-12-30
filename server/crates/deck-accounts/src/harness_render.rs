@@ -331,13 +331,13 @@ fn codex_server(name: &str, v: &Value) -> String {
 
 // ---- what is wanted ----------------------------------------------------------------------
 
-fn plan(pl: &Places, clients: &[&str]) -> Plan {
+fn plan(pl: &Places, clients: &[&str]) -> crate::Result<Plan> {
     let mut p = Plan::default();
     let has = |c: &str| clients.contains(&c);
     let h = &pl.home;
     let sc = Scope::personal(pl);
     let mut codex_tables: Vec<(String, String)> = Vec::new();
-    for (o, c) in objects_in(&sc) {
+    for (o, c) in objects_in(&sc)? {
         let one = match &c {
             Content::Files(f) => f
                 .values()
@@ -450,7 +450,7 @@ fn plan(pl: &Places, clients: &[&str]) -> Plan {
             codex_tables,
         ));
     }
-    p
+    Ok(p)
 }
 
 // ---- making it so --------------------------------------------------------------------------
@@ -669,7 +669,8 @@ pub fn render(pl: &Places) -> crate::Result<Report> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
-    let p = plan(pl, &clients);
+    // All that is read comes before the first write: what cannot be read is not gone.
+    let p = plan(pl, &clients)?;
     let mut rep = Report {
         clients: clients.clone(),
         ..Report::default()
@@ -784,6 +785,29 @@ mod tests {
 
     fn read(p: &Path) -> String {
         std::fs::read_to_string(p).unwrap()
+    }
+
+    #[test]
+    fn a_source_that_cannot_be_read_changes_nothing() {
+        let pl = places("broken");
+        let h = pl.home.clone();
+        std::fs::create_dir_all(h.join(".gemini")).unwrap();
+        std::fs::write(pl.claude_home.join("CLAUDE.md"), "# me").unwrap();
+        let servers = json!({"mcpServers": {"gh": {"command": "gh"}}}).to_string();
+        std::fs::write(&pl.global_config, &servers).unwrap();
+        render(&pl).unwrap();
+        let made = || [".gemini/settings.json", ".gemini/GEMINI.md"].map(|f| read(&h.join(f)));
+        let before = made();
+        assert!(before[0].contains("\"gh\""));
+
+        std::fs::write(pl.claude_home.join("CLAUDE.md"), "# new").unwrap();
+        std::fs::write(&pl.global_config, format!("{servers},")).unwrap();
+        let err = render(&pl).unwrap_err();
+        assert!(err.contains(".claude.json"), "{err}");
+        assert_eq!(made(), before);
+        std::fs::write(&pl.global_config, &servers).unwrap();
+        render(&pl).unwrap();
+        assert!(made()[1].contains("# new"));
     }
 
     #[test]

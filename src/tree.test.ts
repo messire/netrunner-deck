@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Agent, Pane, Tab, Tree, Workspace } from "./api";
-import { buildForest, buildTree, contains, crewOf, sessionsOf, leadOf, ownersOf, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting, workersStatus } from "./tree";
+import { buildForest, buildTree, contains, crewOf, sessionsOf, leadOf, ownersOf, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, rollup, saveMode, saveNodeModes, saveOpen, spaces, toggleFolded, waiting } from "./tree";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
   workspace_id: id, number: 1, label, focused: false, pane_count: 1, tab_count: 1, active_tab_id: `${id}:t1`, agent_status: "idle", ...extra,
@@ -297,10 +297,8 @@ describe("orchestrators", () => {
     expect(crewOf(sessionsOf(buildForest(crew(undefined))), "w1:p1")).toEqual([]);
   });
 
-  it("rolls the workers' status up and lists a blocked worker as waiting, after its owner", () => {
+  it("lists a blocked worker as waiting, after its owner", () => {
     const f = buildForest(crew(roles));
-    expect(workersStatus(f.mains[0])).toBe("blocked");
-    expect(workersStatus(f.mains[0].workers[1])).toBe("unknown");
     expect(waiting(f.roots, f.mains).map((w) => [w.session.id, w.path])).toEqual([["w1:p4", "lead / api / probe"]]);
     expect(waiting(f.roots)).toEqual([]);
   });

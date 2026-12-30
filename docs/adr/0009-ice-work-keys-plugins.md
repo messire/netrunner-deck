@@ -9,9 +9,12 @@ knows a messenger, a task board or a code host.
 
 ### ICE: the server checks every agent command before it runs
 
-Every headless `claude` gets one `PreToolUse` hook (`--settings` with a
-file next to the attachments, since quotes do not survive a `claude.cmd`
-command line): `deck-server guard`. It asks the pane's server
+Every headless `claude` that has tools gets one `PreToolUse` hook
+(`--settings` with a file next to the server's socket, since quotes do not
+survive a `claude.cmd` command line): `deck-server guard`. The file names the
+program of that server, so each server has its own. When it is not there and
+cannot be written, `claude` is not started: the chat says why and tries again
+with the usual pauses, a bot's check fails. The hook asks the pane's server
 (`deck.guard.check`); the decision is `deck_agent::guard::check` over the
 server's rules. Hooks run in every permission mode, BYPASS included.
 

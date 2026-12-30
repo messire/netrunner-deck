@@ -1,6 +1,7 @@
 //! The engine with a clock and programs of the test's own.
 
 use super::*;
+use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
 #[path = "hold_tests.rs"]
@@ -658,6 +659,115 @@ fn claude_may_say_there_is_nothing_to_do_or_be_out_of_quota() {
     );
 }
 
+/// A bot that found twenty events at once.
+fn twenty(n: &Node) -> String {
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    let id = n.started(s);
+    let found = (0..20).map(|i| pr(&format!("{i}"))).collect();
+    n.prints("check", found, End::Exit(0));
+    id
+}
+
+/// Claude refuses everything until then.
+fn limited(n: &Node, until_ms: u64) {
+    let refused = AskError::Later {
+        reason: "the plan's limit".into(),
+        until_ms: Some(until_ms),
+    };
+    let mut answers = n.host.answers.lock().unwrap();
+    answers.extend(std::iter::repeat_n(Err(refused), 100));
+}
+
+#[test]
+fn a_limit_rests_the_whole_bot_and_costs_none_of_its_calls() {
+    let mut n = node();
+    let id = twenty(&n);
+    limited(&n, T0 + 3_600_000);
+    n.after(0, &id);
+    for _ in 0..20 {
+        n.after(1, &id);
+    }
+    // One that comes meanwhile is kept, and wakes nobody.
+    n.call(
+        "event",
+        json!({ "id": id, "event": pr("late")["event"].clone() }),
+    );
+    n.restart();
+    for _ in 0..9 {
+        n.after(60, &id);
+    }
+    let v = n.get(&id);
+    assert_eq!((n.asked(), v["pending"].as_u64()), (1, Some(21)));
+    assert_eq!((&v["ai_today"], &v["ai_total"]), (&json!(0), &json!(0)));
+    assert_eq!(v["waiting"], "the plan's limit");
+    assert!(n.ran("check") >= 9, "the source is looked at all the same");
+    // The account may be another one by now.
+    n.after(60, &id);
+    assert_eq!(n.asked(), 2);
+    // The limit is over: nothing was lost.
+    n.host.answers.lock().unwrap().clear();
+    n.after(3600, &id);
+    n.after(1, &id);
+    let v = n.get(&id);
+    assert_eq!((n.ran("act"), v["pending"].as_u64()), (21, Some(0)));
+    assert_eq!(v["ai_today"], 21);
+}
+
+#[test]
+fn a_source_that_says_when_is_left_alone_until_then() {
+    let n = node();
+    let id = twenty(&n);
+    let wait = json!({ "error": "slow down", "retry_after_s": 3600 });
+    n.prints("act", vec![wait], End::Exit(75));
+    n.after(0, &id);
+    for _ in 0..59 {
+        n.after(60, &id);
+    }
+    assert_eq!((n.ran("act"), n.asked()), (1, 1));
+    n.prints("act", vec![], End::Exit(0));
+    n.after(60, &id);
+    assert_eq!((n.ran("act"), n.asked()), (21, 20));
+    assert_eq!(n.get(&id)["pending"], 0);
+}
+
+#[test]
+fn the_user_ends_the_rest() {
+    for how in ["retry", "start"] {
+        let n = node();
+        let id = twenty(&n);
+        limited(&n, T0 + 3_600_000);
+        n.after(0, &id);
+        n.after(1, &id);
+        assert_eq!(n.asked(), 1);
+        n.host.answers.lock().unwrap().clear();
+        n.call(how, json!({ "id": id }));
+        n.after(1, &id);
+        // `start` leaves the one that was refused to its own time.
+        let left = if how == "retry" { 0 } else { 1 };
+        assert_eq!(n.get(&id)["pending"], left, "{how}");
+    }
+}
+
+#[test]
+fn a_state_from_before_the_rest_is_read() {
+    let mut n = node();
+    let id = n.started(spec());
+    let e = n.engine.take().unwrap();
+    e.shutdown();
+    drop(e);
+    let path = n.dir.join(&id).join("state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(state
+        .as_object_mut()
+        .unwrap()
+        .remove("rest_until_ms")
+        .is_some());
+    std::fs::write(&path, state.to_string()).unwrap();
+    n.engine = Some(open(&n.dir, &n.host));
+    assert_eq!(n.get(&id)["state"], "active");
+}
+
 fn chat() -> Value {
     let mut s = spec();
     s["name"] = json!("Chat Monitor");
@@ -987,6 +1097,48 @@ fn a_second_server_and_another_owner_see_nothing() {
 }
 
 #[test]
+fn a_moved_bot_is_taken_only_when_its_data_is_on_disk() {
+    let (a, b) = (node(), node());
+    let id = a.started(spec());
+    let data = a.e().read(&id, Bot::data).unwrap();
+    std::fs::create_dir_all(data.join("deep/er")).unwrap();
+    std::fs::write(data.join("deep/er/seen.txt"), "seen").unwrap();
+    let pack = a.call("files", json!({ "id": id }));
+    b.call(
+        "receive",
+        json!({ "id": id, "spec": pack["spec"], "files": pack["files"] }),
+    );
+    a.call("leave", json!({ "id": id, "to": "b" }));
+    let mut state = a.call("handover", json!({ "id": id }));
+    state["id"] = json!(id);
+
+    let there = b.e().read(&id, Bot::data).unwrap();
+    let file = there.join("deep/er/seen.txt");
+    let (whole, last) = (file.clone(), there.join("deep/er"));
+    let syncs = on_sync(&there, move |dir| {
+        if dir == last && whole.is_file() {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
+        Ok(())
+    });
+    assert_eq!(b.refused("accept", state.clone()), "internal_error");
+    drop(syncs);
+
+    let synced = Arc::new(Mutex::new(Vec::new()));
+    let (all, bot) = (synced.clone(), there.parent().unwrap().to_path_buf());
+    let _syncs = on_sync(&bot.clone(), move |dir| {
+        all.lock().unwrap().push(dir.to_path_buf());
+        Ok(())
+    });
+    b.call("accept", state);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "seen");
+    let synced = synced.lock().unwrap();
+    for dir in ["", "data", "data/deep", "data/deep/er"] {
+        assert!(synced.contains(&bot.join(dir)), "{dir}: {synced:?}");
+    }
+}
+
+#[test]
 fn a_moved_bot_goes_on_there_and_never_runs_on_both() {
     let (a, b) = (node(), node());
     a.prints("check", vec![pr("a"), json!({ "cursor": 1 })], End::Exit(0));
@@ -1202,6 +1354,7 @@ fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
     }));
     n.after(60, &id);
     assert_eq!(n.get(&id)["waiting"], "limit");
+    assert_eq!(n.get(&id)["ai_today"], 3);
     n.after(600, &id);
     assert_eq!(n.asked(), 4);
     n.after(3000, &id);
@@ -1224,6 +1377,68 @@ fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
         n.refused("event", json!({ "id": id, "event": { "key": "x" } })),
         "invalid_params"
     );
+}
+
+/// Hears of every folder below `root` that is synced, until it is dropped.
+struct Syncs(PathBuf);
+impl Drop for Syncs {
+    fn drop(&mut self) {
+        SYNCS.lock().unwrap().retain(|(p, _)| *p != self.0);
+    }
+}
+fn on_sync(root: &Path, f: impl Fn(&Path) -> std::io::Result<()> + Send + Sync + 'static) -> Syncs {
+    let f: OnSync = Arc::new(f);
+    SYNCS.lock().unwrap().push((root.to_path_buf(), f));
+    Syncs(root.to_path_buf())
+}
+
+#[test]
+fn nothing_is_written_outside_before_its_folder_is_on_disk() {
+    let n = node();
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    let id = n.started(s);
+    n.prints("check", vec![pr("a")], End::Exit(0));
+    let dir = n.e().read(&id, |b| b.dir.clone()).unwrap();
+    let broken = Arc::new(AtomicBool::new(true));
+    // The disk gives up just when `acting` was renamed into its place.
+    let (state, fails) = (dir.join("state.json"), broken.clone());
+    let acting = move || std::fs::read_to_string(&state).is_ok_and(|s| s.contains("\"acting\""));
+    let seen = Arc::new(AtomicBool::new(false));
+    let saw = seen.clone();
+    let _syncs = on_sync(&dir, move |_| {
+        if !acting() {
+            return Ok(());
+        }
+        saw.store(true, Ordering::Relaxed);
+        if fails.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
+        Ok(())
+    });
+    n.after(0, &id);
+    assert!(seen.load(Ordering::Relaxed), "synced after the renaming");
+    assert_eq!(n.ran("act"), 0);
+    broken.store(false, Ordering::Relaxed);
+    n.after(1, &id);
+    assert_eq!((n.ran("act"), n.get(&id)["pending"].as_u64()), (1, Some(0)));
+}
+
+#[test]
+fn a_part_that_could_not_be_synced_is_written_again() {
+    let dir = std::env::temp_dir().join(format!("deck-kept-{}", runs::random()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("part.json");
+    let mut kept: Kept<Vec<u32>> = Kept::load(path.clone()).unwrap();
+    let syncs = on_sync(&dir, |_| Err(std::io::Error::other("the disk is gone")));
+    kept.push(1);
+    kept.save().unwrap_err();
+    drop(syncs);
+    // Taken back: the file must not keep what nobody holds for true.
+    kept.clear();
+    kept.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // ---- contract 2 and what came with it ----

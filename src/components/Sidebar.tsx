@@ -2,7 +2,8 @@ import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup
 import { Rows } from "../rows";
 import Reveal from "./Reveal";
 import { serverOf } from "../servers";
-import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type GitSync, type Pane, type Tab, type Tree, type Workspace } from "../api";
+import { syncAt, type SyncTable } from "../gitSync";
+import { accountLabel, usageOf, type AgentStatus, type Account, type AccountList, type Pane, type Tab, type Tree, type Workspace } from "../api";
 import { accountName, renamingAccount, setAccountName, setRenamingAccount } from "../accountPrefs";
 import {
   FOLDED_KEY, buildForest, contains, ctxPct, firstPane, isActive, loadFolded, loadMode, loadNodeModes, loadOpen, nextMode, saveMode, saveNodeModes, saveOpen, toggleFolded, waiting,
@@ -59,8 +60,8 @@ interface Props {
   activity?: Map<string, number>;
   /** Clock for the map's active/idle colouring (ticks once a minute). */
   now?: number;
-  /** Git behind/ahead per checkout path (UPLINK). */
-  gitSync?: Record<string, GitSync>;
+  /** Git behind/ahead per server and checkout (UPLINK). */
+  gitSync?: SyncTable;
   /** Right-click menus; App owns the actions. */
   onWorkspaceMenu: (e: MouseEvent, w: Workspace) => void;
   onTabMenu: (e: MouseEvent, t: Tab) => void;
@@ -114,12 +115,9 @@ export default function Sidebar(p: Props) {
   // REPOSITORIES shows every chat at its own place; who started whom is ORCHESTRATORS' (#50).
   const forest = createMemo(() => buildForest(p.tree, { nest: false }));
   const roots = () => forest().roots;
-  const normPath = (x: string) => x.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
-  const gitOf = (s: SpaceNode): GitSync | undefined => {
+  const gitOf = (s: SpaceNode) => {
     const path = s.workspace.worktree?.checkout_path;
-    if (!path || !p.gitSync) return undefined;
-    const key = Object.keys(p.gitSync).find((k) => normPath(k) === normPath(path));
-    return key ? p.gitSync[key] : undefined;
+    return path ? syncAt(p.gitSync, serverOf(s.workspace.workspace_id), path) : undefined;
   };
   const waits = createMemo(() => waiting(roots()).map((w) => ({ id: w.session.id, ...w })));
   // RUNS › ORCHESTRATORS / REPOSITORIES (#50): the pick is kept even while no

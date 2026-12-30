@@ -2,6 +2,7 @@ mod accounts;
 mod agent;
 mod archive;
 mod bridge;
+mod data_file;
 mod endpoint;
 mod harness;
 mod herdr;
@@ -40,16 +41,6 @@ where
         Ok(result) => result,
         Err(join) => Err(E::from(format!("blocking task failed: {join}"))),
     }
-}
-
-/// `ping` → `{version, protocol}`; also the "is Herdr running" probe.
-#[tauri::command]
-async fn herdr_ping(
-    reg: State<'_, servers::Registry>,
-    server: Option<String>,
-) -> herdr::Result<Value> {
-    let rt = reg.runtime(server.as_deref())?;
-    blocking(move || rt.ping()).await
 }
 
 /// Who is a MAIN chat and who started whom, from a deck-server's
@@ -652,14 +643,21 @@ fn open_external(url: String) -> Result<(), String> {
         return Err("only http(s) links are opened".into());
     }
     #[cfg(windows)]
-    let status = archive::quiet_command("rundll32")
-        .args(["url.dll,FileProtocolHandler", &url])
-        .status();
+    let (program, args) = ("rundll32", vec!["url.dll,FileProtocolHandler", &url]);
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(&url).status();
+    let (program, args) = ("open", vec![url.as_str()]);
     #[cfg(all(unix, not(target_os = "macos")))]
-    let status = std::process::Command::new("xdg-open").arg(&url).status();
-    status.map(|_| ()).map_err(|e| e.to_string())
+    let (program, args) = ("xdg-open", vec![url.as_str()]);
+    start_program(program, &args)
+}
+
+/// Not waited for: `xdg-open` may live as long as the browser it opened.
+fn start_program(program: &str, args: &[&str]) -> Result<(), String> {
+    let child = archive::quiet_command(program).args(args).spawn();
+    let mut child = child.map_err(|e| e.to_string())?;
+    // (Somebody has to, or it stays a zombie on unix.)
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 // ---- quickhacks (pinned harness launchers) ---------------------------------
@@ -1107,23 +1105,53 @@ fn is_subscription_rejection(err: &herdr::HerdrError) -> bool {
     matches!(err, herdr::HerdrError::Api { .. })
 }
 
+/// Why the events of a server ended is logged once, not at every try of the
+/// hours it may be away.
+#[derive(Default)]
+struct LastLogged(Option<String>);
+
+impl LastLogged {
+    fn is_new(&mut self, why: &str) -> bool {
+        let new = self.0.as_deref() != Some(why);
+        if new {
+            self.0 = Some(why.to_string());
+        }
+        new
+    }
+
+    /// The server was there meanwhile.
+    fn reset(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// Forward one server's events to the webview as `herdr://event`, each
-/// tagged with `server: <id>`, until `stop` is set (the server was
-/// disconnected). Each round pings first so the server's status (version,
-/// online/offline) is current; a failed round reports `herdr://offline`
-/// (`{server, error}`) and retries after a short pause.
+/// tagged with `server: <id>`, until `stop` is set and `events` cancelled
+/// (the server was disconnected). Each round pings first so the server's
+/// status (version, online/offline) is current; a failed round reports
+/// `herdr://offline` (`{server, error}`) and retries after a short pause.
 pub(crate) fn start_event_pump(
     app: AppHandle,
     server: String,
     rt: runtime::SharedRuntime,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    events: bridge::Cancel,
 ) {
     use std::sync::atomic::Ordering;
     let name = format!("herdr-events:{server}");
     let spawned = std::thread::Builder::new().name(name).spawn(move || {
         let mut with_output = true;
+        let mut logged = LastLogged::default();
         while !stop.load(Ordering::SeqCst) {
-            let ping = rt.ping();
+            let how = herdr::How {
+                cancel: Some(&events),
+                ..Default::default()
+            };
+            let ping = rt.call_with("ping", json!({}), how);
+            // (Its server may be connected anew by now, with a status of its own.)
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
             app.state::<servers::Registry>()
                 .set_status(&app, &server, servers::Status::from_ping(&ping));
             let result = match ping {
@@ -1149,10 +1177,11 @@ pub(crate) fn start_event_pump(
                     let stop_flag = stop.clone();
                     let id = server.clone();
                     let mut again = false;
-                    let result = rt.subscribe(&names, &mut |mut event| {
+                    let result = rt.subscribe(&names, &events, &mut |mut event| {
                         if stop_flag.load(Ordering::SeqCst) {
                             return false;
                         }
+                        logged.reset();
                         if let Some(obj) = event.as_object_mut() {
                             obj.insert("server".into(), Value::String(id.clone()));
                         }
@@ -1181,7 +1210,9 @@ pub(crate) fn start_event_pump(
                     continue;
                 }
                 Err(err) => {
-                    tracing::warn!(%server, %err, "herdr event stream ended; reconnecting");
+                    if logged.is_new(&err.to_string()) {
+                        tracing::warn!(%server, %err, "herdr event stream ended; reconnecting");
+                    }
                     app.state::<servers::Registry>().set_status(
                         &app,
                         &server,
@@ -1298,7 +1329,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            herdr_ping,
             herdr_tree,
             herdr_pane_read,
             herdr_pane_send_text,
@@ -1368,7 +1398,6 @@ pub fn run() {
             servers::server_disconnect,
             servers::server_stop,
             servers::server_rename,
-            servers::server_add,
             servers::server_forget,
             servers::server_probe,
             servers::server_add_host,
@@ -1396,6 +1425,28 @@ mod tests {
         options: Option<&Value>,
     ) -> Result<(&'static str, Value), String> {
         action_request(action, id, options).map(|r| r.herdr())
+    }
+
+    #[test]
+    fn a_reason_is_logged_again_only_after_another_or_after_events() {
+        let mut logged = LastLogged::default();
+        let hour = (0..1800).filter(|_| logged.is_new("not reachable")).count();
+        assert_eq!(hour, 1);
+        assert!(logged.is_new("refused") && !logged.is_new("refused"));
+        assert!(logged.is_new("not reachable"));
+        logged.reset();
+        assert!(logged.is_new("not reachable"));
+    }
+
+    #[test]
+    fn a_program_that_opens_a_link_is_not_waited_for_but_a_missing_one_is_told() {
+        assert!(start_program("deck-no-such-program", &[]).is_err());
+        let began = std::time::Instant::now();
+        #[cfg(unix)]
+        start_program("sleep", &["5"]).unwrap();
+        #[cfg(windows)]
+        start_program("ping", &["-n", "6", "127.0.0.1"]).unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[test]

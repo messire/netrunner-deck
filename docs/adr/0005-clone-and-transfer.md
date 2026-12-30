@@ -92,8 +92,41 @@ transcripts with their sidecar folders. On the target the repository goes
 to `~/{name}` (refused when taken; Deck asks for another name), linked
 worktrees to `worktrees.directory/{name}/{branch}`, transcripts to
 `~/.claude/projects/<new folder>` with the old paths in them rewritten.
+A transcript that is there already is compared first, turn by turn (the rows
+with a `uuid`; the others are Claude's own notes, written on each side): the
+longer one stays (with its sidecar files), and when each has turns of its own
+the import fails with the session's id and leaves nothing behind (#182).
 Deck then opens the worktrees as spaces and resumes the sessions there
 (`transfer_open`, `deck.agent.resume`).
+
+A move deletes nothing that is not on the target (#172):
+
+* `export.start {move: true}` refuses before it packs, by name, what would be
+  deleted without having travelled: a worktree without a branch (or in the
+  temp folder) with changes, or with a commit no ref has; a repository or a
+  link to a folder among the files that are not ignored; a submodule with
+  work of its own; an edit that git is told not to look at (skip-worktree,
+  assume-unchanged); a staged version that differs from the file on disk; for
+  the whole repository also a stash. So does a place that may not be emptied.
+  A clean detached worktree is no obstacle.
+* A repository in which files use Git LFS is not moved, pushed or not: a pack
+  has only their pointers. A copy goes as before.
+* One machine can be there under two addresses. The manifest of a move names
+  the source's pack file and `~/.claude` (`moves_from`); a target that has that
+  file, and the same `~/.claude` or the repository itself as its goal, refuses
+  before it writes. Without the field (an older source) nothing is compared.
+* The export's status then carries a `fingerprint` taken before anything was
+  read: the refs (not the remote-tracking ones, which a fetch moves), per
+  worktree its commit, the hash of `git diff --binary HEAD` and its untracked
+  files with size and time, per session a hash of the last `uuid`s. Deck gives
+  it back as `remove.start {expect}`; the source checks all of it before the
+  first deletion and removes nothing when something differs.
+* A source that gives no fingerprint (an older one) is not emptied. An older
+  Deck sends no `expect`; the source then only looks for what never travels.
+* When the source was not emptied, for whatever reason, Deck still opens what
+  arrived on the target and says why.
+* Ignored files (`.env`, local databases, a repository in an ignored folder)
+  neither travel nor stop a move; the dialog says that they are deleted.
 
 A busy session (working, or waiting for an answer) refuses the transfer.
 
@@ -104,7 +137,8 @@ Herdr lists them in its own "open worktree". When the same repository is
 already at `~/{name}` (a shared root commit or remote), the sent branches
 join it as worktrees (a branch already there at the same commit is used
 where it is checked out; one with other commits is refused) and nothing
-there is overwritten. Deck then opens the worktrees with the target's own
+there is overwritten. A join that fails takes its worktrees away together
+with git's records of them. Deck then opens the worktrees with the target's own
 `worktree.open` and resumes each session: `deck.agent.resume` on
 deck-server, a tab with `claude --resume <id>` typed on Herdr. Between two
 servers on the same machine nothing moves: the target opens the same
@@ -114,7 +148,10 @@ A harness pack carries items of the personal `~/.claude` only
 (`CLAUDE.md`, `skills/`, `agents/`, `commands/`, `rules/`,
 `output-styles/`); the server refuses anything else, so credentials,
 accounts, settings and transcripts never travel. Items that exist on the
-target: overwrite, skip or keep both (`name-2`).
+target: overwrite, skip or keep both (`name-2`). A move removes from the
+source only what the import calls `copied`, without the items the export
+calls `incomplete` (a link inside, which no pack carries); the result names
+what stayed.
 
 ## Consequences
 

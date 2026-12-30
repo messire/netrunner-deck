@@ -22,7 +22,7 @@ import { ordered, type AccountsMode, type AutoSwitch } from "../accountPrefs";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import type { NodeNote } from "./Orchestrators";
-import { Badge, Button, IconButton, InlineEdit, NodeSection, Switch, createArmed, focusSoon, holdFocus } from "../ui";
+import { Badge, Button, IconButton, InlineEdit, NodeSection, Notice, Switch, createArmed, focusSoon, holdFocus } from "../ui";
 
 /** Preferences → ACCOUNTS: one connected server's accounts and AUTO-SWITCH settings. */
 export interface AccountPage {
@@ -33,6 +33,8 @@ export interface AccountPage {
   reachable: boolean;
   accounts: Account[];
   settings: AutoSwitch;
+  /** Why the server's settings could not be read: then there are none to show or to change. */
+  unread?: string;
 }
 
 /**
@@ -295,6 +297,7 @@ export default function Prefs(p: {
               return (
                 <NodeSection kind="settings" name={pg().name}>
                   <Show when={pg().mode !== "unmanaged"} fallback={<p class="micro">{pg().reachable ? wording.config.unmanaged : "not reachable now"}</p>}>
+                    <Show when={pg().unread === undefined} fallback={<Notice tone="danger">{wording.errors.autoSwitch(pg().unread)}</Notice>}>
                     <div class="chat-defaults notify-set">
                       <span class="lbl">AUTO-SWITCH</span>
                       <span class="row-sw"><Switch checked={cur().enabled} label={wording.config.autoSwitchLabel(pg().name)} onChange={(enabled) => set({ enabled })} />
@@ -329,6 +332,7 @@ export default function Prefs(p: {
                           }}
                         </For>
                       </div>
+                    </Show>
                     </Show>
                   </Show>
                   <Show when={pg().reachable}><Providers node={pg().id} name={pg().name} /></Show>

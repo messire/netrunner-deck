@@ -129,20 +129,23 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     render(snap, false);
     last = snap;
   };
-  // One request in flight per view; a refresh asked for meanwhile marks the
+  // One pane on screen until the next is a showing, by number (A, B and A again
+  // are three): whatever was begun in another one, a read, a write to xterm, a
+  // key sent, must leave no trace in this one.
+  let showing = 0;
+  // One request in flight per showing; a refresh asked for meanwhile marks the
   // view dirty and runs right after. (A "last wins" gate would starve rendering
-  // whenever pane.read is slower than the poll period.) A pane switch mid-flight
-  // is detected by `id !== p.paneId` and that response is dropped.
-  let inFlight = false;
+  // whenever pane.read is slower than the poll period.) After a switch the new
+  // pane is read at once, and the answer still under way is dropped.
+  let reading: number | null = null;
   let dirty = false;
   async function refresh() {
     if (disposed) return;
-    if (inFlight) { dirty = true; return; }
-    inFlight = true;
-    const id = p.paneId;
+    if (reading === showing) { dirty = true; return; }
+    const mine = reading = showing;
     try {
-      const { read } = await api.paneRead(id, Math.max(200, term.rows * 4));
-      if (disposed || id !== p.paneId) return;
+      const { read } = await api.paneRead(p.paneId, Math.max(200, term.rows * 4));
+      if (disposed || mine !== showing) return;
       setError(null);
       // Even revision = stable content (odd = a write was in flight); a known
       // even revision means the text cannot have changed. 0 = no revisions.
@@ -161,12 +164,14 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       setHeld(null);
       last = snap;
     } catch (err) {
-      if (disposed || id !== p.paneId) return;
+      if (disposed || mine !== showing) return;
       console.error("pane.read failed", err);
       setError(String(err));
     } finally {
-      inFlight = false;
-      if (dirty && !disposed) { dirty = false; kick(); }
+      if (mine === showing) {
+        reading = null;
+        if (dirty && !disposed) { dirty = false; kick(); }
+      }
     }
   }
   // Output path: refresh now, then at most once per window while ticks keep coming.
@@ -332,9 +337,11 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
   let writing = false;
   let pending: { snap: Snapshot; canHold: boolean } | null = null;
   function writeDone(after: () => void) {
+    const mine = showing;
     return () => {
       writing = false;
-      if (!disposed) after();
+      // Written for the pane before: xterm had it in its queue when the switch cleared it.
+      if (mine !== showing) { if (!disposed) term.reset(); } else if (!disposed) after();
       const next = pending;
       pending = null;
       if (next && !disposed) {
@@ -580,12 +587,14 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     if (inputTerm.rows !== rows) inputTerm.resize(inputTerm.cols, rows);
     inputTerm.reset();
     inputWriting = true;
+    const mine = showing;
     inputTerm.write(raw.join("\r\n"), () => {
       inputWriting = false;
+      if (mine !== showing && !disposed) inputTerm.reset();
       const next = inputPending;
       inputPending = null;
       if (next && !disposed) { renderInput(...next); return; }
-      if (disposed) return;
+      if (disposed || mine !== showing) return;
       let row: number, col: number;
       if (cursor && cursor.line != null && boxAt >= 0 && cursor.line >= boxAt && cursor.line < boxAt + rows) {
         row = cursor.line - boxAt;
@@ -616,12 +625,17 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
     const input = mapInput(data);
     if ("drop" in input) { console.debug("input dropped:", input.reason); return; }
     const sent = "keys" in input ? api.sendKeys(p.paneId, input.keys) : api.sendText(p.paneId, input.text);
-    sent.then(schedule, (e) => setError(String(e)));
+    sent.then(schedule, failed());
+  }
+  /** Shows why something sent to this pane failed, unless another one is on screen by then. */
+  function failed() {
+    const mine = showing;
+    return (e: unknown) => { if (!disposed && mine === showing) setError(String(e)); };
   }
 
   /** ctrl+v / shift+insert: clipboard text → `pane.send_text` (Herdr brackets it, F5). */
   async function paste() {
-    const id = p.paneId;
+    const id = p.paneId, fail = failed();
     try {
       const text = pasteText(await api.clipboardReadText());
       if (disposed || id !== p.paneId) return;
@@ -631,7 +645,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       else await api.sendText(id, text);
       schedule();
     } catch (err) {
-      if (!disposed) setError(String(err));
+      fail(err);
     }
   }
 
@@ -765,7 +779,7 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
       e.preventDefault();
       if ("paste" in special) void paste();
       else if ("copy" in special) void copy();
-      else api.sendKeys(p.paneId, special.keys).then(schedule, (err) => setError(String(err)));
+      else api.sendKeys(p.paneId, special.keys).then(schedule, failed());
       return false;
     };
     term.attachCustomKeyEventHandler(notForPty);
@@ -825,13 +839,22 @@ export default function TerminalView(p: { paneId: string; tree?: Tree; outputTic
 
   createEffect(on(() => p.paneId, () => {
     // New pane: nothing from the previous one may hold its first snapshot (R17 N1),
-    // and its history must not be aligned with the new pane's text.
+    // and its history must not be aligned with the new pane's text. Keys go to
+    // the new pane from now on, so the old one's text and input line go at once.
+    showing++;
     last = null;
     lastRevision = 0;
+    dirty = false;
+    pending = null;
+    inputPending = null;
+    recolourDue = false;
     invalidate();
     setHeld(null);
-    term.clearSelection();
-    term.scrollToBottom();
+    setError(null);
+    term.reset();
+    inputTerm.reset();
+    inputTerm.options.cursorStyle = "underline";
+    inputTerm.options.cursorInactiveStyle = "none";
     refresh();
   }, { defer: true }));
 

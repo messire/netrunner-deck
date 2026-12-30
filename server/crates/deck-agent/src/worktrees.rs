@@ -1,11 +1,12 @@
 //! What `work start --worktree` makes for a worker, and what `work clean` may
 //! not remove. `git` is run by the caller.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
-use crate::work::worktree_branch;
+use crate::work::{same_dir, task_file_name, worktree_branch};
 
 /// Runs git in a folder: what it printed, or why it failed.
 pub type Git<'a> = &'a dyn Fn(&str, &[&str]) -> Result<String, String>;
@@ -40,6 +41,53 @@ pub fn plan(
         git(&repo, &["show-ref", "--verify", "--quiet", &name]).is_ok()
     });
     Ok(Plan { repo, base, branch })
+}
+
+/// The record's file: two repositories may have a branch of one name.
+fn record_name(repo: &str, branch: &str) -> String {
+    let repo = Sha256::digest(repo.as_bytes());
+    let repo: String = repo[..4].iter().map(|b| format!("{b:02x}")).collect();
+    task_file_name(&format!("{branch}-{repo}"))
+}
+
+/// Notes in `dir` a worktree that was just made. Another record of that path is
+/// of one that is gone, and cleaning it would take the new one.
+pub fn keep(dir: &Path, w: &Value) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let text = |k: &str| w[k].as_str().unwrap_or_default();
+    let file = dir.join(record_name(text("repo"), text("branch")));
+    std::fs::write(&file, w.to_string()).map_err(|e| format!("{}: {e}", file.display()))?;
+    for (other, old) in kept(dir) {
+        let same = old["path"]
+            .as_str()
+            .is_some_and(|p| same_dir(p, text("path")));
+        if other != file && same {
+            let _ = std::fs::remove_file(other);
+        }
+    }
+    Ok(())
+}
+
+/// All records in `dir`, whatever their files are called.
+pub fn kept(dir: &Path) -> Vec<(PathBuf, Value)> {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let read = |path: PathBuf| {
+        let v = serde_json::from_str(&std::fs::read_to_string(&path).ok()?).ok()?;
+        Some((path, v))
+    };
+    files.filter_map(|e| read(e.path())).collect()
+}
+
+/// What an answer calls this one: its branch, or its path when another has the
+/// same branch.
+pub fn name_of(w: &Value, all: &[(PathBuf, Value)]) -> String {
+    let twice = all
+        .iter()
+        .filter(|(_, x)| x["branch"] == w["branch"])
+        .count()
+        > 1;
+    let name = if twice { &w["path"] } else { &w["branch"] };
+    name.as_str().unwrap_or_default().into()
 }
 
 /// Why this worktree must stay, if it must: work in it that exists nowhere
@@ -177,6 +225,37 @@ mod tests {
         write(dir, file, text);
         git(dir, &["add", "-A"]).unwrap();
         git(dir, &["commit", "-q", "-m", file]).unwrap();
+    }
+
+    #[test]
+    fn two_repositories_with_one_branch_have_a_record_each() {
+        let t = Temp::new("records");
+        let dir = t.0.join("worktrees");
+        let of = |repo: &str, path: &str, pane: &str| json!({ "repo": repo, "branch": "work/w1-p1/api", "path": path, "pane_id": pane });
+        let panes = || {
+            let mut all: Vec<String> = kept(&dir)
+                .iter()
+                .map(|(_, w)| w["pane_id"].as_str().unwrap().to_string())
+                .collect();
+            all.sort();
+            all
+        };
+        let (a, b) = (of("/r/a", "/w/a", "1"), of("/r/b", "/w/b", "2"));
+        keep(&dir, &a).unwrap();
+        assert_eq!(name_of(&a, &kept(&dir)), "work/w1-p1/api");
+        keep(&dir, &b).unwrap();
+        assert_eq!(panes(), ["1", "2"]);
+        assert_eq!(name_of(&a, &kept(&dir)), "/w/a");
+        assert_eq!(name_of(&b, &kept(&dir)), "/w/b");
+        // One of an earlier version, named by the branch alone.
+        let old = dir.join("work_w1-p1_api.json");
+        std::fs::write(&old, of("/r/c", "/w/c", "3").to_string()).unwrap();
+        assert_eq!(panes(), ["1", "2", "3"]);
+        assert!(kept(&dir).iter().any(|(file, _)| *file == old));
+        // Made again at that place: the old record says nothing true any more.
+        keep(&dir, &of("/r/c", "/w/c", "4")).unwrap();
+        assert_eq!(panes(), ["1", "2", "4"]);
+        assert!(!old.exists());
     }
 
     #[test]

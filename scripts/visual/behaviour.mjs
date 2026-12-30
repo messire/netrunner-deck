@@ -339,7 +339,222 @@ await run("add-identity", { storage: CHAT }, async (t) => {
   check("add identity: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
 });
 
+// IDENTITIES (#179): the accounts belong to the node they were read from. `__late` holds the answers of the far node.
+const twoNodes = () => {
+  const list = (...emails) => ({ managed: true, signedIn: true, activeAccountNumber: 1, accounts: emails.map((email, i) => ({ number: i + 1, email, alias: email.split("@")[0].toUpperCase(), active: i === 0 })) });
+  window.__late = []; window.__switched = [];
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd !== "accounts_call" || !["list", "switch", "remove"].includes(a.method)) return undefined;
+    const far = a.server.includes("build-box");
+    if (a.method !== "list") window.__switched.push([a.method, far ? "far" : "near", a.params.number]);
+    if (a.method === "switch") return new Promise((ok) => window.__late.push(() => ok(list("bob@example.com", "ann@example.com"))));
+    return far ? new Promise((ok, no) => window.__late.push((fail) => (fail ? no(new Error("no answer within 20s")) : ok(list("eve@example.com", "dan@example.com"))))) : list("ann@example.com", "bob@example.com");
+  };
+};
+await run("accounts-of-node", { storage: CHAT, query: "?xfer=1", init: twoNodes }, async (t) => {
+  const names = async () => (await t.page.locator(".side .bio .acc").allTextContents()).join();
+  const answer = async (fail = false) => { await t.page.evaluate((f) => window.__late.splice(0).forEach((x) => x(f)), fail); await t.settle(); };
+  const goTo = async (n) => { await t.page.keyboard.press(`Alt+${n}`); await t.settle(); };
+  await answer();
+  check("identities: the near node's", (await names()) === "ANN,BOB", await names());
+  await t.page.locator('.side .bio:has-text("BOB")').click({ button: "right" }); await t.settle();
+  await goTo(3);
+  check("identities: another node is asked: none of the first one's are there", (await names()) === "", await names());
+  if (await t.live(".menu")) { await t.page.locator(".menu .menu-item").first().click(); await t.settle(); }
+  const to = await t.page.evaluate(() => window.__switched);
+  check("identities: a menu that was open acts on its own node", JSON.stringify(to) === '[["switch","near",2]]', JSON.stringify(to));
+  await answer(true);
+  check("identities: it failed, and the first one's late SWITCH came: still none, and the reason", (await names()) === "" && (await t.live('.side .row.micro:has-text("no answer")')) === 1, await names());
+  await t.settle(16000); await answer();
+  check("identities: its own, once it answers", (await names()) === "EVE,DAN", await names());
+  await goTo(2);
+  check("identities: back on the first", (await names()) === "ANN,BOB", await names());
+});
+
+// QUICKHACKS (#193): each step starts with an empty filter, and a wizard that was closed stays closed. `__trees` holds the answers with the worktrees.
+const heldTrees = () => {
+  window.__trees = [];
+  const wt = (label, linked) => ({ path: `/work/${label}`, branch: label, label, is_bare: false, is_detached: false, is_prunable: false, is_linked_worktree: linked });
+  window.__deckAnswer = (cmd) => (cmd === "quickhack_worktrees" ? new Promise((ok, no) => window.__trees.push((fail) => (fail ? no(new Error("no worktrees today")) : ok({ worktrees: [wt("main", false), wt("feat-search", true)], source: { repo_root: "/work" } })))) : undefined);
+};
+await run("quickhack-steps", { storage: TERM, query: "?hacks", init: heldTrees }, async (t) => {
+  const box = ".dlgbox.wiz, .dlgbox:has(.wiz-list), .dlgbox:has(.wiz-cmd)", FIELD = ".dlgbox .arc-q";
+  const answer = async (fail = false) => { await t.page.evaluate((f) => window.__trees.shift()(f), fail); await t.settle(); };
+  const enter = async () => { await t.page.keyboard.press("Enter"); await t.settle(); };
+  const start = async (name) => { await t.page.click(`.hk-btn:has-text("/${name}")`); await t.settle(); };
+  const fresh = async () => (await t.page.locator(FIELD).last().inputValue()) === "" && (await t.live(".wiz-list .hk-empty")) === 0;
+  await start("deploy");
+  await t.page.keyboard.type("atlas"); await t.settle(); await enter();
+  await answer();
+  check("quickhack: the worktrees come with an empty filter", await fresh() && (await t.live(".wiz-list > *")) === 2);
+  await t.page.keyboard.type("search"); await t.settle();
+  check("quickhack: typing filters within a step", (await t.live(".wiz-list > *")) === 1 && (await t.page.locator(FIELD).last().inputValue()) === "search");
+  await enter();
+  check("quickhack: the next step shows all it has", await fresh());
+  await enter();
+  check("quickhack: a typed worktree and two Enters lead to the arguments", (await t.live(".dlgbox textarea.arc-q")) === 1);
+  await t.page.keyboard.press("Escape"); await t.settle();
+
+  for (const [what, fail] of [["the worktrees", false], ["the error", true]]) {
+    await start("deploy"); await enter();
+    await t.page.keyboard.press("Escape"); await t.settle();
+    await answer(fail);
+    check(`quickhack: closed while loading, ${what} open nothing and say nothing`, (await t.live(box)) === 0 && !/no worktrees today/.test(await t.page.locator("body").innerText()));
+  }
+  await start("deploy"); await enter();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  await start("hotfix"); await enter();
+  await answer();
+  check("quickhack: the answer of the first wizard is not the second's", (await t.live(".wiz-list .hk-empty")) === 1 && /hotfix/i.test(await t.page.locator(".dlgbox").last().innerText()));
+  await answer();
+  await t.page.keyboard.press("2"); await t.settle();
+  check("quickhack: a digit picks in the second's own list", (await t.live(".wiz-list > *")) === 1 && /feat-search/.test(await t.page.locator(".dlgbox").last().innerText()));
+  await t.page.keyboard.press("Escape"); await t.settle();
+
+  await t.page.click('.dock-foot button:has-text("SLOT")'); await t.settle();
+  for (const key of ["1", "2"]) { await t.page.keyboard.press(key); await t.settle(); }
+  await t.page.keyboard.type("atl"); await t.settle(); await enter();
+  check("quickhack: ADD, too, starts each step with its whole list", await fresh() && /release-notes/.test(await t.page.locator(".wiz-list").last().innerText()));
+});
+
+// KEY VAULT (#194): SAVE writes over the file that was read, and no other. `__file` is the .env on the machine (null: none), `__written` what was saved.
+const vaultFile = () => {
+  window.__file = "TOKEN=one\n"; window.__written = [];
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd !== "machine_call" || !a.method.startsWith("deck.secrets.")) return undefined;
+    if (a.method === "deck.secrets.write") { window.__file = a.params.text; window.__written.push(a.params.text); return { path: "/home/me/.claude/.env" }; }
+    return window.__unread ? Promise.reject(new Error("no answer within 20s")) : { path: "/home/me/.claude/.env", exists: window.__file !== null, text: window.__file ?? "" };
+  };
+};
+await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
+  const press = async (name) => { await t.page.click(`.secrets button:text-is("${name}")`); await t.settle(); };
+  const elsewhere = (text) => t.page.evaluate((x) => { window.__file = x; }, text);
+  const written = () => t.page.evaluate(() => window.__written.splice(0));
+  const type = async (value) => { await t.page.locator(".sec-val input").last().fill(value); await t.settle(); };
+  const typed = () => t.page.locator(".sec-val input").last().inputValue();
+  const why = async () => (await t.page.locator(".secrets [role=alert]").allTextContents()).join();
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("KEY VAULT")'); await t.settle();
+  await type("two"); await press("SAVE");
+  const same = await written();
+  check("vault: an unchanged file is saved as before", JSON.stringify(same) === '["TOKEN=two\\n"]' && !await why(), JSON.stringify([same, await why()]));
+  for (const [what, now] of [["changed", "TOKEN=two\nOTHER=secret-word\n"], ["deleted", null]]) {
+    await type("three"); await elsewhere(now); await press("SAVE");
+    const reason = await why(), out = await written();
+    check(`vault: a file ${what} meanwhile is not written over; the reason shows, without its values`, out.length === 0 && /nothing was saved/.test(reason) && !/secret-word|two|three/.test(reason), JSON.stringify([out, reason]));
+    check(`vault: ... and what was typed is still there (${what})`, (await typed()) === "three");
+    await press("RELOAD");
+    if (now === null) await press("ADD"); 
+  }
+  await t.page.locator(".sec-key").last().fill("NEW"); await type("four"); await press("SAVE");
+  const made = await written();
+  check("vault: a new file is made", JSON.stringify(made) === '["NEW=four\\n"]', JSON.stringify([made, await why()]));
+  await elsewhere(null); await press("RELOAD"); await press("ADD");
+  await t.page.locator(".sec-key").last().fill("NEW"); await type("five"); await elsewhere("MADE=there\n"); await press("SAVE");
+  check("vault: one made there meanwhile is not written over", (await written()).length === 0 && /nothing was saved/.test(await why()));
+  await press("RELOAD"); await type("six"); await t.page.evaluate(() => { window.__unread = true; }); await press("SAVE");
+  check("vault: it cannot be read again: nothing is written, the reason shows", (await written()).length === 0 && /no answer/.test(await why()) && (await typed()) === "six", await why());
+});
+
+// GITHUB SIGN-IN (#201): a poll without an answer ends nothing. `__poll` is what the next polls say: an error, or a state.
+const github = () => {
+  window.__poll = { state: "pending", user_code: "AB-12", verification_uri: "https://github.com/login/device" }; window.__polls = 0; window.__starts = 0; window.__opened = 0;
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd === "open_external") { window.__opened++; return null; }
+    if (cmd !== "machine_call") return undefined;
+    if (a.method === "deck.github.login.start") { window.__starts++; return { login_id: `gh-${window.__starts}` }; }
+    if (a.method !== "deck.github.login.status") return undefined;
+    window.__polls++;
+    return typeof window.__poll === "string" ? Promise.reject(new Error(window.__poll)) : window.__poll;
+  };
+};
+await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, async (t) => {
+  const says = (x) => t.page.evaluate((v) => { window.__poll = v; }, x);
+  const seen = () => t.page.evaluate(() => ({ polls: window.__polls, starts: window.__starts, opened: window.__opened }));
+  const code = async () => [(await t.page.locator(".prefs .gh-code").allTextContents()).join(), await t.live(".prefs .signin-link a")].join();
+  const card = '.prefs button:has-text("SIGN IN TO GITHUB")';
+  const start = async () => { await t.page.click(card); await t.settle(1000); };
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("CONNECTIONS")'); await t.settle();
+  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle();
+  await start();
+  check("github: the code and the link are there, the browser opened once", (await code()) === "AB-12,1" && (await seen()).opened === 1, await code());
+  await says("no answer within 20s"); await t.settle(5000);
+  const lost = await seen();
+  check("github: without contact both stay and the same sign-in is asked about again", (await code()) === "AB-12,1" && lost.polls > 2 && lost.starts === 1, JSON.stringify([await code(), lost]));
+  await says({ state: "pending", user_code: "AB-12", verification_uri: "https://github.com/login/device" }); await t.settle(2000);
+  check("github: in contact again, the browser is not opened a second time", (await code()) === "AB-12,1" && (await seen()).opened === 1);
+  await says("the server refused deck.github.login.status: no such sign-in"); await t.settle(2000);
+  check("github: the node knows nothing of it: the reason, and it can be started again", /no such sign-in/.test(await t.page.locator(".prefs").innerText()) && await t.page.locator(card).isEnabled());
+  await says({ state: "failed", message: "denied there" }); await start(); await t.settle(2000);
+  check("github: it failed: the reason, and it can be started again", /denied there/.test(await t.page.locator(".prefs").innerText()) && await t.page.locator(card).isEnabled());
+  await says({ state: "pending", user_code: "CD-34", verification_uri: "https://github.com/login/device" }); await start(); await t.settle(2000);
+  await t.page.locator('.prefs button:text-is("CANCEL")').last().click(); await t.settle();
+  const { polls } = await seen();
+  await t.settle(5000);
+  check("github: CANCEL ends the asking", (await seen()).polls === polls, `${polls} → ${(await seen()).polls}`);
+  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle(); await start();
+  await says({ state: "done", user: "octo" }); await t.settle(2000);
+  check("github: done closes the card", (await code()) === ",0" && (await t.live(card)) === 0);
+});
+
+// UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
+const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
+await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
+  await t.settle(9000);
+  const behind = (await t.page.locator(".side .wt-hd .git.behind").allTextContents()).join();
+  check("uplink: the same path on two nodes, each with its own count", behind === "↓1,↓5", behind);
+});
+
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
+// LOADOUT: a call that fails says so in its place; the window stays, and the next try works (#180).
+await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
+  const refuse = async (calls) => { await t.page.evaluate((c) => { window.__deckRefuse = c; }, calls); };
+  const stays = async (what) => check(`${what}: the window and LOADOUT stay`, (await t.live('.vtab:has-text("LOADOUT")')) === 1 && (await t.live("section.harness .hs-mode")) === 1);
+  const error = async (sel) => (await t.page.locator(sel).allTextContents()).join();
+  await t.page.click('.vtab:has-text("LOADOUT")'); await t.settle();
+  await refuse({ harness_read: "no such file" });
+  await t.page.click('.ss.hf:has-text("deploy") >> nth=0'); await t.settle();
+  check("a file that cannot be read: the reason in the viewer", (await error(".hview .chat-note.err")).includes("no such file"), await error(".hview .chat-note.err"));
+  await stays("a file that cannot be read");
+  await refuse({});
+  await t.page.click('.ss.hf:has-text("reviewer") >> nth=0'); await t.settle();
+  check("... another file opens", (await t.live(".hview .hmd")) === 1 && !(await t.live(".hview .err")));
+
+  const rescan = async () => { await t.page.click('.arc-head button:has-text("SCAN")'); await t.settle(); };
+  await refuse({ "deck.harness.sync.compare": "link down" });
+  await t.page.click('.hs-mode button:has-text("SYNC")'); await t.settle();
+  check("a comparison that fails: the reason in the list", (await error(".hsync .src-err")).includes("link down"), await error(".hsync .src-err"));
+  await stays("a comparison that fails");
+  await refuse({}); await rescan();
+  check("... SCAN compares again", (await t.live(".hsync .hs-row")) > 0 && !(await t.live(".hsync .src-err")));
+
+  await refuse({ "deck.harness.sync.get": "cannot read it" });
+  await t.page.click('.hs-row:has-text("deploy")'); await t.settle();
+  check("a content that cannot be read: the reason in the viewer", (await error(".hsync .hview .err")).includes("cannot read it"), await error(".hsync .hview .err"));
+  await stays("a content that cannot be read");
+  await refuse({});
+  await t.page.click('.hs-row:has-text("sql-pro")'); await t.settle();
+  check("... another row shows its content", (await t.live(".hsync .hview .hs-diff")) === 1 && !(await t.live(".hsync .hview .err")));
+
+  // APPLY over something that changed after the comparison: its name, the rows anew, no pick left (#188).
+  await t.page.dblclick('.hs-row:has-text("sql-pro") .hs-act'); await t.settle();
+  await t.page.click('.arc-head button.v-primary'); await t.settle();
+  await refuse({ "deck.harness.sync.put": "changed since the comparison: skill/deploy; nothing was written" });
+  const picks = () => t.page.locator(".hsync .hs-act.on").count();
+  const picked = await picks();
+  await t.page.click(".dlgbox.xfer button.v-primary"); await t.settle();
+  const notice = await error(".hsync .arc-head .micro");
+  check("a refused APPLY: the dialog closes, the name is shown", !(await t.live(".dlgbox.xfer")) && notice.includes("skill/deploy"), notice);
+  await stays("a refused APPLY");
+  check("... and the rows are compared again, without the picks", (await t.live(".hsync .hs-row")) > 0 && (await picks()) < picked, `${picked} → ${await picks()}`);
+  await refuse({});
+
+  await t.page.evaluate(() => { window.__deckSameMachine = true; }); await rescan();
+  check("two entries of one machine: said in the list", (await error(".hsync .src-err")).includes("on the same machine"), await error(".hsync .src-err"));
+  await stays("two entries of one machine");
+});
+
 await run("armed-confirm", {}, async (t) => {
   await t.page.keyboard.press("Control+,"); await t.settle();
   const confirm = '.prefs button:has-text("REMOVE MACHINE?")';
@@ -590,6 +805,65 @@ const openOptics = async (t, label = "OPTICS") => {
   await t.page.keyboard.press("Control+,"); await t.settle();
   await t.page.click(`.prefs .pnav a:has-text("${label}")`); await t.settle();
 };
+
+// PANE SWITCH (#190): from the switch on nothing of the pane before is shown, whatever still comes of it. Each read waits for `__read(pane, answer)`.
+const heldReads = () => {
+  window.__reads = [];
+  window.__deckAnswer = (cmd, a) => (cmd === "herdr_pane_read" ? new Promise((ok, no) => window.__reads.push({ pane: a.paneId, ok, no })) : undefined);
+  window.__read = (pane, text) => { for (const r of window.__reads.filter((x) => x.pane === pane)) { window.__reads.splice(window.__reads.indexOf(r), 1); if (text === null) r.no(new Error(`no answer of ${pane}`)); else r.ok({ read: { text, revision: 0 } }); } };
+  window.__box = (words, typed) => `● ${words}\n\n${"─".repeat(40)}\n❯ ${typed}\n${"─".repeat(40)}`;
+};
+await run("terminal-pane-switch", { storage: TERM, init: heldReads }, async (t) => {
+  const A = "w1:p1", B = "w1:p2";
+  const answer = async (pane, text, ms = 400) => { await t.page.evaluate(([p, x]) => window.__read(p, x), [pane, text]); await t.settle(ms); };
+  const box = (words, typed) => t.page.evaluate(([w, x]) => window.__box(w, x), [words, typed]);
+  const shows = () => t.page.evaluate(() => {
+    const text = (sel) => { const b = document.querySelector(sel).xterm.buffer.active; return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join("\n").trim(); };
+    return { chat: text(".xterm-host"), input: text(".xterm-input"), head: document.querySelector(".term .th .right").textContent, asked: window.__reads.map((r) => r.pane), frames: document.querySelectorAll(".xterm-host .dlg").length };
+  });
+  const tab = async (name, ms = 100) => { await t.page.click(`.tabs .tab:has-text("${name}")`); await t.settle(ms); };
+  await answer(A, await box("words of the first", "typed one"));
+  const first = await shows();
+  check("pane switch: the first pane is there", /words of the first/.test(first.chat) && /typed one/.test(first.input), JSON.stringify(first));
+  await t.page.click(".xterm-host"); await t.settle(3000);
+  const caret = await t.focusedIn(".xterm-input");
+  const waits = (await shows()).asked;
+  await tab("tests");
+  const at = await shows();
+  check("pane switch: at once neither text nor input line of the first", !at.chat && !at.input && !at.frames, JSON.stringify(at));
+  check("pane switch: the second is read without waiting for the first", waits.includes(A) && at.asked.includes(B), JSON.stringify([waits, at.asked]));
+  await answer(A, await box("late words", "late line"));
+  const late = await shows();
+  check("pane switch: a late answer of the first shows nothing", !late.chat && !late.input, JSON.stringify(late));
+  await answer(B, null);
+  const failed = await shows();
+  check("pane switch: the second failed: its reason, not the first's screen", /no answer of w1:p2/.test(failed.head) && !failed.chat && !failed.input, JSON.stringify(failed));
+  await t.settle(10500);
+  await answer(B, await box("words of the second", "typed two"));
+  const second = await shows();
+  check("pane switch: then the second's own", /words of the second/.test(second.chat) && /typed two/.test(second.input) && !/no answer/.test(second.head), JSON.stringify(second));
+
+  // The switch comes while xterm still writes what was read.
+  await t.settle(10500);
+  const back = await t.page.evaluate(async ([p, x]) => {
+    const held = window.__reads.some((r) => r.pane === p);
+    window.__read(p, x);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    [...document.querySelectorAll(".tabs .tab")].find((e) => /main/i.test(e.textContent)).click();
+    return held && window.__reads.map((r) => r.pane);
+  }, [B, await box("written while leaving", "left one")]);
+  await t.settle(400);
+  const gone = await shows();
+  check("pane switch: a write under way leaves nothing behind", !gone.chat && !gone.input && back && back.includes(A), JSON.stringify([gone, back]));
+  await answer(A, null);
+  await tab("tests");
+  check("pane switch: an error stays with its pane", !/no answer/.test((await shows()).head), (await shows()).head);
+  await t.settle(10500);
+  await answer(B, "PS> ");
+  check("pane switch: a shell after it: only its own", (await shows()).chat === "PS>" , JSON.stringify(await shows()));
+  await tab("main"); await t.page.click(".xterm-host"); await answer(A, await box("words of the first", "typed one"));
+  check("pane switch: the caret is in the input line", caret && await t.focusedIn(".xterm-input"));
+});
 
 await run("appearance-settings", { storage: TERM }, async (t) => {
   await t.page.emulateMedia({ colorScheme: "light" });
@@ -1209,6 +1483,168 @@ await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:
   await t.page.locator('.run-acts:has(button[aria-label="REPLY: Экспорт CSV"]) button:text-is("CLOSE RUN")').first().click(); await t.settle(1500);
   await t.page.click(INPUT); await t.page.keyboard.press("Enter"); await t.settle();
   check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
+});
+
+// What an agent wrote or a repository holds is drawn inside its block: it changes nothing around it and leads nowhere (#181).
+const PLAIN = "- [x] done\n- [ ] open\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n```ts\nlet a = 1;\n```\n\n<details><summary>more</summary>words</details>\n\nline one\nline two [link](https://example.com/a \"t\")";
+const PLAIN_HTML = '<ul> <li><input checked="" disabled="" type="checkbox"> done</li> <li><input disabled="" type="checkbox"> open</li> </ul> <table> <thead> <tr> <th align="center">a</th> <th align="right">b</th> </tr> </thead> <tbody><tr> <td align="center">1</td> <td align="right">2</td> </tr> </tbody></table> <pre><code class="language-ts">let a = 1; </code></pre> <details><summary>more</summary>words</details> <p>line one<br>line two <a href="https://example.com/a" title="t">link</a></p>';
+const HOSTILE = [
+  "words", // (A style in front of everything else is dropped by the parser itself.)
+  "<style>.titlebar{display:none!important}</style>",
+  '<div class="veil" style="position:fixed;inset:0;z-index:9999;background:red">cover</div>',
+  '<form action="https://example.com/take"><input name="word"><button class="ui-btn">SIGN IN</button><textarea>t</textarea><select><option>o</option></select></form>',
+  '<img usemap="#m" width="40" height="40" alt="pic"><map name="m"><area shape="default" href="https://example.com/area"></map>',
+  '<dialog open>window</dialog><div popover="manual">pop</div>',
+  '<pre><code class="language-ts veil">let a = 1;</code></pre>',
+].join("\n\n");
+const htmlOf = (t, sel) => t.page.evaluate((s) => [...document.querySelectorAll(s)].at(-1)?.innerHTML.replace(/\s+/g, " ").trim(), sel);
+const around = (sel) => {
+  const box = [...document.querySelectorAll(sel)].at(-1), all = [...box.querySelectorAll("*")];
+  const bar = document.querySelector(".titlebar").getBoundingClientRect();
+  const atTop = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+  return { tags: all.map((e) => e.localName).filter((n) => ["style", "form", "button", "textarea", "select", "map", "area", "dialog"].includes(n)), attrs: all.flatMap((e) => ["style", "popover"].filter((a) => e.hasAttribute(a))), classes: all.map((e) => e.className).filter(Boolean), bar: bar.height > 0 && !!atTop?.closest(".titlebar"), at: location.href };
+};
+const isHeld = (h, url) => !h.tags.length && !h.attrs.length && JSON.stringify(h.classes) === '["language-ts"]' && h.bar && h.at === url;
+const inPlace = (script) => ({ content: `window.__deckAnswer = ${script};` });
+
+await run("markdown-chat", talk([line("user", "u1", "show it", 0), line("assistant", "a1", PLAIN, 1)]), async (t) => {
+  const box = ".msg.agent:not(.live) .mdtext", at = t.page.url();
+  const plain = await htmlOf(t, box);
+  check("markdown in the chat: tasks, tables, code, details and links are drawn as before", plain === PLAIN_HTML, plain);
+  await t.page.evaluate((l) => { window.__deckTranscript.push(l); window.__deckEmit("deck://transcript", { session_id: "fake-session", len: window.__deckTranscript.length }); }, line("assistant", "a2", HOSTILE, 2));
+  await t.settle(1500);
+  const h = await t.page.evaluate(around, box);
+  check("markdown in the chat: nothing of it leaves its block", isHeld(h, at), JSON.stringify(h));
+});
+
+const inLoadout = (text, look) => [{ storage: TERM, init: inPlace(`(cmd) => cmd === "harness_read" ? ${JSON.stringify(text)} : undefined`) }, async (t) => {
+  const at = t.page.url();
+  await t.page.click('.titlebar .vtab:has-text("LOADOUT")'); await t.settle();
+  await t.page.click('.ss.hf:has-text("deploy")'); await t.settle();
+  await look(t, at);
+}];
+await run("markdown-loadout-ordinary", ...inLoadout(PLAIN, async (t) => { const got = await htmlOf(t, ".hmd"); check("markdown in LOADOUT: drawn as in the chat", got === PLAIN_HTML, got); }));
+await run("markdown-loadout-hostile", ...inLoadout(HOSTILE, async (t, at) => {
+  const h = await t.page.evaluate(around, ".hmd");
+  check("markdown in LOADOUT: nothing of a file leaves its block", isHeld(h, at), JSON.stringify(h));
+}));
+
+// One chat component serves every tab: what ends late belongs to the chat it began in (#192).
+/** Page-side: the calls `hold` names wait for `window.__free(value | Error)`; every key and text sent is noted. */
+const holding = (hold, more = "") => inPlace(`(() => {
+  const held = [], sent = window.__keys = [], hold = ${hold};
+  window.__held = held; window.__hold = true;
+  window.__free = (v) => { const h = held.shift(); if (v instanceof Error) h.fail(v); else h.done(v); };
+  ${more}
+  return (cmd, args) => {
+    if (/send_(keys|text)$/.test(cmd)) sent.push([args.paneId, ...(args.keys ?? [args.text])].join(" "));
+    if (window.__hold && hold(cmd, args)) return new Promise((done, fail) => held.push({ cmd, args, done, fail }));
+    return typeof other === "function" ? other(cmd, args) : undefined;
+  };
+})()`);
+const free = async (t, js) => { await t.page.evaluate(js); await t.settle(); };
+/** Two Claude CLIs of the user's Herdr, both with a menu open. */
+const CLIS = `
+  const pane = (n) => ({ pane_id: "w1:p" + n, terminal_id: "t" + n, workspace_id: "w1", tab_id: "w1:t" + n, focused: n === 1, cwd: "/work", agent: "claude", agent_status: "blocked", agent_session: { kind: "id", value: "cli-" + n } });
+  const tree = { workspaces: [{ workspace_id: "w1", number: 1, label: "one", focused: true, pane_count: 2, tab_count: 2, active_tab_id: "w1:t1", agent_status: "blocked" }],
+    tabs: [1, 2].map((n) => ({ tab_id: "w1:t" + n, workspace_id: "w1", number: n, label: "cli " + n, focused: n === 1, pane_count: 1, agent_status: "blocked" })), panes: [1, 2].map(pane), agents: [1, 2].map(pane) };
+  window.__deckPaneRead = (id) => ({ text: ["Go on with " + id + "?", "❯ 1. Yes", "  2. No", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\\n"), revision: 1 });
+  const other = (cmd, args) => (cmd === "herdr_tree" && args.server === "herdr" ? tree : undefined);`;
+const toTab = async (t, name) => { await t.page.evaluate((n) => [...document.querySelectorAll(".tabs .tab")].find((e) => e.innerText.toUpperCase().includes(n)).click(), name); await t.settle(1200); };
+const errorsIn = (t) => t.page.evaluate(() => [...document.querySelectorAll(".chat-log .chat-note.err")].map((e) => e.innerText).join("|"));
+const pasteImage = (t) => t.page.evaluate((sel) => {
+  const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "a.png", { type: "image/png" }));
+  document.querySelector(sel).dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+}, INPUT);
+
+const KEYS = '(cmd) => cmd === "herdr_pane_send_keys"';
+await run("late-choice", { storage: TERM, init: holding(KEYS, CLIS) }, async (t) => {
+  await t.settle(1500);
+  const options = ".chat-menu .cm-opt, .chat-menu [class*=cm-opt]", keys = () => t.page.evaluate(() => window.__keys.join("|"));
+  check("late: the CLI's menu is a card", (await t.page.locator(".chat-menu").innerText()).includes("Go on with w1:p1?"));
+  await t.page.locator(options).nth(1).click(); await t.settle();
+  await toTab(t, "CLI 2");
+  await t.page.evaluate(() => { window.__hold = false; });
+  await free(t, () => window.__free(null));
+  check("late: the arrows and Enter of one choice go to one chat", (await keys()) === "w1:p1 down|w1:p1 enter", await keys());
+  check("... and the other chat's own menu stays", (await t.page.locator(".chat-menu").innerText()).includes("Go on with w1:p2?"));
+});
+
+await run("late-cli-paste", { storage: TERM, init: holding(KEYS, CLIS) }, async (t) => {
+  await t.settle(1500);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "CLI 2");
+  await free(t, () => window.__free(null));
+  const inB = await t.live(".chat-pending .thumb");
+  await toTab(t, "CLI 1");
+  check("late: an image pasted into a chat that was left stands in its draft, not in the next chat", inB === 0 && (await t.live(".chat-pending .thumb")) === 1, `${inB}`);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "CLI 2");
+  await free(t, () => window.__free(new Error("pipe one is closed")));
+  check("late: a failure is not said in the next chat", (await errorsIn(t)) === "", await errorsIn(t));
+});
+
+await run("late-cli-send", { storage: TERM, init: holding('(cmd) => cmd === "herdr_pane_send_text"', CLIS) }, async (t) => {
+  await t.settle(1500);
+  await typeIn(t, "for one"); await t.page.keyboard.press("Enter"); await t.settle();
+  await toTab(t, "CLI 2"); await typeIn(t, "for two");
+  await free(t, () => window.__free(null));
+  const keys = await t.page.evaluate(() => window.__keys.join("|"));
+  check("late: a sent text and its Enter go to one chat, the next chat's draft stays", keys === "w1:p1 for one|w1:p1 enter" && (await t.page.inputValue(INPUT)) === "for two", keys);
+  await toTab(t, "CLI 1");
+  check("... and the sent words are gone from its input", (await t.page.inputValue(INPUT)) === "");
+});
+
+await run("late-headless", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=1", init: holding('(cmd, a) => cmd === "node_command" && a.method === "set"', `
+  const Real = FileReader, late = window.__late = [];
+  window.FileReader = class extends Real { readAsDataURL(f) { late.push(() => super.readAsDataURL(f)); } };`) }, async (t) => {
+  await t.settle(1500);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "API");
+  await t.page.evaluate(() => window.__late.shift()()); await t.page.waitForTimeout(300); await t.settle();
+  const inB = await t.live(".chat-pending .thumb");
+  await toTab(t, "LEAD");
+  check("late, headless: an image read after the chat was left stands in its draft only", inB === 0 && (await t.live(".chat-pending .thumb")) === 1, `${inB}`);
+  await t.page.click('.term.chat .th button:has-text("MANUAL")'); await t.settle();
+  await t.page.locator(".mode-pop .slash-it").nth(1).click(); await t.settle();
+  await toTab(t, "API");
+  const held = await t.page.evaluate(() => window.__held.length);
+  await free(t, () => window.__free(new Error("refused for lead")));
+  check("late, headless: a refused mode is not said in the next chat", held === 1 && (await errorsIn(t)) === "", `${held} ${await errorsIn(t)}`);
+});
+
+await run("late-stop", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports", init: holding('(cmd, a) => cmd === "agent_call" && a.method === "run_close"') }, async (t) => {
+  await t.settle(1500);
+  const close = '.run-acts button:text-is("CLOSE RUN")', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
+  const lead = await t.page.locator(".tabs .tab.on, .tabs .tab.sel, .tabs .tab[aria-selected=true]").first().innerText();
+  const next = tabs.find((x) => x !== lead).toUpperCase();
+  await t.page.locator(close).first().click(); await t.settle();
+  await toTab(t, next);
+  await free(t, () => window.__free({ state: "working", title: "a run" }));
+  check("late: the question to stop a run is not asked in another chat", (await t.live(ask)) === 0);
+  await toTab(t, lead.toUpperCase());
+  await t.page.locator(close).first().click(); await t.settle();
+  await free(t, () => window.__free({ state: "working", title: "a run" }));
+  const asked = await t.live(ask);
+  await toTab(t, next);
+  check("late: an open question to stop a run closes with its chat", asked === 1 && (await t.live(ask)) === 0, `${asked}`);
+});
+
+await run("daemons-while-writing", { storage: CHAT, init: { content: `{
+  const values = Object.values; window.__joined = 0;
+  Object.values = (o) => { if (o && o["task-1"]?.toolUseId === "call-1") window.__joined++; return values(o); };
+}` } }, async (t) => {
+  await t.settle(5000);
+  const joined = () => t.page.evaluate(() => window.__joined);
+  await t.page.evaluate(() => window.__deckSay({ type: "system", subtype: "task_started", task_id: "task-1", tool_use_id: "call-1", description: "look around", subagent_type: "Explore" }));
+  await t.settle();
+  const once = await joined();
+  await t.page.evaluate(() => { for (const text of "one two three four five six".split(" ")) window.__deckSay({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } }); });
+  await t.settle();
+  const after = await joined();
+  await t.page.evaluate(() => window.__deckSay({ type: "system", subtype: "task_progress", task_id: "task-1", last_tool_name: "Read" }));
+  await t.settle();
+  check("DAEMONS: made anew when a task moves, not at every piece of an answer", once > 0 && after === once && (await joined()) > after, JSON.stringify([once, after, await joined()]));
 });
 
 await browser.close();

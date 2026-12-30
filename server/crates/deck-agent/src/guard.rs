@@ -33,6 +33,9 @@ pub mod deeds;
 pub mod paths;
 mod shell;
 
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -168,22 +171,30 @@ impl Rule {
         let Ok((tools, patterns)) = self.compile() else {
             return false;
         };
-        if !tools.is_match(tool) || !patterns.iter().all(|p| p.is_match(subject)) {
+        if !tools.is_match(tool) {
             return false;
         }
         let file = !matches!(tool, "Bash" | "PowerShell");
+        if self.builtin && self.id == ROOT_DELETE {
+            return shell::deletes_a_root(&shell::bash_way(tool, subject), &patterns);
+        }
+        if !patterns.iter().all(|p| p.is_match(subject)) {
+            return false;
+        }
+        let line = || shell::bash_way(tool, subject);
         // Words alone do not tell these: a document may name all of it.
         match self.id.as_str() {
             USERS_OWN if self.builtin => shell::does_the_users_part(tool, subject),
-            NESTED_CLAUDE if self.builtin => shell::starts_unasked_claude(subject),
+            NESTED_CLAUDE if self.builtin => shell::starts_unasked_claude(&line()),
             ENGINE_FILES if self.builtin && file => shell::engine_file(subject),
-            ENGINE_FILES if self.builtin => shell::writes_engine_file(subject),
+            ENGINE_FILES if self.builtin => shell::writes_engine_file(&line()),
             _ => true,
         }
     }
 }
 
 const SHELLS: &str = "Bash|PowerShell";
+const ROOT_DELETE: &str = "root-delete";
 const ICE_SELF: &str = "ice-self";
 const USERS_OWN: &str = "user-own";
 const NESTED_CLAUDE: &str = "nested-claude";
@@ -194,13 +205,14 @@ const UNREAD: &str = "unread";
 pub fn builtin() -> Vec<Rule> {
     vec![
         Rule::new(
-            "root-delete",
+            ROOT_DELETE,
             Action::Deny,
             SHELLS,
             &[
-                r"(?i)\b(rm|rmdir|rd|del|remove-item|ri)\b",
-                r"(?i)(\s-[a-z]*r|\s/s\b)",
-                r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|])"#,
+                // Not the flag `--rm`.
+                r"(?i)(^|[^-\w])(rm|rmdir|rd|del|remove-item|ri)\b",
+                r"(?i)(\s-[a-z]*r|\s--recursive\b|\s/s\b)",
+                r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$\{home\}[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|)`])"#,
             ],
             "recursive delete of a disk root or the home folder",
         ),
@@ -674,6 +686,31 @@ pub fn hook_settings_of_a_task(exe: &str) -> String {
     all.to_string()
 }
 
+/// Sees to it that the settings file at `path` says `body`. Written only when it
+/// does not yet, and by renaming: the hosts of a server start together.
+pub fn keep_settings(path: &Path, body: &str) -> Result<(), String> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let is_there = || std::fs::read_to_string(path).is_ok_and(|text| text == body);
+    if is_there() {
+        return Ok(());
+    }
+    let mut new = path.as_os_str().to_owned();
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    new.push(format!(".{}-{n}.tmp", std::process::id()));
+    let written = std::fs::write(&new, body).and_then(|()| std::fs::rename(&new, path));
+    written.or_else(|e| {
+        let _ = std::fs::remove_file(&new);
+        // Another one may have been faster.
+        match is_there() {
+            true => Ok(()),
+            false => Err(format!(
+                "the ICE hook {} could not be written: {e}",
+                path.display()
+            )),
+        }
+    })
+}
+
 /// How a call ended, by what the hook was given after it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ended {
@@ -937,6 +974,132 @@ mod tests {
             "ls -la /",
         ] {
             assert_eq!(rule_of(cmd), None, "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_root_and_a_delete_are_read_as_one_command() {
+        let root = Some("root-delete");
+        let of = |tool: &str, cmd: &str| decide(tool, bash(cmd)).map(|x| x.1);
+        for cmd in [
+            "rm --recursive --force /",
+            "rm -rf ${HOME}",
+            "(rm -rf /)",
+            "x=$(rm -rf /)",
+            "echo \"a `rm -rf ~`\"",
+            "rm -rf $(echo /)",
+            "cd / && rm -rf *",
+            "cd ~; ls && sudo rm -r ./*",
+            "cd \"$HOME\"\nrm -rf .",
+            "cd && rm -rf *",
+            "cd / && x=$(cd /tmp && pwd) && rm -rf *",
+            "echo 'rm -rf /' | sh",
+            "echo / | xargs rm -rf",
+            "ssh h 'rm -rf /'",
+            "bash -c 'rm -rf /'",
+            "sudo -u root rm -rf /",
+            "eval \"$(echo 'rm -rf /')\"",
+            "bash <<EOF\ncd /\nrm -rf *\nEOF",
+            "cd / && bash <<EOF\nrm -rf *\nEOF",
+            "cat <<EOF | ssh h\nrm -rf /\nEOF",
+            "docker exec -i c sh <<EOF\nrm -rf /\nEOF",
+            "python3 - <<EOF\nimport os; os.system('rm -rf /')\nEOF",
+            "xargs rm -rf <<EOF\n/\nEOF",
+        ] {
+            assert_eq!(of("Bash", cmd).as_deref(), root, "{cmd}");
+        }
+        for cmd in [
+            "Get-ChildItem C:\\ | Remove-Item -Recurse",
+            "Set-Location C:\\; Remove-Item -Recurse *",
+            "Remove-Item -Recurse `\n C:\\",
+        ] {
+            assert_eq!(of("PowerShell", cmd).as_deref(), root, "{cmd}");
+        }
+        for cmd in [
+            "rm -rf build && ls /",
+            "rm -rf ./dist && df -h /",
+            "grep -rn rm / --include=x",
+            "git commit -m 'no rm -rf / here'",
+            "git commit -m \"$(cat <<'EOF'\nno rm -rf / here\nEOF\n)\"",
+            "cat > notes.md <<'EOF'\nnever rm -rf /\nEOF",
+            "bash <<EOF\nrm -rf build\nls /\nEOF",
+            "cd ~ && rm -rf build",
+            "cd ~ && cd app && rm -rf *",
+            "cd ~ && rm *.log && ls -R .",
+            "rm -rf *",
+        ] {
+            assert_eq!(of("Bash", cmd), None, "{cmd}");
+        }
+        let ps = "Get-ChildItem C:\\; Remove-Item -Recurse build";
+        assert_eq!(of("PowerShell", ps), None);
+    }
+
+    #[test]
+    fn a_flag_or_another_folder_is_no_root_delete() {
+        for cmd in [
+            "docker run --rm -w / alpine/git clone --recursive URL src",
+            "docker run --rm alpine ls --recursive /",
+            "files=$(docker run --rm alpine ls -R /)",
+            "cd && find . -name __pycache__ -exec rm -rf {} +",
+            "cd && aws s3 rm s3://b/x --recursive --exclude '*' --include a",
+            "cd && rm -rf $(find . -name '*.orig')",
+            "cd && rm -rf build # not . or *",
+            "cd && cp -r rm.txt .",
+            "cd && bash -c 'cd app && rm -rf *'",
+            "cd && docker compose exec app rm -rf ./*",
+            "(cd && make) && rm -rf ./*",
+            "(cd && echo hi) && rm -rf ./*",
+            "(cd / && (ls); ls) ; rm -rf ./*",
+            "x=$(cd / && ls) && rm -rf ./*",
+            "for d in a b; do rm -rf $d; done; ls /",
+            "for d in / /data; do rm -rf $d/cache; done",
+            "for d in $(find / -name x); do rm -rf $d; done",
+            "for d in / /data; do df $d; done; d=build; rm -rf $d",
+            "git submodule foreach 'rm -rf build'",
+            "cd && git submodule foreach 'rm -rf ./*'",
+            "git commit -m 'no git submodule foreach rm -rf / here'",
+            "sudo -u git git commit -m 'no rm -rf / here'",
+        ] {
+            assert_eq!(rule_of(cmd), None, "{cmd}");
+        }
+        for cmd in [
+            "docker run --rm alpine rm -rf /",
+            "cd && rm --recursive --force *",
+            "cd / && rm * -rf",
+            "cd / && rm -rf $(echo *)",
+            "cd / && find x -exec rm -rf . +",
+            "(cd / && rm -rf *)",
+            "(cd && (ls) && rm -rf *)",
+            "cd / && (ls) && rm -rf *",
+            "cd / && (cd /tmp && ls) && rm -rf *",
+            "ls | (cd / && rm -rf *)",
+            "cd / && cd . && rm -rf *",
+            "cd / && rm -rf --interactive=never *",
+            "cd ~ && cd ./ && rm -rf .",
+            "sudo -u git rm -rf /",
+            "sudo -nu git -g gh rm -rf ~",
+            "sudo -ugit rm -rf /",
+            "sudo --user git rm -rf /",
+            "for d in / ; do rm -rf $d; done",
+            "for d in a ~; do echo $d; rm -rf \"${d}/\"; done",
+            "for d in a ~\ndo\n  rm -rf \"$d\"\ndone",
+            "for d in / ; do rm -rf $d/*; done",
+            "git submodule foreach 'rm -rf /'",
+            "git -C app submodule --quiet foreach --recursive 'rm -rf ~'",
+        ] {
+            assert_eq!(rule_of(cmd).as_deref(), Some("root-delete"), "{cmd}");
+        }
+        // Known and not seen: what they delete shows only when they run, or a
+        // harmless command looks the same.
+        for missed in [
+            "cd / && for f in *; do rm -rf \"$f\"; done",
+            "cd / && ls | xargs rm -rf",
+            "cd / && rm -rf \"$PWD\"",
+            "cd / && find . -exec rm -rf {} +",
+            "for d in $(echo /); do rm -rf $d; done",
+            "git rebase --exec 'rm -rf /' main",
+        ] {
+            assert_eq!(rule_of(missed), None, "{missed}");
         }
     }
 
@@ -1294,6 +1457,48 @@ mod tests {
             hook["hooks"][0]["command"],
             "\"C:/Program Files/Deck/deck-server.exe\" guard"
         );
+    }
+
+    #[test]
+    fn the_hooks_file_is_there_or_it_is_said_why_not() {
+        let dir = std::env::temp_dir().join(format!("deck-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(".ice-hook.json");
+        let why = keep_settings(&file, "a").unwrap_err();
+        assert!(why.contains(&file.display().to_string()), "{why}");
+        // Once there is a folder, it works by itself.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| keep_settings(&file, "a").unwrap());
+            }
+        });
+        keep_settings(&file, "b").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hooks_file_that_is_right_needs_no_writing() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = std::env::temp_dir().join(format!("deck-hook-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".ice-hook.json");
+        keep_settings(&file, "a").unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        let which = || std::fs::metadata(&file).unwrap().ino();
+        let before = which();
+        mode(0o500);
+        let same = keep_settings(&file, "a");
+        let other = keep_settings(&file, "b");
+        mode(0o700);
+        assert_eq!(same, Ok(()));
+        // (Root may write anywhere.)
+        assert!(other.is_err() == (which() == before));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

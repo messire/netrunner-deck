@@ -56,12 +56,14 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  /** SAVE found another file there than the one read here. */
+  const [other, setOther] = createSignal(false);
   const [copyMenu, setCopyMenu] = createSignal(false);
   const [pending, setPending] = createSignal<Pending | null>(null);
   const [copied, setCopied] = createSignal<string | null>(null);
 
   const load = () => {
-    setLoading(true); setError(null); setPending(null);
+    setLoading(true); setError(null); setOther(false); setPending(null);
     read(p.machine.id)
       .then((f) => {
         const d = parseEnv(f.text);
@@ -79,10 +81,15 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
   const edit = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const add = () => setRows((rs) => [...rs, { line: null, key: "", value: "", shown: true }]);
   const remove = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
+  /** Writes the whole file, so only over the one the table was made from; else the rows stay, and RELOAD reads what is there. */
   const save = () => {
-    setSaving(true); setError(null); setCopied(null);
-    api.machine(p.machine.id, "deck.secrets.write", { text: text() })
-      .then(load)
+    const was = file()!, next = text();
+    setSaving(true); setError(null); setOther(false); setCopied(null);
+    read(p.machine.id)
+      .then((now) => {
+        if (now.exists !== was.exists || now.text !== was.text) { setOther(true); return; }
+        return api.machine(p.machine.id, "deck.secrets.write", { text: next }).then(load);
+      })
       .catch((e) => setError(errorOf(e)))
       .finally(() => setSaving(false));
   };
@@ -174,7 +181,7 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
           </>
         )}
       </Show>
-      <Show when={error()}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+      <Show when={error() ?? (other() ? wording.vault.changed : null)}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
     </div>
   );
 }

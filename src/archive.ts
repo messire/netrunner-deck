@@ -42,17 +42,6 @@ export function resumable(e: ArchiveEntry): number {
   return e.sessions.filter((s) => s.resumable).length;
 }
 
-/**
- * Whether the UI offers "+ WORKTREE": a linked worktree Herdr described, or a
- * session whose cwd sits in a worktree folder (`.herdr/worktrees`,
- * `.claude/worktrees`); Rust re-checks with git before removing anything.
- */
-export function worktreeRemovable(e: ArchiveEntry): boolean {
-  if (e.linked_worktree && e.repo_root) return norm(e.repo_root) !== norm(e.cwd);
-  return /\/\.(herdr|claude)\/worktrees\/[^/]+/.test(norm(e.cwd));
-}
-const norm = (p: string) => p.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
-
 export function when(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const sameDay = new Date(now).toDateString() === d.toDateString();

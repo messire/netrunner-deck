@@ -379,6 +379,46 @@ fn switched_off_nothing_moves_and_nothing_is_asked() {
 }
 
 #[test]
+fn settings_that_cannot_be_read_are_not_the_default_ones() {
+    let mut w = World::new();
+    let path = w.auto.settings_path();
+    // Never set: on, in no order.
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(load(&path), Ok((Settings::default(), false)));
+    assert_eq!(w.auto.settings_reply().unwrap()["configured"], false);
+    // Some fields only, as an older server or a hand wrote them.
+    std::fs::write(&path, r#"{ "excluded": [" B@x "] }"#).unwrap();
+    let some = Settings {
+        excluded: vec!["b@x".into()],
+        ..Settings::default()
+    };
+    assert_eq!(load(&path), Ok((some, true)));
+    let set = w.auto.set_settings(&json!({ "enabled": false })).unwrap();
+    assert_eq!(
+        set,
+        json!({ "enabled": false, "order": [], "excluded": ["b@x"], "configured": true })
+    );
+
+    let broken = r#"{ "enabled": false, "excluded": ["b@x"], }"#;
+    std::fs::write(&path, broken).unwrap();
+    let named = |e: String| assert!(e.contains(&path.display().to_string()), "{e}");
+    named(load(&path).unwrap_err());
+    named(w.auto.settings_reply().unwrap_err());
+    let all = json!({ "enabled": true, "order": ["a@x"], "excluded": [] });
+    named(w.auto.set_settings(&all).unwrap_err());
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), broken);
+
+    // Nothing moves, however full it is; a login by the user is noted.
+    w.full("a", T0 + 2 * HOUR);
+    w.limit("a", None);
+    w.run_to(T0 + HOUR);
+    assert_eq!((w.path.as_str(), w.login()), ("a", "a".into()));
+    w.settings(|_| {});
+    w.run_to(T0 + HOUR + 5 * MIN);
+    assert_eq!(w.path, "ab");
+}
+
+#[test]
 fn a_new_order_counts_from_the_next_check() {
     let mut w = World::new();
     w.run_to(T0 + 5 * MIN);
@@ -804,6 +844,12 @@ fn what_changes_between_the_decision_and_the_switch_is_heeded() {
         Box::new(move || save(&path, &off).unwrap())
     });
     assert_eq!((w.path.as_str(), w.login()), ("abc", "c".into()));
+    // Or an edit by hand leaves the file broken.
+    let w = between_decision_and_switch(|w| {
+        let path = w.auto.settings_path();
+        Box::new(move || std::fs::write(&path, "{").unwrap())
+    });
+    assert_eq!((w.path.as_str(), w.login()), ("abc", "c".into()));
     // Or puts C first.
     let w = between_decision_and_switch(|w| {
         let path = w.auto.settings_path();
@@ -1073,14 +1119,14 @@ fn settings_round_trip_and_normalize() {
         crate::now_ms()
     ));
     let path = dir.join("auto-switch.json");
-    assert_eq!(load(&path), (Settings::default(), false));
+    assert_eq!(load(&path), Ok((Settings::default(), false)));
     let s = Settings {
         enabled: false,
         order: vec![" B@X ".into(), "b@x".into(), "a@x".into()],
         excluded: vec!["".into()],
     };
     save(&path, &s.normalized()).unwrap();
-    let (back, exists) = load(&path);
+    let (back, exists) = load(&path).unwrap();
     assert!(exists);
     assert_eq!(
         back,

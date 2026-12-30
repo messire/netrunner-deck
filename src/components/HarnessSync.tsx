@@ -2,8 +2,8 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
-  type Elsewhere, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
+  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
+  type Elsewhere, type Expected, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -62,16 +62,20 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const c = await api.machine<{ rows: SyncRow[]; last_sync_ms: number; skipped?: string[] }>(l, "deck.harness.sync.compare", { peer: right.machine, objects: right.objects, repos: sideRepos(shared, "left") });
     // Repositories only one machine has are not compared, but a thing copied there by hand
     // (another name, or into a repository) must not show up as new: look it up in them too.
-    const extra = (srv: string, only: RepoRef[]) => (only.length
-      ? api.machine<Manifest>(srv, "deck.harness.sync.manifest", { repos: only.map((x) => ({ key: x.key, root: x.root })) }).then((m) => m.objects.filter((o) => o.scope)).catch(() => [])
-      : Promise.resolve([] as SyncObj[]));
+    // Each by itself: a file that cannot be read in one of them does not hide the others.
+    const extra = async (srv: string, only: RepoRef[]) => (await Promise.all(only.map((x) =>
+      api.machine<Manifest>(srv, "deck.harness.sync.manifest", { repos: [{ key: x.key, root: x.root }] }).then((m) => m.objects.filter((o) => o.scope)).catch(() => [] as SyncObj[])))).flat();
     const [xl, xr] = await Promise.all([extra(l, onlyLeft), extra(r, onlyRight)]);
     const elsewhere = elsewhereOf(c.rows, [...left.objects, ...xl], [...right.objects, ...xr]);
     return { left, right, rows: c.rows, elsewhere, skipped: c.skipped ?? [], lastSync: c.last_sync_ms, repos: shared, onlyLeft, onlyRight };
   });
-  const reposL = () => sideRepos(data()?.repos ?? [], "left");
-  const reposR = () => sideRepos(data()?.repos ?? [], "right");
-  const rows = () => (data.error ? [] : data()?.rows ?? []);
+  /** The comparison, or none after a failure: reading a failed resource throws, and that would take the whole window down. */
+  const got = () => (data.error ? undefined : data());
+  const reposL = () => sideRepos(got()?.repos ?? [], "left");
+  const reposR = () => sideRepos(got()?.repos ?? [], "right");
+  const rows = () => got()?.rows ?? [];
+  // Asked once: a condition of its own inside the markup could still be read after the comparison is gone.
+  const lastSync = () => { const d = got(); return d ? (d.lastSync ? `last sync ${when(d.lastSync)}` : "never synced") : ""; };
   const errorText = () => {
     const e = String(data.error ?? "");
     return /unknown (machine )?method/i.test(e) ? wording.loadoutSync.older : e;
@@ -84,7 +88,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   /** The person's picks; SKIP is remembered on both machines, so it holds next time and from either side. */
   const choose = (picks: Record<string, SyncAction>) => {
     setPicked((s) => ({ ...s, ...picks }));
-    const d = data(); const pr = pair();
+    const d = got(); const pr = pair();
     if (!d || !pr) return;
     const { skip, unskip } = skipChange(picks);
     for (const [ids, on] of [[skip, true], [unskip, false]] as const) {
@@ -104,8 +108,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   // What each row runs: the person's pick, else SKIP for a remembered skip or a thing the other machine already has elsewhere, else the server's default.
   const choice = createMemo<Record<string, SyncAction>>(() => {
     const auto: Record<string, SyncAction> = {};
-    for (const id of Object.keys(data()?.elsewhere ?? {})) auto[id] = "none";
-    for (const id of data()?.skipped ?? []) auto[id] = "none";
+    for (const id of Object.keys(got()?.elsewhere ?? {})) auto[id] = "none";
+    for (const id of got()?.skipped ?? []) auto[id] = "none";
     return { ...auto, ...picked() };
   });
   const plan = createMemo(() => planOf(rows(), choice()));
@@ -114,9 +118,9 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const f = filterRows(rows(), filter(), query());
     return showSame() || filter() || query() ? f : f.filter((r) => r.status !== "same");
   });
-  const scopes = createMemo(() => scopeRows(shown(), data()?.repos ?? []).map((sc) => {
+  const scopes = createMemo(() => scopeRows(shown(), got()?.repos ?? []).map((sc) => {
     const all = rows().filter((r) => (r.scope ?? "") === sc.scope);
-    return { ...sc, groups: groupRows(sc.rows), total: all.length, differ: all.filter((r) => r.status !== "same").length, repo: data()?.repos.find((x) => x.key === sc.scope) };
+    return { ...sc, groups: groupRows(sc.rows), total: all.length, differ: all.filter((r) => r.status !== "same").length, repo: got()?.repos.find((x) => x.key === sc.scope) };
   }));
   const row = () => rows().find((r) => r.id === sel()) ?? null;
 
@@ -127,7 +131,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     return { left: textsOf(l), right: textsOf(r) };
   });
   const diffs = createMemo(() => {
-    const b = both();
+    const b = both.error ? undefined : both();
     if (!b) return [];
     const names = [...new Set([...Object.keys(b.left), ...Object.keys(b.right)])].sort();
     // Old → new: from the side that kept the base to the side that changed.
@@ -145,24 +149,27 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   const [confirm, setConfirm] = createSignal(false);
   const [notice, setNotice] = createSignal<string | null>(null);
   const apply = async () => {
-    const d = data(); const pr = pair();
+    const d = got(); const pr = pair();
     if (!d || !pr) return;
-    const pl = plan();
+    const pl = plan(), had = expectedOf(d.rows, pl);
     setApplying(true); setNotice(null);
     try {
       const written: Record<string, string> = {};
       const rl = reposL(), rr = reposR();
-      const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl) => {
+      const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl, expected: Expected) => {
         if (!ids.length) return;
-        const got = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf, to });
-        const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: got.objects, repos: rt });
+        const contents = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf, to });
+        // Gone since the comparison: writing that would delete the other side's.
+        const gone = ids.filter((id) => !contents.objects[id]);
+        if (gone.length) throw new Error(`changed since the comparison: ${gone.join(", ")}`);
+        const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: contents.objects, repos: rt, expected });
         for (const o of res.objects) written[o.id] = o.hash;
       };
-      await carry(pr[0], pr[1], pl.push, rl, rr);
-      await carry(pr[1], pr[0], pl.pull, rr, rl);
+      await carry(pr[0], pr[1], pl.push, rl, rr, had.push);
+      await carry(pr[1], pr[0], pl.pull, rr, rl, had.pull);
       const drop = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, null]));
-      if (pl.deleteHere.length) await api.machine(pr[0], "deck.harness.sync.put", { objects: drop(pl.deleteHere), repos: rl });
-      if (pl.deleteThere.length) await api.machine(pr[1], "deck.harness.sync.put", { objects: drop(pl.deleteThere), repos: rr });
+      if (pl.deleteHere.length) await api.machine(pr[0], "deck.harness.sync.put", { objects: drop(pl.deleteHere), repos: rl, expected: had.deleteHere });
+      if (pl.deleteThere.length) await api.machine(pr[1], "deck.harness.sync.put", { objects: drop(pl.deleteThere), repos: rr, expected: had.deleteThere });
       const hashes = baseAfter(d.rows, pl, written);
       await api.machine(pr[0], "deck.harness.sync.record", { peer: d.right.machine, hashes });
       await api.machine(pr[1], "deck.harness.sync.record", { peer: d.left.machine, hashes });
@@ -173,6 +180,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       if (changed.length) p.onApplied?.(changed);
     } catch (e) {
       setNotice(wording.loadoutSync.failed(e));
+      // Picked for what is no longer there: the person looks at the new rows first.
+      if (comparedBefore(e)) { setPicked({}); setConfirm(false); setTick((t) => t + 1); }
     } finally {
       setApplying(false);
     }
@@ -194,8 +203,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     catch (e) { setNotice(`✕ ${String(e)}`); }
     finally { setRendering(false); }
   };
-  const installed = (client: string) => client === "claude" || !!data()?.left.clients?.includes(client) || !!data()?.right.clients?.includes(client);
-  const where = (client: string) => [data()?.left.clients?.includes(client) ? leftName() : "", data()?.right.clients?.includes(client) ? rightName() : ""].filter(Boolean).join(", ");
+  const installed = (client: string) => client === "claude" || !!got()?.left.clients?.includes(client) || !!got()?.right.clients?.includes(client);
+  const where = (client: string) => [got()?.left.clients?.includes(client) ? leftName() : "", got()?.right.clients?.includes(client) ? rightName() : ""].filter(Boolean).join(", ");
 
   const Clients = (q: { r: SyncRow }) => {
     const use = () => clientUse(q.r.scope ?? "", q.r.kind, q.r.name);
@@ -217,10 +226,10 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   const Row = (q: { r: SyncRow }) => {
     const opts = () => actionsOf(q.r.status, leftName(), rightName());
     const act = () => actionOf(q.r, choice());
-    const also = () => data()?.elsewhere[q.r.id];
+    const also = () => got()?.elsewhere[q.r.id];
     const alsoText = (e: Elsewhere) => `${e.same ? "same content" : "same name, other content"} on ${q.r.status === "newhere" ? rightName() : leftName()}${e.scope ? ` in ${e.scope.toUpperCase()}` : ""}${e.name !== q.r.name ? ` as ${e.name}` : ""}`;
     const flip = () => choose({ [q.r.id]: nextAction(q.r.status, act()) });
-    const remembered = () => act() === "none" && !picked()[q.r.id] && !!data()?.skipped.includes(q.r.id);
+    const remembered = () => act() === "none" && !picked()[q.r.id] && !!got()?.skipped.includes(q.r.id);
     return (
       <div class="ss-line">
         <div class={`ss hf hs-row ${sel() === q.r.id ? "sel" : ""} ${q.r.status !== "same" && act() === "none" ? "dim" : ""}`} onClick={() => setSel(q.r.id)} onDblClick={() => flip()} onMouseDown={(e) => { if (e.detail > 1) e.preventDefault(); }}
@@ -259,12 +268,12 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
             </select>
           </div>
         </Show>
-        <span class="micro">{data() ? (data()!.lastSync ? `last sync ${when(data()!.lastSync)}` : "never synced") : ""}</span>
+        <span class="micro">{lastSync()}</span>
         <input class="arc-q hs-q" placeholder="search: name, kind…" value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
         <span class="sp" />
         <Show when={notice()}>{(m) => <span class="micro" style={m().startsWith("✕") ? "color:var(--text-danger)" : "color:var(--text-success)"}>{m()}</span>}</Show>
         <Button disabled={data.loading} onClick={() => { setPicked({}); refetch(); }} icon="↻">{wording.loadout.scan}</Button>
-        <Button disabled={!data() || rendering() || applying()} onClick={regenerate}
+        <Button disabled={!got() || rendering() || applying()} onClick={regenerate}
           title={wording.loadoutSync.clientsHint} icon={rendering() ? undefined : "⟳"}>{rendering() ? "MAKING…" : "CLIENT FILES"}</Button>
         <Button variant="primary" disabled={!planSize(plan()) || applying() || data.loading} onClick={() => setConfirm(true)}
           title={unresolved() ? `${unresolved()} conflict(s) skipped until you pick a side` : "run every row's action"}>{wording.loadoutSync.apply(planSize(plan()))}</Button>
@@ -284,7 +293,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
         <div class="hlist">
           <Show when={pair()} fallback={<div class="arc-empty">▞ NEEDS TWO MACHINES</div>}>
             <Show when={!data.error} fallback={<div class="arc-empty src-err">✕ {errorText()}</div>}>
-              <Show when={data()} fallback={<div class="arc-empty">▞ COMPARING…</div>}>
+              <Show when={got()} fallback={<div class="arc-empty">▞ COMPARING…</div>}>
                 <div class="hs-cols"><span>STATUS</span><span>OBJECT</span><span title="Claude · Codex · Copilot · Gemini">C X P G</span><span title={leftName()}>{leftName()}</span><span title={rightName()}>{rightName()}</span><span>ACTION</span></div>
                 <For each={scopes()}>{(sc) => (
                   <div class="rp hrp-grp">
@@ -326,11 +335,11 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <Show when={!filter() && !query() && counts().same}>
                   <div class="hs-same" onClick={() => setShowSame(!showSame())}>{showSame() ? "▾ hide" : "▸ show"} {counts().same} that match on both machines</div>
                 </Show>
-                <Show when={(data()?.onlyLeft.length ?? 0) + (data()?.onlyRight.length ?? 0)}>
+                <Show when={(got()?.onlyLeft.length ?? 0) + (got()?.onlyRight.length ?? 0)}>
                   <div class="hs-never">
                     <div class="hd">▞ REPOSITORIES ON ONE MACHINE ONLY · NOT COMPARED</div>
-                    <For each={data()?.onlyLeft ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {leftName()}</span>}</For>
-                    <For each={data()?.onlyRight ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {rightName()}</span>}</For>
+                    <For each={got()?.onlyLeft ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {leftName()}</span>}</For>
+                    <For each={got()?.onlyRight ?? []}>{(r) => <span class="k" title={r.root}>{r.name} · {rightName()}</span>}</For>
                     <div class="m">{wording.loadoutSync.cloneHint}</div>
                   </div>
                 </Show>
@@ -351,13 +360,13 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
                 <div class="hvh">
                   <div class="hvh-l">
                     <div class="hvh-t"><span class="nm">{r().name}</span><span class="hvh-k">{kindTitle(r().kind)}</span><Pill s={r().status} /></div>
-                    <div class="hvh-p">{r().scope ? `${data()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
+                    <div class="hvh-p">{r().scope ? `${got()?.repos.find((x) => x.key === r().scope)?.name ?? r().scope} · ` : ""}{r().description ?? r().id}</div>
                   </div>
                 </div>
                 <div class="hs-tri" style={{ "--c": STATUS[r().status].color }}>
                   <div class={`m ${["here", "conflict", "newhere", "delthere"].includes(r().status) ? "ch" : ""}`}><div class="l">HERE</div><div class="n">{leftName()}</div><div class="h">{short(r().here)}</div><div class="w">{r().here ? when(r().here_mtime_ms) : "none"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
-                  <div class="m base"><div class="l">BASE</div><div class="n">LAST SYNC</div><div class="h">{short(r().base)}</div><div class="w">{r().base ? when(data()?.lastSync ?? 0) : "never synced"}</div></div>
+                  <div class="m base"><div class="l">BASE</div><div class="n">LAST SYNC</div><div class="h">{short(r().base)}</div><div class="w">{r().base ? when(got()?.lastSync ?? 0) : "never synced"}</div></div>
                   <div class="ar">{r().status === "same" ? "=" : "≠"}</div>
                   <div class={`m ${["there", "conflict", "newthere", "delhere"].includes(r().status) ? "ch" : ""}`}><div class="l">THERE</div><div class="n">{rightName()}</div><div class="h">{short(r().there)}</div><div class="w">{r().there ? when(r().there_mtime_ms) : "none"}</div></div>
                 </div>
@@ -417,7 +426,7 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
               <div class="hs-pg" style={{ "--c": g.c }}>
                 <div class="hd">{g.title} <span class="micro">{g.ids.length}</span></div>
                 <For each={g.ids}>{(id) => { const r = rows().find((x) => x.id === id)!; return (
-                  <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${data()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{KIND_TITLE[r.kind] ?? r.kind}</span></div>
+                  <div class="xfer-row"><Pill s={r.status} /><span class="nm">{r.name}</span><span class="micro path">{r.scope ? `${got()?.repos.find((x) => x.key === r.scope)?.name ?? r.scope} · ` : ""}{KIND_TITLE[r.kind] ?? r.kind}</span></div>
                 ); }}</For>
               </div>
             )}</For>

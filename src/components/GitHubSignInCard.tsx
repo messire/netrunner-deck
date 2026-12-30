@@ -1,6 +1,9 @@
 import { Show, createSignal, onCleanup } from "solid-js";
 import { api } from "../api";
+import { plain } from "../constructs";
 import { sleep } from "../jobs";
+import { wording } from "../lexicon/copy";
+import { followSignIn } from "../signIn";
 import { ActionCard, Button, CardActions, Notice } from "../ui";
 
 interface LoginStatus { state: string; user_code?: string | null; verification_uri?: string | null; user?: string | null; message?: string | null }
@@ -25,25 +28,29 @@ export default function GitHubSignInCard(p: {
   const [st, setSt] = createSignal<LoginStatus | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
+  /** Why the last poll got no answer; the code stays, the sign-in goes on there. */
+  const [lost, setLost] = createSignal<string | null>(null);
   let alive = true;
   onCleanup(() => { alive = false; });
   const start = async () => {
     if (busy()) return;
-    setBusy(true); setError(null);
+    setBusy(true); setError(null); setLost(null);
     try {
       const { login_id } = await api.machine<{ login_id: string }>(p.server, "deck.github.login.start");
-      setSt({ state: "installing" });
-      let opened = false;
-      for (;;) {
-        if (!alive) return;
-        const s = await api.machine<LoginStatus>(p.server, "deck.github.login.status", { login_id });
-        if (!alive) return;
-        setSt(s);
-        if (s.user_code && s.verification_uri && !opened) { opened = true; api.openExternal(s.verification_uri).catch(() => { /* the link is shown */ }); }
-        if (s.state === "done") { p.onDone(s.user ?? null); return; }
-        if (s.state === "failed") throw new Error(s.message || "the sign-in did not finish");
-        await sleep(1500);
-      }
+      if (!alive) return;
+      const server = p.server;
+      let opened = false, asked = false, user: string | null = null;
+      const end = await followSignIn<LoginStatus>({ state: "installing" }, {
+        status: () => api.machine<LoginStatus>(server, "deck.github.login.status", { login_id }), alive: () => alive,
+        // The first time it is asked at once.
+        wait: () => { if (asked) return sleep(1500); asked = true; return Promise.resolve(); },
+        onAt: (s) => {
+          setSt(s); user = s.user ?? null;
+          if (s.user_code && s.verification_uri && !opened) { opened = true; api.openExternal(s.verification_uri).catch(() => { /* the link is shown */ }); }
+        },
+        onLost: (e) => setLost(e === null ? null : plain(e)), ended: (s) => s.message || "the sign-in did not finish",
+      });
+      if (end === "done") p.onDone(user);
     } catch (e) {
       if (alive) { setError(String(e).replace(/^Error: /, "").replace(/^the server refused deck\.github\.[\w.]+: /, "")); setSt(null); }
     } finally {
@@ -76,6 +83,7 @@ export default function GitHubSignInCard(p: {
             <div class="ask-head">GitHub opened in your browser. Enter this code there and approve; Deck goes on by itself.</div>
             <div class="gh-code" title="click to copy" onClick={copy}>{s().user_code}</div>
             <div class="signin-link"><a href={link()}>{link()}</a></div>
+            <Show when={lost()}>{(e) => <Notice tone="warning"><span role="alert">{wording.providers.signIn.lost(e())}</span></Notice>}</Show>
             <CardActions note={<span class="micro">waiting for GitHub…</span>}>
               <Button onClick={copy}>COPY CODE</Button>
               <Show when={p.onCancel}><Button onClick={cancel}>CANCEL</Button></Show>

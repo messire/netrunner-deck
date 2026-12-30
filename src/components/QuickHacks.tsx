@@ -90,9 +90,13 @@ export default function QuickHacks(p: Props) {
     } as Step<unknown>);
   };
   const runWorktree = async (hack: Hack, repo: HarnessRepo, server: string) => {
-    setStep({ get title() { return wording.quickhacks.execute(hack.name); }, crumb: [repo.name, "worktree"], items: [], render: () => ({ label: "…" }), pick: () => {}, search: false } as Step<unknown>);
+    const loading: Step<unknown> = { get title() { return wording.quickhacks.execute(hack.name); }, crumb: [repo.name, "worktree"], items: [], render: () => ({ label: "…" }), pick: () => {}, search: false };
+    setStep(loading);
+    // Closed meanwhile, or another wizard is open: the answer, or its failure, is nobody's.
+    const over = () => step() !== loading;
     try {
       const r = await api.quickhackWorktrees(repo.root, server);
+      if (over()) return;
       const wts = worktreeChoices(r.worktrees ?? []);
       const root = r.source?.repo_root ?? repo.root;
       setStep({
@@ -100,7 +104,7 @@ export default function QuickHacks(p: Props) {
         items: wts, render: (x) => { const w = x as WorktreeInfo; return { label: w.branch ?? w.label, hint: w.path, tag: w.is_linked_worktree ? (w.open_workspace_id ? "open" : "worktree") : "main" }; },
         pick: (x) => runAgent(hack, x as WorktreeInfo, root, server),
       } as Step<unknown>);
-    } catch (e) { close(); p.onError(String(e)); }
+    } catch (e) { if (over()) return; close(); p.onError(String(e)); }
   };
   const runAgent = (hack: Hack, wt: WorktreeInfo, repoRoot: string, server: string) => setStep({
     get title() { return wording.quickhacks.execute(hack.name); }, get crumb() { return [wt.branch ?? wt.label, wording.quickhacks.stepDaemon]; }, search: false,
@@ -216,6 +220,8 @@ function StepBox(p: { step: Step<unknown>; onClose: () => void }) {
     const items = p.step.items.map((it) => ({ it, r: p.step.render(it) }));
     return filterItems(items.map((x) => ({ ...x, name: x.r.label, description: x.r.hint ?? "" })), q());
   });
+  // One box serves all steps: each starts with its whole list. (`q` apart from the step, else typing would clear itself.)
+  createEffect(on(() => p.step, () => setQ(""), { defer: true }));
   createEffect(on(() => [q(), p.step], () => setAt(0)));
   const onKey = (e: { key: string }) => {
     const to = cursorAfter(e.key, at(), rows().length, "clamp");

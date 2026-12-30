@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { accountsMode, legacyAutoSwitch, markMigrated, migrationFor, nextAccount, ordered, setLocalAutoSwitch, switchNotice } from "./accountPrefs";
+import { accountsMode, legacyAutoSwitch, markMigrated, migrationFor, nextAccount, ordered, setLocalAutoSwitch, settingsOf, switchNotice } from "./accountPrefs";
 import { LEXICON_IDS } from "./lexicon";
 import { wordingFor } from "./lexicon/copy";
 
@@ -53,6 +53,13 @@ describe("older deck-servers keep Deck's local auto-switch", () => {
     expect(accountsMode(true, true, null)).toBe("local");
     expect(accountsMode(false, true, null)).toBe("unmanaged");
     expect(accountsMode(true, false, on)).toBe("unmanaged");
+  });
+  it("takes over only from a server that keeps no settings, not from one that cannot read them", async () => {
+    const said = (why: string) => settingsOf(Promise.reject(new Error(`the server refused deck.accounts.autoswitch.get: ${why}`)));
+    await expect(said("unknown_method: unknown method deck.accounts.autoswitch.get")).resolves.toBeNull();
+    await expect(said("accounts_error: /config/accounts/auto-switch.json: trailing comma")).rejects.toThrow("auto-switch.json");
+    const on = { enabled: true, order: [], excluded: [] };
+    await expect(settingsOf(Promise.resolve(on))).resolves.toBe(on);
   });
   it("switches at the limit in the user's order, skipping excluded and full accounts", () => {
     const list = [acc(1, "a@x", true, 100), acc(2, "b@x", false, 10), acc(3, "c@x", false, 100), acc(4, "d@x", false, 5)];

@@ -7,7 +7,7 @@
  * all but one task), `off:<part>` (that part is unknown: `off:policy`), `mute:<part>` (it never answers), `slow:<part>` (it answers after 2 s), `moves` (a learned item is another one at every look), `nopolicy`, `broken` (the policy cannot be read).
  * Test hook: `window.__deckOrch` (what was asked).
  */
-const samples = import.meta.glob("../server/fixtures/orch/*.json", { import: "default" }) as Record<string, () => Promise<{ request: { params: unknown }; result: unknown }>>;
+const samples = (import.meta.env.DEV ? import.meta.glob("../server/fixtures/orch/*.json", { import: "default" }) : {}) as Record<string, () => Promise<{ request: { params: unknown }; result: unknown }>>;
 const nameOf = (path: string) => path.replace(/^.*\/|\.json$/g, "");
 const METHODS = new Set(Object.keys(samples).map(nameOf));
 export const isOrch = (method: string) => METHODS.has(method);

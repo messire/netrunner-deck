@@ -21,14 +21,15 @@
 //! Giving up before 5: `refuse` on the new node deletes the copy, then
 //! `stay` on the old one. Secrets never travel, only their names.
 
+use std::io::Write;
 use std::path::Path;
 
 use serde_json::{json, Value};
 
 use crate::engine::{files_of, internal, missing, text, Engine, Live, Refusal};
-use crate::ledger::{Query, Record};
+use crate::ledger::{sync_dir, Query, Record};
 use crate::spec::{LifeKind, Spec};
-use crate::store::{write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
+use crate::store::{make_dirs, write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
 use crate::{hold, life, queue, runs};
 
 /// What the data folder may weigh to travel.
@@ -366,13 +367,23 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
         }
         let dir = b.data();
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).map_err(|e| internal(e.to_string()))?;
+        let failed = |e: std::io::Error| internal(e.to_string());
+        make_dirs(&dir).map_err(failed)?;
+        // The old node deletes its copy next: all of it is on disk by then.
+        let mut folders = std::collections::BTreeSet::new();
         for (name, text) in &data {
             let bytes = unhex(text).ok_or_else(|| bad(format!("data of {name} is broken")))?;
             let path = dir.join(name);
-            std::fs::create_dir_all(path.parent().unwrap_or(&dir))
-                .and_then(|()| std::fs::write(&path, bytes))
-                .map_err(|e| internal(e.to_string()))?;
+            let folder = path.parent().unwrap_or(&dir);
+            make_dirs(folder).map_err(failed)?;
+            let mut f = std::fs::File::create(&path).map_err(failed)?;
+            f.write_all(&bytes)
+                .and_then(|()| f.sync_all())
+                .map_err(failed)?;
+            folders.insert(folder.to_path_buf());
+        }
+        for folder in &folders {
+            sync_dir(folder).map_err(failed)?;
         }
         // What was tried and which versions there are is this node's own.
         let (trial, tested) = (b.state.trial.clone(), b.state.tested.clone());

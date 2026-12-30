@@ -138,9 +138,7 @@ pub enum Endpoint {
 
 impl Endpoint {
     /// Parse a stored or typed address. Local: a socket path, with or without
-    /// `\\.\pipe\`, quotes trimmed. Remote: `ssh://[user@]host[:port]/path`,
-    /// or `ssh://[user@]host[:port]` alone (no socket yet: see
-    /// [`Endpoint::parse_host`]).
+    /// `\\.\pipe\`, quotes trimmed. Remote: `ssh://[user@]host[:port]/path`.
     pub fn parse(input: &str) -> Option<Endpoint> {
         let t = input.trim().trim_matches('"').trim();
         if t.is_empty() {
@@ -171,23 +169,6 @@ impl Endpoint {
             .or_else(|| t.strip_prefix(r"\\?\pipe\"))
             .unwrap_or(t);
         Some(Endpoint::Local(PathBuf::from(t)))
-    }
-
-    /// A host typed without a socket path: `ssh://user@host[:port]`,
-    /// `ssh://user@host/`, or the bare `user@host` (an `@` and no path
-    /// separator, so it cannot be a local socket path).
-    pub fn parse_host(input: &str) -> Option<SshHost> {
-        let t = input.trim().trim_matches('"').trim();
-        let (host, path) = match t.strip_prefix("ssh://") {
-            Some(rest) => split_host_path(rest)?,
-            None if t.contains('@') && !t.contains(['/', '\\']) => split_host_path(t)?,
-            None => return None,
-        };
-        match path {
-            None => Some(host),
-            Some(p) if p == "/" => Some(host),
-            Some(_) => None,
-        }
     }
 
     /// The address as shown: `<machine>:<socket path>`, the same shape for
@@ -499,21 +480,10 @@ mod tests {
     }
 
     #[test]
-    fn a_host_without_a_socket_is_not_an_endpoint_but_a_host() {
+    fn a_host_without_a_socket_or_with_an_option_for_a_name_is_no_endpoint() {
         assert_eq!(Endpoint::parse("ssh://dev@build-box.example.com"), None);
         assert_eq!(Endpoint::parse("ssh://dev@build-box.example.com/"), None);
-        assert_eq!(
-            Endpoint::parse_host("ssh://dev@build-box.example.com"),
-            Some(h(Some("dev"), "build-box.example.com", None))
-        );
-        assert_eq!(
-            Endpoint::parse_host("dev@build-box.example.com:2200"),
-            Some(h(Some("dev"), "build-box.example.com", Some(2200)))
-        );
-        assert_eq!(Endpoint::parse_host("ssh://u@h/x.sock"), None);
-        assert_eq!(Endpoint::parse_host(r"C:\x\herdr.sock"), None);
-        assert_eq!(Endpoint::parse_host("/tmp/a@b.sock"), None);
-        assert_eq!(Endpoint::parse_host("ssh://-oProxyCommand=x"), None);
+        assert_eq!(Endpoint::parse("ssh://-oProxyCommand=x/s.sock"), None);
     }
 
     #[test]
@@ -526,7 +496,7 @@ mod tests {
         assert_eq!(p, h(Some("dev"), "build-box.example.com", Some(2222)));
         assert_eq!(p.key(), "dev@build-box.example.com:2222");
         assert_eq!(p.args(), ["-p", "2222", "dev@build-box.example.com"]);
-        assert_eq!(Endpoint::parse_host(&p.key()), Some(p.clone()));
+        assert_eq!(split_host_path(&p.key()), Some((p.clone(), None)));
         let v6 = SshHost::from_fields("u", "fe80::1", 2200).unwrap();
         assert_eq!(v6.key(), "u@[fe80::1]:2200");
         assert!(SshHost::from_fields("dev", "build-box.example.com", 0).is_err());
@@ -593,11 +563,11 @@ mod tests {
             std::thread::sleep(Duration::from_secs(2));
             stop.cancel();
         });
-        let ended = crate::herdr::stream_with(
+        let ended = crate::herdr::stream(
             "events.subscribe",
             &at,
             serde_json::json!({ "subscriptions": [{ "type": "workspace.created" }] }),
-            Some(&cancel),
+            &cancel,
             &mut |_| {
                 events += 1;
                 true
@@ -619,7 +589,7 @@ mod tests {
         let Some(target) = std::env::var("DECK_TEST_SSH").ok() else {
             return;
         };
-        let host = Endpoint::parse_host(&target).expect("DECK_TEST_SSH is user@host");
+        let (host, _) = split_host_path(&target).expect("DECK_TEST_SSH is user@host");
         let sockets = list_remote(&host).expect("listing");
         println!("{sockets:?}");
         assert!(!sockets.is_empty());

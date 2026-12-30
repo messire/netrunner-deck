@@ -10,12 +10,24 @@
 //! All that waits goes in one batch, each file as it is by then, in the order of
 //! [`Part`]. So after a crash the files are those of some moment, or a file of a
 //! later part is older than one of an earlier part, never the other way round.
+//!
+//! A file that could not be written stays noted and is read from memory until
+//! the disk takes it: what is changed next builds on it. Only here the order of
+//! the parts does not hold, and [`Disk::then`] does not wait for it: one bad
+//! file must not silence every chat. A server that ends before the disk is well
+//! again loses that text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+/// The pause before a file that could not be written is tried again: twice as
+/// long each time, up to the longest.
+const PAUSE: Duration = Duration::from_secs(1);
+const LONGEST_PAUSE: Duration = Duration::from_secs(30);
 
 /// What a file is part of, in the order of writing. An event is in the journal
 /// only with its result there. It is noted as told (in the runs) only when the
@@ -30,7 +42,8 @@ pub enum Part {
 }
 
 /// `None`: the file is removed.
-type Files = BTreeMap<(Part, PathBuf), Option<Arc<str>>>;
+type Files = BTreeMap<Key, Option<Arc<str>>>;
+type Key = (Part, PathBuf);
 type Then = Box<dyn FnOnce() + Send>;
 type Write = Box<dyn Fn(&Path, Option<&str>) -> io::Result<()> + Send + Sync>;
 
@@ -40,6 +53,12 @@ struct Due {
     then: Vec<Then>,
     /// The batch on its way: it is read from here until it is there.
     writing: Files,
+    /// Those of `files` the disk did not take.
+    failing: BTreeSet<Key>,
+    /// When they are tried again, and the pause until then.
+    again: Option<(Instant, Duration)>,
+    /// Something was noted since the last batch.
+    fresh: bool,
     noted: u64,
 }
 
@@ -103,6 +122,7 @@ impl Disk {
         let mut due = lock(&self.due);
         change(&mut due);
         due.noted += 1;
+        due.fresh = true;
         self.more.notify_all();
         drop(due);
         if !self.later.load(Ordering::Relaxed) {
@@ -127,34 +147,70 @@ impl Disk {
         std::fs::read_to_string(path).ok()
     }
 
-    /// Writes all that was noted before; it is there when this returns. What
-    /// could not be written stays as it was: the next change writes it whole.
+    /// Writes all that was noted before; it is there when this returns, but for
+    /// what the disk did not take: that is tried again by the next flush.
+    /// Says each file that begins to fail, and that it is written after all.
     /// Never with a lock held that [`Disk::then`] may need.
     pub fn flush(&self) -> Vec<String> {
         let _one = lock(&self.batch);
         let (files, then) = {
             let mut due = lock(&self.due);
+            due.fresh = false;
             due.writing = std::mem::take(&mut due.files);
             (due.writing.clone(), std::mem::take(&mut due.then))
         };
         let mut failed = Vec::new();
-        for ((_, path), text) in &files {
-            if let Err(err) = (self.write)(path, text.as_deref()) {
-                failed.push(format!("{} not written: {err}", path.display()));
+        for (key, text) in &files {
+            if let Err(err) = (self.write)(&key.1, text.as_deref()) {
+                failed.push((key, err));
             }
         }
-        lock(&self.due).writing.clear();
+        let mut news = Vec::new();
+        {
+            let mut due = lock(&self.due);
+            let mut left = std::mem::take(&mut due.failing);
+            due.writing.clear();
+            for (key, err) in failed {
+                if !left.remove(key) {
+                    news.push(format!("{} not written: {err}", key.1.display()));
+                }
+                due.failing.insert(key.clone());
+                // Never over what was noted meanwhile.
+                let text = files[key].clone();
+                due.files.entry(key.clone()).or_insert(text);
+            }
+            for (_, path) in left {
+                news.push(format!("{} written after all", path.display()));
+            }
+            due.again = (!due.failing.is_empty()).then(|| {
+                let pause = due.again.map_or(PAUSE, |(_, last)| last * 2);
+                let pause = pause.min(LONGEST_PAUSE);
+                (Instant::now() + pause, pause)
+            });
+        }
         for then in then {
             then();
         }
-        failed
+        news
     }
 
     /// Waits until there is something to do.
     pub fn wait(&self) {
         let mut due = lock(&self.due);
-        while due.files.is_empty() && due.then.is_empty() {
-            due = self.more.wait(due).unwrap_or_else(PoisonError::into_inner);
+        while !due.fresh {
+            let Some((at, _)) = due.again else {
+                due = self.more.wait(due).unwrap_or_else(PoisonError::into_inner);
+                continue;
+            };
+            let left = at.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return;
+            }
+            due = self
+                .more
+                .wait_timeout(due, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
         }
     }
 }
@@ -178,7 +234,6 @@ fn write_durably(path: &Path, text: &str) -> io::Result<()> {
 mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc;
-    use std::time::{Duration, Instant};
 
     use super::*;
     use crate::orchestra::{Kind, Stage};
@@ -355,7 +410,119 @@ mod tests {
         assert_eq!(disk.flush().len(), 1);
         assert!(told.recv_timeout(Duration::ZERO).is_ok());
         assert_eq!(disk.read(Part::Journal, &dir.join("b")).unwrap(), "yes");
-        assert_eq!(disk.read(Part::Result, &dir.join("a")), None);
+        assert_eq!(disk.read(Part::Result, &dir.join("a")).unwrap(), "no");
+        assert!(!dir.join("a").exists());
+        // It is told once, and tried again after longer and longer pauses.
+        let mut pauses = Vec::new();
+        for _ in 0..7 {
+            pauses.push(lock(&disk.due).again.unwrap().1.as_secs());
+            assert!(disk.flush().is_empty());
+        }
+        assert_eq!(pauses, [1, 2, 4, 8, 16, 30, 30]);
+        disk.put(Part::Result, dir.join("a"), "yes".into());
+        assert!(disk.flush()[0].ends_with("written after all"));
+        assert!(lock(&disk.due).again.is_none() && disk.flush().is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A disk that is full while the flag says so.
+    fn full() -> (Arc<AtomicBool>, Arc<Disk>) {
+        let full = Arc::new(AtomicBool::new(false));
+        let is = Arc::clone(&full);
+        let well = Disk::default().write;
+        let disk = later(Box::new(move |path, text| {
+            if is.load(Ordering::Relaxed) {
+                return Err(io::Error::other("full"));
+            }
+            well(path, text)
+        }));
+        (full, disk)
+    }
+
+    #[test]
+    fn a_result_the_disk_did_not_take_is_kept_and_so_is_its_number() {
+        let dir = temp("kept");
+        let (full, disk) = full();
+        let mut s = open(&dir, Arc::clone(&disk));
+        s.keep_result("a", "e/1", Some("first"), false);
+        disk.flush();
+        full.store(true, Ordering::Relaxed);
+        assert_eq!(s.keep_result("a", "e/2", Some("second"), false), 2);
+        assert_eq!(disk.flush().len(), 1);
+        let text = |s: &Store, turn| s.result_of("a", turn).unwrap().text;
+        assert_eq!(text(&s, 2).as_deref(), Some("second"));
+        assert_eq!(s.keep_result("a", "e/3", Some("third"), false), 3);
+        full.store(false, Ordering::Relaxed);
+        disk.flush();
+        let s = open(&dir, Arc::default());
+        assert_eq!(text(&s, 2).as_deref(), Some("second"));
+        assert_eq!(text(&s, 3).as_deref(), Some("third"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_file_never_takes_the_place_of_a_newer_one() {
+        let dir = temp("newer");
+        let (at, writes) = mpsc::channel();
+        let (go, wait) = mpsc::channel::<()>();
+        let (at, wait) = (Mutex::new(at), Mutex::new(wait));
+        let disk = later(Box::new(move |path, text| match text {
+            Some("old") => {
+                lock(&at).send(()).unwrap();
+                let _ = lock(&wait).recv_timeout(Duration::from_secs(20));
+                Err(io::Error::other("full"))
+            }
+            _ => really(path, text),
+        }));
+        let file = dir.join("a");
+        disk.put(Part::Result, file.clone(), "old".into());
+        let writer = {
+            let disk = Arc::clone(&disk);
+            std::thread::spawn(move || disk.flush())
+        };
+        writes.recv().unwrap();
+        disk.put(Part::Result, file.clone(), "new".into());
+        go.send(()).unwrap();
+        assert_eq!(writer.join().unwrap().len(), 1);
+        assert_eq!(disk.read(Part::Result, &file).unwrap(), "new");
+        disk.flush();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "new");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_removal_that_failed_is_done_later_and_nobody_spins() {
+        let dir = temp("removal");
+        let (full, disk) = full();
+        let file = dir.join("a");
+        disk.put(Part::Result, file.clone(), "x".into());
+        disk.flush();
+        full.store(true, Ordering::Relaxed);
+        disk.remove(Part::Result, file.clone());
+        assert_eq!(disk.flush().len(), 1);
+        assert!(disk.read(Part::Result, &file).is_none() && file.exists());
+        for _ in 0..5 {
+            disk.flush();
+        }
+        let begun = Instant::now();
+        // What is new does not wait for the pause.
+        disk.then(|| {});
+        disk.wait();
+        assert!(begun.elapsed() < LONGEST_PAUSE / 2);
+        full.store(false, Ordering::Relaxed);
+        disk.flush();
+        assert!(!file.exists());
+        disk.put(Part::Result, file.clone(), "x".into());
+        disk.flush();
+        full.store(true, Ordering::Relaxed);
+        disk.remove(Part::Result, file.clone());
+        let begun = Instant::now();
+        disk.flush();
+        full.store(false, Ordering::Relaxed);
+        disk.wait();
+        assert!(begun.elapsed() >= PAUSE);
+        disk.flush();
+        assert!(!file.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

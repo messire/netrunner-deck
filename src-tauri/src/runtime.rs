@@ -63,8 +63,14 @@ pub trait Runtime: Send + Sync {
     fn worktree_create(&self, params: WorktreeCreate) -> Result<Value>;
 
     /// Stream the named events to `on_event` until it returns `false`
-    /// (then `Ok`) or the stream fails (`Err`, including a rejected name set).
-    fn subscribe(&self, events: &[&str], on_event: &mut dyn FnMut(Value) -> bool) -> Result<()>;
+    /// (then `Ok`), `cancel` comes or the stream fails (`Err`, including a
+    /// rejected name set).
+    fn subscribe(
+        &self,
+        events: &[&str],
+        cancel: &Cancel,
+        on_event: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<()>;
 
     /// deck-server's `deck.transcript.stat` (`{session_ids}` →
     /// `{sessions: {id: {len, mtime_ms}}}`, absent ids have no transcript).
@@ -580,8 +586,13 @@ impl Runtime for HerdrRuntime {
         self.send(Request::WorktreeCreate(params))
     }
 
-    fn subscribe(&self, events: &[&str], on_event: &mut dyn FnMut(Value) -> bool) -> Result<()> {
-        herdr::subscribe(&self.endpoint, events, on_event)
+    fn subscribe(
+        &self,
+        events: &[&str],
+        cancel: &Cancel,
+        on_event: &mut dyn FnMut(Value) -> bool,
+    ) -> Result<()> {
+        herdr::subscribe(&self.endpoint, events, cancel, on_event)
     }
 
     fn call_with(&self, method: &str, params: Value, how: How) -> Result<Value> {
@@ -613,7 +624,7 @@ impl Runtime for HerdrRuntime {
         cancel: &Cancel,
         on_line: &mut dyn FnMut(Value) -> bool,
     ) -> Result<()> {
-        herdr::stream_with(method, &self.endpoint, params, Some(cancel), on_line)
+        herdr::stream(method, &self.endpoint, params, cancel, on_line)
     }
 
     fn accounts_call(&self, method: &str, params: Value) -> Result<Value> {
@@ -899,7 +910,12 @@ pub(crate) mod tests {
         fn worktree_create(&self, p: WorktreeCreate) -> Result<Value> {
             self.rec(Request::WorktreeCreate(p))
         }
-        fn subscribe(&self, _: &[&str], _: &mut dyn FnMut(Value) -> bool) -> Result<()> {
+        fn subscribe(
+            &self,
+            _: &[&str],
+            _: &Cancel,
+            _: &mut dyn FnMut(Value) -> bool,
+        ) -> Result<()> {
             Ok(())
         }
         fn transcript_stat(&self, _: &[String]) -> Result<Value> {

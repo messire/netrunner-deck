@@ -264,7 +264,8 @@ fn the_login_is_for_the_user_alone_and_goes_with_nothing() {
     };
     std::fs::create_dir_all(w.root.join(".codex")).unwrap();
     std::fs::write(w.root.join(".codex/AGENTS.md"), "mine").unwrap();
-    let all = crate::harness_sync::objects(&[crate::harness_sync::Scope::personal(&places)]);
+    let all =
+        crate::harness_sync::objects(&[crate::harness_sync::Scope::personal(&places)]).unwrap();
     let text = format!("{all:?}");
     assert!(
         text.contains("codex-instructions") && !text.contains("secret-token"),
