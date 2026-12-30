@@ -511,50 +511,43 @@ fn classify_line(line: &str) -> LineClass {
 /// Returns `Ok(())` only when `on_event` returns `false` (the consumer is
 /// gone). Every other way out is an error so the caller can report the link
 /// as down: the server refusing the subscription (`Api`), closing the stream
-/// (`Io`, "event stream closed"), or a transport failure (`Io`/`Connect`).
+/// (`Io`, "event stream closed"), a transport failure (`Io`/`Connect`), or
+/// `cancel`, which ends it at once however quiet the server is (`Cancelled`).
 ///
 /// Long-lived by design: it takes no call slot and its reads have no deadline
 /// (an idle stream is normal); the caller already runs it on a dedicated thread.
 pub fn subscribe(
     endpoint: &Endpoint,
     types: &[&str],
+    cancel: &Cancel,
     mut on_event: impl FnMut(Value) -> bool,
 ) -> Result<()> {
     let subscriptions: Vec<Value> = types.iter().map(|t| json!({ "type": t })).collect();
     let params = json!({ "subscriptions": subscriptions });
     // The ack, and any line without an event, is not for the consumer.
-    stream("events.subscribe", endpoint, params, &mut |line| {
+    stream("events.subscribe", endpoint, params, cancel, &mut |line| {
         line.get("event").is_none() || on_event(line)
     })
 }
 
 /// A long-lived request whose reply is a stream of lines (`deck.agent.subscribe`):
 /// every JSON object line goes to `on_line`, the head reply included, until it
-/// returns `false` (`Ok`). An `error` reply, the stream closing or a transport
-/// failure is an `Err`. It takes no call slot and has no deadline; the caller
-/// runs it on its own thread.
+/// returns `false` (`Ok`). An `error` reply, the stream closing, a transport
+/// failure or `cancel`, which ends it at once whether or not a line comes, is
+/// an `Err`. It takes no call slot and has no deadline; the caller runs it on
+/// its own thread.
 pub fn stream(
     method: &str,
     endpoint: &Endpoint,
     params: Value,
-    on_line: &mut dyn FnMut(Value) -> bool,
-) -> Result<()> {
-    stream_with(method, endpoint, params, None, on_line)
-}
-
-/// [`stream`] that `cancel` ends at once, whether or not a line comes.
-pub fn stream_with(
-    method: &str,
-    endpoint: &Endpoint,
-    params: Value,
-    cancel: Option<&Cancel>,
+    cancel: &Cancel,
     on_line: &mut dyn FnMut(Value) -> bool,
 ) -> Result<()> {
     let need = Need {
         method,
         prio: lane_of(method).1,
         deadline: Instant::now() + STREAM_CONNECT,
-        cancel,
+        cancel: Some(cancel),
     };
     let mut reader = ask(endpoint, need, params, true)?;
     let mut line = String::new();
@@ -813,20 +806,47 @@ mod tests {
         let at = server("stream");
         let mut seen = 0;
         let lines = json!({ "lines": true });
-        let ended = stream("deck.agent.node", &at, lines, &mut |_| {
+        let cancel = Cancel::default();
+        let ended = stream("deck.agent.node", &at, lines, &cancel, &mut |_| {
             seen += 1;
             seen < 3
         });
         assert!(ended.is_ok() && seen == 3);
-        let cancel = Cancel::default();
         let stop = cancel.clone();
         std::thread::spawn(move || {
             std::thread::sleep(SHORT);
             stop.cancel();
         });
         let hang = json!({ "hang": true });
-        let ended = stream_with("deck.agent.chat", &at, hang, Some(&cancel), &mut |_| true);
+        let ended = stream("deck.agent.chat", &at, hang, &cancel, &mut |_| true);
         assert!(matches!(ended, Err(HerdrError::Cancelled { .. })));
+        lanes::close(&at.machine());
+    }
+
+    #[test]
+    fn a_subscription_to_a_quiet_server_ends_on_cancel() {
+        let at = Endpoint::parse("dev@quiet.example.com:/quiet").unwrap();
+        lanes::pretend(&at.machine(), |_, traffic| Ok(fake::link(traffic)));
+        let cancel = Cancel::default();
+        let events = {
+            let (at, cancel) = (at.clone(), cancel.clone());
+            std::thread::spawn(move || subscribe(&at, &["pane.focused"], &cancel, |_| true))
+        };
+        let within = |what: &dyn Fn() -> bool| {
+            let began = Instant::now();
+            while !what() && began.elapsed() < HANG {
+                std::thread::sleep(SHORT / 10);
+            }
+            what()
+        };
+        assert!(within(&|| fake::requests("/quiet") == 1));
+        assert!(!events.is_finished());
+        cancel.cancel();
+        assert!(within(&|| events.is_finished()));
+        let ended = events.join().unwrap();
+        assert!(matches!(ended, Err(HerdrError::Cancelled { .. })));
+        // The server is rid of it too.
+        assert!(within(&|| fake::halves("/quiet") == 0));
         lanes::close(&at.machine());
     }
 

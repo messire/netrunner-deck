@@ -31,7 +31,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -39,6 +39,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::bridge::Cancel;
 use crate::data_file::DataFile;
 use crate::endpoint::{self, Endpoint, Machine, SshHost};
 use crate::herdr;
@@ -442,6 +443,16 @@ struct Live {
     endpoint: Endpoint,
     status: Status,
     stop: Arc<AtomicBool>,
+    /// Ends what the event pump waits for; `stop` says that it is over.
+    events: Cancel,
+}
+
+impl Live {
+    fn end(&self, nodes: &Nodes, id: &str) {
+        self.stop.store(true, Ordering::SeqCst);
+        self.events.cancel();
+        nodes.stop(id, &self.stop);
+    }
 }
 
 #[derive(Default)]
@@ -906,7 +917,7 @@ impl Registry {
         let saved = self.save(&st);
         drop(st);
         if let Some(live) = live {
-            nodes.stop(id, &live.stop);
+            live.end(nodes, id);
             self.close_unused(&live.endpoint.machine());
         }
         saved
@@ -1181,7 +1192,7 @@ impl Registry {
             .collect();
         let (host, lives, removed) = self.drop_host(machine)?;
         for (id, live) in &lives {
-            nodes.stop(id, &live.stop);
+            live.end(nodes, id);
         }
         let on_host = Machine::Ssh(host);
         if removed.is_ok() {
@@ -1217,23 +1228,28 @@ impl Registry {
     /// Start the runtime and event pump of a server (no-op when running).
     fn attach(&self, app: &AppHandle, id: &str, endpoint: Endpoint) {
         let address = endpoint.address();
-        let Some((rt, stop)) = self.go_live(id, endpoint) else {
+        let Some((rt, stop, events)) = self.go_live(id, endpoint) else {
             return;
         };
         let _ = app.emit(EVENT, "changed");
         app.state::<Nodes>()
             .start(id, &address, Arc::new(rt.clone()), stop.clone());
-        crate::start_event_pump(app.clone(), id.to_string(), rt, stop);
+        crate::start_event_pump(app.clone(), id.to_string(), rt, stop, events);
     }
 
     /// `None`: it is live already, or the user left it before it came to this.
-    fn go_live(&self, id: &str, endpoint: Endpoint) -> Option<(SharedRuntime, Arc<AtomicBool>)> {
+    fn go_live(
+        &self,
+        id: &str,
+        endpoint: Endpoint,
+    ) -> Option<(SharedRuntime, Arc<AtomicBool>, Cancel)> {
         let mut st = self.lock();
         let wanted = st.prefs.get(id).is_some_and(|s| s.connected);
         if !wanted || st.live.contains_key(id) {
             return None;
         }
         let stop = Arc::new(AtomicBool::new(false));
+        let events = Cancel::default();
         let rt: SharedRuntime = Arc::new(HerdrRuntime::new(endpoint.clone()));
         let live = Live {
             rt: rt.clone(),
@@ -1243,9 +1259,10 @@ impl Registry {
                 ..Status::default()
             },
             stop: stop.clone(),
+            events: events.clone(),
         };
         st.live.insert(id.to_string(), live);
-        Some((rt, stop))
+        Some((rt, stop, events))
     }
 
     /// Record a connected server's link state; emits [`EVENT`] on change.
@@ -1396,7 +1413,6 @@ pub fn runtime_for(app: &AppHandle, server: Option<&str>) -> Result<SharedRuntim
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::Ordering;
 
     fn root() -> PathBuf {
         PathBuf::from(if cfg!(windows) {
@@ -1874,6 +1890,7 @@ mod tests {
                 endpoint,
                 status: Status::default(),
                 stop: Arc::default(),
+                events: Cancel::default(),
             };
             reg.lock().live.insert(id.clone(), live);
             reg.let_go(&nodes, &id).unwrap();
@@ -1918,15 +1935,17 @@ mod tests {
         let mut stops = Vec::new();
         for (id, endpoint) in [&there, &here] {
             let stop = Arc::new(AtomicBool::new(false));
+            let events = Cancel::default();
             let live = Live {
                 rt: Arc::new(HerdrRuntime::new(endpoint.clone())),
                 endpoint: endpoint.clone(),
                 status: Status::default(),
                 stop: stop.clone(),
+                events: events.clone(),
             };
             reg.lock().live.insert(id.clone(), live);
             nodes.start(id, &endpoint.address(), Arc::new(Silent), stop.clone());
-            stops.push(stop);
+            stops.push((stop, events));
         }
         // (A folder in its place: nothing can be written there.)
         let blocked = dir.join(PREFS_FILE).with_extension("tmp");
@@ -1934,7 +1953,9 @@ mod tests {
 
         assert!(reg.let_go(&nodes, &here.0).is_err());
         assert!(reg.let_go_host(&nodes, &host.key()).is_err());
-        assert!(stops.iter().all(|stop| stop.load(Ordering::SeqCst)));
+        assert!(stops
+            .iter()
+            .all(|(stop, events)| stop.load(Ordering::SeqCst) && events.is_cancelled()));
         assert!(nodes.get(&here.0).is_none() && nodes.get(&there.0).is_none());
         assert!(reg.lock().live.is_empty());
         let connected = |reg: &Registry| reg.lock().prefs.servers.iter().any(|s| s.connected);
@@ -1960,12 +1981,12 @@ mod tests {
         assert!(reg.go_live(&id, endpoint.clone()).is_none());
         // CONNECT before the end of a DISCONNECT, which stops only its own.
         connect();
-        let (_, old) = reg.go_live(&id, endpoint.clone()).unwrap();
+        let (_, old, _) = reg.go_live(&id, endpoint.clone()).unwrap();
         assert!(reg.go_live(&id, endpoint.clone()).is_none());
         let wire = || Arc::new(Silent);
         nodes.start(&id, &endpoint.address(), wire(), old.clone());
         reg.lock().live.remove(&id);
-        let (_, new) = reg.go_live(&id, endpoint.clone()).unwrap();
+        let (_, new, _) = reg.go_live(&id, endpoint.clone()).unwrap();
         nodes.start(&id, &endpoint.address(), wire(), new.clone());
         nodes.stop(&id, &old);
         assert!(old.load(Ordering::SeqCst) && !new.load(Ordering::SeqCst));

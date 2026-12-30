@@ -1115,23 +1115,53 @@ fn is_subscription_rejection(err: &herdr::HerdrError) -> bool {
     matches!(err, herdr::HerdrError::Api { .. })
 }
 
+/// Why the events of a server ended is logged once, not at every try of the
+/// hours it may be away.
+#[derive(Default)]
+struct LastLogged(Option<String>);
+
+impl LastLogged {
+    fn is_new(&mut self, why: &str) -> bool {
+        let new = self.0.as_deref() != Some(why);
+        if new {
+            self.0 = Some(why.to_string());
+        }
+        new
+    }
+
+    /// The server was there meanwhile.
+    fn reset(&mut self) {
+        self.0 = None;
+    }
+}
+
 /// Forward one server's events to the webview as `herdr://event`, each
-/// tagged with `server: <id>`, until `stop` is set (the server was
-/// disconnected). Each round pings first so the server's status (version,
-/// online/offline) is current; a failed round reports `herdr://offline`
-/// (`{server, error}`) and retries after a short pause.
+/// tagged with `server: <id>`, until `stop` is set and `events` cancelled
+/// (the server was disconnected). Each round pings first so the server's
+/// status (version, online/offline) is current; a failed round reports
+/// `herdr://offline` (`{server, error}`) and retries after a short pause.
 pub(crate) fn start_event_pump(
     app: AppHandle,
     server: String,
     rt: runtime::SharedRuntime,
     stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    events: bridge::Cancel,
 ) {
     use std::sync::atomic::Ordering;
     let name = format!("herdr-events:{server}");
     let spawned = std::thread::Builder::new().name(name).spawn(move || {
         let mut with_output = true;
+        let mut logged = LastLogged::default();
         while !stop.load(Ordering::SeqCst) {
-            let ping = rt.ping();
+            let how = herdr::How {
+                cancel: Some(&events),
+                ..Default::default()
+            };
+            let ping = rt.call_with("ping", json!({}), how);
+            // (Its server may be connected anew by now, with a status of its own.)
+            if stop.load(Ordering::SeqCst) {
+                break;
+            }
             app.state::<servers::Registry>()
                 .set_status(&app, &server, servers::Status::from_ping(&ping));
             let result = match ping {
@@ -1157,10 +1187,11 @@ pub(crate) fn start_event_pump(
                     let stop_flag = stop.clone();
                     let id = server.clone();
                     let mut again = false;
-                    let result = rt.subscribe(&names, &mut |mut event| {
+                    let result = rt.subscribe(&names, &events, &mut |mut event| {
                         if stop_flag.load(Ordering::SeqCst) {
                             return false;
                         }
+                        logged.reset();
                         if let Some(obj) = event.as_object_mut() {
                             obj.insert("server".into(), Value::String(id.clone()));
                         }
@@ -1189,7 +1220,9 @@ pub(crate) fn start_event_pump(
                     continue;
                 }
                 Err(err) => {
-                    tracing::warn!(%server, %err, "herdr event stream ended; reconnecting");
+                    if logged.is_new(&err.to_string()) {
+                        tracing::warn!(%server, %err, "herdr event stream ended; reconnecting");
+                    }
                     app.state::<servers::Registry>().set_status(
                         &app,
                         &server,
@@ -1404,6 +1437,17 @@ mod tests {
         options: Option<&Value>,
     ) -> Result<(&'static str, Value), String> {
         action_request(action, id, options).map(|r| r.herdr())
+    }
+
+    #[test]
+    fn a_reason_is_logged_again_only_after_another_or_after_events() {
+        let mut logged = LastLogged::default();
+        let hour = (0..1800).filter(|_| logged.is_new("not reachable")).count();
+        assert_eq!(hour, 1);
+        assert!(logged.is_new("refused") && !logged.is_new("refused"));
+        assert!(logged.is_new("not reachable"));
+        logged.reset();
+        assert!(logged.is_new("not reachable"));
     }
 
     #[test]

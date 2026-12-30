@@ -593,11 +593,11 @@ mod tests {
             std::thread::sleep(Duration::from_secs(2));
             stop.cancel();
         });
-        let ended = crate::herdr::stream_with(
+        let ended = crate::herdr::stream(
             "events.subscribe",
             &at,
             serde_json::json!({ "subscriptions": [{ "type": "workspace.created" }] }),
-            Some(&cancel),
+            &cancel,
             &mut |_| {
                 events += 1;
                 true
