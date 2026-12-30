@@ -1374,23 +1374,38 @@ fn read_text(path: &Path) -> crate::Result<String> {
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-/// Whether the transcript `there` already holds every row of `sent`. `None`:
-/// the two went apart, each has rows of its own. (A row is known by its
-/// `uuid`: the paths in it may have been rewritten with another map.)
+/// Whether the transcript `there` already holds every turn of `sent`. `None`:
+/// the two went apart, each has turns of its own. A turn is known by its
+/// `uuid`: the paths in it may have been rewritten with another map. Rows
+/// without one are Claude's own notes; they decide only between the same turns,
+/// and in a file that has nothing else.
 fn holds(there: &str, sent: &str) -> Option<bool> {
     let rows = |text: &str| -> Vec<Value> {
         text.lines()
             .filter(|l| !l.trim().is_empty())
             .map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!(l)))
+            // Of a turn its name is all that counts.
+            .map(|row: Value| match row["uuid"].as_str() {
+                Some(uuid) => json!({ "uuid": uuid }),
+                None => row,
+            })
             .collect()
     };
-    let (there, sent) = (rows(there), rows(sent));
-    let same = |(a, b): (&Value, &Value)| match (a["uuid"].as_str(), b["uuid"].as_str()) {
-        (Some(a), Some(b)) => a == b,
-        _ => a == b,
+    let turns = |rows: &[Value]| -> Vec<Value> {
+        let named = rows.iter().filter(|r| r["uuid"].is_string());
+        named.cloned().collect()
     };
-    if !there.iter().zip(&sent).all(same) {
+    let apart = |a: &[Value], b: &[Value]| a.iter().zip(b).any(|(a, b)| a != b);
+    let (there, sent) = (rows(there), rows(sent));
+    let (here, came) = (turns(&there), turns(&sent));
+    if apart(&here, &came) {
         return None;
+    }
+    if here.len() != came.len() {
+        return Some(here.len() > came.len());
+    }
+    if apart(&there, &sent) {
+        return (!here.is_empty()).then_some(true);
     }
     Some(there.len() >= sent.len())
 }

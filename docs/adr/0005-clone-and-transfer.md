@@ -92,9 +92,10 @@ transcripts with their sidecar folders. On the target the repository goes
 to `~/{name}` (refused when taken; Deck asks for another name), linked
 worktrees to `worktrees.directory/{name}/{branch}`, transcripts to
 `~/.claude/projects/<new folder>` with the old paths in them rewritten.
-A transcript that is there already is compared first, row by row: the longer
-one stays (with its sidecar files), and when each has rows of its own the
-import fails with the session's id and leaves nothing behind (#182).
+A transcript that is there already is compared first, turn by turn (the rows
+with a `uuid`; the others are Claude's own notes, written on each side): the
+longer one stays (with its sidecar files), and when each has turns of its own
+the import fails with the session's id and leaves nothing behind (#182).
 Deck then opens the worktrees as spaces and resumes the sessions there
 (`transfer_open`, `deck.agent.resume`).
 

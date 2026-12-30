@@ -1222,6 +1222,54 @@ fn a_second_copy_keeps_the_longer_conversation() {
     assert_eq!(uuids(&sub(&there)).len(), 3);
 }
 
+/// Claude's own notes have no `uuid` and are written on each side when it
+/// closes: they are no turn and keep no conversation apart (#182).
+#[test]
+fn notes_without_a_uuid_do_not_part_two_conversations() {
+    const NOTE: &str = "{\"type\":\"last-prompt\"}\n";
+    let c = Twice::new("notes");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, NOTE);
+    append(&c.s.transcript, &row("b"));
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""]);
+
+    append(&c.s.transcript, NOTE);
+    append(&there, &row("c"));
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\"", "\"c\""]);
+}
+
+#[test]
+fn which_of_two_transcripts_goes_on() {
+    let (a, b) = (row("a"), row("b"));
+    let (note, other) = ("{\"type\":\"x\"}\n", "{\"type\":\"y\"}\n");
+    // A file without any `uuid` (a journal of subagents) is compared whole.
+    assert_eq!(holds(note, &format!("{note}{other}")), Some(false));
+    assert_eq!(holds(&format!("{note}{other}"), note), Some(true));
+    assert_eq!(holds(note, other), None);
+    // The same turns: notes that only follow come along, others stay.
+    assert_eq!(holds(&a, &format!("{a}{note}")), Some(false));
+    assert_eq!(
+        holds(&format!("{a}{note}"), &format!("{a}{other}")),
+        Some(true)
+    );
+    assert_eq!(
+        holds(&format!("{note}{a}"), &format!("{a}{b}")),
+        Some(false)
+    );
+    assert_eq!(
+        holds(&format!("{a}{b}"), &format!("{a}{note}{note}")),
+        Some(true)
+    );
+    assert_eq!(holds(&format!("{a}{note}"), &b), None);
+}
+
 #[test]
 fn a_conversation_that_went_two_ways_is_refused_by_name() {
     let c = Twice::new("apart");
