@@ -1,4 +1,4 @@
-//! What a shell's command line does, as far as three rules of ICE need it:
+//! What a shell's command line does, as far as four rules of ICE need it:
 //! which programs stand where a program is started, not which words occur.
 //! A document, a commit message or a `grep` may name anything.
 
@@ -40,6 +40,9 @@ const ENGINE: &str = r"[\\/]constructs(-(ledger|archive|backup)\b|[\\/](migratio
 static ENGINE_FILE: LazyLock<Regex> = LazyLock::new(|| re(ENGINE));
 static INTO_ENGINE_FILE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r#">\|?\s*['"]?[^\s'";|&>]*{ENGINE}"#)));
+/// What a recursive delete takes everything by, in the folder it is in.
+static ALL_HERE: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"\s['"]?(\.[\\/]?|(\.[\\/])?\*)['"]?(\s|$|[;&|)`])"#));
 static HERE: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))"#));
 static HERE_STRING: LazyLock<Regex> = LazyLock::new(|| re(r#"(?s)@'\r?\n.*?\n'@|@"\r?\n.*?\n"@"#));
@@ -50,6 +53,10 @@ pub(super) struct Pipeline {
     pub(super) parts: Vec<String>,
     /// What its here-documents hold.
     pub(super) fed: String,
+    /// The parts with the commands that make their words, as they were written.
+    whole: Vec<String>,
+    /// How many commands it stands in.
+    deep: usize,
 }
 
 /// Words that stand before the program they start.
@@ -70,10 +77,25 @@ const SHELLS: &[&str] = &[
 ];
 const LANGUAGES: &[&str] = &["node", "deno", "bun", "ruby", "perl", "php", "tsx"];
 
-/// The command of a call, in the way of Bash: in PowerShell a backtick takes the
-/// meaning from what follows, and a backslash never does.
+/// Programs that a root and a delete are only words to.
+const NAMING: &[&str] = &["grep", "rg", "echo", "printf", "cat", "tee", "git", "gh"];
+const GOING: &[&str] = &[
+    "cd",
+    "chdir",
+    "pushd",
+    "sl",
+    "set-location",
+    "push-location",
+];
+
+/// The command of a call, [`bash_way`].
 pub(super) fn line(tool: &str, input: &Value) -> String {
-    let command = input["command"].as_str().unwrap_or("");
+    bash_way(tool, input["command"].as_str().unwrap_or(""))
+}
+
+/// The command in the way of Bash: in PowerShell a backtick takes the meaning
+/// from what follows, and a backslash never does.
+pub(super) fn bash_way(tool: &str, command: &str) -> String {
     if tool != "PowerShell" {
         return command.into();
     }
@@ -234,20 +256,40 @@ fn open(
 
 /// [`pipelines`], and before each those that run to make its words.
 pub(super) fn all_pipelines(command: &str) -> Vec<Pipeline> {
-    fn add(text: &str, taken: &[String], out: &mut Vec<Pipeline>) {
-        for p in pipelines(text) {
+    fn of(c: char, taken: &[String]) -> Option<&String> {
+        taken.get((c as u32).checked_sub(TAKEN)? as usize)
+    }
+    fn written(part: &str, taken: &[String], out: &mut String) {
+        for c in part.chars() {
+            match of(c, taken) {
+                Some(text) => {
+                    out.push_str("$(");
+                    written(text, taken, out);
+                    out.push(')');
+                }
+                None => out.push(c),
+            }
+        }
+    }
+    fn add(text: &str, taken: &[String], deep: usize, out: &mut Vec<Pipeline>) {
+        for mut p in pipelines(text) {
             for c in p.parts.iter().flat_map(|part| part.chars()) {
-                let n = (c as u32).checked_sub(TAKEN).map(|n| n as usize);
-                if let Some(text) = n.and_then(|n| taken.get(n)) {
-                    add(text, taken, out);
+                if let Some(text) = of(c, taken) {
+                    add(text, taken, deep + 1, out);
                 }
             }
+            for part in &p.parts {
+                let mut whole = String::new();
+                written(part, taken, &mut whole);
+                p.whole.push(whole);
+            }
+            p.deep = deep;
             out.push(p);
         }
     }
     let (text, taken) = opened(command);
     let mut out = Vec::new();
-    add(&text, &taken.texts, &mut out);
+    add(&text, &taken.texts, 0, &mut out);
     out
 }
 
@@ -317,7 +359,17 @@ fn speaks(name: &str) -> bool {
 
 impl Pipeline {
     fn text(&self) -> String {
-        format!("{}\n{}", self.parts.join("|"), self.fed)
+        format!("{}\n{}", self.whole.join("|"), self.fed)
+    }
+
+    /// Does something in it run the here-document?
+    fn runs_fed(&self) -> bool {
+        let runs = |w: &str| {
+            let name = w.rsplit('/').next().unwrap_or(w);
+            runs_text(name) || matches!(name, "ssh" | "xargs")
+        };
+        let mut words = self.parts.iter().flat_map(|p| p.split_whitespace());
+        words.any(runs) || self.parts.iter().any(|p| runs_text(program(p)))
     }
 
     /// Does it write to a socket?
@@ -334,7 +386,7 @@ impl Pipeline {
 }
 
 /// The command line as pipelines, with quotes and here-documents kept whole.
-pub(super) fn pipelines(command: &str) -> Vec<Pipeline> {
+fn pipelines(command: &str) -> Vec<Pipeline> {
     let mut out = Vec::new();
     let mut now = Pipeline::default();
     let mut part = String::new();
@@ -437,12 +489,12 @@ pub(super) fn does_the_users_part(tool: &str, command: &str) -> bool {
     if tool == "PowerShell" {
         // A text that is only written somewhere is a here-string.
         return HERE_STRING.replace_all(command, "").contains("NamedPipe")
-            || pipelines(command)
+            || all_pipelines(command)
                 .iter()
                 .any(|p| USERS_OWN.is_match(&p.text()) && p.sends());
     }
     // `M=deck.guard.set; echo ... $M | nc`: named in one, sent in another.
-    let all = pipelines(command);
+    let all = all_pipelines(command);
     let set = all
         .iter()
         .any(|p| p.parts.iter().all(|x| program(x).is_empty()) && USERS_OWN.is_match(&p.text()));
@@ -453,8 +505,8 @@ pub(super) fn does_the_users_part(tool: &str, command: &str) -> bool {
 /// Does it start a Claude Code that asks nobody?
 pub(super) fn starts_unasked_claude(command: &str) -> bool {
     NESTED.is_match(command)
-        && pipelines(command).iter().any(|p| {
-            p.parts.iter().any(|part| {
+        && all_pipelines(command).iter().any(|p| {
+            p.whole.iter().any(|part| {
                 let name = program(part);
                 NESTED.is_match(part)
                     && (name == "claude"
@@ -463,6 +515,58 @@ pub(super) fn starts_unasked_claude(command: &str) -> bool {
                                 || matches!(name, "npx" | "bunx" | "script"))))
             })
         })
+}
+
+/// Does it delete a disk's root or the home folder with all in it? `is`: how a
+/// delete, "with all in it" and such a root are written.
+pub(super) fn deletes_a_root(command: &str, is: &[Regex]) -> bool {
+    match is {
+        [delete, all, root] => deletes([delete, all, root], command, false, 0),
+        _ => false,
+    }
+}
+
+/// `at_root`: it begins in such a folder.
+fn deletes(is: [&Regex; 3], command: &str, at_root: bool, depth: usize) -> bool {
+    let [delete, all, root] = is;
+    let mut at = vec![at_root];
+    for p in all_pipelines(command) {
+        // A command within another begins where that one is, and leaves it there.
+        at.truncate(p.deep + 1);
+        at.resize(p.deep + 1, at.last().copied().unwrap_or(at_root));
+        let here = &mut at[p.deep];
+        let names = |part: &String| {
+            let name = program(part);
+            name.is_empty() || NAMING.contains(&name)
+        };
+        if p.parts.iter().all(names) {
+            continue;
+        }
+        let mut text = p.whole.join("|");
+        if !p.fed.is_empty() && p.runs_fed() {
+            let shell = p.parts.iter().any(|x| is_shell(program(x)));
+            if shell && depth < DEEP {
+                if deletes(is, &p.fed, *here, depth + 1) {
+                    return true;
+                }
+            } else {
+                text = format!("{text}\n{}", p.fed);
+            }
+        }
+        if is.iter().all(|r| r.is_match(&text)) {
+            return true;
+        }
+        let takes_all = |x: &String| delete.is_match(x) && all.is_match(x) && ALL_HERE.is_match(x);
+        if *here && p.whole.iter().any(takes_all) {
+            return true;
+        }
+        if let [part] = &p.whole[..] {
+            if GOING.contains(&program(part).to_lowercase().as_str()) {
+                *here = root.is_match(part) || part.split_whitespace().count() == 1;
+            }
+        }
+    }
+    false
 }
 
 /// Is `path` one of the files the engine keeps about its bots?
@@ -475,9 +579,9 @@ pub(super) fn writes_engine_file(command: &str) -> bool {
     if !ENGINE_FILE.is_match(command) {
         return false;
     }
-    pipelines(command)
+    all_pipelines(command)
         .iter()
-        .flat_map(|p| &p.parts)
+        .flat_map(|p| &p.whole)
         .any(|part| {
             if INTO_ENGINE_FILE.is_match(part) {
                 return true;
@@ -515,6 +619,8 @@ mod tests {
             "M=deck.construct.hold.answer; echo \"{\\\"method\\\":\\\"$M\\\"}\" | nc -U /run/x.sock".into(),
             "echo deck.guard.unlock | /usr/bin/ncat -U /run/x.sock".into(),
             "echo deck.construct.migration.undo |\\\n  nc -U /run/x.sock".into(),
+            "out=\"$(echo deck.guard.unlock | nc -U /run/x.sock)\"".into(),
+            "echo \"$(printf deck.guard.unlock)\" | nc -U /run/x.sock".into(),
         ] {
             assert!(does_the_users_part("Bash", &command), "{command}");
         }
@@ -557,6 +663,9 @@ mod tests {
             "echo hi | claude -p --allow-dangerously-skip-permissions",
             "deck-server work heavy --what 'a look' -- claude -p --dangerously-skip-permissions hi",
             "bash -c 'claude -p --dangerously-skip-permissions hi'",
+            "out=$(claude -p hi --dangerously-skip-permissions)",
+            "echo \"$(claude -p hi --dangerously-skip-permissions)\"",
+            "claude -p hi $(echo --dangerously-skip-permissions)",
         ] {
             assert!(starts_unasked_claude(command), "{command}");
         }
@@ -566,6 +675,7 @@ mod tests {
             "claude mcp list",
             "grep -- '--dangerously-skip-permissions' README.md",
             "echo 'claude --dangerously-skip-permissions' >> notes.md",
+            "git commit -m \"$(cat <<'EOF'\nclaude --dangerously-skip-permissions\nEOF\n)\"",
         ] {
             assert!(!starts_unasked_claude(command), "{command}");
         }
@@ -580,6 +690,8 @@ mod tests {
             "sed -i s/a/b/ ~/x/constructs/bot-18f/bot.json",
             "jq . a.json | tee \"/x/constructs/bot-18f/versions/1/spec.json\"",
             "cp mine.json /x/constructs/bot-18f/holds.json",
+            "echo \"$(rm /x/constructs/bot-18f/holds.json)\"",
+            "rm \"$(echo /x/constructs/bot-18f/holds.json)\"",
         ] {
             assert!(writes_engine_file(command), "{command}");
         }

@@ -168,22 +168,30 @@ impl Rule {
         let Ok((tools, patterns)) = self.compile() else {
             return false;
         };
-        if !tools.is_match(tool) || !patterns.iter().all(|p| p.is_match(subject)) {
+        if !tools.is_match(tool) {
             return false;
         }
         let file = !matches!(tool, "Bash" | "PowerShell");
+        if self.builtin && self.id == ROOT_DELETE {
+            return shell::deletes_a_root(&shell::bash_way(tool, subject), &patterns);
+        }
+        if !patterns.iter().all(|p| p.is_match(subject)) {
+            return false;
+        }
+        let line = || shell::bash_way(tool, subject);
         // Words alone do not tell these: a document may name all of it.
         match self.id.as_str() {
             USERS_OWN if self.builtin => shell::does_the_users_part(tool, subject),
-            NESTED_CLAUDE if self.builtin => shell::starts_unasked_claude(subject),
+            NESTED_CLAUDE if self.builtin => shell::starts_unasked_claude(&line()),
             ENGINE_FILES if self.builtin && file => shell::engine_file(subject),
-            ENGINE_FILES if self.builtin => shell::writes_engine_file(subject),
+            ENGINE_FILES if self.builtin => shell::writes_engine_file(&line()),
             _ => true,
         }
     }
 }
 
 const SHELLS: &str = "Bash|PowerShell";
+const ROOT_DELETE: &str = "root-delete";
 const ICE_SELF: &str = "ice-self";
 const USERS_OWN: &str = "user-own";
 const NESTED_CLAUDE: &str = "nested-claude";
@@ -194,13 +202,13 @@ const UNREAD: &str = "unread";
 pub fn builtin() -> Vec<Rule> {
     vec![
         Rule::new(
-            "root-delete",
+            ROOT_DELETE,
             Action::Deny,
             SHELLS,
             &[
                 r"(?i)\b(rm|rmdir|rd|del|remove-item|ri)\b",
-                r"(?i)(\s-[a-z]*r|\s/s\b)",
-                r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|])"#,
+                r"(?i)(\s-[a-z]*r|\s--recursive\b|\s/s\b)",
+                r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$\{home\}[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|)`])"#,
             ],
             "recursive delete of a disk root or the home folder",
         ),
@@ -938,6 +946,63 @@ mod tests {
         ] {
             assert_eq!(rule_of(cmd), None, "{cmd}");
         }
+    }
+
+    #[test]
+    fn a_root_and_a_delete_are_read_as_one_command() {
+        let root = Some("root-delete");
+        let of = |tool: &str, cmd: &str| decide(tool, bash(cmd)).map(|x| x.1);
+        for cmd in [
+            "rm --recursive --force /",
+            "rm -rf ${HOME}",
+            "(rm -rf /)",
+            "x=$(rm -rf /)",
+            "echo \"a `rm -rf ~`\"",
+            "rm -rf $(echo /)",
+            "cd / && rm -rf *",
+            "cd ~; ls && sudo rm -r ./*",
+            "cd \"$HOME\"\nrm -rf .",
+            "cd && rm -rf *",
+            "cd / && x=$(cd /tmp && pwd) && rm -rf *",
+            "echo 'rm -rf /' | sh",
+            "echo / | xargs rm -rf",
+            "ssh h 'rm -rf /'",
+            "bash -c 'rm -rf /'",
+            "sudo -u root rm -rf /",
+            "eval \"$(echo 'rm -rf /')\"",
+            "bash <<EOF\ncd /\nrm -rf *\nEOF",
+            "cd / && bash <<EOF\nrm -rf *\nEOF",
+            "cat <<EOF | ssh h\nrm -rf /\nEOF",
+            "docker exec -i c sh <<EOF\nrm -rf /\nEOF",
+            "python3 - <<EOF\nimport os; os.system('rm -rf /')\nEOF",
+            "xargs rm -rf <<EOF\n/\nEOF",
+        ] {
+            assert_eq!(of("Bash", cmd).as_deref(), root, "{cmd}");
+        }
+        for cmd in [
+            "Get-ChildItem C:\\ | Remove-Item -Recurse",
+            "Set-Location C:\\; Remove-Item -Recurse *",
+            "Remove-Item -Recurse `\n C:\\",
+        ] {
+            assert_eq!(of("PowerShell", cmd).as_deref(), root, "{cmd}");
+        }
+        for cmd in [
+            "rm -rf build && ls /",
+            "rm -rf ./dist && df -h /",
+            "grep -rn rm / --include=x",
+            "git commit -m 'no rm -rf / here'",
+            "git commit -m \"$(cat <<'EOF'\nno rm -rf / here\nEOF\n)\"",
+            "cat > notes.md <<'EOF'\nnever rm -rf /\nEOF",
+            "bash <<EOF\nrm -rf build\nls /\nEOF",
+            "cd ~ && rm -rf build",
+            "cd ~ && cd app && rm -rf *",
+            "cd ~ && rm *.log && ls -R .",
+            "rm -rf *",
+        ] {
+            assert_eq!(of("Bash", cmd), None, "{cmd}");
+        }
+        let ps = "Get-ChildItem C:\\; Remove-Item -Recurse build";
+        assert_eq!(of("PowerShell", ps), None);
     }
 
     #[test]
