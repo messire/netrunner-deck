@@ -1,8 +1,7 @@
-import DOMPurify from "dompurify";
-import { marked } from "marked";
 import { For, Show, createEffect, createResource, createSignal, on, onCleanup } from "solid-js";
 import { Portal } from "solid-js/web";
 import { api } from "../api";
+import { md } from "../markdown";
 import { unknownMethod } from "../ice";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -11,7 +10,6 @@ import { Button, ChoiceGroup, Dialog, Notice, Switch, focusSoon } from "../ui";
 import Reveal from "./Reveal";
 
 const err = (e: unknown) => String(e).replace(/^Error: /, "");
-const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { USE_PROFILES: { html: true } });
 
 /**
  * CYBERWARE › the personas of a node's bots, one for all plugins of a bot:

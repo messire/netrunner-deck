@@ -456,6 +456,9 @@ describe("one implementation", () => {
     // The chat's image zoom is a lightbox, not a dialog: it shares the backdrop only.
     expect(using(tsx.filter((f) => f !== "ui/Dialog.tsx"), ["veil", "addhost-veil", "dlgbox", "dlgt", "dlga", "wiz"], (t) => t.has("zoom"))).toEqual([]);
   });
+  it("Markdown and HTML that the Deck did not write are drawn by the one md() (src/markdown.ts)", () => {
+    expect(all.filter((f) => /DOMPurify|from "marked"/.test(read(f)))).toEqual(["markdown.ts"]);
+  });
   it("dialog and card notices are the one Notice", () => {
     expect(using(tsx.filter((f) => f !== "ui/Notice.tsx"), ["repo-error", "xfer-warn", "xfer-done"])).toEqual([]);
   });

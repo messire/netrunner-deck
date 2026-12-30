@@ -364,7 +364,7 @@ const fake = (() => {
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     // Test hook: `window.__deckAnswer(cmd, args)` answers in the stand-in's place, late or with an error; `undefined` leaves it to it.
-    const own = (window as any).__deckAnswer?.(cmd, args);
+    const own = await (window as any).__deckAnswer?.(cmd, args);
     if (own !== undefined) return own;
     await new Promise((r) => setTimeout(r, 30));
     // Test hook: the commands (and `machine_call` methods) that fail, each with its reason.

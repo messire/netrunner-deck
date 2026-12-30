@@ -1485,6 +1485,47 @@ await run("reply-closed", { storage: { "deck.selectedPane": "deck-server/try|w1:
   check("MAIN: the run was closed meanwhile: nothing goes anywhere, the answer stays with the reason", (await sent(t)).length === 0 && (await t.page.evaluate(() => window.__deckReplies.length)) === 0 && (await t.live(`${BAR} .re`)) === 1 && (await t.page.inputValue(INPUT)) === "to the run");
 });
 
+// What an agent wrote or a repository holds is drawn inside its block: it changes nothing around it and leads nowhere (#181).
+const PLAIN = "- [x] done\n- [ ] open\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n```ts\nlet a = 1;\n```\n\n<details><summary>more</summary>words</details>\n\nline one\nline two [link](https://example.com/a \"t\")";
+const PLAIN_HTML = '<ul> <li><input checked="" disabled="" type="checkbox"> done</li> <li><input disabled="" type="checkbox"> open</li> </ul> <table> <thead> <tr> <th align="center">a</th> <th align="right">b</th> </tr> </thead> <tbody><tr> <td align="center">1</td> <td align="right">2</td> </tr> </tbody></table> <pre><code class="language-ts">let a = 1; </code></pre> <details><summary>more</summary>words</details> <p>line one<br>line two <a href="https://example.com/a" title="t">link</a></p>';
+const HOSTILE = [
+  "words", // (A style in front of everything else is dropped by the parser itself.)
+  "<style>.titlebar{display:none!important}</style>",
+  '<div class="veil" style="position:fixed;inset:0;z-index:9999;background:red">cover</div>',
+  '<form action="https://example.com/take"><input name="word"><button class="ui-btn">SIGN IN</button><textarea>t</textarea><select><option>o</option></select></form>',
+  '<img usemap="#m" width="40" height="40" alt="pic"><map name="m"><area shape="default" href="https://example.com/area"></map>',
+  '<dialog open>window</dialog><div popover="manual">pop</div>',
+  '<pre><code class="language-ts veil">let a = 1;</code></pre>',
+].join("\n\n");
+const htmlOf = (t, sel) => t.page.evaluate((s) => [...document.querySelectorAll(s)].at(-1)?.innerHTML.replace(/\s+/g, " ").trim(), sel);
+const around = (sel) => {
+  const box = [...document.querySelectorAll(sel)].at(-1), all = [...box.querySelectorAll("*")];
+  const bar = document.querySelector(".titlebar").getBoundingClientRect();
+  const atTop = document.elementFromPoint(bar.left + bar.width / 2, bar.top + bar.height / 2);
+  return { tags: all.map((e) => e.localName).filter((n) => ["style", "form", "button", "textarea", "select", "map", "area", "dialog"].includes(n)), attrs: all.flatMap((e) => ["style", "popover"].filter((a) => e.hasAttribute(a))), classes: all.map((e) => e.className).filter(Boolean), bar: bar.height > 0 && !!atTop?.closest(".titlebar"), at: location.href };
+};
+const isHeld = (h, url) => !h.tags.length && !h.attrs.length && JSON.stringify(h.classes) === '["language-ts"]' && h.bar && h.at === url;
+const inPlace = (script) => ({ content: `window.__deckAnswer = ${script};` });
+
+await run("markdown-chat", talk([line("user", "u1", "show it", 0), line("assistant", "a1", PLAIN, 1)]), async (t) => {
+  const box = ".msg.agent:not(.live) .mdtext", at = t.page.url();
+  const plain = await htmlOf(t, box);
+  check("markdown in the chat: tasks, tables, code, details and links are drawn as before", plain === PLAIN_HTML, plain);
+  await t.page.evaluate((l) => { window.__deckTranscript.push(l); window.__deckEmit("deck://transcript", { session_id: "fake-session", len: window.__deckTranscript.length }); }, line("assistant", "a2", HOSTILE, 2));
+  await t.settle(1500);
+  const h = await t.page.evaluate(around, box);
+  check("markdown in the chat: nothing of it leaves its block", isHeld(h, at), JSON.stringify(h));
+});
+
+for (const [name, text] of [["ordinary", PLAIN], ["hostile", HOSTILE]]) await run(`markdown-loadout-${name}`, { storage: TERM, init: inPlace(`(cmd) => cmd === "harness_read" ? ${JSON.stringify(text)} : undefined`) }, async (t) => {
+  const at = t.page.url();
+  await t.page.click('.titlebar .vtab:has-text("LOADOUT")'); await t.settle();
+  await t.page.click('.ss.hf:has-text("deploy")'); await t.settle();
+  if (name === "ordinary") { const got = await htmlOf(t, ".hmd"); check("markdown in LOADOUT: drawn as in the chat", got === PLAIN_HTML, got); return; }
+  const h = await t.page.evaluate(around, ".hmd");
+  check("markdown in LOADOUT: nothing of a file leaves its block", isHeld(h, at), JSON.stringify(h));
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

@@ -1,8 +1,7 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, onCleanup, onMount, untrack } from "solid-js";
 import Reveal from "./Reveal";
 import PromptBox from "./PromptBox";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { md } from "../markdown";
 import { api, type HarnessItem, type HarnessRepo, type RepoGroup } from "../api";
 import { byKind, kindLabel, matchHarness, sectionHarness, splitFrontmatter, tagCounts, untagged } from "../harness";
 import { groupShownHere, hiddenGroups, moveRepo, storedHiddenGroups, toggleHiddenGroup } from "../archive-tree";
@@ -47,7 +46,6 @@ interface Props {
   reposOf: (server: string) => RepoRef[];
 }
 
-const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { USE_PROFILES: { html: true } });
 const kb = (n: number) => (n < 1024 ? `${n} B` : `${(n / 1024).toFixed(n < 10240 ? 1 : 0)} KB`);
 const when = (ms: number) => (ms ? new Date(ms).toLocaleString([], { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "");
 

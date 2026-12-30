@@ -1,7 +1,6 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount, untrack, type JSX } from "solid-js";
 import Reveal from "./Reveal";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { md } from "../markdown";
 import { api, type HarnessRepo, type Tree } from "../api";
 import { slashCurrent, slashItems, slashMatches, slashQuery } from "../slash";
 import Think from "./Think";
@@ -54,11 +53,6 @@ const MODE_VARIANT: Record<string, ButtonVariant> = {
 const TAIL_BYTES = 1024 * 1024;
 /** The most one step of older history takes of what Deck has already; "from the start" takes more. Not there yet, it is one page. */
 const OLDER_BYTES = 1024 * 1024;
-
-// Claude writes with single newlines and space-indented bullets (it renders for a
-// terminal), so a newline is a line break and indentation is kept (pre-wrap).
-marked.setOptions({ gfm: true, breaks: true });
-const md = (text: string): string => DOMPurify.sanitize(marked.parse(text, { async: false }) as string, { USE_PROFILES: { html: true } });
 
 /**
  * Unsent input per pane. One ChatView is reused across tabs (only its props

@@ -90,4 +90,9 @@ describe("first paint in the stored appearance (theme-boot.js)", () => {
     const vite = readFileSync(new URL("../../vite.config.ts", import.meta.url), "utf8");
     expect(vite).toMatch(/tag: "script", attrs: \{ src: "\/theme-boot\.js" \}/);
   });
+
+  it("no form of the window is sent anywhere: the CSP says so itself, form-action does not come from default-src", () => {
+    const { csp, devCsp } = JSON.parse(readFileSync(new URL("../../src-tauri/tauri.conf.json", import.meta.url), "utf8")).app.security;
+    for (const policy of [csp, devCsp]) expect(policy.split("; ")).toContain("form-action 'none'");
+  });
 });
