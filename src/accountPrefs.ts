@@ -1,4 +1,5 @@
 import { createSignal } from "solid-js";
+import { unknownMethod } from "./ice";
 import { wording } from "./lexicon/copy";
 
 /**
@@ -89,6 +90,14 @@ export function setLocalAutoSwitch(a: AutoSwitch): void {
   setLocalAutoSwitchRaw(a);
   try { localStorage.setItem(LEGACY_KEY, JSON.stringify({ on: a.enabled, order: a.order, off: a.excluded })); } catch { /* storage unavailable */ }
 }
+
+/**
+ * A server's settings; null: it is too old to keep any. Any other refusal
+ * stays an error: a server that cannot read its settings switches nothing,
+ * and Deck must not do it in its place.
+ */
+export const settingsOf = (asked: Promise<AutoSwitch>): Promise<AutoSwitch | null> =>
+  asked.catch((e) => { if (unknownMethod(String(e))) return null; throw e; });
 
 interface AccountLike { number: number; email: string; active: boolean; usage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; lastGoodUsage?: { fiveHour?: { pct: number }; sevenDay?: { pct: number } }; usageStatus?: string }
 

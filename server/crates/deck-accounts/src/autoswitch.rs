@@ -96,16 +96,17 @@ impl Settings {
 }
 
 /// The settings in `path`, and whether the file exists (a server that was
-/// never configured takes Deck's local settings once).
-pub fn load(path: &Path) -> (Settings, bool) {
+/// never configured takes Deck's local settings once). One that is there and
+/// cannot be read is an error: the default would switch on what the user may
+/// have switched off, to accounts he may have taken out.
+pub fn load(path: &Path) -> Result<(Settings, bool), String> {
+    let err = |e: String| format!("{}: {e}", path.display());
     match std::fs::read_to_string(path) {
-        Ok(text) => (
-            serde_json::from_str::<Settings>(&text)
-                .unwrap_or_default()
-                .normalized(),
-            true,
-        ),
-        Err(_) => (Settings::default(), false),
+        Ok(text) => serde_json::from_str::<Settings>(&text)
+            .map(|s| (s.normalized(), true))
+            .map_err(|e| err(e.to_string())),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Settings::default(), false)),
+        Err(e) => Err(err(e.to_string())),
     }
 }
 
@@ -517,6 +518,40 @@ impl AutoSwitch {
         self.store.join("auto-switch.json")
     }
 
+    /// Is it on? An error, when its settings cannot be read: then nothing is
+    /// switched either.
+    pub fn is_on(&self) -> Result<bool, String> {
+        Ok(load(&self.settings_path())?.0.enabled)
+    }
+
+    /// `deck.accounts.autoswitch.get`.
+    pub fn settings_reply(&self) -> Result<Value, String> {
+        let (s, configured) = load(&self.settings_path())?;
+        Ok(
+            json!({ "enabled": s.enabled, "order": s.order, "excluded": s.excluded, "configured": configured }),
+        )
+    }
+
+    /// `deck.accounts.autoswitch.set`: what `params` does not name stays.
+    pub fn set_settings(&self, params: &Value) -> Result<Value, String> {
+        let (mut s, _) = load(&self.settings_path())?;
+        if let Some(on) = params.get("enabled").and_then(Value::as_bool) {
+            s.enabled = on;
+        }
+        let emails = |key: &str| -> Option<Vec<String>> {
+            let all = params.get(key)?.as_array()?.iter();
+            Some(all.filter_map(Value::as_str).map(str::to_string).collect())
+        };
+        if let Some(order) = emails("order") {
+            s.order = order;
+        }
+        if let Some(excluded) = emails("excluded") {
+            s.excluded = excluded;
+        }
+        save(&self.settings_path(), &s.normalized())?;
+        self.settings_reply()
+    }
+
     fn state_path(&self) -> PathBuf {
         self.store.join("auto-switch-state.json")
     }
@@ -612,7 +647,7 @@ impl AutoSwitch {
         clock: impl Fn() -> u64,
     ) -> Result<(Decision, Option<Changed>), String> {
         let _one = lock_file(&self.store.join("auto-switch.lock"))?;
-        if !load(&self.settings_path()).0.enabled {
+        if !self.is_on().unwrap_or(false) {
             // Nothing is asked, but a refusal still counts for whom it hit.
             self.changed_by_user(accounts, clock())?;
             return Ok((Decision::Stay, None));
@@ -628,7 +663,10 @@ impl AutoSwitch {
         let reset = accounts_of(&list).iter().flat_map(|a| resets(usage(a)));
         let next = reset.filter(|at| *at > now).min();
         self.reset_ms.store(next.unwrap_or(0), Ordering::Relaxed);
-        let decide = |auto: &Auto| decide(&list, &load(&self.settings_path()).0, auto, now);
+        let decide = |auto: &Auto| match load(&self.settings_path()) {
+            Ok((settings, _)) => decide(&list, &settings, auto, now),
+            Err(_) => Decision::Stay,
+        };
         let decision = decide(&auto);
         let Decision::Move(m) = &decision else {
             return Ok((decision, None));

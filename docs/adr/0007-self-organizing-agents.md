@@ -91,7 +91,10 @@ open. It moves into deck-server:
 
 * Settings per server, next to the accounts store
   (`<config>/accounts/auto-switch.json`): `enabled` (default true),
-  `order` (emails), `excluded` (emails). Methods
+  `order` (emails), `excluded` (emails). A file that is there and cannot be
+  read is an error, never the default: nothing is switched, by the server or
+  by Deck, and nothing is written over it until the user mends or deletes it.
+  Methods
   `deck.accounts.autoswitch.get` / `.set`. Deck's Preferences → ACCOUNTS
   lists every connected server in its own section and edits each one's
   settings.

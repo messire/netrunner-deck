@@ -2,7 +2,7 @@ import { batch, createEffect, createMemo, createResource, createSignal, on, For,
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
-import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, switchNotice, type AutoSwitch } from "./accountPrefs";
+import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, settingsOf, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type NodeNote, type SidebarSection, type SwitchError } from "./components/Sidebar";
 import type { MainRetry } from "./components/Orchestrators";
 import ServerMenu, { dotOf, type Scope } from "./components/ServerMenu";
@@ -70,7 +70,7 @@ import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
 import { createOnce } from "./once";
-import { cardOf, linkedBot, placed } from "./constructs";
+import { cardOf, linkedBot, placed, plain } from "./constructs";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
 /** UI-only preferences in the webview's storage; never session state (that lives in Herdr). */
@@ -384,12 +384,12 @@ export default function App() {
           nodes.clearServerErrors(srv.id);
         }
         if (l.managed === false) continue;
-        const settings = await api.autoSwitchGet(srv.id).catch(() => null);
+        const settings = await settingsOf(api.autoSwitchGet(srv.id));
         if (!settings) { await switchLocally(srv, l); continue; }
         const send = migrationFor(srv.id, settings);
         if (send) { await api.autoSwitchSet(srv.id, send); refetchPages(); }
         if (settings.configured === false) markMigrated(srv.id);
-      } catch { /* the server is away or older; the next round tries again */ }
+      } catch { /* the server is away or older, or cannot read its settings; the next round tries again */ }
     }
   };
   // Preferences → ACCOUNTS: every connected server, with its accounts and
@@ -400,9 +400,11 @@ export default function App() {
     () => Promise.all(connected().map(async (srv): Promise<AccountPage> => {
       const deck = onDeckServer(srv.id);
       const l = deck && !isDown(srv.id) ? await api.accountsList(srv.id).catch(() => null) : null;
-      const server = l && l.managed !== false ? await api.autoSwitchGet(srv.id).catch(() => null) : null;
-      const mode = accountsMode(!!l, l?.managed !== false, server);
-      return { id: srv.id, name: srv.name, mode, reachable: !deck || !!l, accounts: l?.accounts ?? [], settings: server ?? localAutoSwitch() };
+      const said = l && l.managed !== false ? await settingsOf(api.autoSwitchGet(srv.id)).catch((e) => ({ unread: plain(e) })) : null;
+      const unread = said && "unread" in said ? said.unread : undefined;
+      const server = said && !("unread" in said) ? said : null;
+      const mode = unread === undefined ? accountsMode(!!l, l?.managed !== false, server) : "server";
+      return { unread, id: srv.id, name: srv.name, mode, reachable: !deck || !!l, accounts: l?.accounts ?? [], settings: server ?? localAutoSwitch() };
     })));
   const saveAutoSwitch = (id: string, next: AutoSwitch) => {
     const page = accountPages()?.find((x) => x.id === id);

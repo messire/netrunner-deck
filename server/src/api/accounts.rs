@@ -24,7 +24,8 @@
 //!   configured}` and `deck.accounts.autoswitch.set {enabled?, order?,
 //!   excluded?}` → the same: AUTO-SWITCH of this machine (ADR 0007), kept in
 //!   `<config>/accounts/auto-switch.json`; `configured: false` = never set
-//!   (Deck then sends its older local settings once).
+//!   (Deck then sends its older local settings once). A file that cannot be
+//!   read is an error with its path, and stays as it is.
 //!
 //! A switch or a sign-in that changed the machine's login asks every
 //! headless agent to start `claude` again at its next idle moment, so it
@@ -46,6 +47,7 @@
 //! pick up with the list.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
@@ -436,8 +438,8 @@ pub(crate) fn handle(line: &str) -> Option<String> {
                 .map(with_switched)
                 .map_err(failed)
         }),
-        "autoswitch.get" => Ok(settings_reply()),
-        "autoswitch.set" => set_settings(&params).map_err(failed),
+        "autoswitch.get" => auto().settings_reply().map_err(failed),
+        "autoswitch.set" => auto().set_settings(&params).map_err(failed),
         "remove" => number().and_then(|n| accounts().remove(n).map_err(failed)),
         "login.start" => accounts().login_start().map_err(failed),
         "login.finish" => text("login_id").and_then(|login| {
@@ -462,37 +464,6 @@ pub(crate) fn handle(line: &str) -> Option<String> {
         }
         .to_string(),
     )
-}
-
-fn settings_reply() -> Value {
-    let (s, configured) = autoswitch::load(&auto().settings_path());
-    json!({ "enabled": s.enabled, "order": s.order, "excluded": s.excluded, "configured": configured })
-}
-
-fn set_settings(params: &Value) -> Result<Value, String> {
-    let (mut s, _) = autoswitch::load(&auto().settings_path());
-    if let Some(on) = params.get("enabled").and_then(Value::as_bool) {
-        s.enabled = on;
-    }
-    let emails = |key: &str| -> Option<Vec<String>> {
-        Some(
-            params
-                .get(key)?
-                .as_array()?
-                .iter()
-                .filter_map(Value::as_str)
-                .map(str::to_string)
-                .collect(),
-        )
-    };
-    if let Some(order) = emails("order") {
-        s.order = order;
-    }
-    if let Some(excluded) = emails("excluded") {
-        s.excluded = excluded;
-    }
-    autoswitch::save(&auto().settings_path(), &s.normalized())?;
-    Ok(settings_reply())
 }
 
 /// The last auto-switch decision.
@@ -605,6 +576,18 @@ pub(crate) fn start_auto_switch() {
     }
 }
 
+/// Settings that cannot be read switch nothing: said once, until they can be
+/// again.
+fn is_on() -> bool {
+    static SAID: AtomicBool = AtomicBool::new(false);
+    let on = auto().is_on();
+    let said = SAID.swap(on.is_err(), Ordering::Relaxed);
+    if let (Err(err), false) = (&on, said) {
+        tracing::warn!(%err, "AUTO-SWITCH stays on this account: its settings cannot be read");
+    }
+    on.unwrap_or(false)
+}
+
 /// One AUTO-SWITCH decision.
 fn check() {
     let (decision, _) = match auto().check(accounts(), now_ms) {
@@ -618,9 +601,7 @@ fn check() {
     // Nobody goes on for those that the limit cut: their tasks may, elsewhere.
     let nowhere = match &decision {
         autoswitch::Decision::Stuck { until_ms, .. } => Some(*until_ms),
-        autoswitch::Decision::Stay if !autoswitch::load(&auto().settings_path()).0.enabled => {
-            Some(None)
-        }
+        autoswitch::Decision::Stay if !is_on() => Some(None),
         _ => None,
     };
     if let Some(until_ms) = nowhere {
