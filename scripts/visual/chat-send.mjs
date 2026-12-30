@@ -19,7 +19,8 @@
  *
  * and script / style / layout / paint: the UI thread's time by kind from Enter to the end of the run,
  * the stand-in's own work (JSON, timers) is part of `script`. It exits 1 when a message is lost or
- * doubled, a typed letter is missing or the wheel did not move the chat.
+ * doubled, a typed letter is missing, the wheel did not move the chat, or the place read and the words
+ * marked further up change while a message is sent and answered.
  * --profile DIR builds without minifying, takes one run per case and writes a CPU profile
  * (`.cpuprofile`, opens in DevTools) with the heaviest functions; its times are not to be compared.
  */
@@ -181,6 +182,22 @@ for (const n of list("messages", "20,850")) for (const lag of list("lag", "0,150
     const copies = await page.locator(".chat-log .msg.user").filter({ hasText: text }).count();
     if (copies !== 1) wrong(`${n}/${lag}: ${copies} copies of the message`);
     if (await input.inputValue() !== "typed on") wrong(`${n}/${lag}: typed "typed on", there is "${await input.inputValue()}"`);
+  }
+  // Read further up, words marked, while one more is on its way and is answered: neither moves.
+  if (n > 20) {
+    await input.fill("sent while reading"); await input.press("Enter");
+    await page.mouse.wheel(0, -3000); await page.waitForTimeout(300);
+    const place = () => page.evaluate(() => { const m = window.__reading; return { top: Math.round(m.getBoundingClientRect().top), there: m.isConnected, marked: String(getSelection()) }; });
+    await page.evaluate(() => {
+      const log = document.querySelector(".chat-log").getBoundingClientRect();
+      const m = window.__reading = [...document.querySelectorAll(".chat-log .mdtext p")].find((x) => x.getBoundingClientRect().top > log.top + 100);
+      getSelection().selectAllChildren(m);
+    });
+    const before = await place();
+    await page.waitForFunction(() => window.__deckTranscript.at(-1).includes("streamed answer") && [...document.querySelectorAll(".chat-log .msg.user:not(.pending)")].at(-1)?.innerText.includes("sent while reading"), null, { timeout: 60_000 });
+    await page.waitForTimeout(2200);
+    const now = await place();
+    if (!before.marked || JSON.stringify(before) !== JSON.stringify(now)) wrong(`${n}/${lag}: read and marked ${JSON.stringify(before)}, then ${JSON.stringify(now)}`);
   }
   console.log(`${there} messages, lag ${lag}, ${runs} runs (median / max)  ${Object.keys(rows[0]).map((k) => `${k} ${Math.round(mid(rows.map((r) => r[k])))}/${Math.round(Math.max(...rows.map((r) => r[k])))}`).join("  ")}`);
   await page.close();
