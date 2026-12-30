@@ -327,12 +327,12 @@ same after `[done]` (it is told how):
 
 `{"id": "acme/app#12", "state": "done|open|cancelled|unknown", "version": "9f3c", "proof": {"url": "..."}, "children_open": 0, "undelivered": 0}`
 
-* `version`: which state of it was seen (a revision, the time of its last change). `proof`: what was seen. `children_open`: work that belongs to it and is
+* `version`: which state of it was seen (a revision, the time of its last change; never the time of the look). `proof`: what was seen. `children_open`: work that belongs to it and is
   not through. `undelivered`: results and messages that were promised and not sent.
 * `done` counts only with the `id` of the spec, a proof, and both numbers given and 0. No access, an error, an empty list, silence or
   another assignee is `unknown`: the bot goes on. Print `unknown` when in doubt.
 * It is asked after a round that worked, at most every 10 minutes; what it said must hold at the second look, 5 minutes later, with the same
-  `version`. An event or work in between, or a thing opened again, and it starts anew.
+  `version` (a whole Claude Code words that anew each time: of its two looks `id` and `state` are compared). An event or work in between, or a thing opened again, and it starts anew.
 * While events (unknown and failed ones too), questions, sessions or a yes of the user are open, only a deadline ends a bot.
 
 The server ends it, without any client: nothing new starts, what runs comes to its end, the result, the proof and what stayed open go into the

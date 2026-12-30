@@ -195,7 +195,8 @@ fn verdict(live: &Live, evidence: &Value) -> Option<Outcome> {
 }
 
 /// What the source said. Two looks have to say the same, at least five minutes
-/// apart and in two sessions, with nothing in between.
+/// apart and in two sessions, with nothing in between. A program's `version`
+/// counts too; Claude puts that in new words every time, so his does not.
 pub(crate) fn hear(live: &mut Live, run: &RunRef, evidence: &Value, now: u64) {
     if live.bot.spec.life().kind != LifeKind::Until || live.life.ending.is_some() {
         return;
@@ -212,6 +213,10 @@ pub(crate) fn hear(live: &mut Live, run: &RunRef, evidence: &Value, now: u64) {
         run: run.run.clone(),
         evidence,
     };
+    let fields: &[&str] = match live.bot.spec.work.done {
+        Some(_) => &["id", "state", "version"],
+        None => &["id", "state"],
+    };
     let version = live.bot.meta.version;
     let l = &mut live.life;
     if l.version != version {
@@ -226,11 +231,7 @@ pub(crate) fn hear(live: &mut Live, run: &RunRef, evidence: &Value, now: u64) {
         }
         return;
     }
-    let same = |f: &Look| {
-        ["id", "state", "version"]
-            .iter()
-            .all(|k| f.evidence[*k] == look.evidence[*k])
-    };
+    let same = |f: &Look| fields.iter().all(|k| f.evidence[*k] == look.evidence[*k]);
     match &l.first {
         Some(f) if same(f) => {
             if f.run != look.run && now >= f.at_ms + SECOND_AFTER_MS {
@@ -294,7 +295,7 @@ pub(crate) fn tells(spec: &Spec) -> Option<String> {
         LifeKind::Until if spec.work.done.is_none() => Some(format!(
             "This bot lives until this is true: {} (in {}, id {}). Look there in every round. In a round that had nothing else to \
 do, end your last message with a line that starts with [done], followed by JSON: {{\"id\": {}, \"state\": \
-\"done|open|cancelled|unknown\", \"version\": \"which state of it you saw: a revision, or when it was changed\", \"proof\": {{what you \
+\"done|open|cancelled|unknown\", \"version\": \"which state of it you saw: a revision, or when it was last changed (not when you looked)\", \"proof\": {{what you \
 saw, with links}}, \"children_open\": n, \"undelivered\": n}}. `children_open`: work that belongs to it and is not through; \
 `undelivered`: results and messages that were promised and not sent. Only what you read there in this round is proof: no access, \
 an error, an empty list, silence or somebody else working on it now is \"unknown\". The bot ends when two sessions, five minutes \

@@ -54,7 +54,7 @@ older server drops unknown fields of `state.json` in silence but leaves unknown 
 Evidence comes from the source, twice. `work.done` gets `{life, cursor, config, now_ms}`, a whole Claude Code ends with `[done] JSON`:
 `{"id": "...", "state": "done|open|cancelled|unknown", "version": "...", "proof": {...}, "children_open": n, "undelivered": n}`.
 
-* Looked at after a successful round, at most every 10 minutes; the second look at least 5 minutes after the first, in a new session, same `id` and `version`. `life.json` keeps both, the time and the proof.
+* Looked at after a successful round, at most every 10 minutes; the second look at least 5 minutes after the first, in a new session, same `id`, `state` and, from a program, `version` (Claude words that anew in every session, so a bot of his would never end). `life.json` keeps both, the time and the proof.
 * Only `done`/`cancelled` with a proof and the spec's own `id` count. Error, no access, empty list, silence, another assignee: `unknown`, the bot goes on. Reopened or a new event in between: the first look is void.
 * Never while events (unknown and failed ones too), tasks, holds, waits or children are open or a version waits for consent. `deadline` ends all the same, `expired`, and what was open is recorded as open.
 * `once` ends after one round that did its work; `[skip]`, an empty check, a hold and a failure are none. It needs `backfill: true` or no `check`.

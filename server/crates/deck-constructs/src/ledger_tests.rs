@@ -1148,6 +1148,19 @@ fn a_next_step_is_shown_until_a_later_run_of_the_same_work_ends_without_one() {
     assert_eq!(l.nexts()["bot-1"], "Goes on once the user answered H-1.");
     put(said("result", Some("T-1"), "3", "merged"));
     assert!(l.nexts().is_empty());
+    // Cancelled while it waited: no run comes any more.
+    put(said("next", Some("T-4"), "4", "Goes on once answered."));
+    let moved = |task: &str| Record {
+        kind: "task".into(),
+        op: Some(format!("bot-1/task/{task}/1/cancelled")),
+        task: Some(task.into()),
+        run: None,
+        ..fact("cancelled")
+    };
+    put(moved("T-5"));
+    assert_eq!(l.nexts().len(), 1, "of another task");
+    put(moved("T-4"));
+    assert!(l.nexts().is_empty());
     drop(l);
     assert!(Ledger::open(d.0.clone()).nexts().is_empty());
 }

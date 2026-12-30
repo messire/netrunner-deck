@@ -468,8 +468,14 @@ fn a_whole_claude_says_it_in_two_sessions() {
     let told = Arc::new(Mutex::new(Vec::new()));
     let t = told.clone();
     *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
-        t.lock().unwrap().push(w.told.clone().unwrap_or_default());
-        Ok(format!("Merged.\n[done] {}", evidence(|_| ())))
+        let mut told = t.lock().unwrap();
+        told.push(w.told.clone().unwrap_or_default());
+        // In other words every time, as Claude does.
+        let seen = format!("merged, read in round {}", told.len());
+        Ok(format!(
+            "Merged.\n[done] {}",
+            evidence(|v| v["version"] = json!(seen))
+        ))
     }));
     let id = n.made(s);
     n.call("approve", json!({ "id": id, "version": 1 }));
