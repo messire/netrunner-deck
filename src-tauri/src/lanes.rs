@@ -643,12 +643,35 @@ pub fn hurry(machine: &Machine) {
     }
 }
 
-/// Stop `machine`'s bridges (no connected server is left on it); their open
-/// channels end, event streams too.
+/// The other machines Deck has bridges to, or had and would dial again.
+pub fn others() -> Vec<Machine> {
+    let all = machines();
+    let others = all.keys().filter(|m| **m != Machine::Local);
+    others.cloned().collect()
+}
+
+/// Bridges nobody can get any more; they end with [`Parted::close`], which may
+/// wait for ssh.
+#[must_use]
+pub struct Parted(Arc<Ways>);
+
+impl Parted {
+    /// Their open channels end, event streams too.
+    pub fn close(self) {
+        self.0.close();
+    }
+}
+
+/// Take `machine`'s bridges away: who needs one from now on dials anew.
+pub fn part(machine: &Machine) -> Option<Parted> {
+    machines().remove(machine).map(Parted)
+}
+
+/// Stop `machine`'s bridges.
+#[cfg(test)]
 pub fn close(machine: &Machine) {
-    let ways = machines().remove(machine);
-    if let Some(ways) = ways {
-        ways.close();
+    if let Some(parted) = part(machine) {
+        parted.close();
     }
 }
 

@@ -25,6 +25,9 @@
 //! through its bridge, and only servers that answer are offered. A host that
 //! cannot be reached shows as one row with the reason; removing it
 //! ([`Registry::remove_host`]) drops all its servers and closes its bridge.
+//! A host without a connected server is asked only when Deck starts and when
+//! the user looks ([`Hosts::All`]), and its bridge does not stay
+//! ([`Registry::sweep`]).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -37,7 +40,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::data_file::DataFile;
-use crate::endpoint::{self, Endpoint, SshHost};
+use crate::endpoint::{self, Endpoint, Machine, SshHost};
 use crate::herdr;
 use crate::lanes;
 use crate::node::Nodes;
@@ -358,8 +361,17 @@ impl Prefs {
 
     /// The SSH hosts of the saved servers: each is scanned for more servers.
     pub fn remote_hosts(&self) -> Vec<SshHost> {
+        self.hosts_of(|_| true)
+    }
+
+    /// Those with a server the user is connected to.
+    fn connected_hosts(&self) -> Vec<SshHost> {
+        self.hosts_of(|s| s.connected)
+    }
+
+    fn hosts_of(&self, which: impl Fn(&SavedServer) -> bool) -> Vec<SshHost> {
         let mut hosts: Vec<SshHost> = Vec::new();
-        for s in &self.servers {
+        for s in self.servers.iter().filter(|s| which(s)) {
             if let Some(Endpoint::Ssh { host, .. }) = s.endpoint() {
                 if !hosts.contains(&host) {
                     hosts.push(host);
@@ -416,6 +428,15 @@ struct Found {
     status: Status,
 }
 
+impl Found {
+    fn host(&self) -> Option<&SshHost> {
+        match &self.endpoint {
+            Endpoint::Ssh { host, .. } => Some(host),
+            Endpoint::Local(_) => None,
+        }
+    }
+}
+
 struct Live {
     rt: SharedRuntime,
     endpoint: Endpoint,
@@ -431,6 +452,17 @@ struct State {
     live: HashMap<String, Live>,
     /// Saved SSH hosts the last scan could not use, with the reason.
     unreachable: Vec<(SshHost, String)>,
+    /// Machines whose bridges the last [`Registry::sweep`] found needless.
+    needless: Vec<Machine>,
+}
+
+/// Whom a scan asks beside this machine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hosts {
+    /// Every saved one.
+    All,
+    /// Those with a connected server: the user left the others.
+    Connected,
 }
 
 /// One row of the SERVERS list, as the webview shows it.
@@ -554,9 +586,14 @@ impl Registry {
         let app = app.clone();
         std::thread::Builder::new()
             .name("deck-servers-scan".into())
-            .spawn(move || loop {
-                app.state::<Registry>().scan(&app);
-                std::thread::sleep(SCAN_EVERY);
+            .spawn(move || {
+                let registry = app.state::<Registry>();
+                registry.scan(&app, Hosts::All);
+                loop {
+                    registry.sweep(lanes::others());
+                    std::thread::sleep(SCAN_EVERY);
+                    registry.scan(&app, Hosts::Connected);
+                }
             })
             .ok();
     }
@@ -692,16 +729,24 @@ impl Registry {
     }
 
     /// Ping every local candidate and saved local address, and list the
-    /// servers on every saved SSH host (all in parallel); keep the ones that
+    /// servers on the saved SSH `hosts` (all in parallel); keep the ones that
     /// answer, exist but refuse us (an elevated server), or are listed on a
     /// host. A host that cannot be reached keeps what it had: its rows are
     /// saved anyway. Emits [`EVENT`] on change.
-    pub fn scan(&self, app: &AppHandle) {
+    pub fn scan(&self, app: &AppHandle, hosts: Hosts) {
         let mut sockets = candidates(&self.root);
         let (saved, hosts) = {
-            let st = self.lock();
-            (st.prefs.servers.clone(), st.prefs.remote_hosts())
+            let mut st = self.lock();
+            let hosts = match hosts {
+                Hosts::All => {
+                    st.needless.clear();
+                    st.prefs.remote_hosts()
+                }
+                Hosts::Connected => st.prefs.connected_hosts(),
+            };
+            (st.prefs.servers.clone(), hosts)
         };
+        let asked = hosts.clone();
         // Manual and saved addresses are pinged too, so their rows have a status.
         for s in &saved {
             if let Some(Endpoint::Local(p)) = s.endpoint() {
@@ -751,22 +796,33 @@ impl Registry {
                 }
             }
         }
-        if self.apply_scan(found, unreachable) {
+        if self.apply_scan(&asked, found, unreachable) {
             let _ = app.emit(EVENT, "changed");
         }
     }
 
-    /// Replace the last scan's result (nothing of an earlier scan is kept);
-    /// `true` when the list changed. A host removed while the scan ran
-    /// stays removed.
-    fn apply_scan(&self, mut found: Vec<Found>, mut unreachable: Vec<(SshHost, String)>) -> bool {
+    /// Replace the last scan's result; `true` when the list changed. Of an
+    /// earlier scan only what it said of hosts that were not `asked` now is
+    /// kept. A host removed while the scan ran stays removed.
+    fn apply_scan(
+        &self,
+        asked: &[SshHost],
+        mut found: Vec<Found>,
+        mut unreachable: Vec<(SshHost, String)>,
+    ) -> bool {
         let mut st = self.lock();
         let hosts = st.prefs.remote_hosts();
-        found.retain(|f| match &f.endpoint {
-            Endpoint::Ssh { host, .. } => hosts.contains(host),
-            Endpoint::Local(_) => true,
-        });
+        let skipped = |host: &SshHost| !asked.contains(host);
+        let before = st.found.iter();
+        found.extend(before.filter(|f| f.host().is_some_and(skipped)).cloned());
+        let before = st.unreachable.iter();
+        unreachable.extend(before.filter(|(h, _)| skipped(h)).cloned());
+        found.retain(|f| f.host().is_none_or(|h| hosts.contains(h)));
         unreachable.retain(|(h, _)| hosts.contains(h));
+        // In one order, whoever was asked: this machine, then the hosts as saved.
+        let nth = |host: &SshHost| hosts.iter().position(|h| h == host);
+        found.sort_by_key(|f| f.host().and_then(nth));
+        unreachable.sort_by_key(|(h, _)| nth(h));
         let ids = |v: &[Found]| -> Vec<(String, Status)> {
             v.iter()
                 .map(|f| (f.place.id.clone(), f.status.clone()))
@@ -828,7 +884,7 @@ impl Registry {
         let app = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(800));
-            app.state::<Registry>().scan(&app);
+            app.state::<Registry>().scan(&app, Hosts::Connected);
         });
         saved
     }
@@ -851,19 +907,44 @@ impl Registry {
         drop(st);
         if let Some(live) = live {
             nodes.stop(id, &live.stop);
-            // A remote machine's bridge goes when its last server does; this
-            // machine's stays (discovery uses it too).
-            let machine = live.endpoint.machine();
-            let in_use = self
-                .lock()
-                .live
-                .values()
-                .any(|l| l.endpoint.machine() == machine);
-            if machine != endpoint::Machine::Local && !in_use {
-                lanes::close(&machine);
-            }
+            self.close_unused(&live.endpoint.machine());
         }
         saved
+    }
+
+    /// A remote machine's bridge goes when its last server does; this
+    /// machine's stays (discovery uses it too).
+    fn close_unused(&self, machine: &Machine) {
+        let Machine::Ssh(host) = machine else {
+            return;
+        };
+        // Under the lock: who connects meanwhile gets a bridge that stays.
+        let st = self.lock();
+        let used = st.prefs.connected_hosts().contains(host);
+        let parted = (!used).then(|| lanes::part(machine)).flatten();
+        drop(st);
+        if let Some(parted) = parted {
+            parted.close();
+        }
+    }
+
+    /// Every minute, `open` being the machines with a bridge: a CHECK, a full
+    /// scan, or a call that was under way when the user disconnected leaves
+    /// one nobody needs. It is closed when it was needless the last time, too:
+    /// a CHECK takes less than the minute between.
+    fn sweep(&self, open: Vec<Machine>) {
+        let again: Vec<Machine> = {
+            let mut st = self.lock();
+            let used = st.prefs.connected_hosts();
+            let needless = |m: &Machine| matches!(m, Machine::Ssh(h) if !used.contains(h));
+            let now: Vec<Machine> = open.into_iter().filter(needless).collect();
+            let (again, new) = now.into_iter().partition(|m| st.needless.contains(m));
+            st.needless = new;
+            again
+        };
+        for machine in &again {
+            self.close_unused(machine);
+        }
     }
 
     pub fn rename(&self, app: &AppHandle, id: &str, name: &str) -> Result<(), String> {
@@ -886,7 +967,7 @@ impl Registry {
     pub fn add(&self, app: &AppHandle, address: &str) -> Result<String, String> {
         let endpoint = match Endpoint::parse_host(address) {
             Some(host) => {
-                lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
+                lanes::hurry(&Machine::Ssh(host.clone()));
                 let sockets = endpoint::list_remote(&host)?;
                 let socket = preferred_remote(&sockets).cloned().ok_or_else(|| {
                     format!("no Herdr or deck-server is running on {}", host.key())
@@ -943,7 +1024,8 @@ impl Registry {
     /// through that machine's bridge. Only servers that answer come back.
     /// Blocking (one SSH session, then the bridge).
     pub fn probe(&self, host: &SshHost) -> Result<Vec<Probed>, String> {
-        lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
+        self.lock().needless.clear();
+        lanes::hurry(&Machine::Ssh(host.clone()));
         let found = host_found(host, list_and_ping(host))?;
         self.probed(host, found)
     }
@@ -999,7 +1081,7 @@ impl Registry {
         if let Some(bad) = sockets.iter().find(|s| !s.starts_with('/')) {
             return Err(format!("{bad:?} is not a socket path"));
         }
-        lanes::hurry(&endpoint::Machine::Ssh(host.clone()));
+        lanes::hurry(&Machine::Ssh(host.clone()));
         let mut st = self.lock();
         let mut added = Vec::new();
         for socket in sockets {
@@ -1030,7 +1112,7 @@ impl Registry {
         }
         // Offer the host's other servers right away.
         let app2 = app.clone();
-        std::thread::spawn(move || app2.state::<Registry>().scan(&app2));
+        std::thread::spawn(move || app2.state::<Registry>().scan(&app2, Hosts::Connected));
         Ok(added.into_iter().map(|(id, _)| id).collect())
     }
 
@@ -1068,7 +1150,7 @@ impl Registry {
             }
             st.prefs.servers = before;
         }
-        let on_host = endpoint::Machine::Ssh(host.clone());
+        let on_host = Machine::Ssh(host.clone());
         let ids: Vec<String> = st
             .live
             .iter()
@@ -1099,13 +1181,13 @@ impl Registry {
         for (id, live) in &lives {
             nodes.stop(id, &live.stop);
         }
-        let on_host = endpoint::Machine::Ssh(host);
+        let on_host = Machine::Ssh(host);
         if removed.is_ok() {
             for endpoint in saved.iter().filter(|e| e.machine() == on_host) {
                 nodes.forget(&endpoint.address());
             }
         }
-        lanes::close(&on_host);
+        self.close_unused(&on_host);
         removed
     }
 
@@ -1195,9 +1277,9 @@ pub async fn servers_scan(app: AppHandle) -> Result<ServersView, String> {
         let registry = app.state::<Registry>();
         let hosts = registry.lock().prefs.remote_hosts();
         for host in hosts {
-            lanes::hurry(&endpoint::Machine::Ssh(host));
+            lanes::hurry(&Machine::Ssh(host));
         }
-        registry.scan(&app);
+        registry.scan(&app, Hosts::All);
         Ok(view_of(&app))
     })
     .await
@@ -1630,10 +1712,11 @@ mod tests {
         let host = SshHost::from_fields("dev", "old-box.example.com", 2222).unwrap();
         let added = reg.save_host(&host, &[DS.to_string()]).unwrap();
         assert_eq!(added[0].0, "dev@old-box.example.com:2222/deck-server");
+        let asked = [host.clone()];
         // The first scan finds both servers, the user leaves one unconnected.
         let ok = || Ok(json!({"version":"0.4.0"}));
         let found = host_found(&host, Ok(vec![(DS.into(), ok()), (HD.into(), ok())])).unwrap();
-        assert!(reg.apply_scan(found, vec![]));
+        assert!(reg.apply_scan(&asked, found, vec![]));
         let v = reg.view();
         assert_eq!(v.servers.len(), 2);
         assert!(v.unreachable.is_empty());
@@ -1642,7 +1725,11 @@ mod tests {
             Some("dev@old-box.example.com:2222")
         );
         // The machine goes away: its found rows are not kept.
-        assert!(reg.apply_scan(vec![], vec![(host.clone(), "ssh: no answer".into())]));
+        assert!(reg.apply_scan(
+            &asked,
+            vec![],
+            vec![(host.clone(), "ssh: no answer".into())]
+        ));
         let v = reg.view();
         let ids: Vec<&str> = v.servers.iter().map(|s| s.id.as_str()).collect();
         assert_eq!(
@@ -1657,7 +1744,11 @@ mod tests {
                 error: "ssh: no answer".into()
             }]
         );
-        assert!(!reg.apply_scan(vec![], vec![(host.clone(), "ssh: no answer".into())]));
+        assert!(!reg.apply_scan(
+            &asked,
+            vec![],
+            vec![(host.clone(), "ssh: no answer".into())]
+        ));
         // REMOVE: every trace of the machine goes, saved too.
         let (gone, lives, removed) = reg.drop_host("dev@old-box.example.com:2222").unwrap();
         removed.unwrap();
@@ -1668,9 +1759,105 @@ mod tests {
         let saved = load(&dir).unwrap();
         assert!(saved.remote_hosts().is_empty());
         // A scan that was under way when it was removed does not bring it back.
-        reg.apply_scan(vec![], vec![(host, "late".into())]);
+        reg.apply_scan(&asked, vec![], vec![(host, "late".into())]);
         assert!(reg.view().unreachable.is_empty());
         assert!(reg.drop_host("dev@old-box.example.com:2222").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn on(host: &SshHost, socket: &str) -> Endpoint {
+        Endpoint::Ssh {
+            host: host.clone(),
+            socket: socket.into(),
+        }
+    }
+
+    #[test]
+    fn a_host_that_was_not_asked_keeps_what_was_found_on_it() {
+        let (reg, dir) = registry("skipped");
+        let left = SshHost::from_fields("dev", "left-box.example.com", 22).unwrap();
+        let down = SshHost::from_fields("dev", "down-box.example.com", 22).unwrap();
+        let used = SshHost::from_fields("dev", "used-box.example.com", 22).unwrap();
+        for host in [&left, &down, &used] {
+            reg.save_host(host, &[DS.to_string()]).unwrap();
+        }
+        let ok = || Ok(json!({"version":"0.4.0"}));
+        let both = |host| host_found(host, Ok(vec![(DS.into(), ok()), (HD.into(), ok())]));
+        let mut found = both(&left).unwrap();
+        found.extend(both(&used).unwrap());
+        let why = vec![(down.clone(), "ssh: no answer".to_string())];
+        let all = reg.lock().prefs.remote_hosts();
+        reg.apply_scan(&all, found, why.clone());
+        for s in reg.lock().prefs.servers.iter_mut() {
+            s.connected = s.endpoint() == Some(on(&used, DS));
+        }
+        let ids = |reg: &Registry| -> Vec<String> {
+            (reg.view().servers.into_iter()).map(|s| s.id).collect()
+        };
+        let before = ids(&reg);
+        assert_eq!(before.len(), 4);
+        let asked = reg.lock().prefs.connected_hosts();
+        assert_eq!(asked, std::slice::from_ref(&used));
+        // Nothing changed there: no event either.
+        assert!(!reg.apply_scan(&asked, both(&used).unwrap(), vec![]));
+        assert_eq!(ids(&reg), before);
+        assert_eq!(reg.lock().unreachable, why);
+        // The user looks: what is gone by now goes.
+        assert!(reg.apply_scan(&all, both(&used).unwrap(), vec![]));
+        assert_eq!(ids(&reg).len(), 2);
+        assert!(reg.view().unreachable.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_bridge_nobody_needs_is_closed_at_the_second_look() {
+        let (reg, dir) = registry("sweep");
+        let hosts = ["checked", "added", "used"].map(|name| {
+            SshHost::from_fields("dev", &format!("sweep-{name}.example.com"), 22).unwrap()
+        });
+        let all = hosts.clone().map(Machine::Ssh);
+        let [checked, added, used] = &hosts;
+        for host in &hosts {
+            let machine = Machine::Ssh(host.clone());
+            lanes::pretend(&machine, |_, traffic| {
+                Ok(crate::bridge::fake::link(traffic))
+            });
+            assert!(herdr::call(&on(host, DS), "ping", json!({})).is_ok());
+        }
+        let open = || -> Vec<Machine> {
+            let open = lanes::others();
+            all.iter().filter(|m| open.contains(m)).cloned().collect()
+        };
+        reg.save_host(used, &[DS.to_string()]).unwrap();
+        reg.sweep(open());
+        assert_eq!(open().len(), 3, "a CHECK may be under way");
+        // ADD after CHECK goes on with the same bridge.
+        reg.save_host(added, &[DS.to_string()]).unwrap();
+        // Another CHECK: it has its time from now on.
+        reg.lock().needless.clear();
+        reg.sweep(open());
+        assert_eq!(open().len(), 3);
+        reg.sweep(open());
+        assert_eq!(open(), all[1..]);
+        assert!(!open().contains(&Machine::Ssh(checked.clone())));
+
+        // One of two servers of a machine, then the last.
+        reg.save_host(used, &[HD.to_string()]).unwrap();
+        let nodes = Nodes::new(&dir, Arc::new(Nobody));
+        for (socket, left) in [(DS, 2), (HD, 1)] {
+            let endpoint = on(used, socket);
+            let id = place_of_endpoint(&reg.root, &endpoint).id;
+            let live = Live {
+                rt: Arc::new(HerdrRuntime::new(endpoint.clone())),
+                endpoint,
+                status: Status::default(),
+                stop: Arc::default(),
+            };
+            reg.lock().live.insert(id.clone(), live);
+            reg.let_go(&nodes, &id).unwrap();
+            assert_eq!(open().len(), left);
+        }
+        lanes::close(&all[1]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
