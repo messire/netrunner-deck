@@ -4,7 +4,7 @@
 //! over Herdr (`worktree.list`, `worktree.open`/`workspace.create`/`tab.create`,
 //! `pane.read`, `pane.send_text`) — the agent itself runs in Herdr's pane.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter};
 
 use crate::archive::str_at;
+use crate::data_file::DataFile;
 use crate::runtime::{self, Runtime};
 
 pub const EVENT: &str = "deck://quickhack";
@@ -62,21 +63,16 @@ pub struct Saved {
 }
 
 pub struct Store {
-    path: PathBuf,
+    file: DataFile,
     saved: Mutex<Saved>,
 }
 
 impl Store {
     pub fn open(dir: &Path) -> Self {
-        let _ = std::fs::create_dir_all(dir);
-        let path = dir.join("quickhacks.json");
-        let saved = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
-            .unwrap_or_default();
+        let (file, saved) = DataFile::open(dir.join("quickhacks.json"));
         Self {
-            path,
-            saved: Mutex::new(saved),
+            file,
+            saved: Mutex::new(saved.unwrap_or_default()),
         }
     }
     pub fn get(&self) -> Saved {
@@ -88,13 +84,7 @@ impl Store {
             .lock()
             .map_err(|_| "quickhacks poisoned".to_string())?;
         *g = next;
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(&*g).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
+        self.file.save(&*g)?;
         Ok(g.clone())
     }
 }

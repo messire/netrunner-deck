@@ -36,6 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::data_file::DataFile;
 use crate::endpoint::{self, Endpoint, SshHost};
 use crate::herdr;
 use crate::lanes;
@@ -324,30 +325,6 @@ impl Prefs {
         }
     }
 
-    /// Read `path`; `None` when it does not exist. A broken file is treated as
-    /// empty (logged) so Deck still starts.
-    pub fn load(path: &Path) -> Option<Self> {
-        let text = std::fs::read_to_string(path).ok()?;
-        match serde_json::from_str(&text) {
-            Ok(p) => Some(p),
-            Err(err) => {
-                tracing::warn!(%err, path = %path.display(), "preferences.json is unreadable; starting empty");
-                Some(Prefs::default())
-            }
-        }
-    }
-
-    /// Write through a temp file so a crash never leaves half a file.
-    pub fn save(&self, path: &Path) -> Result<(), String> {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        let tmp = path.with_extension("json.tmp");
-        let text = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        std::fs::write(&tmp, text).map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, path).map_err(|e| e.to_string())
-    }
-
     pub fn get(&self, id: &str) -> Option<&SavedServer> {
         self.servers.iter().find(|s| s.id == id)
     }
@@ -516,7 +493,7 @@ fn machine_of(endpoint: &Endpoint) -> Option<String> {
 }
 
 pub struct Registry {
-    prefs_path: PathBuf,
+    prefs_file: DataFile,
     root: PathBuf,
     state: Mutex<State>,
 }
@@ -526,13 +503,13 @@ impl Registry {
     /// connected until [`Registry::start`].
     pub fn open(data_dir: &Path) -> Self {
         let root = herdr::config_root();
-        let prefs_path = data_dir.join(PREFS_FILE);
+        let (prefs_file, saved) = DataFile::open::<Prefs>(data_dir.join(PREFS_FILE));
         let env_socket = std::env::var_os("HERDR_SOCKET_PATH")
             .filter(|s| !s.is_empty())
             .map(PathBuf::from);
-        let mut prefs = Prefs::load(&prefs_path).unwrap_or_else(|| {
+        let mut prefs = saved.unwrap_or_else(|| {
             let p = Prefs::first_run(&root, &herdr::socket_path());
-            if let Err(err) = p.save(&prefs_path) {
+            if let Err(err) = prefs_file.save(&p) {
                 tracing::warn!(%err, "could not write preferences.json");
             }
             p
@@ -545,11 +522,11 @@ impl Registry {
                 prefs
                     .entry(&place.id, &Endpoint::Local(socket), place.app.is_none())
                     .connected = true;
-                let _ = prefs.save(&prefs_path);
+                let _ = prefs_file.save(&prefs);
             }
         }
         Registry {
-            prefs_path,
+            prefs_file,
             root,
             state: Mutex::new(State {
                 prefs,
@@ -804,7 +781,7 @@ impl Registry {
     }
 
     fn save(&self, st: &State) -> Result<(), String> {
-        st.prefs.save(&self.prefs_path)
+        self.prefs_file.save(&st.prefs)
     }
 
     fn endpoint_of(&self, st: &State, id: &str) -> Option<(Endpoint, bool)> {
@@ -1449,12 +1426,16 @@ mod tests {
         assert!(!p.servers[0].manual);
     }
 
+    fn load(dir: &Path) -> Option<Prefs> {
+        DataFile::open(dir.join(PREFS_FILE)).1
+    }
+
     #[test]
     fn prefs_round_trip_and_missing_file() {
         let dir = std::env::temp_dir().join(format!("deck-prefs-test-{}", std::process::id()));
         let path = dir.join(PREFS_FILE);
         let _ = std::fs::remove_dir_all(&dir);
-        assert_eq!(Prefs::load(&path), None);
+        assert_eq!(load(&dir), None);
         let mut p = Prefs::default();
         p.entry(
             "deck-server/try",
@@ -1464,13 +1445,28 @@ mod tests {
         .connected = true;
         p.entry("manual", &Endpoint::Local("/y.sock".into()), true)
             .name = Some("box".into());
-        p.save(&path).unwrap();
-        assert_eq!(Prefs::load(&path), Some(p.clone()));
+        DataFile::open::<Prefs>(path.clone()).0.save(&p).unwrap();
+        assert_eq!(load(&dir), Some(p.clone()));
         // Entry is idempotent: the same id is not added twice.
         p.entry("manual", &Endpoint::Local("/y.sock".into()), true);
         assert_eq!(p.servers.len(), 2);
         std::fs::write(&path, "{ not json").unwrap();
-        assert_eq!(Prefs::load(&path), Some(Prefs::default()));
+        assert_eq!(load(&dir), Some(Prefs::default()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `first_run` is for a Deck without a file, not for one that cannot read it.
+    #[test]
+    fn preferences_that_cannot_be_read_stay_as_they_are() {
+        let dir = std::env::temp_dir().join(format!("deck-prefs-unread-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(PREFS_FILE);
+        std::fs::write(&path, b"{\"servers\":[]}\xff").unwrap();
+        let reg = Registry::open(&dir);
+        let host = SshHost::from_fields("dev", "build-box.example.com", 22).unwrap();
+        assert!(reg.save_host(&host, &[DS.to_string()]).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"{\"servers\":[]}\xff");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1539,7 +1535,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("deck-reg-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let reg = Registry {
-            prefs_path: dir.join(PREFS_FILE),
+            prefs_file: DataFile::open::<Prefs>(dir.join(PREFS_FILE)).0,
             root: root(),
             state: Mutex::new(State::default()),
         };
@@ -1669,7 +1665,7 @@ mod tests {
         assert!(lives.is_empty());
         let v = reg.view();
         assert!(v.servers.is_empty() && v.unreachable.is_empty());
-        let saved = Prefs::load(&reg.prefs_path).unwrap();
+        let saved = load(&dir).unwrap();
         assert!(saved.remote_hosts().is_empty());
         // A scan that was under way when it was removed does not bring it back.
         reg.apply_scan(vec![], vec![(host, "late".into())]);
@@ -1724,8 +1720,8 @@ mod tests {
             stops.push(stop);
         }
         // (A folder in its place: nothing can be written there.)
-        let blocked = reg.prefs_path.with_extension("json.tmp");
-        std::fs::create_dir(&blocked).unwrap();
+        let blocked = dir.join(PREFS_FILE).with_extension("tmp");
+        std::fs::create_dir_all(&blocked).unwrap();
 
         assert!(reg.let_go(&nodes, &here.0).is_err());
         assert!(reg.let_go_host(&nodes, &host.key()).is_err());
@@ -1737,7 +1733,7 @@ mod tests {
         // The machine was not removed: that can be tried again.
         std::fs::remove_dir(&blocked).unwrap();
         reg.let_go_host(&nodes, &host.key()).unwrap();
-        let saved = Prefs::load(&reg.prefs_path).unwrap();
+        let saved = load(&dir).unwrap();
         assert!(saved.remote_hosts().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -3,12 +3,14 @@
 //! itself (`deck.uplink.*`) runs on the server's machine
 //! (`deck_accounts::uplink`).
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 
 pub use deck_accounts::uplink::{Sync, Update};
+
+use crate::data_file::DataFile;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Saved {
@@ -30,21 +32,16 @@ fn key_of(u: &Update) -> String {
 }
 
 pub struct Store {
-    path: PathBuf,
+    file: DataFile,
     saved: Mutex<Saved>,
 }
 
 impl Store {
     pub fn open(dir: &Path) -> Self {
-        let _ = std::fs::create_dir_all(dir);
-        let path = dir.join("uplink.json");
-        let saved = std::fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Saved>(&b).ok())
-            .unwrap_or_default();
+        let (file, saved) = DataFile::open(dir.join("uplink.json"));
         Self {
-            path,
-            saved: Mutex::new(saved),
+            file,
+            saved: Mutex::new(saved.unwrap_or_default()),
         }
     }
     pub fn get(&self) -> Saved {
@@ -59,13 +56,7 @@ impl Store {
         // newest first, bounded
         g.updates.sort_by_key(|u| std::cmp::Reverse(u.at_ms));
         g.updates.truncate(300);
-        let tmp = self.path.with_extension("json.tmp");
-        std::fs::write(
-            &tmp,
-            serde_json::to_vec_pretty(&*g).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|e| e.to_string())?;
+        self.file.save(&*g)?;
         Ok(g.clone())
     }
     pub fn push(&self, u: Update) -> Result<Saved, String> {

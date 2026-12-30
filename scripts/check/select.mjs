@@ -48,7 +48,7 @@ const PACKAGES = [
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
-  [/^src-tauri\/src\/((bridge|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
+  [/^src-tauri\/src\/((bridge|data_file|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
   [/^src-tauri\//, ["tauri"]],
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],

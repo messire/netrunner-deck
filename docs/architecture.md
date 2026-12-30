@@ -195,7 +195,9 @@ Deck (Tauri: Rust + Solid)
 ## Что Deck хранит у себя
 
 Каталог данных (`%APPDATA%\dev.messire.netrunner-deck`, переопределяется `DECK_DATA_DIR`):
-`preferences.json` (серверы и их адреса), `archive.json`, `quickhacks.json`, `uplink.json`;
+`preferences.json` (серверы и их адреса), `archive.json`, `quickhacks.json`, `uplink.json`
+(`src-tauri/src/data_file.rs`: испорченный файл остаётся рядом как `<имя>.bad-<время>`, а тот, что
+не прочитался, Deck до перезапуска не пишет);
 `localStorage` webview — UI-выбор, имена учёток, локальные настройки AUTO-SWITCH для старых
 серверов. `nodes/<хеш адреса>/` — копия последнего состояния каждого узла (`state.json`, журнал,
 `told.json`), чтобы показать его до ответа сервера: до 64 МБ, 90 дней без связи, удаляется вместе с

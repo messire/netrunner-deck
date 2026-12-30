@@ -2,6 +2,7 @@ mod accounts;
 mod agent;
 mod archive;
 mod bridge;
+mod data_file;
 mod endpoint;
 mod harness;
 mod herdr;
