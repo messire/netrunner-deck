@@ -209,7 +209,8 @@ pub fn builtin() -> Vec<Rule> {
             Action::Deny,
             SHELLS,
             &[
-                r"(?i)\b(rm|rmdir|rd|del|remove-item|ri)\b",
+                // Not the flag `--rm`.
+                r"(?i)(^|[^-\w])(rm|rmdir|rd|del|remove-item|ri)\b",
                 r"(?i)(\s-[a-z]*r|\s--recursive\b|\s/s\b)",
                 r#"(?i)\s['"]?(/|~[\\/]?|\$home[\\/]?|\$\{home\}[\\/]?|\$env:userprofile[\\/]?|[a-z]:[\\/]?)['"]?\*?(\s|$|[;&|)`])"#,
             ],
@@ -1031,6 +1032,73 @@ mod tests {
         }
         let ps = "Get-ChildItem C:\\; Remove-Item -Recurse build";
         assert_eq!(of("PowerShell", ps), None);
+    }
+
+    #[test]
+    fn a_flag_or_another_folder_is_no_root_delete() {
+        for cmd in [
+            "docker run --rm -w / alpine/git clone --recursive URL src",
+            "docker run --rm alpine ls --recursive /",
+            "files=$(docker run --rm alpine ls -R /)",
+            "cd && find . -name __pycache__ -exec rm -rf {} +",
+            "cd && aws s3 rm s3://b/x --recursive --exclude '*' --include a",
+            "cd && rm -rf $(find . -name '*.orig')",
+            "cd && rm -rf build # not . or *",
+            "cd && cp -r rm.txt .",
+            "cd && bash -c 'cd app && rm -rf *'",
+            "cd && docker compose exec app rm -rf ./*",
+            "(cd && make) && rm -rf ./*",
+            "(cd && echo hi) && rm -rf ./*",
+            "(cd / && (ls); ls) ; rm -rf ./*",
+            "x=$(cd / && ls) && rm -rf ./*",
+            "for d in a b; do rm -rf $d; done; ls /",
+            "for d in / /data; do rm -rf $d/cache; done",
+            "for d in $(find / -name x); do rm -rf $d; done",
+            "for d in / /data; do df $d; done; d=build; rm -rf $d",
+            "git submodule foreach 'rm -rf build'",
+            "cd && git submodule foreach 'rm -rf ./*'",
+            "git commit -m 'no git submodule foreach rm -rf / here'",
+            "sudo -u git git commit -m 'no rm -rf / here'",
+        ] {
+            assert_eq!(rule_of(cmd), None, "{cmd}");
+        }
+        for cmd in [
+            "docker run --rm alpine rm -rf /",
+            "cd && rm --recursive --force *",
+            "cd / && rm * -rf",
+            "cd / && rm -rf $(echo *)",
+            "cd / && find x -exec rm -rf . +",
+            "(cd / && rm -rf *)",
+            "(cd && (ls) && rm -rf *)",
+            "cd / && (ls) && rm -rf *",
+            "cd / && (cd /tmp && ls) && rm -rf *",
+            "ls | (cd / && rm -rf *)",
+            "cd / && cd . && rm -rf *",
+            "cd ~ && cd ./ && rm -rf .",
+            "sudo -u git rm -rf /",
+            "sudo -nu git -g gh rm -rf ~",
+            "sudo -ugit rm -rf /",
+            "sudo --user git rm -rf /",
+            "for d in / ; do rm -rf $d; done",
+            "for d in a ~; do echo $d; rm -rf \"${d}/\"; done",
+            "for d in a ~\ndo\n  rm -rf \"$d\"\ndone",
+            "for d in / ; do rm -rf $d/*; done",
+            "git submodule foreach 'rm -rf /'",
+            "git -C app submodule --quiet foreach --recursive 'rm -rf ~'",
+        ] {
+            assert_eq!(rule_of(cmd).as_deref(), Some("root-delete"), "{cmd}");
+        }
+        // Known and not seen: what they delete shows only when they run, or a
+        // harmless command looks the same.
+        for missed in [
+            "cd / && for f in *; do rm -rf \"$f\"; done",
+            "cd / && ls | xargs rm -rf",
+            "cd / && rm -rf \"$PWD\"",
+            "for d in $(echo /); do rm -rf $d; done",
+            "git rebase --exec 'rm -rf /' main",
+        ] {
+            assert_eq!(rule_of(missed), None, "{missed}");
+        }
     }
 
     #[test]

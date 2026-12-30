@@ -41,8 +41,33 @@ static ENGINE_FILE: LazyLock<Regex> = LazyLock::new(|| re(ENGINE));
 static INTO_ENGINE_FILE: LazyLock<Regex> =
     LazyLock::new(|| re(&format!(r#">\|?\s*['"]?[^\s'";|&>]*{ENGINE}"#)));
 /// What a recursive delete takes everything by, in the folder it is in.
-static ALL_HERE: LazyLock<Regex> =
-    LazyLock::new(|| re(r#"\s['"]?(\.[\\/]?|(\.[\\/])?\*)['"]?(\s|$|[;&|)`])"#));
+const ALL_HERE: &[&str] = &[".", "./", ".\\", "*", "./*", ".\\*"];
+/// The long flags of `rm`; behind another one stands its value.
+const RM_FLAGS: &[&str] = &[
+    "--",
+    "--recursive",
+    "--force",
+    "--verbose",
+    "--dir",
+    "--one-file-system",
+    "--no-preserve-root",
+];
+/// It goes to another folder first.
+static GOES: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?i)\b(cd|chdir|pushd|sl|set-location|push-location)\s"));
+/// `sudo` with its flags, and whom it is to be.
+static SUDO: LazyLock<Regex> = LazyLock::new(|| {
+    re(
+        r"\bsudo(\s+(-[AbEeHiKklnPSsVv]*[CDghpRrTtUu]|--(user|group|host|chdir|prompt))\s+\S+|\s+-\S+)+",
+    )
+});
+/// `git` that runs what it is given, from behind its name.
+static GIT_RUNS: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^(\s+-[Cc]\s+\S+|\s+-\S+)*\s+submodule(\s+-\S+)*\s+foreach\b"));
+static LOOP: LazyLock<Regex> =
+    LazyLock::new(|| re(r"(?s)^[\s({!]*(?:(?:do|then|else)\s+)*for\s+(\w+)\s+in(\s.*)$"));
+static SET: LazyLock<Regex> = LazyLock::new(|| re(r"^\s*(\w+)="));
+static VARIABLE: LazyLock<Regex> = LazyLock::new(|| re(r"\$(?:(\w+)|\{(\w+)\})"));
 static HERE: LazyLock<Regex> =
     LazyLock::new(|| re(r#"^<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([A-Za-z_][A-Za-z0-9_]*))"#));
 static HERE_STRING: LazyLock<Regex> = LazyLock::new(|| re(r#"(?s)@'\r?\n.*?\n'@|@"\r?\n.*?\n"@"#));
@@ -526,44 +551,174 @@ pub(super) fn deletes_a_root(command: &str, is: &[Regex]) -> bool {
     }
 }
 
+/// Where a command stands.
+#[derive(Clone, Default)]
+struct Place {
+    /// In a disk's root or the home folder.
+    at_root: bool,
+    /// For each open bracket where the shell outside it is; `None`: the bracket
+    /// begins no shell.
+    outside: Vec<Option<bool>>,
+}
+
+impl Place {
+    /// The brackets of a part. Answers where the shell is once the part has ended,
+    /// if it leaves one.
+    fn brackets(&mut self, part: &str) -> Option<bool> {
+        let (mut quote, mut after, mut starts) = (None, None, true);
+        let mut word = String::new();
+        let mut chars = part.chars();
+        while let Some(c) = chars.next() {
+            match (quote, c) {
+                (Some('"') | None, '\\') => {
+                    chars.next();
+                }
+                (Some(q), _) => quote = quote.filter(|_| c != q),
+                (None, '"' | '\'') => quote = Some(c),
+                (None, '(') => {
+                    starts = starts && (word.is_empty() || BEFORE.contains(&word.as_str()));
+                    self.outside.push(starts.then_some(self.at_root));
+                    word.clear();
+                    continue;
+                }
+                (None, ')') => after = self.outside.pop().flatten().or(after),
+                _ => {}
+            }
+            if !c.is_whitespace() {
+                word.push(c);
+            } else if !word.is_empty() {
+                starts = starts && BEFORE.contains(&word.as_str());
+                word.clear();
+            }
+        }
+        after
+    }
+}
+
+/// Does a part delete all that is in the folder it begins in?
+fn takes_all_here(part: &str, delete: &Regex, all: &Regex) -> bool {
+    // It deletes in the container.
+    if matches!(program(part), "docker" | "podman" | "kubectl") {
+        return false;
+    }
+    for one in part.split([';', '|', '&', '\n']) {
+        let mut found = delete.find_iter(one).map(|m| m.end());
+        let end = found.find(|end| one[*end..].starts_with(char::is_whitespace));
+        if GOES.is_match(&one[..end.unwrap_or(one.len())]) {
+            return false;
+        }
+        let Some(words) = end.map(|end| &one[end..]) else {
+            continue;
+        };
+        if !all.is_match(words) {
+            continue;
+        }
+        // The brackets of a command that makes its words.
+        let (mut within, mut before) = (0usize, "");
+        for word in words.split_whitespace() {
+            if word.starts_with('#') {
+                break;
+            }
+            let opens = word.contains("$(") && !word.ends_with("$(echo");
+            if within > 0 || opens {
+                within += word.matches('(').count();
+                within = within.saturating_sub(word.matches(')').count());
+                before = word;
+                continue;
+            }
+            let value = before.starts_with("--") && !RM_FLAGS.contains(&before);
+            let bare = word.trim_matches(['"', '\'', ')', '}']);
+            if !value && ALL_HERE.contains(&bare) {
+                return true;
+            }
+            before = word;
+        }
+    }
+    false
+}
+
+/// Are a root and a delete only words to it? And does it hand them to a shell?
+fn names(part: &str) -> (bool, bool) {
+    let part = SUDO.replace_all(part, "sudo");
+    let name = program(&part);
+    let behind = part.split_once("git").map_or("", |(_, rest)| rest);
+    (
+        name.is_empty() || NAMING.contains(&name),
+        name == "git" && GIT_RUNS.is_match(behind),
+    )
+}
+
 /// `at_root`: it begins in such a folder.
 fn deletes(is: [&Regex; 3], command: &str, at_root: bool, depth: usize) -> bool {
     let [delete, all, root] = is;
-    let mut at = vec![at_root];
+    let begin = |at_root| Place {
+        at_root,
+        ..Place::default()
+    };
+    let mut at = vec![begin(at_root)];
+    // The variables of a loop that goes over a root.
+    let mut roots: Vec<String> = Vec::new();
     for p in all_pipelines(command) {
         // A command within another begins where that one is, and leaves it there.
         at.truncate(p.deep + 1);
-        at.resize(p.deep + 1, at.last().copied().unwrap_or(at_root));
+        let from = at.last().map_or(at_root, |place| place.at_root);
+        at.resize(p.deep + 1, begin(from));
         let here = &mut at[p.deep];
-        let names = |part: &String| {
-            let name = program(part);
-            name.is_empty() || NAMING.contains(&name)
-        };
-        if p.parts.iter().all(names) {
-            continue;
-        }
-        let mut text = p.whole.join("|");
-        if !p.fed.is_empty() && p.runs_fed() {
-            let shell = p.parts.iter().any(|x| is_shell(program(x)));
-            if shell && depth < DEEP {
-                if deletes(is, &p.fed, *here, depth + 1) {
-                    return true;
+        for part in &p.parts {
+            let set = LOOP.captures(part).or_else(|| SET.captures(part));
+            if let Some(set) = set {
+                roots.retain(|name| *name != set[1]);
+                if set.get(2).is_some_and(|list| root.is_match(list.as_str())) {
+                    roots.push(set[1].into());
                 }
-            } else {
-                text = format!("{text}\n{}", p.fed);
             }
         }
-        if is.iter().all(|r| r.is_match(&text)) {
-            return true;
-        }
-        let takes_all = |x: &String| delete.is_match(x) && all.is_match(x) && ALL_HERE.is_match(x);
-        if *here && p.whole.iter().any(takes_all) {
-            return true;
-        }
-        if let [part] = &p.whole[..] {
-            if GOING.contains(&program(part).to_lowercase().as_str()) {
-                *here = root.is_match(part) || part.split_whitespace().count() == 1;
+        let filled = |part: &String| {
+            let one = |m: &regex::Captures| {
+                let name = m.iter().skip(1).flatten().next().map_or("", |m| m.as_str());
+                let is_root = roots.iter().any(|root| root == name);
+                if is_root { "~" } else { &m[0] }.to_string()
+            };
+            match roots.is_empty() {
+                true => part.clone(),
+                false => VARIABLE.replace_all(part, one).into_owned(),
             }
+        };
+        let whole: Vec<String> = p.whole.iter().map(filled).collect();
+        let named: Vec<_> = p.parts.iter().map(|part| names(part)).collect();
+        let only_words = named.iter().all(|(words, _)| *words);
+        if !only_words || named.iter().any(|(_, runs)| *runs) {
+            let mut text = whole.join("|");
+            if !p.fed.is_empty() && p.runs_fed() {
+                let shell = p.parts.iter().any(|x| is_shell(program(x)));
+                if shell && depth < DEEP {
+                    if deletes(is, &p.fed, here.at_root, depth + 1) {
+                        return true;
+                    }
+                } else {
+                    text = format!("{text}\n{}", p.fed);
+                }
+            }
+            if is.iter().all(|r| r.is_match(&text)) {
+                return true;
+            }
+        }
+        for (part, whole) in p.parts.iter().zip(&whole) {
+            let after = here.brackets(part);
+            if here.at_root && !only_words && takes_all_here(whole, delete, all) {
+                return true;
+            }
+            // In a pipe it goes only for itself, unless a bracket holds more.
+            let goes = p.parts.len() == 1 || part.trim_start().starts_with('(');
+            let name = program(part).to_lowercase();
+            if goes && GOING.contains(&name.as_str()) {
+                let mut to = part.split_whitespace().skip_while(|w| !w.ends_with(&name));
+                let to = to.nth(1).unwrap_or("").trim_matches(['"', '\'', ')']);
+                let stays = here.at_root && matches!(to, "." | "./");
+                let home = to.is_empty() && matches!(name.as_str(), "cd" | "chdir");
+                here.at_root = stays || home || root.is_match(whole);
+            }
+            here.at_root = after.unwrap_or(here.at_root);
         }
     }
     false
