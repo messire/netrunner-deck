@@ -1,13 +1,12 @@
-import type { SignIn } from "./providers";
-
 /** The node itself said no, in its own words; anything else is a lost contact, and what runs there runs on. */
 export const nodeRefused = (e: unknown) => /\bthe server refused\b/.test(String(e));
 
 /**
  * Follows a sign-in on a node until it ends. Its job lives there: without contact it is asked about again, and never
  * started a second time. Throws only when it failed, ran out, or the node refuses to tell of it.
+ * Of its answer only the `state` matters here; any that is not an end goes on.
  */
-export async function followSignIn(first: SignIn, p: { status: () => Promise<SignIn>; alive: () => boolean; onAt: (s: SignIn) => void; /** `null`: in contact again. */ onLost: (why: unknown | null) => void; wait: () => Promise<void>; ended: (s: SignIn) => string }): Promise<"done" | "closed"> {
+export async function followSignIn<S extends { state: string }>(first: S, p: { status: () => Promise<S>; alive: () => boolean; onAt: (s: S) => void; /** `null`: in contact again. */ onLost: (why: unknown | null) => void; wait: () => Promise<void>; ended: (s: S) => string }): Promise<"done" | "closed"> {
   for (let s = first; ;) {
     p.onAt(s);
     if (s.state === "done") return "done";

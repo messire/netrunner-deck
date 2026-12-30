@@ -456,6 +456,48 @@ await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
   check("vault: it cannot be read again: nothing is written, the reason shows", (await written()).length === 0 && /no answer/.test(await why()) && (await typed()) === "six", await why());
 });
 
+// GITHUB SIGN-IN (#201): a poll without an answer ends nothing. `__poll` is what the next polls say: an error, or a state.
+const github = () => {
+  window.__poll = { state: "pending", user_code: "AB-12", verification_uri: "https://github.com/login/device" }; window.__polls = 0; window.__starts = 0; window.__opened = 0;
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd === "open_external") { window.__opened++; return null; }
+    if (cmd !== "machine_call") return undefined;
+    if (a.method === "deck.github.login.start") { window.__starts++; return { login_id: `gh-${window.__starts}` }; }
+    if (a.method !== "deck.github.login.status") return undefined;
+    window.__polls++;
+    return typeof window.__poll === "string" ? Promise.reject(new Error(window.__poll)) : window.__poll;
+  };
+};
+await run("github-sign-in", { storage: CHAT, query: "?xfer=1", init: github }, async (t) => {
+  const says = (x) => t.page.evaluate((v) => { window.__poll = v; }, x);
+  const seen = () => t.page.evaluate(() => ({ polls: window.__polls, starts: window.__starts, opened: window.__opened }));
+  const code = async () => [(await t.page.locator(".prefs .gh-code").allTextContents()).join(), await t.live(".prefs .signin-link a")].join();
+  const card = '.prefs button:has-text("SIGN IN TO GITHUB")';
+  const start = async () => { await t.page.click(card); await t.settle(1000); };
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("CONNECTIONS")'); await t.settle();
+  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle();
+  await start();
+  check("github: the code and the link are there, the browser opened once", (await code()) === "AB-12,1" && (await seen()).opened === 1, await code());
+  await says("no answer within 20s"); await t.settle(5000);
+  const lost = await seen();
+  check("github: without contact both stay and the same sign-in is asked about again", (await code()) === "AB-12,1" && lost.polls > 2 && lost.starts === 1, JSON.stringify([await code(), lost]));
+  await says({ state: "pending", user_code: "AB-12", verification_uri: "https://github.com/login/device" }); await t.settle(2000);
+  check("github: in contact again, the browser is not opened a second time", (await code()) === "AB-12,1" && (await seen()).opened === 1);
+  await says("the server refused deck.github.login.status: no such sign-in"); await t.settle(2000);
+  check("github: the node knows nothing of it: the reason, and it can be started again", /no such sign-in/.test(await t.page.locator(".prefs").innerText()) && await t.page.locator(card).isEnabled());
+  await says({ state: "failed", message: "denied there" }); await start(); await t.settle(2000);
+  check("github: it failed: the reason, and it can be started again", /denied there/.test(await t.page.locator(".prefs").innerText()) && await t.page.locator(card).isEnabled());
+  await says({ state: "pending", user_code: "CD-34", verification_uri: "https://github.com/login/device" }); await start(); await t.settle(2000);
+  await t.page.locator('.prefs button:text-is("CANCEL")').last().click(); await t.settle();
+  const { polls } = await seen();
+  await t.settle(5000);
+  check("github: CANCEL ends the asking", (await seen()).polls === polls, `${polls} → ${(await seen()).polls}`);
+  await t.page.click('.prefs button:text-is("SIGN IN") >> nth=0'); await t.settle(); await start();
+  await says({ state: "done", user: "octo" }); await t.settle(2000);
+  check("github: done closes the card", (await code()) === ",0" && (await t.live(card)) === 0);
+});
+
 // UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
 const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
