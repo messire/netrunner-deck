@@ -12,7 +12,8 @@
  * nothing less. What becomes of one that was handed over and of which nothing
  * is heard, `src/confirm.ts` asks the node.
  *
- * Pure but for the book, which holds the list of every pane.
+ * Pure but for the book, which holds the list of every pane and belongs to
+ * `src/delivery.ts`: that one sends them.
  */
 import { createSignal } from "solid-js";
 import { userText, type ChatItem, type ReplyHead } from "./transcript";
@@ -219,11 +220,4 @@ export function taken(list: Pending[], echo: Echo, names = ""): Pending[] {
   if (same) return mark([same]);
   const all = together(waits, echo.text);
   return mark(all.length > 1 || all.every((m) => byWords(m, names)) ? all : []);
-}
-
-/** Nobody knows whether it was delivered; what the chat already said of it stands. */
-export const unsure = (list: Pending[], id: string): Pending[] => list.map((m) => (m.id === id && m.state === "sending" ? { ...m, state: "unsure" } : m));
-
-export function setState(list: Pending[], id: string, state: PendingState, error?: string): Pending[] {
-  return list.map((m) => (m.id === id ? { ...m, state, error } : m));
 }
