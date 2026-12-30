@@ -878,6 +878,22 @@ Section Install
   ; Netrunner Deck: the server part
   WriteRegStr HKCU "${DECK_KIND_KEY}" "InstallKind" "$DeckKind"
   !ifdef WITH_DECK_SERVER
+    ; The new build asks the server that runs whether it can stop without losing
+    ; messages, open questions and running turns: an older one cannot (#160), and
+    ; may not answer. Then it stays as it is, and only Deck is installed.
+    ${If} ${FileExists} "${DECK_SERVER_DIR}\deck-server.exe"
+      InitPluginsDir
+      File "/oname=$PLUGINSDIR\deck-server-check.exe" "${DECK_SERVER_EXE}"
+      nsExec::Exec '"$PLUGINSDIR\deck-server-check.exe" update --check'
+      Pop $R2
+      ${If} $R2 != 0
+        ${IfNot} ${Silent}
+        ${AndIf} $PassiveMode <> 1
+          MessageBox MB_OK|MB_ICONINFORMATION "The deck-server on this computer was not changed and goes on. It would lose messages that wait, open questions and running turns if it stopped now, or it did not say.$\r$\n$\r$\nLet the turns end, answer the questions, and let nobody write to its chats. Then run $\"${DECK_SERVER_DIR}\deck-server.exe$\" stop and start this setup again."
+        ${EndIf}
+        Goto deck_server_kept
+      ${EndIf}
+    ${EndIf}
     ; The default session stops for the swap; it comes back with its panes.
     ${If} ${FileExists} "${DECK_SERVER_DIR}\deck-server.exe"
       nsExec::Exec '"${DECK_SERVER_DIR}\deck-server.exe" stop'
@@ -904,6 +920,7 @@ Section Install
       DeleteRegValue HKCU "${DECK_RUN_KEY}" "${DECK_RUN_VALUE}"
       Delete "${DECK_SERVER_DIR}\deck-server.exe"
     ${EndIf}
+    deck_server_kept:
   !endif
 
   !ifmacrodef NSIS_HOOK_POSTINSTALL

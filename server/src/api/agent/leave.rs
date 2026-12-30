@@ -87,7 +87,11 @@ pub(super) fn ask(pane_id: &str, agent: &mut Agent) {
 /// `deck.agent.left`: the host's `claude` ended, and what it had is written.
 pub(super) fn left(pane_id: &str, epoch: Option<&str>) -> Reply {
     if !is_on() {
-        return Err(("not_leaving", "this server is not being stopped".into()));
+        // Before an update this is how a server says that it hands over (`update_guard`).
+        return Err((
+            "not_leaving",
+            deck_accounts::update_guard::NOT_LEAVING.into(),
+        ));
     }
     let mut stop = stop();
     if stop.asked.get(pane_id).map(String::as_str) != epoch {

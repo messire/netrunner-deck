@@ -496,6 +496,7 @@ Deck and the nodes need not be updated together, nor all nodes at once. What a n
 
 **Install.** DECK CONFIG › UPDATES, or `deck-server update` on the node. Both only ask: the running server loads the build, checks its SHA-256, lets running rounds finish (a minute at most), changes the binary and hands over. The session, chat or Deck that
 asked may be closed meanwhile. On Linux and macOS sessions go on; Windows starts the server again, and what ran is `interrupted`. A build of your own (`cargo build`) never updates itself.
+Where the update would lose messages, open questions or running turns, it does not begin, and says why and what to do: an older server on Windows is updated by hand the first time ([ADR 0017](adr/0017-node-sync.md), "The first update").
 
 **Check.** DECK CONFIG › UPDATES has the version of each node, `deck-server --version` that of the binary; until the two agree the old server still runs. `construct list` names no bot under `broken`, and `construct migration` shows what became of each.
 
