@@ -3,6 +3,20 @@
 Versions follow the rule in [README → Versioning](README.md#versioning): patch for fixes only, minor for new features (and, while 0.x, breaking changes), major from 1.0.0 for breaking changes.
 
 ## Unreleased
+- MOVE deletes nothing from the source that is not on the target. Before packing it refuses, by name, what cannot travel: a detached worktree with work in it, stashes, nested repositories, hidden or half-staged edits, Git LFS files. What changed after packing stops the deletion, and what arrived opens either way. Needs the updated deck-server on the source; with an older one the source stays (#172).
+- MOVE of the loadout no longer deletes items that were skipped or could not be copied whole (#171). A repeated COPY no longer cuts a conversation that went on at the target (#182).
+- LOADOUT: SYNC reports a file that it cannot read instead of offering deletions, writes only over what was compared, and a failed read or comparison shows in its place instead of the fault screen (#173, #180, #188).
+- SYNC and identity switches keep the rights of the files they write; `~/.claude.json` is readable by you alone (#174). A login whose owner is not known yet no longer replaces the active identity's (#183).
+- AUTO-SWITCH settings that cannot be read are reported, never replaced by the defaults. Update Deck before the deck-server: an older Deck takes the report for an old server and switches by its own settings (#195).
+- ICE no longer locks a chat for `rm -rf build && ls /`, and refuses more spellings of deleting a root or home folder. A chat no longer starts without ICE's hook; it says why and tries again (#176, #187).
+- Bots: a limit rests the whole bot, and a call that Claude refused no longer uses up the day's budget. What a bot wrote down survives a power cut, also when it moves to another node (#175, #185).
+- Workers: a result survives a disk that is full for a moment, and `work clean` finds the worktrees of two repositories with the same key (#186, #196).
+- Settings, archives, Quickhacks and the pull log survive a file that cannot be read, a broken one (a copy is kept) and a power cut (#177).
+- Long pulls, deletes of large worktrees and slow uploads are waited for (#178). Deck keeps no SSH connection to machines you disconnected from (#189). The window no longer freezes on connect, disconnect, remove or opening a link (#197), and a server that is off no longer fills the log (#198).
+- Identities, behind/ahead counts, the terminal and late answers belong to the node and chat they came from, also when you switch meanwhile (#179, #190, #191, #192).
+- Markdown in chat, LOADOUT and personas can no longer cover the window, restyle it or send a form (#181).
+- QUICKHACKS: each step starts with its whole list, and a cancelled wizard stays closed (#193). KEY VAULT does not overwrite a file that changed since it was read (#194). A GitHub sign-in survives a lost connection (#201).
+- Reading usage writes far less to disk (#184), and the installed Deck no longer carries the browser demo (#199).
 - Nodes with many chats over a slow link: Deck no longer reads every chat again at each start. It follows a node as a whole and only the chat on screen in detail, and after a break it gets only what changed. Needs the updated deck-server; an older one works too, is marked OLD VERSION, and Deck says what it cannot tell (#147–#152).
 - Deck shows a node at once as you last saw it, marked LAST SEEN or SYNCING until the node has confirmed it. A question can be answered only after that. Needs the updated deck-server.
 - What happened while Deck was closed or offline is told when it is back, in one notification: finished turns and questions that wait. Needs the updated deck-server.
