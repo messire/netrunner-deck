@@ -186,7 +186,7 @@ Deck (Tauri: Rust + Solid)
 - QUICKHACKS (`quickhacks.rs`): закреплённые skills/commands, запуск в новой сессии;
 - CONSTRUCTS (`server/crates/deck-constructs`, `src/constructStore.ts`): автономные боты узла. Их запускает deck-server;
   Deck показывает карточки и передаёт запросы между узлами ([ADR 0013](adr/0013-constructs.md), [constructs.md](constructs.md));
-- KEY VAULT: `~/.claude/.env` машины; CONNECTIONS: вход в GitHub по машинам.
+- KEY VAULT: `~/.claude/.env` машины, запись только поверх прочитанной версии (`secrets.rs`, `src/vault.ts`); CONNECTIONS: вход в GitHub по машинам.
 
 Долгое — job: `*.start` → `{job}`, `*.status` (`src/jobs.ts`).
 

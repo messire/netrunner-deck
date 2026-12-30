@@ -43,7 +43,7 @@ pub const METHODS: &[&str] = &[
     "deck.transfer.cancel",
     "deck.transfer.finish",
     "deck.secrets.read",
-    "deck.secrets.write",
+    "deck.secrets.replace",
     "deck.harness.sync.manifest",
     "deck.harness.sync.compare",
     "deck.harness.sync.get",
@@ -557,6 +557,9 @@ mod tests {
         );
         assert!(allowed("pane.send_text").is_err());
         assert!(allowed("deck.accounts.list").is_err());
+        // The .env is written over the version that was read, or not at all.
+        assert!(allowed("deck.secrets.replace").is_ok());
+        assert!(allowed("deck.secrets.write").is_err());
         // A policy is changed by hand on the node; an agent's methods are not Deck's.
         for m in ["deck.policy.set", "deck.task.done", "deck.harness.use"] {
             assert!(allowed(m).is_err(), "{m}");

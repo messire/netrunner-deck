@@ -1,17 +1,34 @@
 //! `deck.secrets.*`: the one environment file Claude Code reads on this
 //! machine, `<home>/.claude/.env`, for Deck's PREFERENCES › SECRETS.
 //!
-//! * `deck.secrets.read {}` → `{path, exists, text}`;
-//! * `deck.secrets.write {text}` → `{path}`.
+//! * `deck.secrets.read {}` → `{path, exists, text, version}`;
+//! * `deck.secrets.replace {text, was}` → `{path, replaced}`: writes only over
+//!   the version `was` that a read gave; `replaced: false` is a conflict, and
+//!   nothing was written. A method of its own, not a parameter of `write`: a
+//!   deck-server that does not know it refuses, and cannot miss the condition;
+//! * `deck.secrets.write {text}` → `{path}`: over whatever is there, for a
+//!   Deck from before `replace`.
 //!
 //! There is no path parameter: nothing but that file can be read or written
 //! through these. A write goes to a temporary file next to it and is renamed
 //! over it, so a reader never sees half a file; on Unix the file is 0600.
+//!
+//! Each connection has a bridge, a process of its own, so writers take turns
+//! by a lock on a file beside it: between the comparison and the write no
+//! other one of these comes in. What does not take that lock is not held off:
+//! an editor, Claude Code or an older deck-server that writes in this moment
+//! is overwritten; all they wrote before it is a conflict. The lock is waited
+//! for without a limit, so a write may still land after its caller gave up; it
+//! compares first then, too. A link in the place of the file is read through
+//! and replaced by a file.
 
-use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+
+use crate::lock_file;
+use crate::replace::{replace_file, Access};
 
 /// The largest file read or written.
 pub const MAX_BYTES: usize = 256 * 1024;
@@ -21,18 +38,21 @@ pub fn env_path(home: &Path) -> PathBuf {
     home.join(".claude").join(".env")
 }
 
+/// What the writers of that file lock. Not the file itself: each write puts a new one there.
+fn lock_path(home: &Path) -> PathBuf {
+    home.join(".claude").join(".env.lock")
+}
+
 fn home() -> crate::Result<PathBuf> {
     crate::home_dir().ok_or_else(|| "no home folder on this machine".to_string())
 }
 
-/// `deck.secrets.read` against `home`.
-pub fn read_in(home: &Path) -> crate::Result<Value> {
-    let path = env_path(home);
-    let shown = path.to_string_lossy().to_string();
-    match std::fs::metadata(&path) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(json!({ "path": shown, "exists": false, "text": "" }))
-        }
+/// The file as it is, `None`: there is none. All else that keeps it from being read is an error.
+fn current(path: &Path) -> crate::Result<Option<String>> {
+    let shown = path.display();
+    let absent = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
+    match std::fs::metadata(path) {
+        Err(e) if absent(&e) => return Ok(None),
         Err(e) => return Err(format!("{shown}: {e}")),
         Ok(m) if !m.is_file() => return Err(format!("{shown} is not a file")),
         Ok(m) if m.len() > MAX_BYTES as u64 => {
@@ -40,51 +60,72 @@ pub fn read_in(home: &Path) -> crate::Result<Value> {
         }
         Ok(_) => {}
     }
-    let bytes = std::fs::read(&path).map_err(|e| format!("{shown}: {e}"))?;
-    let text = String::from_utf8(bytes).map_err(|_| format!("{shown} is not UTF-8 text"))?;
-    Ok(json!({ "path": shown, "exists": true, "text": text }))
+    match std::fs::read(path) {
+        Ok(bytes) => String::from_utf8(bytes)
+            .map(Some)
+            .map_err(|_| format!("{shown} is not UTF-8 text")),
+        Err(e) if absent(&e) => Ok(None),
+        Err(e) => Err(format!("{shown}: {e}")),
+    }
 }
 
-/// `deck.secrets.write {text}` against `home`.
+/// Tells one state of the file from another: its text, or that there is none
+/// (an empty file is another state). Made from the values: for no log and no error.
+fn version(text: Option<&str>) -> String {
+    match text {
+        Some(text) => crate::hex(&Sha256::digest(text.as_bytes())),
+        None => "absent".to_string(),
+    }
+}
+
+/// `deck.secrets.read` against `home`.
+pub fn read_in(home: &Path) -> crate::Result<Value> {
+    let path = env_path(home);
+    let text = current(&path)?;
+    Ok(json!({
+        "path": path.to_string_lossy(),
+        "exists": text.is_some(),
+        "version": version(text.as_deref()),
+        "text": text.unwrap_or_default(),
+    }))
+}
+
+/// `deck.secrets.write {text}` against `home`. It does not read what is there: it may be what cannot be read.
 pub fn write_in(home: &Path, text: &str) -> crate::Result<Value> {
+    fits(text)?;
+    let _turn = lock_file(&lock_path(home))?;
+    let path = env_path(home);
+    put(&path, text)?;
+    Ok(json!({ "path": path.to_string_lossy() }))
+}
+
+/// `deck.secrets.replace {text, was}` against `home`.
+pub fn replace_in(home: &Path, text: &str, was: &str) -> crate::Result<Value> {
+    fits(text)?;
+    let _turn = lock_file(&lock_path(home))?;
+    let path = env_path(home);
+    let same = version(current(&path)?.as_deref()) == was;
+    if same {
+        put(&path, text)?;
+    }
+    Ok(json!({ "path": path.to_string_lossy(), "replaced": same }))
+}
+
+fn fits(text: &str) -> crate::Result<()> {
     if text.len() > MAX_BYTES {
         return Err(format!("the file may be at most {} KB", MAX_BYTES / 1024));
     }
     if text.contains('\0') {
         return Err("the text has a NUL byte".to_string());
     }
-    let path = env_path(home);
-    let shown = path.to_string_lossy().to_string();
-    let dir = path.parent().expect("<home>/.claude");
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    if path.symlink_metadata().map(|m| m.is_dir()).unwrap_or(false) {
-        return Err(format!("{shown} is a folder"));
+    Ok(())
+}
+
+fn put(path: &Path, text: &str) -> crate::Result<()> {
+    if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+        return Err(format!("{} is a folder", path.display()));
     }
-    let tmp = dir.join(format!(".env.deck-{}.tmp", std::process::id()));
-    let written = (|| -> std::io::Result<()> {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let mut f = options.open(&tmp)?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
-        }
-        f.write_all(text.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        std::fs::rename(&tmp, &path)
-    })();
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(&tmp);
-        return Err(format!("{shown}: {e}"));
-    }
-    Ok(json!({ "path": shown }))
+    replace_file(path, text.as_bytes(), Access::Owner)
 }
 
 /// The value of `name` in the text of that file, as Claude Code reads it:
@@ -173,13 +214,18 @@ pub fn known_in(text: &str) -> Known {
 
 /// One `deck.secrets.<method>` request on this machine.
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
+    let given = |key: &str| {
+        let value = params.get(key).and_then(Value::as_str);
+        value.ok_or_else(|| format!("{key} is required"))
+    };
     match method {
         "read" => read_in(&home()?),
+        "replace" => {
+            let (text, was) = (given("text")?, given("was")?);
+            replace_in(&home()?, text, was)
+        }
         "write" => {
-            let text = params
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or_else(|| "text is required".to_string())?;
+            let text = given("text")?;
             write_in(&home()?, text)
         }
         other => Err(format!("unknown method deck.secrets.{other}")),
@@ -254,12 +300,154 @@ B1=~/work/shop\nB2=../work/shop\nTEAM=backend-core\n";
         let r = read_in(&h).unwrap();
         assert_eq!(r["exists"], true);
         assert_eq!(r["text"], text);
-        // Nothing else is left beside it.
-        let names: Vec<_> = std::fs::read_dir(h.join(".claude"))
-            .unwrap()
-            .map(|e| e.unwrap().file_name())
+        assert_eq!(beside(&h), [".env", ".env.lock"]);
+        assert_eq!(std::fs::read(lock_path(&h)).unwrap(), b"");
+    }
+
+    /// All that lies in the folder of the file.
+    fn beside(home: &Path) -> Vec<String> {
+        let all = std::fs::read_dir(home.join(".claude")).unwrap();
+        let mut names: Vec<_> = all
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
             .collect();
-        assert_eq!(names, vec![std::ffi::OsString::from(".env")]);
+        names.sort();
+        names
+    }
+
+    fn version_in(home: &Path) -> String {
+        read_in(home).unwrap()["version"].as_str().unwrap().into()
+    }
+
+    fn replaced(home: &Path, text: &str, was: &str) -> bool {
+        replace_in(home, text, was).unwrap()["replaced"]
+            .as_bool()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_file_is_replaced_only_in_the_version_that_was_read() {
+        let h = home();
+        let absent = version_in(&h);
+        assert!(replaced(&h, "A=1\n", &absent), "made where there was none");
+        let first = version_in(&h);
+        assert!(
+            !replaced(&h, "A=2\n", &absent),
+            "one was made there meanwhile"
+        );
+        assert!(replaced(&h, "A=3\n", &first));
+        assert!(!replaced(&h, "A=4\n", &first), "it changed meanwhile");
+        assert_eq!(read_in(&h).unwrap()["text"], "A=3\n");
+
+        let third = version_in(&h);
+        std::fs::remove_file(env_path(&h)).unwrap();
+        assert!(
+            !replaced(&h, "A=5\n", &third),
+            "it was deleted there meanwhile"
+        );
+        assert!(!env_path(&h).exists());
+        assert_eq!(version_in(&h), absent);
+        std::fs::write(env_path(&h), "").unwrap();
+        assert_ne!(version_in(&h), absent, "an empty file is a file");
+        assert_eq!(beside(&h), [".env", ".env.lock"]);
+    }
+
+    #[test]
+    fn what_cannot_be_read_is_not_replaced_only_written() {
+        let h = home();
+        write_in(&h, "A=1\n").unwrap();
+        let was = version_in(&h);
+        let big = "x".repeat(MAX_BYTES + 1).into_bytes();
+        for there in [b"A=\xff\xfe\n".to_vec(), big] {
+            std::fs::write(env_path(&h), &there).unwrap();
+            assert!(replace_in(&h, "A=2\n", "absent").is_err());
+            let e = replace_in(&h, "A=2\n", &was).unwrap_err();
+            assert!(!e.contains(&was) && !e.contains("A="), "{e}");
+            assert_eq!(std::fs::read(env_path(&h)).unwrap(), there);
+        }
+        write_in(&h, "A=2\n").unwrap();
+        assert_eq!(read_in(&h).unwrap()["text"], "A=2\n");
+
+        std::fs::remove_file(env_path(&h)).unwrap();
+        std::fs::create_dir(env_path(&h)).unwrap();
+        assert!(replace_in(&h, "A=3\n", "absent").is_err());
+        assert!(write_in(&h, "A=3\n").unwrap_err().contains("is a folder"));
+        assert!(env_path(&h).is_dir());
+    }
+
+    /// The text of one writer: long, so that a mix of two would show, and new
+    /// in each round: writing what is there already would not change the version.
+    fn text_of(writer: usize, round: usize) -> String {
+        format!("WRITER_{writer}={round}\n").repeat(2000)
+    }
+
+    #[test]
+    fn of_two_writers_with_one_version_one_wins_whole() {
+        let h = home();
+        for round in 0..30 {
+            // Every other time there is no file yet.
+            let _ = (round % 2 == 0).then(|| std::fs::remove_file(env_path(&h)));
+            let was = version_in(&h);
+            let start = std::sync::Barrier::new(2);
+            let won = std::thread::scope(|s| {
+                let writers = [0, 1].map(|w| {
+                    let (h, was, start) = (&h, &was, &start);
+                    s.spawn(move || {
+                        start.wait();
+                        replaced(h, &text_of(w, round), was)
+                    })
+                });
+                writers.map(|w| w.join().unwrap())
+            });
+            assert_ne!(won[0], won[1], "round {round}");
+            let winner = usize::from(won[1]);
+            assert_eq!(read_in(&h).unwrap()["text"], text_of(winner, round));
+        }
+        assert_eq!(beside(&h), [".env", ".env.lock"]);
+    }
+
+    /// The writers of two connections are two processes: this test runs itself
+    /// as each of them, and lets them go on together.
+    #[test]
+    fn of_two_processes_with_one_version_one_wins_whole() {
+        const HOME: &str = "DECK_TEST_VAULT_HOME";
+        const WRITER: &str = "DECK_TEST_VAULT_WRITER";
+        if let Some(h) = std::env::var_os(HOME).map(PathBuf::from) {
+            let writer: usize = std::env::var(WRITER).unwrap().parse().unwrap();
+            let was = version_in(&h);
+            std::fs::write(h.join(format!("ready-{writer}")), "").unwrap();
+            let won = replaced(&h, &text_of(writer, 0), &was);
+            std::fs::write(h.join(format!("won-{writer}")), won.to_string()).unwrap();
+            return;
+        }
+        let h = home();
+        write_in(&h, "A=1\n").unwrap();
+        let turn = lock_file(&lock_path(&h)).unwrap();
+        let mut writers = [0, 1].map(|w: usize| {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "secrets::tests::of_two_processes_with_one_version_one_wins_whole",
+                ])
+                .env(HOME, &h)
+                .env(WRITER, w.to_string())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !(0..2).all(|w| h.join(format!("ready-{w}")).exists()) {
+            assert!(
+                std::time::Instant::now() < until,
+                "the writers did not start"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        drop(turn);
+        assert!(writers.iter_mut().all(|w| w.wait().unwrap().success()));
+        let won = [0, 1].map(|w| std::fs::read_to_string(h.join(format!("won-{w}"))).unwrap());
+        assert_ne!(won[0], won[1]);
+        let winner = usize::from(won[1] == "true");
+        assert_eq!(read_in(&h).unwrap()["text"], text_of(winner, 0));
     }
 
     #[test]
@@ -284,6 +472,13 @@ B1=~/work/shop\nB2=../work/shop\nTEAM=backend-core\n";
     #[test]
     fn write_needs_text_and_methods_are_fixed() {
         assert!(call("write", &json!({})).unwrap_err().contains("text"));
+        // Without its condition it must not turn into a plain write.
+        for was in [
+            json!({ "text": "A=1" }),
+            json!({ "text": "A=1", "was": null }),
+        ] {
+            assert_eq!(call("replace", &was).unwrap_err(), "was is required");
+        }
         assert!(call("delete", &json!({})).is_err());
     }
 
@@ -292,11 +487,11 @@ B1=~/work/shop\nB2=../work/shop\nTEAM=backend-core\n";
     fn the_file_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let h = home();
+        let rights = || std::fs::metadata(env_path(&h)).unwrap().permissions();
         write_in(&h, "A=1\n").unwrap();
-        let mode = std::fs::metadata(env_path(&h))
-            .unwrap()
-            .permissions()
-            .mode();
-        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(rights().mode() & 0o777, 0o600);
+        std::fs::set_permissions(env_path(&h), PermissionsExt::from_mode(0o644)).unwrap();
+        assert!(replaced(&h, "A=2\n", &version_in(&h)));
+        assert_eq!(rights().mode() & 0o777, 0o600);
     }
 }

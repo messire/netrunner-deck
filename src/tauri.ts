@@ -364,6 +364,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
   // Test hook: what the page asked of the stand-in, by command and by event (behaviour.mjs
   // checks that a theme switch reads, subscribes and sends nothing).
   const calls = ((window as any).__deckCalls ??= { invoke: {}, listen: {} }) as { invoke: Record<string, number>; listen: Record<string, number> };
+  const envVersion = (text?: string) => (text == null ? "absent" : `v:${text}`);
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     // Test hook: `window.__deckAnswer(cmd, args)` answers in the stand-in's place, late or with an error; `undefined` leaves it to it.
@@ -609,9 +610,14 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
           case "deck.secrets.read": {
             const env = ((window as any).__deckEnv ??= new Map<string, string>([["deck-server/try", "# fake values\nFAKE_TOKEN=not-a-secret\nexport FAKE_URL=\"http://example.invalid/a b\"\n"]])) as Map<string, string>;
             const text = env.get(String(args.server));
-            return { path: "/home/me/.claude/.env", exists: text != null, text: text ?? "" };
+            return { path: "/home/me/.claude/.env", exists: text != null, text: text ?? "", version: envVersion(text) };
           }
-          case "deck.secrets.write": ((window as any).__deckEnv as Map<string, string>).set(String(args.server), String(p.text)); return { path: "/home/me/.claude/.env" };
+          case "deck.secrets.replace": {
+            const env = (window as any).__deckEnv as Map<string, string>;
+            const replaced = p.was === envVersion(env.get(String(args.server)));
+            if (replaced) env.set(String(args.server), String(p.text));
+            return { path: "/home/me/.claude/.env", replaced };
+          }
           case "deck.github.status": return { available: true, signed_in: gh.signedIn, user: gh.signedIn ? "octo" : null };
           case "deck.github.logout": gh.signedIn = false; return { available: true, signed_in: false, user: null };
           case "deck.github.login.start": gh.polls = 0; return { login_id: "gh-1" };
