@@ -15,7 +15,7 @@ pub mod headless;
 pub(crate) mod keybindings;
 pub(crate) mod notifications;
 pub(crate) mod pane_input;
-#[cfg(test)]
+#[cfg(all(test, herdr_tree))] // measures with the TUI client
 mod render_scale_benchmark;
 pub(crate) mod render_stream;
 pub(crate) mod shutdown;

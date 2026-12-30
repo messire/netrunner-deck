@@ -1,0 +1,84 @@
+{
+ "version": 3,
+ "workspaces": [
+  {
+   "id": "w1",
+   "identity_cwd": "/home/test/projects/project-a",
+   "public_pane_numbers": {
+    "0": 1,
+    "1": 2
+   },
+   "next_public_pane_number": 3,
+   "public_tab_numbers": [
+    1,
+    2
+   ],
+   "next_public_tab_number": 3,
+   "tabs": [
+    {
+     "layout": {
+      "Pane": 0
+     },
+     "panes": {
+      "0": {
+       "cwd": "/home/test/projects/project-a"
+      }
+     },
+     "zoomed": false,
+     "focused": 0,
+     "root_pane": 0
+    },
+    {
+     "layout": {
+      "Pane": 1
+     },
+     "panes": {
+      "1": {
+       "cwd": "/home/test/projects/project-a"
+      }
+     },
+     "zoomed": false,
+     "focused": 1,
+     "root_pane": 1
+    }
+   ],
+   "active_tab": 1
+  },
+  {
+   "id": "w2",
+   "identity_cwd": "/home/test/projects/project-b",
+   "tabs": [
+    {
+     "layout": {
+      "Split": {
+       "direction": "Horizontal",
+       "ratio": 0.5,
+       "first": {
+        "Pane": 2
+       },
+       "second": {
+        "Pane": 3
+       }
+      }
+     },
+     "panes": {
+      "2": {
+       "cwd": "/home/test/projects/project-b"
+      },
+      "3": {
+       "cwd": "/home/test/projects/project-b"
+      }
+     },
+     "zoomed": false,
+     "focused": 2,
+     "root_pane": 2
+    }
+   ],
+   "active_tab": 0
+  }
+ ],
+ "active": 1,
+ "selected": 1,
+ "sidebar_width": 30,
+ "sidebar_section_split": 0.4
+}

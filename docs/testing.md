@@ -11,7 +11,7 @@ them still works by hand.
 | `fast` | after a finished edit | the nearest tests of what changed |
 | `standard` | before handing over for review, after its fixes, before a push | everything that imports, reads or is built with what changed, typecheck, fmt, clippy, `neutral` |
 | `visual` | besides, when the interface changed | behaviour and pictures of the touched screens beside those of the base; for shared parts all screens, and a sample of them in every look |
-| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client, the end tests of tasks (`server/tests/tasks.rs`: a real deck-server with the provider `demo`) |
+| `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client, the end tests of tasks (`server/tests/tasks.rs`: a real deck-server with the provider `demo`), the tests inside `server/src` |
 
 The base is where the branch left `origin/stage` (`--base REF` for another). Edits that are not committed and new files count. A path no rule knows takes
 the whole profile of its folder, or everything. Selection rules: `scripts/check/select.mjs`; a test compares them with the sources.
@@ -25,11 +25,38 @@ is kept in the git folder for all worktrees and used again only for the same fil
 - `tools/sync-bench`: for the node protocol and what lives through a cut or a restart (ADR 0017). Started by hand, on Linux as root or in WSL, with ip and sshd.
 - `tools/orch-check`: the orchestra as a whole on made-up providers (#143), a line for each criterion. With `--server` it starts and kills servers of its own.
 - `tools/usage-scenarios`: what fixed pieces of work cost, before and after a saving (ADR 0019). Started by hand, on Linux or in WSL.
-- The tests inside `server/src`: they came with the fork and do not build in it (fixtures and the client were left out). They would need Linux and Zig. Changes there
-  are covered by `cargo check`, by the tests of the crates and by `server/tests/tasks.rs` only.
+- What in `server/src` has no test: see below.
 - The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server only.
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).
 
 `build.yml` runs all of `full` for every pull request, on the merged result. Its job `required` is green only when all the others are.
+
+## The tests inside `server/src`
+
+    cd server && cargo test --locked -p deck-server --bin deck-server -- --test-threads=1
+
+They came with the fork, most of them Herdr's, some 80 of Deck's own (`deck_server`, `api`, `app/api/plugins`), and did not build in it until #159. They need Zig.
+**One thread**: they share one process, and many set its environment (`PATH`, `HOME`, sockets), so side by side now and then one fails that is not broken.
+On Linux 2,774 tests: 2,765 run, 9 ignored. On four cores: 126-129 s on one thread, three runs of three green; 45-47 s on four, where one failed in two runs of
+four (`PATH` of another test). The build: 105 s from nothing, 12 s after an edit of `api/agent.rs`. For Windows they are known to compile, as far as `cargo check` says;
+whether they pass there CI shows first.
+
+What Deck has in there besides the way of a task (`server/tests/tasks.rs`) and the crates' own tests: a command runs once, what a cut connection did not
+deliver comes first in the next one, an answer to an open question (HOLD) counts once and is for the host that asked (`api/agent.rs`, `order_tests`), what a host
+leaves for the next one and what it takes up (`api/agent/leave.rs`, `deck_server/agent_host.rs`).
+
+**Not run**, marked `#[cfg(herdr_tree)]`, which nothing sets:
+
+| Tests | Why |
+|---|---|
+| `raw_input` 3, `input::parse` 3, `detect` 5, `protocol::endpoint` 2, `server::client_commands` 1 | their recordings (keyboards of terminals, a process list, frozen messages of Herdr's protocol) are not in the fork; made-up ones would only repeat the code |
+| `api::schema` 1 | compares with a file of Herdr's documentation |
+| `server::headless` 1, `server::render_scale_benchmark` 2 | need Herdr's TUI client, which deck-server leaves out |
+| `cli::plugin` 1, `cli::worktree` 1 | need a CLI that speaks to another machine; deck-server has none |
+
+Nine more are `#[ignore]`d by Herdr: seven measure by hand, two want a D-Bus daemon. The saved sessions and the plugin in `server/tests/fixtures` are made up.
+
+**No test of its own**: `api/node.rs` and `api/node/`, `api/agent/runs.rs`, `api/agent/watch.rs`, `api/transcript/pages.rs`, `deck_server/` `construct.rs`, `task.rs`, `work.rs`,
+`role.rs`, `harness.rs`. Their rules are in the crates and tested there; how they are put together only `tasks.rs`, `tools/sync-bench` and `tools/orch-check` show, in part.

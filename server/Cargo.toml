@@ -12,10 +12,12 @@ publish = false
 [[bin]]
 name = "deck-server"
 path = "src/deck_server.rs"
-# Herdr's module tests live with the herdr binary upstream; some reach the TUI
-# client this build leaves out.
-test = false
 bench = false
+
+# `#[cfg(herdr_tree)]`, never set here: a test that needs Herdr's TUI client or a
+# fixture that did not come with the fork (docs/testing.md has the list).
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(herdr_tree)"] }
 
 [workspace]
 members = ["crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-constructs", "crates/deck-catalog", "crates/deck-work", "crates/deck-usage"]

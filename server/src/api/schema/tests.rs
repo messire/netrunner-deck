@@ -179,6 +179,7 @@ fn bundled_protocol_schema_refs_resolve_inside_bundle() {
     assert_no_standalone_refs(&protocol_schema_document());
 }
 
+#[cfg(herdr_tree)] // the artifact is in Herdr's docs
 #[test]
 fn generated_protocol_schema_artifact_is_current() {
     let actual = format!(
