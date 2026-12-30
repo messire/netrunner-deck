@@ -245,6 +245,8 @@ describe("the tables follow the sources", () => {
   });
   it("CI runs every command of full", () => {
     const ci = read(".github/workflows/build.yml").split("\n").map((l) => /^\s*(?:- )?run: (.+)$/.exec(l)?.[1]).filter(Boolean);
+    // Plain text in YAML has no ": " in it: the whole workflow would not start.
+    for (const l of ci) expect(l, l).not.toMatch(/^[^"'|>].*(: | #)/);
     const npm = { version: "npm run version:check", typecheck: "npm run typecheck", ui: "npm test", neutral: "node scripts/neutral.mjs", "neutral test": "node --test scripts/neutral.test.mjs" };
     for (const { id } of plan("full", "README.md").checks) {
       const [p, step] = id.split(" ");
