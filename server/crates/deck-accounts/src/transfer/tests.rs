@@ -813,17 +813,17 @@ impl Source {
     fn is_whole(&self) -> bool {
         self.repo.join("a.txt").is_file() && self.feat.is_dir() && self.transcript.is_file()
     }
+}
 
-    /// Every file with its content: the checkouts, the branches in `.git` and the
-    /// conversations. (Not the packs, and not git's index: looking refreshes it.)
-    fn files(&self) -> Vec<(String, Vec<u8>)> {
-        pack::files_under(&self.root)
-            .unwrap()
-            .into_iter()
-            .filter(|(rel, _)| !rel.starts_with("work/") && !rel.ends_with("/index"))
-            .map(|(rel, path)| (rel, std::fs::read(path).unwrap()))
-            .collect()
-    }
+/// Every file with its content: the checkouts, the branches in `.git` and the
+/// conversations. (Not the packs, and not git's index: looking refreshes it.)
+fn files(root: &Path) -> Vec<(String, Vec<u8>)> {
+    pack::files_under(root)
+        .unwrap()
+        .into_iter()
+        .filter(|(rel, _)| !rel.starts_with("work/") && !rel.ends_with("/index"))
+        .map(|(rel, path)| (rel, std::fs::read(path).unwrap()))
+        .collect()
 }
 
 fn worktree(repo: &Path, args: &[&str], at: &Path) {
@@ -926,7 +926,7 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
     for (name, whole, said, make) in cases {
         let s = Source::new(name);
         make(&s);
-        let before = s.files();
+        let before = files(&s.root);
         let end = s.pack(*whole);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
@@ -937,7 +937,7 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
             &end,
             "a move would delete what does not travel: "
         ));
-        assert!(s.files() == before, "{name}");
+        assert!(files(&s.root) == before, "{name}");
         // A Deck that knows nothing of it is not let through either.
         let end = s.remove(*whole, &Value::Null);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
@@ -945,7 +945,7 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
             &end,
             "nothing was removed, this did not travel: "
         ));
-        assert!(s.files() == before, "{name}");
+        assert!(files(&s.root) == before, "{name}");
         // A copy takes nothing away and goes as ever.
         let mut copy = s.params(*whole);
         copy["move"] = json!(false);
@@ -1024,7 +1024,7 @@ fn what_changed_after_packing_stops_the_removal() {
         let packed = s.pack(*whole);
         assert_eq!(packed["state"], json!("done"), "{name}: {packed}");
         change(&s);
-        let before = s.files();
+        let before = files(&s.root);
         let end = s.remove(*whole, &packed["fingerprint"]);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
@@ -1037,7 +1037,7 @@ fn what_changed_after_packing_stops_the_removal() {
             "nothing was removed, this changed after it was packed: "
         };
         assert!(said_first(&end, start), "{name}: {end}");
-        assert!(s.files() == before, "{name}");
+        assert!(files(&s.root) == before, "{name}");
         let _ = std::fs::remove_dir_all(&s.root);
     }
 }
@@ -1492,6 +1492,88 @@ fn a_conversation_that_went_two_ways_is_refused_by_name() {
     assert!(pack::files_under(&c.root.join("worktrees"))
         .unwrap()
         .is_empty());
+}
+
+/// One conversation that went another way stops them all: also one that would
+/// only have grown is as it was.
+#[test]
+fn a_conflict_leaves_every_conversation_as_it_was() {
+    const OTHER: &str = "ffffffff-1234-4abc-9def-001122334455";
+    let c = Twice::new("apart-of-two");
+    let second = |t: &Path| t.with_file_name(format!("{OTHER}.jsonl"));
+    std::fs::write(second(&c.s.transcript), row("x")).unwrap();
+    let copy = || {
+        let mut params = c.s.params(true);
+        params["move"] = json!(false);
+        params["sessions"] = json!([
+            { "session_id": SID, "cwd": c.s.feat }, { "session_id": OTHER, "cwd": c.s.feat },
+        ]);
+        let to = Some(c.root.join("atlas"));
+        relay(&c.s.t, &params, &c.t, "repo", to, "skip")
+    };
+    assert_eq!(copy()["state"], json!("done"));
+    append(&c.s.transcript, &row("b"));
+    append(&second(&c.s.transcript), &row("yours"));
+    append(&second(&c.transcript()), &row("mine"));
+    c.delete_folders();
+    let before = files(&c.root);
+    let end = copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(OTHER), "{end}");
+    assert!(files(&c.root) == before);
+}
+
+/// What lies beside a conversation goes with it: replaced when the one that came
+/// is longer, else only what is missing is put there.
+#[test]
+fn files_beside_a_conversation_follow_the_longer_one() {
+    let c = Twice::new("beside");
+    let (note, more) = ("tool-results/note.txt", "tool-results/more.txt");
+    let side = |t: &Path, name: &str| t.with_extension("").join(name);
+    std::fs::create_dir_all(side(&c.s.transcript, note).parent().unwrap()).unwrap();
+    std::fs::write(side(&c.s.transcript, note), "from there").unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    let read = |name: &str| std::fs::read_to_string(side(&there, name)).unwrap();
+
+    std::fs::write(side(&there, note), "from here").unwrap();
+    std::fs::write(side(&c.s.transcript, more), "more").unwrap();
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!([read(note), read(more)], ["from here", "more"]);
+
+    append(&c.s.transcript, &row("b"));
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!(read(note), "from there");
+}
+
+/// The next copy completes what one that broke off while it wrote has left.
+#[test]
+fn a_copy_that_broke_off_among_the_sessions_can_be_repeated() {
+    let c = Twice::new("broken-off");
+    let side = |t: &Path| t.with_extension("").join("note.txt");
+    std::fs::create_dir_all(c.s.transcript.with_extension("")).unwrap();
+    std::fs::write(side(&c.s.transcript), "note").unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&c.s.transcript, &row("b"));
+    std::fs::remove_file(side(&there)).unwrap();
+    std::fs::create_dir(side(&there)).unwrap();
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""], "it was the first to go");
+    assert!(!c.root.join("atlas").exists(), "the new folders went again");
+
+    std::fs::remove_dir(side(&there)).unwrap();
+    append(&there, &row("mine"));
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\"", "\"mine\""]);
+    assert_eq!(std::fs::read_to_string(side(&there)).unwrap(), "note");
+    let parts = files(&c.root);
+    assert!(!parts.iter().any(|(rel, _)| rel.ends_with(".part")));
 }
 
 /// A join that failed leaves no record that the next one takes for a checkout.
