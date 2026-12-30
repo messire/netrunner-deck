@@ -9,7 +9,12 @@ fn temp(name: &str) -> PathBuf {
         crate::random_id().unwrap()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    dir
+    // As git tells it: on Windows the folder for temporary files may be given by its short name.
+    let long = std::fs::canonicalize(&dir).unwrap();
+    match long.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(plain) => PathBuf::from(plain),
+        None => dir,
+    }
 }
 
 fn places(root: &Path) -> Places {

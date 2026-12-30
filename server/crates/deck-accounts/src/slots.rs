@@ -542,6 +542,8 @@ fn private_dir(dir: &Path) -> Result<()> {
         c.arg(dir).args(["/inheritance:r", "/grant:r"]);
         c.arg(format!("{user}:(OI)(CI)F"))
             .arg("*S-1-5-18:(OI)(CI)F");
+        // An elevated process gives the administrators a right of their own.
+        c.args(["/remove:g", "*S-1-5-32-544"]);
         c.creation_flags(0x0800_0000);
         let out = c.output().map_err(at)?;
         if !out.status.success() {
