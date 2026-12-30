@@ -7,6 +7,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { changesOf, commandOf, packagesFault, runCheck, testsRun, treeOf } from "./check.mjs";
 import { begin, clean, nameOf, note, parseNotes, read as readJournal, tidy } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
+import { testModules } from "./check/rust.mjs";
 import { run } from "./check/run.mjs";
 import { CRATES, LOOK_SAMPLE, OWN_FILES_ONLY, READERS, moduleOf, packagesOf, screensOf, select } from "./check/select.mjs";
 import { broken, judge, linesOf } from "./check/visual.mjs";
@@ -17,8 +18,9 @@ const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (f) => readFileSync(join(ROOT, f), "utf8").replace(/\r\n/g, "\n");
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 }).trim().split("\n").filter((f) => existsSync(join(ROOT, f)));
 const tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
+const alone = testModules(files, read);
 const plan = (mode, ...paths) => {
-  const p = select(mode, paths.map((x) => (typeof x === "string" ? { path: x } : x)), tests);
+  const p = select(mode, paths.map((x) => (typeof x === "string" ? { path: x } : x)), tests, alone);
   return { ...p, ids: p.checks.map((c) => c.id).filter((id) => id !== "neutral"), ui: p.checks.find((c) => c.id === "ui") };
 };
 
@@ -64,6 +66,21 @@ describe("which checks a change needs", () => {
     expect(p.ids).toEqual(expect.arrayContaining(["ui", "typecheck", "deck-constructs test", "server check"]));
     expect(p.ui.related).toEqual(["src/reports.ts", "src/api.ts"]);
   });
+  it("a proven test module brings its own package and its readers, everything shared or built brings all", () => {
+    const own = ["deck-constructs clippy", "deck-constructs fmt", "deck-constructs test", "ui"], file = "server/crates/deck-constructs/src/queue_tests.rs";
+    const p = plan("standard", file);
+    expect(p.ids.sort()).toEqual(own);
+    expect(p.checks.find((c) => c.id === "deck-constructs clippy").why).toEqual([`${file}: a test module of this package`]);
+    expect(p.left.join()).toContain("deck-accounts, deck-work, tauri, server, bench: ");
+    const wide = [...own, "tauri test", "deck-work clippy", "server check", "bench check"];
+    // Beside other code; gone, so that nothing declares it; a fixture of several packages; the code itself.
+    expect(plan("standard", file, "server/crates/deck-constructs/src/queue.rs").ids).toEqual(expect.arrayContaining(wide));
+    expect(plan("standard", { path: file, deleted: true }).ids).toEqual(expect.arrayContaining(wide));
+    expect(plan("standard", file, "docs/plugins.md").ids.sort()).toEqual(own);
+    expect(plan("standard", "server/fixtures/orch/deck.harness.get.json").ids).toEqual(expect.arrayContaining(["deck-work test", "deck-accounts test", "deck-agent test", "deck-constructs test", "server check"]));
+    expect(plan("standard", "server/crates/deck-agent/src/node/tests.rs")).toMatchObject({ ids: expect.not.arrayContaining(["tauri test", "server test"]), open: [] });
+    expect(plan("standard", "server/crates/deck-constructs/build.rs").ids).toEqual(plan("full", "README.md").ids);
+  });
   it("what is gone, and an unknown path, take more", () => {
     for (const mode of ["fast", "standard"]) expect(plan(mode, { path: "src/kept.ts", deleted: true }).ui.all).toBe(true);
     expect(plan("fast", { path: "server/crates/deck-agent/src/loops.rs", deleted: true }).checks[0]).toMatchObject({ id: "deck-agent test", all: true });
@@ -97,6 +114,29 @@ describe("which checks a change needs", () => {
       if (s.scenarios) expect(scenarios.some((x) => s.scenarios(x.name)), f).toBe(true);
     }
     for (const n of LOOK_SAMPLE) expect(scenarios.some((s) => s.name === n), n).toBe(true);
+  });
+});
+
+describe("a test module of Rust is proven, not guessed", () => {
+  const proven = (tree) => [...testModules(Object.keys(tree), (f) => tree[f])].sort();
+  const base = { "a/Cargo.toml": "", "a/src/lib.rs": "mod q;\n", "a/src/q.rs": '#[cfg(test)]\n#[path = "q_tests.rs"]\nmod tests;\n', "a/src/q_tests.rs": "mod deep;\n", "a/src/q_tests/deep.rs": "", "b/Cargo.toml": "", "b/src/lib.rs": "" };
+  it("declared under cfg(test), itself or above it", () => {
+    expect(proven(base)).toEqual(["a/src/q_tests.rs", "a/src/q_tests/deep.rs"]);
+    expect(proven({ ...base, "a/src/q.rs": "#[cfg(all(test, unix))]\nmod t;\n", "a/src/q/t.rs": "" })).toEqual(["a/src/q/t.rs"]);
+  });
+  it("any other way to it takes the proof away", () => {
+    const without = (more) => expect(proven({ ...base, ...more }), JSON.stringify(more)).toEqual([]);
+    without({ "a/src/q.rs": '#[path = "q_tests.rs"]\nmod tests;\n' });
+    without({ "a/src/q.rs": '#[cfg(any(test, feature = "x"))]\n#[path = "q_tests.rs"]\nmod tests;\n' });
+    without({ "a/src/q.rs": '#[cfg(not(test))]\n#[path = "q_tests.rs"]\nmod tests;\n' });
+    without({ "a/src/lib.rs": 'mod q;\n#[path = "q_tests.rs"]\nmod again;\n' });
+    without({ "a/src/lib.rs": 'mod q;\nmod inner {\n    #[path = "../q_tests.rs"]\n    mod again;\n}\n' });
+    without({ "b/src/lib.rs": 'const X: &str = include_str!("../../a/src/q_tests.rs");\n' });
+    without({ "b/src/lib.rs": 'const X: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/src/q_tests.rs"));\n' });
+    without({ "b/src/lib.rs": '#[path = "../../a/src/q.rs"]\nmod q;\n' });
+    without({ "a/Cargo.toml": '[[bin]]\npath = "src/q_tests.rs"\n' });
+    // The name says test, nothing declares it.
+    without({ "a/src/q.rs": "" });
   });
 });
 
@@ -373,6 +413,42 @@ describe("a result belongs to one state of the files", () => {
     put(stub, `import { appendFileSync } from "node:fs"; appendFileSync("docs/a.md", "x");\n`);
     expect(check("run", "standard", "--base", "HEAD")).toMatchObject({ code: 3, last: expect.stringContaining("the files changed during the run") });
     expect(check("run", "nonsense").code).toBe(2);
+  }, 60_000);
+  it("a branch remembers where its task began and what passed last; what is checked is the whole task", () => {
+    put(stub, ""); git("add", "-A"); git("commit", "-qm", "three");
+    // Neither a record nor origin/stage: everything, never nothing.
+    const wide = check("plan", "standard");
+    expect(wide.out).toContain("the base is unknown (no origin/stage), so everything is checked");
+    expect(wide.out).toContain("tauri test");
+    put("src/ui/a.css", "");
+    expect(check("plan", "visual").out).toContain("cannot run here: the base is unknown");
+    rmSync(join(dir, "src"), { recursive: true });
+    expect(check("start").code).toBe(2);
+    git("checkout", "-qb", "task");
+    expect(check("start", "--base", "HEAD").last).toContain("the task of task began at");
+    const began = git("rev-parse", "HEAD");
+    put(stub, "// 3\n"); git("add", "-A"); git("commit", "-qm", "four");
+    // Asked again, or with stage further on, it stays.
+    git("update-ref", "refs/remotes/origin/stage", "HEAD");
+    expect(check("start").last).toContain("as recorded before");
+    expect(check("run", "standard").out).toMatch(new RegExp(`1 files changed from ${began.slice(0, 10)} [\\s\\S]*PASSED`));
+    // After the review: the new edit is shown, both are checked.
+    put("docs/a.md", "after the review\n"); rmSync(join(dir, "docs/new.md"));
+    const after = check("plan", "standard").out;
+    expect(after).toContain(`3 files changed from ${began.slice(0, 10)}`);
+    expect(after).toMatch(/which passed .*: 2 files changed\n {2}docs\/a\.md\n {2}docs\/new\.md \(gone\)/);
+    expect(after).toContain(`because ${stub}`);
+    // A merge brings its files into the task.
+    git("add", "-A"); git("commit", "-qm", "five"); git("checkout", "-qb", "other", began); put("docs/other.md", "o\n"); git("add", "-A"); git("commit", "-qm", "six"); git("checkout", "-q", "task"); git("merge", "-q", "--no-edit", "other");
+    expect(check("plan", "standard").out).toContain(`4 files changed from ${began.slice(0, 10)}`);
+    // Against another base less may have been checked: that is not remembered.
+    expect(check("run", "standard", "--base", "other").last).toContain("PASSED");
+    expect(check("plan", "standard").out).toContain(": 3 files changed\n");
+    git("config", "branch.task.deck-base", "1".repeat(40));
+    expect(check("plan", "standard").out).toContain("recorded by start, is gone), so everything is checked");
+    expect(check("start").code).toBe(2);
+    git("checkout", "-q", "other"); git("branch", "-qD", "task"); git("checkout", "-qb", "task");
+    expect(check("plan", "standard").out).toContain("where the branch left origin/stage");
   }, 60_000);
   it("each run is in the journal, also one that is ended from outside", async () => {
     const all = () => JSON.parse(check("report", "--task", "7", "--json").out), before = all();

@@ -1,6 +1,7 @@
 /**
  * The checks a change needs: chosen from the diff, run, and remembered for exactly this state of the files.
  *
+ *   node scripts/check.mjs start [--base REF]         where the task of this branch begins; asked for once, before the first commit
  *   node scripts/check.mjs plan|run [fast|standard|full|visual] [--base REF] [--again]
  *   node scripts/check.mjs plan MODE --files a,b      what a change of these files would need
  *   node scripts/check.mjs report [--task A,B] [--batch NAME] [--since ISO] [--json]      where the time went
@@ -20,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { begin, clean, machine, nameOf, note, read as readJournal } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
 import { run } from "./check/run.mjs";
+import { testModules } from "./check/rust.mjs";
 import { CRATES, MODES, READERS, select } from "./check/select.mjs";
 import { visual } from "./check/visual.mjs";
 
@@ -44,6 +46,23 @@ export function treeOf(root) {
 
 /** What changed from the base to the tree; a renamed file is a deletion and a new file. */
 export const changesOf = (root, base, tree) => gitIn(root)(["diff", "--name-status", "--no-renames", "-z", base, tree]).split("\0").reduce((all, x, i, list) => (i % 2 || !x ? all : [...all, { path: list[i + 1], deleted: x === "D" }]), []);
+
+/** The tree with nothing in it: seen from there every file is new. Git knows it without having it. */
+const NOTHING = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
+
+/** What a branch remembers in the git settings, which forget it with the branch: `deck-base`, where its task began, `deck-checked`, what passed last. */
+export function memory(root) {
+  const git = gitIn(root), ask = (...a) => { try { return git(a) || null; } catch { return null; } };
+  const branch = ask("symbolic-ref", "--short", "-q", "HEAD");
+  return {
+    branch,
+    commit: (ref) => ask("rev-parse", "--verify", "-q", `${ref}^{commit}`),
+    fork: () => ask("merge-base", "HEAD", "origin/stage"),
+    has: (id) => ask("cat-file", "-t", id) !== null,
+    get: (name) => branch && ask("config", "--get", `branch.${branch}.${name}`),
+    put: (name, value) => branch && ask("config", `branch.${branch}.${name}`, value),
+  };
+}
 
 /** Null when the installed packages are the locked ones. */
 export function packagesFault(root) {
@@ -141,7 +160,7 @@ const rank = (id) => ORDER.findIndex((o) => id.endsWith(o));
 const VALUES = ["base", "files", "task", "batch", "role", "reason", "result", "since"];
 
 async function main(argv) {
-  const usage = (why) => { console.error(`${why}\nusage: node scripts/check.mjs plan|run [${MODES.join("|")}] [--base REF] [--again [--reason TEXT]] [--files a,b (plan)]\n       node scripts/check.mjs note start|end work|review|wait [--result WORD] | note import FILE\n       node scripts/check.mjs report [--since ISO] [--json]\n       all: [--task T] [--batch B] [--role R]`); return 2; };
+  const usage = (why) => { console.error(`${why}\nusage: node scripts/check.mjs start [--base REF]\n       node scripts/check.mjs plan|run [${MODES.join("|")}] [--base REF] [--again [--reason TEXT]] [--files a,b (plan)]\n       node scripts/check.mjs note start|end work|review|wait [--result WORD] | note import FILE\n       node scripts/check.mjs report [--since ISO] [--json]\n       all: [--task T] [--batch B] [--role R]`); return 2; };
   const words = [], opts = {};
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].slice(2);
@@ -173,20 +192,33 @@ async function main(argv) {
     console.log(opts.json ? JSON.stringify(r, null, 2) : reportText(r));
     return r.from === null ? 3 : 0;
   }
+  const from = performance.now();
+  const root = fileURLToPath(new URL("..", import.meta.url)), git = gitIn(root), own = memory(root);
+  if (what === "start") {
+    if (words.length > 1 || only("base")) return usage("unknown arguments");
+    if (!own.branch) return usage("no branch here to remember it for: give each run its --base");
+    const had = own.get("deck-base"), base = opts.base ? own.commit(opts.base) : had ? own.commit(had) : own.fork();
+    if (!base) return usage(`no base: ${opts.base ?? had ?? "origin/stage"} is unknown (git fetch, or --base REF)`);
+    if (base !== had) own.put("deck-base", base);
+    if (own.get("deck-base") !== base) return usage("git did not take it: try again");
+    console.log(`the task of ${own.branch} began at ${base.slice(0, 10)}${base === had ? ", as recorded before" : ""}`);
+    return 0;
+  }
   if (!["plan", "run"].includes(what) || !MODES.includes(mode) || rest.length || only("base", "again", "reason", ...(what === "plan" ? ["files"] : [])) || (opts.reason && !opts.again)) return usage("unknown arguments");
 
-  const from = performance.now();
-  const root = fileURLToPath(new URL("..", import.meta.url)), git = gitIn(root);
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
   // Written before the work: a run that is killed or hangs is in the journal too. A plan is no work.
   const journal = what === "run" ? begin(join(common, "deck-journal"), { mode, ...who, reason: opts.reason && clean(opts.reason), machine: machine() }) : null;
   const preparing = journal?.begin("prepare");
   const tree = treeOf(root);
-  let base;
-  try { base = opts.base ? git(["rev-parse", "--verify", `${opts.base}^{commit}`]) : git(["merge-base", "HEAD", "origin/stage"]); } catch { journal?.end({ result: "INCOMPLETE" }); return usage(`no base: ${opts.base ?? "origin/stage"} is unknown (git fetch, or --base REF)`); }
-  const changes = opts.files ? opts.files.split(",").map((path) => ({ path, deleted: !existsSync(join(root, path)) })) : changesOf(root, base, tree);
-  const tests = git(["ls-tree", "-r", "--name-only", tree, "src", "plugins", "scripts"]).split("\n").filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
-  const plan = select(mode, changes, tests);
+  // The base: as told, as recorded when the task began, or where the branch left origin/stage. None of them there: everything counts as changed.
+  const told = opts.base && own.commit(opts.base), recorded = own.get("deck-base");
+  if (opts.base && !told) { journal?.end({ result: "INCOMPLETE" }); return usage(`no base: ${opts.base} is unknown (git fetch, or another --base)`); }
+  const mine = recorded ? own.commit(recorded) : own.fork(), base = told || mine, baseless = base ? null : `the base is unknown (${recorded ? `${recorded.slice(0, 10)}, recorded by start, is gone` : "no origin/stage"})`;
+  const changes = opts.files ? opts.files.split(",").map((path) => ({ path, deleted: !existsSync(join(root, path)) })) : changesOf(root, base ?? NOTHING, tree);
+  const files = git(["ls-tree", "-r", "-z", "--name-only", tree]).split("\0").filter(Boolean), tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
+  const alone = changes.some((c) => c.path.endsWith(".rs")) ? testModules(files, (f) => { try { return readFileSync(join(root, f), "utf8"); } catch { return ""; } }) : undefined;
+  const plan = select(baseless && mode !== "visual" ? "full" : mode, changes, tests, alone);
   plan.checks.sort((a, b) => rank(a.id) - rank(b.id));
 
   const kept = store(join(common, "deck-checks"));
@@ -195,15 +227,22 @@ async function main(argv) {
   const keyOf = (id, how) => createHash("sha256").update(JSON.stringify([tree, id, how, id === "visual" ? base : "", process.platform, process.arch, process.version, lock])).digest("hex").slice(0, 32);
   const short = tree.slice(0, 10), secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
-  console.log(`${mode}: ${changes.length} files changed from ${base.slice(0, 10)}, state ${short}`);
+  console.log(`${mode}: ${changes.length} files changed from ${base ? `${base.slice(0, 10)} (${told ? "--base" : recorded ? "where the task began" : "where the branch left origin/stage; `start` records it"})` : "nothing"}, state ${short}`);
+  if (baseless) console.log(`${baseless}, so everything is checked: git fetch, or start --base REF`);
+  // For whoever looks again: only this is new. What is checked is still the whole task.
+  const [checked, when] = own.get("deck-checked")?.split(" ") ?? [];
+  if (checked && !opts.files && own.has(checked)) {
+    const since = changesOf(root, checked, tree);
+    console.log(`since ${checked.slice(0, 10)}, which passed ${when}: ${since.length ? `${since.length} files changed` : "nothing changed"}${since.slice(0, 20).map((c) => `\n  ${c.path}${c.deleted ? " (gone)" : ""}`).join("")}${since.length > 20 ? `\n  and ${since.length - 20} more` : ""}`);
+  }
   const fault = plan.checks.some((c) => c.id === "visual" || commandOf(c, root).packages) ? packagesFault(root) : null;
   console.log(`prepared in ${secs(performance.now() - from)}`);
   // `cold`: build folders that are not there yet, so the dependencies are compiled too.
-  preparing?.end({ tree: short, rev: git(["rev-parse", "--short=10", "HEAD"]), base: base.slice(0, 10), files: changes.length, cold: process.env.CARGO_TARGET_DIR ? undefined : ["server", "src-tauri"].filter((d) => !existsSync(join(root, d, "target/debug"))) });
+  preparing?.end({ tree: short, rev: git(["rev-parse", "--short=10", "HEAD"]), base: base?.slice(0, 10), files: changes.length, cold: process.env.CARGO_TARGET_DIR ? undefined : ["server", "src-tauri"].filter((d) => !existsSync(join(root, d, "target/debug"))) });
 
   const results = [];
   for (const c of plan.checks) {
-    const how = c.id === "visual" ? { steps: [] } : commandOf(c, root);
+    const how = c.id === "visual" ? { steps: [], absent: baseless } : commandOf(c, root);
     const key = keyOf(c.id, c.id === "visual" ? [c.behaviour, String(c.scenarios), c.all, c.why] : how.steps?.map(spell));
     const old = how.fresh || opts.again ? null : kept.get(key);
     console.log(`\n${c.id}`);
@@ -240,6 +279,8 @@ async function main(argv) {
   if (changed) { if (verdict === "PASSED") verdict = "INCOMPLETE"; why = " the files changed during the run"; }
   else for (const r of results) if (r.result === "PASSED" && r.key && !r.reused) kept.put(r.key, { at: new Date().toISOString(), detail: r.detail, open: r.open });
   journal.end({ result: verdict, changed: changed || undefined });
+  // A run against another base may have covered less than the task.
+  if (verdict === "PASSED" && base === mine && ["standard", "full"].includes(mode)) own.put("deck-checked", `${tree} ${new Date().toISOString()}`);
   const names = (x) => results.filter((r) => r.result === x).map((r) => r.id).join(", ");
   if (names("FAILED")) console.log(`\nfailed: ${names("FAILED")}`);
   if (names("INCOMPLETE")) console.log(`\ncould not run: ${names("INCOMPLETE")}`);

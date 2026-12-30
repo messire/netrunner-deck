@@ -119,9 +119,10 @@ export function moduleOf(file) {
 
 /**
  * changes: [{ path, deleted? }] (a rename is a deletion and a new file). tests: every test file of the tree.
+ * alone: Rust files proven to be tests of their own package (rust.mjs); any other counts as code of the product.
  * → { checks: [{ id, why: [reason], …what it runs }], open: [text], left: [text], note? }
  */
-export function select(mode, changes, tests) {
+export function select(mode, changes, tests, alone = new Set()) {
   const checks = new Map(), open = new Set(), left = new Set();
   const add = (id, why, more = {}) => {
     const c = checks.get(id) ?? { id, why: [] };
@@ -155,7 +156,8 @@ export function select(mode, changes, tests) {
   if (mode === "full") full("full: everything CI demands");
 
   for (const { path: f, deleted } of changes) {
-    if (WIRE.test(f) || BENCH.test(f)) open.add(`tools/sync-bench: ${f} changed; the bench is started by hand (Linux and root, or WSL; ip, sshd): tools/sync-bench/README.md`);
+    const lone = !deleted && alone.has(f);
+    if (!lone && (WIRE.test(f) || BENCH.test(f))) open.add(`tools/sync-bench: ${f} changed; the bench is started by hand (Linux and root, or WSL; ip, sshd): tools/sync-bench/README.md`);
     if (/^server\/(src|build\.rs)\b/.test(f)) open.add("the tests inside server/src do not build in this fork and are run by nobody; they need Linux and Zig (docs/testing.md)");
     if (/^server\/crates\/ghostty-vt\//.test(f)) open.add("the tests of server/crates/ghostty-vt are run by nobody, only cargo check; they need Zig (docs/testing.md)");
     if (/^server\/src\/integration\/assets\/.*\.test\.ts$/.test(f)) open.add(`${f} is run by nobody`);
@@ -197,18 +199,19 @@ export function select(mode, changes, tests) {
         else if (!f.startsWith("src/components/")) add("ui", `${f}: whatever imports it`, { related: [f] });
       }
     }
-    if (WIRE.test(f)) {
+    if (WIRE.test(f) && !lone) {
       if (fast) left.add("the other side of the node protocol: standard");
       else { ui(WIRE_TESTS.filter((t) => tests.includes(t)), `${f}: node protocol`); for (const p of ["deck-agent", "tauri", "server", "bench"]) cargo(p, `${f}: node protocol`); }
     }
-    if (TASKS.test(f)) {
+    if (TASKS.test(f) && !lone) {
       if (fast) left.add("server test: standard");
       else add("server test", `${f}: tasks change hands through it`);
     }
-    const packages = packagesOf(f);
+    const reached = packagesOf(f), packages = lone ? reached.slice(0, 1) : reached;
     if (packages.length) {
       known = true;
-      if (!fast) for (const p of packages) cargo(p, p === packages[0] ? f : `${f}: ${p} is built with it`);
+      if (lone && reached.length > 1) left.add(`${reached.slice(1).join(", ")}: ${f} is a test module of ${reached[0]}, they are built without it`);
+      if (!fast) for (const p of packages) cargo(p, p !== packages[0] ? `${f}: ${p} is built with it` : `${f}: ${lone ? "a test module of this package" : "its own package"}`);
       else {
         const [own, ...more] = packages;
         if (own === "server" || own === "bench") add(`${own} check`, f);
