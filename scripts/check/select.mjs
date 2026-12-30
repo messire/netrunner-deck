@@ -99,15 +99,17 @@ const SCREENS = [
   [/^QuickHacks\b/, ["quickhack-steps"], /^quickhacks-/],
   [/^TabBar\b/, ["new-tab", "tab-strip"], /^(tabbar|deck-terminal|hover-vtab)/],
 ];
+/** What decides for a component without drawing: its screens show whether it still does. */
+const BEHIND = { "src/delivery.ts": "ChatView", "src/vault.ts": "Secrets", "src/accountStore.ts": "Sidebar" };
 /** The looks shared parts are shown in; the first one is the default and is compared in all scenarios, the others in LOOK_SAMPLE. */
 export const LOOKS = [null, { theme: "classic", mode: "light" }, { theme: "classic", mode: "dark" }, { theme: "zen", mode: "light" }, { theme: "zen", mode: "dark" }];
 export const LOOK_SAMPLE = ["deck-terminal-claude", "deck-chat-ask", "deck-chat-permission", "sidebar-wide", "sidebar-identities", "menu-workspace-confirm", "dialog-new-tab", "quickhacks-execute", "loadout-catalogue", "archives-expanded", "prefs-nodes", "prefs-ice"];
 
 /** Null when nothing the eye sees changed. `all`: a shared part, every scenario and every look. */
 export function screensOf(paths) {
-  const ui = paths.filter((f) => UI.test(f) && !isTest(f) || /^scripts\/visual\/.*\.mjs$/.test(f));
+  const ui = paths.filter((f) => (UI.test(f) || f in BEHIND) && !isTest(f) || /^scripts\/visual\/.*\.mjs$/.test(f));
   if (!ui.length) return null;
-  const rows = ui.map((f) => (f.startsWith("src/components/") ? SCREENS.find(([re]) => re.test(f.slice("src/components/".length))) : undefined));
+  const rows = ui.map((f) => { const part = BEHIND[f] ?? /^src\/components\/(.*)/.exec(f)?.[1]; return part && SCREENS.find(([re]) => re.test(part)); });
   if (rows.includes(undefined)) return { all: true, behaviour: null, scenarios: null, why: ui };
   return { all: false, behaviour: [...new Set(rows.flatMap((r) => r[1]))], scenarios: (name) => rows.some((r) => r[2].test(name)), why: ui };
 }

@@ -36,8 +36,12 @@ use crate::jobs::{Job, Jobs};
 use crate::pack;
 use crate::proc::{git_in, git_text};
 
+mod checkout;
 mod removal;
 mod sessions;
+
+use checkout::{harness_files, own_files, same_path};
+pub use checkout::{parse_worktrees, transferable, Worktree};
 
 pub use sessions::ON_SESSION;
 
@@ -291,98 +295,6 @@ fn transcript_cwd(path: &Path) -> Option<String> {
             .as_str()
             .map(str::to_string)
     })
-}
-
-// ---- git ----------------------------------------------------------------------------
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct Worktree {
-    pub path: String,
-    pub branch: Option<String>,
-    /// Its commit; `None` before the first one.
-    pub head: Option<String>,
-    /// The main entry of a bare repository: git's own folder, no checkout.
-    pub bare: bool,
-}
-
-/// `git worktree list --porcelain`: the main checkout first.
-pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
-    let mut out = Vec::new();
-    for block in porcelain.split("\n\n") {
-        let mut path = None;
-        let mut branch = None;
-        let mut head = None;
-        let mut bare = false;
-        for line in block.lines() {
-            if let Some(p) = line.strip_prefix("worktree ") {
-                path = Some(p.to_string());
-            } else if let Some(b) = line.strip_prefix("branch ") {
-                branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
-            } else if let Some(h) = line.strip_prefix("HEAD ") {
-                head = h.bytes().any(|b| b != b'0').then(|| h.to_string());
-            } else if line == "bare" {
-                bare = true;
-            }
-        }
-        if let Some(path) = path {
-            out.push(Worktree {
-                path,
-                branch,
-                head,
-                bare,
-            });
-        }
-    }
-    out
-}
-
-/// The worktrees a transfer takes: on a branch, still on disk and not a
-/// scratch checkout under the temp dir (an agent's throwaway worktree that
-/// no session shows) unless the repository itself lives there. The others
-/// are left out and named in the second list.
-pub fn transferable(
-    list: Vec<Worktree>,
-    main: &str,
-    temp: &Path,
-    exists: impl Fn(&str) -> bool,
-) -> (Vec<Worktree>, Vec<String>) {
-    let temp = temp.to_string_lossy().replace('\\', "/").to_lowercase();
-    let temp = temp.trim_end_matches('/');
-    let in_temp = |p: &str| {
-        let p = p.replace('\\', "/").to_lowercase();
-        !temp.is_empty() && (p == temp || p.starts_with(&format!("{temp}/")))
-    };
-    let scratch = |p: &str| in_temp(p) && !in_temp(main);
-    let mut keep = Vec::new();
-    let mut skipped = Vec::new();
-    for wt in list {
-        if wt.branch.is_some() && exists(&wt.path) && !scratch(&wt.path) {
-            keep.push(wt);
-        } else {
-            skipped.push(wt.path);
-        }
-    }
-    (keep, skipped)
-}
-
-fn same_path(a: &str, b: &str) -> bool {
-    let norm = |s: &str| {
-        let s = s.trim_start_matches(r"\\?\").replace('\\', "/");
-        let s = s.trim_end_matches('/').to_string();
-        if cfg!(windows) {
-            s.to_lowercase()
-        } else {
-            s
-        }
-    };
-    norm(a) == norm(b)
-}
-
-fn nul_list(out: &[u8]) -> Vec<String> {
-    out.split(|b| *b == 0)
-        .filter(|s| !s.is_empty())
-        .map(|s| String::from_utf8_lossy(s).into_owned())
-        .collect()
 }
 
 // ---- the service ------------------------------------------------------------------------
@@ -780,36 +692,6 @@ fn copy_tree(from: &Path, to: &Path) -> crate::Result<()> {
         std::fs::copy(&path, &dest).map_err(io_err(dest.display()))?;
     }
     Ok(())
-}
-
-/// What git would lose with the folder, ignored files aside: the untracked
-/// ones, before a first commit also the staged ones.
-fn own_files(dir: &Path, has_commits: bool) -> crate::Result<Vec<String>> {
-    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
-    if !has_commits {
-        args.push("--cached");
-    }
-    Ok(nul_list(&git_in(dir, &args)?.stdout))
-}
-
-/// The repository's own harness where it is ignored: it comes along even so.
-fn harness_files(dir: &Path) -> Vec<String> {
-    git_in(
-        dir,
-        &[
-            "ls-files",
-            "--others",
-            "--ignored",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".claude",
-            "CLAUDE.md",
-            "CLAUDE.local.md",
-        ],
-    )
-    .map(|o| nul_list(&o.stdout))
-    .unwrap_or_default()
 }
 
 /// Of a move: what its source is known by on the target ([`not_onto_itself`]).

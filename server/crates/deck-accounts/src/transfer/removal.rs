@@ -17,11 +17,12 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use super::sessions::last_row;
-use super::{
-    find_transcript, harness_files, io_err, looks_like_session_id, nul_list, own_files,
-    parse_worktrees, remove_any, same_path, text, transferable, Places, Worktree,
+use super::checkout::{
+    first_lfs_file, gits_own, harness_files, only_staged, own_files, own_submodules,
+    parse_worktrees, same_path, transferable, uncommitted, unseen_edits, Worktree,
 };
+use super::sessions::last_row;
+use super::{find_transcript, looks_like_session_id, remove_any, text, Places};
 use crate::jobs::Job;
 use crate::pack;
 use crate::proc::{git_in, git_text};
@@ -224,45 +225,29 @@ impl Leaving {
     /// What would be deleted although no pack carries it, in the user's words.
     /// Ignored files are not looked at: the dialog says that they go.
     fn left_out(&self) -> crate::Result<Vec<String>> {
-        let mut out = Vec::new();
-        if self.whole {
-            if git_in(self.main(), &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok() {
-                out.push("stashed changes (git stash)".to_string());
-            }
-            // Also of branches that are checked out nowhere.
-            let lfs = ["rev-parse", "--git-path", "lfs/objects"];
-            let lfs = self.main().join(git_text(self.main(), &lfs)?);
-            if std::fs::read_dir(lfs).is_ok_and(|mut d| d.next().is_some()) {
-                out.push(format!("the Git LFS files of {}", self.main));
-            }
-            let unborn = self.all.first();
-            let unborn = unborn.is_some_and(|w| w.head.is_none() && !w.bare);
-            if unborn && !git_text(self.main(), &["for-each-ref", "--count=1"])?.is_empty() {
-                out.push(format!(
-                    "the history ({} is on a branch without a commit)",
-                    self.main
-                ));
-            }
-        }
+        let mut out = if self.whole {
+            self.left_out_of_the_repository()?
+        } else {
+            Vec::new()
+        };
         for inside in self.all.iter().filter(|a| !self.gone.contains(a)) {
             let at = Path::new(&inside.path);
             if self.gone.iter().any(|g| at.starts_with(&g.path)) {
                 out.push(format!("the worktree {}", inside.path));
             }
         }
-        let (_, skipped) =
-            transferable(self.gone.clone(), &self.main, &std::env::temp_dir(), |p| {
-                Path::new(p).is_dir()
-            });
+        let on_disk = |p: &str| Path::new(p).is_dir();
+        let temp = std::env::temp_dir();
+        let (_, skipped) = transferable(self.gone.clone(), &self.main, &temp, on_disk);
         for wt in &self.gone {
-            let dir = Path::new(&wt.path);
-            let skipped = skipped.contains(&wt.path);
-            if let (true, Some(head)) = (skipped, &wt.head) {
+            let packed = !skipped.contains(&wt.path);
+            if let (false, Some(head)) = (packed, &wt.head) {
                 let kept = ["for-each-ref", "--count=1", "--contains", head];
                 if git_text(self.main(), &kept)?.is_empty() {
                     out.push(format!("commits on no branch in {}", wt.path));
                 }
             }
+            let dir = Path::new(&wt.path);
             if !dir.is_dir() {
                 continue;
             }
@@ -276,56 +261,94 @@ impl Leaving {
                 }
                 continue;
             }
-            let mut files = own_files(dir, wt.head.is_some())?;
-            if !skipped {
-                files.extend(harness_files(dir));
-            }
-            // A worktree inside another one is looked at by itself.
-            files.retain(|f| !self.is_worktree(&dir.join(f)));
-            let staged = only_staged(dir)?;
-            // (Before a first commit the files are packed from disk.)
-            let unseen = match wt.head {
-                Some(_) => unseen_edits(dir)?,
-                None => Vec::new(),
-            };
-            if skipped {
-                let nothing = files.is_empty() && staged.is_empty() && unseen.is_empty();
-                if !nothing || !uncommitted(wt)?.is_empty() {
-                    out.push(format!("uncommitted changes in {}", wt.path));
-                }
-            } else {
-                for at in files.iter().map(|f| dir.join(f)).filter(|p| !p.is_file()) {
-                    let what = match at {
-                        ref p if p.is_symlink() => "link",
-                        ref p if p.is_dir() => "repository",
-                        _ => "file",
-                    };
-                    out.push(format!("the {what} {}", at.display()));
-                }
-                let at = |f: &String| dir.join(f).display().to_string();
-                out.extend(staged.iter().map(|f| {
-                    format!(
-                        "the staged version of {}, which differs from the file",
-                        at(f)
-                    )
-                }));
-                out.extend(unseen.iter().map(|f| {
-                    format!(
-                        "the edit of {} that git does not see (skip-worktree or assume-unchanged)",
-                        at(f)
-                    )
-                }));
-                // Of these a pack has the pointers alone.
-                let lfs = ["ls-files", "-z", "--", ":(attr:filter=lfs)"];
-                if let Some(first) = nul_list(&git_in(dir, &lfs)?.stdout).first() {
-                    out.push(format!("the Git LFS files of {} ({first})", wt.path));
-                }
+            if packed {
+                out.extend(self.left_out_of_a_packed(wt)?);
+            } else if self.has_work(wt)? {
+                out.push(format!("uncommitted changes in {}", wt.path));
             }
             if wt.head.is_some() {
                 out.extend(own_submodules(dir)?);
             }
         }
         out.dedup();
+        Ok(out)
+    }
+
+    /// What the repository itself has besides its refs, which a bundle carries.
+    fn left_out_of_the_repository(&self) -> crate::Result<Vec<String>> {
+        let mut out = Vec::new();
+        if git_in(self.main(), &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok() {
+            out.push("stashed changes (git stash)".to_string());
+        }
+        // Also of branches that are checked out nowhere.
+        let lfs = ["rev-parse", "--git-path", "lfs/objects"];
+        let lfs = self.main().join(git_text(self.main(), &lfs)?);
+        if std::fs::read_dir(lfs).is_ok_and(|mut d| d.next().is_some()) {
+            out.push(format!("the Git LFS files of {}", self.main));
+        }
+        let unborn = self.all.first();
+        let unborn = unborn.is_some_and(|w| w.head.is_none() && !w.bare);
+        if unborn && !git_text(self.main(), &["for-each-ref", "--count=1"])?.is_empty() {
+            out.push(format!(
+                "the history ({} is on a branch without a commit)",
+                self.main
+            ));
+        }
+        Ok(out)
+    }
+
+    /// Files of a worktree that its commit does not have, without the worktrees
+    /// inside it: each of those is looked at by itself.
+    fn not_inner(&self, dir: &Path, mut files: Vec<String>) -> Vec<String> {
+        files.retain(|f| !self.is_worktree(&dir.join(f)));
+        files
+    }
+
+    /// Whether a worktree that no pack takes has anything but its commit.
+    fn has_work(&self, wt: &Worktree) -> crate::Result<bool> {
+        let dir = Path::new(&wt.path);
+        let own = self.not_inner(dir, own_files(dir, wt.head.is_some())?);
+        Ok(!own.is_empty()
+            || !only_staged(dir)?.is_empty()
+            || (wt.head.is_some() && !unseen_edits(dir)?.is_empty())
+            || !uncommitted(wt)?.is_empty())
+    }
+
+    /// Of a worktree that travels, what its patch and its files do not show.
+    fn left_out_of_a_packed(&self, wt: &Worktree) -> crate::Result<Vec<String>> {
+        let dir = Path::new(&wt.path);
+        let at = |f: &String| dir.join(f).display().to_string();
+        let mut files = own_files(dir, wt.head.is_some())?;
+        files.extend(harness_files(dir));
+        let mut out = Vec::new();
+        for f in self.not_inner(dir, files) {
+            let path = dir.join(&f);
+            let what = match path {
+                ref p if p.is_file() => continue,
+                ref p if p.is_symlink() => "link",
+                ref p if p.is_dir() => "repository",
+                _ => "file",
+            };
+            out.push(format!("the {what} {}", at(&f)));
+        }
+        out.extend(only_staged(dir)?.iter().map(|f| {
+            format!(
+                "the staged version of {}, which differs from the file",
+                at(f)
+            )
+        }));
+        // (Before a first commit the files are packed from disk.)
+        if wt.head.is_some() {
+            out.extend(unseen_edits(dir)?.iter().map(|f| {
+                format!(
+                    "the edit of {} that git does not see (skip-worktree or assume-unchanged)",
+                    at(f)
+                )
+            }));
+        }
+        if let Some(first) = first_lfs_file(dir)? {
+            out.push(format!("the Git LFS files of {} ({first})", wt.path));
+        }
         Ok(out)
     }
 
@@ -376,137 +399,6 @@ impl Leaving {
         }
         Ok(json!({ "refs": refs, "worktrees": worktrees }))
     }
-}
-
-/// What git itself keeps at the top of its folder.
-fn gits_own(name: &str) -> bool {
-    let known = [
-        "branches",
-        "config",
-        "config.worktree",
-        "description",
-        "gc.log",
-        "gc.pid",
-        "hooks",
-        "index",
-        "info",
-        "lfs",
-        "logs",
-        "modules",
-        "objects",
-        "packed-refs",
-        "refs",
-        "reftable",
-        "rr-cache",
-        "shallow",
-        "worktrees",
-    ];
-    known.contains(&name) || name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
-}
-
-/// `git diff --binary HEAD` of a worktree.
-fn uncommitted(wt: &Worktree) -> crate::Result<Vec<u8>> {
-    if wt.head.is_none() {
-        return Ok(Vec::new());
-    }
-    Ok(git_in(Path::new(&wt.path), &["diff", "--binary", "HEAD"])?.stdout)
-}
-
-/// Files whose staged content is neither in the last commit nor on disk.
-/// (Of an unfinished merge the sides are in their commits.)
-fn only_staged(dir: &Path) -> crate::Result<Vec<String>> {
-    let names = |more: &[&str]| -> crate::Result<Vec<String>> {
-        let diff = [
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "--ignore-submodules=all",
-            "-z",
-        ];
-        Ok(nul_list(&git_in(dir, &[&diff[..], more].concat())?.stdout))
-    };
-    let staged = names(&["--cached", "--diff-filter=du"])?;
-    if staged.is_empty() {
-        return Ok(staged);
-    }
-    let on_disk = names(&[])?;
-    Ok(staged.into_iter().filter(|f| on_disk.contains(f)).collect())
-}
-
-/// Edited files that no `git diff` shows: they are flagged as skip-worktree or
-/// assume-unchanged. One that is not on disk (a sparse checkout) has no edit.
-fn unseen_edits(dir: &Path) -> crate::Result<Vec<String>> {
-    let mut out = Vec::new();
-    // `<tag> <mode> <id> <stage>\t<path>`; a small letter: assume-unchanged.
-    for line in nul_list(&git_in(dir, &["ls-files", "-v", "-s", "-z"])?.stdout) {
-        if !line.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase()) {
-            continue;
-        }
-        let Some((entry, path)) = line.split_once('\t') else {
-            continue;
-        };
-        let entry: Vec<&str> = entry.split(' ').collect();
-        let (Some(mode), Some(id)) = (entry.get(1), entry.get(2)) else {
-            continue;
-        };
-        let at = dir.join(path);
-        let same = match std::fs::symlink_metadata(&at) {
-            Err(_) => true,
-            Ok(m) if m.is_dir() => *mode == "160000",
-            Ok(m) if m.is_symlink() => {
-                let link = std::fs::read_link(&at).map_err(io_err(at.display()))?;
-                *mode == "120000"
-                    && git_in(dir, &["cat-file", "blob", id])?.stdout
-                        == link.to_string_lossy().as_bytes()
-            }
-            // With the filters of this path, as git would add it.
-            Ok(_) => git_text(dir, &["hash-object", "--", path])? == *id,
-        };
-        if !same {
-            out.push(path.to_string());
-        }
-    }
-    Ok(out)
-}
-
-/// Submodules with something only they have: a change, a commit that no
-/// remote has, a stash. A clean one is fetched again on the target.
-fn own_submodules(dir: &Path) -> crate::Result<Vec<String>> {
-    let staged = nul_list(&git_in(dir, &["ls-files", "--stage", "-z"])?.stdout);
-    let mut out = Vec::new();
-    for line in staged.iter().filter(|l| l.starts_with("160000 ")) {
-        let Some((_, path)) = line.split_once('\t') else {
-            continue;
-        };
-        let sub = dir.join(path);
-        if !sub.join(".git").exists() {
-            continue;
-        }
-        let diff = [
-            "diff",
-            "--name-only",
-            "--ignore-submodules=none",
-            "HEAD",
-            "--",
-        ];
-        let changed = !git_text(dir, &[&diff[..], &[path]].concat())?.is_empty();
-        let unsent = [
-            "rev-list",
-            "-n1",
-            "HEAD",
-            "--branches",
-            "--not",
-            "--remotes",
-        ];
-        if changed
-            || !unseen_edits(&sub)?.is_empty()
-            || !git_text(&sub, &unsent)?.is_empty()
-            || git_in(&sub, &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok()
-        {
-            out.push(format!("the submodule {}", sub.display()));
-        }
-    }
-    Ok(out)
 }
 
 /// The first few of `names`, and how many more.
