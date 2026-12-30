@@ -9,23 +9,32 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use super::fold::{text, Kind};
 use super::run::{backoff, Watchdog};
 use super::{lock, not_here, Leash, Node, Way};
+use crate::herdr::HerdrError;
 
 /// `{gen, n, server, pane_id, older, lines}`: lines of `deck.agent.chat`, or
 /// with `older` of `deck.agent.subscribe`; and of Deck's own
-/// `deck.chat.link {error}` when the stream broke (it is opened again) and
-/// `deck.chat.closed {}` when it is over.
+/// `deck.chat.link {error}` when the stream broke (it is opened again),
+/// `deck.chat.absent {}` when the server answers but the chat's host is not
+/// there yet (asked again too) and `deck.chat.closed {}` when it is over.
 pub const EVENT: &str = "deck://chat";
 
 /// Lines that wait for the webview.
 const MOST_BYTES: usize = 256 * 1024;
 const LONGEST_PAUSE: Duration = Duration::from_secs(10);
+/// While it waits to try again: how often it looks whether the node is back.
+const LOOK: Duration = Duration::from_millis(100);
+
+/// The server's `agent_not_found`; the code does not come through [`HerdrError`].
+fn is_absent(err: &HerdrError) -> bool {
+    matches!(err, HerdrError::Api { message, .. } if message.contains("no headless agent"))
+}
 
 /// The one that is open.
 #[derive(Default)]
@@ -222,6 +231,7 @@ impl Chat {
         let mut tries = 0;
         while let Some(cancel) = self.leash.next() {
             let older = has_none || self.node.way() == Way::Older;
+            let was_there = self.node.answers();
             if older != was_older {
                 cursor = Cursor::default();
                 was_older = older;
@@ -264,17 +274,22 @@ impl Chat {
                 self.push(json!({ "event": "deck.chat.closed", "data": {} }), older);
                 return;
             }
+            let absent = result.as_ref().is_err_and(is_absent);
             let error = match result {
                 _ if dog.as_ref().is_some_and(Watchdog::fired) => "the server says nothing".into(),
                 Ok(()) => "the stream ended".into(),
                 Err(err) => err.to_string(),
             };
-            let link = json!({ "event": "deck.chat.link", "data": { "error": error } });
-            if !self.push(link, older) {
+            let line = if absent {
+                json!({ "event": "deck.chat.absent", "data": {} })
+            } else {
+                json!({ "event": "deck.chat.link", "data": { "error": error } })
+            };
+            if !self.push(line, older) {
                 return;
             }
-            self.pause(backoff(tries).min(LONGEST_PAUSE));
-            tries += 1;
+            let back = self.pause(backoff(tries).min(LONGEST_PAUSE), was_there);
+            tries = if back { 0 } else { tries + 1 };
         }
     }
 
@@ -284,11 +299,29 @@ impl Chat {
         state.fold.live() && !state.fold.tree().contains_key(&pane)
     }
 
-    fn pause(&self, timeout: Duration) {
-        let pending = lock(&self.pending);
-        let _ = self
-            .changed
-            .wait_timeout_while(pending, timeout, |p| !p.over);
+    /// Waits for at most `timeout`; `true`: the node was gone and is back, so
+    /// that the break is not shown for longer than it lasts. `there`: whether
+    /// the node was there when the stream that broke was opened.
+    fn pause(&self, timeout: Duration, mut there: bool) -> bool {
+        let until = Instant::now() + timeout;
+        let mut pending = lock(&self.pending);
+        while !pending.over {
+            let now = self.node.answers();
+            if now && !there {
+                return true;
+            }
+            there = now;
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            pending = self
+                .changed
+                .wait_timeout(pending, left.min(LOOK))
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+        false
     }
 }
 

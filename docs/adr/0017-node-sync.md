@@ -163,7 +163,8 @@ One more stream, for the pane shown: `{pane_id, epoch?, after_seq?}` → `{proto
 The snapshot is the turn so far with its host `epoch` and `seq`; with `resumed` only what came after `after_seq`, and what Deck has stays. The events
 are those that the chat draws, stripped to what it draws (no tool inputs, pictures, thinking text or directories). A new snapshot comes when another
 host took the pane, and when the bounded queue (256 KB) overflows: it is dropped then. The stream ends when the pane is closed. A pane without an
-agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen. History comes from the
+agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen, and does not call it a lost link:
+the server answered. A stream that broke is opened again at once when the node is back, so the break is not shown for longer than it lasts. History comes from the
 transcript: Deck opens the stream first, then reads the page; what the page already has is dropped by message id, so nothing falls between them.
 
 An answer that ends while the stream is broken is in no snapshot any more, only in the transcript. Two things lead to a read of it, and neither is a

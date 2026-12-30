@@ -1234,11 +1234,50 @@ fn a_chat_the_server_does_not_know_yet_is_tried_again() {
     let _node = deck.connected();
     let chats = Chats::default();
     chats.open(deck.node.clone(), "w1:p1");
-    let error = json!({ "code": "agent_not_found", "message": "no agent in w1:p1" });
+    let error = json!({ "code": "agent_not_found", "message": "no headless agent in pane w1:p1" });
     let first = deck.server.stream_of("deck.agent.chat");
     first.say(json!({ "id": "c", "error": error }));
     let stream = deck.server.stream_of("deck.agent.chat");
     assert_eq!(stream.params["after_seq"], Value::Null);
+    // The server answered: that is no lost link.
+    let told = deck.page.events(chat::EVENT);
+    let events: Vec<_> = told
+        .iter()
+        .flat_map(|e| e["lines"].as_array().unwrap())
+        .collect();
+    assert_eq!(
+        events,
+        [&json!({ "event": "deck.chat.absent", "data": {} })]
+    );
+}
+
+/// A break is shown until the chat's stream is back: not for the rest of a long pause.
+#[test]
+fn a_chat_is_opened_again_as_soon_as_its_node_is_back() {
+    let temp = Temp::new("back");
+    let deck = deck(&temp);
+    let node = deck.connected();
+    let chats = Chats::default();
+    chats.open(deck.node.clone(), "w1:p1");
+    let stream = deck.server.stream_of("deck.agent.chat");
+    stream.say(snapshot("h", 4));
+    until("the first chat", || deck.page.events(chat::EVENT).pop());
+    drop(node);
+    drop(stream);
+    until("the break", || (deck.stage() != "live").then_some(()));
+    // The server is away for so many tries that the next pause is up to 10 s.
+    for _ in 0..6 {
+        drop(deck.server.stream_of("deck.agent.chat"));
+    }
+    let _node = deck.continued();
+    let back = Instant::now();
+    let stream = deck.server.stream_of("deck.agent.chat");
+    assert!(
+        back.elapsed() < Duration::from_secs(1),
+        "{:?}",
+        back.elapsed()
+    );
+    assert_eq!(stream.params["after_seq"], 4);
 }
 
 // ---- commands ---------------------------------------------------------------------------
