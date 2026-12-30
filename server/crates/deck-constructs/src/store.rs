@@ -22,6 +22,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::ledger::sync_dir;
 use crate::runs::RunRef;
 use crate::spec::Spec;
 
@@ -247,11 +248,32 @@ pub enum Taken {
     Full,
 }
 
-/// Writes `text` so that a crash leaves the old file or the new one.
+/// Makes a folder and those above it that are missing, each on disk in the one
+/// that holds it.
+pub(crate) fn make_dirs(dir: &Path) -> std::io::Result<()> {
+    if dir.as_os_str().is_empty() || dir.is_dir() {
+        return Ok(());
+    }
+    if let Some(above) = dir.parent() {
+        make_dirs(above)?;
+    }
+    match std::fs::create_dir(dir) {
+        // Another one was faster.
+        Err(_) if dir.is_dir() => {}
+        made => made?,
+    }
+    match dir.parent() {
+        Some(above) if !above.as_os_str().is_empty() => sync_dir(above),
+        _ => Ok(()),
+    }
+}
+
+/// Writes `text` so that a crash leaves the old file or the new one, and a
+/// power cut after it the new one. An error: it may be either.
 pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     let err = |e: std::io::Error| format!("{}: {e}", path.display());
     if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir).map_err(err)?;
+        make_dirs(dir).map_err(err)?;
     }
     let tmp = path.with_extension("tmp");
     let mut f = std::fs::File::create(&tmp).map_err(err)?;
@@ -259,6 +281,9 @@ pub fn write_whole(path: &Path, text: &str) -> Result<(), String> {
     f.sync_all().map_err(err)?;
     drop(f);
     std::fs::rename(&tmp, path).map_err(err)?;
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        sync_dir(dir).map_err(err)?;
+    }
     wrote(path);
     Ok(())
 }
@@ -284,6 +309,20 @@ pub(crate) fn wrote(path: &Path) {
 pub(crate) type OnWrite = std::sync::Arc<dyn Fn() + Send + Sync>;
 #[cfg(test)]
 pub(crate) static WROTE: std::sync::Mutex<Vec<(PathBuf, OnWrite)>> =
+    std::sync::Mutex::new(Vec::new());
+
+/// A folder is about to be synced. A test sees it, and can let it fail.
+#[cfg(test)]
+pub(crate) fn syncs(dir: &Path) -> std::io::Result<()> {
+    let all = SYNCS.lock().unwrap().clone();
+    let mut on = all.iter().filter(|(root, _)| dir.starts_with(root));
+    on.try_for_each(|(_, f)| f(dir))
+}
+
+#[cfg(test)]
+pub(crate) type OnSync = std::sync::Arc<dyn Fn(&Path) -> std::io::Result<()> + Send + Sync>;
+#[cfg(test)]
+pub(crate) static SYNCS: std::sync::Mutex<Vec<(PathBuf, OnSync)>> =
     std::sync::Mutex::new(Vec::new());
 
 fn read<T: for<'a> Deserialize<'a>>(path: &Path) -> Result<T, String> {
@@ -321,6 +360,8 @@ impl<T: Default + Serialize + for<'a> Deserialize<'a>> Kept<T> {
     pub fn save(&mut self) -> Result<(), String> {
         let text = json(&self.value);
         if text != self.on_disk {
+            // Until it is there nobody knows what is: the next one writes.
+            self.on_disk.clear();
             write_whole(&self.path, &text)?;
             self.on_disk = text;
         }
@@ -407,7 +448,7 @@ impl Bot {
             history: VecDeque::new(),
         };
         bot.write_version(bot.meta.version, &bot.spec, files)?;
-        std::fs::create_dir_all(bot.data()).map_err(|e| e.to_string())?;
+        make_dirs(&bot.data()).map_err(|e| e.to_string())?;
         bot.save_state()?;
         // Last: a folder without it is not a bot.
         bot.save_meta()?;
@@ -480,7 +521,7 @@ impl Bot {
             _ => {}
         }
         let package = self.package(version);
-        std::fs::create_dir_all(&package).map_err(|e| e.to_string())?;
+        make_dirs(&package).map_err(|e| e.to_string())?;
         for (name, text) in files {
             write_whole(&package.join(name), text)?;
             #[cfg(unix)]

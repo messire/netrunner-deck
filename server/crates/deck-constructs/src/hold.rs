@@ -32,7 +32,7 @@ use crate::store::Bot;
 mod call;
 mod tasks;
 pub(crate) use call::Key;
-use call::{effective, has_secret, line, same_deed, sync_folder, write_private};
+use call::{effective, has_secret, line, same_deed, write_private};
 
 pub use tasks::{TaskBook, Untold, FOLDER as TASK_HOLDS};
 
@@ -448,10 +448,7 @@ fn held(engine: &Engine, run: &RunRef, call: &Call, late: bool) -> Verdict {
                 h.spend(by, call.pane.is_some(), now);
                 let record = h.record(&live.bot, now, None);
                 // First on disk, then through: whatever breaks, once at most.
-                let kept = live.holds.save().and_then(|()| {
-                    sync_folder(&live.bot.dir.join(FILE)).map_err(|e| e.to_string())
-                });
-                if let Err(e) = kept {
+                if let Err(e) = live.holds.save() {
                     eprintln!("{}: {e}", was.id);
                     live.holds.holds[i] = was;
                     return refuse("The user allowed it, but this could not be written down, so it did not run. Try the same call again in a minute.");

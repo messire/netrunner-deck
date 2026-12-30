@@ -72,18 +72,8 @@ pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     f.sync_all()?;
     drop(f);
     std::fs::rename(&tmp, path)?;
-    sync_folder(path)
-}
-
-/// After a renaming: a power cut must not bring the old file back.
-pub(crate) fn sync_folder(path: &Path) -> std::io::Result<()> {
-    #[cfg(unix)]
-    if let Some(dir) = path.parent() {
-        std::fs::File::open(dir)?.sync_all()?;
-    }
-    #[cfg(not(unix))]
-    let _ = path;
-    Ok(())
+    // A power cut must not bring the old file back.
+    path.parent().map_or(Ok(()), crate::ledger::sync_dir)
 }
 
 /// RFC 2104 over SHA-256.

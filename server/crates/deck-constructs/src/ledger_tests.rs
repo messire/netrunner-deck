@@ -827,8 +827,9 @@ fn copy_dir(from: &Path, to: &Path) {
         let to = to.join(e.file_name());
         if e.path().is_dir() {
             copy_dir(&e.path(), &to);
-        } else {
-            std::fs::copy(e.path(), to).unwrap();
+        } else if let Err(err) = std::fs::copy(e.path(), to) {
+            // The engine renamed it into its place meanwhile.
+            assert_eq!(err.kind(), std::io::ErrorKind::NotFound, "{err}");
         }
     }
 }

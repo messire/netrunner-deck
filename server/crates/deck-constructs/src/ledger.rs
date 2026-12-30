@@ -305,6 +305,8 @@ pub fn private(path: &Path, mode: u32) -> std::io::Result<()> {
 
 /// A new name of a file is on disk only once its folder is.
 pub fn sync_dir(dir: &Path) -> std::io::Result<()> {
+    #[cfg(test)]
+    crate::store::syncs(dir)?;
     #[cfg(unix)]
     File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]

@@ -1,6 +1,7 @@
 //! The engine with a clock and programs of the test's own.
 
 use super::*;
+use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
 #[path = "hold_tests.rs"]
@@ -1096,6 +1097,48 @@ fn a_second_server_and_another_owner_see_nothing() {
 }
 
 #[test]
+fn a_moved_bot_is_taken_only_when_its_data_is_on_disk() {
+    let (a, b) = (node(), node());
+    let id = a.started(spec());
+    let data = a.e().read(&id, Bot::data).unwrap();
+    std::fs::create_dir_all(data.join("deep/er")).unwrap();
+    std::fs::write(data.join("deep/er/seen.txt"), "seen").unwrap();
+    let pack = a.call("files", json!({ "id": id }));
+    b.call(
+        "receive",
+        json!({ "id": id, "spec": pack["spec"], "files": pack["files"] }),
+    );
+    a.call("leave", json!({ "id": id, "to": "b" }));
+    let mut state = a.call("handover", json!({ "id": id }));
+    state["id"] = json!(id);
+
+    let there = b.e().read(&id, Bot::data).unwrap();
+    let file = there.join("deep/er/seen.txt");
+    let (whole, last) = (file.clone(), there.join("deep/er"));
+    let syncs = on_sync(&there, move |dir| {
+        if dir == last && whole.is_file() {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
+        Ok(())
+    });
+    assert_eq!(b.refused("accept", state.clone()), "internal_error");
+    drop(syncs);
+
+    let synced = Arc::new(Mutex::new(Vec::new()));
+    let (all, bot) = (synced.clone(), there.parent().unwrap().to_path_buf());
+    let _syncs = on_sync(&bot.clone(), move |dir| {
+        all.lock().unwrap().push(dir.to_path_buf());
+        Ok(())
+    });
+    b.call("accept", state);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "seen");
+    let synced = synced.lock().unwrap();
+    for dir in ["", "data", "data/deep", "data/deep/er"] {
+        assert!(synced.contains(&bot.join(dir)), "{dir}: {synced:?}");
+    }
+}
+
+#[test]
 fn a_moved_bot_goes_on_there_and_never_runs_on_both() {
     let (a, b) = (node(), node());
     a.prints("check", vec![pr("a"), json!({ "cursor": 1 })], End::Exit(0));
@@ -1334,6 +1377,68 @@ fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
         n.refused("event", json!({ "id": id, "event": { "key": "x" } })),
         "invalid_params"
     );
+}
+
+/// Hears of every folder below `root` that is synced, until it is dropped.
+struct Syncs(PathBuf);
+impl Drop for Syncs {
+    fn drop(&mut self) {
+        SYNCS.lock().unwrap().retain(|(p, _)| *p != self.0);
+    }
+}
+fn on_sync(root: &Path, f: impl Fn(&Path) -> std::io::Result<()> + Send + Sync + 'static) -> Syncs {
+    let f: OnSync = Arc::new(f);
+    SYNCS.lock().unwrap().push((root.to_path_buf(), f));
+    Syncs(root.to_path_buf())
+}
+
+#[test]
+fn nothing_is_written_outside_before_its_folder_is_on_disk() {
+    let n = node();
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    let id = n.started(s);
+    n.prints("check", vec![pr("a")], End::Exit(0));
+    let dir = n.e().read(&id, |b| b.dir.clone()).unwrap();
+    let broken = Arc::new(AtomicBool::new(true));
+    // The disk gives up just when `acting` was renamed into its place.
+    let (state, fails) = (dir.join("state.json"), broken.clone());
+    let acting = move || std::fs::read_to_string(&state).is_ok_and(|s| s.contains("\"acting\""));
+    let seen = Arc::new(AtomicBool::new(false));
+    let saw = seen.clone();
+    let _syncs = on_sync(&dir, move |_| {
+        if !acting() {
+            return Ok(());
+        }
+        saw.store(true, Ordering::Relaxed);
+        if fails.load(Ordering::Relaxed) {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
+        Ok(())
+    });
+    n.after(0, &id);
+    assert!(seen.load(Ordering::Relaxed), "synced after the renaming");
+    assert_eq!(n.ran("act"), 0);
+    broken.store(false, Ordering::Relaxed);
+    n.after(1, &id);
+    assert_eq!((n.ran("act"), n.get(&id)["pending"].as_u64()), (1, Some(0)));
+}
+
+#[test]
+fn a_part_that_could_not_be_synced_is_written_again() {
+    let dir = std::env::temp_dir().join(format!("deck-kept-{}", runs::random()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("part.json");
+    let mut kept: Kept<Vec<u32>> = Kept::load(path.clone()).unwrap();
+    let syncs = on_sync(&dir, |_| Err(std::io::Error::other("the disk is gone")));
+    kept.push(1);
+    kept.save().unwrap_err();
+    drop(syncs);
+    // Taken back: the file must not keep what nobody holds for true.
+    kept.clear();
+    kept.save().unwrap();
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 // ---- contract 2 and what came with it ----
