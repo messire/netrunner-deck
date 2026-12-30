@@ -2260,18 +2260,21 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn raw_input_corpus_fixture_extracts_whole_events() {
         let corpus = include_str!("../tests/fixtures/keyboard_protocol_corpus.tsv");
         assert_fixture_extracts_whole_events(corpus, false);
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn raw_input_macos_terminal_variants_fixture_extracts_whole_events() {
         let corpus = include_str!("../tests/fixtures/macos_terminal_variants.tsv");
         assert_fixture_extracts_whole_events(corpus, true);
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn raw_input_linux_terminal_variants_fixture_extracts_whole_events() {
         let corpus = include_str!("../tests/fixtures/linux_terminal_variants.tsv");

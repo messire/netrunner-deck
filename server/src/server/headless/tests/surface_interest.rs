@@ -2,14 +2,17 @@ use super::*;
 
 use std::sync::{Arc, Mutex};
 
+#[cfg(herdr_tree)] // needs the TUI client
 use crate::client::endpoint::{
     ClientEndpointId, ClientEndpointStatus, EndpointNegotiation, EndpointRegistry,
     EndpointTransport, ProfileId, SavedSshEndpoint,
 };
 
+#[cfg(herdr_tree)] // needs the TUI client
 #[derive(Clone)]
 struct CapturingEndpointTransport(Arc<Mutex<Vec<crate::protocol::ClientMessage>>>);
 
+#[cfg(herdr_tree)] // needs the TUI client
 impl EndpointTransport for CapturingEndpointTransport {
     fn send(&mut self, message: &crate::protocol::ClientMessage) -> std::io::Result<()> {
         self.0.lock().unwrap().push(message.clone());
@@ -17,6 +20,7 @@ impl EndpointTransport for CapturingEndpointTransport {
     }
 }
 
+#[cfg(herdr_tree)] // needs the TUI client
 fn lifecycle_negotiation() -> EndpointNegotiation {
     EndpointNegotiation::new(
         vec!["client_shell.surface.set".into()],
@@ -27,6 +31,7 @@ fn lifecycle_negotiation() -> EndpointNegotiation {
     )
 }
 
+#[cfg(herdr_tree)] // needs the TUI client
 fn lifecycle_resize() -> crate::protocol::ClientMessage {
     crate::protocol::ClientMessage::ClientShellResize {
         cell_width_px: 8,
@@ -464,6 +469,7 @@ async fn presentation_sync_epoch_replays_modes_and_title() {
     shutdown_test_runtimes(&mut server);
 }
 
+#[cfg(herdr_tree)] // needs the TUI client
 fn dispatch_lifecycle_messages(
     server: &mut HeadlessServer,
     client_id: u64,
@@ -500,6 +506,7 @@ fn dispatch_lifecycle_messages(
     }
 }
 
+#[cfg(herdr_tree)] // needs the TUI client
 /// A real two-server/client lifecycle harness. Both source-off and target-on traverse the
 /// production HeadlessServer endpoint request path; the client test only routes its emitted wire
 /// messages and never authors an acknowledgement, snapshot, or surface response.
