@@ -297,6 +297,8 @@ pub struct Worktree {
     pub branch: Option<String>,
     /// Its commit; `None` before the first one.
     pub head: Option<String>,
+    /// The main entry of a bare repository: git's own folder, no checkout.
+    pub bare: bool,
 }
 
 /// `git worktree list --porcelain`: the main checkout first.
@@ -306,6 +308,7 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
         let mut path = None;
         let mut branch = None;
         let mut head = None;
+        let mut bare = false;
         for line in block.lines() {
             if let Some(p) = line.strip_prefix("worktree ") {
                 path = Some(p.to_string());
@@ -313,10 +316,17 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
                 branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
             } else if let Some(h) = line.strip_prefix("HEAD ") {
                 head = h.bytes().any(|b| b != b'0').then(|| h.to_string());
+            } else if line == "bare" {
+                bare = true;
             }
         }
         if let Some(path) = path {
-            out.push(Worktree { path, branch, head });
+            out.push(Worktree {
+                path,
+                branch,
+                head,
+                bare,
+            });
         }
     }
     out
@@ -467,8 +477,8 @@ impl Transfer {
             let file = std::fs::File::create(&out).map_err(io_err("cannot create the pack"))?;
             let mut w = pack::Writer::new(std::io::BufWriter::new(file)).map_err(io_err("pack"))?;
             match kind.as_str() {
-                "repo" => export_repo(job, &places, &params, &mut w)?,
-                "harness" => export_harness(job, &places, &params, &mut w)?,
+                "repo" => export_repo(job, &places, &params, &out, &mut w)?,
+                "harness" => export_harness(job, &places, &params, &out, &mut w)?,
                 other => return Err(format!("unknown transfer kind {other}")),
             }
             let size = w.written();
@@ -798,12 +808,46 @@ fn harness_files(dir: &Path) -> Vec<String> {
     .unwrap_or_default()
 }
 
+/// Of a move: what its source is known by on the target ([`not_onto_itself`]).
+/// The pack lies there until the target has it all, and its name is random.
+fn moves_from(places: &Places, params: &Value, pack: &Path) -> Value {
+    if params.get("move").and_then(Value::as_bool) != Some(true) {
+        return Value::Null;
+    }
+    json!({
+        "pack": pack.to_string_lossy(),
+        "claude_home": places.claude_home.to_string_lossy(),
+    })
+}
+
+/// One machine can be there under two addresses. A move onto it would find
+/// everything in place and then delete it. A source that does not say where it
+/// is (an older one) is let through.
+fn not_onto_itself(places: &Places, manifest: &Value, target: Option<&Path>) -> crate::Result<()> {
+    let from = &manifest["moves_from"];
+    let path = |v: &Value| v.as_str().map(PathBuf::from);
+    if !path(&from["pack"]).is_some_and(|p| p.is_absolute() && p.is_file()) {
+        return Ok(());
+    }
+    let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let same = |a: Option<PathBuf>, b: &Path| {
+        a.is_some_and(|a| same_path(&real(&a).to_string_lossy(), &real(b).to_string_lossy()))
+    };
+    if same(path(&from["claude_home"]), &places.claude_home)
+        || target.is_some_and(|t| same(path(&manifest["source_root"]), t))
+    {
+        return Err("both addresses are the same machine or share a home folder: this move would delete what it just took. Nothing was changed".into());
+    }
+    Ok(())
+}
+
 // ---- repository export ---------------------------------------------------------------------
 
 fn export_repo<W: Write>(
     job: &Job,
     places: &Places,
     params: &Value,
+    pack: &Path,
     w: &mut pack::Writer<W>,
 ) -> crate::Result<()> {
     let repo = PathBuf::from(text(params, "repo")?);
@@ -838,6 +882,7 @@ fn export_repo<W: Write>(
                         .and_then(|k| k.branch.clone())
                         .or_else(|| w.get("branch")?.as_str().map(str::to_string)),
                     head: known.and_then(|k| k.head.clone()),
+                    bare: known.is_some_and(|k| k.bare),
                 })
             })
             .collect()
@@ -980,6 +1025,7 @@ fn export_repo<W: Write>(
         "worktrees": worktrees,
         "skipped": skipped,
         "sessions": sessions,
+        "moves_from": moves_from(places, params, pack),
     });
     w.add_bytes(MANIFEST, manifest.to_string().as_bytes())
         .map_err(io_err("pack"))?;
@@ -1040,6 +1086,7 @@ fn export_harness<W: Write>(
     job: &Job,
     places: &Places,
     params: &Value,
+    pack: &Path,
     w: &mut pack::Writer<W>,
 ) -> crate::Result<()> {
     let items = string_list(params, "items");
@@ -1057,9 +1104,12 @@ fn export_harness<W: Write>(
         .collect();
     w.add_bytes(
         MANIFEST,
-        json!({ "version": 1, "kind": "harness", "items": present })
-            .to_string()
-            .as_bytes(),
+        json!({
+            "version": 1, "kind": "harness", "items": present,
+            "moves_from": moves_from(places, params, pack),
+        })
+        .to_string()
+        .as_bytes(),
     )
     .map_err(io_err("pack"))?;
     // These arrive without what a link in them points to: a move keeps them here.
@@ -1127,6 +1177,7 @@ fn import_repo(
         free_folder(target)?;
     }
     let manifest = unpack(job, pack_path, staging)?;
+    not_onto_itself(places, &manifest, Some(target))?;
     let made_target = !target.exists();
     // Worktrees here, each before git makes it: also a half-made one goes.
     let mut made: Vec<PathBuf> = Vec::new();
@@ -1733,6 +1784,7 @@ fn import_harness(
     on_conflict: &str,
 ) -> crate::Result<()> {
     let manifest = unpack(job, pack_path, staging)?;
+    not_onto_itself(places, &manifest, None)?;
     let mut copied = Vec::new();
     let mut skipped = Vec::new();
     let mut renamed = Vec::new();
@@ -1851,7 +1903,14 @@ impl Leaving {
             if git_in(self.main(), &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok() {
                 out.push("stashed changes (git stash)".to_string());
             }
-            let unborn = self.all.first().is_some_and(|w| w.head.is_none());
+            // Also of branches that are checked out nowhere.
+            let lfs = ["rev-parse", "--git-path", "lfs/objects"];
+            let lfs = self.main().join(git_text(self.main(), &lfs)?);
+            if std::fs::read_dir(lfs).is_ok_and(|mut d| d.next().is_some()) {
+                out.push(format!("the Git LFS files of {}", self.main));
+            }
+            let unborn = self.all.first();
+            let unborn = unborn.is_some_and(|w| w.head.is_none() && !w.bare);
             if unborn && !git_text(self.main(), &["for-each-ref", "--count=1"])?.is_empty() {
                 out.push(format!(
                     "the history ({} is on a branch without a commit)",
@@ -1878,7 +1937,7 @@ impl Leaving {
                     out.push(format!("commits on no branch in {}", wt.path));
                 }
             }
-            if !dir.is_dir() {
+            if wt.bare || !dir.is_dir() {
                 continue;
             }
             let mut files = own_files(dir, wt.head.is_some())?;
@@ -1887,8 +1946,15 @@ impl Leaving {
             }
             // A worktree inside another one is looked at by itself.
             files.retain(|f| !self.is_worktree(&dir.join(f)));
+            let staged = only_staged(dir)?;
+            // (Before a first commit the files are packed from disk.)
+            let unseen = match wt.head {
+                Some(_) => unseen_edits(dir)?,
+                None => Vec::new(),
+            };
             if skipped {
-                if !files.is_empty() || !uncommitted(wt)?.is_empty() {
+                let nothing = files.is_empty() && staged.is_empty() && unseen.is_empty();
+                if !nothing || !uncommitted(wt)?.is_empty() {
                     out.push(format!("uncommitted changes in {}", wt.path));
                 }
             } else {
@@ -1899,6 +1965,24 @@ impl Leaving {
                         _ => "file",
                     };
                     out.push(format!("the {what} {}", at.display()));
+                }
+                let at = |f: &String| dir.join(f).display().to_string();
+                out.extend(staged.iter().map(|f| {
+                    format!(
+                        "the staged version of {}, which differs from the file",
+                        at(f)
+                    )
+                }));
+                out.extend(unseen.iter().map(|f| {
+                    format!(
+                        "the edit of {} that git does not see (skip-worktree or assume-unchanged)",
+                        at(f)
+                    )
+                }));
+                // Of these a pack has the pointers alone.
+                let lfs = ["ls-files", "-z", "--", ":(attr:filter=lfs)"];
+                if let Some(first) = nul_list(&git_in(dir, &lfs)?.stdout).first() {
+                    out.push(format!("the Git LFS files of {} ({first})", wt.path));
                 }
             }
             if wt.head.is_some() {
@@ -1934,7 +2018,7 @@ impl Leaving {
             let dir = Path::new(&wt.path);
             let mut files = serde_json::Map::new();
             let mut changes = String::new();
-            if dir.is_dir() {
+            if !wt.bare && dir.is_dir() {
                 changes = crate::hex(&Sha256::digest(uncommitted(wt)?));
                 let mut names = own_files(dir, wt.head.is_some())?;
                 names.extend(harness_files(dir));
@@ -1964,6 +2048,63 @@ fn uncommitted(wt: &Worktree) -> crate::Result<Vec<u8>> {
         return Ok(Vec::new());
     }
     Ok(git_in(Path::new(&wt.path), &["diff", "--binary", "HEAD"])?.stdout)
+}
+
+/// Files whose staged content is neither in the last commit nor on disk.
+/// (Of an unfinished merge the sides are in their commits.)
+fn only_staged(dir: &Path) -> crate::Result<Vec<String>> {
+    let names = |more: &[&str]| -> crate::Result<Vec<String>> {
+        let diff = [
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "--ignore-submodules=all",
+            "-z",
+        ];
+        Ok(nul_list(&git_in(dir, &[&diff[..], more].concat())?.stdout))
+    };
+    let staged = names(&["--cached", "--diff-filter=du"])?;
+    if staged.is_empty() {
+        return Ok(staged);
+    }
+    let on_disk = names(&[])?;
+    Ok(staged.into_iter().filter(|f| on_disk.contains(f)).collect())
+}
+
+/// Edited files that no `git diff` shows: they are flagged as skip-worktree or
+/// assume-unchanged. One that is not on disk (a sparse checkout) has no edit.
+fn unseen_edits(dir: &Path) -> crate::Result<Vec<String>> {
+    let mut out = Vec::new();
+    // `<tag> <mode> <id> <stage>\t<path>`; a small letter: assume-unchanged.
+    for line in nul_list(&git_in(dir, &["ls-files", "-v", "-s", "-z"])?.stdout) {
+        if !line.starts_with(|c: char| c == 'S' || c.is_ascii_lowercase()) {
+            continue;
+        }
+        let Some((entry, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let entry: Vec<&str> = entry.split(' ').collect();
+        let (Some(mode), Some(id)) = (entry.get(1), entry.get(2)) else {
+            continue;
+        };
+        let at = dir.join(path);
+        let same = match std::fs::symlink_metadata(&at) {
+            Err(_) => true,
+            Ok(m) if m.is_dir() => *mode == "160000",
+            Ok(m) if m.is_symlink() => {
+                let link = std::fs::read_link(&at).map_err(io_err(at.display()))?;
+                *mode == "120000"
+                    && git_in(dir, &["cat-file", "blob", id])?.stdout
+                        == link.to_string_lossy().as_bytes()
+            }
+            // With the filters of this path, as git would add it.
+            Ok(_) => git_text(dir, &["hash-object", "--", path])? == *id,
+        };
+        if !same {
+            out.push(path.to_string());
+        }
+    }
+    Ok(out)
 }
 
 /// Submodules with something only they have: a change, a commit that no
@@ -1996,6 +2137,7 @@ fn own_submodules(dir: &Path) -> crate::Result<Vec<String>> {
             "--remotes",
         ];
         if changed
+            || !unseen_edits(&sub)?.is_empty()
             || !git_text(&sub, &unsent)?.is_empty()
             || git_in(&sub, &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok()
         {

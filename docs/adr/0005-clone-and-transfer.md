@@ -104,8 +104,16 @@ A move deletes nothing that is not on the target (#172):
   deleted without having travelled: a worktree without a branch (or in the
   temp folder) with changes, or with a commit no ref has; a repository or a
   link to a folder among the files that are not ignored; a submodule with
-  work of its own; for the whole repository also a stash. So does a place
-  that may not be emptied. A clean detached worktree is no obstacle.
+  work of its own; an edit that git is told not to look at (skip-worktree,
+  assume-unchanged); a staged version that differs from the file on disk; for
+  the whole repository also a stash. So does a place that may not be emptied.
+  A clean detached worktree is no obstacle.
+* A repository in which files use Git LFS is not moved, pushed or not: a pack
+  has only their pointers. A copy goes as before.
+* One machine can be there under two addresses. The manifest of a move names
+  the source's pack file and `~/.claude` (`moves_from`); a target that has that
+  file, and the same `~/.claude` or the repository itself as its goal, refuses
+  before it writes. Without the field (an older source) nothing is compared.
 * The export's status then carries a `fingerprint` taken before anything was
   read: the refs (not the remote-tracking ones, which a fetch moves), per
   worktree its commit, the hash of `git diff --binary HEAD` and its untracked

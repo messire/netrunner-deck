@@ -207,16 +207,19 @@ fn worktree_lists_are_read() {
                 path: "/r".into(),
                 branch: Some("main".into()),
                 head: Some("abc".into()),
+                bare: false,
             },
             Worktree {
                 path: "/wt/feat".into(),
                 branch: Some("feat/x".into()),
                 head: Some("def".into()),
+                bare: false,
             },
             Worktree {
                 path: "/wt/d".into(),
                 branch: None,
                 head: Some("123".into()),
+                bare: false,
             },
         ]
     );
@@ -699,6 +702,7 @@ fn only_worktrees_on_a_branch_on_disk_and_outside_temp_travel() {
         path: path.into(),
         branch: branch.map(str::to_string),
         head: None,
+        bare: false,
     };
     let list = vec![
         wt("/r", Some("main")),
@@ -860,6 +864,34 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
         ("link", false, "the link", |s| {
             std::os::unix::fs::symlink(&s.repo, s.feat.join("shared")).unwrap();
         }),
+        ("skipped", false, "a.txt that git does not see", |s| {
+            git(&s.feat, &["update-index", "--skip-worktree", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+        }),
+        ("assumed", true, "uncommitted changes in", |s| {
+            let loose = s.root.join("wt-loose");
+            worktree(&s.repo, &["--detach"], &loose);
+            git(&loose, &["update-index", "--assume-unchanged", "a.txt"]);
+            std::fs::write(loose.join("a.txt"), "two\n").unwrap();
+        }),
+        ("staged-edit", false, "the staged version of", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+            git(&s.feat, &["add", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "three\n").unwrap();
+        }),
+        ("staged-gone", true, "the staged version of", |s| {
+            std::fs::write(s.repo.join("b.txt"), "two\n").unwrap();
+            git(&s.repo, &["add", "b.txt"]);
+            std::fs::remove_file(s.repo.join("b.txt")).unwrap();
+        }),
+        ("lfs", false, "Git LFS", |s| {
+            std::fs::write(s.feat.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+            std::fs::write(s.feat.join("big.bin"), "big").unwrap();
+            commit(&s.feat, "big");
+        }),
+        ("lfs-elsewhere", true, "Git LFS", |s| {
+            std::fs::create_dir_all(s.repo.join(".git/lfs/objects/ab")).unwrap();
+        }),
         ("submodule", true, "the submodule", |s| {
             let lib = s.root.join("lib");
             std::fs::create_dir_all(&lib).unwrap();
@@ -977,6 +1009,107 @@ fn an_unchanged_repository_goes_with_its_clean_loose_and_inner_worktrees() {
     assert_eq!(end["state"], json!("done"), "{end}");
     assert!(!s.repo.exists() && !s.feat.exists() && !loose.exists());
     assert!(!s.transcript.exists());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// What git is told not to look at is no obstacle while it is as committed,
+/// nor are files that a sparse checkout leaves out, nor what is only staged.
+#[test]
+fn a_move_takes_flagged_files_without_an_edit() {
+    let s = Source::new("flagged");
+    for name in ["b.txt", "c.txt"] {
+        std::fs::write(s.feat.join(name), "one\n").unwrap();
+    }
+    commit(&s.feat, "more");
+    git(&s.feat, &["update-index", "--assume-unchanged", "a.txt"]);
+    git(
+        &s.feat,
+        &["update-index", "--skip-worktree", "b.txt", "c.txt"],
+    );
+    std::fs::remove_file(s.feat.join("c.txt")).unwrap();
+    std::fs::write(s.feat.join("d.txt"), "new\n").unwrap();
+    git(&s.feat, &["add", "d.txt"]);
+    let packed = s.pack(true);
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The main entry of a bare repository has no files and no branch of its own.
+#[test]
+fn a_bare_repository_with_worktrees_moves_whole() {
+    let (from, to) = (Source::new("bare"), temp("bare-to"));
+    let dst = Transfer::new(places(&to));
+    let bare = from.root.join("depot.git");
+    let clone = ["clone", "-q", "--bare", "."];
+    git(
+        &from.repo,
+        &[&clone[..], &[&bare.to_string_lossy()]].concat(),
+    );
+    let (main, next) = (from.root.join("wt-main"), from.root.join("wt-next"));
+    git(
+        &bare,
+        &["worktree", "add", "-q", &main.to_string_lossy(), "main"],
+    );
+    worktree(&bare, &["-b", "next"], &next);
+    std::fs::write(next.join("new.txt"), "new\n").unwrap();
+    let mut params = json!({ "kind": "repo", "repo": main, "whole": true, "move": true });
+    let job = from.t.export_start(&params).unwrap();
+    let packed = wait(&from.t, job["job"].as_str().unwrap());
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    let done = relay(
+        &from.t,
+        &params,
+        &dst,
+        "repo",
+        Some(to.join("depot")),
+        "skip",
+    );
+    assert_eq!(done["state"], json!("done"), "{done}");
+    let there = PathBuf::from(done["worktrees"][1]["path"].as_str().unwrap());
+    assert!(there.join("new.txt").is_file());
+    params["expect"] = packed["fingerprint"].clone();
+    let job = from.t.remove_start(&params).unwrap();
+    let end = wait(&from.t, job["job"].as_str().unwrap());
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!bare.exists() && !main.exists() && !next.exists());
+    let _ = std::fs::remove_dir_all(&from.root);
+    let _ = std::fs::remove_dir_all(&to);
+}
+
+/// One machine under two addresses: what "arrives" there is the source itself.
+#[test]
+fn a_move_to_its_own_machine_is_refused_there() {
+    let s = Source::new("self");
+    let skill = s.root.join(".claude/skills/drain");
+    std::fs::create_dir_all(&skill).unwrap();
+    std::fs::write(skill.join("SKILL.md"), "Drain it.").unwrap();
+    let harness = json!({ "kind": "harness", "items": ["skills/drain"], "move": true });
+    // The other address may come with another folder for Deck's own files.
+    let mut there = places(&s.root);
+    there.work = s.root.join("work-too");
+    for t in [Transfer::new(places(&s.root)), Transfer::new(there)] {
+        for (params, target) in [
+            (s.params(false), Some(s.repo.clone())),
+            (s.params(true), Some(s.root.join("other-name"))),
+            (harness.clone(), None),
+        ] {
+            let kind = params["kind"].as_str().unwrap();
+            let end = relay(&s.t, &params, &t, kind, target, "overwrite");
+            assert_eq!(end["state"], json!("failed"), "{end}");
+            let said = end["message"].as_str().unwrap();
+            assert!(said.contains("the same machine"), "{end}");
+        }
+    }
+    assert!(s.is_whole() && skill.join("SKILL.md").is_file());
+    assert!(!s.root.join("other-name").exists());
+    // A copy goes as ever.
+    let mut copy = s.params(false);
+    copy["move"] = json!(false);
+    let to = Some(s.repo.clone());
+    let end = relay(&s.t, &copy, &s.t, "repo", to, "skip");
+    assert_eq!(end["state"], json!("done"), "{end}");
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
