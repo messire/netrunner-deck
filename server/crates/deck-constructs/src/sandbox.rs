@@ -123,6 +123,7 @@ mod imp {
     use super::*;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
     use std::os::unix::process::CommandExt;
+    use std::time::{Duration, Instant};
 
     const CREATE_RULESET: libc::c_long = 444;
     const ADD_RULE: libc::c_long = 445;
@@ -609,11 +610,21 @@ mod imp {
                     .any(|v| v.starts_with(wanted.as_bytes()))
             })
         };
-        // Twice: one may start another meanwhile.
-        for _ in 0..2 {
+        // At least twice: one may start another meanwhile. Then until they are
+        // gone: a killed process lives on until it gets its turn to die.
+        let until = Instant::now() + Duration::from_secs(2);
+        for look in 1.. {
+            let mut left = false;
             for pid in pids().filter(|p| *p != std::process::id() as i32 && is(*p)) {
+                left = true;
                 // SAFETY: a process that carries the bot's own mark.
                 unsafe { libc::kill(pid, libc::SIGKILL) };
+            }
+            if look > 1 && (!left || Instant::now() >= until) {
+                break;
+            }
+            if left {
+                std::thread::sleep(Duration::from_millis(5));
             }
         }
     }
