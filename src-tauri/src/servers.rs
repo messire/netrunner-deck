@@ -1009,9 +1009,11 @@ impl Registry {
     pub fn forget(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         self.disconnect(app, id)?;
         let mut st = self.lock();
-        let entry = st.prefs.get(id).filter(|s| s.manual);
+        // (Not one that was connected again meanwhile.)
+        let gone = |s: &SavedServer| s.id == id && s.manual && !s.connected;
+        let entry = st.prefs.servers.iter().find(|s| gone(s));
         let address = entry.and_then(SavedServer::endpoint).map(|e| e.address());
-        st.prefs.servers.retain(|s| s.id != id || !s.manual);
+        st.prefs.servers.retain(|s| !gone(s));
         self.save(&st)?;
         drop(st);
         if let Some(address) = address {
@@ -1214,31 +1216,36 @@ impl Registry {
 
     /// Start the runtime and event pump of a server (no-op when running).
     fn attach(&self, app: &AppHandle, id: &str, endpoint: Endpoint) {
-        let stop = Arc::new(AtomicBool::new(false));
-        let rt: SharedRuntime = Arc::new(HerdrRuntime::new(endpoint.clone()));
         let address = endpoint.address();
-        {
-            let mut st = self.lock();
-            if st.live.contains_key(id) {
-                return;
-            }
-            st.live.insert(
-                id.to_string(),
-                Live {
-                    rt: rt.clone(),
-                    endpoint,
-                    status: Status {
-                        state: "connecting",
-                        ..Status::default()
-                    },
-                    stop: stop.clone(),
-                },
-            );
-        }
+        let Some((rt, stop)) = self.go_live(id, endpoint) else {
+            return;
+        };
         let _ = app.emit(EVENT, "changed");
         app.state::<Nodes>()
             .start(id, &address, Arc::new(rt.clone()), stop.clone());
         crate::start_event_pump(app.clone(), id.to_string(), rt, stop);
+    }
+
+    /// `None`: it is live already, or the user left it before it came to this.
+    fn go_live(&self, id: &str, endpoint: Endpoint) -> Option<(SharedRuntime, Arc<AtomicBool>)> {
+        let mut st = self.lock();
+        let wanted = st.prefs.get(id).is_some_and(|s| s.connected);
+        if !wanted || st.live.contains_key(id) {
+            return None;
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let rt: SharedRuntime = Arc::new(HerdrRuntime::new(endpoint.clone()));
+        let live = Live {
+            rt: rt.clone(),
+            endpoint,
+            status: Status {
+                state: "connecting",
+                ..Status::default()
+            },
+            stop: stop.clone(),
+        };
+        st.live.insert(id.to_string(), live);
+        Some((rt, stop))
     }
 
     /// Record a connected server's link state; emits [`EVENT`] on change.
@@ -1292,15 +1299,21 @@ pub fn servers_seen(app: AppHandle) -> Result<ServersView, String> {
 }
 
 #[tauri::command]
-pub fn server_connect(app: AppHandle, id: String) -> Result<ServersView, String> {
-    app.state::<Registry>().connect(&app, &id)?;
-    Ok(view_of(&app))
+pub async fn server_connect(app: AppHandle, id: String) -> Result<ServersView, String> {
+    crate::blocking(move || {
+        app.state::<Registry>().connect(&app, &id)?;
+        Ok(view_of(&app))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn server_disconnect(app: AppHandle, id: String) -> Result<ServersView, String> {
-    app.state::<Registry>().disconnect(&app, &id)?;
-    Ok(view_of(&app))
+pub async fn server_disconnect(app: AppHandle, id: String) -> Result<ServersView, String> {
+    crate::blocking(move || {
+        app.state::<Registry>().disconnect(&app, &id)?;
+        Ok(view_of(&app))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1342,7 +1355,7 @@ pub async fn server_probe(
 }
 
 #[tauri::command]
-pub fn server_add_host(
+pub async fn server_add_host(
     app: AppHandle,
     user: String,
     host: String,
@@ -1350,20 +1363,29 @@ pub fn server_add_host(
     sockets: Vec<String>,
 ) -> Result<ServersView, String> {
     let host = SshHost::from_fields(&user, &host, port)?;
-    app.state::<Registry>().add_host(&app, &host, &sockets)?;
-    Ok(view_of(&app))
+    crate::blocking(move || {
+        app.state::<Registry>().add_host(&app, &host, &sockets)?;
+        Ok(view_of(&app))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn server_remove_host(app: AppHandle, machine: String) -> Result<ServersView, String> {
-    app.state::<Registry>().remove_host(&app, &machine)?;
-    Ok(view_of(&app))
+pub async fn server_remove_host(app: AppHandle, machine: String) -> Result<ServersView, String> {
+    crate::blocking(move || {
+        app.state::<Registry>().remove_host(&app, &machine)?;
+        Ok(view_of(&app))
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn server_forget(app: AppHandle, id: String) -> Result<ServersView, String> {
-    app.state::<Registry>().forget(&app, &id)?;
-    Ok(view_of(&app))
+pub async fn server_forget(app: AppHandle, id: String) -> Result<ServersView, String> {
+    crate::blocking(move || {
+        app.state::<Registry>().forget(&app, &id)?;
+        Ok(view_of(&app))
+    })
+    .await
 }
 
 /// A connected server's runtime for a module that only has the app handle.
@@ -1922,6 +1944,34 @@ mod tests {
         reg.let_go_host(&nodes, &host.key()).unwrap();
         let saved = load(&dir).unwrap();
         assert!(saved.remote_hosts().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The commands run beside each other: whichever comes last holds.
+    #[test]
+    fn a_server_is_live_once_and_only_while_it_is_connected() {
+        let (reg, dir) = registry("again");
+        let nodes = Nodes::new(&dir, Arc::new(Nobody));
+        let host = SshHost::from_fields("dev", "again-box.example.com", 22).unwrap();
+        let connect = || reg.save_host(&host, &[DS.to_string()]).unwrap().remove(0);
+        // DISCONNECT between what CONNECT saves and what it starts.
+        let (id, endpoint) = connect();
+        reg.let_go(&nodes, &id).unwrap();
+        assert!(reg.go_live(&id, endpoint.clone()).is_none());
+        // CONNECT before the end of a DISCONNECT, which stops only its own.
+        connect();
+        let (_, old) = reg.go_live(&id, endpoint.clone()).unwrap();
+        assert!(reg.go_live(&id, endpoint.clone()).is_none());
+        let wire = || Arc::new(Silent);
+        nodes.start(&id, &endpoint.address(), wire(), old.clone());
+        reg.lock().live.remove(&id);
+        let (_, new) = reg.go_live(&id, endpoint.clone()).unwrap();
+        nodes.start(&id, &endpoint.address(), wire(), new.clone());
+        nodes.stop(&id, &old);
+        assert!(old.load(Ordering::SeqCst) && !new.load(Ordering::SeqCst));
+        assert!(nodes.get(&id).is_some());
+        reg.let_go(&nodes, &id).unwrap();
+        assert!(nodes.get(&id).is_none() && reg.lock().live.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -653,14 +653,21 @@ fn open_external(url: String) -> Result<(), String> {
         return Err("only http(s) links are opened".into());
     }
     #[cfg(windows)]
-    let status = archive::quiet_command("rundll32")
-        .args(["url.dll,FileProtocolHandler", &url])
-        .status();
+    let (program, args) = ("rundll32", vec!["url.dll,FileProtocolHandler", &url]);
     #[cfg(target_os = "macos")]
-    let status = std::process::Command::new("open").arg(&url).status();
+    let (program, args) = ("open", vec![url.as_str()]);
     #[cfg(all(unix, not(target_os = "macos")))]
-    let status = std::process::Command::new("xdg-open").arg(&url).status();
-    status.map(|_| ()).map_err(|e| e.to_string())
+    let (program, args) = ("xdg-open", vec![url.as_str()]);
+    start_program(program, &args)
+}
+
+/// Not waited for: `xdg-open` may live as long as the browser it opened.
+fn start_program(program: &str, args: &[&str]) -> Result<(), String> {
+    let child = archive::quiet_command(program).args(args).spawn();
+    let mut child = child.map_err(|e| e.to_string())?;
+    // (Somebody has to, or it stays a zombie on unix.)
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 // ---- quickhacks (pinned harness launchers) ---------------------------------
@@ -1397,6 +1404,17 @@ mod tests {
         options: Option<&Value>,
     ) -> Result<(&'static str, Value), String> {
         action_request(action, id, options).map(|r| r.herdr())
+    }
+
+    #[test]
+    fn a_program_that_opens_a_link_is_not_waited_for_but_a_missing_one_is_told() {
+        assert!(start_program("deck-no-such-program", &[]).is_err());
+        let began = std::time::Instant::now();
+        #[cfg(unix)]
+        start_program("sleep", &["5"]).unwrap();
+        #[cfg(windows)]
+        start_program("ping", &["-n", "6", "127.0.0.1"]).unwrap();
+        assert!(began.elapsed() < std::time::Duration::from_secs(3));
     }
 
     #[test]
