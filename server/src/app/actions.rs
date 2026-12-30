@@ -4304,12 +4304,12 @@ mod tests {
         assert_eq!(toast.title, "v0.5.0 available");
         assert_eq!(
             toast.context,
-            "detach, run `herdr update`, then run Herdr again to reconnect"
+            "update Netrunner Deck to get a newer deck-server"
         );
     }
 
     #[test]
-    fn update_ready_uses_event_install_command_in_toast() {
+    fn update_ready_keeps_the_event_install_command_out_of_the_toast() {
         let mut state = AppState::test_new();
         state.toast_config.delivery = crate::config::ToastDelivery::Herdr;
 
@@ -4325,7 +4325,7 @@ mod tests {
         let toast = state.toast.as_ref().expect("update toast");
         assert_eq!(
             toast.context,
-            "detach, run `brew update && brew upgrade herdr`, then run Herdr again to reconnect"
+            "update Netrunner Deck to get a newer deck-server"
         );
     }
 

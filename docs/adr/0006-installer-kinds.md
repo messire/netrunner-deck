@@ -24,10 +24,13 @@ place its self-update replaces it, starts with the user session
 started at once. It is a GUI-subsystem program on Windows, so neither the
 installer nor sign-in shows a console window; typed in a terminal it
 attaches to that terminal. An install stops the default session's server
-for the swap (its panes come back from the snapshot); a running one of
+for the swap (its panes come back from the snapshot), unless that would lose
+messages, open questions or running turns: then the server stays as it is and
+only Deck is installed (ADR 0017, "The first update"); a running one of
 another session is moved aside (`deck-server.old.exe`). Switching to
 client only removes the server and its start entry; uninstalling removes
-both (an update's uninstall step keeps them).
+both. The setup's own step that removes the version before keeps them, in Deck's
+update and by hand: it gives the old uninstaller `/UPDATE`.
 
 The release workflow bundles the Windows deck-server CI published to
 `deck-server-latest` (`DECK_SERVER_EXE` at build time, checked against its

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { installOnRig, needsReboot, rebootBlock, rebootNote, rebootRig, type RigInfo } from "./rig";
+import { installOnRig, needsReboot, rebootBlock, rebootNote, rebootRig, UpdatePostponed, type RigInfo } from "./rig";
 
 const info = (x: Partial<RigInfo> = {}): RigInfo => ({ version: "1", updates: true, can_restart: true, started_ms: 1, ...x });
 
@@ -32,6 +32,18 @@ describe("rig control", () => {
     const update = { channel: "stable" as const, error: "checksum mismatch" };
     await expect(rebootRig(async (m) => { asked.push(m); return info({ update }); }, async () => {}, 3, "deck.server.update.install")).rejects.toThrow("checksum mismatch");
     expect(asked).toEqual(["deck.server.update.install", "deck.server.info"]);
+  });
+
+  it("a postponed update waits for nothing, and the next try can go through", async () => {
+    const by = { why: "stops" as const, turns: ["w1:p1"], holds: [], away: [] };
+    const replies = [{ postponed: by }, info(), info({ started_ms: 2 })];
+    const asked: string[] = [];
+    const call = async (m: string) => { asked.push(m); return replies.shift() as RigInfo; };
+    const e = await installOnRig(call, async () => {}).catch((x) => x);
+    expect(e).toBeInstanceOf(UpdatePostponed);
+    expect((e as UpdatePostponed).by).toEqual(by);
+    expect(asked).toEqual(["deck.server.update.install"]);
+    expect((await installOnRig(call, async () => {})).started_ms).toBe(2);
   });
 
   it("waits for a way back that takes its time, and keeps what the old server said of the bots", async () => {

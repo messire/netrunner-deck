@@ -258,6 +258,7 @@ mod tests {
         assert_eq!(decoded, hello());
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn frozen_generation_one_handshake_decodes() {
         let hello: EndpointClientHello = serde_json::from_str(include_str!(concat!(
@@ -280,6 +281,7 @@ mod tests {
         assert!(welcome.capabilities.is_empty());
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn frozen_generation_one_snapshot_decodes() {
         let snapshot: ClientShellSnapshot = serde_json::from_str(include_str!(concat!(

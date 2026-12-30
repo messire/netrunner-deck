@@ -421,6 +421,7 @@ mod tests {
         assert_eq!(params.plugin_id.as_deref(), Some(""));
     }
 
+    #[cfg(herdr_tree)] // needs a remote CLI target
     #[test]
     fn plugin_clap_preserves_remote_path_policy() {
         crate::cli::target::with_test_client(crate::api::client::ApiClient::local(), || {

@@ -64,7 +64,8 @@ export async function visual({ root, base, screens, log }) {
     for (const look of screens.all ? LOOKS : LOOKS.slice(0, 1)) {
       const id = look ? `${look.theme}-${look.mode}` : "default";
       const shots = look ? LOOK_SAMPLE.filter((n) => names.includes(n)) : wanted;
-      const extra = ["--dpr", "1", "--chrome", chrome, "--only", shots.join(","), ...(look ? ["--appearance", JSON.stringify(look)] : [])];
+      // The scenarios find things by Netrunner's words; a theme may bring others.
+      const extra = ["--dpr", "1", "--chrome", chrome, "--only", shots.join(","), ...(look ? ["--appearance", JSON.stringify({ lexicon: "netrunner", ...look })] : [])];
       const dir = (side) => join(out, `${id}-${side}`);
       log(`${shots.length} pictures, ${id}`);
       for (const [side, url] of [["base", there], ["tree", here]]) {

@@ -430,8 +430,9 @@ function foldChatLine(a: AgentLive, line: unknown): AgentLive {
       return { ...next, seq: Math.max(next.seq, num(data?.seq) ?? 0) };
     }
     case "deck.chat.event": return { ...event(a, data), linkError: null };
-    // A chat just started whose host is not there yet: the Rust side asks again by itself.
-    case "deck.chat.link": return /agent_not_found/.test(str(data?.error)) ? a : { ...a, linkError: str(data?.error) || wording.errors.noReason };
+    case "deck.chat.link": return { ...a, linkError: str(data?.error) || wording.errors.noReason };
+    // The server answers, so the link is there; the chat's host is not yet (just started, or the server was): the Rust side asks again by itself.
+    case "deck.chat.absent": return a.linkError ? { ...a, linkError: null } : a;
     case "deck.chat.closed": return { ...a, connected: false };
     default: return a;
   }

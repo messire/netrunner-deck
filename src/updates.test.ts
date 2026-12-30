@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { RigInfo } from "./rig";
-import { botsNote, checkError, needsChannel, nodeBuild, nodeNote, nodeOffer, offerNote, type NodeUpdate } from "./updates";
+import { botsNote, checkError, needsChannel, nodeBuild, nodeNote, nodeOffer, offerNote, postponedLines, type NodeUpdate } from "./updates";
 
 const info = (u?: Partial<NodeUpdate>, x: Partial<RigInfo> = {}): RigInfo =>
   ({ version: "0.10.0", commit: "1ab211e0aaaa", updates: true, ...(u ? { update: { channel: "stable", checked_ms: 1, ...u } } : {}), ...x });
@@ -30,6 +30,23 @@ describe("updates", () => {
     expect(offerNote(info({ off: "disabled in update.json", available: { ...available, stopped: ["Atlas"] } }))).toBeNull();
     expect(botsNote({ stopped: [], error: "migration.json is damaged" })).toContain("migration.json is damaged");
     expect(botsNote(null)).toBeNull();
+  });
+
+  it("says why an update was postponed, what is open and what to do", () => {
+    const name = (pane: string) => (pane === "w1:p1" ? "atlas" : pane);
+    const none = { turns: [], holds: [], away: [] };
+    const stops = postponedLines({ why: "stops", turns: ["w1:p1", "w1:p2"], holds: ["w1:p3"], away: [], error: null }, name);
+    expect(stops[0]).toContain("Nothing was stopped.");
+    expect(stops.slice(1, 3)).toEqual(["turns that run: atlas, w1:p2", "open requests: w1:p3"]);
+    expect(stops.slice(3).map((l) => l.slice(0, 3))).toEqual(["1. ", "2. ", "3. "]);
+    expect(stops.at(-1)).toContain("deck-server stop, deck-server update, deck-server start");
+    expect(stops.at(-1)).toContain("%LOCALAPPDATA%\\deck-server\\bin");
+    // Nothing is open: why and the steps stay, since a message may still come.
+    expect(postponedLines({ why: "stops", ...none }, name)).toHaveLength(4);
+    expect(postponedLines({ why: "older", ...none, turns: ["w1:p1"] }, name).at(-1)).toBe("2. Try the update again.");
+    const unknown = postponedLines({ why: "unknown", ...none, error: "ping: no answer" }, name);
+    expect(unknown.slice(1)).toEqual(["ping: no answer", "1. Try the update again."]);
+    expect(postponedLines({ why: "unknown", ...none, away: ["w1:p1"] }, name)[1]).toBe("no link to: atlas");
   });
 
   it("the workflows write what a deck-server asks of a release", () => {

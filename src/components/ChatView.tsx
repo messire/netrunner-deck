@@ -407,7 +407,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (d.raw && d.error) void loadQuote(p.paneId, d);
     return !d.raw;
   };
-  const replyLabel = () => (isMain() ? wording.comms.replyMain : events().length || handed().size ? wording.comms.replyHere : wording.comms.reply);
+  // (A memo, like `here`: every message has the button, only another word draws them again.)
+  const replyLabel = createMemo(() => (isMain() ? wording.comms.replyMain : events().length || handed().size ? wording.comms.replyHere : wording.comms.reply));
   const startReply = (event: string, quote: string, own: boolean) => {
     if (!actionsOf(report(event)).reply || !freeToReply()) return;
     setReplies((all) => withReply(all, p.paneId, { event, quote, own }));
@@ -445,8 +446,6 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     input.style.height = "";
   }, { defer: true }));
   const eventOf = (d: ReplyDraft) => (isLocal(d) ? undefined : d.event);
-  /** What an answer to this chat's own run goes to. */
-  const here = () => (isMain() ? "MAIN" : chat().title ?? pane()?.label ?? pane()?.title ?? "CLAUDE");
   /** What a message on its way quotes. */
   const quoteIn = (m: Pending): ReplyHead | undefined => (m.edit ? m.edit.reply : m.reply && headOfReply(m.reply));
   const titleTip = createTip<string>();
@@ -473,6 +472,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     return meterText(ctx, window, five);
   };
   const pane = () => p.tree?.panes.find((x) => x.pane_id === p.paneId);
+  /** What an answer to this chat's own run goes to. */
+  const here = createMemo(() => (isMain() ? "MAIN" : chat().title ?? pane()?.label ?? pane()?.title ?? "CLAUDE"));
   const status = () => {
     const a = live();
     if (a) return agentStatus(a);

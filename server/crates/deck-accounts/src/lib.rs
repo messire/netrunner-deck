@@ -50,6 +50,7 @@ mod replace;
 pub mod secrets;
 pub mod slots;
 pub mod transfer;
+pub mod update_guard;
 pub mod uplink;
 pub use http::{Curl, Http, HttpRequest, HttpResponse};
 use replace::{replace_file, Access};

@@ -215,7 +215,26 @@ pub fn call(
         return call_here(method, params);
     }
     let rt = crate::servers::runtime_for(app, server)?;
-    rt.machine_call(method, params).map_err(|e| e.to_string())
+    let ask =
+        |method: &str, params: Value| rt.machine_call(method, params).map_err(|e| e.to_string());
+    if method == UPDATE {
+        return update(ask, params);
+    }
+    ask(method, params)
+}
+
+const UPDATE: &str = "deck.server.update.install";
+
+/// An update begins only when the server that runs loses nothing by it: an older
+/// one cannot know that itself. `{postponed}` says why it did not begin (#160).
+fn update(
+    ask: impl Fn(&str, Value) -> Result<Value, String>,
+    params: Value,
+) -> Result<Value, String> {
+    match deck_accounts::update_guard::look(&ask) {
+        Ok(()) => ask(UPDATE, params),
+        Err(postponed) => Ok(json!({ "postponed": postponed })),
+    }
 }
 
 /// Bytes a base64 text stands for.
@@ -495,6 +514,35 @@ mod tests {
         assert_eq!(
             named("deck.git.clone.start", json!("srv-1")),
             Some(json!("srv-1"))
+        );
+    }
+
+    #[test]
+    fn a_server_that_would_lose_something_is_not_asked_to_update() {
+        let try_on = |live: bool| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let reply = update(
+                |method, _| {
+                    asked.borrow_mut().push(method.to_string());
+                    match method {
+                        "deck.agent.list" => Ok(json!({ "agents": [] })),
+                        "ping" => Ok(json!({ "capabilities": { "live_handoff": live } })),
+                        "deck.agent.left" => Err("unknown method deck.agent.left".into()),
+                        _ => Ok(json!({ "started_ms": 1 })),
+                    }
+                },
+                json!({}),
+            );
+            (
+                reply.unwrap(),
+                asked.into_inner().contains(&UPDATE.to_string()),
+            )
+        };
+        assert_eq!(try_on(true), (json!({ "started_ms": 1 }), true));
+        let (reply, begun) = try_on(false);
+        assert_eq!(
+            (&reply["postponed"]["why"], begun),
+            (&json!("stops"), false)
         );
     }
 

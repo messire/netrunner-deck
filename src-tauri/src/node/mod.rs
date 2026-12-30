@@ -693,6 +693,12 @@ impl Node {
         lock(&self.state).way
     }
 
+    /// Its stream is up to date, or an older server's list comes.
+    fn answers(&self) -> bool {
+        let state = lock(&self.state);
+        state.way == Way::Older || state.fold.live()
+    }
+
     // ---- the webview ------------------------------------------------------------
 
     fn tell_webview(&self) {

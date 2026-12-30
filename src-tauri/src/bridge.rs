@@ -808,6 +808,10 @@ pub mod fake {
 mod tests {
     use super::*;
 
+    /// The tests that measure time do not run beside the one that starts some
+    /// thousand threads: beside it a ping took over 700 ms on a Windows runner.
+    static STORM: Mutex<()> = Mutex::new(());
+
     fn soon<'a>(prio: u8) -> Open<'a> {
         Open {
             prio,
@@ -865,6 +869,7 @@ mod tests {
 
     #[test]
     fn a_ping_passes_a_slow_upload() {
+        let _calm = lock(&STORM);
         let link = fake::far_link(Arc::default(), Duration::from_millis(20), 400_000);
         let sending = {
             let link = link.clone();
@@ -885,6 +890,7 @@ mod tests {
 
     #[test]
     fn a_ping_passes_a_long_transfer() {
+        let _calm = lock(&STORM);
         let link = fake::slow_link(Arc::default(), 1_000_000);
         let (tx, rx) = mpsc::channel();
         let loading = {
@@ -907,6 +913,7 @@ mod tests {
 
     #[test]
     fn a_thousand_calls_that_ran_out_leave_nothing() {
+        let _calm = lock(&STORM);
         let link = fake::link(Arc::default());
         let work: Vec<_> = (0..20)
             .map(|_| {

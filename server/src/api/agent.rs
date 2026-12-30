@@ -2633,3 +2633,190 @@ mod login_tests {
         assert!(is_asked(None, "p-2", false).is_err(), "with a policy");
     }
 }
+
+/// The way of an order from a client to a host, over a real connection.
+#[cfg(test)]
+mod order_tests {
+    use std::io::{BufRead as _, BufReader};
+
+    use interprocess::local_socket::traits::{ListenerExt as _, Stream as _};
+
+    use super::*;
+    use crate::ipc::{bind_local_listener, connect_local_stream};
+
+    /// The two ends of a host's order connection.
+    struct Line {
+        orders: Orders,
+        host: BufReader<LocalStream>,
+    }
+
+    impl Line {
+        fn open(pane: &str, epoch: &str) -> Line {
+            let number = LINKS.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir()
+                .join(format!("deck-orders-{}-{number}.sock", std::process::id()));
+            let listener = bind_local_listener(&path).unwrap();
+            let host = connect_local_stream(&path).unwrap();
+            // An order that does not come fails the test. (Not on Windows.)
+            let _ = host.set_recv_timeout(Some(Duration::from_secs(10)));
+            let mut stream = listener.incoming().next().unwrap().unwrap();
+            let _ = std::fs::remove_file(&path);
+            set_local_stream_polling(&mut stream, true).unwrap();
+            let mut reg = registry();
+            let agent = reg.entry(pane.to_string()).or_default();
+            agent.adopt(pane, epoch);
+            agent.host_current = true;
+            let orders = Orders {
+                pane_id: pane.into(),
+                epoch: epoch.into(),
+                number,
+                whole: true,
+                stream,
+                rx: agent.inbox.link(number, Box::new(|| {})),
+                courier: Courier::new(false),
+                out: None,
+                unsent: None,
+                failed: None,
+            };
+            Line {
+                orders,
+                host: BufReader::new(host),
+            }
+        }
+
+        /// The next line the host reads, once the server wrote what it has.
+        fn next(&mut self) -> String {
+            links::Host::turn(&mut self.orders);
+            assert!(self.orders.failed.is_none(), "{:?}", self.orders.failed);
+            let mut line = String::new();
+            self.host.read_line(&mut line).unwrap();
+            line
+        }
+
+        /// The connection breaks.
+        fn cut(self) {
+            let Line { mut orders, host } = self;
+            drop(host);
+            links::Host::end(&mut orders, false);
+        }
+    }
+
+    fn say(pane: &str, text: &str) -> Reply {
+        operation("send", pane, &json!({ "text": text }))
+    }
+
+    fn forget(pane: &str) {
+        registry().remove(pane);
+    }
+
+    #[test]
+    fn a_command_sent_twice_reaches_the_host_once() {
+        let pane = "p-order-once";
+        let mut line = Line::open(pane, "1-1");
+        let epoch = crate::api::node::hub().epoch.clone();
+        let op = json!({ "id": "order-once", "epoch": epoch, "ops": ops().count() });
+        let text = json!({ "text": "first" });
+        let reply = command(&op, "send", pane, &text);
+        assert_eq!(reply["result"]["queued"], false, "{reply}");
+        // Its reply was lost, and the client asks again.
+        let again = command(&op, "send", pane, &text);
+        assert_eq!(again["result"]["queued"], false, "{again}");
+        // One for the server before this one is not done at all.
+        let old = json!({ "id": "order-old", "epoch": "before", "ops": 0 });
+        let refused = command(&old, "send", pane, &json!({ "text": "old" }));
+        assert_eq!(refused["error"]["code"], "other_epoch");
+        say(pane, "second").unwrap();
+        assert!(line.next().contains("first"));
+        assert!(line.next().contains("second"));
+        forget(pane);
+    }
+
+    // (A pipe of Windows waits for its reader instead of taking a part.)
+    #[cfg(unix)]
+    #[test]
+    fn what_a_cut_connection_did_not_deliver_comes_first_in_the_next() {
+        let pane = "p-order-cut";
+        let mut line = Line::open(pane, "1-1");
+        say(pane, "delivered").unwrap();
+        assert!(line.next().contains("delivered"));
+        // More than a connection holds: it breaks in the middle of the line.
+        let long = format!("cut {}", "x".repeat(4 << 20));
+        say(pane, &long).unwrap();
+        links::Host::turn(&mut line.orders);
+        assert!(line.orders.out.is_some(), "it is on its way");
+        say(pane, "behind it").unwrap();
+        line.cut();
+        assert_eq!(say(pane, "nobody there").unwrap()["queued"], true);
+
+        // The pane has another host now, and the old one comes back too late.
+        let mut line = Line::open(pane, "2-2");
+        assert!(superseded(pane, "1-1") && !superseded(pane, "2-2"));
+        let writes = std::thread::spawn({
+            let mut host = line.host;
+            move || {
+                let mut read = || {
+                    let mut l = String::new();
+                    host.read_line(&mut l).unwrap();
+                    l
+                };
+                [read(), read(), read()]
+            }
+        });
+        while !writes.is_finished() {
+            links::Host::turn(&mut line.orders);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let read = writes.join().unwrap();
+        assert!(read[0].contains(&long), "whole, and before the others");
+        assert!(read[1].contains("behind it"));
+        assert!(read[2].contains("nobody there"));
+        forget(pane);
+    }
+
+    /// An open question of the host (HOLD), and its close.
+    fn asks(pane: &str, seq: u64) {
+        let msg = json!({ "type": "control_request", "request_id": "r-1",
+            "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } });
+        ingest(pane, "1-1", &json!({ "seq": seq, "msg": msg }).to_string());
+    }
+
+    fn answers(pane: &str) -> Reply {
+        let response = json!({ "behavior": "allow", "updatedInput": {} });
+        let params = json!({ "request_id": "r-1", "response": response });
+        operation("respond", pane, &params)
+    }
+
+    #[test]
+    fn an_answer_counts_once_and_is_not_lost_with_its_connection() {
+        let pane = "p-order-answer";
+        let line = Line::open(pane, "1-1");
+        assert_eq!(answers(pane).unwrap_err().0, "already_answered");
+        asks(pane, 1);
+        answers(pane).unwrap();
+        assert_eq!(answers(pane).unwrap_err().0, "already_answered");
+        // It was not written yet.
+        line.cut();
+        let mut line = Line::open(pane, "1-1");
+        assert!(line.next().contains("r-1"));
+        // The host closes it, and says all again after a cut: it stays closed.
+        let closed = json!({ "type": "deck_resolved", "request_id": "r-1" });
+        ingest(pane, "1-1", &json!({ "seq": 2, "msg": closed }).to_string());
+        asks(pane, 1);
+        assert_eq!(answers(pane).unwrap_err().0, "already_answered");
+        forget(pane);
+    }
+
+    #[test]
+    fn an_answer_is_not_for_the_next_host() {
+        let pane = "p-order-next-host";
+        let line = Line::open(pane, "1-1");
+        asks(pane, 1);
+        answers(pane).unwrap();
+        say(pane, "for whoever comes").unwrap();
+        line.cut();
+        let mut line = Line::open(pane, "2-2");
+        assert!(line.next().contains("for whoever comes"));
+        assert!(!registry()[pane].backlog.is_open("r-1"));
+        forget(pane);
+    }
+}
