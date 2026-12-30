@@ -1,5 +1,5 @@
 /**
- * The checks a change needs: chosen from the diff, run, and remembered for exactly this state of the files.
+ * The checks a change needs: chosen from the diff, run, and remembered for the files each of them rests on.
  *
  *   node scripts/check.mjs start [--base REF]         where the task of this branch begins; asked for once, before the first commit
  *   node scripts/check.mjs plan|run [fast|standard|full|visual] [--base REF] [--again]
@@ -13,16 +13,18 @@
  * OPEN lists what these checks do not show; it does not change the exit code. Modes and rules: docs/testing.md.
  */
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { keyOf } from "./check/inputs.mjs";
 import { begin, clean, machine, nameOf, note, read as readJournal } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
 import { run } from "./check/run.mjs";
 import { testModules } from "./check/rust.mjs";
 import { CRATES, MODES, READERS, select } from "./check/select.mjs";
+import { turn } from "./check/turn.mjs";
 import { visual } from "./check/visual.mjs";
 
 const MIN = 60_000, DAY = 24 * 60 * MIN;
@@ -216,7 +218,7 @@ async function main(argv) {
   if (opts.base && !told) { journal?.end({ result: "INCOMPLETE" }); return usage(`no base: ${opts.base} is unknown (git fetch, or another --base)`); }
   const mine = recorded ? own.commit(recorded) : own.fork(), base = told || mine, baseless = base ? null : `the base is unknown (${recorded ? `${recorded.slice(0, 10)}, recorded by start, is gone` : "no origin/stage"})`;
   const changes = opts.files ? opts.files.split(",").map((path) => ({ path, deleted: !existsSync(join(root, path)) })) : changesOf(root, base ?? NOTHING, tree);
-  const files = git(["ls-tree", "-r", "-z", "--name-only", tree]).split("\0").filter(Boolean), tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
+  const files = git(["ls-tree", "-r", "-z", "--name-only", tree]).split("\0").filter(Boolean), tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check(\.runs)?\.test\.mjs)$/.test(f));
   const alone = changes.some((c) => c.path.endsWith(".rs")) ? testModules(files, (f) => { try { return readFileSync(join(root, f), "utf8"); } catch { return ""; } }) : undefined;
   const plan = select(baseless && mode !== "visual" ? "full" : mode, changes, tests, alone);
   plan.checks.sort((a, b) => rank(a.id) - rank(b.id));
@@ -224,7 +226,7 @@ async function main(argv) {
   const kept = store(join(common, "deck-checks"));
   kept.tidy();
   const lock = (() => { try { return readFileSync(join(root, "node_modules/.package-lock.json"), "utf8"); } catch { return ""; } })();
-  const keyOf = (id, how) => createHash("sha256").update(JSON.stringify([tree, id, how, id === "visual" ? base : "", process.platform, process.arch, process.version, lock])).digest("hex").slice(0, 32);
+  const idsOf = (t) => git(["ls-tree", "-r", "-z", t]).split("\0").filter(Boolean).map((l) => { const at = l.indexOf("\t"); return [l.slice(at + 1), l.slice(0, at)]; }), ids = idsOf(tree);
   const short = tree.slice(0, 10), secs = (ms) => `${(ms / 1000).toFixed(1)} s`;
 
   console.log(`${mode}: ${changes.length} files changed from ${base ? `${base.slice(0, 10)} (${told ? "--base" : recorded ? "where the task began" : "where the branch left origin/stage; `start` records it"})` : "nothing"}, state ${short}`);
@@ -243,30 +245,49 @@ async function main(argv) {
   const results = [];
   for (const c of plan.checks) {
     const how = c.id === "visual" ? { steps: [], absent: baseless } : commandOf(c, root);
-    const key = keyOf(c.id, c.id === "visual" ? [c.behaviour, String(c.scenarios), c.all, c.why] : how.steps?.map(spell));
-    const old = how.fresh || opts.again ? null : kept.get(key);
+    const rest = c.id === "visual" ? [c.behaviour, String(c.scenarios), c.all, c.why, base] : how.steps?.map(spell);
+    const keyIn = (list) => keyOf(c.id, [rest, how.packages || c.id === "visual" ? lock : ""], list, root), key = keyIn(ids);
+    let old = how.fresh || opts.again ? null : kept.get(key);
     console.log(`\n${c.id}`);
     for (const w of c.why.slice(0, 8)) console.log(`  because ${w}`);
     if (c.why.length > 8) console.log(`  and ${c.why.length - 8} more`);
     for (const s of how.steps ?? []) console.log(`  $ ${spell(s)}`);
     if (how.skip) { plan.open.push(`${c.id}: ${how.skip}`); console.log(`  left open: ${how.skip}`); continue; }
-    if (what === "plan") { console.log(old ? `  passed ${old.at} for this state` : how.absent ? `  cannot run here: ${how.absent}` : "  to run"); continue; }
+    if (what === "plan") { console.log(old ? `  passed ${old.at} for the files it rests on` : how.absent ? `  cannot run here: ${how.absent}` : "  to run"); continue; }
     const stage = journal.begin("check", { id: c.id, key: key.slice(0, 16), why: clean(c.why[0] ?? ""), reasons: c.why.length, cache: how.fresh ? "off" : opts.again ? "again" : old ? "hit" : "miss" });
-    let r;
+    let r, place, waited;
     if (old) r = { ...old, result: "PASSED", reused: true };
     else if (how.absent) r = { result: "INCOMPLETE", detail: how.absent };
     else if (fault && (how.packages || c.id === "visual")) r = { result: "INCOMPLETE", detail: fault };
-    else {
-      if (c.id === "visual") { const step = stage.begin("execute"); r = await visual({ root, base, screens: c, log: (t) => console.log(`  ${t}`) }); step.end(); } else r = await runCheck(how, root, stage);
-      if (r.result === "FAILED") kept.drop(key);
-      // What the check itself says it could not see.
-      if (how.fresh) r.open = [...(r.said ?? "").matchAll(/^OPEN: (.+)$/gm)].map((m) => `${c.id}: ${m[1]}`);
+    // The same, running for somebody else: its outcome is ours too. Only the store says PASSED; with --again its end is awaited, then it is done anew.
+    else while (!r && !place && !how.fresh) {
+      const t = await turn(`${common} ${key}`, () => { if (!waited) console.log("  the same is running already: waiting for its end"); waited ??= stage.begin("wait", { why: "the same check is running" }); });
+      place = t.end;
+      if (opts.again) continue;
+      old = kept.get(key);
+      if (old) r = { ...old, result: "PASSED", reused: true };
+      else if (["FAILED", "INCOMPLETE"].includes(t.said?.result)) r = { ...t.said, shared: true };
     }
-    stage.end({ result: r.result });
+    waited?.end({ state: r ? "joined" : "own turn" });
+    if (!r) {
+      let outcome;
+      try {
+        if (c.id === "visual") { const step = stage.begin("execute"); r = await visual({ root, base, screens: c, log: (t) => console.log(`  ${t}`) }); step.end(); } else r = await runCheck(how, root, stage);
+        // What the check itself says it could not see.
+        if (how.fresh) r.open = [...(r.said ?? "").matchAll(/^OPEN: (.+)$/gm)].map((m) => `${c.id}: ${m[1]}`);
+        // `fresh`: its result rests on more than the files. Else it counts for this key only if nothing it rests on changed meanwhile.
+        else if (keyIn(idsOf(treeOf(root))) !== key) r.changed = true;
+        else {
+          outcome = { result: r.result, detail: r.detail, open: r.open };
+          if (r.result === "PASSED") kept.put(key, { at: new Date().toISOString(), detail: r.detail, open: r.open });
+          else if (r.result === "FAILED") kept.drop(key);
+        }
+      } finally { await place?.(outcome); }
+    } else await place?.();
+    stage.end({ result: r.result, cache: waited && (r.reused || r.shared) ? "shared" : undefined });
     plan.open.push(...(r.open ?? []));
-    // `fresh`: its result rests on more than the files.
-    results.push({ key: how.fresh ? null : key, id: c.id, ...r });
-    console.log(`  ${r.reused ? `reused, passed ${old.at}` : r.result}${r.reused ? "" : `  compile ${secs(r.compileMs ?? 0)}, run ${secs(r.runMs ?? 0)}`}${r.detail ? `  ${r.detail.split("\n").join("\n    ")}` : ""}`);
+    results.push({ id: c.id, ...r });
+    console.log(`  ${r.reused ? `reused, passed ${old.at}` : r.result}${r.shared ? ", as the other run found" : r.reused ? "" : `  compile ${secs(r.compileMs ?? 0)}, run ${secs(r.runMs ?? 0)}`}${r.changed ? ", not kept: what it rests on changed meanwhile" : ""}${r.detail ? `  ${r.detail.split("\n").join("\n    ")}` : ""}`);
   }
 
   if (plan.left.length) console.log(`\nLEFT OUT\n${plan.left.map((x) => `  ${x}`).join("\n")}`);
@@ -275,9 +296,9 @@ async function main(argv) {
 
   let verdict = results.some((r) => r.result === "FAILED") ? "FAILED" : results.some((r) => r.result !== "PASSED") ? "INCOMPLETE" : "PASSED", why = "";
   if (!results.length) { verdict = "INCOMPLETE"; why = changes.length ? " nothing was run" : " nothing changed"; }
-  const changed = treeOf(root) !== tree;
+  // Then the state in the last line is not what lies there. Passes whose own files stayed are kept all the same.
+  const changed = treeOf(root) !== tree || results.some((r) => r.changed);
   if (changed) { if (verdict === "PASSED") verdict = "INCOMPLETE"; why = " the files changed during the run"; }
-  else for (const r of results) if (r.result === "PASSED" && r.key && !r.reused) kept.put(r.key, { at: new Date().toISOString(), detail: r.detail, open: r.open });
   journal.end({ result: verdict, changed: changed || undefined });
   // A run against another base may have covered less than the task.
   if (verdict === "PASSED" && base === mine && ["standard", "full"].includes(mode)) own.put("deck-checked", `${tree} ${new Date().toISOString()}`);

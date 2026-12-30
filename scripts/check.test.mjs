@@ -1,23 +1,21 @@
-import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, posix } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { changesOf, commandOf, packagesFault, runCheck, testsRun, treeOf } from "./check.mjs";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { inputsOf, keyOf } from "./check/inputs.mjs";
 import { begin, clean, nameOf, note, parseNotes, read as readJournal, tidy } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
 import { testModules } from "./check/rust.mjs";
-import { run } from "./check/run.mjs";
-import { CRATES, LOOK_SAMPLE, OWN_FILES_ONLY, READERS, moduleOf, packagesOf, screensOf, select } from "./check/select.mjs";
-import { broken, judge, linesOf } from "./check/visual.mjs";
+import { CRATES, LOOK_SAMPLE, OWN_FILES_ONLY, READERS, packagesOf, screensOf, select } from "./check/select.mjs";
 import { scenarios } from "./visual/scenarios.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 // A checkout may have CRLF.
 const read = (f) => readFileSync(join(ROOT, f), "utf8").replace(/\r\n/g, "\n");
 const files = execFileSync("git", ["ls-files", "--cached", "--others", "--exclude-standard"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 }).trim().split("\n").filter((f) => existsSync(join(ROOT, f)));
-const tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check\.test\.mjs)$/.test(f));
+const tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check(\.runs)?\.test\.mjs)$/.test(f));
 const alone = testModules(files, read);
 const plan = (mode, ...paths) => {
   const p = select(mode, paths.map((x) => (typeof x === "string" ? { path: x } : x)), tests, alone);
@@ -77,7 +75,7 @@ describe("which checks a change needs", () => {
     expect(plan("standard", file, "server/crates/deck-constructs/src/queue.rs").ids).toEqual(expect.arrayContaining(wide));
     expect(plan("standard", { path: file, deleted: true }).ids).toEqual(expect.arrayContaining(wide));
     expect(plan("standard", file, "docs/plugins.md").ids.sort()).toEqual(own);
-    expect(plan("standard", "server/fixtures/orch/deck.harness.get.json").ids).toEqual(expect.arrayContaining(["deck-work test", "deck-accounts test", "deck-agent test", "deck-constructs test", "server check"]));
+    expect(plan("standard", "server/fixtures/orch/deck.harness.get.json").ids).toEqual(expect.arrayContaining(["deck-work test", "deck-accounts test", "deck-agent test", "deck-constructs test", "server check", "typecheck", "ui"]));
     expect(plan("standard", "server/crates/deck-agent/src/node/tests.rs")).toMatchObject({ ids: expect.not.arrayContaining(["tauri test", "server test"]), open: [] });
     expect(plan("standard", "server/crates/deck-constructs/build.rs").ids).toEqual(plan("full", "README.md").ids);
   });
@@ -181,6 +179,57 @@ describe("the tables follow the sources", () => {
       }
     }
   });
+  it("what a result is kept for has all that the check reads", () => {
+    const homes = [...CRATES.map((c) => [`server/crates/${c}`, c]), ["server", "server"], ["src-tauri", "tauri"], ["tools/sync-bench/client", "bench"]];
+    const needs = (id, f, why) => expect(inputsOf(id)(f), `${id} needs ${f}, ${why}`).toBe(true);
+    // Packages built into it, however far down, by the manifests alone.
+    const below = (dir) => [...read(`${dir}/Cargo.toml`).matchAll(/^[\w-]+ = \{ path = "([^"]+)"/gm)].map((m) => posix.join(dir, m[1])).flatMap((d) => [d, ...below(d)]);
+    let seen = 0;
+    for (const [dir, p] of homes) for (const d of [dir, ...below(dir)]) for (const f of files.filter((x) => x.startsWith(`${d}/src/`) || x === `${d}/Cargo.toml`)) { seen++; needs(`${p} test`, f, `part of ${d}`); }
+    expect(seen).toBeGreaterThan(500);
+    // Any string of a source that is a path here, from its own folder, its package or the top: built in, or read as the tests run.
+    const folders = new Map();
+    for (const f of files) for (let d = f; (d = posix.dirname(d)) !== ".";) folders.set(d, [...(folders.get(d) ?? []), f]);
+    seen = 0;
+    for (const f of files.filter((x) => /\.rs$/.test(x) && !x.startsWith("server/vendor/"))) {
+      const [dir, p] = homes.find(([d]) => f.startsWith(`${d}/`)) ?? [];
+      if (p) for (const [, s] of read(f).matchAll(/"([^"\n]*\/[^"\n]*)"/g)) for (const at of [posix.dirname(f), dir, "."]) {
+        const target = posix.join(at, s).replace(/\/$/, "");
+        for (const x of files.includes(target) ? [target] : folders.get(target) ?? []) { seen++; needs(`${p} test`, x, `named in ${f}`); }
+      }
+    }
+    expect(seen).toBeGreaterThan(50);
+    // Prose is left out for vitest unless a test names it; everything else is in.
+    for (const t of tests.filter((x) => !x.startsWith("scripts/") && /node:fs|node:child_process|import\.meta\.glob|\?raw/.test(read(x)))) for (const [f] of read(t).replace(/^\s*(\/\/|\/?\*).*$/gm, "").matchAll(/[\w./-]+\.md\b/g)) for (const x of [f.replace(/^(\.\.?\/)+/, ""), posix.join(posix.dirname(t), f)]) if (files.includes(x)) needs("ui", x, `named in ${t}`);
+    for (const f of ["src/api.ts", "server/crates/deck-agent/src/pages.rs", "scripts/visual/scenarios.mjs", ".gitignore", "docs/constructs.md"]) needs("ui", f, "read by a test");
+    for (const id of ["version", "neutral test", "visual"]) needs(id, "README.md", "nothing is known of it");
+  });
+  it("typecheck: all that the compiler opens, and a change of it brings the check", () => {
+    const opened = execFileSync(process.execPath, ["node_modules/typescript/bin/tsc", "--noEmit", "--listFilesOnly"], { cwd: ROOT, encoding: "utf8", maxBuffer: 1e8 }).split(/\r?\n/).map((f) => posix.relative(ROOT.replace(/\\/g, "/"), f.replace(/\\/g, "/"))).filter((f) => files.includes(f));
+    expect(opened.some((f) => !f.startsWith("src/"))).toBe(true);
+    for (const f of opened) {
+      expect(inputsOf("typecheck")(f), f).toBe(true);
+      expect(plan("standard", f).ids, f).toEqual(expect.arrayContaining(["typecheck", "ui"]));
+    }
+  }, 60_000);
+  it("a key goes with what the check rests on, not with the rest", () => {
+    const now = files.map((f) => [f, "1"]), key = (id, changed, how = "cargo test") => keyOf(id, how, changed ? [...now.filter(([f]) => f !== changed), [changed, "2"]].sort() : [...now].sort(), ROOT);
+    const same = (id, f) => key(id, f) === key(id);
+    for (const id of ["deck-constructs test", "tauri clippy", "server check", "typecheck", "ui"]) expect(same(id, "README.md"), id).toBe(true);
+    expect(same("version", "README.md")).toBe(false);
+    // A package two steps down, a crossing include, settings that are not there yet, the lock file, the tool itself.
+    for (const f of ["server/crates/deck-constructs/src/queue.rs", "server/src/deck_server/bridge.rs", "server/crates/deck-agent/fixtures/node-sync.json", "src-tauri/Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "scripts/check/run.mjs", "package.json"]) expect(same("tauri test", f), f).toBe(false);
+    for (const f of ["src/api.ts", "server/src/config.rs", "server/crates/deck-work/src/desk.rs"]) expect(same("tauri test", f), f).toBe(true);
+    expect(keyOf("tauri test", "cargo test", now.filter(([f]) => f !== "src-tauri/src/lib.rs"), ROOT)).not.toBe(keyOf("tauri test", "cargo test", now, ROOT));
+    expect(key("tauri test", null, "cargo test x")).not.toBe(key("tauri test"));
+    const before = key("tauri test"), under = (name) => { const had = process.env[name]; process.env[name] = "1"; try { return key("tauri test"); } finally { if (had === undefined) delete process.env[name]; else process.env[name] = had; } };
+    for (const name of ["RUST_TEST_THREADS", "CC", "TZ"]) expect(under(name), name).not.toBe(before);
+    // Python sets LC_CTYPE for all it starts; the others belong to one session or worktree.
+    for (const name of ["LC_CTYPE", "CCR_SESSION", "CARGO_TARGET_DIR", "DECK_CHECK_TASK"]) expect(under(name), name).toBe(before);
+  });
+  it("CI asks for no kept result: it runs the commands themselves", () => {
+    expect(read(".github/workflows/build.yml").split("\n").filter((l) => /^\s*(- )?run:.*check\.mjs/.test(l))).toEqual([]);
+  });
   it("this test runs when what it reads changes", () => {
     for (const f of ["scripts/visual/scenarios.mjs", "scripts/visual/behaviour.mjs", ".github/workflows/build.yml", "src/tree.test.ts", "plugins/slack-tasks/tasks.test.mjs", "server/crates/deck-agent/src/pages.rs", "src-tauri/src/lib.rs", "tools/sync-bench/client/Cargo.toml"]) {
       const { ui } = plan("standard", f);
@@ -207,54 +256,6 @@ describe("the tables follow the sources", () => {
     }
     // $CRATES there is the list of the same folder.
     expect(ci).toContain(`echo "CRATES=$(ls crates | sed -n 's/^deck-/-p deck-/p' | tr '\\n' ' ')" >> "$GITHUB_ENV"`);
-  });
-});
-
-describe("commands", () => {
-  it("a module's tests are found by its name; roots take the whole package", () => {
-    expect(moduleOf("server/crates/deck-agent/src/node/tests.rs")).toBe("node::");
-    expect(moduleOf("server/crates/deck-constructs/src/backup_tests.rs")).toBe("backup::");
-    expect(moduleOf("server/crates/deck-agent/src/lib.rs")).toBe(null);
-  });
-  it("zero tests is a failure, and a choice too narrow is widened", async () => {
-    expect(testsRun("running 0 tests\n\nrunning 12 tests\nrunning 1 test\n")).toBe(13);
-    const say = (text) => ({ cmd: process.execPath, args: ["-e", `console.log(${JSON.stringify(text)})`], limit: 20_000, tests: "cargo" });
-    expect(await runCheck({ steps: [say("running 0 tests")] }, ROOT)).toMatchObject({ result: "FAILED", detail: expect.stringContaining("0 tests ran") });
-    expect(await runCheck({ steps: [say("running 0 tests")], otherwise: [say("running 3 tests")] }, ROOT)).toMatchObject({ result: "PASSED", detail: "3 tests" });
-    expect(await runCheck({ steps: [{ cmd: "no-such-program-here", args: [], limit: 20_000 }] }, ROOT)).toMatchObject({ result: "INCOMPLETE" });
-    // One module of two without a test of its own: the whole package.
-    const two = { ...say("running 1 test\ntest pages::tests::a ... ok"), filters: ["pages::", "state::"] };
-    expect(await runCheck({ steps: [two] }, ROOT)).toMatchObject({ result: "FAILED" });
-    expect(await runCheck({ steps: [{ ...two, filters: ["pages::"] }] }, ROOT)).toMatchObject({ result: "PASSED" });
-    expect(commandOf({ id: "deck-agent test", filter: ["state::"] }, ROOT)).toMatchObject({ steps: [{}, { filters: ["state::"] }], otherwise: [{ filters: [] }] });
-    expect(commandOf({ id: "ui", related: ["src/api.ts"], tests: [] }, ROOT).otherwise).toBeTruthy();
-  });
-  it("what hangs is ended with all it started, and says where it was", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "deck-check-"));
-    const pid = join(dir, "pid"), hang = "setTimeout(() => {}, 60000)";
-    const code = `const c = require("node:child_process").spawn(process.execPath, ["-e", ${JSON.stringify(hang)}]); require("node:fs").writeFileSync(${JSON.stringify(pid)}, String(c.pid)); console.log("at step two"); ${hang}`;
-    const r = await runCheck({ steps: [{ cmd: process.execPath, args: ["-e", code], limit: 3000 }] }, ROOT);
-    expect(r).toMatchObject({ result: "FAILED", detail: expect.stringMatching(/not done after 3 s[\s\S]*at step two/) });
-    const alive = () => { try { process.kill(Number(readFileSync(pid, "utf8")), 0); return true; } catch { return false; } };
-    await expect.poll(alive, { timeout: 5000 }).toBe(false);
-    rmSync(dir, { recursive: true, force: true });
-  }, 20_000);
-  it("the caller's settings do not reach a check", async () => {
-    process.env.DECK_TRIAL = "x";
-    const r = await run(process.execPath, ["-p", "process.env.DECK_TRIAL ?? 'none'"], { limit: 20_000 });
-    delete process.env.DECK_TRIAL;
-    expect(r.out.trim()).toBe("none");
-  });
-  it("a behaviour run that broke off is no result", () => {
-    const end = (out, code = 0, state = "ended") => broken({ out, code, state });
-    expect(end("ok   a\n\n1/1 checks passed\n")).toBe(null);
-    expect(end("ok   a\nFAIL b\n\n1/2 checks passed\n", 1)).toBe(null);
-    for (const [out, code, state] of [["ok   a\nError: browser has been closed\n", 1], ["ok   a\nFAIL b\n", 1], ["ok   a\n", 0], ["ok   a\n\n1/1 checks passed\n", 1], ["", 0], ["ok   a\n", null, "timeout"]]) expect(end(out, code, state), out).toBeTruthy();
-  });
-  it("a failure the base has too is known, any other is new", () => {
-    const tree = linesOf("ok   a: opens\nFAIL b: closes  (1 → 2)\nFAIL c: new one\n"), base = linesOf("ok   a: opens\nFAIL b: closes\nok   d: was here\n");
-    expect(judge(tree, base)).toEqual({ known: ["b: closes"], fresh: ["c: new one"], missing: ["d: was here"] });
-    expect(judge(tree, new Map([["b: closes", true]])).fresh).toEqual(["b: closes", "c: new one"]);
   });
 });
 
@@ -357,129 +358,5 @@ describe("the journal and its report", () => {
     expect(left(T0 + 864e5 + 3.5 * S, {})).toBe("45");
     expect(clean(String.raw`src/a.ts: see /srv/some/thing, D:\work\x and ~/notes`)).toBe("src/a.ts: see (path), (path) and (path)");
     expect([nameOf("#154"), nameOf("a b"), nameOf("/srv/x"), nameOf("")]).toEqual(["154", null, null, null]);
-  });
-});
-
-describe("a result belongs to one state of the files", () => {
-  let dir;
-  const git = (...a) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.com", ...a], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-  const put = (f, text) => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), text); };
-  const check = (...a) => { const r = spawnSync(process.execPath, [join(dir, "scripts/check.mjs"), ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, DECK_CHECK_TASK: "7", DECK_CHECK_BATCH: "not a name" } }); return { code: r.status, last: r.stdout.trim().split("\n").at(-1), out: r.stdout + r.stderr }; };
-  // The version check of this small repository is a stub, so a whole run takes no time.
-  const stub = "scripts/sync-version.mjs";
-  beforeAll(() => {
-    dir = mkdtempSync(join(tmpdir(), "deck-check-"));
-    for (const f of ["scripts/check.mjs", "scripts/check"]) cpSync(join(ROOT, f), join(dir, f), { recursive: true });
-    put(stub, ""); put("scripts/neutral.mjs", ""); put("docs/a.md", "a\n"); put("docs/b.md", "one\ntwo\nthree\n"); put(".gitignore", "node_modules/\n");
-    git("init", "-q"); git("add", "-A"); git("commit", "-qm", "one");
-  });
-  afterAll(() => rmSync(dir, { recursive: true, force: true }));
-
-  it("counts new, changed, gone and renamed files; a commit changes nothing", () => {
-    const base = git("rev-parse", "HEAD");
-    expect(changesOf(dir, base, treeOf(dir))).toEqual([]);
-    put("docs/a.md", "b\n"); put("docs/new.md", "n\n"); renameSync(join(dir, "docs/b.md"), join(dir, "docs/c.md"));
-    const before = git("status", "--porcelain"), tree = treeOf(dir);
-    expect(changesOf(dir, base, tree)).toEqual([{ path: "docs/a.md", deleted: false }, { path: "docs/b.md", deleted: true }, { path: "docs/c.md", deleted: false }, { path: "docs/new.md", deleted: false }]);
-    expect(git("status", "--porcelain")).toBe(before);
-    git("add", "-A"); git("commit", "-qm", "two");
-    expect(treeOf(dir)).toBe(tree);
-  });
-  it("sees an edit of the same size within the same moment, and runs through a link", () => {
-    const at = new Date("2026-01-01T00:00:00Z"), file = join(dir, "docs/same.md");
-    put("docs/same.md", "aaaa\n"); utimesSync(file, at, at);
-    git("add", "-A"); utimesSync(join(dir, ".git/index"), at, at);
-    const before = treeOf(dir);
-    put("docs/same.md", "bbbb\n"); utimesSync(file, at, at);
-    expect(treeOf(dir)).not.toBe(before);
-    rmSync(file); git("add", "-A");
-    const link = `${dir}-link`;
-    symlinkSync(dir, link, "junction");
-    try { expect(spawnSync(process.execPath, [join(link, "scripts/check.mjs"), "nonsense"]).status).toBe(2); } finally { rmSync(link); }
-  });
-  it("is used again for the same files only, and a failure is not a pass", () => {
-    expect(check("run", "standard", "--base", "HEAD")).toMatchObject({ code: 3, last: expect.stringContaining("INCOMPLETE nothing changed") });
-    put(stub, "// 1\n");
-    expect(check("run", "standard", "--base", "HEAD")).toMatchObject({ code: 0, last: expect.stringContaining("PASSED, 0 of 2 reused") });
-    expect(check("run", "standard", "--base", "HEAD").last).toContain("PASSED, 1 of 2 reused");
-    expect(check("run", "standard", "--base", "HEAD", "--again").last).toContain("0 of 2 reused");
-    // The edit after a review.
-    put(stub, "// 2\n");
-    expect(check("run", "standard", "--base", "HEAD").last).toContain("PASSED, 0 of 2 reused");
-    put(stub, "console.log('no match'); process.exit(1);\n");
-    const bad = check("run", "standard", "--base", "HEAD");
-    expect(bad).toMatchObject({ code: 1, last: expect.stringContaining("FAILED, 0 of 2") });
-    expect(bad.out).toContain("no match");
-    put(stub, `import { appendFileSync } from "node:fs"; appendFileSync("docs/a.md", "x");\n`);
-    expect(check("run", "standard", "--base", "HEAD")).toMatchObject({ code: 3, last: expect.stringContaining("the files changed during the run") });
-    expect(check("run", "nonsense").code).toBe(2);
-  }, 60_000);
-  it("a branch remembers where its task began and what passed last; what is checked is the whole task", () => {
-    put(stub, ""); git("add", "-A"); git("commit", "-qm", "three");
-    // Neither a record nor origin/stage: everything, never nothing.
-    const wide = check("plan", "standard");
-    expect(wide.out).toContain("the base is unknown (no origin/stage), so everything is checked");
-    expect(wide.out).toContain("tauri test");
-    put("src/ui/a.css", "");
-    expect(check("plan", "visual").out).toContain("cannot run here: the base is unknown");
-    rmSync(join(dir, "src"), { recursive: true });
-    expect(check("start").code).toBe(2);
-    git("checkout", "-qb", "task");
-    expect(check("start", "--base", "HEAD").last).toContain("the task of task began at");
-    const began = git("rev-parse", "HEAD");
-    put(stub, "// 3\n"); git("add", "-A"); git("commit", "-qm", "four");
-    // Asked again, or with stage further on, it stays.
-    git("update-ref", "refs/remotes/origin/stage", "HEAD");
-    expect(check("start").last).toContain("as recorded before");
-    expect(check("run", "standard").out).toMatch(new RegExp(`1 files changed from ${began.slice(0, 10)} [\\s\\S]*PASSED`));
-    // After the review: the new edit is shown, both are checked.
-    put("docs/a.md", "after the review\n"); rmSync(join(dir, "docs/new.md"));
-    const after = check("plan", "standard").out;
-    expect(after).toContain(`3 files changed from ${began.slice(0, 10)}`);
-    expect(after).toMatch(/which passed .*: 2 files changed\n {2}docs\/a\.md\n {2}docs\/new\.md \(gone\)/);
-    expect(after).toContain(`because ${stub}`);
-    // A merge brings its files into the task.
-    git("add", "-A"); git("commit", "-qm", "five"); git("checkout", "-qb", "other", began); put("docs/other.md", "o\n"); git("add", "-A"); git("commit", "-qm", "six"); git("checkout", "-q", "task"); git("merge", "-q", "--no-edit", "other");
-    expect(check("plan", "standard").out).toContain(`4 files changed from ${began.slice(0, 10)}`);
-    // Against another base less may have been checked: that is not remembered.
-    expect(check("run", "standard", "--base", "other").last).toContain("PASSED");
-    expect(check("plan", "standard").out).toContain(": 3 files changed\n");
-    git("config", "branch.task.deck-base", "1".repeat(40));
-    expect(check("plan", "standard").out).toContain("recorded by start, is gone), so everything is checked");
-    expect(check("start").code).toBe(2);
-    git("checkout", "-q", "other"); git("branch", "-qD", "task"); git("checkout", "-qb", "task");
-    expect(check("plan", "standard").out).toContain("where the branch left origin/stage");
-  }, 60_000);
-  it("each run is in the journal, also one that is ended from outside", async () => {
-    const all = () => JSON.parse(check("report", "--task", "7", "--json").out), before = all();
-    expect(before.runs).toBeGreaterThan(5);
-    expect(before.failed.map((x) => x.check)).toContain("version");
-    expect(Object.keys(before.repeats.reasons)).toContain("asked for with --again");
-    expect(before.reused.count).toBe(1);
-    expect(check("report", "--task", "8").code).toBe(3);
-    put(stub, "console.error(1); setTimeout(() => {}, 60000);\n");
-    const child = spawn(process.execPath, [join(dir, "scripts/check.mjs"), "run", "standard", "--base", "HEAD", "--task", "9"], { cwd: dir, stdio: "ignore" }), ended = new Promise((r) => child.once("close", r));
-    const nine = () => JSON.parse(check("report", "--task", "9", "--json").out);
-    await expect.poll(() => nine().unfinished[0]?.at, { timeout: 20_000 }).toBe("version, execute");
-    child.kill();
-    await ended;
-    // Windows ends a process without telling it.
-    expect(nine().unfinished[0].state).toBe(process.platform === "win32" ? "running" : "CANCELLED");
-    const kept = readJournal(join(dir, ".git/deck-journal")).map((x) => JSON.stringify(x)).join();
-    expect(kept).not.toContain(dir);
-    expect(kept).not.toContain("not a name");
-    expect(kept).not.toContain("no match");
-    for (const bad of [["note", "start", "sleep"], ["note", "start", "work", "--task", "a b"], ["report", "--since", "soon"], ["run", "fast", "--reason", "x"]]) expect(check(...bad).code, bad.join(" ")).toBe(2);
-    expect(check("note", "start", "work").code).toBe(0);
-    expect(check("note", "end", "work", "--result", "done").code).toBe(0);
-  }, 60_000);
-  it("the packages must be the locked ones", () => {
-    const lock = { packages: { "": {}, "node_modules/a": { version: "1.0.0" }, "node_modules/b": { version: "1.0.0", optional: true } } };
-    put("package-lock.json", JSON.stringify(lock));
-    expect(packagesFault(dir)).toContain("missing");
-    put("node_modules/.package-lock.json", JSON.stringify({ packages: { "node_modules/a": { version: "1.0.0" } } }));
-    expect(packagesFault(dir)).toBe(null);
-    put("node_modules/.package-lock.json", JSON.stringify({ packages: { "node_modules/a": { version: "0.9.0" } } }));
-    expect(packagesFault(dir)).toContain("npm ci");
   });
 });

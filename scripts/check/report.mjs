@@ -6,6 +6,8 @@
  */
 /** So long without a sign of life, and a run is no longer taken for a running one. */
 const QUIET = 60_000;
+/** A check that was not run here: a kept result, or that of another run it waited for. */
+const USED = ["hit", "shared"];
 
 /** Intervals [from, to] joined where they touch. */
 export function union(list) {
@@ -50,7 +52,7 @@ export function parse({ id, events }, now) {
   const pieces = [...stages.values()].flatMap((s) => minus([[s.from, s.to]], s.inside.map((x) => [x.from, x.to])).map((at) => ({ kind: s.kind === "run" || s.kind === "check" ? "other" : s.kind, at })));
   const checks = run.inside.filter((s) => s.kind === "check").map((c) => {
     const of = (kind) => c.inside.filter((s) => s.kind === kind), took = (kind) => sum(of(kind).map((s) => [s.from, s.to]));
-    return { id: c.id, key: c.key, why: c.why, cache: c.cache, from: c.from, to: c.to, result: c.last?.result ?? null, timeout: of("compile").concat(of("execute")).some((s) => s.last?.state === "timeout"),
+    return { id: c.id, key: c.key, why: c.why, cache: c.last?.cache ?? c.cache, from: c.from, to: c.to, result: c.last?.result ?? null, timeout: of("compile").concat(of("execute")).some((s) => s.last?.state === "timeout"),
       ran: of("compile").length + of("execute").length > 0, compile: took("compile"), execute: took("execute"), wait: took("wait") };
   });
   const { task, batch, role, mode, reason, machine } = run, { tree, rev, base, cold } = run.inside.find((s) => s.kind === "prepare")?.last ?? {};
@@ -92,10 +94,10 @@ export function report(entries, want = {}, now = Date.now()) {
   const repeats = repeatsOf(runs), reasons = {};
   for (const r of repeats) { const x = (reasons[r.why] ??= { count: 0, ms: 0 }); x.count++; x.ms += r.ms; }
   const checks = {}, ran = runs.flatMap((r) => r.checks.map((c) => ({ ...c, run: r })));
-  for (const c of ran) { const x = (checks[c.id] ??= { ran: 0, reused: 0, compile: 0, execute: 0, wait: 0 }); if (c.ran) x.ran++; if (c.cache === "hit") x.reused++; for (const k of ["compile", "execute", "wait"]) x[k] += c[k]; }
+  for (const c of ran) { const x = (checks[c.id] ??= { ran: 0, reused: 0, compile: 0, execute: 0, wait: 0 }); if (c.ran) x.ran++; if (USED.includes(c.cache)) x.reused++; for (const k of ["compile", "execute", "wait"]) x[k] += c[k]; }
   // What a kept result saved is what the check took when it was run, if the journal still knows.
   const cost = new Map(every.flatMap((r) => r.checks).filter((c) => c.ran && c.result === "PASSED").map((c) => [c.key, c.compile + c.execute]));
-  const reused = ran.filter((c) => c.cache === "hit");
+  const reused = ran.filter((c) => USED.includes(c.cache));
   const [from, to] = [part.from, part.to], named = want.task || want.batch;
   const beside = named && from !== null ? every.filter((r) => !r.task && !r.batch && r.from < to && r.to > from) : [];
   const where = (c) => ({ task: c.run.task ?? null, check: c.id, ms: c.compile + c.execute });

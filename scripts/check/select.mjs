@@ -8,7 +8,9 @@ import { readdirSync } from "node:fs";
 export const MODES = ["fast", "standard", "full", "visual"];
 
 const isTest = (f) => /\.test\.(ts|mjs)$/.test(f);
-const isCode = (f) => /^(src|plugins)\/.*\.(tsx?|mjs|json)$/.test(f);
+/** The samples of the server's contract are imported by src as well. */
+export const SAMPLES = /^server\/fixtures\/orch\/.*\.json$/;
+const isCode = (f) => /^(src|plugins)\/.*\.(tsx?|mjs|json)$/.test(f) || SAMPLES.test(f);
 
 /** Tests that read files as text or start them, so no import leads to them. `slow`: not in fast, unless their own script changed. */
 export const READERS = [
@@ -27,8 +29,10 @@ export const READERS = [
   { files: /^scripts\/visual\/(scenarios|behaviour)\.mjs$|^\.github\/workflows\/build\.yml$|^(src|plugins)\/.*\.test\.(ts|mjs)$|^(server\/(src|crates)|src-tauri|tools)\/.*\.rs$|(^|\/)Cargo\.toml$/, tests: ["scripts/check.test.mjs"], slow: true },
   { files: /^plugins\/slack-/, tests: ["plugins/slack-tasks/bridge.test.mjs"], slow: true },
 ];
+/** The tests of the choice, and of the runs. */
+const OURS = ["scripts/check.test.mjs", "scripts/check.runs.test.mjs"];
 /** Tests that touch only files they made themselves. A test guards that every other one is in READERS. */
-export const OWN_FILES_ONLY = ["plugins/slack-common/persona.test.mjs", "plugins/slack-tasks/tasks.test.mjs", "scripts/check.test.mjs"];
+export const OWN_FILES_ONLY = ["plugins/slack-common/persona.test.mjs", "plugins/slack-tasks/tasks.test.mjs", ...OURS];
 
 /** Deck's own crates, as they lie in server/crates; build.yml takes them from there too. */
 export const CRATES = (() => { try { return readdirSync(new URL("../../server/crates", import.meta.url)).filter((d) => d.startsWith("deck-")).sort(); } catch { return []; } })();
@@ -172,7 +176,7 @@ export function select(mode, changes, tests, alone = new Set()) {
       known = true;
       left.add(`${f} asks for full`);
       add("typecheck", f);
-      const near = /^scripts\/check/.test(f) ? ["scripts/check.test.mjs"] : /^\.github\//.test(f) ? ["src/updates.test.ts", "scripts/check.test.mjs"] : ["src/theme/boot.test.ts"];
+      const near = /^scripts\/check/.test(f) ? OURS : /^\.github\//.test(f) ? ["src/updates.test.ts", "scripts/check.test.mjs"] : ["src/theme/boot.test.ts"];
       ui(near, f);
       if (/^package/.test(f)) add("version", f);
     }
@@ -185,11 +189,11 @@ export function select(mode, changes, tests, alone = new Set()) {
       // In fast the readers of all of src are for what has no test of its own.
       else if (r !== READERS[0] || (/\.(css|tsx)$/.test(f) && !nearest(f, tests))) ui(has, `${f}: read as text`);
     }
-    if (f === "scripts/check.test.mjs") ui([f], f);
+    if (OURS.includes(f)) ui([f], f);
     if (/^scripts\/neutral(\.test)?\.mjs$/.test(f)) { known = true; add("neutral", f); add("neutral test", f); }
     if (isCode(f)) {
       known = true;
-      if (/\.tsx?$/.test(f)) { if (fast) left.add("typecheck: standard"); else add("typecheck", f); }
+      if (/\.(tsx?|json)$/.test(f)) { if (fast) left.add("typecheck: standard"); else add("typecheck", f); }
       if (deleted) { add("ui", `${f}: gone, nothing leads to the tests that used it`, { all: true }); add("typecheck", `${f}: gone`); }
       else if (isTest(f)) ui([f], f);
       else if (!fast) add("ui", `${f}: whatever imports it`, { related: [f] });

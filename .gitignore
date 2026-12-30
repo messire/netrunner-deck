@@ -27,4 +27,5 @@ src/__fixtures__/pane-read/*.err
 .local/
 claude-agents.tgz
 tools/sync-bench/client/target/
+tools/sync-bench/client/Cargo.lock
 __pycache__/
