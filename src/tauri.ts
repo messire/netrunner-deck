@@ -644,7 +644,7 @@ const fake = (() => {
           case "deck.transfer.status": {
             const j = jobs.get(String(p.job))!; const t = age(String(p.job));
             if (t < 1200) return { state: "running", phase: j.kind === "export" ? "Packing history" : j.kind === "import" ? "Checking out main" : "Removing", percent: Math.round(t / 12) };
-            if (j.kind === "export") return { state: "done", phase: "Packing sessions", percent: 100, size: 3_400_000 };
+            if (j.kind === "export") return { state: "done", phase: "Packing sessions", percent: 100, size: 3_400_000, fingerprint: {} };
             if (j.kind === "import" && j.extra.kind === "harness") return { state: "done", percent: 100, copied: ["skills/deploy"], skipped: ["CLAUDE.md"], renamed: [] };
             if (j.kind === "import") return { state: "done", percent: 100, path: j.extra.path, worktrees: [{ path: j.extra.path, branch: "main", root: true }], sessions: [{ id: "fake-session", cwd: j.extra.path }] };
             return { state: "done", percent: 100 };

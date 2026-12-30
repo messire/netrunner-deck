@@ -95,6 +95,27 @@ worktrees to `worktrees.directory/{name}/{branch}`, transcripts to
 Deck then opens the worktrees as spaces and resumes the sessions there
 (`transfer_open`, `deck.agent.resume`).
 
+A move deletes nothing that is not on the target (#172):
+
+* `export.start {move: true}` refuses before it packs, by name, what would be
+  deleted without having travelled: a worktree without a branch (or in the
+  temp folder) with changes, or with a commit no ref has; a repository or a
+  link to a folder among the files that are not ignored; a submodule with
+  work of its own; for the whole repository also a stash. So does a place
+  that may not be emptied. A clean detached worktree is no obstacle.
+* The export's status then carries a `fingerprint` taken before anything was
+  read: the refs (not the remote-tracking ones, which a fetch moves), per
+  worktree its commit, the hash of `git diff --binary HEAD` and its untracked
+  files with size and time, per session a hash of the last `uuid`s. Deck gives
+  it back as `remove.start {expect}`; the source checks all of it before the
+  first deletion and removes nothing when something differs.
+* A source that gives no fingerprint (an older one) is not emptied. An older
+  Deck sends no `expect`; the source then only looks for what never travels.
+* When the source was not emptied, for whatever reason, Deck still opens what
+  arrived on the target and says why.
+* Ignored files (`.env`, local databases, a repository in an ignored folder)
+  neither travel nor stop a move; the dialog says that they are deleted.
+
 A busy session (working, or waiting for an answer) refuses the transfer.
 
 Any server to any server. The target's kind decides where new worktrees go

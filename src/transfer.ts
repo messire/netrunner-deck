@@ -1,5 +1,6 @@
 import type { AgentStatus, HarnessItem, MachineJob } from "./api";
 import type { RepoNode, SpaceNode } from "./tree";
+import type { Transferred } from "./jobs";
 import { count, plural } from "./lexicon";
 import { wording } from "./lexicon/copy";
 
@@ -77,7 +78,7 @@ export function busyOf(plan: Plan): string | null {
 /** The one line a MOVE states before it starts. */
 export function removalText(plan: Plan, source: string, target: string): string {
   const after = `from ${source} after it arrives on ${target}`;
-  if (plan.whole) return wording.transfer.removesRepo(plan.name, after);
+  if (plan.whole) return `${wording.transfer.removesRepo(plan.name, after)} ${wording.transfer.ignoredGo}`;
   const linked = plan.worktrees.filter((w) => !w.root);
   const parts: string[] = [];
   if (linked.length) parts.push(linked.length === 1 ? `the worktree ${linked[0].branch} and its branch` : `${plural(linked.length, "worktree")} and their branches`);
@@ -85,7 +86,7 @@ export function removalText(plan: Plan, source: string, target: string): string 
   if (!parts.length) return `Nothing is removed from ${source}: the main checkout is the repository itself and stays (move the whole repository, or a linked worktree).`;
   const what = parts.join(" and ");
   const keeps = plan.worktrees.some((w) => w.root) ? " (the main checkout stays)" : "";
-  return `This removes ${what} ${after}${keeps}.`;
+  return `This removes ${what} ${after}${keeps}.${linked.length ? ` ${wording.transfer.ignoredGo}` : ""}`;
 }
 
 /** `deck.transfer.export.start` parameters. */
@@ -95,12 +96,22 @@ export const exportParams = (p: Plan) => ({
   sessions: p.sessions.map((s) => ({ session_id: s.session_id, cwd: s.cwd })),
 });
 
-/** `deck.transfer.remove.start` parameters (after a MOVE arrived). */
-export const removeParams = (p: Plan) => ({
-  kind: "repo", repo: p.repo, whole: p.whole,
-  worktrees: p.worktrees.map((w) => ({ path: w.path })),
-  sessions: p.sessions.map((s) => s.session_id),
-});
+/**
+ * `deck.transfer.remove.start` parameters (after a MOVE arrived): the source
+ * compares `expect` with what it has now. Throws when nothing may be removed:
+ * an older source does not tell what it packed, and of a whole repository
+ * that joined one already there only the chosen branches arrived.
+ */
+export function removeParams(p: Plan, arrived: MachineJob, packed: MachineJob) {
+  if (!packed.fingerprint) throw new Error(wording.transfer.olderSource);
+  if (p.whole && arrived.joined) throw new Error(wording.transfer.onlyJoined);
+  return {
+    kind: "repo", repo: p.repo, whole: p.whole,
+    worktrees: p.worktrees.map((w) => ({ path: w.path })),
+    sessions: p.sessions.map((s) => s.session_id),
+    expect: packed.fingerprint,
+  };
+}
 
 /** The machine a server runs on: `local` for this computer, else its `user@host`. */
 export const machineOf = (s: { remote?: boolean; machine?: string | null }) => (s.remote ? s.machine ?? "remote" : "local");
@@ -174,14 +185,14 @@ export function harnessRemoval(arrived: MachineJob, packed: MachineJob): { kind:
   return items.length ? { kind: "harness", items } : null;
 }
 
-/** The result line of a harness COPY or MOVE of `items`; a MOVE names what stayed on the source. */
-export function harnessDone(o: { move: boolean; from: string; to: string; items: string[] }, arrived: MachineJob, packed: MachineJob): string {
+/** The result line of a harness COPY or MOVE of `items`; a MOVE names what stayed on the source, or why it was not emptied. */
+export function harnessDone(o: { move: boolean; from: string; to: string; items: string[] }, { arrived, packed, left }: Transferred): string {
   const skipped = names(arrived, "skipped");
   const partly = names(packed, "incomplete").filter((i) => o.items.includes(i));
   const gone = o.move ? harnessRemoval(arrived, packed)?.items ?? [] : [];
   const rest = o.move ? o.items.filter((i) => !gone.includes(i) && !partly.includes(i) && !skipped.includes(i)) : [];
   return wording.loadout.transferred({
-    move: o.move, from: o.from, to: o.to, gone: gone.length, copied: names(arrived, "copied").length,
+    move: o.move, left, from: o.from, to: o.to, gone: gone.length, copied: names(arrived, "copied").length,
     renamed: ((arrived.renamed as unknown[] | undefined) ?? []).length, skipped, partly, rest,
   });
 }

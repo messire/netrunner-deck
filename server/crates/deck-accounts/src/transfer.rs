@@ -31,6 +31,7 @@ use std::sync::Arc;
 
 use base64::Engine as _;
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use crate::jobs::{Job, Jobs};
 use crate::pack;
@@ -294,6 +295,8 @@ fn transcript_cwd(path: &Path) -> Option<String> {
 pub struct Worktree {
     pub path: String,
     pub branch: Option<String>,
+    /// Its commit; `None` before the first one.
+    pub head: Option<String>,
 }
 
 /// `git worktree list --porcelain`: the main checkout first.
@@ -302,15 +305,18 @@ pub fn parse_worktrees(porcelain: &str) -> Vec<Worktree> {
     for block in porcelain.split("\n\n") {
         let mut path = None;
         let mut branch = None;
+        let mut head = None;
         for line in block.lines() {
             if let Some(p) = line.strip_prefix("worktree ") {
                 path = Some(p.to_string());
             } else if let Some(b) = line.strip_prefix("branch ") {
                 branch = Some(b.strip_prefix("refs/heads/").unwrap_or(b).to_string());
+            } else if let Some(h) = line.strip_prefix("HEAD ") {
+                head = h.bytes().any(|b| b != b'0').then(|| h.to_string());
             }
         }
         if let Some(path) = path {
-            out.push(Worktree { path, branch });
+            out.push(Worktree { path, branch, head });
         }
     }
     out
@@ -446,7 +452,9 @@ impl Transfer {
     /// [{path, branch}], sessions: [{session_id, cwd}]}` or `{kind:
     /// "harness", items}` → `{job}`; `status` says `size` once packed, for a
     /// harness also `incomplete`: the items with a link inside, which no pack
-    /// carries.
+    /// carries. With `move: true` a repository is refused when something in it
+    /// would be deleted without having travelled, and `status` says its
+    /// `fingerprint` for `remove.start`.
     pub fn export_start(&self, params: &Value) -> crate::Result<Value> {
         std::fs::create_dir_all(&self.places.work)
             .map_err(io_err("cannot create the transfer folder"))?;
@@ -673,7 +681,8 @@ impl Transfer {
     // ---- remove (after a move) --------------------------------------------------------------
 
     /// `deck.transfer.remove.start {kind: "repo", repo, whole, worktrees,
-    /// sessions: [id]}` or `{kind: "harness", items}` → `{job}`.
+    /// sessions: [id], expect}` or `{kind: "harness", items}` → `{job}`.
+    /// `expect`: the export's `fingerprint`; a difference removes nothing.
     pub fn remove_start(&self, params: &Value) -> crate::Result<Value> {
         let kind = text(params, "kind")?.to_string();
         let params = params.clone();
@@ -759,6 +768,36 @@ fn copy_tree(from: &Path, to: &Path) -> crate::Result<()> {
     Ok(())
 }
 
+/// What git would lose with the folder, ignored files aside: the untracked
+/// ones, before a first commit also the staged ones.
+fn own_files(dir: &Path, has_commits: bool) -> crate::Result<Vec<String>> {
+    let mut args = vec!["ls-files", "--others", "--exclude-standard", "-z"];
+    if !has_commits {
+        args.push("--cached");
+    }
+    Ok(nul_list(&git_in(dir, &args)?.stdout))
+}
+
+/// The repository's own harness where it is ignored: it comes along even so.
+fn harness_files(dir: &Path) -> Vec<String> {
+    git_in(
+        dir,
+        &[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "-z",
+            "--",
+            ".claude",
+            "CLAUDE.md",
+            "CLAUDE.local.md",
+        ],
+    )
+    .map(|o| nul_list(&o.stdout))
+    .unwrap_or_default()
+}
+
 // ---- repository export ---------------------------------------------------------------------
 
 fn export_repo<W: Write>(
@@ -798,6 +837,7 @@ fn export_repo<W: Write>(
                     branch: known
                         .and_then(|k| k.branch.clone())
                         .or_else(|| w.get("branch")?.as_str().map(str::to_string)),
+                    head: known.and_then(|k| k.head.clone()),
                 })
             })
             .collect()
@@ -815,6 +855,24 @@ fn export_repo<W: Write>(
             skipped.join(", ")
         ));
     }
+    let fingerprint = if params.get("move").and_then(Value::as_bool) == Some(true) {
+        let leaving = Leaving::of(&repo, params)?;
+        leaving.may_go(places)?;
+        let stays = leaving.left_out()?;
+        if !stays.is_empty() {
+            return Err(format!(
+                "a move would delete what does not travel: {}. Commit it to a branch, push it or put it elsewhere first, or copy instead",
+                some_of(&stays)
+            ));
+        }
+        // Before anything is read for the pack: a later change shows.
+        Some(json!({
+            "repo": leaving.fingerprint()?,
+            "sessions": session_marks(places, params),
+        }))
+    } else {
+        None
+    };
     let has_commits = git_in(&repo, &["rev-parse", "--verify", "-q", "HEAD"]).is_ok();
     // Root commits: the target recognises the same repository by them.
     let roots: Vec<String> = if has_commits {
@@ -949,26 +1007,8 @@ fn export_repo<W: Write>(
                     .map_err(io_err("pack"))?;
             }
         }
-        let mut files =
-            nul_list(&git_in(dir, &["ls-files", "--others", "--exclude-standard", "-z"])?.stdout);
-        // The repository's own harness comes along even where it is ignored.
-        let harness = git_in(
-            dir,
-            &[
-                "ls-files",
-                "--others",
-                "--ignored",
-                "--exclude-standard",
-                "-z",
-                "--",
-                ".claude",
-                "CLAUDE.md",
-                "CLAUDE.local.md",
-            ],
-        )
-        .map(|o| nul_list(&o.stdout))
-        .unwrap_or_default();
-        for f in harness {
+        let mut files = own_files(dir, has_commits)?;
+        for f in harness_files(dir) {
             if !files.contains(&f) {
                 files.push(f);
             }
@@ -989,6 +1029,9 @@ fn export_repo<W: Write>(
             w.add_dir(&format!("sessions/{id}"), &sidecar)
                 .map_err(io_err("pack"))?;
         }
+    }
+    if let Some(f) = fingerprint {
+        job.set_extra("fingerprint", f);
     }
     Ok(())
 }
@@ -1619,82 +1662,387 @@ fn import_harness(
 
 // ---- removal after a move ----------------------------------------------------------------
 
-fn remove_repo(job: &Job, places: &Places, params: &Value) -> crate::Result<()> {
-    let repo = PathBuf::from(text(params, "repo")?);
-    let whole = params
-        .get("whole")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let projects = places.claude_home.join("projects");
-    for s in params
+/// The part of a repository that a move deletes on the source: all of it, or
+/// the chosen linked worktrees with their branches (the main checkout is the
+/// repository itself and stays).
+struct Leaving {
+    main: String,
+    whole: bool,
+    all: Vec<Worktree>,
+    gone: Vec<Worktree>,
+}
+
+impl Leaving {
+    fn of(repo: &Path, params: &Value) -> crate::Result<Self> {
+        let top = git_text(repo, &["rev-parse", "--show-toplevel"])
+            .map_err(|e| format!("{} is not a git repository: {e}", repo.display()))?;
+        let all = parse_worktrees(&git_text(repo, &["worktree", "list", "--porcelain"])?);
+        let main = all.first().map(|w| w.path.clone()).unwrap_or(top);
+        let whole = params.get("whole").and_then(Value::as_bool) == Some(true);
+        let chosen: Vec<&str> = params
+            .get("worktrees")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|w| w.get("path")?.as_str())
+            .collect();
+        let gone = if whole {
+            all.clone()
+        } else {
+            all.iter()
+                .skip(1)
+                .filter(|a| chosen.iter().any(|c| same_path(&a.path, c)))
+                .cloned()
+                .collect()
+        };
+        Ok(Leaving {
+            main,
+            whole,
+            all,
+            gone,
+        })
+    }
+
+    fn main(&self) -> &Path {
+        Path::new(&self.main)
+    }
+
+    fn may_go(&self, places: &Places) -> crate::Result<()> {
+        if self.gone.is_empty() {
+            return Ok(());
+        }
+        let main = &self.main;
+        if let Some(home) = crate::home_dir() {
+            if same_path(main, &home.to_string_lossy()) {
+                return Err("refusing to remove the home folder".into());
+            }
+        }
+        if let Some(inside) = &places.removable {
+            let real = std::fs::canonicalize(main).unwrap_or_else(|_| PathBuf::from(main));
+            let base = std::fs::canonicalize(inside).unwrap_or_else(|_| inside.clone());
+            if !real.starts_with(&base) || real == base {
+                return Err(format!(
+                    "refusing to remove {main}: it is not inside {}",
+                    inside.display()
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn is_worktree(&self, at: &Path) -> bool {
+        let at = at.to_string_lossy();
+        self.all.iter().any(|a| same_path(&a.path, &at))
+    }
+
+    /// What would be deleted although no pack carries it, in the user's words.
+    /// Ignored files are not looked at: the dialog says that they go.
+    fn left_out(&self) -> crate::Result<Vec<String>> {
+        let mut out = Vec::new();
+        if self.whole {
+            if git_in(self.main(), &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok() {
+                out.push("stashed changes (git stash)".to_string());
+            }
+            let unborn = self.all.first().is_some_and(|w| w.head.is_none());
+            if unborn && !git_text(self.main(), &["for-each-ref", "--count=1"])?.is_empty() {
+                out.push(format!(
+                    "the history ({} is on a branch without a commit)",
+                    self.main
+                ));
+            }
+        }
+        for inside in self.all.iter().filter(|a| !self.gone.contains(a)) {
+            let at = Path::new(&inside.path);
+            if self.gone.iter().any(|g| at.starts_with(&g.path)) {
+                out.push(format!("the worktree {}", inside.path));
+            }
+        }
+        let (_, skipped) =
+            transferable(self.gone.clone(), &self.main, &std::env::temp_dir(), |p| {
+                Path::new(p).is_dir()
+            });
+        for wt in &self.gone {
+            let dir = Path::new(&wt.path);
+            let skipped = skipped.contains(&wt.path);
+            if let (true, Some(head)) = (skipped, &wt.head) {
+                let kept = ["for-each-ref", "--count=1", "--contains", head];
+                if git_text(self.main(), &kept)?.is_empty() {
+                    out.push(format!("commits on no branch in {}", wt.path));
+                }
+            }
+            if !dir.is_dir() {
+                continue;
+            }
+            let mut files = own_files(dir, wt.head.is_some())?;
+            if !skipped {
+                files.extend(harness_files(dir));
+            }
+            // A worktree inside another one is looked at by itself.
+            files.retain(|f| !self.is_worktree(&dir.join(f)));
+            if skipped {
+                if !files.is_empty() || !uncommitted(wt)?.is_empty() {
+                    out.push(format!("uncommitted changes in {}", wt.path));
+                }
+            } else {
+                for at in files.iter().map(|f| dir.join(f)).filter(|p| !p.is_file()) {
+                    let what = match at {
+                        ref p if p.is_symlink() => "link",
+                        ref p if p.is_dir() => "repository",
+                        _ => "file",
+                    };
+                    out.push(format!("the {what} {}", at.display()));
+                }
+            }
+            if wt.head.is_some() {
+                out.extend(own_submodules(dir)?);
+            }
+        }
+        out.dedup();
+        Ok(out)
+    }
+
+    /// What is there now, to be compared before the deletion: the refs, and of
+    /// each worktree its commit, its changes and its untracked files.
+    fn fingerprint(&self) -> crate::Result<Value> {
+        let all_refs = git_text(
+            self.main(),
+            &["for-each-ref", "--format=%(refname) %(objectname)"],
+        )?;
+        let refs: serde_json::Map<String, Value> = all_refs
+            .lines()
+            .filter_map(|l| l.split_once(' '))
+            .filter(|(name, _)| {
+                if self.whole {
+                    // A fetch in between brings nothing that only this machine has.
+                    return !name.starts_with("refs/remotes/");
+                }
+                let branch = name.strip_prefix("refs/heads/");
+                branch.is_some() && self.gone.iter().any(|w| w.branch.as_deref() == branch)
+            })
+            .map(|(name, id)| (name.to_string(), json!(id)))
+            .collect();
+        let mut worktrees = serde_json::Map::new();
+        for wt in &self.gone {
+            let dir = Path::new(&wt.path);
+            let mut files = serde_json::Map::new();
+            let mut changes = String::new();
+            if dir.is_dir() {
+                changes = crate::hex(&Sha256::digest(uncommitted(wt)?));
+                let mut names = own_files(dir, wt.head.is_some())?;
+                names.extend(harness_files(dir));
+                for f in names {
+                    if let Ok(m) = std::fs::metadata(dir.join(&f)) {
+                        let at = m.modified().ok();
+                        let at = at.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+                        let at = at.map(|d| d.as_nanos()).unwrap_or(0);
+                        if m.is_file() {
+                            files.insert(f, json!(format!("{} {at}", m.len())));
+                        }
+                    }
+                }
+            }
+            worktrees.insert(
+                wt.path.clone(),
+                json!({ "branch": wt.branch, "head": wt.head, "changes": changes, "files": files }),
+            );
+        }
+        Ok(json!({ "refs": refs, "worktrees": worktrees }))
+    }
+}
+
+/// `git diff --binary HEAD` of a worktree.
+fn uncommitted(wt: &Worktree) -> crate::Result<Vec<u8>> {
+    if wt.head.is_none() {
+        return Ok(Vec::new());
+    }
+    Ok(git_in(Path::new(&wt.path), &["diff", "--binary", "HEAD"])?.stdout)
+}
+
+/// Submodules with something only they have: a change, a commit that no
+/// remote has, a stash. A clean one is fetched again on the target.
+fn own_submodules(dir: &Path) -> crate::Result<Vec<String>> {
+    let staged = nul_list(&git_in(dir, &["ls-files", "--stage", "-z"])?.stdout);
+    let mut out = Vec::new();
+    for line in staged.iter().filter(|l| l.starts_with("160000 ")) {
+        let Some((_, path)) = line.split_once('\t') else {
+            continue;
+        };
+        let sub = dir.join(path);
+        if !sub.join(".git").exists() {
+            continue;
+        }
+        let diff = [
+            "diff",
+            "--name-only",
+            "--ignore-submodules=none",
+            "HEAD",
+            "--",
+        ];
+        let changed = !git_text(dir, &[&diff[..], &[path]].concat())?.is_empty();
+        let unsent = [
+            "rev-list",
+            "-n1",
+            "HEAD",
+            "--branches",
+            "--not",
+            "--remotes",
+        ];
+        if changed
+            || !git_text(&sub, &unsent)?.is_empty()
+            || git_in(&sub, &["rev-parse", "--verify", "-q", "refs/stash"]).is_ok()
+        {
+            out.push(format!("the submodule {}", sub.display()));
+        }
+    }
+    Ok(out)
+}
+
+/// The first few of `names`, and how many more.
+fn some_of(names: &[String]) -> String {
+    const SHOWN: usize = 6;
+    let mut out = names[..names.len().min(SHOWN)].join(", ");
+    if names.len() > SHOWN {
+        out.push_str(&format!(" and {} more", names.len() - SHOWN));
+    }
+    out
+}
+
+/// The keys whose values differ between two objects.
+fn differing<'a>(a: &'a Value, b: &'a Value) -> Vec<&'a String> {
+    let keys = |v: &'a Value| v.as_object().into_iter().flat_map(|o| o.keys());
+    let mut out: Vec<&String> = keys(a)
+        .chain(keys(b))
+        .filter(|k| a.get(k.as_str()) != b.get(k.as_str()))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
+}
+
+/// What changed between two [`Leaving::fingerprint`]s, by name.
+fn changed(then: &Value, now: &Value) -> Vec<String> {
+    let mut out: Vec<String> = differing(&then["refs"], &now["refs"])
+        .into_iter()
+        .map(|name| name.trim_start_matches("refs/heads/").to_string())
+        .collect();
+    for path in differing(&then["worktrees"], &now["worktrees"]) {
+        let (a, b) = (&then["worktrees"][path], &now["worktrees"][path]);
+        if a.is_null() || b.is_null() {
+            out.push(path.clone());
+            continue;
+        }
+        if a["branch"] != b["branch"] || a["head"] != b["head"] {
+            out.push(format!("the commit of {path}"));
+        }
+        if a["changes"] != b["changes"] {
+            out.push(format!("the uncommitted changes in {path}"));
+        }
+        let files = differing(&a["files"], &b["files"]);
+        out.extend(files.iter().map(|f| format!("{path}/{f}")));
+    }
+    out
+}
+
+fn session_ids(params: &Value) -> impl Iterator<Item = &str> {
+    params
         .get("sessions")
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
-    {
-        let Some(id) = s
-            .as_str()
-            .or_else(|| s.get("session_id")?.as_str())
-            .filter(|id| looks_like_session_id(id))
-        else {
-            continue;
+        .filter_map(|s| s.as_str().or_else(|| s.get("session_id")?.as_str()))
+        .filter(|id| looks_like_session_id(id))
+}
+
+/// Where each chosen session ends: its file and the `uuid` of its last row,
+/// also of its subagents'. (Rows without one are Claude's own notes, written
+/// when it closes too.)
+fn session_marks(places: &Places, params: &Value) -> Value {
+    let projects = places.claude_home.join("projects");
+    let marks = session_ids(params).map(|id| {
+        let mark = find_transcript(&projects, id).map(|(file, dir)| {
+            let side = dir.join(id);
+            let mut ends = vec![json!([file.to_string_lossy(), last_uuid(&file)])];
+            for (rel, path) in pack::files_under(&side).unwrap_or_default() {
+                let end = rel.ends_with(".jsonl").then(|| last_uuid(&path));
+                ends.push(json!([rel, end]));
+            }
+            crate::hex(&Sha256::digest(json!(ends).to_string()))
+        });
+        (id.to_string(), json!(mark))
+    });
+    Value::Object(marks.collect())
+}
+
+fn last_uuid(transcript: &Path) -> Option<String> {
+    last_row(transcript, Path::new("")).0
+}
+
+/// Every check comes before the first deletion. `expect` is the export's
+/// `fingerprint`; a Deck that does not know it sends none, and then only what
+/// never travels is looked for.
+fn remove_repo(job: &Job, places: &Places, params: &Value) -> crate::Result<()> {
+    let repo = PathBuf::from(text(params, "repo")?);
+    let leaving = if repo.exists() {
+        let leaving = Leaving::of(&repo, params)?;
+        leaving.may_go(places)?;
+        let stays = leaving.left_out()?;
+        if !stays.is_empty() {
+            return Err(format!(
+                "nothing was removed, this did not travel: {}",
+                some_of(&stays)
+            ));
+        }
+        Some(leaving)
+    } else {
+        None
+    };
+    if let Some(then) = params.get("expect").filter(|e| !e.is_null()) {
+        let mut news = match &leaving {
+            Some(l) => changed(&then["repo"], &l.fingerprint()?),
+            None => Vec::new(),
         };
+        let sessions = session_marks(places, params);
+        let grown = differing(&then["sessions"], &sessions);
+        news.extend(grown.iter().map(|id| format!("the session {id}")));
+        if !news.is_empty() {
+            return Err(format!(
+                "nothing was removed, this changed after it was packed: {}",
+                some_of(&news)
+            ));
+        }
+    }
+    if let Some(l) = &leaving {
+        remove_worktrees(job, l)?;
+    }
+    // The conversations go last: they are what a stopped removal would need.
+    let projects = places.claude_home.join("projects");
+    for id in session_ids(params) {
         if let Some((file, dir)) = find_transcript(&projects, id) {
             remove_any(&file)?;
             remove_any(&dir.join(id))?;
         }
     }
-    if !repo.exists() {
-        return Ok(());
-    }
-    let top = git_text(&repo, &["rev-parse", "--show-toplevel"])
-        .map_err(|e| format!("{} is not a git repository: {e}", repo.display()))?;
-    let all = parse_worktrees(&git_text(&repo, &["worktree", "list", "--porcelain"])?);
-    let main = all.first().map(|w| w.path.clone()).unwrap_or(top);
-    let main_path = PathBuf::from(&main);
-    if let Some(home) = crate::home_dir() {
-        if same_path(&main, &home.to_string_lossy()) {
-            return Err("refusing to remove the home folder".into());
-        }
-    }
-    if let Some(inside) = &places.removable {
-        let real = std::fs::canonicalize(&main_path).unwrap_or_else(|_| main_path.clone());
-        let base = std::fs::canonicalize(inside).unwrap_or_else(|_| inside.clone());
-        if !real.starts_with(&base) || real == base {
-            return Err(format!(
-                "refusing to remove {main}: it is not inside {}",
-                inside.display()
-            ));
-        }
-    }
-    if whole {
+    Ok(())
+}
+
+fn remove_worktrees(job: &Job, leaving: &Leaving) -> crate::Result<()> {
+    let main = leaving.main();
+    if leaving.whole {
         job.set_phase("Removing the repository", Some(30));
-        for wt in all.iter().skip(1) {
-            let _ = git_in(&main_path, &["worktree", "remove", "--force", &wt.path]);
-            let _ = remove_any(Path::new(&wt.path));
+        for wt in leaving.gone.iter().skip(1) {
+            let _ = git_in(main, &["worktree", "remove", "--force", &wt.path]);
+            remove_any(Path::new(&wt.path))?;
         }
-        return remove_any(&main_path);
+        return remove_any(main);
     }
-    for w in params
-        .get("worktrees")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(path) = w.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        let Some(known) = all.iter().skip(1).find(|a| same_path(&a.path, path)) else {
-            // The main checkout stays: it is the repository itself.
-            continue;
-        };
+    for wt in &leaving.gone {
         job.set_phase(
-            &format!("Removing {}", known.branch.as_deref().unwrap_or(path)),
+            &format!("Removing {}", wt.branch.as_deref().unwrap_or(&wt.path)),
             Some(50),
         );
-        git_in(&main_path, &["worktree", "remove", "--force", &known.path])?;
-        if let Some(b) = &known.branch {
-            let _ = git_in(&main_path, &["branch", "-D", b]);
+        git_in(main, &["worktree", "remove", "--force", &wt.path])?;
+        if let Some(b) = &wt.branch {
+            let _ = git_in(main, &["branch", "-D", b]);
         }
     }
     Ok(())

@@ -4,7 +4,9 @@ import { wording } from "../lexicon/copy";
 import { Button, Dialog, Notice, TaskProgress } from "../ui";
 
 /** What a transfer dialog shows while a transfer runs (owned by App, so it outlives the dialog). */
-export interface TransferState { step: Step; error?: string | null; done?: string | null }
+export interface TransferState { step: Step; error?: string | null; done?: string | null;
+  /** Done, but the source still has what a MOVE should have removed. */
+  left?: boolean }
 
 /** Started, not stopped by an error and not finished. */
 export const transferRunning = (st: TransferState | null | undefined) => !!st && !st.error && !st.done;
@@ -46,7 +48,7 @@ export default function TransferShell(p: {
         <TaskProgress percent={st().step.percent ?? 0} label={st().error ? wording.transfer.stopped : st().done ? wording.transfer.finished : st().step.phase} />
       )}</Show>
       <Show when={p.state?.error}>{(e) => <Notice tone="danger">{e()}</Notice>}</Show>
-      <Show when={p.state?.done}>{(d) => <Notice tone="success">{d()}</Notice>}</Show>
+      <Show when={p.state?.done}>{(d) => <Notice tone={p.state?.left ? "warning" : "success"}>{d()}</Notice>}</Show>
     </Dialog>
   );
 }

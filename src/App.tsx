@@ -32,7 +32,7 @@ import ContextMenu, { type MenuItem, type MenuState } from "./components/Context
 import TransferDialog, { type TransferState } from "./components/TransferDialog";
 import { exportParams, harnessDone, harnessRel, harnessRemoval, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
-import { ended, runTransfer, sleep, waitJob } from "./jobs";
+import { ended, reasonOf, runTransfer, sleep, waitJob, type Transferred } from "./jobs";
 import { buildTree, leadOf, type RepoNode } from "./tree";
 import { createDeckTree } from "./deckTree";
 import { createLiveKeep, type LiveKeep } from "./liveTree";
@@ -884,42 +884,50 @@ export default function App() {
     const x = xfer();
     if (!x) return;
     const move = x.mode === "move";
-    // MOVE: what runs on the source closes once the target has it all.
+    // MOVE: what runs on the source closes once the target has it all. What does
+    // not close stops the removal; what the user closed meanwhile is no error.
     const closeOnSource = async () => {
-      const root = plan.worktrees.find((w) => w.root);
-      if (plan.whole && root) { await api.action("workspace.close", root.workspaceId, { close_group: true }).catch(() => {}); return; }
-      const linked = plan.worktrees.filter((w) => !w.root);
-      for (const w of linked) await api.action("workspace.close", w.workspaceId).catch(() => {});
+      const spaces = new Set(fullTree()?.workspaces.map((w) => w.workspace_id));
+      const spaceOf = new Map(fullTree()?.panes.map((pn) => [pn.pane_id, pn.workspace_id]));
+      const open = plan.worktrees.filter((w) => spaces.has(w.workspaceId));
+      const root = open.find((w) => w.root);
+      if (plan.whole && root) { await api.action("workspace.close", root.workspaceId, { close_group: true }); return; }
+      const linked = open.filter((w) => !w.root);
+      for (const w of linked) await api.action("workspace.close", w.workspaceId);
       // Sessions of the main checkout close one by one (the checkout stays).
       for (const s of plan.sessions) {
-        const inLinked = linked.some((w) => tree()?.panes.find((pn) => pn.pane_id === s.pane_id)?.workspace_id === w.workspaceId);
-        if (!inLinked) await api.action("pane.close", s.pane_id).catch(() => {});
+        const at = spaceOf.get(s.pane_id);
+        if (at && !linked.some((w) => w.workspaceId === at)) await api.action("pane.close", s.pane_id);
       }
     };
     setXferState({ step: { phase: "Starting", percent: 0 } });
     const src = serverView(x.from.id), dst = serverView(x.to.id);
     // Same machine: nothing moves; the other server opens the same checkouts.
     const sameMachine = !!src && !!dst && machineOf(src) === machineOf(dst);
-    const work = sameMachine
+    const work: Promise<Pick<Transferred, "arrived" | "left">> = sameMachine
       ? (async () => {
-          if (move) { setXferState({ step: { phase: `Closing on ${x.from.name}`, percent: 50 } }); await closeOnSource(); }
-          return { path: plan.repo, ...inPlace(plan) } as Record<string, unknown>;
+          let left: string | undefined;
+          if (move) {
+            setXferState({ step: { phase: `Closing on ${x.from.name}`, percent: 50 } });
+            await closeOnSource().catch((e) => { left = reasonOf(e); });
+          }
+          return { arrived: { path: plan.repo, ...inPlace(plan) }, left };
         })()
       : runTransfer({
           kind: "repo", from: x.from.id, to: x.to.id, fromName: x.from.name, toName: x.to.name, targetKind: dst?.kind,
-          exportParams: exportParams(plan), path, move, removeParams: () => removeParams(plan), beforeRemove: closeOnSource,
+          exportParams: exportParams(plan), path, move, removeParams: (arrived, packed) => removeParams(plan, arrived, packed), beforeRemove: closeOnSource,
           onStep: (step) => setXferState({ step }),
-        }).then((r) => r.arrived);
-    work.then(async (arrived) => {
+        });
+    work.then(async ({ arrived, left }) => {
       const worktrees = (arrived.worktrees as { path: string; root: boolean }[] | undefined) ?? [];
       const sessions = (arrived.sessions as { id: string; cwd: string }[] | undefined) ?? [];
       await api.transferOpen(x.to.id, worktrees, sessions).catch((e) => showError(`opening on ${x.to.name}: ${String(e)}`));
       refetchTree();
-      const text = wording.transfer.done({ move, name: plan.name, from: x.from.name, to: x.to.name, path: String(arrived.path ?? path), branches: worktrees.length, runs: sessions.length });
-      setXferState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text });
+      const text = wording.transfer.done({ move, name: plan.name, from: x.from.name, to: x.to.name, path: String(arrived.path ?? path), branches: worktrees.length, runs: sessions.length, left });
+      setXferState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text, left: !!left });
       if (!xfer()) api.notify(wording.transfer.doneTitle, text).catch(() => {});
     }).catch((e) => {
-      const m = String(e).replace(/^Error: /, "").replace(/^the server refused deck\.[\w.]+: /, "");
+      const m = reasonOf(e);
       setXferState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
       if (!xfer()) showError(`transfer: ${m}`);
     });
@@ -966,13 +974,13 @@ export default function App() {
       kind: "harness", from: x.from.id, to: x.to.id, fromName: x.from.name, toName: x.to.name,
       exportParams: { kind: "harness", items }, onConflict, move, removeParams: harnessRemoval,
       onStep: (step) => setHxState({ step }),
-    }).then(({ arrived, packed }) => {
-      const text = harnessDone({ move, from: x.from.name, to: x.to.name, items }, arrived, packed);
-      setHxState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text });
+    }).then((r) => {
+      const text = harnessDone({ move, from: x.from.name, to: x.to.name, items }, r);
+      setHxState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text, left: !!r.left });
       if (move) refetchHarness();
       if (!hx()) api.notify(wording.loadout.transferDone, text).catch(() => {});
     }).catch((e) => {
-      const m = String(e).replace(/^Error: /, "").replace(/^the server refused deck\.[\w.]+: /, "");
+      const m = reasonOf(e);
       setHxState((st) => ({ step: st?.step ?? { phase: "", percent: 0 }, error: m }));
       if (!hx()) showError(wording.loadout.transferError(m));
     });

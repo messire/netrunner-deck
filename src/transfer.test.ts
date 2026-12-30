@@ -79,13 +79,16 @@ describe("transfer plans from the sidebar's tree", () => {
 
   it("a move says once what leaves the source", () => {
     const r = repo();
-    expect(removalText(planOf(r, everything()), "laptop", "desktop")).toBe("This removes the repository atlas, all its worktrees and runs from laptop after it arrives on desktop.");
-    expect(removalText(planOf(r, choiceForBranch(r.branches[1])), "laptop", "desktop")).toBe("This removes the worktree feat/x and its branch and 1 run from laptop after it arrives on desktop.");
+    expect(removalText(planOf(r, everything()), "laptop", "desktop")).toBe("This removes the repository atlas, all its worktrees and runs from laptop after it arrives on desktop. Ignored files (.env, local databases) do not travel and are deleted too.");
+    expect(removalText(planOf(r, choiceForBranch(r.branches[1])), "laptop", "desktop")).toBe("This removes the worktree feat/x and its branch and 1 run from laptop after it arrives on desktop. Ignored files (.env, local databases) do not travel and are deleted too.");
     expect(removalText(planOf(r, choiceForBranch(r.branches[0], "w1:p1")), "laptop", "desktop")).toBe("This removes 1 run from laptop after it arrives on desktop (the main checkout stays).");
     expect(removalText(planOf(r, { whole: false, branches: new Set(["w1"]), sessions: new Set() }), "laptop", "desktop")).toMatch(/^Nothing is removed from laptop/);
-    expect(removeParams(planOf(r, choiceForBranch(r.branches[1])))).toEqual({
-      kind: "repo", repo: "C:\\w\\atlas", whole: false, worktrees: [{ path: "C:\\wt\\atlas\\feat" }], sessions: ["s-feat"],
+    const packed = { fingerprint: { refs: {} } };
+    expect(removeParams(planOf(r, choiceForBranch(r.branches[1])), { joined: true }, packed)).toEqual({
+      kind: "repo", repo: "C:\\w\\atlas", whole: false, worktrees: [{ path: "C:\\wt\\atlas\\feat" }], sessions: ["s-feat"], expect: { refs: {} },
     });
+    expect(() => removeParams(planOf(r, everything()), { joined: true }, packed)).toThrow(/only the branches/);
+    expect(() => removeParams(planOf(r, everything()), {}, {})).toThrow(/older than this Deck/);
   });
 });
 
@@ -141,10 +144,11 @@ describe("personal harness items", () => {
     const done = { copied: ["skills/a", "skills/c"], skipped: ["skills/b"], renamed: [{ item: "skills/a", as: "skills/a-2" }] };
     const cut = { incomplete: ["skills/c"] };
     const items = ["skills/a", "skills/b", "skills/c", "rules/gone.md"];
-    expect(harnessDone({ ...at, move: false, items }, done, {})).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped.");
-    expect(harnessDone({ ...at, move: false, items }, done, cut)).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped. Not whole there: skills/c (a symlink inside did not travel).");
-    expect(harnessDone({ ...at, move: true, items }, done, cut)).toBe("Moved to box: 2 copied (1 kept as -2), 1 skipped. Still on laptop: skills/b (skipped); skills/c (a symlink inside did not travel); rules/gone.md (not sent).");
-    expect(harnessDone({ ...at, move: true, items: ["skills/a"] }, { copied: ["skills/a"] }, {})).toBe("Moved to box: 1 copied.");
-    expect(harnessDone({ ...at, move: true, items: ["skills/b"] }, { copied: [], skipped: ["skills/b"] }, {})).toBe("Nothing moved to box: 0 copied, 1 skipped. Still on laptop: skills/b (skipped).");
+    expect(harnessDone({ ...at, move: false, items }, { arrived: done, packed: {} })).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped.");
+    expect(harnessDone({ ...at, move: false, items }, { arrived: done, packed: cut })).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped. Not whole there: skills/c (a symlink inside did not travel).");
+    expect(harnessDone({ ...at, move: true, items }, { arrived: done, packed: cut })).toBe("Moved to box: 2 copied (1 kept as -2), 1 skipped. Still on laptop: skills/b (skipped); skills/c (a symlink inside did not travel); rules/gone.md (not sent).");
+    expect(harnessDone({ ...at, move: true, items: ["skills/a"] }, { arrived: { copied: ["skills/a"] }, packed: {} })).toBe("Moved to box: 1 copied.");
+    expect(harnessDone({ ...at, move: true, items: ["skills/b"] }, { arrived: { copied: [], skipped: ["skills/b"] }, packed: {} })).toBe("Nothing moved to box: 0 copied, 1 skipped. Still on laptop: skills/b (skipped).");
+    expect(harnessDone({ ...at, move: true, items: ["skills/a"] }, { arrived: { copied: ["skills/a"] }, packed: {}, left: "cannot remove it" })).toBe("Copied to box: 1 copied. laptop was not emptied: cannot remove it");
   });
 });
