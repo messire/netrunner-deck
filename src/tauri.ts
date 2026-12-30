@@ -5,7 +5,8 @@
  * in-memory stand-in answers the same commands with synthetic data: enough to
  * look at and drive the UI (menus, palette, rendering) without Herdr. The
  * stand-in never ships behaviour of its own — every command maps to what
- * the Rust side would answer.
+ * the Rust side would answer. It is there in development only: a production
+ * build leaves it and its data out, and answers nothing outside Tauri.
  */
 import { invoke as tauriInvoke } from "@tauri-apps/api/core";
 import { listen as tauriListen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -26,10 +27,10 @@ let standGroups: { id: string; name: string; repos: string[]; hidden: boolean }[
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const invoke: <T>(cmd: string, args?: Record<string, unknown>) => Promise<T> =
-  inTauri ? tauriInvoke : (cmd, args) => fake.invoke(cmd, args ?? {}) as Promise<any>;
+  inTauri || !import.meta.env.DEV ? tauriInvoke : (cmd, args) => fake.invoke(cmd, args ?? {}) as Promise<any>;
 
 export const listen: <T>(event: string, cb: (e: { payload: T }) => void) => Promise<UnlistenFn> =
-  inTauri ? tauriListen : (event, cb) => fake.listen(event, cb as (e: { payload: unknown }) => void);
+  inTauri || !import.meta.env.DEV ? tauriListen : (event, cb) => fake.listen(event, cb as (e: { payload: unknown }) => void);
 
 export const getCurrentWindow = inTauri
   ? tauriWindow
@@ -51,7 +52,7 @@ export const setWindowBackground: (rgb: [number, number, number]) => Promise<voi
 // ---------------------------------------------------------------------------
 type Listener = (e: { payload: unknown }) => void;
 
-const fake = (() => {
+const fake = !import.meta.env.DEV ? undefined as never : (() => {
   const listeners = new Map<string, Set<Listener>>();
   const emit = (event: string, payload: unknown) => {
     const e = payload as { server?: string; event?: string } | null;
