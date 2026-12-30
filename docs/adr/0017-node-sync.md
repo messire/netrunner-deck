@@ -517,7 +517,7 @@ the new binary is in place, and the next try loads it again. After a failure by 
 *What nobody can prevent.* An older Deck, or `deck-server update` typed on the older binary, asks nothing. So on Windows update Deck first, and the server
 from it. Builds from before the channels (ADR 0008) install updates by themselves; `{"enabled": false}` in the `update.json` of such a node stops that.
 A REBOOT of an old Windows server loses the same: Deck says that running turns are cut. In a live handover a message can still be lost if the old
-process ends between taking it and writing it to the host; `tools/sync-bench/first_update.py` writes all the time during one and found none.
+process ends between taking it and writing it to the host. The case `live_storm` of `tools/sync-bench/first_update.py` looks for that.
 
 ## Not chosen
 

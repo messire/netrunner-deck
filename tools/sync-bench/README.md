@@ -56,6 +56,6 @@ The rest of what only a real server shows (requests, inboxes, a claude that rest
     (cd server && HERDR_BUILD_COMMIT=new cargo build --bin deck-server)
     tools/sync-bench/first_update.py /tmp/old/server/target/debug/deck-server server/target/debug/deck-server [case]
 
-No root, a few minutes. `live_*`: the old server hands over, with a queue, a question and a running turn, under a storm of messages, at rest. `fails`:
+No root. `live_*`: the old server hands over, with a queue, a question and a running turn, under a storm of messages, at rest. `fails`:
 a wrong checksum, a build that never is ready, then a good one. `stops_*`: a server that stops, as on Windows (`ping` says so, the rest is the old server's
 own answer): busy, a message during the look, at rest and by hand. `loses`: what a plain stop of the old one loses. `unknown`: no answer, a host without a link.
