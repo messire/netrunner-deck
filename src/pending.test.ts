@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { markOf } from "./elided";
 import { withAttachments } from "./attach";
-import { createPendings, newUuid, requestOf, sending, seenAt, setState, settle, shows, taken, unsure, type Pending } from "./pending";
+import { createPendings, newUuid, requestOf, sending, seenAt, settle, shows, taken, type Pending } from "./pending";
 import { buildChat, parseLine, type ChatItem } from "./transcript";
 import { quoteHead } from "./reports";
 
@@ -15,7 +15,7 @@ describe("sent again", () => {
   const body = { text: withAttachments("look", ["/up/a.txt"]), images: [{ media_type: "image/png", data: "AAAA" }] };
   it("goes with its pictures and files, whatever became of it", () => {
     expect(requestOf(m)).toEqual({ method: "send", params: body });
-    expect(requestOf(unsure([{ ...m, state: "sending" }], "a")[0])).toEqual({ method: "send", params: body });
+    expect(requestOf({ ...m, state: "unsure" })).toEqual({ method: "send", params: body });
   });
   it("an edit stays an edit", () => {
     expect(requestOf({ ...m, edit: { key: "u1", at: "a0", reply: { head: "> q\n", quote: "q" } } })).toEqual({ method: "rewind", params: { ...body, text: `> q\n\n${body.text}`, at: "a0" } });
@@ -66,10 +66,8 @@ describe("pending messages", () => {
     const book = createPendings();
     book.change("p1", (l) => [...l, msg("a", "go", 1000, "sending")]);
     const other = book.of("p2");
-    book.change("p1", (l) => unsure(l, "a"));
+    book.change("p1", (l) => l.map((m) => ({ ...m, state: "unsure" })));
     expect([book.of("p1").map((m) => m.state), book.of("p2")]).toEqual([["unsure"], []]);
-    book.change("p1", (l) => setState(l, "a", "failed", "no"));
-    expect(book.of("p1")[0]).toMatchObject({ state: "failed", error: "no" });
     book.change("p1", () => []);
     expect(book.of("p1")).toBe(other);
   });
@@ -165,7 +163,7 @@ describe("an answer to a message of the chat (#145)", () => {
   const shown = (words: string): ChatItem => ({ ...user("u1", words), reply: { head, quote: "Plan A" } }) as ChatItem;
   it("has its quote once, however often it is sent", () => {
     expect(requestOf(m).params.text).toBe(`${head}yes`);
-    expect(requestOf(sending(setState([m], "a", "failed", "no")[0])).params.text).toBe(`${head}yes`);
+    expect(requestOf(sending({ ...m, state: "failed", error: "no" })).params.text).toBe(`${head}yes`);
   });
   it("of an answer that was only a picture, the words of its edit do not join the quote", () => {
     const [it_] = buildChat(parseLine(JSON.stringify({ type: "user", uuid: "u1", message: { content: [{ type: "text", text: head.trimEnd() }, { type: "image", source: { type: "url", url: "x" } }] } }))).items;
