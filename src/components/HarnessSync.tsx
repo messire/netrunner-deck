@@ -62,9 +62,9 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
     const c = await api.machine<{ rows: SyncRow[]; last_sync_ms: number; skipped?: string[] }>(l, "deck.harness.sync.compare", { peer: right.machine, objects: right.objects, repos: sideRepos(shared, "left") });
     // Repositories only one machine has are not compared, but a thing copied there by hand
     // (another name, or into a repository) must not show up as new: look it up in them too.
-    const extra = (srv: string, only: RepoRef[]) => (only.length
-      ? api.machine<Manifest>(srv, "deck.harness.sync.manifest", { repos: only.map((x) => ({ key: x.key, root: x.root })) }).then((m) => m.objects.filter((o) => o.scope)).catch(() => [])
-      : Promise.resolve([] as SyncObj[]));
+    // Each by itself: a file that cannot be read in one of them does not hide the others.
+    const extra = async (srv: string, only: RepoRef[]) => (await Promise.all(only.map((x) =>
+      api.machine<Manifest>(srv, "deck.harness.sync.manifest", { repos: [{ key: x.key, root: x.root }] }).then((m) => m.objects.filter((o) => o.scope)).catch(() => [] as SyncObj[])))).flat();
     const [xl, xr] = await Promise.all([extra(l, onlyLeft), extra(r, onlyRight)]);
     const elsewhere = elsewhereOf(c.rows, [...left.objects, ...xl], [...right.objects, ...xr]);
     return { left, right, rows: c.rows, elsewhere, skipped: c.skipped ?? [], lastSync: c.last_sync_ms, repos: shared, onlyLeft, onlyRight };
@@ -159,6 +159,9 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl, expected: Expected) => {
         if (!ids.length) return;
         const contents = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf, to });
+        // Gone since the comparison: writing that would delete the other side's.
+        const gone = ids.filter((id) => !contents.objects[id]);
+        if (gone.length) throw new Error(`changed since the comparison: ${gone.join(", ")}`);
         const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: contents.objects, repos: rt, expected });
         for (const o of res.objects) written[o.id] = o.hash;
       };

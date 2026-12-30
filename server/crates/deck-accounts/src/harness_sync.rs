@@ -1713,7 +1713,7 @@ mod tests {
         let files = [
             (a.claude_home.join("settings.json"), &good),
             (a.global_config.clone(), &servers),
-            (repo.join(".claude/settings.json"), &good),
+            (repo.join(".claude").join("settings.json"), &good),
             (repo.join(".mcp.json"), &servers),
         ];
         for (path, text) in &files {
