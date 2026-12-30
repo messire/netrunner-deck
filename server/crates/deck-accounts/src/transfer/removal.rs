@@ -15,8 +15,9 @@ use std::path::{Path, PathBuf};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::sessions::last_row;
 use super::{
-    find_transcript, harness_files, io_err, last_row, looks_like_session_id, nul_list, own_files,
+    find_transcript, harness_files, io_err, looks_like_session_id, nul_list, own_files,
     parse_worktrees, remove_any, same_path, text, transferable, Places, Worktree,
 };
 use crate::jobs::Job;

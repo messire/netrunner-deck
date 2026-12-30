@@ -750,7 +750,7 @@ fn a_moved_session_says_where_its_past_ends() {
         r#"{"type":"assistant","uuid":"c","timestamp":"2026-01-01T10:00:09.000Z"}"#,
     )
     .unwrap();
-    let (last, at) = last_row(&main, &side);
+    let (last, at) = sessions::last_row(&main, &side);
     assert_eq!(last.as_deref(), Some("b"));
     assert_eq!(at, "2026-01-01T10:00:09.000Z");
 }
@@ -1446,31 +1446,6 @@ fn notes_without_a_uuid_do_not_part_two_conversations() {
     let end = c.copy();
     assert_eq!(end["state"], json!("done"), "{end}");
     assert_eq!(uuids(&there), ["\"a\"", "\"b\"", "\"c\""]);
-}
-
-#[test]
-fn which_of_two_transcripts_goes_on() {
-    let (a, b) = (row("a"), row("b"));
-    let (note, other) = ("{\"type\":\"x\"}\n", "{\"type\":\"y\"}\n");
-    // A file without any `uuid` (a journal of subagents) is compared whole.
-    assert_eq!(holds(note, &format!("{note}{other}")), Some(false));
-    assert_eq!(holds(&format!("{note}{other}"), note), Some(true));
-    assert_eq!(holds(note, other), None);
-    // The same turns: notes that only follow come along, others stay.
-    assert_eq!(holds(&a, &format!("{a}{note}")), Some(false));
-    assert_eq!(
-        holds(&format!("{a}{note}"), &format!("{a}{other}")),
-        Some(true)
-    );
-    assert_eq!(
-        holds(&format!("{note}{a}"), &format!("{a}{b}")),
-        Some(false)
-    );
-    assert_eq!(
-        holds(&format!("{a}{b}"), &format!("{a}{note}{note}")),
-        Some(true)
-    );
-    assert_eq!(holds(&format!("{a}{note}"), &b), None);
 }
 
 #[test]

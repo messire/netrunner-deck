@@ -37,6 +37,9 @@ use crate::pack;
 use crate::proc::{git_in, git_text};
 
 mod removal;
+mod sessions;
+
+pub use sessions::ON_SESSION;
 
 /// Longest chunk one `export.read` hands out.
 pub const MAX_CHUNK: u64 = 4 * 1024 * 1024;
@@ -1320,205 +1323,7 @@ fn place_repo(
         placed.push(json!({ "path": dir.to_string_lossy(), "branch": branch, "root": n == 0 }));
     }
     job.set_extra("worktrees", Value::Array(placed));
-    let map = PathMap::new(&pairs);
-    let sessions = plan_sessions(places, manifest, staging, target, &map)?;
-    place_sessions(job, staging, &map, &sessions)
-}
-
-/// Told of each session just before it is put here: its id, its last row and
-/// the time of the last row of all it comes with.
-pub static ON_SESSION: std::sync::OnceLock<fn(&str, Option<&str>, &str)> =
-    std::sync::OnceLock::new();
-
-fn last_row(transcript: &Path, side: &Path) -> (Option<String>, String) {
-    let (mut last, mut at) = (None, String::new());
-    let mut read = |path: &Path, own: bool| {
-        let text = read_text(path).unwrap_or_default();
-        for row in text.lines() {
-            let Ok(v) = serde_json::from_str::<Value>(row) else {
-                continue;
-            };
-            if let (Some(uuid), true) = (v["uuid"].as_str(), own) {
-                last = Some(uuid.to_string());
-            }
-            // (Always UTC and written the same way: the later one is greater.)
-            if let Some(t) = v["timestamp"].as_str().filter(|t| *t > at.as_str()) {
-                at = t.to_string();
-            }
-        }
-    };
-    read(transcript, true);
-    for (rel, path) in pack::files_under(side).unwrap_or_default() {
-        if rel.ends_with(".jsonl") {
-            read(&path, false);
-        }
-    }
-    (last, at)
-}
-
-/// A transcript as text; what is not UTF-8 in it does not lose the rest.
-fn read_text(path: &Path) -> crate::Result<String> {
-    let bytes = std::fs::read(path).map_err(io_err(path.display()))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
-}
-
-/// Whether the transcript `there` already holds every turn of `sent`. `None`:
-/// the two went apart, each has turns of its own. A turn is known by its
-/// `uuid`: the paths in it may have been rewritten with another map. Rows
-/// without one are Claude's own notes; they decide only between the same turns,
-/// and in a file that has nothing else.
-fn holds(there: &str, sent: &str) -> Option<bool> {
-    let rows = |text: &str| -> Vec<Value> {
-        text.lines()
-            .filter(|l| !l.trim().is_empty())
-            .map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!(l)))
-            // Of a turn its name is all that counts.
-            .map(|row: Value| match row["uuid"].as_str() {
-                Some(uuid) => json!({ "uuid": uuid }),
-                None => row,
-            })
-            .collect()
-    };
-    let turns = |rows: &[Value]| -> Vec<Value> {
-        let named = rows.iter().filter(|r| r["uuid"].is_string());
-        named.cloned().collect()
-    };
-    let apart = |a: &[Value], b: &[Value]| a.iter().zip(b).any(|(a, b)| a != b);
-    let (there, sent) = (rows(there), rows(sent));
-    let (here, came) = (turns(&there), turns(&sent));
-    if apart(&here, &came) {
-        return None;
-    }
-    if here.len() != came.len() {
-        return Some(here.len() > came.len());
-    }
-    if apart(&there, &sent) {
-        return (!here.is_empty()).then_some(true);
-    }
-    Some(there.len() >= sent.len())
-}
-
-/// One session of a pack and where it goes.
-struct Placing {
-    id: String,
-    cwd: String,
-    /// The conversation there is at least as long: it stays.
-    kept: bool,
-    /// What is written: from, to.
-    files: Vec<(PathBuf, PathBuf)>,
-}
-
-/// Where the sessions of a pack go under their new folders, before anything is
-/// written. A conversation that is there already is never cut: the longer one
-/// stays, and one that went another way is an error.
-fn plan_sessions(
-    places: &Places,
-    manifest: &Value,
-    staging: &Path,
-    target: &Path,
-    map: &PathMap,
-) -> crate::Result<Vec<Placing>> {
-    let projects = places.claude_home.join("projects");
-    let mut out = Vec::new();
-    for s in manifest
-        .get("sessions")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let (Some(id), Some(cwd)) = (
-            s.get("id").and_then(Value::as_str),
-            s.get("cwd").and_then(Value::as_str),
-        ) else {
-            continue;
-        };
-        if !looks_like_session_id(id) {
-            continue;
-        }
-        let cwd = map
-            .rewrite(cwd)
-            .unwrap_or_else(|| target.to_string_lossy().into_owned());
-        let dir = projects.join(project_dir_name(&cwd));
-        let keeps = |src: &Path, dest: &Path| -> crate::Result<bool> {
-            if !dest.exists() {
-                return Ok(false);
-            }
-            let sent = map.rewrite_jsonl(&read_text(src)?);
-            holds(&read_text(dest)?, &sent).ok_or_else(|| {
-                format!("the session {id} went on differently here and where it comes from — nothing was changed on either side")
-            })
-        };
-        let (src, dest) = (
-            staging.join(format!("sessions/{id}.jsonl")),
-            dir.join(format!("{id}.jsonl")),
-        );
-        let kept = keeps(&src, &dest)?;
-        let mut files = Vec::new();
-        if !kept {
-            files.push((src, dest));
-        }
-        let side = staging.join(format!("sessions/{id}"));
-        if side.is_dir() {
-            for (rel, path) in pack::files_under(&side).map_err(io_err("sessions"))? {
-                let dest = pack::safe_join(&dir.join(id), &rel)?;
-                let stays = if rel.ends_with(".jsonl") {
-                    keeps(&path, &dest)?
-                } else {
-                    kept && dest.exists()
-                };
-                if !stays {
-                    files.push((path, dest));
-                }
-            }
-        }
-        out.push(Placing {
-            id: id.to_string(),
-            cwd,
-            kept,
-            files,
-        });
-    }
-    Ok(out)
-}
-
-/// The sessions of a pack under their new folders, paths inside rewritten.
-fn place_sessions(
-    job: &Job,
-    staging: &Path,
-    map: &PathMap,
-    sessions: &[Placing],
-) -> crate::Result<()> {
-    job.set_phase("Placing sessions", Some(85));
-    for s in sessions {
-        if let (false, Some(on)) = (s.kept, ON_SESSION.get()) {
-            let side = staging.join(format!("sessions/{}", s.id));
-            let (last, at) = last_row(&side.with_extension("jsonl"), &side);
-            on(&s.id, last.as_deref(), &at);
-        }
-        for (from, to) in &s.files {
-            if let Some(d) = to.parent() {
-                std::fs::create_dir_all(d).map_err(io_err(d.display()))?;
-            }
-            if from.extension().is_some_and(|e| e == "jsonl") {
-                // The shorter one that is there stays whole until the new one is.
-                let new = to.with_extension("jsonl.part");
-                let r = std::fs::write(&new, map.rewrite_jsonl(&read_text(from)?))
-                    .and_then(|()| std::fs::rename(&new, to));
-                if r.is_err() {
-                    let _ = std::fs::remove_file(&new);
-                }
-                r.map_err(io_err(to.display()))?;
-            } else {
-                std::fs::copy(from, to).map_err(io_err(to.display()))?;
-            }
-        }
-    }
-    let placed = sessions
-        .iter()
-        .map(|s| json!({ "id": s.id, "cwd": s.cwd }))
-        .collect();
-    job.set_extra("sessions", Value::Array(placed));
-    Ok(())
+    sessions::Plan::of(places, manifest, staging, target, PathMap::new(&pairs))?.place(job)
 }
 
 /// A git repository's top folder (it has `.git`).
@@ -1751,15 +1556,14 @@ fn join_repo(
         let _ = git_in(target, &["update-ref", "-d", r]);
     }
     result?;
-    let map = PathMap::new(&pairs);
     // Before a checkout that is somebody's gets the changes.
-    let sessions = plan_sessions(places, manifest, staging, target, &map)?;
+    let sessions = sessions::Plan::of(places, manifest, staging, target, PathMap::new(&pairs))?;
     for (index, dir, branch) in &changes {
         apply_changes(staging, *index, dir, branch)?;
     }
     job.set_extra("worktrees", Value::Array(placed));
     job.set_extra("joined", json!(true));
-    place_sessions(job, staging, &map, &sessions)
+    sessions.place(job)
 }
 
 /// A free name next to `dest`: `name-2`, `name-2.md`, …
