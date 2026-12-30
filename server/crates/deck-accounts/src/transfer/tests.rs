@@ -750,7 +750,7 @@ fn a_moved_session_says_where_its_past_ends() {
         r#"{"type":"assistant","uuid":"c","timestamp":"2026-01-01T10:00:09.000Z"}"#,
     )
     .unwrap();
-    let (last, at) = last_row(&main, &side);
+    let (last, at) = sessions::last_row(&main, &side);
     assert_eq!(last.as_deref(), Some("b"));
     assert_eq!(at, "2026-01-01T10:00:09.000Z");
 }
@@ -815,6 +815,17 @@ impl Source {
     }
 }
 
+/// Every file with its content: the checkouts, the branches in `.git` and the
+/// conversations. (Not the packs, and not git's index: looking refreshes it.)
+fn files(root: &Path) -> Vec<(String, Vec<u8>)> {
+    pack::files_under(root)
+        .unwrap()
+        .into_iter()
+        .filter(|(rel, _)| !rel.starts_with("work/") && !rel.ends_with("/index"))
+        .map(|(rel, path)| (rel, std::fs::read(path).unwrap()))
+        .collect()
+}
+
 fn worktree(repo: &Path, args: &[&str], at: &Path) {
     let at = at.to_string_lossy();
     git(
@@ -826,6 +837,10 @@ fn worktree(repo: &Path, args: &[&str], at: &Path) {
 fn append(path: &Path, text: &str) {
     let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     f.write_all(text.as_bytes()).unwrap();
+}
+
+fn said_first(end: &Value, start: &str) -> bool {
+    end["message"].as_str().unwrap().starts_with(start)
 }
 
 /// What no pack carries stops a move before anything is packed (#172).
@@ -911,17 +926,26 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
     for (name, whole, said, make) in cases {
         let s = Source::new(name);
         make(&s);
+        let before = files(&s.root);
         let end = s.pack(*whole);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
             end["message"].as_str().unwrap().contains(said),
             "{name}: {end}"
         );
-        assert!(s.is_whole(), "{name}");
+        assert!(said_first(
+            &end,
+            "a move would delete what does not travel: "
+        ));
+        assert!(files(&s.root) == before, "{name}");
         // A Deck that knows nothing of it is not let through either.
         let end = s.remove(*whole, &Value::Null);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
-        assert!(s.is_whole(), "{name}");
+        assert!(said_first(
+            &end,
+            "nothing was removed, this did not travel: "
+        ));
+        assert!(files(&s.root) == before, "{name}");
         // A copy takes nothing away and goes as ever.
         let mut copy = s.params(*whole);
         copy["move"] = json!(false);
@@ -974,21 +998,150 @@ fn what_changed_after_packing_stops_the_removal() {
             std::fs::create_dir_all(&side).unwrap();
             std::fs::write(side.join("agent-x.jsonl"), "{\"uuid\":\"c\"}\n").unwrap();
         }),
+        ("session-gone", false, SID, |s| {
+            std::fs::remove_file(&s.transcript).unwrap();
+        }),
+        // These no pack would carry at all.
+        ("staged-later", false, "the staged version of", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+            git(&s.feat, &["add", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "three\n").unwrap();
+        }),
+        ("lfs-later", false, "Git LFS", |s| {
+            std::fs::write(s.feat.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+            std::fs::write(s.feat.join("big.bin"), "big").unwrap();
+            commit(&s.feat, "big");
+        }),
+        ("nested-later", false, "the repository", |s| {
+            std::fs::create_dir_all(s.feat.join("lib")).unwrap();
+            git(&s.feat.join("lib"), &["init", "-q", "-b", "main"]);
+            std::fs::write(s.feat.join("lib/x"), "x").unwrap();
+            commit(&s.feat.join("lib"), "inside");
+        }),
     ];
     for (name, whole, said, change) in cases {
         let s = Source::new(name);
         let packed = s.pack(*whole);
         assert_eq!(packed["state"], json!("done"), "{name}: {packed}");
         change(&s);
+        let before = files(&s.root);
         let end = s.remove(*whole, &packed["fingerprint"]);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
             end["message"].as_str().unwrap().contains(said),
             "{name}: {end}"
         );
-        assert!(s.is_whole(), "{name}");
+        let start = if name.ends_with("-later") {
+            "nothing was removed, this did not travel: "
+        } else {
+            "nothing was removed, this changed after it was packed: "
+        };
+        assert!(said_first(&end, start), "{name}: {end}");
+        assert!(files(&s.root) == before, "{name}");
         let _ = std::fs::remove_dir_all(&s.root);
     }
+}
+
+/// A move asked for again after its source has gone.
+#[test]
+fn a_removal_without_its_repository_takes_the_conversations_alone() {
+    // An older Deck compares nothing: what is left goes, and again is no error.
+    let s = Source::new("gone");
+    std::fs::remove_dir_all(&s.repo).unwrap();
+    for _ in 0..2 {
+        let end = s.remove(true, &Value::Null);
+        assert_eq!(end["state"], json!("done"), "{end}");
+        assert!(!s.transcript.exists());
+        assert!(s.feat.is_dir(), "without its repository nobody names it");
+    }
+    let _ = std::fs::remove_dir_all(&s.root);
+
+    let s = Source::new("gone-as-packed");
+    let packed = s.pack(true);
+    std::fs::remove_dir_all(&s.repo).unwrap();
+    append(&s.transcript, &row("b"));
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(s.transcript.is_file(), "it went on");
+    std::fs::write(&s.transcript, row("a")).unwrap();
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!s.transcript.exists());
+    // Now the conversation has gone too, which is not as it was packed.
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(SID), "{end}");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// git removes no locked worktree. What went before it is gone, the rest and
+/// the conversations stay.
+#[test]
+fn a_removal_that_stops_halfway_keeps_the_conversations() {
+    let s = Source::new("halfway");
+    let locked = s.root.join("wt-locked");
+    worktree(&s.repo, &["-b", "held"], &locked);
+    git(&s.repo, &["worktree", "lock", &locked.to_string_lossy()]);
+    let mut params = s.params(false);
+    params["worktrees"] = json!([{ "path": s.feat }, { "path": locked }]);
+    let run = |start: crate::Result<Value>| wait(&s.t, start.unwrap()["job"].as_str().unwrap());
+    let packed = run(s.t.export_start(&params));
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    params["expect"] = packed["fingerprint"].clone();
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(!s.feat.exists());
+    assert!(git(&s.repo, &["branch", "--list", "feat/x"]).is_empty());
+    assert!(locked.join("a.txt").is_file() && s.transcript.is_file());
+    assert!(!git(&s.repo, &["branch", "--list", "held"]).is_empty());
+
+    // The same again is refused: it is not what was packed any more.
+    git(&s.repo, &["worktree", "unlock", &locked.to_string_lossy()]);
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains("feat/x"), "{end}");
+    assert!(locked.is_dir() && s.transcript.is_file());
+    params["expect"] = Value::Null;
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!locked.exists() && !s.transcript.exists());
+    assert!(s.repo.join("a.txt").is_file());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// The files that were compared are the ones that go. One that turns up after
+/// the checks was compared with nothing.
+#[test]
+fn a_conversation_that_turns_up_after_the_checks_stays() {
+    let s = Source::new("late");
+    let packed = s.pack(false);
+    let mut params = s.params(false);
+    params["expect"] = packed["fingerprint"].clone();
+    let cleared = removal::Cleared::check(s.t.places(), &params).unwrap();
+    let elsewhere = s.root.join(".claude/projects/elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let late = elsewhere.join(format!("{SID}.jsonl"));
+    std::fs::rename(&s.transcript, &late).unwrap();
+    let (_, job) = s.t.jobs.start("Removing").unwrap();
+    cleared.remove(&job).unwrap();
+    assert!(!s.feat.exists() && late.is_file());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// A folder that is there but is no repository (any more) cannot be judged.
+#[test]
+fn a_folder_that_is_no_repository_is_not_removed() {
+    let s = Source::new("no-git");
+    let packed = s.pack(true);
+    std::fs::remove_dir_all(s.repo.join(".git")).unwrap();
+    for expect in [&packed["fingerprint"], &Value::Null] {
+        let end = s.remove(true, expect);
+        assert_eq!(end["state"], json!("failed"), "{end}");
+        let said = end["message"].as_str().unwrap();
+        assert!(said.contains("is not a git repository"), "{end}");
+        assert!(s.is_whole());
+    }
+    let _ = std::fs::remove_dir_all(&s.root);
 }
 
 #[test]
@@ -1296,31 +1449,6 @@ fn notes_without_a_uuid_do_not_part_two_conversations() {
 }
 
 #[test]
-fn which_of_two_transcripts_goes_on() {
-    let (a, b) = (row("a"), row("b"));
-    let (note, other) = ("{\"type\":\"x\"}\n", "{\"type\":\"y\"}\n");
-    // A file without any `uuid` (a journal of subagents) is compared whole.
-    assert_eq!(holds(note, &format!("{note}{other}")), Some(false));
-    assert_eq!(holds(&format!("{note}{other}"), note), Some(true));
-    assert_eq!(holds(note, other), None);
-    // The same turns: notes that only follow come along, others stay.
-    assert_eq!(holds(&a, &format!("{a}{note}")), Some(false));
-    assert_eq!(
-        holds(&format!("{a}{note}"), &format!("{a}{other}")),
-        Some(true)
-    );
-    assert_eq!(
-        holds(&format!("{note}{a}"), &format!("{a}{b}")),
-        Some(false)
-    );
-    assert_eq!(
-        holds(&format!("{a}{b}"), &format!("{a}{note}{note}")),
-        Some(true)
-    );
-    assert_eq!(holds(&format!("{a}{note}"), &b), None);
-}
-
-#[test]
 fn a_conversation_that_went_two_ways_is_refused_by_name() {
     let c = Twice::new("apart");
     assert_eq!(c.copy()["state"], json!("done"));
@@ -1339,6 +1467,88 @@ fn a_conversation_that_went_two_ways_is_refused_by_name() {
     assert!(pack::files_under(&c.root.join("worktrees"))
         .unwrap()
         .is_empty());
+}
+
+/// One conversation that went another way stops them all: also one that would
+/// only have grown is as it was.
+#[test]
+fn a_conflict_leaves_every_conversation_as_it_was() {
+    const OTHER: &str = "ffffffff-1234-4abc-9def-001122334455";
+    let c = Twice::new("apart-of-two");
+    let second = |t: &Path| t.with_file_name(format!("{OTHER}.jsonl"));
+    std::fs::write(second(&c.s.transcript), row("x")).unwrap();
+    let copy = || {
+        let mut params = c.s.params(true);
+        params["move"] = json!(false);
+        params["sessions"] = json!([
+            { "session_id": SID, "cwd": c.s.feat }, { "session_id": OTHER, "cwd": c.s.feat },
+        ]);
+        let to = Some(c.root.join("atlas"));
+        relay(&c.s.t, &params, &c.t, "repo", to, "skip")
+    };
+    assert_eq!(copy()["state"], json!("done"));
+    append(&c.s.transcript, &row("b"));
+    append(&second(&c.s.transcript), &row("yours"));
+    append(&second(&c.transcript()), &row("mine"));
+    c.delete_folders();
+    let before = files(&c.root);
+    let end = copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(OTHER), "{end}");
+    assert!(files(&c.root) == before);
+}
+
+/// What lies beside a conversation goes with it: replaced when the one that came
+/// is longer, else only what is missing is put there.
+#[test]
+fn files_beside_a_conversation_follow_the_longer_one() {
+    let c = Twice::new("beside");
+    let (note, more) = ("tool-results/note.txt", "tool-results/more.txt");
+    let side = |t: &Path, name: &str| t.with_extension("").join(name);
+    std::fs::create_dir_all(side(&c.s.transcript, note).parent().unwrap()).unwrap();
+    std::fs::write(side(&c.s.transcript, note), "from there").unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    let read = |name: &str| std::fs::read_to_string(side(&there, name)).unwrap();
+
+    std::fs::write(side(&there, note), "from here").unwrap();
+    std::fs::write(side(&c.s.transcript, more), "more").unwrap();
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!([read(note), read(more)], ["from here", "more"]);
+
+    append(&c.s.transcript, &row("b"));
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!(read(note), "from there");
+}
+
+/// The next copy completes what one that broke off while it wrote has left.
+#[test]
+fn a_copy_that_broke_off_among_the_sessions_can_be_repeated() {
+    let c = Twice::new("broken-off");
+    let side = |t: &Path| t.with_extension("").join("note.txt");
+    std::fs::create_dir_all(c.s.transcript.with_extension("")).unwrap();
+    std::fs::write(side(&c.s.transcript), "note").unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&c.s.transcript, &row("b"));
+    std::fs::remove_file(side(&there)).unwrap();
+    std::fs::create_dir(side(&there)).unwrap();
+    c.delete_folders();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""], "it was the first to go");
+    assert!(!c.root.join("atlas").exists(), "the new folders went again");
+
+    std::fs::remove_dir(side(&there)).unwrap();
+    append(&there, &row("mine"));
+    let end = c.copy();
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\"", "\"mine\""]);
+    assert_eq!(std::fs::read_to_string(side(&there)).unwrap(), "note");
+    let parts = files(&c.root);
+    assert!(!parts.iter().any(|(rel, _)| rel.ends_with(".part")));
 }
 
 /// A join that failed leaves no record that the next one takes for a checkout.
