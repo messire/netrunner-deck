@@ -2,7 +2,7 @@ import { For, Show, onMount, type JSX } from "solid-js";
 import { Warn, type Rigs } from "./RigControl";
 import type { RigPhase } from "../rig";
 import { labelOf, type ServerView } from "../servers";
-import { botsNote, checkError, nodeBuild, nodeNote, nodeOffer, offerNote, type Channel, type DeckUpdate, type Offer } from "../updates";
+import { botsNote, checkError, nodeBuild, nodeNote, nodeOffer, offerNote, postponedLines, type Channel, type DeckUpdate, type Offer } from "../updates";
 import { lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Button, createArmed } from "../ui";
@@ -17,6 +17,8 @@ export interface Updates {
   installDeck: () => void;
   phase: (server: string) => RigPhase | undefined;
   installNode: (server: string) => void;
+  /** The name of a chat, for a pane id as the server says it. */
+  chatName: (server: string, pane: string) => string;
   /** Something can be installed now: the yellow sign. */
   pending: () => boolean;
   /** Ask Deck's channel and every linked deck-server again. */
@@ -25,7 +27,7 @@ export interface Updates {
 }
 
 /** One program: what runs, what its channel offers, and the button for it (two clicks). */
-function Row(p: { name: string; build: string; note: string; hint?: string | null; offer: Offer | null; effect: string; block?: string | null; warn?: string | null; phase?: RigPhase; onInstall: () => void }): JSX.Element {
+function Row(p: { name: string; build: string; note: string; hint?: string | null; offer: Offer | null; effect: string; block?: string | null; warn?: string | null; lines?: string[]; phase?: RigPhase; onInstall: () => void }): JSX.Element {
   const arming = createArmed<"install">();
   const armed = () => arming.is("install");
   const busy = () => p.phase?.state === "rebooting";
@@ -37,13 +39,14 @@ function Row(p: { name: string; build: string; note: string; hint?: string | nul
         <span class="nm">{p.name}</span>
         <span class="micro">{[p.build, p.block, armed() && !busy() && p.effect].filter(Boolean).join(" · ")}</span>
         <Show when={p.warn}><span class="micro">{p.warn}</span></Show>
+        <For each={p.lines}>{(line) => <span class="micro">{line}</span>}</For>
       </div>
-      <Show when={busy() || failed() || (p.phase?.state === "restored" && !p.offer)} fallback={
+      <Show when={busy() || failed() || p.phase?.state === "postponed" || (p.phase?.state === "restored" && !p.offer)} fallback={
         <Show when={p.offer} fallback={<span class="micro" title={p.hint ?? undefined}>{p.note}</span>}>
           {(o) => <span class="rig-st warn"><Warn title={lexicon.messages.update.available} />{wording.updates.offer(o().version, o().older)}</span>}
         </Show>}>
-        <span class={`rig-st ${p.phase?.state ?? ""}`} title={failed() ?? undefined}>
-          {busy() ? `${lexicon.messages.update.installing}…` : failed() ? wording.updates.failed(failed()) : lexicon.messages.update.complete}
+        <span class={`rig-st ${p.phase?.state === "postponed" ? "warn" : p.phase?.state ?? ""}`} title={failed() ?? undefined}>
+          {p.phase?.state === "postponed" ? wording.updates.postponed.label : busy() ? `${lexicon.messages.update.installing}…` : failed() ? wording.updates.failed(failed()) : lexicon.messages.update.complete}
         </span>
       </Show>
       <Show when={p.offer || busy()} fallback={<span />}>
@@ -60,6 +63,7 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
   onMount(() => u.check());
   const deckPhase = (): RigPhase | undefined => (u.deck().installing ? { state: "rebooting" } : undefined);
   const after = (id: string) => { const ph = u.phase(id); return ph?.state === "restored" ? botsNote(ph.bots) : null; };
+  const postponed = (id: string) => { const ph = u.phase(id); return ph?.state === "postponed" ? postponedLines(ph.by, (pane) => u.chatName(id, pane)) : []; };
   return (
     <>
       <div class="chat-defaults">
@@ -81,7 +85,7 @@ export default function UpdatesPage(p: { servers: ServerView[]; rigs: Rigs; upda
           const online = () => s.status.state === "online";
           return (
             <Row name={labelOf(s)} build={nodeBuild(info())} offer={online() ? nodeOffer(info()) : null} phase={u.phase(s.id)}
-              warn={after(s.id) ?? (online() ? offerNote(info()) : null)}
+              lines={postponed(s.id)} warn={after(s.id) ?? (online() ? offerNote(info()) : null)}
               effect={info()?.os === "windows" ? wording.rig.noteWindows : wording.updates.nodeEffect}
               note={nodeNote(online(), info())} hint={info()?.update?.error} onInstall={() => u.installNode(s.id)} />
           );

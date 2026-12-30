@@ -1331,12 +1331,14 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn keyboard_protocol_corpus_fixture_parses() {
         let corpus = include_str!("../../tests/fixtures/keyboard_protocol_corpus.tsv");
         assert_fixture_corpus_parses(corpus);
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn macos_terminal_variants_fixture_parses() {
         let corpus = include_str!("../../tests/fixtures/macos_terminal_variants.tsv");
@@ -1370,6 +1372,7 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn linux_terminal_variants_fixture_parses() {
         let corpus = include_str!("../../tests/fixtures/linux_terminal_variants.tsv");

@@ -491,6 +491,9 @@ describe("one implementation", () => {
     const found = Object.fromEntries(outsideUi(all).map((f) => [f, pressListeners(read(f)).length]).filter(([, n]) => n));
     expect(found).toEqual(allowed);
   });
+  it("the chat's log is not measured by the grid it stands in: a long chat was laid out twice at every key (#158)", () => {
+    expect(screens).toMatch(/\.chat-log\{contain:size;/);
+  });
   it("the text prompt exists once (no local PromptBox copies)", () => {
     const copies = tsx.filter((f) => f !== "components/PromptBox.tsx").filter((f) => /(const|function)\s+PromptBox\b/.test(read(f)));
     expect(copies).toEqual([]);

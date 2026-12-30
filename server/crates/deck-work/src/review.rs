@@ -136,7 +136,9 @@ pub fn tree(folder: &Path) -> Result<String, String> {
     let (own_objects, own_index) = (own.0.join("objects"), own.0.join("index"));
     std::fs::create_dir(&own_objects).map_err(|e| e.to_string())?;
     // With it only what changed is read again. A new repository has none.
-    let _ = std::fs::copy(index, &own_index);
+    if std::fs::copy(&index, &own_index).is_ok() {
+        let _ = keep_age(Path::new(&index), &own_index);
+    }
     let run = |args: &[&str]| {
         let mut c = command(Path::new(&top), &[]);
         // A filter of git-lfs would put a copy into the repository.
@@ -160,6 +162,19 @@ pub fn tree(folder: &Path) -> Result<String, String> {
     };
     run(&["add", "--all", "."])?;
     run(&["write-tree"])
+}
+
+/// Git reads a file again that is as new as its index even when size and time
+/// are the same. A copy that looks younger would let such an edit pass unseen.
+fn keep_age(index: &Path, copy: &Path) -> std::io::Result<()> {
+    let at = std::fs::metadata(index)?.modified()?;
+    let whole = at
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    std::fs::File::options()
+        .write(true)
+        .open(copy)?
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(whole))
 }
 
 /// The finding with its proof looked at, as far as that can be done here.
@@ -580,6 +595,24 @@ mod tests {
         assert_eq!(tree(&d.0).unwrap(), first);
         let none = Own::new().unwrap();
         assert!(tree(&none.0).is_err());
+    }
+
+    #[test]
+    fn an_edit_of_the_same_size_in_the_same_moment_is_another_state() {
+        let d = repo();
+        let (file, index) = (d.0.join("login.ts"), d.0.join(".git/index"));
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_767_225_600);
+        let age = |p: &Path| {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(at).unwrap();
+        };
+        age(&file);
+        run(&d.0, &["add", "."]);
+        age(&index);
+        let before = tree(&d.0).unwrap();
+        std::fs::write(&file, "one\nTWO\n").unwrap();
+        age(&file);
+        assert_ne!(tree(&d.0).unwrap(), before);
     }
 
     fn desk(tasks: &MemoryTasks) -> Desk<'_> {

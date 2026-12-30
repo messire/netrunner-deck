@@ -483,7 +483,9 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 /* permission mode chip: default (muted) · accept edits (green) · plan (cyan) · bypass (red) */
 .chat .stat-blocked{color:var(--status-run-blocked)}.chat .stat-working{color:var(--status-run-working-soft)}.chat .stat-idle{color:var(--status-run-idle-soft)}
 /* Messages sit at the bottom, by the input, until the log fills the pane; new ones push the rest up. */
-.chat-log{min-height:0;overflow:auto;padding:14px 14px 10px 14px;display:flex;flex-direction:column;gap:10px;--dim:var(--text-dim)}
+/* `contain:size`: the grid gives it its place. Without, the grid also measures it, all messages at the width without a scrollbar and
+   again with it, at every key and every frame of a long chat (scripts/visual/chat-send.mjs). */
+.chat-log{contain:size;min-height:0;overflow:auto;padding:14px 14px 10px 14px;display:flex;flex-direction:column;gap:10px;--dim:var(--text-dim)}
 /* A message never gives way: one that slid in clips (msg-enter), so a full log would squeeze it to its header. */
 .chat-log>*{flex-shrink:0}
 .chat-log>:first-child{margin-top:auto}

@@ -20,6 +20,7 @@ Files:
 - `scenarios-life.mjs` — the life of bots (#121): decisions, queue, archive, update report, long texts, a node without contact, an
   older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error. Same rule for selectors.
+- `chat-send.mjs` — how long Deck stands still while a message is sent in a chat of hundreds (#158).
 - `scan.mjs` — reads captures taken under another family (`--appearance`) and lists every computed colour
   that is one of Netrunner Dark's palette colours (pure black and white aside), every `url()` picture and
   every declared animation: `node scripts/visual/scan.mjs DIR [DIR…]`, exit 1 if any. Reads Netrunner's

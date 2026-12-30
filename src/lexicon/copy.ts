@@ -508,6 +508,21 @@ export function buildWording(t: Terms) {
       nodeEffect: `${runs} keep going`,
       botsStop: (names: string) => `It cannot read these bots; they stand still until a newer release is back: ${names}`,
       botsClosed: (why: string) => `The bots could not be made ready for it; those it cannot read stand still until a newer release is back: ${why}`,
+      /** Deck did not begin the update of a deck-server (#160): why, what is open there, what to do. */
+      postponed: {
+        label: "UPDATE POSTPONED",
+        stops: "Nothing was stopped. This deck-server is an older one that stops for its update: messages that wait, open requests and running turns would be lost, and so would a message that comes meanwhile.",
+        older: "Nothing was stopped. The older release does not take over messages that wait, open requests and running turns.",
+        unknown: `Nothing was stopped. The ${node} does not say for every ${run} what is unfinished.`,
+        turns: (names: string) => `turns that run: ${names}`,
+        holds: (names: string) => `open requests: ${names}`,
+        away: (names: string) => `no ${link} to: ${names}`,
+        letEnd: "Let the turns end and answer the open requests.",
+        quiet: `Let nobody write there until it is done: close every other Deck, pause the ${entities.construct.words}.`,
+        byHand: "On that machine, each after the one before said that it is done: deck-server stop, deck-server update, deck-server start (Windows: %LOCALAPPDATA%\\deck-server\\bin).",
+        again: "Try the update again.",
+        closeAway: `Close a ${run} that stays without a ${link}.`,
+      },
     },
 
     daemons: {

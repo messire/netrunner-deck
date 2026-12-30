@@ -155,6 +155,11 @@ mod tests {
                 "id":"cli:worktree:open", "method":"worktree.open", "params":{"path":expected, "focus":false}
             })
         );
+    }
+
+    #[cfg(herdr_tree)] // needs a remote CLI target
+    #[test]
+    fn worktree_projection_keeps_remote_paths() {
         crate::cli::target::with_test_client(crate::api::client::ApiClient::local(), || {
             assert_eq!(
                 serde_json::to_value(

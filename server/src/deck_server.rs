@@ -12,6 +12,8 @@
 //!   running and returns once its API answers;
 //! * `deck-server stop [--session NAME]` stops it (`server.stop`);
 //! * `deck-server status [--session NAME]` says whether it runs;
+//! * `deck-server update [--check]` installs what the channel offers, unless the
+//!   server that runs would lose something by it (`--check`: only says so);
 //! * `deck-server --foreground [--session NAME]` runs it in this console
 //!   (debugging; this is also what the detached process runs);
 //! * `deck-server agent [--resume ID]` runs Claude Code headless in a pane
@@ -141,6 +143,9 @@ enum Action {
     Stop,
     Status,
     Update,
+    /// Only look whether an update would lose something: exit 0, or 3 with the reasons.
+    /// The Windows installer asks this before it stops an older server.
+    UpdateCheck,
 }
 
 fn action_of(rest: &[String]) -> Result<Action, String> {
@@ -156,6 +161,7 @@ fn action_of(rest: &[String]) -> Result<Action, String> {
         (["stop"], false) => Ok(Action::Stop),
         (["status"], false) => Ok(Action::Status),
         (["update"], false) => Ok(Action::Update),
+        (["update", "--check"], false) => Ok(Action::UpdateCheck),
         (["__respawn"], false) => Ok(Action::Respawn),
         _ => Err(USAGE.to_string()),
     }
@@ -168,14 +174,20 @@ fn request(method: &str) -> Option<String> {
     ))
 }
 
+#[cfg(windows)]
+fn connect() -> io::Result<std::fs::File> {
+    bridge::open_pipe(&api::socket_path().display().to_string())
+}
+
+#[cfg(not(windows))]
+fn connect() -> io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(api::socket_path())
+}
+
 /// One request line to the API socket; the reply line, or `None`.
 fn send_line(line: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
-    let path = api::socket_path();
-    #[cfg(windows)]
-    let stream = bridge::open_pipe(&path.display().to_string()).ok()?;
-    #[cfg(not(windows))]
-    let stream = std::os::unix::net::UnixStream::connect(&path).ok()?;
+    let stream = connect().ok()?;
     let mut writer = stream.try_clone().ok()?;
     writeln!(writer, "{line}").ok()?;
     writer.flush().ok()?;
@@ -407,8 +419,40 @@ fn update_by_server() -> Option<Result<String, String>> {
     ))
 }
 
+/// Whether the server that runs loses nothing by an update; it may be an older
+/// build than this one (`deck_accounts::update_guard`). Fine when none runs.
+fn look_before_update() -> Result<(), deck_accounts::update_guard::Postponed> {
+    let ask = |method: &str, params: serde_json::Value| -> Result<Option<_>, String> {
+        let line =
+            serde_json::json!({ "id": "deck-server:update", "method": method, "params": params });
+        let within = std::time::Duration::from_secs(15);
+        let reply = send_line_within(&line.to_string(), within)
+            .map_err(|Silent| format!("{method}: no answer within {} s", within.as_secs()))?;
+        let Some(reply) = reply else {
+            return Ok(None);
+        };
+        let mut reply: serde_json::Value =
+            serde_json::from_str(&reply).map_err(|e| format!("{method}: {e}"))?;
+        match reply["error"]["message"].as_str() {
+            Some(why) => Err(why.to_string()),
+            None => Ok(Some(reply["result"].take())),
+        }
+    };
+    if matches!(ask("ping", serde_json::json!({})), Ok(None)) {
+        use io::ErrorKind::{ConnectionRefused, NotFound};
+        // Nobody listens. (One that is busy, not ours to open or hangs up still runs.)
+        if connect().is_err_and(|e| matches!(e.kind(), NotFound | ConnectionRefused)) {
+            return Ok(());
+        }
+    }
+    deck_accounts::update_guard::look(|method, params| {
+        ask(method, params)?.ok_or_else(|| format!("{method}: the server hung up"))
+    })
+}
+
 /// `deck-server update`: install what the channel offers and hand off.
 fn update_now() -> io::Result<()> {
+    look_before_update().map_err(|no| io::Error::other(no.words()))?;
     if let Some(done) = update_by_server() {
         println!("{}", done.map_err(io::Error::other)?);
         return Ok(());
@@ -613,6 +657,14 @@ fn main() -> io::Result<()> {
             result
         }
         Action::Update => update_now(),
+        Action::UpdateCheck => {
+            if let Err(no) = look_before_update() {
+                println!("{}", no.words());
+                std::process::exit(3);
+            }
+            println!("an update loses nothing here");
+            Ok(())
+        }
         Action::Respawn => respawn(session_arg(&args)),
         Action::Start if running() => {
             println!("deck-server is already running at {}", socket.display());
