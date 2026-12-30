@@ -117,6 +117,23 @@ pub fn files_under(dir: &Path) -> io::Result<Vec<(String, PathBuf)>> {
     Ok(out)
 }
 
+/// Whether [`files_under`] leaves something out: a link, or anything else
+/// that is neither a file nor a folder.
+pub fn leaves_out(dir: &Path) -> io::Result<bool> {
+    for e in std::fs::read_dir(dir)? {
+        let e = e?;
+        let kind = e.file_type()?;
+        if kind.is_dir() {
+            if leaves_out(&e.path())? {
+                return Ok(true);
+            }
+        } else if !kind.is_file() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A name is a relative path of plain parts.
 pub fn check_name(name: &str) -> Result<(), String> {
     let plain = name.strip_suffix(EXEC).unwrap_or(name);

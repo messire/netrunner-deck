@@ -44,7 +44,8 @@ export interface TransferRun {
   targetKind?: "herdr" | "deck-server";
   onConflict?: "overwrite" | "skip" | "keep_both";
   move: boolean;
-  removeParams?: Record<string, unknown>;
+  /** MOVE: what the source may remove now, by the last statuses of the import and the export; null: nothing. */
+  removeParams?: (arrived: MachineJob, packed: MachineJob) => Record<string, unknown> | null;
   /** MOVE, after the target has it all: close what runs on the source. */
   beforeRemove?: () => Promise<void>;
   onStep: (s: Step) => void;
@@ -57,10 +58,11 @@ export const span = (from: number, to: number, pct: number | null | undefined) =
 /**
  * COPY / MOVE: pack on the source, relay to the target, unpack there; a
  * move then removes the moved things from the source (only after the
- * target said it is all there). Resolves with the target's final status
- * (`path`, `worktrees`, `sessions`, or harness `copied` / `skipped` / `renamed`).
+ * target said it is all there). Resolves with the final status of the target
+ * (`path`, `worktrees`, `sessions`, or harness `copied` / `skipped` / `renamed`)
+ * and of the source's export.
  */
-export async function runTransfer(o: TransferRun): Promise<MachineJob> {
+export async function runTransfer(o: TransferRun): Promise<{ arrived: MachineJob; packed: MachineJob }> {
   const t = "deck.transfer.";
   const step = (phase: string, percent: number | null) => o.onStep({ phase, percent });
   step(`Packing on ${o.fromName}`, 0);
@@ -85,14 +87,15 @@ export async function runTransfer(o: TransferRun): Promise<MachineJob> {
     const arrived = ended(await waitJob(() => api.machine(o.to, `${t}status`, { job: importJob! }),
       (s) => step(`${s.phase || "Unpacking"} on ${o.toName}`, span(75, o.move ? 88 : 100, s.percent))), "unpacking");
     await api.machine(o.from, `${t}finish`, { job: exportJob }).catch(() => {});
-    if (o.move && o.removeParams) {
+    const removal = o.move ? o.removeParams?.(arrived, packed) : null;
+    if (removal) {
       step(`Removing from ${o.fromName}`, 90);
       await o.beforeRemove?.();
-      const { job } = await api.machine<{ job: string }>(o.from, `${t}remove.start`, o.removeParams);
+      const { job } = await api.machine<{ job: string }>(o.from, `${t}remove.start`, removal);
       ended(await waitJob(() => api.machine(o.from, `${t}status`, { job }), (s) => step(`${s.phase || "Removing"} on ${o.fromName}`, span(90, 100, s.percent))), "removing");
     }
     step(wording.transfer.phase.complete, 100);
-    return arrived;
+    return { arrived, packed };
   } catch (e) {
     void api.machine(o.from, `${t}cancel`, { job: exportJob }).catch(() => {});
     if (importJob) void api.machine(o.to, `${t}cancel`, { job: importJob }).catch(() => {});

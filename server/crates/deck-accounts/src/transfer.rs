@@ -444,7 +444,9 @@ impl Transfer {
 
     /// `deck.transfer.export.start {kind: "repo", repo, whole, worktrees:
     /// [{path, branch}], sessions: [{session_id, cwd}]}` or `{kind:
-    /// "harness", items}` → `{job}`; `status` says `size` once packed.
+    /// "harness", items}` → `{job}`; `status` says `size` once packed, for a
+    /// harness also `incomplete`: the items with a link inside, which no pack
+    /// carries.
     pub fn export_start(&self, params: &Value) -> crate::Result<Value> {
         std::fs::create_dir_all(&self.places.work)
             .map_err(io_err("cannot create the transfer folder"))?;
@@ -1017,6 +1019,8 @@ fn export_harness<W: Write>(
             .as_bytes(),
     )
     .map_err(io_err("pack"))?;
+    // These arrive without what a link in them points to: a move keeps them here.
+    let mut incomplete = Vec::new();
     for (i, rel) in present.iter().enumerate() {
         job.set_phase(
             &format!("Packing {rel}"),
@@ -1024,6 +1028,9 @@ fn export_harness<W: Write>(
         );
         let path = places.claude_home.join(rel);
         if path.is_dir() {
+            if pack::leaves_out(&path).map_err(io_err(rel))? {
+                incomplete.push(rel);
+            }
             w.add_dir(&format!("harness/{rel}"), &path)
                 .map_err(io_err("pack"))?;
         } else {
@@ -1031,6 +1038,7 @@ fn export_harness<W: Write>(
                 .map_err(io_err("pack"))?;
         }
     }
+    job.set_extra("incomplete", json!(incomplete));
     Ok(())
 }
 

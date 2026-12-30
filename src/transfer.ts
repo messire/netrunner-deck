@@ -1,4 +1,4 @@
-import type { AgentStatus, HarnessItem } from "./api";
+import type { AgentStatus, HarnessItem, MachineJob } from "./api";
 import type { RepoNode, SpaceNode } from "./tree";
 import { count, plural } from "./lexicon";
 import { wording } from "./lexicon/copy";
@@ -159,4 +159,29 @@ export function harnessRel(item: HarnessItem, personalRoot: string): string | nu
   if (item.kind === "claude_md" && rel !== "CLAUDE.md") return null;
   path = rel;
   return path;
+}
+
+const names = (job: MachineJob, key: string) => (Array.isArray(job[key]) ? (job[key] as unknown[]).filter((x): x is string => typeof x === "string") : []);
+
+/**
+ * `deck.transfer.remove.start` parameters after a harness MOVE: only what the
+ * target says it copied, without the items the source could not pack whole
+ * (`incomplete`; an older server does not tell). Null: nothing may go.
+ */
+export function harnessRemoval(arrived: MachineJob, packed: MachineJob): { kind: "harness"; items: string[] } | null {
+  const incomplete = names(packed, "incomplete");
+  const items = names(arrived, "copied").filter((i) => !incomplete.includes(i));
+  return items.length ? { kind: "harness", items } : null;
+}
+
+/** The result line of a harness COPY or MOVE of `items`; a MOVE names what stayed on the source. */
+export function harnessDone(o: { move: boolean; from: string; to: string; items: string[] }, arrived: MachineJob, packed: MachineJob): string {
+  const skipped = names(arrived, "skipped");
+  const partly = names(packed, "incomplete").filter((i) => o.items.includes(i));
+  const gone = o.move ? harnessRemoval(arrived, packed)?.items ?? [] : [];
+  const rest = o.move ? o.items.filter((i) => !gone.includes(i) && !partly.includes(i) && !skipped.includes(i)) : [];
+  return wording.loadout.transferred({
+    move: o.move, from: o.from, to: o.to, gone: gone.length, copied: names(arrived, "copied").length,
+    renamed: ((arrived.renamed as unknown[] | undefined) ?? []).length, skipped, partly, rest,
+  });
 }

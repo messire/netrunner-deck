@@ -256,6 +256,19 @@ export function buildWording(t: Terms) {
       staysHint: "settings, MCP and hooks do not travel",
       running: `a ${loadout} transfer is already running`,
       noLink: `no ${link} to that ${node}`,
+      /** `skipped`, `partly`, `rest`: the items by name; a COPY removes nothing and names only what is incomplete. */
+      transferred: (o: { move: boolean; from: string; to: string; gone: number; copied: number; renamed: number; skipped: string[]; partly: string[]; rest: string[] }) => {
+        const head = !o.move ? `Copied to ${o.to}` : o.gone ? `Moved to ${o.to}` : `Nothing moved to ${o.to}`;
+        const said = `${head}: ${o.copied} copied${o.renamed ? ` (${o.renamed} kept as -2)` : ""}${o.skipped.length ? `, ${o.skipped.length} skipped` : ""}.`;
+        const symlinks = "a symlink inside did not travel";
+        if (!o.move) return `${said}${o.partly.length ? ` Not whole there: ${o.partly.join(", ")} (${symlinks}).` : ""}`;
+        const stays = [
+          o.skipped.length ? `${o.skipped.join(", ")} (skipped)` : "",
+          o.partly.length ? `${o.partly.join(", ")} (${symlinks})` : "",
+          o.rest.length ? `${o.rest.join(", ")} (not sent)` : "",
+        ].filter(Boolean);
+        return `${said}${stays.length ? ` Still on ${o.from}: ${stays.join("; ")}.` : ""}`;
+      },
       transferDone: `${entities.loadout.one} TRANSFER ${states.complete}`,
       transferError: (m: string) => `${loadout} transfer: ${m}`,
       personalCrumb: `› personal ${loadout} (~/.claude)`,

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Agent, HarnessItem, Pane, Tab, Tree, Workspace } from "./api";
 import { buildTree, type RepoNode } from "./tree";
 import {
-  busyOf, choiceForBranch, cloneLine, inPlace, machineOf, everything, exportParams, harnessRel, isGitHub, isGitUrl, planOf, removalText, removeParams, repoNameOf, repoOf,
+  busyOf, choiceForBranch, cloneLine, inPlace, machineOf, everything, exportParams, harnessDone, harnessRel, isGitHub, isGitUrl, planOf, removalText, removeParams, repoNameOf, repoOf,
 } from "./transfer";
 
 const ws = (id: string, label: string, extra: Partial<Workspace> = {}): Workspace => ({
@@ -135,5 +135,16 @@ describe("personal harness items", () => {
     expect(harnessRel(item("settings", "C:/Users/me/.claude/settings.json"), root)).toBeNull();
     expect(harnessRel(item("hook", "C:/Users/me/.claude/hooks/x.sh"), root)).toBeNull();
     expect(harnessRel(item("agent", "D:/elsewhere/agents/a.md"), root)).toBeNull();
+  });
+  it("a copy says what it did; a move also names what stayed and never calls it moved (#171)", () => {
+    const at = { from: "laptop", to: "box" };
+    const done = { copied: ["skills/a", "skills/c"], skipped: ["skills/b"], renamed: [{ item: "skills/a", as: "skills/a-2" }] };
+    const cut = { incomplete: ["skills/c"] };
+    const items = ["skills/a", "skills/b", "skills/c", "rules/gone.md"];
+    expect(harnessDone({ ...at, move: false, items }, done, {})).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped.");
+    expect(harnessDone({ ...at, move: false, items }, done, cut)).toBe("Copied to box: 2 copied (1 kept as -2), 1 skipped. Not whole there: skills/c (a symlink inside did not travel).");
+    expect(harnessDone({ ...at, move: true, items }, done, cut)).toBe("Moved to box: 2 copied (1 kept as -2), 1 skipped. Still on laptop: skills/b (skipped); skills/c (a symlink inside did not travel); rules/gone.md (not sent).");
+    expect(harnessDone({ ...at, move: true, items: ["skills/a"] }, { copied: ["skills/a"] }, {})).toBe("Moved to box: 1 copied.");
+    expect(harnessDone({ ...at, move: true, items: ["skills/b"] }, { copied: [], skipped: ["skills/b"] }, {})).toBe("Nothing moved to box: 0 copied, 1 skipped. Still on laptop: skills/b (skipped).");
   });
 });

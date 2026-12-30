@@ -30,7 +30,7 @@ import type { Updates } from "./components/Updates";
 import { buildLine } from "./build";
 import ContextMenu, { type MenuItem, type MenuState } from "./components/ContextMenu";
 import TransferDialog, { type TransferState } from "./components/TransferDialog";
-import { exportParams, harnessRel, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
+import { exportParams, harnessDone, harnessRel, harnessRemoval, inPlace, machineOf, removeParams, repoOf, type Plan, type TBranch, type TRepo } from "./transfer";
 import HarnessTransferDialog, { type HarnessPick } from "./components/HarnessTransferDialog";
 import { ended, runTransfer, sleep, waitJob } from "./jobs";
 import { buildTree, leadOf, type RepoNode } from "./tree";
@@ -907,9 +907,9 @@ export default function App() {
         })()
       : runTransfer({
           kind: "repo", from: x.from.id, to: x.to.id, fromName: x.from.name, toName: x.to.name, targetKind: dst?.kind,
-          exportParams: exportParams(plan), path, move, removeParams: removeParams(plan), beforeRemove: closeOnSource,
+          exportParams: exportParams(plan), path, move, removeParams: () => removeParams(plan), beforeRemove: closeOnSource,
           onStep: (step) => setXferState({ step }),
-        });
+        }).then((r) => r.arrived);
     work.then(async (arrived) => {
       const worktrees = (arrived.worktrees as { path: string; root: boolean }[] | undefined) ?? [];
       const sessions = (arrived.sessions as { id: string; cwd: string }[] | undefined) ?? [];
@@ -964,11 +964,10 @@ export default function App() {
     setHxState({ step: { phase: "Starting", percent: 0 } });
     runTransfer({
       kind: "harness", from: x.from.id, to: x.to.id, fromName: x.from.name, toName: x.to.name,
-      exportParams: { kind: "harness", items }, onConflict, move, removeParams: { kind: "harness", items },
+      exportParams: { kind: "harness", items }, onConflict, move, removeParams: harnessRemoval,
       onStep: (step) => setHxState({ step }),
-    }).then((arrived) => {
-      const n = (k: string) => ((arrived[k] as unknown[] | undefined) ?? []).length;
-      const text = `${move ? "Moved" : "Copied"} to ${x.to.name}: ${n("copied")} copied${n("renamed") ? ` (${n("renamed")} kept as -2)` : ""}${n("skipped") ? `, ${n("skipped")} skipped` : ""}.`;
+    }).then(({ arrived, packed }) => {
+      const text = harnessDone({ move, from: x.from.name, to: x.to.name, items }, arrived, packed);
       setHxState({ step: { phase: wording.transfer.phase.complete, percent: 100 }, done: text });
       if (move) refetchHarness();
       if (!hx()) api.notify(wording.loadout.transferDone, text).catch(() => {});

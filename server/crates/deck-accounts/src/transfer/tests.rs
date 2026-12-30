@@ -534,6 +534,30 @@ fn personal_harness_items_copy_with_a_conflict_choice() {
     let _ = std::fs::remove_dir_all(&dst_root);
 }
 
+/// A link inside a skill does not travel: the export says which item is not whole.
+#[cfg(unix)]
+#[test]
+fn a_harness_item_with_a_link_inside_is_told() {
+    let root = temp("hlink");
+    let t = Transfer::new(places(&root));
+    let skills = root.join(".claude/skills");
+    for name in ["whole", "linked"] {
+        std::fs::create_dir_all(skills.join(name).join("docs")).unwrap();
+        std::fs::write(skills.join(name).join("SKILL.md"), "text").unwrap();
+    }
+    std::fs::write(root.join("shared.md"), "shared").unwrap();
+    std::os::unix::fs::symlink(root.join("shared.md"), skills.join("linked/docs/shared.md"))
+        .unwrap();
+    let items = json!(["skills/whole", "skills/linked", "skills/none"]);
+    let job = t
+        .export_start(&json!({ "kind": "harness", "items": items }))
+        .unwrap();
+    let packed = wait(&t, job["job"].as_str().unwrap());
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    assert_eq!(packed["incomplete"], json!(["skills/linked"]));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
 /// A branch sent to a machine that already has the repository joins it as a
 /// worktree in that server's worktrees folder; the checkout there is untouched.
 #[test]

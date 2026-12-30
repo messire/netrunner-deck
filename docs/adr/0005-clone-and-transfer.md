@@ -114,7 +114,10 @@ A harness pack carries items of the personal `~/.claude` only
 (`CLAUDE.md`, `skills/`, `agents/`, `commands/`, `rules/`,
 `output-styles/`); the server refuses anything else, so credentials,
 accounts, settings and transcripts never travel. Items that exist on the
-target: overwrite, skip or keep both (`name-2`).
+target: overwrite, skip or keep both (`name-2`). A move removes from the
+source only what the import calls `copied`, without the items the export
+calls `incomplete` (a link inside, which no pack carries); the result names
+what stayed.
 
 ## Consequences
 
