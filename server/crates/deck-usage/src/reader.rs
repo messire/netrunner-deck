@@ -22,6 +22,9 @@ const QUIET_MS: u64 = 10 * 60 * 1000;
 /// Where Deck's own questions to Claude run (`shadow_prompt`), as Claude Code
 /// writes that folder's name.
 const OWN: &str = "-netrunner-deck-shadow";
+/// While conversations go on, how far they are read is written down so often:
+/// all marks are one file, and what a crash loses is only read once more.
+const SAVE_EVERY_MS: u64 = 60 * 1000;
 const FILES: &str = "files.json";
 const STATUS: &str = "status.json";
 
@@ -53,6 +56,9 @@ pub struct Reader {
     projects: PathBuf,
     marks: Marks,
     limits: Limits,
+    /// When the marks were written last, and whether they say more by now.
+    saved: Option<u64>,
+    unsaved: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -75,14 +81,42 @@ fn looks_like_session(s: &str) -> bool {
     s.len() == 36 && s.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
 
-fn dirs(path: &Path) -> impl Iterator<Item = PathBuf> {
-    let all = std::fs::read_dir(path).into_iter().flatten().flatten();
-    all.map(|e| e.path())
+/// A look through the folders, and whether something could not be seen.
+#[derive(Default)]
+struct Look {
+    missed: bool,
+}
+
+impl Look {
+    fn seen<T>(&mut self, r: io::Result<T>) -> Option<T> {
+        self.missed |= r.is_err();
+        r.ok()
+    }
+
+    fn dirs(&mut self, path: &Path) -> Vec<PathBuf> {
+        let all = self.seen(std::fs::read_dir(path)).into_iter().flatten();
+        all.filter_map(|e| Some(self.seen(e)?.path())).collect()
+    }
+
+    fn is_dir(&mut self, path: &Path) -> bool {
+        self.seen(std::fs::metadata(path))
+            .is_some_and(|m| m.is_dir())
+    }
+}
+
+/// The transcripts that are Deck's, and the conversations that are not.
+struct Listed {
+    all: Vec<Found>,
+    others: HashSet<String>,
+    /// Nothing else is there.
+    complete: bool,
 }
 
 /// (The folder's name says where the user works: only its hash is kept.)
-fn found(path: PathBuf, project: &Path, sess: &str, sub: bool) -> Option<Found> {
-    let meta = std::fs::metadata(&path).ok().filter(|m| m.is_file())?;
+fn found(look: &mut Look, path: PathBuf, project: &Path, sess: &str, sub: bool) -> Option<Found> {
+    let meta = look
+        .seen(std::fs::metadata(&path))
+        .filter(|m| m.is_file())?;
     let rel = path
         .strip_prefix(project)
         .ok()?
@@ -100,12 +134,12 @@ fn found(path: PathBuf, project: &Path, sess: &str, sub: bool) -> Option<Found> 
     })
 }
 
-fn subagents(dir: &Path, project: &Path, sess: &str, all: &mut Vec<Found>) {
-    for path in dirs(dir) {
-        if path.is_dir() {
-            subagents(&path, project, sess, all);
+fn subagents(look: &mut Look, dir: &Path, project: &Path, sess: &str, all: &mut Vec<Found>) {
+    for path in look.dirs(dir) {
+        if look.is_dir(&path) {
+            subagents(look, &path, project, sess, all);
         } else if path.extension().is_some_and(|e| e == "jsonl") {
-            all.extend(found(path, project, sess, true));
+            all.extend(found(look, path, project, sess, true));
         }
     }
 }
@@ -124,20 +158,26 @@ impl Reader {
             projects: projects.to_path_buf(),
             marks: store.load(FILES),
             limits,
+            saved: None,
+            unsaved: false,
         }
     }
 
-    /// The transcripts that are Deck's, and how many others there are.
-    fn list(
-        &self,
-        facts: &Facts,
-        history: &History,
-        only: Option<&HashSet<String>>,
-    ) -> (Vec<Found>, u64) {
+    fn save(&mut self, store: &Store, now: u64) -> io::Result<()> {
+        store.save(FILES, &self.marks)?;
+        (self.saved, self.unsaved) = (Some(now), false);
+        Ok(())
+    }
+
+    fn list(&self, facts: &Facts, history: &History, only: Option<&HashSet<String>>) -> Listed {
         let (mut all, mut others) = (Vec::new(), HashSet::new());
-        for project in dirs(&self.projects).filter(|p| p.is_dir()) {
+        let mut look = Look::default();
+        for project in look.dirs(&self.projects) {
+            if !look.is_dir(&project) {
+                continue;
+            }
             let own = project.to_string_lossy().ends_with(OWN);
-            for path in dirs(&project) {
+            for path in look.dirs(&project) {
                 let name = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
                 if path.extension().is_none_or(|e| e != "jsonl") || !looks_like_session(name) {
                     continue;
@@ -151,9 +191,10 @@ impl Reader {
                     continue;
                 }
                 let side = project.join(&sess).join("subagents");
-                all.extend(found(path, &project, &sess, false));
-                if side.is_dir() {
-                    subagents(&side, &project, &sess, &mut all);
+                all.extend(found(&mut look, path, &project, &sess, false));
+                // (Most have none.)
+                if side.try_exists().unwrap_or(true) {
+                    subagents(&mut look, &side, &project, &sess, &mut all);
                 }
             }
         }
@@ -167,7 +208,20 @@ impl Reader {
             let age = std::cmp::Reverse(newest[&f.sess]);
             (age, f.sess.clone(), f.sub, f.key.clone())
         });
-        (all, others.len() as u64)
+        Listed {
+            all,
+            others,
+            complete: only.is_none() && !look.missed,
+        }
+    }
+
+    /// Drops the marks of transcripts that are gone. One that is there and is
+    /// Deck's no longer keeps its mark: it may be taken up again.
+    fn forget(&mut self, keys: &HashSet<String>, others: &HashSet<String>) {
+        self.marks.files.retain(|key, _| {
+            let sess = key.split('/').next().unwrap_or("");
+            keys.contains(key) || others.contains(sess)
+        });
     }
 
     fn is_due(&self, f: &Found, now: u64) -> bool {
@@ -189,8 +243,16 @@ impl Reader {
     ) -> io::Result<Pass> {
         let lock = || facts.lock().unwrap_or_else(|e| e.into_inner());
         store.refresh(&mut lock())?;
-        let (all, others) = self.list(&lock(), history, only);
-        let due: Vec<Found> = all.into_iter().filter(|f| self.is_due(f, now)).collect();
+        let listed = self.list(&lock(), history, only);
+        let others = listed.others.len() as u64;
+        let there: Option<HashSet<String>> = listed
+            .complete
+            .then(|| listed.all.iter().map(|f| f.key.clone()).collect());
+        let due: Vec<Found> = listed
+            .all
+            .into_iter()
+            .filter(|f| self.is_due(f, now))
+            .collect();
         let mut pass = Pass::default();
         let mut left = due.len() as u64;
         let whole = only.is_none();
@@ -218,18 +280,20 @@ impl Reader {
                 Err(_) => {}
             }
             // One checkpoint for a few: the store is ahead of it, never behind.
-            if i % 32 == 31 {
-                store.save(FILES, &self.marks)?;
-                if whole {
-                    store.save(STATUS, &status(left, self.marks.imported))?;
-                }
+            if whole && i % 32 == 31 {
+                self.save(store, now)?;
+                store.save(STATUS, &status(left, self.marks.imported))?;
             }
         }
         if whole && !stopped {
             self.marks.imported = true;
+            if let Some(there) = &there {
+                self.forget(there, &listed.others);
+            }
         }
-        if !due.is_empty() || whole {
-            store.save(FILES, &self.marks)?;
+        let long_ago = |at: u64| now.abs_diff(at) >= SAVE_EVERY_MS;
+        if whole || (self.unsaved && self.saved.is_none_or(long_ago)) {
+            self.save(store, now)?;
         }
         pass.status = status(left, self.marks.imported);
         if whole {
@@ -323,6 +387,7 @@ impl Reader {
         // (Stopped on its way, it is still due and goes on from there.)
         mark.len = if whole { f.len } else { mark.state.at.offset };
         self.marks.files.insert(f.key.clone(), mark);
+        self.unsaved = true;
         Ok(whole && go(Duration::ZERO))
     }
 

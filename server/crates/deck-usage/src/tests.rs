@@ -1169,6 +1169,155 @@ fn a_reader_told_to_stop_goes_on_later() {
     assert_eq!(f(&n.day().total, "calls"), Some(10));
 }
 
+/// A server that goes on: 20 answers in a minute, each read on its own.
+/// Returns how often it wrote down how far it is.
+fn goes_on(n: &Node, reader: &mut Reader, lines: &[&str]) -> usize {
+    let index = n.dir.join("usage/files.json");
+    let one = HashSet::from([SESS.to_string()]);
+    let mut text = String::new();
+    let mut writes = 0;
+    for (i, line) in lines.iter().enumerate() {
+        text.push_str(line);
+        n.session(SESS, &text);
+        // Whatever is written now has another text.
+        let _ = std::fs::rename(&index, index.with_extension("before"));
+        let now = i as u64 * 60_000 / lines.len() as u64;
+        reader
+            .pass(&n.store, &n.facts, &n.history, Some(&one), now, &mut |_| {
+                true
+            })
+            .unwrap();
+        if index.is_file() {
+            writes += 1;
+        } else {
+            let _ = std::fs::rename(index.with_extension("before"), &index);
+        }
+    }
+    writes
+}
+
+fn reader(n: &Node) -> Reader {
+    let limits = Limits {
+        days: 100_000,
+        ..Default::default()
+    };
+    Reader::open(&n.store, &n.dir.join("projects"), limits)
+}
+
+fn marks(n: &Node) -> Vec<String> {
+    let all: Value = n.store.load("files.json");
+    let files = all["files"].as_object();
+    files.map_or(Vec::new(), |f| f.keys().cloned().collect())
+}
+
+#[test]
+fn a_busy_minute_writes_the_index_twice_at_most_and_a_crash_loses_no_sum() {
+    let want = real();
+    want.pass(true);
+    let n = Node::new();
+    n.note(&processes(true));
+    n.subagent(SESS, SUBAGENT);
+    let lines: Vec<&str> = SESSION.split_inclusive('\n').collect();
+    let mut first = reader(&n);
+    let writes = goes_on(&n, &mut first, &lines);
+    assert!(lines.len() >= 20 && (1..=2).contains(&writes), "{writes}");
+    let before = std::fs::read_to_string(n.dir.join("usage/files.json")).unwrap();
+    // A crash before that: the next server reads those lines once more.
+    let sums = |n: &Node| {
+        n.pass(true);
+        n.day().total
+    };
+    assert_eq!(sums(&n), sums(&want));
+    n.write("../../usage/files.json", &before);
+    assert_eq!(sums(&n), sums(&want));
+}
+
+#[test]
+fn what_was_not_written_down_is_with_the_next_pass_after_a_minute() {
+    let n = real();
+    let mut r = reader(&n);
+    let one = HashSet::from([SESS.to_string()]);
+    let mut pass = |now: u64| {
+        r.pass(&n.store, &n.facts, &n.history, Some(&one), now, &mut |_| {
+            true
+        })
+        .unwrap();
+        std::fs::read_to_string(n.dir.join("usage/files.json")).unwrap()
+    };
+    n.session(SESS, &SESSION[..SESSION.len() / 2]);
+    let old = pass(0);
+    n.session(SESS, SESSION);
+    assert_eq!(pass(59_000), old);
+    let new = pass(60_000);
+    assert_ne!(new, old);
+    assert_eq!(pass(200_000), new);
+}
+
+#[test]
+fn the_mark_of_a_transcript_goes_with_it_and_only_then() {
+    let n = real();
+    let gone = "00000008-0000-4000-8000-000000000000";
+    let left = "00000009-0000-4000-8000-000000000000";
+    for sess in [gone, left] {
+        n.note(&[chat(sess, "session", at("2026-12-29T00:00:00Z"))]);
+        n.session(sess, SESSION);
+    }
+    n.pass(true);
+    let all = marks(&n);
+    assert_eq!(all.len(), 4, "{all:?}");
+    let projects = n.dir.join("projects");
+
+    // The folder is not there just now, or is none.
+    std::fs::rename(&projects, n.dir.join("away")).unwrap();
+    n.pass(true);
+    assert_eq!(marks(&n), all);
+    std::fs::write(&projects, "").unwrap();
+    n.pass(true);
+    assert_eq!(marks(&n), all);
+    std::fs::remove_file(&projects).unwrap();
+    std::fs::rename(n.dir.join("away"), &projects).unwrap();
+
+    std::fs::remove_file(projects.join(format!("-work/{gone}.jsonl"))).unwrap();
+    let mut r = reader(&n);
+    let one = HashSet::from([left.to_string()]);
+    let mut pass = |only, go: bool| {
+        r.pass(&n.store, &n.facts, &n.history, only, n.now, &mut |_| go)
+            .unwrap()
+    };
+    pass(Some(&one), true);
+    assert_eq!(
+        marks(&n),
+        all,
+        "one conversation says nothing of the others"
+    );
+    pass(None, true);
+    let now = marks(&n);
+    assert_eq!(now.len(), 3);
+    assert!(!now.iter().any(|k| k.starts_with(gone)), "{now:?}");
+
+    // Deck forgot it long ago, but its file is there: it goes on from its mark.
+    let mut later = Node::new();
+    std::fs::remove_dir_all(&later.dir).unwrap();
+    later.dir = n.dir.clone();
+    later.store = Store::open(&n.dir.join("usage"), "two").unwrap();
+    std::fs::remove_dir_all(n.dir.join("usage/runs")).unwrap();
+    std::fs::create_dir_all(n.dir.join("usage/runs")).unwrap();
+    later.pass(true);
+    assert_eq!(marks(&n), now);
+}
+
+#[test]
+fn an_index_from_before_is_gone_on_from() {
+    let n = real();
+    n.pass(true);
+    let day = n.store.day_len("2026-12-29");
+    let mut r = reader(&n);
+    let pass = r
+        .pass(&n.store, &n.facts, &n.history, None, n.now, &mut |_| true)
+        .unwrap();
+    assert_eq!((pass.read, n.store.day_len("2026-12-29")), (0, day));
+}
+
 #[test]
 fn before_the_first_reading_nothing_looks_complete() {
     let n = real();
