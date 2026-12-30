@@ -1040,9 +1040,16 @@ fn a_move_takes_flagged_files_without_an_edit() {
 #[test]
 fn files_beside_a_bare_repository_stop_a_move() {
     let from = Source::new("bare-beside");
-    let proj = from.root.join("proj");
+    // The repository in the folder's `.git`, and the folder itself as the repository.
+    beside_a_bare_repository(&from, "proj", ".git");
+    beside_a_bare_repository(&from, "depot", "");
+    let _ = std::fs::remove_dir_all(&from.root);
+}
+
+fn beside_a_bare_repository(from: &Source, name: &str, git_dir: &str) {
+    let proj = from.root.join(name);
     let clone = ["clone", "-q", "--bare", "."];
-    let git_dir = proj.join(".git");
+    let git_dir = proj.join(git_dir);
     git(
         &from.repo,
         &[&clone[..], &[&git_dir.to_string_lossy()]].concat(),
@@ -1052,12 +1059,14 @@ fn files_beside_a_bare_repository_stop_a_move() {
         &git_dir,
         &["worktree", "add", "-q", &main.to_string_lossy(), "main"],
     );
+    // `git worktree remove` leaves the folder above.
+    std::fs::create_dir_all(proj.join("feature")).unwrap();
     let params = json!({ "kind": "repo", "repo": main, "whole": true, "move": true });
     let end = |from: &Source| {
         let job = from.t.export_start(&params).unwrap();
         wait(&from.t, job["job"].as_str().unwrap())
     };
-    let packed = end(&from);
+    let packed = end(from);
     assert_eq!(packed["state"], json!("done"), "{packed}");
     for loose in [proj.join("notes.txt"), proj.join("trees").join("notes.txt")] {
         std::fs::write(&loose, "only here").unwrap();
@@ -1067,7 +1076,7 @@ fn files_beside_a_bare_repository_stop_a_move() {
         let gone = job.map(|j| wait(&from.t, j["job"].as_str().unwrap())["state"].clone());
         assert_ne!(gone.ok(), Some(json!("done")));
         assert!(loose.is_file() && main.is_dir());
-        let again = end(&from);
+        let again = end(from);
         assert_eq!(again["state"], json!("failed"), "{again}");
         assert!(
             again.to_string().contains("beside the bare repository"),
@@ -1075,7 +1084,6 @@ fn files_beside_a_bare_repository_stop_a_move() {
         );
         std::fs::remove_file(&loose).unwrap();
     }
-    let _ = std::fs::remove_dir_all(&from.root);
 }
 
 /// The main entry of a bare repository has no files and no branch of its own.

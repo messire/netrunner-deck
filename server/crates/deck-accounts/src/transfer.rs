@@ -1921,18 +1921,27 @@ impl Leaving {
         self.loose(dir, &git)
     }
 
+    /// A file outside `git` and the worktrees; empty folders are nothing.
     fn loose(&self, dir: &Path, git: &Path) -> crate::Result<bool> {
         let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
-        if dir.canonicalize().map_err(failed)? == git {
+        let is_git = dir.canonicalize().map_err(failed)? == git;
+        let within = |w: &Worktree| {
+            !same_path(&w.path, &dir.to_string_lossy()) && Path::new(&w.path).starts_with(dir)
+        };
+        if is_git && !self.all.iter().any(within) {
             return Ok(false);
         }
         for entry in std::fs::read_dir(dir).map_err(failed)? {
-            let at = entry.map_err(failed)?.path();
-            if at.canonicalize().is_ok_and(|a| a == git) || self.is_worktree(&at) {
+            let entry = entry.map_err(failed)?;
+            let at = entry.path();
+            if self.is_worktree(&at) || (is_git && gits_own(&entry.file_name().to_string_lossy())) {
                 continue;
             }
-            let holds = |w: &Worktree| Path::new(&w.path).starts_with(&at);
-            if at.is_symlink() || !self.all.iter().any(holds) || self.loose(&at, git)? {
+            let folder = entry.file_type().map_err(failed)?.is_dir();
+            if folder && at.canonicalize().is_ok_and(|a| a == git) {
+                continue;
+            }
+            if !folder || self.loose(&at, git)? {
                 return Ok(true);
             }
         }
@@ -2094,6 +2103,32 @@ impl Leaving {
         }
         Ok(json!({ "refs": refs, "worktrees": worktrees }))
     }
+}
+
+/// What git itself keeps at the top of its folder.
+fn gits_own(name: &str) -> bool {
+    let known = [
+        "branches",
+        "config",
+        "config.worktree",
+        "description",
+        "gc.log",
+        "gc.pid",
+        "hooks",
+        "index",
+        "info",
+        "lfs",
+        "logs",
+        "modules",
+        "objects",
+        "packed-refs",
+        "refs",
+        "reftable",
+        "rr-cache",
+        "shallow",
+        "worktrees",
+    ];
+    known.contains(&name) || name.chars().all(|c| c.is_ascii_uppercase() || c == '_')
 }
 
 /// `git diff --binary HEAD` of a worktree.
