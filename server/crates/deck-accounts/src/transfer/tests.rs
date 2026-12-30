@@ -997,3 +997,163 @@ fn staged_files_of_a_repository_without_commits_travel() {
     let _ = std::fs::remove_dir_all(&from);
     let _ = std::fs::remove_dir_all(&to);
 }
+
+/// The source of a copy that is made twice, and the machine it goes to.
+struct Twice {
+    s: Source,
+    root: PathBuf,
+    t: Transfer,
+}
+
+impl Twice {
+    fn new(name: &str) -> Self {
+        let root = temp(&format!("{name}-to"));
+        Twice {
+            s: Source::new(name),
+            t: Transfer::new(places(&root)),
+            root,
+        }
+    }
+
+    /// The whole repository with its conversation, as a copy.
+    fn copy(&self) -> Value {
+        let mut params = self.s.params(true);
+        params["move"] = json!(false);
+        let to = Some(self.root.join("atlas"));
+        relay(&self.s.t, &params, &self.t, "repo", to, "skip")
+    }
+
+    /// The user deletes the folders by hand; the conversation stays.
+    fn delete_folders(&self) {
+        std::fs::remove_dir_all(self.root.join("atlas")).unwrap();
+        std::fs::remove_dir_all(self.root.join("worktrees")).unwrap();
+    }
+
+    fn transcript(&self) -> PathBuf {
+        let projects = self.root.join(".claude/projects");
+        let file = format!("{SID}.jsonl");
+        pack::files_under(&projects)
+            .unwrap()
+            .into_iter()
+            .find(|(rel, _)| rel.ends_with(&file))
+            .unwrap()
+            .1
+    }
+}
+
+impl Drop for Twice {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.s.root);
+        let _ = std::fs::remove_dir_all(&self.root);
+    }
+}
+
+fn row(uuid: &str) -> String {
+    format!("{}\n", json!({ "type": "user", "uuid": uuid }))
+}
+
+fn uuids(transcript: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(transcript).unwrap();
+    text.lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap()["uuid"].to_string())
+        .collect()
+}
+
+/// A second copy never cuts what was said on the target since the first (#182).
+#[test]
+fn a_second_copy_keeps_the_longer_conversation() {
+    let c = Twice::new("longer");
+    let sub = |t: &Path| t.with_extension("").join("subagents/agent-x.jsonl");
+    std::fs::create_dir_all(sub(&c.s.transcript).parent().unwrap()).unwrap();
+    std::fs::write(sub(&c.s.transcript), row("s1")).unwrap();
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, &row("b"));
+    append(&sub(&there), &row("s2"));
+
+    c.delete_folders();
+    let again = c.copy();
+    assert_eq!(again["state"], json!("done"), "{again}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"b\""]);
+    assert_eq!(uuids(&sub(&there)), ["\"s1\"", "\"s2\""]);
+    assert_eq!(again["sessions"][0]["id"], json!(SID));
+
+    // The source went on from there: now its conversation is the longer one.
+    append(&c.s.transcript, &row("b"));
+    append(&c.s.transcript, &row("c"));
+    append(&sub(&c.s.transcript), &row("s2"));
+    append(&sub(&c.s.transcript), &row("s3"));
+    c.delete_folders();
+    assert_eq!(c.copy()["state"], json!("done"));
+    assert_eq!(uuids(&there).len(), 3);
+    assert_eq!(uuids(&sub(&there)).len(), 3);
+}
+
+#[test]
+fn a_conversation_that_went_two_ways_is_refused_by_name() {
+    let c = Twice::new("apart");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.transcript();
+    append(&there, &row("mine"));
+    append(&c.s.transcript, &row("yours"));
+    c.delete_folders();
+    // An empty folder is as free as none and is left as it was.
+    std::fs::create_dir_all(c.root.join("atlas")).unwrap();
+    let end = c.copy();
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(SID), "{end}");
+    assert_eq!(uuids(&there), ["\"a\"", "\"mine\""]);
+    let left = std::fs::read_dir(c.root.join("atlas")).unwrap().count();
+    assert_eq!(left, 0, "no half of a repository is left");
+    assert!(pack::files_under(&c.root.join("worktrees"))
+        .unwrap()
+        .is_empty());
+}
+
+/// A join that failed leaves no record that the next one takes for a checkout.
+#[test]
+fn a_join_can_be_repeated_after_it_failed() {
+    let c = Twice::new("rejoin");
+    assert_eq!(c.copy()["state"], json!("done"));
+    let there = c.root.join("atlas");
+    let next = c.s.root.join("wt-next");
+    worktree(&c.s.repo, &["-b", "next"], &next);
+    std::fs::write(next.join("new.txt"), "new\n").unwrap();
+    let transcript = c.transcript();
+    append(&transcript, &row("mine"));
+    append(&c.s.transcript, &row("yours"));
+    let join = |session: bool| {
+        let mut params = json!({
+            "kind": "repo", "repo": c.s.repo, "whole": false,
+            "worktrees": [{ "path": c.s.feat }, { "path": next }],
+        });
+        if session {
+            params["sessions"] = c.s.params(false)["sessions"].clone();
+        }
+        relay(&c.s.t, &params, &c.t, "repo", Some(there.clone()), "skip")
+    };
+    let checkouts = || git(&there, &["worktree", "list", "--porcelain"]);
+    let before = checkouts();
+    std::fs::write(c.s.feat.join("wip.txt"), "wip\n").unwrap();
+    let end = join(true);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert_eq!(checkouts(), before, "no record of the worktree is left");
+    let feat = c.root.join("worktrees/atlas/feat-x");
+    assert!(
+        !feat.join("wip.txt").exists(),
+        "the checkout there is as it was"
+    );
+
+    // An older server left the record of a folder that is gone.
+    let gone = c.root.join("worktrees/atlas/next");
+    git(
+        &there,
+        &["worktree", "add", "-q", &gone.to_string_lossy(), "next"],
+    );
+    std::fs::remove_dir_all(&gone).unwrap();
+    let end = join(false);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    let path = PathBuf::from(end["worktrees"][1]["path"].as_str().unwrap());
+    assert_eq!(git(&path, &["rev-parse", "--abbrev-ref", "HEAD"]), "next");
+    assert!(path.join("new.txt").is_file());
+}

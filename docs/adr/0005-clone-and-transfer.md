@@ -92,6 +92,9 @@ transcripts with their sidecar folders. On the target the repository goes
 to `~/{name}` (refused when taken; Deck asks for another name), linked
 worktrees to `worktrees.directory/{name}/{branch}`, transcripts to
 `~/.claude/projects/<new folder>` with the old paths in them rewritten.
+A transcript that is there already is compared first, row by row: the longer
+one stays (with its sidecar files), and when each has rows of its own the
+import fails with the session's id and leaves nothing behind (#182).
 Deck then opens the worktrees as spaces and resumes the sessions there
 (`transfer_open`, `deck.agent.resume`).
 
@@ -125,7 +128,8 @@ Herdr lists them in its own "open worktree". When the same repository is
 already at `~/{name}` (a shared root commit or remote), the sent branches
 join it as worktrees (a branch already there at the same commit is used
 where it is checked out; one with other commits is refused) and nothing
-there is overwritten. Deck then opens the worktrees with the target's own
+there is overwritten. A join that fails takes its worktrees away together
+with git's records of them. Deck then opens the worktrees with the target's own
 `worktree.open` and resumes each session: `deck.agent.resume` on
 deck-server, a tab with `claude --resume <id>` typed on Herdr. Between two
 servers on the same machine nothing moves: the target opens the same

@@ -1128,6 +1128,7 @@ fn import_repo(
     }
     let manifest = unpack(job, pack_path, staging)?;
     let made_target = !target.exists();
+    // Worktrees here, each before git makes it: also a half-made one goes.
     let mut made: Vec<PathBuf> = Vec::new();
     let r = if existing {
         join_repo(job, places, &manifest, staging, target, &mut made)
@@ -1136,10 +1137,17 @@ fn import_repo(
     };
     if r.is_err() {
         for p in made.iter().rev() {
+            // With git's record of it, or the next import takes it for a checkout.
+            let args = ["worktree", "remove", "--force", &p.to_string_lossy()];
+            let _ = git_in(target, &args);
             let _ = std::fs::remove_dir_all(p);
         }
         if made_target {
             let _ = std::fs::remove_dir_all(target);
+        } else if !existing {
+            for e in std::fs::read_dir(target).into_iter().flatten().flatten() {
+                let _ = remove_any(&e.path());
+            }
         }
     }
     r
@@ -1243,11 +1251,11 @@ fn place_repo(
             if let Some(parent) = dir.parent() {
                 std::fs::create_dir_all(parent).map_err(io_err(parent.display()))?;
             }
+            made.push(dir.clone());
             git_in(
                 target,
                 &["worktree", "add", "-q", &dir.to_string_lossy(), branch],
             )?;
-            made.push(dir.clone());
             dir
         };
         let patch = staging.join(format!("wt/{index}/changes.patch"));
@@ -1273,7 +1281,9 @@ fn place_repo(
         placed.push(json!({ "path": dir.to_string_lossy(), "branch": branch, "root": n == 0 }));
     }
     job.set_extra("worktrees", Value::Array(placed));
-    place_sessions(job, places, manifest, staging, target, &pairs)
+    let map = PathMap::new(&pairs);
+    let sessions = plan_sessions(places, manifest, staging, target, &map)?;
+    place_sessions(job, staging, &map, &sessions)
 }
 
 /// Told of each session just before it is put here: its id, its last row and
@@ -1284,7 +1294,7 @@ pub static ON_SESSION: std::sync::OnceLock<fn(&str, Option<&str>, &str)> =
 fn last_row(transcript: &Path, side: &Path) -> (Option<String>, String) {
     let (mut last, mut at) = (None, String::new());
     let mut read = |path: &Path, own: bool| {
-        let text = std::fs::read_to_string(path).unwrap_or_default();
+        let text = read_text(path).unwrap_or_default();
         for row in text.lines() {
             let Ok(v) = serde_json::from_str::<Value>(row) else {
                 continue;
@@ -1307,19 +1317,55 @@ fn last_row(transcript: &Path, side: &Path) -> (Option<String>, String) {
     (last, at)
 }
 
-/// The sessions of a pack under their new folders, paths inside rewritten.
-fn place_sessions(
-    job: &Job,
+/// A transcript as text; what is not UTF-8 in it does not lose the rest.
+fn read_text(path: &Path) -> crate::Result<String> {
+    let bytes = std::fs::read(path).map_err(io_err(path.display()))?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Whether the transcript `there` already holds every row of `sent`. `None`:
+/// the two went apart, each has rows of its own. (A row is known by its
+/// `uuid`: the paths in it may have been rewritten with another map.)
+fn holds(there: &str, sent: &str) -> Option<bool> {
+    let rows = |text: &str| -> Vec<Value> {
+        text.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| serde_json::from_str(l).unwrap_or_else(|_| json!(l)))
+            .collect()
+    };
+    let (there, sent) = (rows(there), rows(sent));
+    let same = |(a, b): (&Value, &Value)| match (a["uuid"].as_str(), b["uuid"].as_str()) {
+        (Some(a), Some(b)) => a == b,
+        _ => a == b,
+    };
+    if !there.iter().zip(&sent).all(same) {
+        return None;
+    }
+    Some(there.len() >= sent.len())
+}
+
+/// One session of a pack and where it goes.
+struct Placing {
+    id: String,
+    cwd: String,
+    /// The conversation there is at least as long: it stays.
+    kept: bool,
+    /// What is written: from, to.
+    files: Vec<(PathBuf, PathBuf)>,
+}
+
+/// Where the sessions of a pack go under their new folders, before anything is
+/// written. A conversation that is there already is never cut: the longer one
+/// stays, and one that went another way is an error.
+fn plan_sessions(
     places: &Places,
     manifest: &Value,
     staging: &Path,
     target: &Path,
-    pairs: &[(String, String)],
-) -> crate::Result<()> {
-    job.set_phase("Placing sessions", Some(85));
-    let map = PathMap::new(pairs);
+    map: &PathMap,
+) -> crate::Result<Vec<Placing>> {
     let projects = places.claude_home.join("projects");
-    let mut sessions = Vec::new();
+    let mut out = Vec::new();
     for s in manifest
         .get("sessions")
         .and_then(Value::as_array)
@@ -1335,39 +1381,89 @@ fn place_sessions(
         if !looks_like_session_id(id) {
             continue;
         }
-        let new_cwd = map
+        let cwd = map
             .rewrite(cwd)
             .unwrap_or_else(|| target.to_string_lossy().into_owned());
-        let dir = projects.join(project_dir_name(&new_cwd));
-        std::fs::create_dir_all(&dir).map_err(io_err(dir.display()))?;
-        let src = staging.join(format!("sessions/{id}.jsonl"));
-        if let Some(on) = ON_SESSION.get() {
-            let (last, at) = last_row(&src, &staging.join(format!("sessions/{id}")));
-            on(id, last.as_deref(), &at);
-        }
-        if let Ok(text) = std::fs::read_to_string(&src) {
-            std::fs::write(dir.join(format!("{id}.jsonl")), map.rewrite_jsonl(&text))
-                .map_err(io_err("cannot write the transcript"))?;
+        let dir = projects.join(project_dir_name(&cwd));
+        let keeps = |src: &Path, dest: &Path| -> crate::Result<bool> {
+            if !dest.exists() {
+                return Ok(false);
+            }
+            let sent = map.rewrite_jsonl(&read_text(src)?);
+            holds(&read_text(dest)?, &sent).ok_or_else(|| {
+                format!("the session {id} went on differently here and where it comes from — nothing was changed on either side")
+            })
+        };
+        let (src, dest) = (
+            staging.join(format!("sessions/{id}.jsonl")),
+            dir.join(format!("{id}.jsonl")),
+        );
+        let kept = keeps(&src, &dest)?;
+        let mut files = Vec::new();
+        if !kept {
+            files.push((src, dest));
         }
         let side = staging.join(format!("sessions/{id}"));
         if side.is_dir() {
             for (rel, path) in pack::files_under(&side).map_err(io_err("sessions"))? {
                 let dest = pack::safe_join(&dir.join(id), &rel)?;
-                if let Some(d) = dest.parent() {
-                    std::fs::create_dir_all(d).map_err(io_err(d.display()))?;
-                }
-                if rel.ends_with(".jsonl") {
-                    let text = std::fs::read_to_string(&path).unwrap_or_default();
-                    std::fs::write(&dest, map.rewrite_jsonl(&text))
-                        .map_err(io_err(dest.display()))?;
+                let stays = if rel.ends_with(".jsonl") {
+                    keeps(&path, &dest)?
                 } else {
-                    std::fs::copy(&path, &dest).map_err(io_err(dest.display()))?;
+                    kept && dest.exists()
+                };
+                if !stays {
+                    files.push((path, dest));
                 }
             }
         }
-        sessions.push(json!({ "id": id, "cwd": new_cwd }));
+        out.push(Placing {
+            id: id.to_string(),
+            cwd,
+            kept,
+            files,
+        });
     }
-    job.set_extra("sessions", Value::Array(sessions));
+    Ok(out)
+}
+
+/// The sessions of a pack under their new folders, paths inside rewritten.
+fn place_sessions(
+    job: &Job,
+    staging: &Path,
+    map: &PathMap,
+    sessions: &[Placing],
+) -> crate::Result<()> {
+    job.set_phase("Placing sessions", Some(85));
+    for s in sessions {
+        if let (false, Some(on)) = (s.kept, ON_SESSION.get()) {
+            let side = staging.join(format!("sessions/{}", s.id));
+            let (last, at) = last_row(&side.with_extension("jsonl"), &side);
+            on(&s.id, last.as_deref(), &at);
+        }
+        for (from, to) in &s.files {
+            if let Some(d) = to.parent() {
+                std::fs::create_dir_all(d).map_err(io_err(d.display()))?;
+            }
+            if from.extension().is_some_and(|e| e == "jsonl") {
+                // The shorter one that is there stays whole until the new one is.
+                let new = to.with_extension("jsonl.part");
+                let r = std::fs::write(&new, map.rewrite_jsonl(&read_text(from)?))
+                    .and_then(|()| std::fs::rename(&new, to));
+                if r.is_err() {
+                    let _ = std::fs::remove_file(&new);
+                }
+                r.map_err(io_err(to.display()))?;
+            } else {
+                std::fs::copy(from, to).map_err(io_err(to.display()))?;
+            }
+        }
+    }
+    let placed = sessions
+        .iter()
+        .map(|s| json!({ "id": s.id, "cwd": s.cwd }))
+        .collect();
+    job.set_extra("sessions", Value::Array(placed));
     Ok(())
 }
 
@@ -1503,6 +1599,7 @@ fn join_repo(
         .and_then(Value::as_array)
         .map(|a| a.iter().collect())
         .unwrap_or_default();
+    let mut changes: Vec<(u64, PathBuf, &str)> = Vec::new();
     let result = (|| -> crate::Result<()> {
         for (i, wt) in wts.iter().enumerate() {
             let branch = wt.get("branch").and_then(Value::as_str).unwrap_or("main");
@@ -1526,9 +1623,12 @@ fn join_repo(
                 ],
             )
             .ok();
-            let out = checkouts
+            // A record whose folder is gone is no checkout.
+            let (out, stale): (Vec<_>, Vec<_>) = checkouts
                 .iter()
-                .find(|c| c.branch.as_deref() == Some(branch));
+                .filter(|c| c.branch.as_deref() == Some(branch))
+                .partition(|c| is_repo_root(Path::new(&c.path)));
+            let out = out.first();
             match (&local, out) {
                 (None, _) => {
                     git_in(target, &["branch", branch, &sent])?;
@@ -1568,19 +1668,21 @@ fn join_repo(
                 }
                 None => {
                     let dir = worktree_dir(places, name, branch)?;
-                    git_in(
-                        target,
-                        &["worktree", "add", "-q", &dir.to_string_lossy(), branch],
-                    )?;
+                    let path = dir.to_string_lossy();
+                    let mut args = vec!["worktree", "add", "-q", &path, branch];
+                    if !stale.is_empty() {
+                        args.push("--force");
+                    }
                     made.push(dir.clone());
+                    git_in(target, &args)?;
                     dir
                 }
             };
-            apply_changes(staging, index, &dir, branch)?;
             if let Some(old) = wt.get("path").and_then(Value::as_str) {
                 pairs.push((old.to_string(), dir.to_string_lossy().into_owned()));
             }
             placed.push(json!({ "path": dir.to_string_lossy(), "branch": branch, "root": same_path(&dir.to_string_lossy(), &target.to_string_lossy()) }));
+            changes.push((index, dir, branch));
         }
         Ok(())
     })();
@@ -1595,9 +1697,15 @@ fn join_repo(
         let _ = git_in(target, &["update-ref", "-d", r]);
     }
     result?;
+    let map = PathMap::new(&pairs);
+    // Before a checkout that is somebody's gets the changes.
+    let sessions = plan_sessions(places, manifest, staging, target, &map)?;
+    for (index, dir, branch) in &changes {
+        apply_changes(staging, *index, dir, branch)?;
+    }
     job.set_extra("worktrees", Value::Array(placed));
     job.set_extra("joined", json!(true));
-    place_sessions(job, places, manifest, staging, target, &pairs)
+    place_sessions(job, staging, &map, &sessions)
 }
 
 /// A free name next to `dest`: `name-2`, `name-2.md`, …
