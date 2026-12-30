@@ -33,6 +33,9 @@ pub mod deeds;
 pub mod paths;
 mod shell;
 
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -680,6 +683,31 @@ pub fn hook_settings_of_a_task(exe: &str) -> String {
         all["hooks"][event] = hook.clone();
     }
     all.to_string()
+}
+
+/// Sees to it that the settings file at `path` says `body`. Written only when it
+/// does not yet, and by renaming: the hosts of a server start together.
+pub fn keep_settings(path: &Path, body: &str) -> Result<(), String> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let is_there = || std::fs::read_to_string(path).is_ok_and(|text| text == body);
+    if is_there() {
+        return Ok(());
+    }
+    let mut new = path.as_os_str().to_owned();
+    let n = COUNT.fetch_add(1, Ordering::Relaxed);
+    new.push(format!(".{}-{n}.tmp", std::process::id()));
+    let written = std::fs::write(&new, body).and_then(|()| std::fs::rename(&new, path));
+    written.or_else(|e| {
+        let _ = std::fs::remove_file(&new);
+        // Another one may have been faster.
+        match is_there() {
+            true => Ok(()),
+            false => Err(format!(
+                "the ICE hook {} could not be written: {e}",
+                path.display()
+            )),
+        }
+    })
 }
 
 /// How a call ended, by what the hook was given after it.
@@ -1359,6 +1387,48 @@ mod tests {
             hook["hooks"][0]["command"],
             "\"C:/Program Files/Deck/deck-server.exe\" guard"
         );
+    }
+
+    #[test]
+    fn the_hooks_file_is_there_or_it_is_said_why_not() {
+        let dir = std::env::temp_dir().join(format!("deck-hook-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join(".ice-hook.json");
+        let why = keep_settings(&file, "a").unwrap_err();
+        assert!(why.contains(&file.display().to_string()), "{why}");
+        // Once there is a folder, it works by itself.
+        std::fs::create_dir_all(&dir).unwrap();
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| keep_settings(&file, "a").unwrap());
+            }
+        });
+        keep_settings(&file, "b").unwrap();
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "b");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hooks_file_that_is_right_needs_no_writing() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = std::env::temp_dir().join(format!("deck-hook-ro-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(".ice-hook.json");
+        keep_settings(&file, "a").unwrap();
+        let mode = |m| std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(m)).unwrap();
+        let which = || std::fs::metadata(&file).unwrap().ino();
+        let before = which();
+        mode(0o500);
+        let same = keep_settings(&file, "a");
+        let other = keep_settings(&file, "b");
+        mode(0o700);
+        assert_eq!(same, Ok(()));
+        // (Root may write anywhere.)
+        assert!(other.is_err() == (which() == before));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

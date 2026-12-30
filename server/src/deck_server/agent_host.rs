@@ -2064,26 +2064,28 @@ fn report_states(host: Arc<Host>, states: mpsc::Receiver<Status>) {
 }
 
 /// The settings file that gives `claude` the guard hook (this binary,
-/// `guard`), written next to the attachments (a folder only this user
-/// reads). A file, not inline JSON: on Windows `claude` may be a `.cmd`,
-/// and quotes do not survive its command line. `None` when it cannot be
-/// written: the session then runs without ICE, as before.
-pub(crate) fn ice_settings_file() -> Option<String> {
-    ice_settings(".ice-hook.json", deck_agent::guard::hook_settings)
+/// `guard`), written next to this server's socket: each server names its own
+/// program in it. A file, not inline JSON: on Windows `claude` may be a `.cmd`,
+/// and quotes do not survive its command line. When it cannot be written,
+/// `claude` is not started.
+pub(crate) fn ice_settings_file() -> Result<String, String> {
+    let body = deck_agent::guard::hook_settings;
+    ice_settings(&crate::api::socket_path(), ".ice-hook.json", body)
 }
 
-fn ice_settings(name: &str, body: fn(&str) -> String) -> Option<String> {
-    let exe = std::env::current_exe().ok()?;
+fn ice_settings(
+    socket: &std::path::Path,
+    name: &str,
+    body: fn(&str) -> String,
+) -> Result<String, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("the ICE hook has no program: {e}"))?;
     let exe = exe.to_string_lossy();
     // A binary replaced by an update reads "<path> (deleted)": the hook
     // runs the new one at <path>.
     let exe = exe.strip_suffix(" (deleted)").unwrap_or(&exe);
-    let path = deck_agent::attach::ensure_dir().ok()?.join(name);
-    let body = body(exe);
-    if std::fs::read_to_string(&path).ok().as_deref() != Some(body.as_str()) {
-        std::fs::write(&path, body).ok()?;
-    }
-    Some(path.to_string_lossy().into_owned())
+    let path = socket.with_file_name(name);
+    deck_agent::guard::keep_settings(&path, &body(exe))?;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Whether this pane's chat is flagged MAIN: read from the server's
@@ -2137,7 +2139,7 @@ fn adapt(host: &Host, session: &str) -> Result<Option<std::path::PathBuf>, Strin
 }
 
 /// What the program is to be started with.
-fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
+fn start_of(host: &Host, session: proto::Session<'_>) -> Result<Start, String> {
     // The provider's own name of a conversation of Deck's.
     let native = |id: &str| {
         let head = (host.provider() != CLAUDE).then(|| session::head(&host.sessions(), id));
@@ -2173,7 +2175,19 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
     let is_attempt = host.work().is_some();
     let kit = host.work().as_ref().and_then(|w| w.kit.clone());
     let bound = host.gate().is_bound();
-    Start {
+    // ICE: every tool call this `claude` makes is checked by its server first
+    // (`deck-server guard`, ADR 0009), in every permission mode. An attempt's
+    // hook also hears how its calls ended. (The others have other means.)
+    let ice = |name, body| ice_settings(&host.socket, name, body).map(|path| Some(path.into()));
+    let settings = match (host.speaks() == CLAUDE, is_attempt) {
+        (false, _) => None,
+        (_, true) => ice(
+            ".ice-hook-task.json",
+            deck_agent::guard::hook_settings_of_a_task,
+        )?,
+        (_, false) => ice(".ice-hook.json", deck_agent::guard::hook_settings)?,
+    };
+    Ok(Start {
         session: match session {
             proto::Session::New(id) => provider::Session::New { id: id.into() },
             proto::Session::Resume(id) => provider::Session::Resume {
@@ -2195,21 +2209,11 @@ fn start_of(host: &Host, session: proto::Session<'_>) -> Start {
             .and_then(|a| crate::api::accounts::codex_slots().home(&a)),
         program: None,
         prompt: Some(prompt),
-        // ICE: every tool call this `claude` makes is checked by its server
-        // first (`deck-server guard`, ADR 0009), in every permission mode.
-        // An attempt's hook also hears how its calls ended.
-        settings: match is_attempt {
-            true => ice_settings(
-                ".ice-hook-task.json",
-                deck_agent::guard::hook_settings_of_a_task,
-            ),
-            false => ice_settings_file(),
-        }
-        .map(Into::into),
+        settings,
         bound,
         kit,
         args,
-    }
+    })
 }
 
 /// The program: on Windows an npm install is `claude.cmd`.
@@ -2283,7 +2287,7 @@ fn run_claude(host: &Arc<Host>, session: proto::Session<'_>) -> io::Result<i32> 
     };
     let start = Start {
         program,
-        ..start_of(host, session)
+        ..start_of(host, session).map_err(io::Error::other)?
     };
     let launch = host.adapter().launch(&start);
     let launch = launch.map_err(|no| io::Error::other(no.message))?;
@@ -2789,7 +2793,7 @@ mod tests {
             ..host(Options::default())
         });
         h.log.lock().unwrap().open("demo", "sid", dir, None);
-        let start = start_of(&h, proto::Session::New("sid"));
+        let start = start_of(&h, proto::Session::New("sid")).unwrap();
         assert!(
             start.args.is_empty(),
             "Claude's arguments are not for others"
@@ -3022,7 +3026,7 @@ mod tests {
         let h = demo(&dir);
         let init = r#"{"type":"system","subtype":"init","session_id":"n-1"}"#;
         assert!(h.kept(init).contains(r#""session_id":"sid""#));
-        let start = start_of(&h, proto::Session::ResumeAt("sid", "u-1"));
+        let start = start_of(&h, proto::Session::ResumeAt("sid", "u-1")).unwrap();
         let provider::Session::ResumeAt { id, native, .. } = start.session else {
             panic!("another session");
         };

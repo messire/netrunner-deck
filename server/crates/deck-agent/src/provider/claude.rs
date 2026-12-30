@@ -132,13 +132,13 @@ impl Adapter for Claude {
     }
 
     fn launch(&mut self, start: &Start) -> Result<Launch, Refusal> {
-        if start.bound && start.settings.is_none() {
-            // Nobody would be asked about what it does.
+        let Some(settings) = &start.settings else {
+            // Nobody would look at what it does.
             return Err(Refusal {
                 code: RefusalCode::Policy,
-                message: "the ICE hook could not be written".into(),
+                message: "there is no ICE hook for it".into(),
             });
-        }
+        };
         if start.kit.is_some() {
             can().need(CLAUDE, Ability::Kit)?;
         }
@@ -152,9 +152,7 @@ impl Adapter for Claude {
         if let Some(prompt) = &start.prompt {
             args.extend(["--append-system-prompt".into(), prompt.clone()]);
         }
-        if let Some(settings) = &start.settings {
-            args.extend(["--settings".into(), text(settings)]);
-        }
+        args.extend(["--settings".into(), text(settings)]);
         // Subscription only: no API key or other provider to fall back to.
         let none = |var: &&str| (var.to_string(), None);
         Ok(Launch {
@@ -267,14 +265,16 @@ mod tests {
     }
 
     #[test]
-    fn closed_work_never_runs_without_ice() {
-        let bound = |settings: Option<&str>| {
+    fn nothing_ever_runs_without_ice() {
+        let launch = |bound, settings: Option<&str>| {
             let mut start = start(Session::New { id: "s".into() });
-            (start.bound, start.settings) = (true, settings.map(Into::into));
+            (start.bound, start.settings) = (bound, settings.map(Into::into));
             Claude::default().launch(&start)
         };
-        assert_eq!(bound(None).unwrap_err().code, RefusalCode::Policy);
-        assert!(bound(Some("/data/x")).is_ok());
+        for bound in [true, false] {
+            assert_eq!(launch(bound, None).unwrap_err().code, RefusalCode::Policy);
+            assert!(launch(bound, Some("/data/x")).is_ok());
+        }
     }
 
     #[test]

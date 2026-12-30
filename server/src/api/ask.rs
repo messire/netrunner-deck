@@ -196,12 +196,15 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
         may_have(folder, None)?;
     }
     let folder = look.folder.map(Path::new).filter(|f| f.is_dir());
+    // ICE looks at every call too.
+    let ice = crate::ice_settings_file().map_err(failed)?;
     let mut command = crate::noninteractive_process::command(program);
     command
         .args(["-p", "--permission-mode", "dontAsk"])
         .args(["--tools", "Read,Grep,Glob"])
         .args(["--allowedTools", &look.tools.join(",")])
         .args(["--setting-sources", "", "--disable-slash-commands"])
+        .args(["--settings", &ice])
         .args(["--no-session-persistence", "--output-format", "stream-json"])
         .args(["--verbose", PARTIAL, "--system-prompt", look.system])
         .current_dir(folder.unwrap_or(&empty))
@@ -210,10 +213,6 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
             crate::api::socket_path().as_os_str(),
         )
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR);
-    // ICE looks at every call too.
-    if let Some(ice) = crate::ice_settings_file() {
-        command.args(["--settings", &ice]);
-    }
     // Where the user's commands say what a prompt such as `/review` does.
     let own = deck_accounts::home_dir().map(|h| h.join(".claude"));
     for dir in ["skills", "commands"] {
@@ -325,8 +324,7 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     let program =
         claude().ok_or_else(|| AskError::Failed("Claude Code is not on this node".into()))?;
     // Without ICE a bot would have fewer guards than a chat: then rather not at all.
-    let ice = crate::ice_settings_file()
-        .ok_or_else(|| AskError::Failed("the ICE hook could not be written".into()))?;
+    let ice = crate::ice_settings_file().map_err(AskError::Failed)?;
     let mut command = crate::noninteractive_process::command(program);
     command
         .args(["-p", "--no-session-persistence", "--permission-mode", mode])
