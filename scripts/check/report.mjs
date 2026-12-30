@@ -4,6 +4,8 @@
  * Calendar time is the union of intervals, the sum is all of them added up. A stage counts only for what no stage inside it covers, so nested ones
  * are counted once. Time nobody recorded is called unknown, never idle: idle is only where all that is known was waiting.
  */
+import { buildOf } from "./select.mjs";
+
 /** So long without a sign of life, and a run is no longer taken for a running one. */
 const QUIET = 60_000;
 /** A check that was not run here: a kept result, or that of another run it waited for. */
@@ -82,9 +84,6 @@ export function repeatsOf(runs) {
   });
   return out;
 }
-
-/** The build folder a check compiles in, as `cold` names it (check.mjs). */
-export const buildOf = (id) => ({ tauri: "src-tauri", bench: "tools/sync-bench/client" })[id.split(" ")[0]] ?? "server";
 
 /** entries: journal.read(). want: { task: [names], batch: [names], since }: what still ran then counts whole. */
 export function report(entries, want = {}, now = Date.now()) {

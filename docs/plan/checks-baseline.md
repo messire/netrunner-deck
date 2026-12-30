@@ -59,3 +59,28 @@ Sums are over all of them; "by the clock" counts time that overlaps once.
 - The end of each wave, from the last but one worker to the last: 3 to 4 min.
 
 **Not known**: how much of the 35 h a parallel run would have saved. Side by side the commands may have run out of memory; nobody measured it.
+
+## One after the other, or beside each other (#155)
+
+The same machine, warm, `run standard` of one change: a line at the end of `src/components/ChatView.tsx`, `server/crates/deck-constructs/src/queue.rs` and
+`src-tauri/src/machine.rs`, other text each time, so that 17 checks ran and none was reused. Other heavy work on the machine was held off. Two workers: two worktrees with a build folder
+each, both started at once. Memory: the most that all processes of the runs held at one moment, shared pages counted once, looked at about four times a second.
+
+| | by the clock, s | waited for the other run, s | most memory, GB |
+|---|---|---|---|
+| one worker, `--serial` | 90.4, 92.4, 92.1 | 0 | 2.3-2.5 |
+| one worker, beside each other | 58.0, 51.4, 50.6 | 0 | 2.6-2.7 |
+| two workers, serial without a common budget, as before #155 | 135.5, 126.6 | not recorded | 3.2-3.3 |
+| two workers, `--serial` in the budget | 131.0, 117.2 | 6-7 each | 3.6-4.3 |
+| two workers, beside each other | 90.5, 97.6 | 48-64 each, added up over its checks; at most 19 for one | 2.6 |
+
+By the clock 42 % less for one worker and 28 % less for two, so beside each other is the default. The first run of `135.5` may have had a little more to build: the run
+that was to warm its second worktree had broken off. By the journal the checks at work never asked for more than 4 cores and 6 GB of the 13 GB there are;
+without the budget it was 6 cores.
+
+All 30 checks of `full`, warm, beside each other: 163.0 s, with `server unit` (124.9 s of it), which the numbers above from before #155 do not have. One run.
+
+Two tests now and then fail that are not broken. `sandbox::tests::nothing_of_it_is_left_even_when_a_child_slips_away` (`deck-constructs`) failed in one of the two
+trials of two workers without the budget and in one of the two with `--serial` in it. `bridge::server::tests::channels_that_ended_are_forgotten` (Tauri) failed in the
+other of these, and in one of three runs of all 30 checks beside each other. In that same run `server test` took 159 s and not 60; why is not known, and
+neither the next run nor the two tests side by side by hand showed it again.

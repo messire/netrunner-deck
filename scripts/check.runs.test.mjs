@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { changesOf, commandOf, packagesFault, runCheck, testsRun, treeOf } from "./check.mjs";
+import { budget, folders, needOf } from "./check/budget.mjs";
 import { read as readJournal } from "./check/journal.mjs";
 import { run } from "./check/run.mjs";
 import { moduleOf } from "./check/select.mjs";
@@ -59,6 +60,88 @@ describe("commands", () => {
     const tree = linesOf("ok   a: opens\nFAIL b: closes  (1 → 2)\nFAIL c: new one\n"), base = linesOf("ok   a: opens\nFAIL b: closes\nok   d: was here\n");
     expect(judge(tree, base)).toEqual({ known: ["b: closes"], fresh: ["c: new one"], missing: ["d: was here"] });
     expect(judge(tree, new Map([["b: closes", true]])).fresh).toEqual(["b: closes", "c: new one"]);
+  });
+});
+
+describe("room on the machine", () => {
+  const size = { cores: 4, memory: 6 }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  let n = 0;
+  const name = () => `test ${process.pid} ${n++}`;
+  it("many runs together never take more than there is, and all come to their turn", async () => {
+    const own = name(), now = { cores: 0, memory: 0 }, most = { cores: 0, memory: 0 };
+    let done = 0;
+    const job = async (room, want) => {
+      const r = await room(want);
+      for (const k in now) { now[k] += want[k]; most[k] = Math.max(most[k], now[k]); }
+      await wait(15);
+      for (const k in now) now[k] -= want[k];
+      await r.leave();
+      done++;
+    };
+    // A run is one budget object; two runs of one process are to the system what two processes are.
+    await Promise.all([0, 1, 2].flatMap((run) => { const room = budget(own, size); return [1, 2, 4, 1, 3].map((cores, i) => job(room, { cores, memory: 1 + ((run + i) % 6) })); }));
+    expect(done).toBe(15);
+    expect(now).toEqual({ cores: 0, memory: 0 });
+    if (process.platform !== "darwin") { expect(most.cores).toBeLessThanOrEqual(4); expect(most.memory).toBeLessThanOrEqual(6); }
+    expect(most.cores).toBeGreaterThan(1);
+  }, 30_000);
+  it.runIf(process.platform !== "darwin")("a big one is not passed by small ones that came later, and more than there is means all", async () => {
+    const own = name(), order = [], first = await budget(own, size)({ cores: 1, memory: 1 });
+    let waits = 0;
+    const big = budget(own, size)({ cores: 99, memory: 1 }, () => waits++).then((r) => { order.push("big"); return r; });
+    await expect.poll(() => waits, { timeout: 5000 }).toBe(1);
+    const small = [1, 2, 3].map((i) => budget(own, size)({ cores: 1, memory: 1 }).then(async (r) => { order.push(`small ${i}`); await r.leave(); }));
+    await wait(300);
+    expect(order).toEqual([]);
+    await first.leave();
+    const r = await big;
+    await wait(200);
+    expect(order).toEqual(["big"]);
+    // Built: only the tests are left.
+    await r.shrink({ cores: 1, memory: 1 });
+    await Promise.all(small);
+    expect(order.length).toBe(4);
+    await r.leave();
+  }, 20_000);
+  it.runIf(process.platform !== "darwin")("one that is killed, in the line or with room, leaves nothing behind", async () => {
+    const own = name(), file = new URL("./check/budget.mjs", import.meta.url).href;
+    const other = (want) => {
+      const child = spawn(process.execPath, ["--input-type=module", "-e", `import { budget } from ${JSON.stringify(file)}; setInterval(() => {}, 1000); await budget(${JSON.stringify(own)}, ${JSON.stringify(size)})(${JSON.stringify(want)}, () => console.log("waits")); console.log("has it");`]), p = { child, out: "" };
+      child.stdout.on("data", (d) => { p.out += d; });
+      return p;
+    };
+    const a = other({ cores: 3, memory: 1 });
+    await expect.poll(() => a.out, { timeout: 10_000 }).toContain("has it");
+    const b = other({ cores: 4, memory: 1 });
+    await expect.poll(() => b.out, { timeout: 10_000 }).toContain("waits");
+    const mine = budget(own, size)({ cores: 2, memory: 1 });
+    b.child.kill("SIGKILL"); await wait(300);
+    a.child.kill("SIGKILL");
+    await (await mine).leave();
+  }, 30_000);
+  it("inside a check nothing is asked of the machine; a folder is for one at a time", async () => {
+    const all = await budget("machine-not-asked", size)({ cores: 4, memory: 6 }), inside = await budget(null, size)({ cores: 4, memory: 6 });
+    await inside.leave(); await all.leave();
+    expect((await run(process.execPath, ["-p", "process.env.DECK_CHECK_ROOM"], { limit: 20_000 })).out.trim()).toBe("none");
+    const lane = folders(), dir = name(), order = [], a = await lane(dir), b = lane(dir).then((end) => { order.push("b"); return end; });
+    const c = lane(dir).then((end) => { order.push("c"); return end; }), elsewhere = await lane(`${dir}x`);
+    expect(order).toEqual([]);
+    await a(); await a(); await (await b)(); await (await c)(); await elsewhere();
+    expect(order).toEqual(["b", "c"]);
+  }, 20_000);
+  it("what builds needs no less than its tests, and nothing needs nothing", () => {
+    for (const id of ["ui", "neutral", "deck-work test", "server unit", "server check", "tauri clippy", "visual"]) {
+      const run = needOf({ id }), build = needOf({ id }, { steps: [{ compile: true }] });
+      for (const k of ["cores", "memory"]) { expect(run[k], id).toBeGreaterThan(0); expect(build[k], id).toBeGreaterThanOrEqual(run[k]); }
+    }
+  });
+  it("cargo has let go of the build folder when the first test program starts", async () => {
+    let at = 0;
+    const from = Date.now(), steps = [{ cmd: process.execPath, args: ["-e", 'console.error("    Finished\\n     Running unittests src/lib.rs"); setTimeout(() => console.log("running 1 test"), 700)'], limit: 20_000, tests: "cargo" }];
+    expect(await runCheck({ steps }, ROOT, undefined, { started: () => { at ||= Date.now(); } })).toMatchObject({ result: "PASSED" });
+    expect(at).toBeGreaterThan(0);
+    expect(Date.now() - at).toBeGreaterThan(400);
+    expect(at).toBeGreaterThanOrEqual(from);
   });
 });
 
@@ -185,6 +268,38 @@ describe("a result belongs to one state of the files", () => {
       expect(a.out).toContain("not kept: what it rests on changed meanwhile");
     }, 60_000);
   });
+  it("checks run beside each other, or with --serial one after the other; each one's words stay together", async () => {
+    git("add", "-A"); git("commit", "-qm", "beside", "--allow-empty");
+    const mark = join(tmpdir(), `deck-beside-${process.pid}`), end = "import { existsSync, writeFileSync } from 'node:fs';";
+    // The first check ends well only while the second runs.
+    put("scripts/neutral.mjs", `${end} for (let i = 0; i < 150 && !existsSync(${JSON.stringify(mark)}); i++) await new Promise((r) => setTimeout(r, 20)); process.exit(existsSync(${JSON.stringify(mark)}) ? 0 : 1);\n`);
+    put(stub, `${end} writeFileSync(${JSON.stringify(mark)}, "");\n`);
+    try {
+      const r = check("run", "standard", "--base", "HEAD");
+      expect(r).toMatchObject({ code: 0, last: expect.stringContaining("PASSED, 0 of 2 reused") });
+      expect(r.out).toMatch(/\nneutral\n( {2}.*\n)+ {2}PASSED/);
+      expect(r.out).toMatch(/\nversion\n( {2}.*\n)+ {2}PASSED/);
+      rmSync(mark);
+      expect(check("run", "standard", "--base", "HEAD", "--again", "--serial")).toMatchObject({ code: 1, last: expect.stringContaining("FAILED") });
+      expect(check("plan", "standard", "--serial").code).toBe(2);
+    } finally { rmSync(mark, { force: true }); git("reset", "-q", "--hard"); }
+  }, 60_000);
+  it.runIf(process.platform !== "darwin")("waits for room that other runs have, says so, and tells it apart in the journal", async () => {
+    const own = `test ${process.pid} runs`, held = await budget(own)({ cores: 1e6, memory: 1 });
+    put(stub, "// room\n");
+    const child = spawn(process.execPath, [join(dir, "scripts/check.mjs"), "run", "standard", "--base", "HEAD", "--task", "room"], { cwd: dir, env: { ...process.env, DECK_CHECK_ROOM: own } }), over = new Promise((r) => child.once("close", r));
+    let out = "";
+    child.stdout.on("data", (d) => { out += d; });
+    await expect.poll(() => out, { timeout: 20_000 }).toContain("other runs have the room");
+    await new Promise((r) => setTimeout(r, 500));
+    expect(out).not.toContain("PASSED");
+    await held.leave();
+    expect(await over).toBe(0);
+    const r = JSON.parse(check("report", "--task", "room", "--json").out);
+    expect(r.kinds.wait.sum).toBeGreaterThan(400);
+    expect(r.kinds.execute.sum).toBeGreaterThan(0);
+    git("reset", "-q", "--hard");
+  }, 60_000);
   it("INCOMPLETE is passed on as INCOMPLETE, and a word that nobody said is none", async () => {
     const name = `test ${process.pid}`, mine = await turn(name);
     let waits = 0;

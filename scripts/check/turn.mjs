@@ -6,11 +6,11 @@
 import { createHash } from "node:crypto";
 import { connect, createServer } from "node:net";
 
-const place = (name) => { const id = `deck-check-${createHash("sha256").update(name).digest("hex").slice(0, 32)}`; return process.platform === "win32" ? `\\\\.\\pipe\\${id}` : process.platform === "linux" ? `\0${id}` : null; };
-const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+export const place = (name) => { const id = `deck-check-${createHash("sha256").update(name).digest("hex").slice(0, 32)}`; return process.platform === "win32" ? `\\\\.\\pipe\\${id}` : process.platform === "linux" ? `\0${id}` : null; };
+export const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** → end(outcome) when the place is ours; null when another has it. A system that gives no place stops no check. */
-const take = (path) => new Promise((done) => {
+export const take = (path) => new Promise((done) => {
   const waiting = new Set();
   const server = createServer((c) => { waiting.add(c); c.on("error", () => {}); c.on("close", () => waiting.delete(c)); });
   server.on("error", (e) => done(e.code === "EADDRINUSE" ? null : async () => {}));

@@ -36,6 +36,8 @@ export const OWN_FILES_ONLY = ["plugins/slack-common/persona.test.mjs", "plugins
 
 /** Deck's own crates, as they lie in server/crates; build.yml takes them from there too. */
 export const CRATES = (() => { try { return readdirSync(new URL("../../server/crates", import.meta.url)).filter((d) => d.startsWith("deck-")).sort(); } catch { return []; } })();
+/** The folder whose `target` a check of Rust builds in. */
+export const buildOf = (id) => ({ tauri: "src-tauri", bench: "tools/sync-bench/client" })[id.split(" ")[0]] ?? "server";
 /**
  * What of the Rust a file reaches, first its own package. `bench` is tools/sync-bench/client, built from Deck's sources.
  * A test compares it with every include_str!, #[path] and Cargo path that crosses from one package to another.

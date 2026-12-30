@@ -2,7 +2,7 @@
  * The checks a change needs: chosen from the diff, run, and remembered for the files each of them rests on.
  *
  *   node scripts/check.mjs start [--base REF]         where the task of this branch begins; asked for once, before the first commit
- *   node scripts/check.mjs plan|run [fast|standard|full|visual] [--base REF] [--again]
+ *   node scripts/check.mjs plan|run [fast|standard|full|visual] [--base REF] [--again] [--serial]     --serial: one check after the other
  *   node scripts/check.mjs plan MODE --files a,b      what a change of these files would need
  *   node scripts/check.mjs report [--task A,B] [--batch A,B] [--since ISO] [--json]      where the time went
  *   node scripts/check.mjs note start|end work|review|wait [--result WORD]                what no check shows; also `note import FILE`
@@ -18,6 +18,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpat
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { budget, folderOf, folders, needOf } from "./check/budget.mjs";
 import { keyOf } from "./check/inputs.mjs";
 import { begin, clean, machine, nameOf, note, read as readJournal } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
@@ -131,14 +132,15 @@ export function commandOf(c, root) {
 }
 const spell = (s) => `${s.cwd ? `(${s.cwd}) ` : ""}${Object.entries(s.env ?? {}).filter(([k]) => k === "DECK_NEEDS_WALLS").map(([k, v]) => `${k}=${v} `).join("")}${s.cmd === process.execPath ? "node" : s.cmd} ${s.args.join(" ")}`;
 
-/** → { result, detail, compileMs, runMs }; `stage`: its place in the journal. */
-export async function runCheck({ steps, otherwise }, root, stage) {
+/** → { result, detail, compileMs, runMs }; `stage`: its place in the journal. built: called when only the tests are left; started: when cargo has let go of the build folder. */
+export async function runCheck({ steps, otherwise }, root, stage, { built, started } = {}) {
   let compileMs = 0, runMs = 0, said = "";
   const go = async (list) => {
     for (const s of list) {
       const json = s.tests === "vitest" ? join(tmpdir(), `deck-check-${randomUUID()}.json`) : null;
+      if (!s.compile) await built?.();
       const step = stage?.begin(s.compile ? "compile" : "execute");
-      const r = await run(s.cmd, json ? [...s.args, "--reporter=default", "--reporter=json", `--outputFile.json=${json}`] : s.args, { cwd: s.cwd ? join(root, s.cwd) : root, env: s.env, limit: s.limit });
+      const r = await run(s.cmd, json ? [...s.args, "--reporter=default", "--reporter=json", `--outputFile.json=${json}`] : s.args, { cwd: s.cwd ? join(root, s.cwd) : root, env: s.env, limit: s.limit, said: s.tests === "cargo" ? (out) => { if (/^ +Running /m.test(out)) void started?.(); } : undefined });
       step?.end({ state: r.state, code: r.code });
       said = r.out;
       if (s.compile) compileMs += r.ms; else runMs += r.ms;
@@ -162,16 +164,18 @@ export async function runCheck({ steps, otherwise }, root, stage) {
 }
 
 const ORDER = ["neutral", "version", "fmt", "typecheck", "ui", "clippy", "test", "check", "unit", "visual"];
-const rank = (id) => ORDER.findIndex((o) => id.endsWith(o));
+/** Beside each other: first what is over in a moment, then what takes longest, so that nothing long is left for the end. */
+const BESIDE = ["neutral", "version", "fmt", "server unit", "server test", "ui", "test", "check", "clippy", "typecheck", "visual"];
+const rank = (id, order = ORDER) => order.findIndex((o) => id.endsWith(o));
 
 const VALUES = ["base", "files", "task", "batch", "role", "reason", "result", "since"];
 
 async function main(argv) {
-  const usage = (why) => { console.error(`${why}\nusage: node scripts/check.mjs start [--base REF]\n       node scripts/check.mjs plan|run [${MODES.join("|")}] [--base REF] [--again [--reason TEXT]] [--files a,b (plan)]\n       node scripts/check.mjs note start|end work|review|wait [--result WORD] | note import FILE\n       node scripts/check.mjs report [--since ISO] [--json]\n       all: [--task T] [--batch B] [--role R]`); return 2; };
+  const usage = (why) => { console.error(`${why}\nusage: node scripts/check.mjs start [--base REF]\n       node scripts/check.mjs plan|run [${MODES.join("|")}] [--base REF] [--again [--reason TEXT]] [--files a,b (plan)] [--serial (run)]\n       node scripts/check.mjs note start|end work|review|wait [--result WORD] | note import FILE\n       node scripts/check.mjs report [--since ISO] [--json]\n       all: [--task T] [--batch B] [--role R]`); return 2; };
   const words = [], opts = {};
   for (let i = 0; i < argv.length; i++) {
     const name = argv[i].slice(2);
-    if (argv[i] === "--again" || argv[i] === "--json") opts[name] = true;
+    if (["--again", "--serial", "--json"].includes(argv[i])) opts[name] = true;
     else if (argv[i].startsWith("--") && VALUES.includes(name)) { opts[name] = argv[++i]; if (!argv[i]) return usage(`--${name} needs a value`); }
     else words.push(argv[i]);
   }
@@ -211,7 +215,7 @@ async function main(argv) {
     console.log(`the task of ${own.branch} began at ${base.slice(0, 10)}${base === had ? ", as recorded before" : ""}`);
     return 0;
   }
-  if (!["plan", "run"].includes(what) || !MODES.includes(mode) || rest.length || only("base", "again", "reason", ...(what === "plan" ? ["files"] : [])) || (opts.reason && !opts.again)) return usage("unknown arguments");
+  if (!["plan", "run"].includes(what) || !MODES.includes(mode) || rest.length || only("base", "again", "reason", ...(what === "plan" ? ["files"] : ["serial"])) || (opts.reason && !opts.again)) return usage("unknown arguments");
 
   const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
   // Written before the work: a run that is killed or hangs is in the journal too. A plan is no work.
@@ -226,7 +230,8 @@ async function main(argv) {
   const files = git(["ls-tree", "-r", "-z", "--name-only", tree]).split("\0").filter(Boolean), tests = files.filter((f) => /^(src\/.*\.test\.ts|plugins\/.*\.test\.mjs|scripts\/check(\.runs)?\.test\.mjs)$/.test(f));
   const alone = changes.some((c) => c.path.endsWith(".rs")) ? testModules(files, (f) => { try { return readFileSync(join(root, f), "utf8"); } catch { return ""; } }) : undefined;
   const plan = select(baseless && mode !== "visual" ? "full" : mode, changes, tests, alone);
-  plan.checks.sort((a, b) => rank(a.id) - rank(b.id));
+  const beside = what === "run" && !opts.serial, order = beside ? BESIDE : ORDER;
+  plan.checks.sort((a, b) => rank(a.id, order) - rank(b.id, order));
 
   const kept = store(join(common, "deck-checks"));
   kept.tidy();
@@ -247,37 +252,55 @@ async function main(argv) {
   // `cold`: build folders that are not there yet, so the dependencies are compiled too.
   preparing?.end({ tree: short, rev: git(["rev-parse", "--short=10", "HEAD"]), base: base?.slice(0, 10), files: changes.length, cold: process.env.CARGO_TARGET_DIR ? undefined : ["server", "src-tauri", "tools/sync-bench/client"].filter((d) => !existsSync(join(root, d, "target/debug"))) });
 
-  const results = [];
-  for (const c of plan.checks) {
+  const results = [], lanes = folders();
+  const room = budget(process.env.DECK_CHECK_ROOM === "none" ? null : process.env.DECK_CHECK_ROOM || "machine");
+  const one = async (c, i) => {
+    // Beside each other each check says all it has to say at its end; only that it waits is said at once.
+    const lines = [], say = beside ? (t) => lines.push(t) : console.log, now = (t) => console.log(beside ? `${c.id}: ${t}` : `  ${t}`);
     const how = c.id === "visual" ? { steps: [], absent: baseless } : commandOf(c, root);
     const rest = c.id === "visual" ? [c.behaviour, String(c.scenarios), c.all, c.why, base] : how.steps?.map(spell);
     const keyIn = (list) => keyOf(c.id, [rest, how.packages || c.id === "visual" ? lock : ""], list, root), key = keyIn(ids);
-    let old = how.fresh || opts.again ? null : kept.get(key);
-    console.log(`\n${c.id}`);
-    for (const w of c.why.slice(0, 8)) console.log(`  because ${w}`);
-    if (c.why.length > 8) console.log(`  and ${c.why.length - 8} more`);
-    for (const s of how.steps ?? []) console.log(`  $ ${spell(s)}`);
-    if (how.skip) { plan.open.push(`${c.id}: ${how.skip}`); console.log(`  left open: ${how.skip}`); continue; }
-    if (what === "plan") { console.log(old ? `  passed ${old.at} for the files it rests on` : how.absent ? `  cannot run here: ${how.absent}` : "  to run"); continue; }
-    const stage = journal.begin("check", { id: c.id, key: key.slice(0, 16), why: clean(c.why[0] ?? ""), reasons: c.why.length, cache: how.fresh ? "off" : opts.again ? "again" : old ? "hit" : "miss" });
-    let r, place, waited;
-    if (old) r = { ...old, result: "PASSED", reused: true };
-    else if (how.absent) r = { result: "INCOMPLETE", detail: how.absent };
-    else if (fault && (how.packages || c.id === "visual")) r = { result: "INCOMPLETE", detail: fault };
-    // The same, running for somebody else: its outcome is ours too. Only the store says PASSED; with --again its end is awaited, then it is done anew.
-    else while (!r && !place && !how.fresh) {
-      const t = await turn(`${common} ${key}`, () => { if (!waited) console.log("  the same is running already: waiting for its end"); waited ??= stage.begin("wait", { why: "the same check is running" }); });
-      place = t.end;
-      if (opts.again) continue;
-      old = kept.get(key);
+    const look = () => (how.fresh || opts.again ? null : kept.get(key));
+    let old = look(), stage;
+    say(`\n${c.id}`);
+    for (const w of c.why.slice(0, 8)) say(`  because ${w}`);
+    if (c.why.length > 8) say(`  and ${c.why.length - 8} more`);
+    for (const s of how.steps ?? []) say(`  $ ${spell(s)}`);
+    if (how.skip) { plan.open.push(`${c.id}: ${how.skip}`); say(`  left open: ${how.skip}`); if (beside) console.log(lines.join("\n")); return; }
+    if (what === "plan") { say(old ? `  passed ${old.at} for the files it rests on` : how.absent ? `  cannot run here: ${how.absent}` : "  to run"); return; }
+    const folder = folderOf(c, how) && resolve(root, folderOf(c, how)), cannot = how.absent ?? (fault && (how.packages || c.id === "visual") ? fault : null);
+    // In the journal it begins when something happens for it: standing behind this run's own checks is neither work nor waiting.
+    const begun = () => (stage ??= journal.begin("check", { id: c.id, key: key.slice(0, 16), why: clean(c.why[0] ?? ""), reasons: c.why.length, cache: how.fresh ? "off" : opts.again ? "again" : old ? "hit" : "miss" }));
+    const waiting = (why, text) => { now(text); return begun().begin("wait", { why }); };
+    // One order for all that is waited for, so that no two can wait for each other: the folder, the same check elsewhere, room on the machine.
+    let lane, place, mine, r, waited;
+    try {
+      if (!old && !cannot && folder) {
+        let w;
+        lane = await lanes(folder, () => { w = waiting("another run builds in this folder", "another run builds in the same folder: waiting for it"); });
+        w?.end();
+        old = look();
+      }
       if (old) r = { ...old, result: "PASSED", reused: true };
-      else if (["FAILED", "INCOMPLETE"].includes(t.said?.result)) r = { ...t.said, shared: true };
-    }
-    waited?.end({ state: r ? "joined" : "own turn" });
-    if (!r) {
+      else if (cannot) r = { result: "INCOMPLETE", detail: cannot };
+      // The same, running for somebody else: its outcome is ours too. Only the store says PASSED; with --again its end is awaited, then it is done anew.
+      else while (!r && !place && !how.fresh) {
+        const t = await turn(`${common} ${key}`, () => { waited ??= waiting("the same check is running", "the same is running already: waiting for its end"); });
+        place = t.end;
+        if (opts.again) continue;
+        old = look();
+        if (old) r = { ...old, result: "PASSED", reused: true };
+        else if (["FAILED", "INCOMPLETE"].includes(t.said?.result)) r = { ...t.said, shared: true };
+      }
+      waited?.end({ state: r ? "joined" : "own turn" });
       let outcome;
-      try {
-        if (c.id === "visual") { const step = stage.begin("execute"); r = await visual({ root, base, screens: c, log: (t) => console.log(`  ${t}`) }); step.end(); } else r = await runCheck(how, root, stage);
+      if (!r) try {
+        let w;
+        mine = await room(needOf(c, how, folder && !existsSync(join(folder, "debug"))), () => { w = waiting("other runs have the room", "other runs have the room on this machine: waiting for it"); });
+        w?.end();
+        begun();
+        if (c.id === "visual") { const step = stage.begin("execute"); r = await visual({ root, base, screens: c, log: (t) => now(t) }); step.end(); }
+        else r = await runCheck(how, root, stage, { built: () => mine.shrink(needOf(c)), started: lane });
         // What the check itself says it could not see.
         if (how.fresh) r.open = [...(r.said ?? "").matchAll(/^OPEN: (.+)$/gm)].map((m) => `${c.id}: ${m[1]}`);
         // `fresh`: its result rests on more than the files. Else it counts for this key only if nothing it rests on changed meanwhile.
@@ -287,13 +310,20 @@ async function main(argv) {
           if (r.result === "PASSED") kept.put(key, { at: new Date().toISOString(), detail: r.detail, open: r.open });
           else if (r.result === "FAILED") kept.drop(key);
         }
-      } finally { await place?.(outcome); }
-    } else await place?.();
-    stage.end({ result: r.result, cache: waited && (r.reused || r.shared) ? "shared" : undefined });
+      } finally { await place?.(outcome); place = null; }
+    } finally { await place?.(); await mine?.leave(); await lane?.(); }
+    begun().end({ result: r.result, cache: waited && (r.reused || r.shared) ? "shared" : undefined });
     plan.open.push(...(r.open ?? []));
-    results.push({ id: c.id, ...r });
-    console.log(`  ${r.reused ? `reused, passed ${old.at}` : r.result}${r.shared ? ", as the other run found" : r.reused ? "" : `  compile ${secs(r.compileMs ?? 0)}, run ${secs(r.runMs ?? 0)}`}${r.changed ? ", not kept: what it rests on changed meanwhile" : ""}${r.detail ? `  ${r.detail.split("\n").join("\n    ")}` : ""}`);
-  }
+    results[i] = { id: c.id, ...r };
+    say(`  ${r.reused ? `reused, passed ${old.at}` : r.result}${r.shared ? ", as the other run found" : r.reused ? "" : `  compile ${secs(r.compileMs ?? 0)}, run ${secs(r.runMs ?? 0)}`}${r.changed ? ", not kept: what it rests on changed meanwhile" : ""}${r.detail ? `  ${r.detail.split("\n").join("\n    ")}` : ""}`);
+    if (beside) console.log(lines.join("\n"));
+  };
+  if (beside) {
+    const broke = (await Promise.allSettled(plan.checks.map(one))).find((x) => x.status === "rejected");
+    if (broke) throw broke.reason;
+  } else for (const [i, c] of plan.checks.entries()) await one(c, i);
+  // A check left open has no result.
+  results.splice(0, results.length, ...results.filter(Boolean));
 
   if (plan.left.length) console.log(`\nLEFT OUT\n${plan.left.map((x) => `  ${x}`).join("\n")}`);
   if (plan.open.length) console.log(`\nOPEN\n${plan.open.map((x) => `  ${x}`).join("\n")}`);

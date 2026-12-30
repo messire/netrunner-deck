@@ -4,7 +4,7 @@
 them still works by hand.
 
     node scripts/check.mjs plan fast        # what would run, and why
-    node scripts/check.mjs run standard     # run it
+    node scripts/check.mjs run standard     # run it, checks beside each other; --serial: one after the other
 
 | Mode | When | What |
 |---|---|---|
@@ -36,6 +36,25 @@ elsewhere leaves it. Where that is not known for certain, the whole tree counts.
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).
+
+## Room on the machine
+
+The checks of a run go beside each other, within one budget for all worktrees: every core, and the memory but 2 GB. What each needs is written in
+`scripts/check/budget.mjs`; when it has been built and only its tests are left, it gives back what those do not need. Runs stand in one line, each with one check at a
+time, and nobody goes past: a big check is not starved by small ones, nor a short run by the many checks of a long one. Whoever ends, fails or is killed frees
+its room, since the system holds it for the process; there is no lock file and nothing to clean up. Time limits count from the start of the command, not from the line.
+
+- What builds in the same folder goes one after the other: Cargo would lock it anyway, and whoever waits for that lock would hold room. The next one builds as soon as
+  the tests of the one before have started.
+- Tests that share a process or an environment stay on one thread, as before (`server test`, `server unit`). Two `visual` in one worktree take turns.
+- `--serial` runs one check after the other, in the same budget. Then each says what it does as it goes; otherwise a check prints all of its lines at its end.
+- `waiting` in the journal is waiting for other runs. That a check stands behind others of its own run is not counted.
+- A run ended with `kill -9` on Linux frees its room at once, but the command it had started goes on without any: end that too.
+- On macOS the system has no such names, so only the checks of one run share the room. Windows and WSL on one machine do not see each other.
+
+Do not put `check.mjs` into a lock or queue of your own, `deck-server work heavy` included: that is for other heavy commands. Its places are files, need no server and free
+themselves too, but it needs the program `deck-server`, which CI and a plain checkout do not have before these checks have built it; a place is for a whole command
+whatever it takes, one for four cores, so one command at a time on such a machine; and who waits is served in no order.
 
 ## A task from hand to hand
 
