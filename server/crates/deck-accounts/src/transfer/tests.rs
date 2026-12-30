@@ -1036,6 +1036,48 @@ fn a_move_takes_flagged_files_without_an_edit() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// Git says `proj` of a bare `proj/.git`, and nothing of the files in it.
+#[test]
+fn files_beside_a_bare_repository_stop_a_move() {
+    let from = Source::new("bare-beside");
+    let proj = from.root.join("proj");
+    let clone = ["clone", "-q", "--bare", "."];
+    let git_dir = proj.join(".git");
+    git(
+        &from.repo,
+        &[&clone[..], &[&git_dir.to_string_lossy()]].concat(),
+    );
+    let main = proj.join("trees").join("main");
+    git(
+        &git_dir,
+        &["worktree", "add", "-q", &main.to_string_lossy(), "main"],
+    );
+    let params = json!({ "kind": "repo", "repo": main, "whole": true, "move": true });
+    let end = |from: &Source| {
+        let job = from.t.export_start(&params).unwrap();
+        wait(&from.t, job["job"].as_str().unwrap())
+    };
+    let packed = end(&from);
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    for loose in [proj.join("notes.txt"), proj.join("trees").join("notes.txt")] {
+        std::fs::write(&loose, "only here").unwrap();
+        let mut removal = params.clone();
+        removal["expect"] = packed["fingerprint"].clone();
+        let job = from.t.remove_start(&removal);
+        let gone = job.map(|j| wait(&from.t, j["job"].as_str().unwrap())["state"].clone());
+        assert_ne!(gone.ok(), Some(json!("done")));
+        assert!(loose.is_file() && main.is_dir());
+        let again = end(&from);
+        assert_eq!(again["state"], json!("failed"), "{again}");
+        assert!(
+            again.to_string().contains("beside the bare repository"),
+            "{again}"
+        );
+        std::fs::remove_file(&loose).unwrap();
+    }
+    let _ = std::fs::remove_dir_all(&from.root);
+}
+
 /// The main entry of a bare repository has no files and no branch of its own.
 #[test]
 fn a_bare_repository_with_worktrees_moves_whole() {

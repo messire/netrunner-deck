@@ -1910,6 +1910,35 @@ impl Leaving {
         self.all.iter().any(|a| same_path(&a.path, &at))
     }
 
+    /// Whether the folder of a bare entry holds more than the repository and worktrees.
+    fn loose_beside_bare(&self, dir: &Path) -> crate::Result<bool> {
+        let git = self
+            .main()
+            .join(git_text(self.main(), &["rev-parse", "--git-common-dir"])?);
+        let git = git
+            .canonicalize()
+            .map_err(|e| format!("{}: {e}", git.display()))?;
+        self.loose(dir, &git)
+    }
+
+    fn loose(&self, dir: &Path, git: &Path) -> crate::Result<bool> {
+        let failed = |e: std::io::Error| format!("{}: {e}", dir.display());
+        if dir.canonicalize().map_err(failed)? == git {
+            return Ok(false);
+        }
+        for entry in std::fs::read_dir(dir).map_err(failed)? {
+            let at = entry.map_err(failed)?.path();
+            if at.canonicalize().is_ok_and(|a| a == git) || self.is_worktree(&at) {
+                continue;
+            }
+            let holds = |w: &Worktree| Path::new(&w.path).starts_with(&at);
+            if at.is_symlink() || !self.all.iter().any(holds) || self.loose(&at, git)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// What would be deleted although no pack carries it, in the user's words.
     /// Ignored files are not looked at: the dialog says that they go.
     fn left_out(&self) -> crate::Result<Vec<String>> {
@@ -1952,7 +1981,17 @@ impl Leaving {
                     out.push(format!("commits on no branch in {}", wt.path));
                 }
             }
-            if wt.bare || !dir.is_dir() {
+            if !dir.is_dir() {
+                continue;
+            }
+            if wt.bare {
+                // Of `proj/.git` git names `proj`, and nothing in it is known to git.
+                if self.loose_beside_bare(dir)? {
+                    out.push(format!(
+                        "the files beside the bare repository in {}",
+                        wt.path
+                    ));
+                }
                 continue;
             }
             let mut files = own_files(dir, wt.head.is_some())?;
