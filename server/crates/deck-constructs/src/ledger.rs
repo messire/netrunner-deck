@@ -346,6 +346,13 @@ impl Inner {
                     self.nexts.remove(bot);
                 }
             }
+            // Nobody takes the step of a task that was cancelled.
+            if h.kind == "task" && str_of(&h.op).is_some_and(|o| o.ends_with("/cancelled")) {
+                let its = |n: &Next| n.task.as_deref() == str_of(&h.task);
+                if self.nexts.get(bot).is_some_and(its) {
+                    self.nexts.remove(bot);
+                }
+            }
             if !self.bots.contains_key(bot) {
                 let seen = Seen {
                     id: bot.into(),
