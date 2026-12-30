@@ -1109,6 +1109,25 @@ fn a_removal_that_stops_halfway_keeps_the_conversations() {
     let _ = std::fs::remove_dir_all(&s.root);
 }
 
+/// The files that were compared are the ones that go. One that turns up after
+/// the checks was compared with nothing.
+#[test]
+fn a_conversation_that_turns_up_after_the_checks_stays() {
+    let s = Source::new("late");
+    let packed = s.pack(false);
+    let mut params = s.params(false);
+    params["expect"] = packed["fingerprint"].clone();
+    let cleared = removal::Cleared::check(s.t.places(), &params).unwrap();
+    let elsewhere = s.root.join(".claude/projects/elsewhere");
+    std::fs::create_dir_all(&elsewhere).unwrap();
+    let late = elsewhere.join(format!("{SID}.jsonl"));
+    std::fs::rename(&s.transcript, &late).unwrap();
+    let (_, job) = s.t.jobs.start("Removing").unwrap();
+    cleared.remove(&job).unwrap();
+    assert!(!s.feat.exists() && late.is_file());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
 /// A folder that is there but is no repository (any more) cannot be judged.
 #[test]
 fn a_folder_that_is_no_repository_is_not_removed() {
