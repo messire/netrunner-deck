@@ -94,6 +94,8 @@ export default function HarnessView(p: Props) {
   // One tag cloud for the whole harness: counts across personal + every repository of every shown server.
   const allTags = createMemo(() => tagCounts(all().flatMap((r) => r.items)));
   const [text] = createResource(() => current() ?? null, (c) => api.harnessRead(c.server, c.item.path));
+  /** Empty after a failure: reading a failed resource throws, and that would take the whole window down. */
+  const got = () => (text.error ? "" : text() ?? "");
   const isMd = () => /\.md$/i.test(item()?.path ?? "");
 
   // CLASSIFY in flight per repo key; `deck://harness` ends it and triggers a rescan.
@@ -214,7 +216,7 @@ export default function HarnessView(p: Props) {
     window.addEventListener("pointerup", up);
   };
   const resetSplit = () => { setListWidth(null); try { localStorage.removeItem(LIST_KEY); } catch { /* storage unavailable */ } };
-  const doc = createMemo(() => (isMd() ? splitFrontmatter(text() ?? "") : { fields: [], body: text() ?? "" }));
+  const doc = createMemo(() => (isMd() ? splitFrontmatter(got()) : { fields: [], body: got() }));
   const ext = (path: string) => /\.([A-Za-z0-9]+)$/.exec(path)?.[1].toUpperCase() ?? "FILE";
 
   return (
@@ -286,7 +288,7 @@ export default function HarnessView(p: Props) {
                     <Show when={doc().fields.length}>
                       <dl class="hfm"><For each={doc().fields}>{(f) => <><dt>{f.key}</dt><dd>{f.value}</dd></>}</For></dl>
                     </Show>
-                    <Show when={isMd()} fallback={<pre class="hraw">{text()}</pre>}>
+                    <Show when={isMd()} fallback={<pre class="hraw">{got()}</pre>}>
                       <div class="mdtext hmd" innerHTML={md(doc().body)} />
                     </Show>
                   </Show>

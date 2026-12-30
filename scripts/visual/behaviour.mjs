@@ -340,6 +340,41 @@ await run("add-identity", { storage: CHAT }, async (t) => {
 });
 
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
+// LOADOUT: a call that fails says so in its place; the window stays, and the next try works (#180).
+await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
+  const refuse = async (calls) => { await t.page.evaluate((c) => { window.__deckRefuse = c; }, calls); };
+  const stays = async (what) => check(`${what}: the window and LOADOUT stay`, (await t.live('.vtab:has-text("LOADOUT")')) === 1 && (await t.live("section.harness .hs-mode")) === 1);
+  const error = async (sel) => (await t.page.locator(sel).allTextContents()).join();
+  await t.page.click('.vtab:has-text("LOADOUT")'); await t.settle();
+  await refuse({ harness_read: "no such file" });
+  await t.page.click('.ss.hf:has-text("deploy") >> nth=0'); await t.settle();
+  check("a file that cannot be read: the reason in the viewer", (await error(".hview .chat-note.err")).includes("no such file"), await error(".hview .chat-note.err"));
+  await stays("a file that cannot be read");
+  await refuse({});
+  await t.page.click('.ss.hf:has-text("reviewer") >> nth=0'); await t.settle();
+  check("... another file opens", (await t.live(".hview .hmd")) === 1 && !(await t.live(".hview .err")));
+
+  const rescan = async () => { await t.page.click('.arc-head button:has-text("SCAN")'); await t.settle(); };
+  await refuse({ "deck.harness.sync.compare": "link down" });
+  await t.page.click('.hs-mode button:has-text("SYNC")'); await t.settle();
+  check("a comparison that fails: the reason in the list", (await error(".hsync .src-err")).includes("link down"), await error(".hsync .src-err"));
+  await stays("a comparison that fails");
+  await refuse({}); await rescan();
+  check("... SCAN compares again", (await t.live(".hsync .hs-row")) > 0 && !(await t.live(".hsync .src-err")));
+
+  await refuse({ "deck.harness.sync.get": "cannot read it" });
+  await t.page.click('.hs-row:has-text("deploy")'); await t.settle();
+  check("a content that cannot be read: the reason in the viewer", (await error(".hsync .hview .err")).includes("cannot read it"), await error(".hsync .hview .err"));
+  await stays("a content that cannot be read");
+  await refuse({});
+  await t.page.click('.hs-row:has-text("sql-pro")'); await t.settle();
+  check("... another row shows its content", (await t.live(".hsync .hview .hs-diff")) === 1 && !(await t.live(".hsync .hview .err")));
+
+  await t.page.evaluate(() => { window.__deckSameMachine = true; }); await rescan();
+  check("two entries of one machine: said in the list", (await error(".hsync .src-err")).includes("on the same machine"), await error(".hsync .src-err"));
+  await stays("two entries of one machine");
+});
+
 await run("armed-confirm", {}, async (t) => {
   await t.page.keyboard.press("Control+,"); await t.settle();
   const confirm = '.prefs button:has-text("REMOVE MACHINE?")';

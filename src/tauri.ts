@@ -364,6 +364,9 @@ const fake = (() => {
   const invoke = async (cmd: string, args: Record<string, unknown>): Promise<unknown> => {
     calls.invoke[cmd] = (calls.invoke[cmd] ?? 0) + 1;
     await new Promise((r) => setTimeout(r, 30));
+    // Test hook: the commands (and `machine_call` methods) that fail, each with its reason.
+    const refused = (window as any).__deckRefuse?.[cmd === "machine_call" ? String(args.method) : cmd];
+    if (refused) throw new Error(refused);
     switch (cmd) {
       case "node_state": if (legacy) throw new Error(`Command ${cmd} not found`); setTimeout(agentStart, 200); return nodeScene.call(cmd, args);
       // Test hook: `window.__deckFate` is what the node says of a message; else it is of an older build.
@@ -625,7 +628,7 @@ const fake = (() => {
           case "deck.harness.sync.manifest": {
             const here = args.server !== "deck-server/try";
             const o = (id: string, hash: string) => ({ id, scope: "", kind: id.split("/")[0], name: id.slice(id.indexOf("/") + 1), hash, mtime_ms: Date.now() });
-            return { machine: here ? "pc" : "node", clients: ["codex"], objects: here ? [o("instructions/CLAUDE.md", "aa11"), o("mcp/gh", "bb22"), o("skill/sql-pro", "cc33"), o("skill/deploy", "dd44")] : [o("instructions/CLAUDE.md", "aa99"), o("skill/sql-old-name", "cc33"), o("agent/tester", "ee55")] };
+            return { machine: here || (window as any).__deckSameMachine ? "pc" : "node", clients: ["codex"], objects: here ? [o("instructions/CLAUDE.md", "aa11"), o("mcp/gh", "bb22"), o("skill/sql-pro", "cc33"), o("skill/deploy", "dd44")] : [o("instructions/CLAUDE.md", "aa99"), o("skill/sql-old-name", "cc33"), o("agent/tester", "ee55")] };
           }
           case "deck.harness.sync.compare": {
             const here = args.server !== "deck-server/try";
