@@ -511,13 +511,14 @@ A message sent between 1 and the stop is lost with the old server. If in doubt l
 taken is there, and would be done twice.
 
 *When it fails.* A download, a checksum or a build that does not start change nothing. If a live handover fails the old server goes on with all it has;
-the new binary is in place, and the next try loads it again. After a failure by hand the old binary is still there (Windows: `deck-server.old.exe`), and
-`deck-server start` starts what is in place.
+the new binary is in place, and the next try loads it again. The hosts link to the old server again first: a try before that is postponed. After a
+failure by hand the old binary is still there (Windows: `deck-server.old.exe`), and `deck-server start` starts what is in place.
 
 *What nobody can prevent.* An older Deck, or `deck-server update` typed on the older binary, asks nothing. So on Windows update Deck first, and the server
 from it. Builds from before the channels (ADR 0008) install updates by themselves; `{"enabled": false}` in the `update.json` of such a node stops that.
 A REBOOT of an old Windows server loses the same: Deck says that running turns are cut. In a live handover a message can still be lost if the old
-process ends between taking it and writing it to the host. The case `live_storm` of `tools/sync-bench/first_update.py` looks for that.
+process ends between taking it and writing it to the host. The case `live_storm` of `tools/sync-bench/first_update.py` looks for that
+and has not met it in 4 runs with some 1300 messages each.
 
 ## Not chosen
 

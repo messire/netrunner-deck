@@ -198,10 +198,11 @@ class Node(Bench):
 class Relay:
     """The old server as a Windows one would answer: it has no live handover.
 
-    `silent`: a method that gets no reply. `on`: called when a method comes."""
+    `silent`: a method that gets no reply, `cut`: one whose connection ends without
+    any. `on`: called when a method comes."""
 
-    def __init__(self, node, silent=None, on=None):
-        self.node, self.silent, self.on, self.asked = node, silent, on or {}, []
+    def __init__(self, node, silent=None, cut=None, on=None):
+        self.node, self.silent, self.cut, self.on, self.asked = node, silent, cut, on or {}, []
         self.config = os.path.join(node.work, "relay")
         folder = os.path.join(self.config, os.path.basename(os.path.dirname(node.socket)))
         os.makedirs(folder)
@@ -227,6 +228,7 @@ class Relay:
         self.asked.append(method)
         if method == self.silent:
             time.sleep(60)
+        if method in (self.silent, self.cut):
             return peer.close()
         server = Lines(self.node.socket, method, asked.get("params", {}))
         reply, _ = server.read()
@@ -350,6 +352,9 @@ def fails(n):
     check("the old server still goes on", n.serves() == n.server.pid and n.info()["commit"] == "old", n.info())
     n.send(hold, "M7 between two tries")
     n.publish(n.new, "new")
+    # Its hosts link again first; a try before that is postponed.
+    linked = lambda: all(a.get("connected") for a in n.call("deck.agent.list")["result"]["agents"])
+    check("the hosts link to the old server again", wait(linked))
     check("the next try goes through", n.update() == 0 and handed_over(n), n.last)
     finish(n, hold)
 
@@ -378,11 +383,12 @@ def stops_race(n):
     """A message that comes during the look: nothing is stopped under it."""
     pane = n.pane("rest")
     for method in ("deck.agent.list", "ping", "deck.agent.left"):
-        relay = Relay(n, on={method: lambda m=method: n.send(pane, f"R after {m}")})
+        relay = Relay(n, on={method: lambda m=method: n.send(pane, f"R{len(n.messages)} after {m}")})
         kept(n, n.update("--check", relay=relay))
         relay.close()
     wrong = n.each_once()
-    check("each message went once, at the old server", len(n.messages) == 3 and wrong == {} and n.serves() == n.server.pid, wrong)
+    # (`ping` is asked twice.)
+    check("each message went once, at the old server", len(n.messages) == 4 and wrong == {} and n.serves() == n.server.pid, wrong)
 
 
 def stops_idle(n):
@@ -423,6 +429,9 @@ def unknown(n):
     for method in ("deck.agent.list", "ping", "deck.agent.left"):
         relay = Relay(n, silent=method)
         kept(n, n.update("--check", relay=relay), "no answer")
+        relay.close()
+        relay = Relay(n, cut=method)
+        kept(n, n.update("--check", relay=relay))
         relay.close()
     # (Linked once, and gone since; its pane is made up.)
     away = Lines(n.socket, "deck.agent.host", {"pane_id": "made:up", "epoch": "1-1", "build": "old"})

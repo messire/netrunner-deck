@@ -174,14 +174,20 @@ fn request(method: &str) -> Option<String> {
     ))
 }
 
+#[cfg(windows)]
+fn connect() -> io::Result<std::fs::File> {
+    bridge::open_pipe(&api::socket_path().display().to_string())
+}
+
+#[cfg(not(windows))]
+fn connect() -> io::Result<std::os::unix::net::UnixStream> {
+    std::os::unix::net::UnixStream::connect(api::socket_path())
+}
+
 /// One request line to the API socket; the reply line, or `None`.
 fn send_line(line: &str) -> Option<String> {
     use std::io::{BufRead, BufReader, Write};
-    let path = api::socket_path();
-    #[cfg(windows)]
-    let stream = bridge::open_pipe(&path.display().to_string()).ok()?;
-    #[cfg(not(windows))]
-    let stream = std::os::unix::net::UnixStream::connect(&path).ok()?;
+    let stream = connect().ok()?;
     let mut writer = stream.try_clone().ok()?;
     writeln!(writer, "{line}").ok()?;
     writer.flush().ok()?;
@@ -433,10 +439,14 @@ fn look_before_update() -> Result<(), deck_accounts::update_guard::Postponed> {
         }
     };
     if matches!(ask("ping", serde_json::json!({})), Ok(None)) {
-        return Ok(());
+        use io::ErrorKind::{ConnectionRefused, NotFound};
+        // Nobody listens. (One that is busy, not ours to open or hangs up still runs.)
+        if connect().is_err_and(|e| matches!(e.kind(), NotFound | ConnectionRefused)) {
+            return Ok(());
+        }
     }
     deck_accounts::update_guard::look(|method, params| {
-        ask(method, params)?.ok_or_else(|| format!("{method}: the server is gone"))
+        ask(method, params)?.ok_or_else(|| format!("{method}: the server hung up"))
     })
 }
 
