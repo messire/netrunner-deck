@@ -166,6 +166,19 @@ export function planOf(rows: SyncRow[], picked: Record<string, SyncAction>): Syn
 
 export const planSize = (p: SyncPlan) => p.push.length + p.pull.length + p.deleteHere.length + p.deleteThere.length;
 
+/** What a machine had at the comparison, by object: a hash, or null for nothing. */
+export type Expected = Record<string, string | null>;
+
+/** Pure. For each direction of the plan, what its receiving machine had: `sync.put` writes nothing when that is no longer so. */
+export function expectedOf(rows: SyncRow[], plan: SyncPlan): Record<keyof SyncPlan, Expected> {
+  const by = new Map(rows.map((r) => [r.id, r]));
+  const had = (ids: string[], side: "here" | "there"): Expected => Object.fromEntries(ids.map((id) => [id, by.get(id)?.[side] ?? null]));
+  return { push: had(plan.push, "there"), pull: had(plan.pull, "here"), deleteHere: had(plan.deleteHere, "here"), deleteThere: had(plan.deleteThere, "there") };
+}
+
+/** Pure. Did `sync.put` refuse because its machine is no longer as it was compared? (deck-server's words) */
+export const comparedBefore = (e: unknown) => String(e).includes("changed since the comparison");
+
 /**
  * Pure. The base both machines keep after APPLY: every object that now
  * matches gets its hash, every object gone from both is forgotten.

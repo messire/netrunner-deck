@@ -1182,7 +1182,8 @@ fn text<'a>(params: &'a Value, key: &str) -> crate::Result<&'a str> {
 /// - `manifest {}` → `{machine, objects: [Obj], clients: [name]}`
 /// - `compare {peer, objects: [Obj]}` → `{rows: [Row], last_sync_ms}` (here = this machine)
 /// - `get {ids}` → `{objects: {id: content | null}}`
-/// - `put {objects: {id: content | null}}` → `{written: [id], objects: [Obj]}`
+/// - `put {objects: {id: content | null}, expected?: {id: hash | null}}` → `{written: [id], objects: [Obj]}`;
+///   `expected` is what this machine had at the comparison (`null`: nothing): if one differs now, nothing is written
 /// - `record {peer, hashes: {id: hash | null}}` → `{last_sync_ms}`
 /// - `render {}` → the files of the other clients, made again (see `harness_render`)
 pub fn call(method: &str, params: &Value) -> crate::Result<Value> {
@@ -1271,8 +1272,27 @@ pub fn call_in(pl: &Places, method: &str, params: &Value) -> crate::Result<Value
                 .get("objects")
                 .and_then(Value::as_object)
                 .ok_or("objects is required")?;
-            // What cannot be read here stops the call before it writes, not after.
-            objects(&sc)?;
+            // What cannot be read here, or changed since the comparison, stops the
+            // call before its first write.
+            let expected: BTreeMap<String, Option<String>> = match params.get("expected") {
+                None | Some(Value::Null) => BTreeMap::new(),
+                Some(v) => {
+                    serde_json::from_value(v.clone()).map_err(|e| format!("expected: {e}"))?
+                }
+            };
+            let mine = objects(&sc)?;
+            let moved = expected.iter().filter(|(id, hash)| {
+                let now = mine.iter().find(|(o, _)| o.id == **id);
+                now.map(|(o, _)| &o.hash) != hash.as_ref()
+            });
+            let moved: Vec<&str> = moved.map(|(id, _)| id.as_str()).collect();
+            if !moved.is_empty() {
+                // Deck knows this refusal by its first words.
+                return Err(format!(
+                    "changed since the comparison: {}; nothing was written",
+                    moved.join(", ")
+                ));
+            }
             let mut written = Vec::new();
             if !objs.is_empty() {
                 // Before the first write: a failure halfway has changed things too.
@@ -1620,6 +1640,66 @@ mod tests {
         assert_eq!(mode(&repo.join(".mcp.json")), 0o644);
         // Nothing is left beside them.
         assert_eq!(std::fs::read_dir(skill.join("scripts")).unwrap().count(), 3);
+    }
+
+    #[test]
+    fn a_put_writes_only_over_what_was_compared() {
+        let a = places("expected");
+        let rule = |n: &str| a.claude_home.join(format!("rules/{n}.md"));
+        std::fs::create_dir_all(a.claude_home.join("rules")).unwrap();
+        for n in ["one", "two"] {
+            std::fs::write(rule(n), n).unwrap();
+        }
+        let hashes: BTreeMap<String, String> = ids(&a).into_iter().collect();
+        let (one, two) = (&hashes["rule/one"], &hashes["rule/two"]);
+        let text = |n: &str| std::fs::read_to_string(rule(n)).ok();
+        let new = json!({ "files": { "x.md": "bmV3" } }); // "new"
+        let put = |objects: Value, expected: Value| {
+            call_in(
+                &a,
+                "put",
+                &json!({ "objects": objects, "expected": expected }),
+            )
+        };
+        let refused = |objects: Value, expected: Value, names: &str| {
+            let err = put(objects, expected).unwrap_err();
+            let start = format!("changed since the comparison: {names};");
+            assert!(err.starts_with(&start), "{err}");
+            assert_eq!(changed_ms(&a), 0);
+        };
+
+        // Changed, deleted and made here meanwhile; the other object of the call waits too.
+        refused(
+            json!({ "rule/one": new, "rule/two": new }),
+            json!({ "rule/one": one, "rule/two": "old" }),
+            "rule/two",
+        );
+        refused(
+            json!({ "rule/one": null, "rule/two": null }),
+            json!({ "rule/one": one, "rule/two": "old" }),
+            "rule/two",
+        );
+        refused(
+            json!({ "rule/one": new, "rule/gone": new }),
+            json!({ "rule/one": null, "rule/gone": "old" }),
+            "rule/gone, rule/one",
+        );
+        assert_eq!(text("one").as_deref(), Some("one"));
+        assert_eq!(text("two").as_deref(), Some("two"));
+        assert_eq!(text("gone"), None);
+
+        // As it was compared: written, made and deleted.
+        put(
+            json!({ "rule/one": new, "rule/three": new, "rule/two": null }),
+            json!({ "rule/one": one, "rule/three": null, "rule/two": two }),
+        )
+        .unwrap();
+        assert_eq!(text("one").as_deref(), Some("new"));
+        assert_eq!(text("three").as_deref(), Some("new"));
+        assert_eq!(text("two"), None);
+        // An older Deck says nothing of it.
+        call_in(&a, "put", &json!({ "objects": { "rule/one": null } })).unwrap();
+        assert_eq!(text("one"), None);
     }
 
     #[test]

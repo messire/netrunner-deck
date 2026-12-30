@@ -2,8 +2,8 @@ import { For, Show, createMemo, createResource, createSignal, createEffect, on, 
 import Reveal from "./Reveal";
 import { api } from "../api";
 import {
-  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
-  type Elsewhere, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
+  CLIENTS, KIND_TITLE, kindTitle, STATUS, STATUS_ORDER, actionOf, actionsOf, baseAfter, bulkPick, comparedBefore, expectedOf, elsewhereOf, nextAction, clientUse, countByStatus, diffLines, filterRows, foldDiff, groupRows, pairRepos, planOf, planSize, scopeRows, skipChange, textsOf,
+  type Elsewhere, type Expected, type Manifest, type RepoRef, type SharedRepo, type SyncAction, type SyncContent, type SyncObj, type SyncRow, type SyncStatus,
 } from "../harness-sync";
 import { lexicon, plural } from "../lexicon";
 import { wording } from "../lexicon/copy";
@@ -151,22 +151,22 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
   const apply = async () => {
     const d = got(); const pr = pair();
     if (!d || !pr) return;
-    const pl = plan();
+    const pl = plan(), had = expectedOf(d.rows, pl);
     setApplying(true); setNotice(null);
     try {
       const written: Record<string, string> = {};
       const rl = reposL(), rr = reposR();
-      const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl) => {
+      const carry = async (from: string, to: string, ids: string[], rf: typeof rl, rt: typeof rl, expected: Expected) => {
         if (!ids.length) return;
         const contents = await api.machine<{ objects: Record<string, SyncContent> }>(from, "deck.harness.sync.get", { ids, repos: rf, to });
-        const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: contents.objects, repos: rt });
+        const res = await api.machine<{ objects: SyncObj[] }>(to, "deck.harness.sync.put", { objects: contents.objects, repos: rt, expected });
         for (const o of res.objects) written[o.id] = o.hash;
       };
-      await carry(pr[0], pr[1], pl.push, rl, rr);
-      await carry(pr[1], pr[0], pl.pull, rr, rl);
+      await carry(pr[0], pr[1], pl.push, rl, rr, had.push);
+      await carry(pr[1], pr[0], pl.pull, rr, rl, had.pull);
       const drop = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, null]));
-      if (pl.deleteHere.length) await api.machine(pr[0], "deck.harness.sync.put", { objects: drop(pl.deleteHere), repos: rl });
-      if (pl.deleteThere.length) await api.machine(pr[1], "deck.harness.sync.put", { objects: drop(pl.deleteThere), repos: rr });
+      if (pl.deleteHere.length) await api.machine(pr[0], "deck.harness.sync.put", { objects: drop(pl.deleteHere), repos: rl, expected: had.deleteHere });
+      if (pl.deleteThere.length) await api.machine(pr[1], "deck.harness.sync.put", { objects: drop(pl.deleteThere), repos: rr, expected: had.deleteThere });
       const hashes = baseAfter(d.rows, pl, written);
       await api.machine(pr[0], "deck.harness.sync.record", { peer: d.right.machine, hashes });
       await api.machine(pr[1], "deck.harness.sync.record", { peer: d.left.machine, hashes });
@@ -177,6 +177,8 @@ export default function HarnessSync(p: { machines: SyncMachine[]; reposOf: (serv
       if (changed.length) p.onApplied?.(changed);
     } catch (e) {
       setNotice(wording.loadoutSync.failed(e));
+      // Picked for what is no longer there: the person looks at the new rows first.
+      if (comparedBefore(e)) { setPicked({}); setConfirm(false); setTick((t) => t + 1); }
     } finally {
       setApplying(false);
     }

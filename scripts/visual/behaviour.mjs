@@ -370,6 +370,19 @@ await run("loadout-failures", { query: "?xfer=1" }, async (t) => {
   await t.page.click('.hs-row:has-text("sql-pro")'); await t.settle();
   check("... another row shows its content", (await t.live(".hsync .hview .hs-diff")) === 1 && !(await t.live(".hsync .hview .err")));
 
+  // APPLY over something that changed after the comparison: its name, the rows anew, no pick left (#188).
+  await t.page.dblclick('.hs-row:has-text("sql-pro") .hs-act'); await t.settle();
+  await t.page.click('.arc-head button.v-primary'); await t.settle();
+  await refuse({ "deck.harness.sync.put": "changed since the comparison: skill/deploy; nothing was written" });
+  const picks = () => t.page.locator(".hsync .hs-act.on").count();
+  const picked = await picks();
+  await t.page.click(".dlgbox.xfer button.v-primary"); await t.settle();
+  const notice = await error(".hsync .arc-head .micro");
+  check("a refused APPLY: the dialog closes, the name is shown", !(await t.live(".dlgbox.xfer")) && notice.includes("skill/deploy"), notice);
+  await stays("a refused APPLY");
+  check("... and the rows are compared again, without the picks", (await t.live(".hsync .hs-row")) > 0 && (await picks()) < picked, `${picked} → ${await picks()}`);
+  await refuse({});
+
   await t.page.evaluate(() => { window.__deckSameMachine = true; }); await rescan();
   check("two entries of one machine: said in the list", (await error(".hsync .src-err")).includes("on the same machine"), await error(".hsync .src-err"));
   await stays("two entries of one machine");
