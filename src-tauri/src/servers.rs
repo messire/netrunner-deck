@@ -1156,7 +1156,8 @@ impl Registry {
             let again: Vec<Endpoint> = (self.lock().prefs.servers.iter())
                 .filter_map(SavedServer::endpoint)
                 .collect();
-            for endpoint in (saved.iter()).filter(|e| e.machine() == on_host && !again.contains(e)) {
+            for endpoint in (saved.iter()).filter(|e| e.machine() == on_host && !again.contains(e))
+            {
                 nodes.forget(&endpoint.address());
             }
         }

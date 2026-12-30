@@ -1517,14 +1517,17 @@ await run("markdown-chat", talk([line("user", "u1", "show it", 0), line("assista
   check("markdown in the chat: nothing of it leaves its block", isHeld(h, at), JSON.stringify(h));
 });
 
-for (const [name, text] of [["ordinary", PLAIN], ["hostile", HOSTILE]]) await run(`markdown-loadout-${name}`, { storage: TERM, init: inPlace(`(cmd) => cmd === "harness_read" ? ${JSON.stringify(text)} : undefined`) }, async (t) => {
+const inLoadout = (text, look) => [{ storage: TERM, init: inPlace(`(cmd) => cmd === "harness_read" ? ${JSON.stringify(text)} : undefined`) }, async (t) => {
   const at = t.page.url();
   await t.page.click('.titlebar .vtab:has-text("LOADOUT")'); await t.settle();
   await t.page.click('.ss.hf:has-text("deploy")'); await t.settle();
-  if (name === "ordinary") { const got = await htmlOf(t, ".hmd"); check("markdown in LOADOUT: drawn as in the chat", got === PLAIN_HTML, got); return; }
+  await look(t, at);
+}];
+await run("markdown-loadout-ordinary", ...inLoadout(PLAIN, async (t) => { const got = await htmlOf(t, ".hmd"); check("markdown in LOADOUT: drawn as in the chat", got === PLAIN_HTML, got); }));
+await run("markdown-loadout-hostile", ...inLoadout(HOSTILE, async (t, at) => {
   const h = await t.page.evaluate(around, ".hmd");
   check("markdown in LOADOUT: nothing of a file leaves its block", isHeld(h, at), JSON.stringify(h));
-});
+}));
 
 // One chat component serves every tab: what ends late belongs to the chat it began in (#192).
 /** Page-side: the calls `hold` names wait for `window.__free(value | Error)`; every key and text sent is noted. */

@@ -95,7 +95,7 @@ const SCREENS = [
   [/^(Prefs|Appearance|Connections|Cyberware|Ice|RigControl|Secrets|Updates|AddHostDialog|GitHubSignInCard)\b/, ["add-node", "add-identity", "appearance-settings", "appearance-invalid", "effects-switch", "vault-save", "github-sign-in", "accounts-of-node"], /^(prefs-|dialog-add-|update-offer)/],
   [/^(Sidebar|SideDock|AgentsPanel|Bookmarks|Orchestrators|ServerSections|ServerMenu|ContextMenu)\b/, ["rename", "armed-confirm", "lexicon-switch-menu", "bot-menu", "accounts-of-node", "uplink-of-node"], /^(sidebar-|menu-)/],
   [/^(ArchiveView|HarnessView|HarnessSync|HarnessTransferDialog)\b/, ["armed-confirm", "loadout-failures", "markdown-loadout-ordinary", "markdown-loadout-hostile"], /^(archives|loadout|dialog-harness)/],
-  [/^TerminalView\b/, ["terminal-pane-switch"], /^deck-terminal/],
+  [/^TerminalView\b/, ["terminal-pane-switch", "terminal-theme-switch"], /^deck-terminal/],
   [/^QuickHacks\b/, ["quickhack-steps"], /^quickhacks-/],
   [/^TabBar\b/, ["new-tab", "tab-strip"], /^(tabbar|deck-terminal|hover-vtab)/],
 ];
