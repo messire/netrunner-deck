@@ -371,6 +371,52 @@ await run("accounts-of-node", { storage: CHAT, query: "?xfer=1", init: twoNodes 
   check("identities: back on the first", (await names()) === "ANN,BOB", await names());
 });
 
+// QUICKHACKS (#193): each step starts with an empty filter, and a wizard that was closed stays closed. `__trees` holds the answers with the worktrees.
+const heldTrees = () => {
+  window.__trees = [];
+  const wt = (label, linked) => ({ path: `/work/${label}`, branch: label, label, is_bare: false, is_detached: false, is_prunable: false, is_linked_worktree: linked });
+  window.__deckAnswer = (cmd) => (cmd === "quickhack_worktrees" ? new Promise((ok, no) => window.__trees.push((fail) => (fail ? no(new Error("no worktrees today")) : ok({ worktrees: [wt("main", false), wt("feat-search", true)], source: { repo_root: "/work" } })))) : undefined);
+};
+await run("quickhack-steps", { storage: TERM, query: "?hacks", init: heldTrees }, async (t) => {
+  const box = ".dlgbox.wiz, .dlgbox:has(.wiz-list), .dlgbox:has(.wiz-cmd)", FIELD = ".dlgbox .arc-q";
+  const answer = async (fail = false) => { await t.page.evaluate((f) => window.__trees.shift()(f), fail); await t.settle(); };
+  const enter = async () => { await t.page.keyboard.press("Enter"); await t.settle(); };
+  const start = async (name) => { await t.page.click(`.hk-btn:has-text("/${name}")`); await t.settle(); };
+  const fresh = async () => (await t.page.locator(FIELD).last().inputValue()) === "" && (await t.live(".wiz-list .hk-empty")) === 0;
+  await start("deploy");
+  await t.page.keyboard.type("atlas"); await t.settle(); await enter();
+  await answer();
+  check("quickhack: the worktrees come with an empty filter", await fresh() && (await t.live(".wiz-list > *")) === 2);
+  await t.page.keyboard.type("search"); await t.settle();
+  check("quickhack: typing filters within a step", (await t.live(".wiz-list > *")) === 1 && (await t.page.locator(FIELD).last().inputValue()) === "search");
+  await enter();
+  check("quickhack: the next step shows all it has", await fresh());
+  await enter();
+  check("quickhack: a typed worktree and two Enters lead to the arguments", (await t.live(".dlgbox textarea.arc-q")) === 1);
+  await t.page.keyboard.press("Escape"); await t.settle();
+
+  for (const [what, fail] of [["the worktrees", false], ["the error", true]]) {
+    await start("deploy"); await enter();
+    await t.page.keyboard.press("Escape"); await t.settle();
+    await answer(fail);
+    check(`quickhack: closed while loading, ${what} open nothing and say nothing`, (await t.live(box)) === 0 && !/no worktrees today/.test(await t.page.locator("body").innerText()));
+  }
+  await start("deploy"); await enter();
+  await t.page.keyboard.press("Escape"); await t.settle();
+  await start("hotfix"); await enter();
+  await answer();
+  check("quickhack: the answer of the first wizard is not the second's", (await t.live(".wiz-list .hk-empty")) === 1 && /hotfix/i.test(await t.page.locator(".dlgbox").last().innerText()));
+  await answer();
+  await t.page.keyboard.press("2"); await t.settle();
+  check("quickhack: a digit picks in the second's own list", (await t.live(".wiz-list > *")) === 1 && /feat-search/.test(await t.page.locator(".dlgbox").last().innerText()));
+  await t.page.keyboard.press("Escape"); await t.settle();
+
+  await t.page.click('.dock-foot button:has-text("SLOT")'); await t.settle();
+  for (const key of ["1", "2"]) { await t.page.keyboard.press(key); await t.settle(); }
+  await t.page.keyboard.type("atl"); await t.settle(); await enter();
+  check("quickhack: ADD, too, starts each step with its whole list", await fresh() && /release-notes/.test(await t.page.locator(".wiz-list").last().innerText()));
+});
+
 // UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
 const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
