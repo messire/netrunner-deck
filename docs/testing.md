@@ -32,4 +32,23 @@ is kept in the git folder for all worktrees and used again only for the same fil
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).
 
+## Where the time went
+
+Every `run` writes down what it does when it begins and when it ends it, in `deck-journal` of the git folder: one file per run, for all worktrees, for 30 days
+and at most 2000 files or 20 MB. It holds names of checks, reasons, ids, times and results; no output, no commands, no environment, no absolute paths. Nothing is sent.
+
+    node scripts/check.mjs run standard --task 154 --batch checks --role implementer
+    node scripts/check.mjs run standard --again --reason "the server was restarted"
+    node scripts/check.mjs note start review --task 154 --batch checks --role critic
+    node scripts/check.mjs note end review --task 154 --batch checks --role critic --result remarks
+    node scripts/check.mjs report --batch checks          # or --task 154,155, --since 2026-01-31T09:00Z, --json
+
+`DECK_CHECK_TASK`, `DECK_CHECK_BATCH` and `DECK_CHECK_ROLE` say the same for a whole session. A run without them counts too, as `no task`. What no check shows
+is noted: `work`, `review` and `wait`, begun and ended, or afterwards from a file with `note import FILE` (`-` for standard input), a line for each interval:
+`{"kind": "review", "task": "154", "role": "critic", "from": "2026-01-31T09:00:00Z", "to": "2026-01-31T09:20:00Z"}`. Import only times that something confirms.
+
+**Calendar** is the time during which something ran, **added up** is all of it: two runs of a minute at once are one minute and two. **Unknown** is time nobody
+recorded, not a pause; **only waiting** is time when all that is known was waiting. A run that was killed is listed as UNFINISHED and counts up to its last sign of life.
+REPEATS are checks that had been run before, for the same key or in the same task, with what they cost and why. The numbers to compare with: [plan/checks-baseline.md](plan/checks-baseline.md).
+
 `build.yml` runs all of `full` for every pull request, on the merged result. Its job `required` is green only when all the others are.
