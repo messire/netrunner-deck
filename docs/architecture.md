@@ -53,7 +53,7 @@ Deck (Tauri: Rust + Solid)
   `herdr`, `herdr-dev`, `deck-server`, `deck-server-dev` (корень и `sessions/<имя>/`) и на
   добавленных хостах; найденное только **предлагается**, подключает пользователь
   (DECK CONFIG › NODES). Подключённые запоминаются и поднимаются при следующем старте. У
-  каждого подключённого — свой event pump; события помечаются id сервера.
+  каждого подключённого — свой event pump (`src-tauri/src/events.rs`: набор подписок, повтор, конец); события помечаются id сервера.
   Раз в минуту обходятся только машины с подключёнными серверами, остальные — при старте и при
   открытии настроек; мост машины, на которой никто не подключён, закрывается не позже второго обхода.
 - Вкладка NETRUNNER DECK — фильтр видимости (ALL или один сервер), подключения не меняет.
@@ -104,7 +104,7 @@ Deck (Tauri: Rust + Solid)
   (`deck://node`, `deck://chat`; следующее событие — после подтверждения прошлого) →
   `src/node.ts`, `src/nodeStore.ts` (состояние узлов) → `src/agent.ts` (состояние чата) →
   `src/components/ChatView.tsx` (сообщения, карточки разрешений, AskUserQuestion, план, панель
-  AGENTS). Пока поток не сказал `live`, показанное помечено как старое, и ответить на запрос нельзя.
+  AGENTS). Очередью отправленных сообщений и повтором владеет `src/delivery.ts`. Пока поток не сказал `live`, показанное помечено как старое, и ответить на запрос нельзя.
 - Команды: `send | respond | interrupt | set | resume | rewind | restart`. Каждая несёт `op` с id и
   выполняется не больше одного раза. Если связь оборвалась до ответа, Deck спрашивает
   `deck.agent.op`; когда исход неизвестен, сообщение помечается NOT CONFIRMED, и повторяет его
@@ -186,7 +186,7 @@ Deck (Tauri: Rust + Solid)
 - QUICKHACKS (`quickhacks.rs`): закреплённые skills/commands, запуск в новой сессии;
 - CONSTRUCTS (`server/crates/deck-constructs`, `src/constructStore.ts`): автономные боты узла. Их запускает deck-server;
   Deck показывает карточки и передаёт запросы между узлами ([ADR 0013](adr/0013-constructs.md), [constructs.md](constructs.md));
-- KEY VAULT: `~/.claude/.env` машины; CONNECTIONS: вход в GitHub по машинам.
+- KEY VAULT: `~/.claude/.env` машины, запись только поверх прочитанной версии (`secrets.rs`, `src/vault.ts`); CONNECTIONS: вход в GitHub по машинам.
 
 Долгое — job: `*.start` → `{job}`, `*.status` (`src/jobs.ts`).
 
@@ -217,6 +217,7 @@ Deck (Tauri: Rust + Solid)
 | `src/ui/` | общие кнопки и метки: Button, IconButton, Tag, Badge ([ui.md](ui.md)) |
 | `src/components/` | `Sidebar` (дерево, аккаунты, Activity Matrix), `ChatView`, `TerminalView`, `Prefs`, `HarnessView`, `ArchiveView`, `UplinkView`, `QuickHacks`, диалоги |
 | `src/*.ts` | чистая логика с тестами рядом (`tree`, `node`, `agent`, `transcript`, `pages`, `accountPrefs`, `servers`, `transfer`, …) |
+| `src/accountStore.ts`, `delivery.ts`, `vault.ts` | владельцы состояния без отрисовки: аккаунты показанного сервера и AUTO-SWITCH, очередь отправленных сообщений, запись KEY VAULT |
 | `src/tauri.ts` | заглушка Tauri для браузера (`npm run dev`) |
 | `src-tauri/src/` | команды Tauri, мосты (`bridge`, `lanes`), состояние узлов (`node/`), реестр серверов, чат, аккаунты, машина, архив, транскрипты |
 | `server/src/deck_server*` | вход deck-server, хост агента, мост, `work`, самообновление |

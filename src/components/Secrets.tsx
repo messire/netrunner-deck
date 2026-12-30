@@ -1,26 +1,27 @@
 import { For, Index, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import Reveal from "./Reveal";
 import { api } from "../api";
-import { applyRows, mergeEnv, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from "../secrets";
+import { applyRows, parseEnv, rowsOf, validKey, type EnvDoc, type EnvRow } from "../secrets";
 import type { MachineView } from "../servers";
+import { createVault, type CopyPlan, type EnvFile, type Refusal } from "../vault";
 import { wording } from "../lexicon/copy";
 import { Button, IconButton } from "../ui";
 
-interface EnvFile { path: string; exists: boolean; text: string }
 interface Row extends EnvRow { shown: boolean }
 /** COPY TO waiting for its confirmation. */
-interface Pending { to: MachineView; added: number; replaced: number }
+interface Pending { to: MachineView; plan: CopyPlan }
+/** Why nothing was written; `to`: on the machine COPY TO was for. */
+interface Refused { why: Refusal; to?: string }
 
 const errorOf = (e: unknown) => String(e).replace(/^Error: /, "");
-const read = (id: string) => api.machine<EnvFile>(id, "deck.secrets.read");
+const vault = createVault(api.machine);
 
 /**
  * PREFERENCES › SECRETS: `~/.claude/.env` on one machine at a time (every
  * machine with a connected server; the selected session's first), the
  * environment Claude Code reads there, as a KEY / VALUE table. Read and
- * written over that server's connection (`deck.secrets.read` / `.write`,
- * answered by Deck's bridge there); COPY TO merges this file into another
- * machine's by key. Deck holds the values only while this panel is open.
+ * written over that server's connection (`src/vault.ts`; answered by Deck's
+ * bridge there); COPY TO merges this file into another machine's by key. Deck holds the values only while this panel is open.
  */
 export default function Secrets(p: { machines: MachineView[]; active?: string; onDirty: (dirty: boolean) => void }) {
   const [picked, setPicked] = createSignal<string | null>(null);
@@ -56,15 +57,14 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
   const [loading, setLoading] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
-  /** SAVE found another file there than the one read here. */
-  const [other, setOther] = createSignal(false);
+  const [refused, setRefused] = createSignal<Refused | null>(null);
   const [copyMenu, setCopyMenu] = createSignal(false);
   const [pending, setPending] = createSignal<Pending | null>(null);
   const [copied, setCopied] = createSignal<string | null>(null);
 
   const load = () => {
-    setLoading(true); setError(null); setOther(false); setPending(null);
-    read(p.machine.id)
+    setLoading(true); setError(null); setRefused(null); setPending(null);
+    vault.read(p.machine.id)
       .then((f) => {
         const d = parseEnv(f.text);
         setFile(f); setDoc(d); setRows(rowsOf(d).map((r) => ({ ...r, shown: false })));
@@ -81,39 +81,40 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
   const edit = (i: number, patch: Partial<Row>) => setRows((rs) => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   const add = () => setRows((rs) => [...rs, { line: null, key: "", value: "", shown: true }]);
   const remove = (i: number) => setRows((rs) => rs.filter((_, j) => j !== i));
-  /** Writes the whole file, so only over the one the table was made from; else the rows stay, and RELOAD reads what is there. */
+  /** Refused, the rows stay, and RELOAD reads what is there. */
   const save = () => {
-    const was = file()!, next = text();
-    setSaving(true); setError(null); setOther(false); setCopied(null);
-    read(p.machine.id)
-      .then((now) => {
-        if (now.exists !== was.exists || now.text !== was.text) { setOther(true); return; }
-        return api.machine(p.machine.id, "deck.secrets.write", { text: next }).then(load);
-      })
+    setSaving(true); setError(null); setRefused(null); setCopied(null);
+    vault.save(p.machine.id, file()!, text())
+      .then((why) => { if (why) setRefused({ why }); else load(); })
       .catch((e) => setError(errorOf(e)))
       .finally(() => setSaving(false));
   };
 
   /** COPY TO: read the target's file and say what the merge would do. */
   const copyTo = (to: MachineView) => {
-    setCopyMenu(false); setError(null); setCopied(null); setSaving(true);
-    read(to.id)
-      .then((t) => { const m = mergeEnv(t.text, file()!.text); setPending({ to, added: m.added, replaced: m.replaced }); })
+    setCopyMenu(false); setError(null); setRefused(null); setCopied(null); setSaving(true);
+    vault.preview(to.id, file()!.text)
+      .then((plan) => { if (plan === "old") setRefused({ why: plan, to: to.name }); else setPending({ to, plan }); })
       .catch((e) => setError(`${to.name}: ${errorOf(e)}`))
       .finally(() => setSaving(false));
   };
-  /** The merge again on the target's file as it is now, then written there. */
+  /** Writes what was previewed. Refused, that preview is void, and COPY TO makes a new one. */
   const confirmCopy = () => {
     const c = pending();
     if (!c) return;
     setSaving(true); setError(null);
-    read(c.to.id)
-      .then((t) => api.machine(c.to.id, "deck.secrets.write", { text: mergeEnv(t.text, file()!.text).text }))
-      .then(() => { setPending(null); setCopied(`copied to ${c.to.name}`); })
+    vault.copy(c.to.id, c.plan)
+      .then((why) => { setPending(null); if (why) setRefused({ why, to: c.to.name }); else setCopied(`copied to ${c.to.name}`); })
       .catch((e) => setError(`${c.to.name}: ${errorOf(e)}`))
       .finally(() => setSaving(false));
   };
   const busy = () => loading() || saving();
+  const refusal = () => {
+    const r = refused();
+    if (!r) return null;
+    if (r.why === "old") return `${r.to ? `${r.to}: ` : ""}${wording.vault.tooOld}`;
+    return r.to ? wording.vault.changedThere(r.to) : wording.vault.changed;
+  };
 
   return (
     <div class="conn-machine sec-machine">
@@ -136,9 +137,9 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
       <Reveal when={pending()}>
         {(c) => (
           <div class="sec-confirm" role="alert">
-            <span>{c().added} new, {c().replaced} replaced on <b>{c().to.name}</b></span>
+            <span>{c().plan.added} new, {c().plan.replaced} replaced on <b>{c().to.name}</b></span>
             <span class="sp" />
-            <Button variant="primary" disabled={saving() || (c().added === 0 && c().replaced === 0)} onClick={confirmCopy}>COPY</Button>
+            <Button variant="primary" disabled={saving() || (c().plan.added === 0 && c().plan.replaced === 0)} onClick={confirmCopy}>COPY</Button>
             <Button disabled={saving()} onClick={() => setPending(null)}>CANCEL</Button>
           </div>
         )}
@@ -181,7 +182,7 @@ function Machine(p: { machine: MachineView; others: MachineView[]; onDirty: (dir
           </>
         )}
       </Show>
-      <Show when={error() ?? (other() ? wording.vault.changed : null)}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
+      <Show when={error() ?? refusal()}>{(e) => <div class="err" role="alert">{e()}</div>}</Show>
     </div>
   );
 }

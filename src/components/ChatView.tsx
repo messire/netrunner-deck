@@ -21,8 +21,9 @@ import { nodes } from "../nodeStore";
 import type { NodeNote } from "./Orchestrators";
 import AgentsPanel from "./AgentsPanel";
 import { daemons, daemonsOpen, pinDaemons, setDaemonsWidth, showDaemons } from "../dock";
-import { bodyOf, createPendings, newUuid, requestOf, seenAt, sending, setState as setPendingState, settle, taken, unsure, type Holder, type Pending, type SentFile } from "../pending";
-import { createConfirming, restsOf } from "../confirm";
+import { bodyOf, type Pending, type SentFile } from "../pending";
+import { restsOf } from "../confirm";
+import { createDelivery, cutOf } from "../delivery";
 import { createLastOnly } from "../latest";
 import { subAgents } from "../subagents";
 import { asides, leftOut, shortOf, standsAlone, told } from "../brief";
@@ -77,8 +78,8 @@ const [replying, setReplying] = createSignal<ReadonlySet<string>>(new Set());
 const [delivered, setDelivered] = createSignal<{ pane: string } | null>(null);
 /** What the server last said about each chat's reports, so a tab switched back shows its titles at once. */
 const knownReports = new Map<string, Reports>();
-/** Sent messages the transcript does not show yet, per pane (kept while another tab is shown). */
-const pendings = createPendings();
+/** The messages of every chat that its transcript does not show yet; they go on while another tab is shown. */
+const delivery = createDelivery({ command: api.command, agent: nodes.agentOf, server: (pane) => nodes.statusOf(serverOf(pane))?.epoch ?? undefined, fate: api.nodeFate });
 /**
  * Files attached for the next message, per pane (src/attach.ts). Module-level
  * so an upload keeps reporting into its own pane while another tab is shown.
@@ -246,18 +247,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** Why the history could not be read; gone with the next read that succeeds. */
   const [readError, setReadError] = createSignal<string | null>(null);
   // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
-  const pend = createMemo(() => pendings.of(p.paneId));
-  const setPend = (f: (l: Pending[]) => Pending[], pane = p.paneId) => { pendings.change(pane, f); };
-  createEffect(on(() => chat().items, (items) => setPend((l) => settle(l, items, (uuid) => cur.builder.has(uuid), untrack(() => pendings.names(p.paneId))))));
+  const pend = createMemo(() => delivery.of(p.paneId));
+  createEffect(on(() => chat().items, (items) => delivery.read(p.paneId, items, (uuid) => cur.builder.has(uuid))));
   createEffect<{ pane: string; n: number }>((was) => {
     const a = live(), pane = p.paneId, n = a?.echo.n ?? 0;
     if (a && was.pane === pane && n !== was.n) {
       const echoes = echoesSince(a, was.n);
-      untrack(() => {
-        const host = holder(pane).host;
-        if (host && echoes.some((e) => e.uuid && pend().some((m) => m.uuid === e.uuid))) pendings.named(pane, host);
-        if (echoes.length) setPend((l) => echoes.reduce((all, e) => taken(all, e, pendings.names(pane)), l));
-      });
+      untrack(() => delivery.heard(pane, echoes));
     }
     return { pane, n };
   }, untrack(() => ({ pane: p.paneId, n: live()?.echo.n ?? 0 })));
@@ -280,15 +276,15 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const [barNote, setBarNote] = createSignal<"" | "replyBusy" | "replyMoved">("");
   // Sent an edit: the edited message and what followed it are hidden until
   // the transcript has the new branch (the builder drops the old one then).
-  const [cut, setCut] = createSignal<string | null>(null);
+  const cut = createMemo<{ pane: string; key: string | null }>((was) => ({ pane: p.paneId, key: cutOf(pend(), chat().items, was.pane === p.paneId ? was.key : null) }),
+    { pane: "", key: null }, { equals: (a, b) => a.pane === b.pane && a.key === b.key });
   const shown = createMemo(() => {
     const items = chat().items;
-    const k = cut();
+    const k = cut().key;
     const at = k ? items.findIndex((it) => it.key === k) : -1;
     return at < 0 ? items : items.slice(0, at);
   });
-  createEffect(on(() => chat().items, (items) => { const k = cut(); if (k && !items.some((it) => it.key === k)) setCut(null); }));
-  createEffect(on(() => p.paneId, () => { setBarNote(""); setCut(null); }, { defer: true }));
+  createEffect(on(() => p.paneId, () => setBarNote(""), { defer: true }));
 
   // Reports of the runs this chat started (ADR 0012): the server says which
   // run is behind each one, what it is called now and whether it is still
@@ -676,54 +672,13 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   createEffect(on(() => [chat(), streaming(), pend(), questionKeys(), reports(), error(), readError()], () => followEnd()));
 
-  /** The chat of `pane` may have left the screen meanwhile: its own state counts. */
-  const statusOf = (pane: string) => { const a = nodes.agentOf(pane); return a ? agentStatus(a) : pane === p.paneId ? status() : "unknown"; };
-  /** Who has what is given to the chat now. */
-  const holder = (pane: string): Holder => ({ server: nodes.statusOf(serverOf(pane))?.epoch || undefined, host: nodes.agentOf(pane)?.epoch || undefined });
-  /** Sends it, the first time or again; what it is says how (src/pending.ts). */
-  const deliver = async (pane: string, m: Pending) => {
-    const { method, params } = requestOf(m);
-    let given = false;
-    if (m.edit && pane === p.paneId) setCut(m.edit.key);
-    try {
-      if (m.edit) {
-        if (statusOf(pane) !== "idle") await api.command(pane, "interrupt");
-        if (!(await waitIdle(pane, 10_000))) throw new Error(wording.comms.editStuck);
-      }
-      given = true;
-      const before = holder(pane);
-      await api.command(pane, method, params);
-      const after = holder(pane);
-      const to = { server: before.server ?? after.server, host: before.host ?? after.host };
-      setPend((l) => l.map((x) => (x.id === m.id && x.state === "sending" ? { ...x, state: "queued", given: to } : x)), pane);
-    } catch (e) {
-      if (m.edit && cut() === m.edit.key) setCut(null);
-      setPend((l) => (given && e instanceof NotConfirmed ? unsure(l, m.id) : setPendingState(l, m.id, "failed", reasonOf(e))), pane);
-    }
-  };
-  /** It answers or replaces something of another session than the one shown now. */
-  const moved = (m: Pending) => !!m.session && m.session !== p.sessionId;
-  const retry = (m: Pending) => {
-    if (moved(m)) { setError(wording.comms.replyMoved); return; }
-    const next = sending(m);
-    setPend((l) => l.map((x) => (x.id === m.id ? next : x)));
-    void deliver(p.paneId, next);
-  };
+  const retry = (m: Pending) => { if (delivery.retry({ pane: p.paneId, session: p.sessionId }, m.id) === "moved") setError(wording.comms.replyMoved); };
   /** The agent is at rest and its transcript read, and messages were handed over that nobody says anything of. */
   const waitsFor = createMemo(() => {
     const rests = headless() && restsOf({ agent: live(), answers: answers(), loaded: loaded(), failed: !!readError() });
-    return rests && pend().some((m) => m.state === "queued" || m.state === "taken") ? p.paneId : "";
+    return rests && delivery.waits(p.paneId) ? p.paneId : "";
   });
-  const confirming = createConfirming({ list: pendings.of, change: pendings.change, holder, ask: api.nodeFate, names: pendings.named });
-  const LOOK_MS = 5000;
-  createEffect(on(waitsFor, (pane) => {
-    confirming.rests(pane);
-    if (!pane) return;
-    const looks = setInterval(() => { if (reads.done()) void confirming.look(LOOK_MS); }, LOOK_MS);
-    onCleanup(() => { clearInterval(looks); confirming.rests(""); });
-  }));
-  // The message an edit was to replace stands there again.
-  createEffect(() => { if (pend().some((m) => (m.state === "unsure" || m.state === "failed") && m.edit?.key === cut())) setCut(null); });
+  createEffect(on(waitsFor, (pane) => { if (pane) onCleanup(delivery.confirm(pane, () => reads.done())); }));
   /** A sent message into the input, to be changed and sent again in its place. */
   const startEdit = async (it: ChatItem) => {
     if (it.kind !== "user" || it.at === undefined) return;
@@ -765,16 +720,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     queueMicrotask(grow);
   };
   /** The user saw that it arrived, or does not want it any more. */
-  const drop = (m: Pending) => setPend((l) => l.filter((x) => x.id !== m.id));
+  const drop = (m: Pending) => { delivery.takeBack(p.paneId, m.id); };
   /** Those that wait for the user's word stand at the input, the others at the end of the chat. */
   const doubtful = createMemo(() => pend().filter((m) => m.state === "unsure"));
   const onTheWay = createMemo(() => pend().filter((m) => m.state !== "unsure"));
   /** It answers or replaces one message, and the input already does so with another. */
   const inputTaken = (m: Pending) => !!(m.edit || m.reply) && !!(editing() || replyTo());
   /** A failed message back into the input, with its pictures and files; an edit goes on as one. */
-  const unsend = (m: Pending) => {
-    if (inputTaken(m)) return;
-    drop(m);
+  const unsend = (of: Pending) => {
+    const m = inputTaken(of) ? undefined : delivery.takeBack(p.paneId, of.id);
+    if (!m) return;
     if (m.edit) setEditing({ ...m.edit, session: m.session ?? p.sessionId, before: setAside() });
     if (m.reply) setReplies((all) => withReply(all, p.paneId, m.reply!));
     if (m.edit) setDraft(m.text); else setDraft(draft() ? `${m.text}\n${draft()}` : m.text);
@@ -798,19 +753,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       const to = replyTo();
       if (isLocal(to)) { if (!localReady(to)) return; }
       else if (to) { await sendReply(to, bodyOf({ text, images: pasted(), attached: list }), list); return; }
-      const edit = editing(), at = Date.now();
-      if (edit && edit.session !== p.sessionId) { setBarNote("replyMoved"); return; }
+      const edit = editing(), session = p.sessionId;
+      if (edit && edit.session !== session) { setBarNote("replyMoved"); return; }
       // Shown at once, dimmed; the input is free for the next message.
-      const msg: Pending = { id: `p${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, uuid: newUuid(), text, images: pasted(), files: list.map((a) => a.name), attached: list, at, seen: seenAt(chat().items, at), state: "sending",
-        ...(edit ? { edit: { key: edit.key, at: edit.at, reply: edit.reply }, session: edit.session } : to ? { reply: { ...to, error: undefined }, session: to.session } : {}) };
-      setPend((l) => [...l, msg], pane);
+      const done = delivery.send({ pane, session }, { text, images: pasted(), attached: list, items: chat().items,
+        ...(edit ? { edit: { key: edit.key, at: edit.at, reply: edit.reply } } : to ? { reply: { ...to, error: undefined } } : {}) });
       lastSent = text;
       setAttachments((m) => ({ ...m, [pane]: (m[pane] ?? []).filter((a) => !list.includes(a)) }));
       setDraft(""); setPasted([]); setError(null); histAt = -1; histDraft = "";
       input.style.height = "";
       followEnd();
       if (edit) leaveEdit(edit); else if (to) setReplies((all) => withReply(all, pane, null));
-      await deliver(pane, msg);
+      await done;
       return;
     }
     typing = true;
@@ -1046,11 +1000,6 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (pane !== p.paneId || !wasWorking || editing() || replyTo() || draft().trim()) return;
     const last = [...chat().items].reverse().find((it) => it.kind === "user");
     if (last && last.kind === "user" && last.at !== undefined) await startEdit(last);
-  };
-  const waitIdle = async (pane: string, ms: number) => {
-    const until = Date.now() + ms;
-    while (statusOf(pane) !== "idle" && Date.now() < until) await new Promise((r) => setTimeout(r, 150));
-    return statusOf(pane) === "idle";
   };
   /** The answer to a question of this session, or of one of its workers; true: it has one, given here or elsewhere. */
   const answer = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits"): Promise<boolean> => {

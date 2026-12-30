@@ -1017,6 +1017,8 @@ export function buildWording(t: Terms) {
       unsaved: `Unsaved ${sections.keyVault} changes: SAVE or RELOAD first.`,
       noTarget: `no ${link} to another machine`,
       changed: "The file on the machine is not the one that was read here: nothing was saved. RELOAD reads it again and drops what you typed.",
+      changedThere: (name: string) => `The file on ${name} is not the one of the preview: nothing was copied. COPY TO reads it again and shows what would change.`,
+      tooOld: `this ${node}'s deck-server is too old to say whether the file changed meanwhile: nothing was written. Update deck-server.`,
     },
     connections: {
       none: `${empty.activeLinks}. ${sections.connections} live on a ${node}'s machine.`,

@@ -1195,7 +1195,7 @@ impl Registry {
         let _ = app.emit(EVENT, "changed");
         app.state::<Nodes>()
             .start(id, &address, Arc::new(rt.clone()), stop.clone());
-        crate::start_event_pump(app.clone(), id.to_string(), rt, stop, events);
+        crate::events::start(app.clone(), id.to_string(), rt, stop, events);
     }
 
     /// `None`: it is live already, or the user left it before it came to this.
@@ -1227,20 +1227,30 @@ impl Registry {
     }
 
     /// Record a connected server's link state; emits [`EVENT`] on change.
-    pub fn set_status(&self, app: &AppHandle, id: &str, status: Status) {
-        let changed = {
-            let mut st = self.lock();
-            match st.live.get_mut(id) {
-                Some(l) if l.status != status => {
-                    l.status = status;
-                    true
-                }
-                _ => false,
-            }
-        };
-        if changed {
+    /// `false`: not from the pump that `stop` ends now, nothing was recorded.
+    pub fn set_status(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        stop: &Arc<AtomicBool>,
+        status: Status,
+    ) -> bool {
+        let changed = self.record(id, stop, status);
+        if changed == Some(true) {
             let _ = app.emit(EVENT, "changed");
         }
+        changed.is_some()
+    }
+
+    /// Whether the status is another one; `None` when `stop` is not that of the
+    /// live connection. Looked at under the lock: a pump may still be about to
+    /// say how its server was when that has been connected anew.
+    fn record(&self, id: &str, stop: &Arc<AtomicBool>, status: Status) -> Option<bool> {
+        let mut st = self.lock();
+        let live = st.live.get_mut(id).filter(|l| Arc::ptr_eq(&l.stop, stop))?;
+        let changed = live.status != status;
+        live.status = status;
+        Some(changed)
     }
 }
 
@@ -1947,6 +1957,33 @@ mod tests {
         assert!(nodes.get(&id).is_some());
         reg.let_go(&nodes, &id).unwrap();
         assert!(nodes.get(&id).is_none() && reg.lock().live.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_status_counts_only_from_the_pump_of_the_live_connection() {
+        let (reg, dir) = registry("late");
+        let nodes = Nodes::new(&dir, Arc::new(Nobody));
+        let host = SshHost::from_fields("dev", "late-box.example.com", 22).unwrap();
+        let connect = || {
+            let (id, endpoint) = reg.save_host(&host, &[DS.to_string()]).unwrap().remove(0);
+            let (_, stop, _) = reg.go_live(&id, endpoint).unwrap();
+            (id, stop)
+        };
+        let state = |id: &str| reg.lock().live.get(id).map(|l| l.status.state);
+        let away = || Status::offline("closed".into());
+        let (id, old) = connect();
+        assert_eq!(reg.record(&id, &old, away()), Some(true));
+        assert_eq!(reg.record(&id, &old, away()), Some(false));
+        reg.let_go(&nodes, &id).unwrap();
+        assert_eq!(reg.record(&id, &old, away()), None);
+        // Connected anew: the old pump says no more how it is.
+        let (_, new) = connect();
+        assert_eq!(reg.record(&id, &old, away()), None);
+        assert_eq!(state(&id), Some("connecting"));
+        let online = Status::from_ping(&Ok(json!({})));
+        assert_eq!(reg.record(&id, &new, online), Some(true));
+        assert_eq!(state(&id), Some("online"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

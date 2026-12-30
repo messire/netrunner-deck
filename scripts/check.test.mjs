@@ -121,6 +121,10 @@ describe("which checks a change needs", () => {
     expect(chat.all).toBe(false);
     expect(scenarios.filter((s) => chat.scenarios(s.name)).every((s) => s.name.startsWith("deck-chat-"))).toBe(true);
     for (const f of ["src/styles.css", "src/theme/css.ts", "src/ui/Button.tsx", "src/components/NewThing.tsx"]) expect(screensOf(["src/components/ChatView.tsx", f]).all, f).toBe(true);
+    for (const [f, part] of [["src/delivery.ts", "ChatView"], ["src/vault.ts", "Secrets"], ["src/accountStore.ts", "Sidebar"]]) {
+      expect(files).toContain(f);
+      expect(screensOf([f]).behaviour, f).toEqual(screensOf([`src/components/${part}.tsx`]).behaviour);
+    }
     // The tables name what exists.
     const behaviour = read("scripts/visual/behaviour.mjs");
     for (const f of files.filter((x) => x.startsWith("src/components/"))) {

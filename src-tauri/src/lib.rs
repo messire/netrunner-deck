@@ -4,6 +4,7 @@ mod archive;
 mod bridge;
 mod data_file;
 mod endpoint;
+mod events;
 mod harness;
 mod herdr;
 mod lanes;
@@ -1047,197 +1048,6 @@ fn lanes_get() -> Vec<lanes::LaneInfo> {
     lanes::lanes()
 }
 
-/// Forward Herdr events to the webview as `herdr://event` until the window dies.
-///
-/// `Runtime::subscribe` only returns `Ok` when the webview stopped accepting
-/// events; every other exit (refused subscription, closed stream, transport
-/// error) is an `Err` and is surfaced as `herdr://offline` with the error
-/// text, then retried after a short pause.
-/// Subscriptions every Herdr build accepts (names must match Herdr's
-/// `Subscription` enum exactly; one unknown name rejects the whole set).
-const BASE_SUBSCRIPTIONS: &[&str] = &[
-    "workspace.created",
-    "workspace.updated",
-    "workspace.renamed",
-    "workspace.closed",
-    "workspace.focused",
-    "tab.created",
-    "tab.closed",
-    "tab.focused",
-    "tab.renamed",
-    "tab.moved",
-    "pane.created",
-    "pane.closed",
-    "pane.updated",
-    "pane.focused",
-    "pane.agent_detected",
-    // `pane.agent_status_changed` is per-pane (needs pane_id); status
-    // changes also arrive as `pane_updated`, so it is not subscribed here.
-    "layout.updated",
-];
-
-/// Fork-only (M1.5): coalesced output notifications with a content revision.
-/// Upstream Herdr rejects the name, so the pump falls back to the base set.
-const OUTPUT_SUBSCRIPTION: &str = "pane.output_changed";
-
-/// What a server with the node stream is asked for: the stream has the rest.
-const NODE_SUBSCRIPTIONS: &[&str] = &[
-    "workspace.focused",
-    "tab.focused",
-    "pane.focused",
-    OUTPUT_SUBSCRIPTION,
-];
-
-/// How long the events wait to hear whether the server has a node stream.
-const WAY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
-
-fn subscription_set(with_output: bool) -> Vec<&'static str> {
-    let mut names = BASE_SUBSCRIPTIONS.to_vec();
-    if with_output {
-        names.push(OUTPUT_SUBSCRIPTION);
-    }
-    names
-}
-
-/// A subscription-set rejection (as opposed to a transport failure) is the
-/// server saying it does not know one of the names.
-fn is_subscription_rejection(err: &herdr::HerdrError) -> bool {
-    matches!(err, herdr::HerdrError::Api { .. })
-}
-
-/// Why the events of a server ended is logged once, not at every try of the
-/// hours it may be away.
-#[derive(Default)]
-struct LastLogged(Option<String>);
-
-impl LastLogged {
-    fn is_new(&mut self, why: &str) -> bool {
-        let new = self.0.as_deref() != Some(why);
-        if new {
-            self.0 = Some(why.to_string());
-        }
-        new
-    }
-
-    /// The server was there meanwhile.
-    fn reset(&mut self) {
-        self.0 = None;
-    }
-}
-
-/// Forward one server's events to the webview as `herdr://event`, each
-/// tagged with `server: <id>`, until `stop` is set and `events` cancelled
-/// (the server was disconnected). Each round pings first so the server's
-/// status (version, online/offline) is current; a failed round reports
-/// `herdr://offline` (`{server, error}`) and retries after a short pause.
-pub(crate) fn start_event_pump(
-    app: AppHandle,
-    server: String,
-    rt: runtime::SharedRuntime,
-    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    events: bridge::Cancel,
-) {
-    use std::sync::atomic::Ordering;
-    let name = format!("herdr-events:{server}");
-    let spawned = std::thread::Builder::new().name(name).spawn(move || {
-        let mut with_output = true;
-        let mut logged = LastLogged::default();
-        while !stop.load(Ordering::SeqCst) {
-            let how = herdr::How {
-                cancel: Some(&events),
-                ..Default::default()
-            };
-            let ping = rt.call_with("ping", json!({}), how);
-            // (Its server may be connected anew by now, with a status of its own.)
-            if stop.load(Ordering::SeqCst) {
-                break;
-            }
-            app.state::<servers::Registry>()
-                .set_status(&app, &server, servers::Status::from_ping(&ping));
-            let result = match ping {
-                Err(err) => Err(err),
-                Ok(_) => {
-                    let handle = app.clone();
-                    let way = app.state::<node::Nodes>().get(&server).map(|node| {
-                        node.reachable();
-                        node.wait_way(WAY_TIMEOUT)
-                    });
-                    let narrow = with_output && way == Some(node::Way::Node);
-                    let names = if narrow {
-                        NODE_SUBSCRIPTIONS.to_vec()
-                    } else {
-                        subscription_set(with_output)
-                    };
-                    // The node stream may come up later than that: then the
-                    // next event is the last of the full set.
-                    let has_stream = |app: &AppHandle| {
-                        let node = app.state::<node::Nodes>().get(&server);
-                        node.is_some_and(|node| node.way() == node::Way::Node)
-                    };
-                    let stop_flag = stop.clone();
-                    let id = server.clone();
-                    let mut again = false;
-                    let result = rt.subscribe(&names, &events, &mut |mut event| {
-                        if stop_flag.load(Ordering::SeqCst) {
-                            return false;
-                        }
-                        logged.reset();
-                        if let Some(obj) = event.as_object_mut() {
-                            obj.insert("server".into(), Value::String(id.clone()));
-                        }
-                        let heard = handle.emit("herdr://event", event).is_ok();
-                        again = heard && with_output && !narrow && has_stream(&handle);
-                        heard && !again
-                    });
-                    if again {
-                        continue;
-                    }
-                    result
-                }
-            };
-            if stop.load(Ordering::SeqCst) {
-                break;
-            }
-            match result {
-                Ok(()) => {
-                    tracing::info!(%server, "herdr event consumer stopped accepting events; retrying");
-                }
-                Err(err) if with_output && is_subscription_rejection(&err) => {
-                    // Older server without the fork's output event: drop it and
-                    // reconnect at once; the pane view keeps polling.
-                    tracing::warn!(%server, %err, "server rejected {OUTPUT_SUBSCRIPTION}; subscribing without it");
-                    with_output = false;
-                    continue;
-                }
-                Err(err) => {
-                    if logged.is_new(&err.to_string()) {
-                        tracing::warn!(%server, %err, "herdr event stream ended; reconnecting");
-                    }
-                    app.state::<servers::Registry>().set_status(
-                        &app,
-                        &server,
-                        servers::Status::offline(err.to_string()),
-                    );
-                    let _ = app.emit(
-                        "herdr://offline",
-                        json!({ "server": server, "error": err.to_string() }),
-                    );
-                }
-            }
-            for _ in 0..20 {
-                if stop.load(Ordering::SeqCst) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-        }
-        tracing::info!(%server, "event pump stopped (server disconnected)");
-    });
-    if let Err(err) = spawned {
-        tracing::warn!(%err, "could not start the event pump");
-    }
-}
-
 /// Tracing → `<app log dir>/deck.log` (the window has no console; truncated
 /// at 4 MB on start) and stdout, which a dev build started from a terminal
 /// still has. `RUST_LOG` overrides; the default is info so event-pump
@@ -1428,17 +1238,6 @@ mod tests {
     }
 
     #[test]
-    fn a_reason_is_logged_again_only_after_another_or_after_events() {
-        let mut logged = LastLogged::default();
-        let hour = (0..1800).filter(|_| logged.is_new("not reachable")).count();
-        assert_eq!(hour, 1);
-        assert!(logged.is_new("refused") && !logged.is_new("refused"));
-        assert!(logged.is_new("not reachable"));
-        logged.reset();
-        assert!(logged.is_new("not reachable"));
-    }
-
-    #[test]
     fn a_program_that_opens_a_link_is_not_waited_for_but_a_missing_one_is_told() {
         assert!(start_program("deck-no-such-program", &[]).is_err());
         let began = std::time::Instant::now();
@@ -1558,34 +1357,6 @@ mod tests {
         );
         assert_eq!(focus("tab"), ("tab.focus", json!({ "tab_id": "x" })));
         assert_eq!(focus("pane"), ("pane.focus", json!({ "pane_id": "x" })));
-    }
-
-    #[test]
-    fn subscription_set_adds_output_event_only_when_asked() {
-        let base = subscription_set(false);
-        assert!(!base.contains(&OUTPUT_SUBSCRIPTION));
-        assert!(!base.contains(&"tab.updated"), "not a Herdr event");
-        assert!(
-            !base.contains(&"pane.agent_status_changed"),
-            "per-pane only"
-        );
-        let full = subscription_set(true);
-        assert_eq!(full.len(), base.len() + 1);
-        assert_eq!(full.last(), Some(&OUTPUT_SUBSCRIPTION));
-    }
-
-    #[test]
-    fn only_api_errors_count_as_subscription_rejection() {
-        assert!(is_subscription_rejection(&herdr::HerdrError::Api {
-            method: "events.subscribe".into(),
-            message: "unknown variant `pane.output_changed`".into(),
-        }));
-        assert!(!is_subscription_rejection(&herdr::HerdrError::Io(
-            std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "closed")
-        )));
-        assert!(!is_subscription_rejection(&herdr::HerdrError::Shape(
-            "x".into()
-        )));
     }
 
     #[test]

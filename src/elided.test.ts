@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { canBe, dropHead, elidedOf, firstLineOf, hasMarks, headOf, markOf, piecesOf, pictureType, wholeText, withMarks, withoutMarks } from "./elided";
-import { settle, shows, taken, unsure, type Pending } from "./pending";
+import { settle, shows, taken, type Pending } from "./pending";
 import { subAgents } from "./subagents";
 import { ChatBuilder, buildChat, maybeSilent, parseLine, spoken, toolSummary, turnFooters, written, type ChatItem } from "./transcript";
 
@@ -107,13 +107,8 @@ describe("every reader of a transcript takes an elided string", () => {
 });
 
 describe("a message nobody confirmed", () => {
-  const sent = (o: Partial<Pending> = {}): Pending => ({ id: "p1", text: "do it", images: [], files: [], at: 1000, state: "sending", ...o }) as Pending;
-  it("is marked, unless the chat already said it has it", () => {
-    expect(unsure([sent()], "p1")[0].state).toBe("unsure");
-    expect(unsure([sent({ state: "taken" })], "p1")[0].state).toBe("taken");
-  });
   it("goes once it turns out to have arrived", () => {
-    const list = unsure([sent()], "p1");
+    const list: Pending[] = [{ id: "p1", text: "do it", images: [], files: [], at: 1000, state: "unsure" }];
     expect(taken(list, { uuid: "", text: "do it" })[0].state).toBe("taken");
     const it = { kind: "user", text: "do it", ts: 1500, images: [], files: [] } as unknown as ChatItem;
     expect(shows(it, list[0])).toBe(true);
