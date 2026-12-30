@@ -1074,6 +1074,7 @@ mod tests {
             "cd / && (cd /tmp && ls) && rm -rf *",
             "ls | (cd / && rm -rf *)",
             "cd / && cd . && rm -rf *",
+            "cd / && rm -rf --interactive=never *",
             "cd ~ && cd ./ && rm -rf .",
             "sudo -u git rm -rf /",
             "sudo -nu git -g gh rm -rf ~",
@@ -1094,6 +1095,7 @@ mod tests {
             "cd / && for f in *; do rm -rf \"$f\"; done",
             "cd / && ls | xargs rm -rf",
             "cd / && rm -rf \"$PWD\"",
+            "cd / && find . -exec rm -rf {} +",
             "for d in $(echo /); do rm -rf $d; done",
             "git rebase --exec 'rm -rf /' main",
         ] {

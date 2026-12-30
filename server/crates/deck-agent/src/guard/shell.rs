@@ -626,7 +626,8 @@ fn takes_all_here(part: &str, delete: &Regex, all: &Regex) -> bool {
                 before = word;
                 continue;
             }
-            let value = before.starts_with("--") && !RM_FLAGS.contains(&before);
+            let value =
+                before.starts_with("--") && !before.contains('=') && !RM_FLAGS.contains(&before);
             let bare = word.trim_matches(['"', '\'', ')', '}']);
             if !value && ALL_HERE.contains(&bare) {
                 return true;
