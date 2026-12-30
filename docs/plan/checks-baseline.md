@@ -6,41 +6,56 @@ machine, in the same state of the cache, and with nothing else running; `report 
 Machine: Linux x64, 4 cores, 15 GB, Node 22.24.0, Cargo 1.99.1, Zig 0.16.0. One run each. The checks ran one after the other.
 
 - **cold**: no build folder and no downloaded crates, so downloading is in `compile`; `node_modules` was in place.
-- **warm**: the same files again with `--again`. Not measured yet.
+- **warm**: the same files again with `--again`, everything built before.
 
 | Check | cold: compile, s | cold: run, s | warm: compile, s | warm: run, s |
 |---|---|---|---|---|
-| neutral | 0 | 0.9 | | |
-| version | 0 | 0.0 | | |
-| fmt, all 7 | 0 | 12.3 | | |
-| typecheck | 0 | 6.3 | | |
-| ui (1368 tests) | 0 | 27.7 | | |
-| neutral test | 0 | 8.2 | | |
-| tauri clippy | 59.3 | 0 | | |
-| deck-accounts clippy | 13.2 | 0 | | |
-| deck-agent clippy | 5.5 | 0 | | |
-| deck-catalog clippy | 1.1 | 0 | | |
-| deck-constructs clippy | 8.0 | 0 | | |
-| deck-usage clippy | 3.2 | 0 | | |
-| deck-work clippy | 4.1 | 0 | | |
-| tauri test (228) | 93.8 | 10.0 | | |
-| deck-accounts test (150) | 20.2 | 3.9 | | |
-| deck-agent test (353) | 9.6 | 21.9 | | |
-| deck-catalog test (21) | 2.1 | 0.2 | | |
-| deck-constructs test (299) | 13.3 | 27.3 | | |
-| deck-usage test (24) | 5.6 | 0.8 | | |
-| deck-work test (162) | 8.3 | 1.4 | | |
-| server test | 24.2, FAILED | | | |
-| server check | 13.6, FAILED | | | |
-| bench check | 12.0 | 0 | | |
-| **whole run** | 297.1 | 120.9 | | |
+| neutral | 0 | 0.9 | 0 | 1.0 |
+| version | 0 | 0.0 | 0 | 0.0 |
+| fmt, all 7 | 0 | 12.3 | 0 | 4.3 |
+| typecheck | 0 | 6.3 | 0 | 6.0 |
+| ui (1368 tests) | 0 | 27.7 | 0 | 27.3 |
+| neutral test | 0 | 8.2 | 0 | 8.1 |
+| tauri clippy | 59.3 | 0 | 0.4 | 0 |
+| deck-accounts clippy | 13.2 | 0 | 0.1 | 0 |
+| deck-agent clippy | 5.5 | 0 | 0.1 | 0 |
+| deck-catalog clippy | 1.1 | 0 | 0.1 | 0 |
+| deck-constructs clippy | 8.0 | 0 | 0.1 | 0 |
+| deck-usage clippy | 3.2 | 0 | 0.1 | 0 |
+| deck-work clippy | 4.1 | 0 | 0.1 | 0 |
+| tauri test (228) | 93.8 | 10.0 | 0.3 | 10.3 |
+| deck-accounts test (150) | 20.2 | 3.9 | 0.1 | 3.8 |
+| deck-agent test (353) | 9.6 | 21.9 | 0.1 | 22.1 |
+| deck-catalog test (21) | 2.1 | 0.2 | 0.1 | 0.2 |
+| deck-constructs test (299) | 13.3 | 27.3 | 0.1 | 27.4, FAILED |
+| deck-usage test (24) | 5.6 | 0.8 | 0.1 | 0.7 |
+| deck-work test (162) | 8.3 | 1.4 | 0.1 | 1.4 |
+| server test | 24.2, FAILED | | 0.3 | 59.9 |
+| server check | 13.6, FAILED | | 0.1 | 0 |
+| bench check | 12.0 | 0 | 0.1 | 0 |
+| **whole run** | 297.1 | 120.9 | 2.4 | 172.5 |
 
 The cold run took 418.2 s by the clock and up to 2.0 GB for its largest process. It is no complete `full`: `server test` and `server check` stopped while
 building, because a package Zig needs could not be downloaded there, so their true times are longer. The run also counted as "the files changed during the run",
 so none of its 27 passes was kept.
 
+The warm run took 174.7 s by the clock. A test of `deck-constructs` that is known to fail now and then
+(`a_crash_right_after_the_last_words_finishes_the_task_without_asking_again`) failed in it after the crate's full time, so the run is `FAILED` and its time is good.
+The run before it had all but deck-server built: there `server test` compiled for 59.4 s and `server check` for 28.9 s, with the dependencies in place.
+It `PASSED` in 266.4 s, 91.1 s of it compiling and 175.5 s running.
+
 ## The batch before
 
-About 16 hours by the clock. The journal did not exist then, so where they went is unknown until something else confirms it. Confirmed facts:
+The journal did not exist then. What follows was put together afterwards from the logs of those who worked: one coordinator and 61 workers on one machine.
+Sums are over all of them; "by the clock" counts time that overlaps once.
 
-- none written down yet
+- 19.5 h active in 29.4 h by the clock. For 2.3 % of the active time the logs do not say what happened.
+- **Waiting for a lock**: a lock of their own let one heavy command run on the whole machine. On the second day at least one worker waited for it in 11.2 h of
+  15.4 h; added up they waited 35 h.
+- Heavy commands ran 16.7 h added up, 14.1 h by the clock; 6.2 h of it was `cargo test`.
+- Exact repeats, with nothing changed: 0.3 h. The same command again after an edit: 108 times, 1.8 h.
+- Heavy commands that failed: 3.6 h.
+- Critics: 3.6 h by the clock, 74 reports.
+- The end of each wave, from the last but one worker to the last: 3 to 4 min.
+
+**Not known**: how much of the 35 h a parallel run would have saved. Side by side the commands may have run out of memory; nobody measured it.
