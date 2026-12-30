@@ -582,6 +582,103 @@ fn another_accounts_tokens_written_live_go_to_their_own_slot() {
     );
 }
 
+/// Two accounts, the first one active, and tokens in Claude Code's file that
+/// this server did not write there.
+fn with_new_live_tokens(fake: &Fake, access: &str) -> (Paths, impl Fn(&str) -> Value) {
+    let p = paths();
+    let accounts = Accounts::new(p.clone(), fake);
+    live_login(&p, "u2", "two@example.com", "a2");
+    accounts.list().unwrap();
+    live_login(&p, "u1", "one@example.com", "a1");
+    accounts.list().unwrap();
+    let mut creds = read_json(&p.credentials()).unwrap().unwrap();
+    creds["claudeAiOauth"]["accessToken"] = json!(access);
+    creds["claudeAiOauth"]["refreshToken"] = json!(format!("r-{access}"));
+    write_json(&p.credentials(), &creds, true).unwrap();
+    // `one` is slot 2: the account that was seen last.
+    let at = p.clone();
+    let token = move |of: &str| {
+        let path = match of {
+            "live" => at.credentials(),
+            "one" => at.store.join("slot-2.json"),
+            _ => at.store.join("slot-1.json"),
+        };
+        read_json(&path).unwrap().unwrap()["claudeAiOauth"]["accessToken"].clone()
+    };
+    (p, token)
+}
+
+fn asked(fake: &Fake, access: &str) -> usize {
+    let bearer = ("Authorization".to_string(), format!("Bearer {access}"));
+    let seen = fake.seen();
+    let of = seen.iter().filter(|r| r.url == PROFILE_URL);
+    of.filter(|r| r.headers.contains(&bearer)).count()
+}
+
+#[test]
+fn tokens_of_an_unknown_owner_wait_until_the_profile_tells() {
+    let fake = Fake::default();
+    let (p, token) = with_new_live_tokens(&fake, "a2-stray");
+    fake.answer(PROFILE_URL, 503, json!({}));
+    fake.answer(PROFILE_URL, 200, profile_of("u2"));
+    let accounts = Accounts::new(p, &fake);
+    let now = now_ms();
+    for later in [0, 1, OWNER_RETRY_MS - 1] {
+        let list = accounts.list_at(now + later).unwrap();
+        assert_eq!(list["activeAccountNumber"], 2);
+        assert_eq!(token("one"), "a1");
+        assert_eq!(token("two"), "a2");
+        assert_eq!(token("live"), "a2-stray");
+        assert_eq!(asked(&fake, "a2-stray"), 1);
+    }
+    let list = accounts.list_at(now + OWNER_RETRY_MS).unwrap();
+    assert_eq!(list["activeAccountNumber"], 2);
+    assert_eq!(asked(&fake, "a2-stray"), 2);
+    assert_eq!(token("one"), "a1");
+    assert_eq!(token("two"), "a2-stray");
+    assert_eq!(token("live"), "a1");
+}
+
+#[test]
+fn a_switch_keeps_live_tokens_nobody_could_tell_the_owner_of() {
+    // Offline all the time.
+    let fake = Fake::default();
+    let (p, token) = with_new_live_tokens(&fake, "a1-new");
+    let accounts = Accounts::new(p.clone(), &fake);
+    assert!(accounts
+        .switch_if(1, now_ms(), |_| false)
+        .unwrap()
+        .is_none());
+    assert_eq!(token("one"), "a1", "no switch, no change");
+    assert!(accounts.switch(1).unwrap().live_changed);
+    assert_eq!(token("one"), "a1-new");
+    assert_eq!(token("live"), "a2");
+
+    // The same when a sign-in becomes the login, and not for a new sign-in
+    // to the active account itself.
+    let sign_in = |uuid: &str| {
+        let account = json!({ "accountUuid": uuid, "emailAddress": "x@example.com" });
+        accounts.store_login(
+            json!({ "accessToken": format!("{uuid}-new") }),
+            account,
+            true,
+        )
+    };
+    let refreshed = |access: &str| {
+        let mut creds = read_json(&p.credentials()).unwrap().unwrap();
+        creds["claudeAiOauth"]["accessToken"] = json!(access);
+        write_json(&p.credentials(), &creds, true).unwrap();
+    };
+    refreshed("a2-new");
+    sign_in("u1").unwrap();
+    assert_eq!(token("two"), "a2-new");
+    assert_eq!(token("live"), "u1-new");
+    refreshed("a1-old");
+    sign_in("u1").unwrap();
+    assert_eq!(token("one"), "u1-new");
+    assert_eq!(token("live"), "u1-new");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_switch_leaves_the_login_and_the_global_config_to_the_owner_alone() {

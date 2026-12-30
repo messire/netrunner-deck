@@ -138,6 +138,10 @@ fn resets(usage: &Value) -> Vec<u64> {
 /// once more after this.
 const RESET_RETRY_MS: u64 = 30_000;
 
+/// A token nobody could say the owner of is asked about again after this: the
+/// request is made while the accounts are locked.
+const OWNER_RETRY_MS: u64 = 60_000;
+
 /// A sign-in that was started but not finished is forgotten after this.
 const LOGIN_TTL: Duration = Duration::from_secs(30 * 60);
 /// Tokens this close to expiry count as expired.
@@ -579,6 +583,16 @@ enum NoUsage {
     Failed(String),
 }
 
+/// What the profile endpoint said of a token.
+#[derive(Clone)]
+enum Owner {
+    Is(String),
+    /// It does not take this token: not asked again.
+    Refused,
+    /// No answer at this time (ms): asked again after [`OWNER_RETRY_MS`].
+    NoAnswer(u64),
+}
+
 struct Pending {
     verifier: String,
     state: String,
@@ -594,8 +608,8 @@ pub struct Accounts<H: Http> {
     usage: Mutex<HashMap<u32, UsageCache>>,
     logins: Mutex<HashMap<String, Pending>>,
     /// Whose login each access token is (by its SHA-256), as the profile
-    /// endpoint said: asked once per token.
-    owners: Mutex<HashMap<String, String>>,
+    /// endpoint said.
+    owners: Mutex<HashMap<String, Owner>>,
     before: std::sync::OnceLock<Before>,
 }
 
@@ -800,47 +814,50 @@ impl<H: Http> Accounts<H> {
     /// A `claude` that still runs under the account the machine switched
     /// away from refreshes that login and writes it into Claude Code's
     /// files: this is how such tokens are told from the active account's.
-    fn token_owner(&self, access: &str) -> Option<String> {
+    fn token_owner(&self, access: &str, now: u64) -> Option<String> {
+        let owners = || self.owners.lock().unwrap_or_else(PoisonError::into_inner);
         let key = hex(&Sha256::digest(access.as_bytes()));
-        if let Some(uuid) = self
-            .owners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(&key)
-        {
-            // "" = the endpoint refused this token: not asked again.
-            return Some(uuid.clone()).filter(|u| !u.is_empty());
-        }
-        let answer = self
-            .http
-            .request(
-                HttpRequest::get(PROFILE_URL)
-                    .bearer(access)
-                    .header("anthropic-beta", OAUTH_BETA),
-            )
-            .ok()?;
-        let uuid = match answer.status {
-            200 => serde_json::from_str::<Value>(&answer.body)
-                .ok()?
-                .pointer("/account/uuid")
-                .and_then(Value::as_str)
-                .filter(|u| !u.is_empty())?
-                .to_string(),
-            400..=499 if answer.status != 429 => String::new(),
-            _ => return None,
+        let known = owners().get(&key).cloned();
+        let owner = match known {
+            // Any distance: the clock may have been set back.
+            Some(Owner::NoAnswer(at)) if now.abs_diff(at) >= OWNER_RETRY_MS => None,
+            known => known,
         };
-        self.owners
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .insert(key, uuid.clone());
-        Some(uuid).filter(|u| !u.is_empty())
+        let owner = owner.unwrap_or_else(|| {
+            let owner = self.ask_owner(access).unwrap_or(Owner::NoAnswer(now));
+            owners().insert(key, owner.clone());
+            owner
+        });
+        match owner {
+            Owner::Is(uuid) => Some(uuid),
+            Owner::Refused | Owner::NoAnswer(_) => None,
+        }
+    }
+
+    fn ask_owner(&self, access: &str) -> Option<Owner> {
+        let request = HttpRequest::get(PROFILE_URL)
+            .bearer(access)
+            .header("anthropic-beta", OAUTH_BETA);
+        let answer = self.http.request(request).ok()?;
+        match answer.status {
+            200 => {
+                let profile: Value = serde_json::from_str(&answer.body).ok()?;
+                let uuid = profile.pointer("/account/uuid").and_then(Value::as_str);
+                uuid.filter(|u| !u.is_empty())
+                    .map(|u| Owner::Is(u.to_string()))
+            }
+            429 => None,
+            400..=499 => Some(Owner::Refused),
+            _ => None,
+        }
     }
 
     /// Brings the store in line with the live login: an account signed in
     /// by other means is adopted, the live (refreshed) tokens of the active
     /// account are kept in its slot, and the active slot is the live one.
-    /// Returns `(active, slots, signed_in)`.
-    fn reconcile(&self) -> Result<(Option<u32>, Vec<Slot>, bool)> {
+    /// Tokens whose owner nobody can tell now stay where they are, in the
+    /// file alone. Returns `(active, slots, signed_in)`.
+    fn reconcile(&self, now: u64) -> Result<(Option<u32>, Vec<Slot>, bool)> {
         let (mut active, mut slots) = self.load()?;
         let (oauth, account) = self.live()?;
         let Some(oauth) = oauth else {
@@ -872,8 +889,10 @@ impl<H: Http> Accounts<H> {
         // refreshed that one and written it here. Those tokens go to their
         // own slot and the active account's login is written back, so one
         // account's tokens never end up in another's slot.
+        let mut unknown = false;
         if live_slot.is_some() && slots[index].data["claudeAiOauth"] != oauth {
-            let owner = str_of(&oauth, "accessToken").and_then(|t| self.token_owner(t));
+            let owner = str_of(&oauth, "accessToken").and_then(|t| self.token_owner(t, now));
+            unknown = owner.is_none();
             if let Some(owner) = owner.filter(|o| Some(o.as_str()) != slots[index].uuid()) {
                 if let Some(real) = slots.iter_mut().find(|s| s.uuid() == Some(owner.as_str())) {
                     real.data["claudeAiOauth"] = oauth;
@@ -886,12 +905,11 @@ impl<H: Http> Accounts<H> {
             }
         }
         let slot = &mut slots[index];
-        let mut changed = slot.data["claudeAiOauth"] != oauth;
-        if changed {
+        let mut changed = false;
+        if !unknown {
+            changed = slot.data["claudeAiOauth"] != oauth;
             slot.data["claudeAiOauth"] = oauth;
-        }
-        if let Some(account) = account {
-            if slot.data["oauthAccount"] != account {
+            if let Some(account) = account.filter(|a| slot.data["oauthAccount"] != *a) {
                 slot.data["oauthAccount"] = account;
                 changed = true;
             }
@@ -907,6 +925,26 @@ impl<H: Http> Accounts<H> {
         Ok((active, slots, true))
     }
 
+    /// Before another account's login is written over the live one: tokens
+    /// [`Self::reconcile`] left alone because nobody could tell their owner
+    /// go into the active slot. Most likely they are its own, refreshed, and
+    /// this is their only copy; an expired one is never told, so waiting for
+    /// an answer could bar every switch.
+    fn keep_unknown(&self, active: Option<u32>, slots: &mut [Slot], now: u64) -> Result<()> {
+        let (Some(oauth), _) = self.live()? else {
+            return Ok(());
+        };
+        let Some(slot) = slots.iter_mut().find(|s| Some(s.number) == active) else {
+            return Ok(());
+        };
+        let owner = str_of(&oauth, "accessToken").and_then(|t| self.token_owner(t, now));
+        if *slot.oauth() == oauth || owner.is_some_and(|o| Some(o.as_str()) != slot.uuid()) {
+            return Ok(());
+        }
+        slot.data["claudeAiOauth"] = oauth;
+        self.save_slot(slot)
+    }
+
     /// Every account with its usage, as `cswap list --json` prints it, plus
     /// `managed`, `signedIn` (a live login exists) and each account's
     /// `usageAt` (ms: when its figures were read; null when not known).
@@ -918,7 +956,7 @@ impl<H: Http> Accounts<H> {
     pub fn list_at(&self, now: u64) -> Result<Value> {
         let (active, slots, signed_in) = {
             let _guard = self.locked();
-            self.reconcile()?
+            self.reconcile(now)?
         };
         let now_s = (now / 1000) as i64;
         let mut accounts = Vec::new();
@@ -1054,7 +1092,7 @@ impl<H: Http> Accounts<H> {
         // figures under this name, and a switch to it would sign the
         // machine in as the other one: it needs a new sign-in.
         if self
-            .token_owner(&token)
+            .token_owner(&token, now)
             .is_some_and(|owner| Some(owner.as_str()) != slot.uuid())
         {
             return Err(NoUsage::Failed("relogin".into()));
@@ -1177,26 +1215,29 @@ impl<H: Http> Accounts<H> {
     ) -> Result<Option<Changed>> {
         let changed = {
             let _guard = self.locked();
-            let (active, slots, _) = self.reconcile()?;
+            let (active, mut slots, _) = self.reconcile(now)?;
             if !still(active) {
                 return Ok(None);
             }
             let target = slots
                 .iter()
                 .find(|s| s.number == number)
+                .cloned()
                 .ok_or_else(|| format!("no account {number}"))?;
             if active == Some(number) {
                 false
             } else {
-                let owner = str_of(target.oauth(), "accessToken").and_then(|t| self.token_owner(t));
+                let owner =
+                    str_of(target.oauth(), "accessToken").and_then(|t| self.token_owner(t, now));
                 if owner.is_some_and(|o| Some(o.as_str()) != target.uuid()) {
                     return Err(format!(
                         "the stored sign-in of {} belongs to another identity: sign in to it again (ADD IDENTITY)",
                         target.email()
                     ));
                 }
-                self.leave_for(target)?;
-                self.write_live(target)?;
+                self.leave_for(&target)?;
+                self.keep_unknown(active, &mut slots, now)?;
+                self.write_live(&target)?;
                 self.save_index(Some(number), &slots)?;
                 true
             }
@@ -1215,7 +1256,7 @@ impl<H: Http> Accounts<H> {
     pub fn remove(&self, number: u32) -> Result<Value> {
         {
             let _guard = self.locked();
-            let (active, mut slots, _) = self.reconcile()?;
+            let (active, mut slots, _) = self.reconcile(now_ms())?;
             if active == Some(number) {
                 return Err(
                     "this account is the machine's login now: switch to another one first".into(),
@@ -1318,7 +1359,8 @@ impl<H: Http> Accounts<H> {
         let live_changed;
         {
             let _guard = self.locked();
-            let (active, mut slots, signed_in) = self.reconcile()?;
+            let now = now_ms();
+            let (active, mut slots, signed_in) = self.reconcile(now)?;
             let uuid = str_of(&account, "accountUuid").map(str::to_string);
             let data = json!({ "claudeAiOauth": oauth, "oauthAccount": account });
             let index = match slots.iter().position(|s| s.uuid() == uuid.as_deref()) {
@@ -1339,6 +1381,7 @@ impl<H: Http> Accounts<H> {
                 // Kept first: these tokens are given once.
                 self.save_index(active, &slots)?;
                 self.leave_for(&slots[index])?;
+                self.keep_unknown(active, &mut slots, now)?;
             }
             if make_live {
                 self.write_live(&slots[index])?;
