@@ -33,9 +33,9 @@ use crate::harness_render::{
     owned_json, toml_key, MARK, SKILL_MARK, TOML_BEGIN, TOML_END, TOML_TOP_BEGIN, TOML_TOP_END,
 };
 use crate::harness_sync::{
-    description, files_in, hash, mcp_public, mcp_with_private, mtime, read_json, read_json_strict,
-    read_text_strict, remove, remove_dir, tokens_in, tokens_out, write_file, write_json,
-    write_skill, Content, Obj,
+    description, hash, json_of, list, mcp_public, mcp_with_private, mtime, or_failed, read_file,
+    read_json_strict, read_text_strict, remove, remove_dir, skills_in, tokens_in, tokens_out,
+    write_file, write_json, write_skill, Content, Obj, Read,
 };
 use crate::replace::Access;
 
@@ -135,32 +135,6 @@ fn obj(kind: &str, name: &str, c: &Content, mtime_ms: u64, desc: Option<String>)
 
 fn one_file(name: String, bytes: Vec<u8>) -> Content {
     Content::Files(BTreeMap::from([(name, bytes)]))
-}
-
-/// `dir/*<suffix>` (and with `deep`, every subfolder) by name without the suffix.
-fn files_with(dir: &Path, suffix: &str, deep: bool) -> Vec<(String, PathBuf)> {
-    fn walk(dir: &Path, prefix: &str, suffix: &str, deep: bool, out: &mut Vec<(String, PathBuf)>) {
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return;
-        };
-        for e in rd.flatten() {
-            let name = e.file_name().to_string_lossy().to_string();
-            let p = e.path();
-            if p.is_dir() {
-                if deep {
-                    walk(&p, &format!("{prefix}{name}/"), suffix, deep, out);
-                }
-            } else if let Some(stem) = name.strip_suffix(suffix) {
-                if !stem.is_empty() {
-                    out.push((format!("{prefix}{stem}"), p));
-                }
-            }
-        }
-    }
-    let mut out = Vec::new();
-    walk(dir, "", suffix, deep, &mut out);
-    out.sort();
-    out
 }
 
 // ---- config.toml tables -----------------------------------------------------------------
@@ -368,8 +342,38 @@ fn text_in(s: &str, h: &Home) -> String {
 
 // ---- reading ---------------------------------------------------------------------------
 
-/// Every object the person set up in the other clients themselves.
-pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
+/// `// …` and `/* … */` outside of strings blanked: Gemini CLI allows them in its settings.
+fn without_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(c) = rest.chars().next() {
+        let len = if c == '"' {
+            let mut escaped = false;
+            let end = rest[1..].find(|c| {
+                let ends = c == '"' && !escaped;
+                escaped = c == '\\' && !escaped;
+                ends
+            });
+            end.map_or(rest.len(), |i| i + 2)
+        } else if rest.starts_with("//") {
+            rest = &rest[rest.find('\n').unwrap_or(rest.len())..];
+            continue;
+        } else if rest.starts_with("/*") {
+            rest = rest[2..].find("*/").map_or("", |i| &rest[i + 4..]);
+            continue;
+        } else {
+            c.len_utf8()
+        };
+        out.push_str(&rest[..len]);
+        rest = &rest[len..];
+    }
+    out
+}
+
+/// Every object the person set up in the other clients themselves, as far as
+/// they can be read.
+pub fn read(h: &Home) -> Read {
+    let mut failed = Vec::new();
     let mut out: Vec<(Obj, Content)> = Vec::new();
     let mut push = |kind: &str, name: &str, c: Content, m: u64, d: Option<String>| {
         out.push((obj(kind, name, &c, m, d), c));
@@ -381,7 +385,7 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
         ("gemini-instructions", "GEMINI.md"),
     ] {
         let p = h.file(kind, "").unwrap_or_default();
-        if let Ok(b) = std::fs::read(&p) {
+        if let Some(b) = or_failed(read_file(&p), &mut failed) {
             if !generated(&b) {
                 push(kind, file, one_file(file.into(), b), mtime(&p), None);
             }
@@ -398,8 +402,13 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
         ("copilot-agent", ".copilot/agents", ".agent.md", false),
         ("gemini-command", ".gemini/commands", ".toml", true),
     ] {
-        for (name, p) in files_with(&h.home.join(dir), suffix, deep) {
-            let Ok(b) = std::fs::read(&p) else { continue };
+        for (rel, p) in list(&h.home.join(dir), deep, &mut failed) {
+            let Some(name) = rel.strip_suffix(suffix).filter(|n| !n.is_empty()) else {
+                continue;
+            };
+            let Some(b) = or_failed(read_file(&p), &mut failed) else {
+                continue;
+            };
             if generated(&b) {
                 continue;
             }
@@ -408,7 +417,7 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
                 .file_name()
                 .map(|f| f.to_string_lossy().to_string())
                 .unwrap_or_default();
-            push(kind, &name, one_file(file, b), mtime(&p), d);
+            push(kind, name, one_file(file, b), mtime(&p), d);
         }
     }
     // Skills.
@@ -416,24 +425,15 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
         let Some(dir) = h.skill_dir(kind) else {
             continue;
         };
-        let Ok(rd) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        let mut dirs: Vec<_> = rd
-            .flatten()
-            .filter(|e| e.path().join("SKILL.md").is_file() && !e.path().join(SKILL_MARK).exists())
-            .collect();
-        dirs.sort_by_key(|e| e.file_name());
-        for e in dirs {
-            let name = e.file_name().to_string_lossy().to_string();
-            let files = files_in(&e.path());
-            let d = files.get("SKILL.md").and_then(|b| description(b));
-            let newest = files
-                .keys()
-                .map(|r| mtime(&e.path().join(r)))
-                .max()
-                .unwrap_or(0);
-            push(kind, &name, Content::Files(files), newest, d);
+        let made = |skill: &Path| skill.join(SKILL_MARK).exists();
+        for s in skills_in(&dir, &made, &mut failed) {
+            push(
+                kind,
+                &s.name,
+                Content::Files(s.files),
+                s.mtime_ms,
+                s.description,
+            );
         }
     }
     // MCP servers in JSON, without the ones Deck made.
@@ -448,7 +448,9 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
             .cloned()
             .unwrap_or_default();
         let m = mtime(&path);
-        if let Some(Value::Object(servers)) = read_json(&path).get("mcpServers") {
+        let config =
+            read_text_strict(&path).and_then(|text| json_of(&path, &without_comments(&text)));
+        if let Some(Value::Object(servers)) = or_failed(config, &mut failed).get("mcpServers") {
             for (name, v) in servers {
                 if !mine.contains(name) {
                     push(
@@ -464,32 +466,34 @@ pub fn objects(h: &Home) -> Vec<(Obj, Content)> {
     }
     // Codex MCP tables.
     let cfg = h.codex_config();
-    if let Ok(text) = std::fs::read_to_string(&cfg) {
-        let lines: Vec<&str> = text.split_inclusive('\n').collect();
-        let m = mtime(&cfg);
-        let ranges = codex_ranges(&text);
-        let mut names: Vec<&String> = Vec::new();
-        for (n, _, _) in &ranges {
-            if !names.contains(&n) {
-                names.push(n);
-            }
-        }
-        for name in names {
-            let block = CodexServer::split(&codex_block(&lines, &ranges, name)).public();
-            if block.is_empty() {
-                continue;
-            }
-            let block = format!("{block}\n");
-            push(
-                "codex-mcp",
-                name,
-                one_file(format!("{name}.toml"), text_out(&block, h).into_bytes()),
-                m,
-                None,
-            );
+    let text = or_failed(read_text_strict(&cfg), &mut failed);
+    let lines: Vec<&str> = text.split_inclusive('\n').collect();
+    let m = mtime(&cfg);
+    let ranges = codex_ranges(&text);
+    let mut names: Vec<&String> = Vec::new();
+    for (n, _, _) in &ranges {
+        if !names.contains(&n) {
+            names.push(n);
         }
     }
-    out
+    for name in names {
+        let block = CodexServer::split(&codex_block(&lines, &ranges, name)).public();
+        if block.is_empty() {
+            continue;
+        }
+        let block = format!("{block}\n");
+        push(
+            "codex-mcp",
+            name,
+            one_file(format!("{name}.toml"), text_out(&block, h).into_bytes()),
+            m,
+            None,
+        );
+    }
+    Read {
+        objects: out,
+        failed,
+    }
 }
 
 // ---- writing ---------------------------------------------------------------------------
@@ -596,6 +600,12 @@ pub fn put(h: &Home, kind: &str, name: &str, content: Option<&Content>) -> crate
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn objects(h: &Home) -> Vec<(Obj, Content)> {
+        let read = read(h);
+        assert!(read.failed.is_empty(), "{:?}", read.failed);
+        read.objects
+    }
     use serde_json::json;
 
     fn home(tag: &str) -> Home {
@@ -611,6 +621,28 @@ mod tests {
     fn w(p: PathBuf, s: &str) {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, s).unwrap();
+    }
+
+    #[test]
+    fn comments_in_the_settings_are_read_and_broken_ones_are_an_error() {
+        let a = home("comments");
+        let path = a.home.join(".gemini/settings.json");
+        w(
+            path.clone(),
+            "{ // mine\n \"mcpServers\": { /* \"old\": {} */ \"own\": { \"url\": \"http://x/\\\"//\" } }\n}",
+        );
+        let got = objects(&a);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].1, Content::Json(json!({ "url": "http://x/\"//" })));
+        w(path, "{ \"mcpServers\": ");
+        w(a.home.join(".codex/prompts/fix.md"), "fix it");
+        let read = read(&a);
+        assert_eq!(read.objects.len(), 1);
+        assert!(
+            read.failed[0].contains("settings.json"),
+            "{:?}",
+            read.failed
+        );
     }
 
     #[test]
@@ -778,7 +810,7 @@ mod tests {
             .unwrap();
         put(&b, "gemini-mcp", "g", Some(&g.1)).unwrap();
         assert_eq!(
-            read_json(&b.home.join(".gemini/settings.json"))["mcpServers"]["g"],
+            read_json_strict(&b.home.join(".gemini/settings.json")).unwrap()["mcpServers"]["g"],
             json!({"command": "g2", "env": {"A": "s2"}})
         );
     }

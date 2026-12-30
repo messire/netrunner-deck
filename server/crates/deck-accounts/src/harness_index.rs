@@ -1,6 +1,6 @@
 //! What of the harness is there, may be used by this task, and works now:
 //! three questions, three answers (ADR 0018). In memory, over
-//! `harness_sync::objects` and `harness_clients::objects`, and over what the
+//! `harness_sync::read` and `harness_clients::read`, and over what the
 //! server hands in ([`Item`]): this crate knows neither catalogue nor policy.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -172,12 +172,19 @@ impl Live {
                 return Arc::clone(items);
             }
         }
-        let all = harness_sync::objects(&scopes);
-        let items = all
+        // One broken file does not stop a task: what can be read is offered,
+        // and read again until all of it can.
+        let read = harness_sync::read(&scopes);
+        let items = read
+            .objects
             .iter()
             .filter(|(o, _)| PICKED.contains(&o.kind.as_str()));
         let items = Arc::new(items.map(|(o, c)| item_of(o, c)).collect::<Vec<_>>());
-        kept.insert(key, (now, Arc::clone(&items)));
+        if read.failed.is_empty() {
+            kept.insert(key, (now, Arc::clone(&items)));
+        } else {
+            eprintln!("harness index: {}", read.failed.join("; "));
+        }
         items
     }
 
@@ -186,13 +193,9 @@ impl Live {
     /// hash, and paths as they are here. Never for a reply.
     pub fn content(&self, projects: &[Repo], id: &str) -> Option<(String, Content)> {
         for scope in self.scopes(projects) {
-            let mut all = harness_sync::objects_in(&scope);
-            all.extend(
-                scope
-                    .clients
-                    .iter()
-                    .flat_map(crate::harness_clients::objects),
-            );
+            let mut all = harness_sync::read_in(&scope).objects;
+            let own = scope.clients.iter().map(crate::harness_clients::read);
+            all.extend(own.flat_map(|read| read.objects));
             if let Some((o, c)) = all.into_iter().find(|(o, _)| id_of(o) == id) {
                 return Some(match c {
                     // By the same part of it as in the index.
@@ -805,6 +808,25 @@ mod tests {
         assert_eq!(names(&live).len(), 3);
         std::fs::remove_dir_all(home.0.join(".claude/skills/one")).unwrap();
         assert_eq!(names(&live), ["bake-a", "two"].map(String::from).into());
+    }
+
+    #[test]
+    fn a_broken_file_leaves_the_rest_to_a_task() {
+        let home = Home::new("broken");
+        home.skill(".claude", "one", "description: Bakes bread");
+        home.write(".claude.json", r#"{"mcpServers": {"docs": {"url": "x"}},}"#);
+        home.write(".claude/settings.json", "{ broken");
+        let live = home.live();
+        let index = live.with(&[], Vec::new());
+        let found = || {
+            let found = index.find(&find(""), &|_| true).into_iter();
+            found.map(|f| f.item.name).collect::<Vec<_>>()
+        };
+        assert_eq!(found(), ["one"]);
+        // What is offered can be taken.
+        assert!(live.content(&[], "user/skill/one").is_some());
+        home.write(".claude.json", r#"{"mcpServers": {"docs": {"url": "x"}}}"#);
+        assert_eq!(found(), ["docs", "one"]);
     }
 
     #[test]
