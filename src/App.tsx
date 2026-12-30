@@ -1227,7 +1227,7 @@ export default function App() {
     onCleanup(() => { unS?.(); refetchServersSoon.cancel(); });
     let un3: (() => void) | undefined;
     api.onArchive(() => refetchArchive()).then((u) => (un3 = u));
-    const timer = setInterval(() => { void refetchTree(); refetchAccounts(); readLanes(); }, 15000);
+    const timer = setInterval(() => { void refetchTree(); if (!accountsRead.loading) refetchAccounts(); readLanes(); }, 15000);
     setTimeout(readLanes, 3000);
     void watchSwitches();
     const autoTimer = setInterval(() => { void watchSwitches(); }, 30_000);
