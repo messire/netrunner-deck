@@ -417,13 +417,21 @@ await run("quickhack-steps", { storage: TERM, query: "?hacks", init: heldTrees }
   check("quickhack: ADD, too, starts each step with its whole list", await fresh() && /release-notes/.test(await t.page.locator(".wiz-list").last().innerText()));
 });
 
-// KEY VAULT (#194): SAVE writes over the file that was read, and no other. `__file` is the .env on the machine (null: none), `__written` what was saved.
+// KEY VAULT (#194, #204): SAVE writes over the file that was read, COPY over the one that was previewed, and no other. `__file` is the .env on the machine
+// (null: none), `__target` the one on every other machine, `__written` what was saved or copied; `__old`: the deck-servers know no versions.
 const vaultFile = () => {
-  window.__file = "TOKEN=one\n"; window.__written = [];
+  window.__file = "TOKEN=one\n"; window.__target = "TOKEN=there\nKEEP=1\n"; window.__written = [];
+  let shown;
   window.__deckAnswer = (cmd, a) => {
     if (cmd !== "machine_call" || !a.method.startsWith("deck.secrets.")) return undefined;
-    if (a.method === "deck.secrets.write") { window.__file = a.params.text; window.__written.push(a.params.text); return { path: "/home/me/.claude/.env" }; }
-    return window.__unread ? Promise.reject(new Error("no answer within 20s")) : { path: "/home/me/.claude/.env", exists: window.__file !== null, text: window.__file ?? "" };
+    if (window.__unread) return Promise.reject(new Error("no answer within 20s"));
+    const name = a.server === (shown ??= a.server) ? "__file" : "__target", path = "/home/me/.claude/.env", now = window[name];
+    const version = now === null ? "absent" : `v:${now}`;
+    if (a.method === "deck.secrets.read") return { path, exists: now !== null, text: now ?? "", ...(window.__old ? {} : { version }) };
+    if (a.method !== "deck.secrets.replace" || window.__old) return Promise.reject(new Error(`the server refused ${a.method}: unknown method ${a.method}`));
+    if (a.params.was !== version) return { path, replaced: false };
+    window[name] = a.params.text; window.__written.push(a.params.text);
+    return { path, replaced: true };
   };
 };
 await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
@@ -453,7 +461,34 @@ await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
   await t.page.locator(".sec-key").last().fill("NEW"); await type("five"); await elsewhere("MADE=there\n"); await press("SAVE");
   check("vault: one made there meanwhile is not written over", (await written()).length === 0 && /nothing was saved/.test(await why()));
   await press("RELOAD"); await type("six"); await t.page.evaluate(() => { window.__unread = true; }); await press("SAVE");
-  check("vault: it cannot be read again: nothing is written, the reason shows", (await written()).length === 0 && /no answer/.test(await why()) && (await typed()) === "six", await why());
+  check("vault: no answer: nothing is written, the reason shows", (await written()).length === 0 && /no answer/.test(await why()) && (await typed()) === "six", await why());
+  await t.page.evaluate(() => { window.__unread = false; window.__old = true; }); await press("SAVE");
+  check("vault: an older deck-server is not written to, and what was typed stays", (await written()).length === 0 && /too old/.test(await why()) && (await typed()) === "six", await why());
+});
+await run("vault-copy", { storage: CHAT, query: "?xfer=1", init: vaultFile }, async (t) => {
+  const written = () => t.page.evaluate(() => window.__written.splice(0));
+  const target = (text) => t.page.evaluate((x) => { window.__target = x; }, text);
+  const says = async () => (await t.page.locator(".secrets [role=alert]").allTextContents()).join();
+  const preview = async () => { await t.page.click('.sec-copy button:has-text("COPY TO")'); await t.settle(); await t.page.click(".sec-menu button >> nth=0"); await t.settle(); };
+  const copy = async () => { await t.page.click('.sec-confirm button:text-is("COPY")'); await t.settle(); };
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("KEY VAULT")'); await t.settle();
+  await preview();
+  check("vault: COPY TO says what it would do", /0 new, 1 replaced/.test(await says()), await says());
+  await copy();
+  const out = await written();
+  check("vault: COPY writes what was previewed", JSON.stringify(out) === '["TOKEN=one\\nKEEP=1\\n"]' && !await says(), JSON.stringify([out, await says()]));
+  for (const [what, now] of [["changed", "OTHER=secret-word\n"], ["deleted", null]]) {
+    await target("TOKEN=there\n"); await preview(); await target(now); await copy();
+    const reason = await says();
+    check(`vault: a target ${what} after the preview is not written over; the reason shows, without its values`, (await written()).length === 0 && /nothing was copied/.test(reason) && !/secret-word/.test(reason) && (await t.live(".sec-confirm")) === 0, reason);
+    await preview();
+    check(`vault: ... and COPY TO shows the merge with what is there now (${what})`, /1 new, 0 replaced/.test(await says()) && !/nothing was copied/.test(await says()), await says());
+    await copy();
+    check(`vault: ... which COPY then writes (${what})`, (await written()).length === 1 && !await says(), await says());
+  }
+  await t.page.evaluate(() => { window.__old = true; }); await preview();
+  check("vault: an older deck-server gets no copy, and the reason names it", (await written()).length === 0 && /: .*too old/.test(await says()) && (await t.live(".sec-confirm")) === 0, await says());
 });
 
 // GITHUB SIGN-IN (#201): a poll without an answer ends nothing. `__poll` is what the next polls say: an error, or a state.

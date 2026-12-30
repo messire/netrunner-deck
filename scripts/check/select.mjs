@@ -92,7 +92,7 @@ const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|
 const SCREENS = [
   [/^(ChatView|AskCard|RunReport|Think|SignInCard|LeftOut)\b/, ["held-newline", "appearance-settings-chat", "switch-cycles-chat", "markdown-chat", "late-choice", "late-cli-paste", "late-cli-send", "late-headless", "late-stop"], /^deck-chat-/],
   [/^(Bot|Construct|Personas)/, ["decision-keyboard", "decision-double", "decision-changed", "decision-words", "decision-lost", "bot-menu"], /^sidebar-/],
-  [/^(Prefs|Appearance|Connections|Cyberware|Ice|RigControl|Secrets|Updates|AddHostDialog|GitHubSignInCard)\b/, ["add-node", "add-identity", "appearance-settings", "appearance-invalid", "effects-switch", "vault-save", "github-sign-in", "accounts-of-node"], /^(prefs-|dialog-add-|update-offer)/],
+  [/^(Prefs|Appearance|Connections|Cyberware|Ice|RigControl|Secrets|Updates|AddHostDialog|GitHubSignInCard)\b/, ["add-node", "add-identity", "appearance-settings", "appearance-invalid", "effects-switch", "vault-save", "vault-copy", "github-sign-in", "accounts-of-node"], /^(prefs-|dialog-add-|update-offer)/],
   [/^(Sidebar|SideDock|AgentsPanel|Bookmarks|Orchestrators|ServerSections|ServerMenu|ContextMenu)\b/, ["rename", "armed-confirm", "lexicon-switch-menu", "bot-menu", "accounts-of-node", "uplink-of-node"], /^(sidebar-|menu-)/],
   [/^(ArchiveView|HarnessView|HarnessSync|HarnessTransferDialog)\b/, ["armed-confirm", "loadout-failures", "markdown-loadout-ordinary", "markdown-loadout-hostile"], /^(archives|loadout|dialog-harness)/],
   [/^TerminalView\b/, ["terminal-pane-switch", "terminal-theme-switch"], /^deck-terminal/],
