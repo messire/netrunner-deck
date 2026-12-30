@@ -339,6 +339,38 @@ await run("add-identity", { storage: CHAT }, async (t) => {
   check("add identity: listeners back to the start", (await t.keys()) === keys0, `${keys0} → ${await t.keys()}`);
 });
 
+// IDENTITIES (#179): the accounts belong to the node they were read from. `__late` holds the answers of the far node.
+const twoNodes = () => {
+  const list = (...emails) => ({ managed: true, signedIn: true, activeAccountNumber: 1, accounts: emails.map((email, i) => ({ number: i + 1, email, alias: email.split("@")[0].toUpperCase(), active: i === 0 })) });
+  window.__late = []; window.__switched = [];
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd !== "accounts_call" || !["list", "switch", "remove"].includes(a.method)) return undefined;
+    const far = a.server.includes("build-box");
+    if (a.method !== "list") window.__switched.push([a.method, far ? "far" : "near", a.params.number]);
+    if (a.method === "switch") return new Promise((ok) => window.__late.push(() => ok(list("bob@example.com", "ann@example.com"))));
+    return far ? new Promise((ok, no) => window.__late.push((fail) => (fail ? no(new Error("no answer within 20s")) : ok(list("eve@example.com", "dan@example.com"))))) : list("ann@example.com", "bob@example.com");
+  };
+};
+await run("accounts-of-node", { storage: CHAT, query: "?xfer=1", init: twoNodes }, async (t) => {
+  const names = async () => (await t.page.locator(".side .bio .acc").allTextContents()).join();
+  const answer = async (fail = false) => { await t.page.evaluate((f) => window.__late.splice(0).forEach((x) => x(f)), fail); await t.settle(); };
+  const goTo = async (n) => { await t.page.keyboard.press(`Alt+${n}`); await t.settle(); };
+  await answer();
+  check("identities: the near node's", (await names()) === "ANN,BOB", await names());
+  await t.page.locator('.side .bio:has-text("BOB")').click({ button: "right" }); await t.settle();
+  await goTo(3);
+  check("identities: another node is asked: none of the first one's are there", (await names()) === "", await names());
+  if (await t.live(".menu")) { await t.page.locator(".menu .menu-item").first().click(); await t.settle(); }
+  const to = await t.page.evaluate(() => window.__switched);
+  check("identities: a menu that was open acts on its own node", JSON.stringify(to) === '[["switch","near",2]]', JSON.stringify(to));
+  await answer(true);
+  check("identities: it failed, and the first one's late SWITCH came: still none, and the reason", (await names()) === "" && (await t.live('.side .row.micro:has-text("no answer")')) === 1, await names());
+  await t.settle(16000); await answer();
+  check("identities: its own, once it answers", (await names()) === "EVE,DAN", await names());
+  await goTo(2);
+  check("identities: back on the first", (await names()) === "ANN,BOB", await names());
+});
+
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
 // LOADOUT: a call that fails says so in its place; the window stays, and the next try works (#180).
 await run("loadout-failures", { query: "?xfer=1" }, async (t) => {

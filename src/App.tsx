@@ -2,6 +2,7 @@ import { batch, createEffect, createMemo, createResource, createSignal, on, For,
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
+import { accountsOf, afterFailure, answered, sameServer, type KeptAccounts } from "./accounts";
 import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, settingsOf, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type NodeNote, type SidebarSection, type SwitchError } from "./components/Sidebar";
 import type { MainRetry } from "./components/Orchestrators";
@@ -210,10 +211,11 @@ export default function App() {
   // Found servers stop being "new" (the gear's cyan dot) once the list was seen.
   const closePrefs = () => { setPrefsOpen(false); serverCall(api.serversSeen()); };
   const connectServer = (id: string) => serverCall(api.serverConnect(id));
-  const [accountsError, setAccountsError] = createSignal<string | null>(null);
-  // Account number of the switch in flight (null = idle) and the last switch failure.
-  const [switching, setSwitching] = createSignal<number | null>(null);
-  const [switchError, setSwitchError] = createSignal<SwitchError | null>(null);
+  // Each of these is of one server, as the accounts are (accounts.ts).
+  const [accountsError, setAccountsError] = createSignal<{ server: string | null; message: string } | null>(null);
+  // The switch in flight (null = idle) and the last switch failure.
+  const [switching, setSwitching] = createSignal<{ server: string | null; number: number } | null>(null);
+  const [switchError, setSwitchError] = createSignal<(SwitchError & { server: string | null }) | null>(null);
 
   // Fetchers never reject: a Solid resource in the errored state throws on read,
   // which would take the whole render down. Errors go to signals; the previous
@@ -309,8 +311,11 @@ export default function App() {
   /** A new pane on this server runs Claude headless by itself (docs/adr/0003-headless-claude.md). */
   const onDeckServer = (id: string | null) => kindOf(id) === "deck-server";
   /** The server ACCOUNTS and the badge show: the selected session's, else where a new space would go. */
-  const accountsServer = (): string | null => { const p = currentPane(); return p !== null ? serverOf(p) : targetServer(); };
-  const accountsServerName = () => { const id = accountsServer(); return connected().find((s) => s.id === id)?.name ?? id ?? ""; };
+  const accountsServer = createMemo((): string | null => { const p = currentPane(); return p !== null ? serverOf(p) : targetServer(); });
+  const nodeName = (id: string | null) => connected().find((s) => s.id === id)?.name ?? id ?? "";
+  const accountsServerName = () => nodeName(accountsServer());
+  /** `x` while the server it is of is the one shown. */
+  const ofShown = <T extends { server: string | null }>(x: T | null) => (x && sameServer(x.server, accountsServer()) ? x : null);
   /** The pane's machine has no login (its accounts say so), or Claude refused the one it has. */
   const signInNeeded = (paneId: string) => {
     const l = accounts();
@@ -324,31 +329,35 @@ export default function App() {
   const [signedIn, setSignedIn] = createSignal(new Map<string, string>());
   const markSignedIn = (paneId: string) => { const auth = agentOf(paneId)?.auth; if (auth) setSignedIn((m) => new Map(m).set(paneId, auth)); };
   const accountsKey = () => (servers() ? JSON.stringify([accountsServer(), onDeckServer(accountsServer())]) : false);
-  const [accounts, { refetch: refetchAccounts, mutate: setAccounts }] = createResource<AccountList | undefined, string | false>(accountsKey, async (key, { value }) => {
+  const [accountsRead, { refetch: refetchAccounts, mutate: setAccountsRead }] = createResource<KeptAccounts | undefined, string | false>(accountsKey, async (key, { value }) => {
     const [server, managed] = JSON.parse(String(key)) as [string | null, boolean];
-    if (!managed) { setAccountsError(null); return UNMANAGED; }
     const seq = gate.begin("accounts");
+    if (!managed) { setAccountsError(null); return { server, list: UNMANAGED }; }
     try {
       const l = await api.accountsList(server);
       if (!gate.isCurrent("accounts", seq)) return value;
       setAccountsError(null);
       setSwitchError(null);
-      return l;
+      return { server, list: l };
     } catch (e) {
       if (!gate.isCurrent("accounts", seq)) return value;
-      setAccountsError(String(e));
-      return value?.managed === false ? undefined : value;
+      setAccountsError({ server, message: String(e) });
+      return afterFailure(value, server);
     }
   });
+  /** The accounts of the server shown; none while it was not read yet. */
+  const accounts = () => accountsOf(accountsRead(), accountsServer());
+  /** What `server` answered to a switch, a removal or a sign-in; dropped when another one is shown by then. */
+  const takeAccounts = (server: string | null, list: AccountList) => setAccountsRead((kept) => answered(kept, accountsServer(), server, list));
 
-  const switchAccount = (n: number) => {
-    if (switching() !== null || accounts()?.managed === false) return; // one switch at a time
-    setSwitching(n);
+  /** `server` is the one whose list `n` is from: a menu may outlive the session it was opened in. */
+  const switchAccount = (server: string | null, n: number) => {
+    if (switching() !== null || accountsOf(accountsRead(), server)?.managed === false) return; // one switch at a time
+    setSwitching({ server, number: n });
     setSwitchError(null);
-    const server = accountsServer();
     api.accountsSwitch(server, n)
-      .then((l) => { setAccounts(l); nodes.clearServerErrors(server ?? ""); })
-      .catch((e) => setSwitchError({ number: n, message: String(e) }))
+      .then((l) => { takeAccounts(server, l); nodes.clearServerErrors(server ?? ""); })
+      .catch((e) => setSwitchError({ server, number: n, message: String(e) }))
       .finally(() => { setSwitching(null); refetchAccounts(); });
   };
   // AUTO-SWITCH runs on each deck-server (ADR 0007). Every 30 s Deck asks
@@ -365,7 +374,7 @@ export default function App() {
     localSwitchedAt.set(srv.id, Date.now());
     const from = l.accounts.find((a) => a.active), to = l.accounts.find((a) => a.number === n)!;
     const next = await api.accountsSwitch(srv.id, n);
-    if (srv.id === accountsServer()) setAccounts(next);
+    takeAccounts(srv.id, next);
     nodes.clearServerErrors(srv.id);
     api.notify(lexicon.messages.identity.switched, wording.alerts.quotaSwitched(srv.name, from ? accountLabel(from) : "—", accountLabel(to))).catch(() => {});
   };
@@ -380,7 +389,7 @@ export default function App() {
         seenSwitch.set(srv.id, l.switched?.at_ms ?? 0);
         if (text) {
           api.notify(l.switched?.to ? lexicon.messages.identity.switched : lexicon.messages.quota.depleted, text).catch(() => {});
-          if (srv.id === accountsServer()) setAccounts(l);
+          takeAccounts(srv.id, l);
           nodes.clearServerErrors(srv.id);
         }
         if (l.managed === false) continue;
@@ -419,8 +428,8 @@ export default function App() {
       .then((s) => setPages((ps) => ps?.map((x) => (x.id === id ? { ...x, settings: s } : x))))
       .catch((e) => { showError(wording.errors.autoSwitch(e)); refetchPages(); });
   };
-  const removeAccount = (a: Account) =>
-    api.accountsRemove(accountsServer(), a.number).then((l) => setAccounts(l)).catch((e) => showError(wording.errors.removeIdentity(e)));
+  const removeAccount = (server: string | null, a: Account) =>
+    api.accountsRemove(server, a.number).then((l) => takeAccounts(server, l)).catch((e) => showError(wording.errors.removeIdentity(e)));
   /** "+ ADD ACCOUNT": the sign-in card for the accounts' server. */
   const [addAccountFor, setAddAccountFor] = createSignal<string | null | undefined>(undefined);
   /** The account the sign-in dialog signs in again (null: a new one). */
@@ -1058,38 +1067,43 @@ export default function App() {
     if (!ws) return;
     setMenu({ x: e.clientX, y: e.clientY, title: r.label.toUpperCase(), items: transferItems(serverOf(ws.workspace_id), (mode, to) => openTransfer(mode, "repo", ws.workspace_id, to)) });
   };
-  const accountMenu = (e: MouseEvent, a: Account) => setMenu({
+  const accountMenu = (e: MouseEvent, a: Account) => { const server = accountsServer(); setMenu({
     x: e.clientX, y: e.clientY, title: accountLabel(a).toUpperCase(),
     items: [
       // Getters: an open menu follows a lexicon switch.
-      { get label() { return a.active ? lexicon.states.active : lexicon.actions.identity.switch; }, get hint() { return wording.menu.thisMachine(accountsServerName()); }, disabled: a.active || switching() !== null, run: () => switchAccount(a.number) },
+      { get label() { return a.active ? lexicon.states.active : lexicon.actions.identity.switch; }, get hint() { return wording.menu.thisMachine(nodeName(server)); }, disabled: a.active || switching() !== null, run: () => switchAccount(server, a.number) },
       { get label() { return lexicon.actions.identity.rename; }, get hint() { return wording.menu.renameIdentityHint; }, run: () => setRenamingAccount(a.email) },
-      { get label() { return lexicon.actions.identity.add; }, get hint() { return wording.menu.addIdentityHint; }, run: () => setAddAccountFor(accountsServer()) },
+      { get label() { return lexicon.actions.identity.add; }, get hint() { return wording.menu.addIdentityHint; }, run: () => setAddAccountFor(server) },
       { get label() { return lexicon.actions.identities.refresh; }, get hint() { return wording.menu.refreshIdentitiesHint; }, run: () => refetchAccounts() },
-      { get label() { return lexicon.actions.identity.remove; }, get hint() { return wording.menu.removeIdentityHint(a.active); }, danger: true, disabled: a.active, run: () => removeAccount(a) },
+      { get label() { return lexicon.actions.identity.remove; }, get hint() { return wording.menu.removeIdentityHint(a.active); }, danger: true, disabled: a.active, run: () => removeAccount(server, a) },
     ],
-  });
+  }); };
 
-  const perform = (c: Command) => {
+  /** `server`: whose accounts the command was made of. */
+  const perform = (c: Command, server: string | null) => {
     const d = c.do;
     if (d.kind === "archive") { const w = tree()?.workspaces.find((x) => x.workspace_id === d.id); if (w) archiveClose(w, d.group); }
     else if (d.kind === "view") setView(d.view);
     else if (d.kind === "select") selectPane(d.paneId);
-    else if (d.kind === "switch") switchAccount(d.account);
+    else if (d.kind === "switch") switchAccount(server, d.account);
     else if (d.kind === "refresh") refetchAccounts();
     else if (d.action === "tab.create" && d.id) newTabOrPick(d.id);
     else if (d.action === "workspace.create") newRepo();
     else runAction(d.action, d.id);
   };
-  const paletteItems = createMemo((): PaletteItem[] =>
+  const paletteItems = createMemo((): PaletteItem[] => {
+    const server = accountsServer();
     // Getters: the words are read where the palette shows them, so a lexicon switch or a chat's status keeps these entries.
     // (Of every chat and its status: only while it is shown.)
-    (overlay() !== "palette" ? [] : commands(tree(), accounts()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, danger: c.danger, run: () => perform(c) })));
-  const accountItems = createMemo((): PaletteItem[] =>
-    (accounts()?.accounts ?? []).map((a) => {
+    return (overlay() !== "palette" ? [] : commands(tree(), accounts()?.accounts ?? [], currentPane())).map((c) => ({ id: c.id, get label() { return c.label; }, get hint() { return c.hint; }, get keys() { return c.keys; }, danger: c.danger, run: () => perform(c, server) }));
+  });
+  const accountItems = createMemo((): PaletteItem[] => {
+    const server = accountsServer();
+    return (accounts()?.accounts ?? []).map((a) => {
       const u = usageOf(a);
-      return { id: `acc:${a.number}`, label: accountLabel(a), get hint() { return wording.menu.quota(a.active, u.five, u.week); }, keys: `${a.email} ${searchWords((t) => t.entities.identity.word)} ${LEGACY_SEARCH.identity}`, run: () => { if (!a.active) switchAccount(a.number); } };
-    }));
+      return { id: `acc:${a.number}`, label: accountLabel(a), get hint() { return wording.menu.quota(a.active, u.five, u.week); }, keys: `${a.email} ${searchWords((t) => t.entities.identity.word)} ${LEGACY_SEARCH.identity}`, run: () => { if (!a.active) switchAccount(server, a.number); } };
+    });
+  });
   const waiting = () => (tree()?.agents ?? []).filter((a) => a.agent_status === "blocked").length;
   const jump = () => {
     const next = nextBlockedPane(tree(), currentPane());
@@ -1490,9 +1504,10 @@ export default function App() {
       <Sidebar
         tree={tree()}
         accounts={accounts()}
-        accountsError={accountsError()}
-        switching={switching()}
-        switchError={switchError()}
+        accountsError={ofShown(accountsError())?.message ?? null}
+        // (0: another node's, so that none here can start.)
+        switching={switching() && (ofShown(switching())?.number ?? 0)}
+        switchError={ofShown(switchError())}
         selectedPane={currentPane()}
         activity={activity()}
         now={mapNow()}
@@ -1501,7 +1516,7 @@ export default function App() {
         onUnmark={toggleBookmark}
         isOffline={isDown}
         onSelectPane={selectPane}
-        onSwitchAccount={switchAccount}
+        onSwitchAccount={(n) => switchAccount(accountsServer(), n)}
         onRefreshAccounts={() => refetchAccounts()}
         accountsServer={accountsServerName()}
         onAddAccount={() => setAddAccountFor(accountsServer())}
@@ -1555,9 +1570,9 @@ export default function App() {
                 signIn={() => (
                   // Shown while `signInNeeded` holds; the card itself is created once,
                   // so polling (accounts every 15 s, agent events) cannot reset a
-                  // sign-in that waits for its code.
-                  <Show when={signInNeeded(id())}>
-                    <SignInCard server={serverOf(id()) || null} where={accountsServerName()} activate onDone={(list) => { markSignedIn(id()); setAccounts(list); refetchAccounts(); api.command(id(), "restart").catch(() => {}); }} />
+                  // sign-in that waits for its code. Another chat gets a card of its own.
+                  <Show when={signInNeeded(id()) && id()} keyed>
+                    {(pane) => <SignInCard server={serverOf(pane) || null} where={accountsServerName()} activate onDone={(list) => { markSignedIn(pane); takeAccounts(serverOf(pane), list); refetchAccounts(); api.command(pane, "restart").catch(() => {}); }} />}
                   </Show>
                 )} />
             </Show>
@@ -1631,8 +1646,8 @@ export default function App() {
       <Reveal as="window" when={overlay() === "palette"}><Palette title={lexicon.sections.commandInterface} items={paletteItems()} onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={overlay() === "accounts"}><Palette title={lexicon.sections.identities} items={accountItems()} digits onClose={() => setOverlay(null)} /></Reveal>
       <Reveal as="window" when={addAccountFor() !== undefined}>
-        <AddIdentityDialog server={addAccountFor() ?? null} where={accountsServerName()} again={reloginEmail()}
-          onAdded={(list) => { setAccounts(list); refetchAccounts(); }} onClose={() => { setAddAccountFor(undefined); setReloginEmail(null); }} />
+        <AddIdentityDialog server={addAccountFor() ?? null} where={nodeName(addAccountFor() ?? null)} again={reloginEmail()}
+          onAdded={(server, list) => { takeAccounts(server, list); refetchAccounts(); }} onClose={() => { setAddAccountFor(undefined); setReloginEmail(null); }} />
       </Reveal>
     </div>
   );
@@ -1644,16 +1659,18 @@ export default function App() {
  * dialog closed still updates the list, but no longer closes anything (a dialog opened
  * again meanwhile is another one).
  */
-function AddIdentityDialog(p: { server: string | null; where: string | undefined; again?: string | null; onAdded: (list: AccountList) => void; onClose: () => void }) {
+function AddIdentityDialog(p: { server: string | null; where: string | undefined; again?: string | null; onAdded: (server: string | null, list: AccountList) => void; onClose: () => void }) {
   const [busy, setBusy] = createSignal(false);
+  // Of the node it was opened for, also when it is on its way out.
+  const { server, where } = untrack(() => ({ server: p.server, where: p.where }));
   let open = true;
   onCleanup(() => { open = false; });
   return (
     <Dialog onClose={() => p.onClose()} busy={busy()} class="signin-box">
-      <SignInCard server={p.server} where={p.where} onBusy={setBusy}
+      <SignInCard server={server} where={where} onBusy={setBusy}
         title={p.again ? wording.signIn.againTitle : lexicon.actions.identity.add}
         intro={p.again ? wording.signIn.again(p.again) : wording.signIn.another}
-        onDone={(list) => { p.onAdded(list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
+        onDone={(list) => { p.onAdded(server, list); if (open) p.onClose(); }} onCancel={() => p.onClose()} />
     </Dialog>
   );
 }
