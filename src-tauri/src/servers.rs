@@ -864,18 +864,19 @@ impl Registry {
     }
 
     pub fn connect(&self, app: &AppHandle, id: &str) -> Result<(), String> {
-        let endpoint = {
+        let (endpoint, saved) = {
             let mut st = self.lock();
             let (endpoint, manual) = self
                 .endpoint_of(&st, id)
                 .ok_or_else(|| format!("unknown server {id}"))?;
             st.prefs.entry(id, &endpoint, manual).connected = true;
-            self.save(&st)?;
-            endpoint
+            let saved = self.save(&st);
+            (endpoint, saved)
         };
         lanes::hurry(&endpoint.machine());
+        // Not saved is no reason to stay away from it: this run works, the next start does not know.
         self.attach(app, id, endpoint);
-        Ok(())
+        saved
     }
 
     /// STOP of a server on this machine: Deck lets go of it, then asks it to
@@ -1151,7 +1152,11 @@ impl Registry {
         }
         let on_host = Machine::Ssh(host);
         if removed.is_ok() {
-            for endpoint in saved.iter().filter(|e| e.machine() == on_host) {
+            // Added again meanwhile: what is kept of it belongs to the new connection.
+            let again: Vec<Endpoint> = (self.lock().prefs.servers.iter())
+                .filter_map(SavedServer::endpoint)
+                .collect();
+            for endpoint in (saved.iter()).filter(|e| e.machine() == on_host && !again.contains(e)) {
                 nodes.forget(&endpoint.address());
             }
         }
