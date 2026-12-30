@@ -371,6 +371,14 @@ await run("accounts-of-node", { storage: CHAT, query: "?xfer=1", init: twoNodes 
   check("identities: back on the first", (await names()) === "ANN,BOB", await names());
 });
 
+// UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
+const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
+await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
+  await t.settle(9000);
+  const behind = (await t.page.locator(".side .wt-hd .git.behind").allTextContents()).join();
+  check("uplink: the same path on two nodes, each with its own count", behind === "↓1,↓5", behind);
+});
+
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.
 // LOADOUT: a call that fails says so in its place; the window stays, and the next try works (#180).
 await run("loadout-failures", { query: "?xfer=1" }, async (t) => {

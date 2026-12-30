@@ -1,7 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
 import { getCurrentWindow, inTauri } from "./tauri";
-import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type GitSync, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
+import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, UNMANAGED, usageOf, accountLabel } from "./api";
 import { accountsOf, afterFailure, answered, sameServer, type KeptAccounts } from "./accounts";
 import { accountsMode, localAutoSwitch, markMigrated, migrationFor, nextAccount, setLocalAutoSwitch, setRenamingAccount, settingsOf, switchNotice, type AutoSwitch } from "./accountPrefs";
 import Sidebar, { type NodeNote, type SidebarSection, type SwitchError } from "./components/Sidebar";
@@ -71,6 +71,7 @@ import { nativeError } from "./lexicon/native";
 import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
 import { createOnce } from "./once";
+import { syncAfter, type SyncTable } from "./gitSync";
 import { cardOf, linkedBot, placed, plain } from "./constructs";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
@@ -624,7 +625,7 @@ export default function App() {
   // UPLINK: behind/ahead per open checkout (git on that server's machine,
   // after each tree and every minute), `git fetch` of each repo root every
   // 5 minutes, the pull log (each pull tagged with its server).
-  const [gitSync, setGitSync] = createSignal<Record<string, GitSync>>({});
+  const [gitSync, setGitSync] = createSignal<SyncTable>(new Map());
   /** Checkout paths of the open spaces per server (`roots`: main checkouts only). */
   const checkoutsByServer = (roots: boolean) => {
     const out = new Map<string, Set<string>>();
@@ -641,9 +642,9 @@ export default function App() {
   const refreshSync = async (force = false) => {
     if (!force && Date.now() - syncAt < 20_000) return;
     syncAt = Date.now();
-    const parts = await Promise.all([...checkoutsByServer(false)].map(([id, paths]) =>
-      api.uplinkSync(id, [...paths]).catch(() => ({} as Record<string, GitSync>)))); // git missing or busy: nothing new for that server
-    setGitSync((prev) => Object.assign({ ...prev }, ...parts));
+    const parts = await Promise.all([...checkoutsByServer(false)].map(async ([id, paths]) =>
+      [id, await api.uplinkSync(id, [...paths]).catch(() => null)] as const)); // git missing or busy: nothing new for that server
+    setGitSync((was) => syncAfter(was, new Map(parts)));
   };
   // Pulls run in a terminal or by an agent never pass through Deck: each
   // server reads them from its checkouts' reflogs (an older server: none).
