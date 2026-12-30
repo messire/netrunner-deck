@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { blockWidth, classify, defaultWidthOf, fitRules, hasBackground, cliMode, inputBoxStart, inputHint, menuOf, promptLine, snapshotCols, stripAnsi, stripBackground, wrapAnsi, type LineKind } from "./dialogue";
+import { blockWidth, classify, defaultWidthOf, fitRules, hasBackground, cliMode, inputBoxStart, inputHint, menuOf, promptLine, stripAnsi, stripBackground, wrapAnsi, type LineKind } from "./dialogue";
 
 const FIXTURES = new URL("./__fixtures__/pane-read/", import.meta.url);
 function loadFixture(name: string) {
@@ -212,12 +212,7 @@ describe("classify: user turn on Claude Code's background band (v2.1+)", () => {
   });
 });
 
-describe("snapshotCols / fitRules: a snapshot drawn for a wider PTY", () => {
-  it("snapshotCols is the widest line in cells", () => {
-    expect(snapshotCols(["ab", "─".repeat(169), "  x"])).toBe(169);
-    expect(snapshotCols(["日本語", "ab"])).toBe(6);
-    expect(snapshotCols([])).toBe(0);
-  });
+describe("fitRules: a snapshot drawn for a wider PTY", () => {
   it("a rule-only line wider than the view is cut to the view width, keeping its colour", () => {
     const line = "\x1b[38;2;192;19;42m" + "─".repeat(169) + "\x1b[0m";
     const out = fitRules(line, 100);

@@ -160,6 +160,3 @@ export function DecisionBox(p: { d: Decision; /** By question. */ drafts: Map<st
     </Dialog>
   );
 }
-
-/** The questions of one bot, for its details. */
-export const ownDecisions = (all: Decision[], node: string, bot: string) => all.filter((d) => d.node === node && d.botId === bot && d.hold !== null);

@@ -43,16 +43,6 @@ where
     }
 }
 
-/// `ping` → `{version, protocol}`; also the "is Herdr running" probe.
-#[tauri::command]
-async fn herdr_ping(
-    reg: State<'_, servers::Registry>,
-    server: Option<String>,
-) -> herdr::Result<Value> {
-    let rt = reg.runtime(server.as_deref())?;
-    blocking(move || rt.ping()).await
-}
-
 /// Who is a MAIN chat and who started whom, from a deck-server's
 /// `deck.agent.list` (orchestrators, ADR 0011). Empty for a server that
 /// does not say (`main` missing: an older deck-server; no such method:
@@ -1339,7 +1329,6 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            herdr_ping,
             herdr_tree,
             herdr_pane_read,
             herdr_pane_send_text,
@@ -1409,7 +1398,6 @@ pub fn run() {
             servers::server_disconnect,
             servers::server_stop,
             servers::server_rename,
-            servers::server_add,
             servers::server_forget,
             servers::server_probe,
             servers::server_add_host,

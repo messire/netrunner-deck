@@ -238,7 +238,6 @@ const srv = (server?: string | null) => (server ? server : null);
 const runServer = new Map<string, string | null>();
 
 export const api = {
-  ping: (server?: string | null) => invoke<{ version: string; protocol: number }>("herdr_ping", { server: srv(server) }),
   /**
    * The trees of the servers that have to be asked for them (stock Herdr, older
    * deck-servers), ids tagged `<server>|<id>` (see `servers.ts`); why one did not answer is in `down`.
@@ -331,7 +330,6 @@ export const api = {
   serverDisconnect: (id: string) => invoke<ServersView>("server_disconnect", { id }),
   serverStop: (id: string) => invoke<ServersView>("server_stop", { id }),
   serverRename: (id: string, name: string) => invoke<ServersView>("server_rename", { id, name }),
-  serverAdd: (address: string) => invoke<ServersView>("server_add", { address }),
   serverForget: (id: string) => invoke<ServersView>("server_forget", { id }),
   /** CHECK in the ADD dialog: the servers on that machine that answer through its bridge. */
   serverProbe: (user: string, host: string, port: number) => invoke<Probed[]>("server_probe", { user, host, port }),
@@ -474,16 +472,4 @@ export function usageOf(a: Account) {
     week: pct(u.sevenDay?.pct), weekReset: u.sevenDay?.countdown,
     scoped: (u.scoped ?? []).map((s) => ({ name: s.name, pct: pct(s.pct), reset: s.countdown })),
   };
-}
-
-export type Zone = "safe" | "public" | "restricted" | "danger";
-export function zoneOf(a?: Account): Zone {
-  if (!a) return "danger";
-  if (a.usageStatus && /relogin|expired|error/i.test(a.usageStatus)) return "danger";
-  const { five, week } = usageOf(a);
-  const worst = Math.max(five ?? 0, week ?? 0);
-  if (worst >= 100) return "danger";
-  if (worst >= 80) return "restricted";
-  if (worst >= 50) return "public";
-  return "safe";
 }

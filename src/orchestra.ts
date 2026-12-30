@@ -1,5 +1,4 @@
 import type { Agent, AgentStatus, Pane, Role, Tab, Tree, Workspace } from "./api";
-import { serverOf } from "./servers";
 import { indexTree, labelOf, type TreeIndex } from "./tree";
 
 /**
@@ -209,9 +208,6 @@ export function matches(c: Chat, query: string): boolean {
 
 /** Servers of a merged tree that know orchestrators. */
 export const orchestraServers = (t: Tree | undefined): string[] => t?.orchestras ?? [];
-
-/** Does the server of this pane know orchestrators? */
-export const knowsOrchestra = (t: Tree | undefined, key: string): boolean => orchestraServers(t).includes(serverOf(key));
 
 /** RUNS: the view picked by hand, kept apart from the theme and the lexicon (`deck.runs.view`). */
 export type RunsView = "repositories" | "orchestrators";

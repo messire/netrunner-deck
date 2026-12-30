@@ -14,9 +14,6 @@ export type Part<T> = { is: "asking" } | { is: "absent" } | { is: "lost"; why: s
 export const refused = <T>(had: Part<T>, e: unknown): Part<T> => (unknownMethod(String(e)) ? { is: "absent" } : { is: "lost", why: plain(e), ...("data" in had && had.data !== undefined ? { data: had.data } : {}) });
 export const dataOf = <T>(p: Part<T>): T | undefined => ("data" in p ? p.data : undefined);
 
-/** Pure. Yes, no with its reason, or not known; never a yes that nobody gave. */
-export const ableText = (a: Able | undefined): string => { const w = wording.providers; return a?.is === "yes" ? w.yes : a?.is === "no" ? w.no(a.why) : w.unknown; };
-
 /** Pure. The abilities nobody answered for: said to be unknown, or not said at all. */
 export const unknownAbilities = (can: Partial<Record<string, Able>>, all: string[]): string[] => [...new Set([...all, ...Object.keys(can)])].filter((k) => can[k]?.is !== "yes" && can[k]?.is !== "no");
 

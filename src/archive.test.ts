@@ -1,6 +1,6 @@
 import { describe as suite, expect, it } from "vitest";
 import type { ArchiveEntry } from "./api";
-import { describe, matches, nameOf, resumable, sessionNames, shortId, sorted, when, worktreeRemovable } from "./archive";
+import { describe, matches, nameOf, resumable, sessionNames, shortId, sorted, when } from "./archive";
 
 const base = (over: Partial<ArchiveEntry> = {}): ArchiveEntry => ({
   id: "7f0cff8f-729c-4907-b694-6f5ace18360e", source: "herdr", label: "auto-recover", repo_name: "Atlas-Tools", branch: "auto-recover",
@@ -37,12 +37,6 @@ suite("archive helpers", () => {
   it("resumable counts sessions whose transcript still exists", () => {
     expect(resumable(base())).toBe(1);
     expect(resumable(base({ sessions: [{ tab_label: "", session_id: "x", cwd: "c", resumable: false }] }))).toBe(0);
-  });
-  it("worktreeRemovable: linked worktree from Herdr, or a cwd inside a worktrees folder; never path==root", () => {
-    expect(worktreeRemovable(base())).toBe(true);
-    expect(worktreeRemovable(base({ linked_worktree: false, repo_root: null }))).toBe(true);
-    expect(worktreeRemovable(base({ linked_worktree: false, repo_root: null, cwd: "C:\\Workspace\\Atlas-Tools" }))).toBe(false);
-    expect(worktreeRemovable(base({ cwd: "C:/Workspace/Atlas-Tools/" }))).toBe(false);
   });
   it("when: today shows the time, otherwise dd.mm hh:mm", () => {
     const now = new Date(2026, 10, 16, 17, 30).getTime();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ChatBuilder, backgroundTasks, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters, readAgent, readUser, withQuotes } from "./transcript";
+import { ChatBuilder, buildChat, fmtDuration, fmtTokens, maybeSilent, meterText, parseLine, spoken, toolSummary, turnFooters, readAgent, readUser, withQuotes } from "./transcript";
 import { wholeText } from "./elided";
 
 const line = (o: unknown) => JSON.stringify(o);
@@ -95,22 +95,6 @@ describe("buildChat", () => {
     if (tools.kind !== "tools") throw new Error("expected tools");
     expect(tools.calls[1]).toMatchObject({ result: "late", isError: true });
     expect(chat.pendingTools).toBe(0);
-  });
-});
-
-describe("backgroundTasks", () => {
-  it("lists pending Agent calls and background shells, with their descriptions", () => {
-    const chat = buildChat([
-      ...parseLine(line({ type: "assistant", uuid: "a1", timestamp: 1, message: { id: "m1", content: [{ type: "tool_use", id: "t1", name: "Agent", input: { description: "Разбираю JSON логов", prompt: "…", subagent_type: "general-purpose", run_in_background: true } }] } })),
-      ...parseLine(line({ type: "assistant", uuid: "a2", timestamp: 2, message: { id: "m1", content: [{ type: "tool_use", id: "t2", name: "Bash", input: { command: "npm start", run_in_background: true } }] } })),
-      ...parseLine(line({ type: "assistant", uuid: "a3", timestamp: 3, message: { id: "m1", content: [{ type: "tool_use", id: "t3", name: "Agent", input: { description: "done one" } }] } })),
-      ...parseLine(line({ type: "assistant", uuid: "a4", timestamp: 3, message: { id: "m1", content: [{ type: "tool_use", id: "t4", name: "Bash", input: { command: "ls" } }] } })),
-      ...parseLine(line({ type: "user", uuid: "u1", timestamp: 4, message: { content: [{ type: "tool_result", tool_use_id: "t3", content: "ok" }] } })),
-    ]);
-    expect(backgroundTasks(chat.items)).toEqual([
-      { id: "t1", kind: "agent", label: "Разбираю JSON логов", since: 1, detail: "general-purpose" },
-      { id: "t2", kind: "shell", label: "npm start", since: 2, detail: undefined },
-    ]);
   });
 });
 

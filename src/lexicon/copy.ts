@@ -380,7 +380,6 @@ export function buildWording(t: Terms) {
     providers: {
       title: "PROVIDERS",
       about: `on whose models this ${node} can work`,
-      yes: "yes", no: (why: string) => `no: ${why}`, unknown: "not known",
       ready: "READY", off: "OFF", notInstalled: "NOT INSTALLED", notUsable: "NOT USABLE", signedOut: "SIGNED OUT",
       installHint: (version: string | null) => `Install its program on the machine of this ${node}${version ? `, version ${version} or newer` : ""}.`,
       use: (title: string, name: string) => `use ${title} on ${name}`,

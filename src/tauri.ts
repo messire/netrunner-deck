@@ -397,7 +397,6 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // Test hook: `window.__deckTranscript` (JSONL lines) is the conversation the chat reads.
       case "transcript_read": if (history && args.sessionId === "fake-session") return history.read(Number(args.from ?? 0)); if (scene) return scene.transcript(String(args.sessionId), Number(args.from ?? 0)); if ((window as any).__deckTranscript) { const lines = (window as any).__deckTranscript as string[]; return { session_id: args.sessionId, path: "", start: 0, end: lines.length, len: lines.length, lines: lines.slice(Number(args.from ?? 0)) }; } return { session_id: args.sessionId, path: "", start: 0, end: 0, len: 0, lines: [] };
       case "transcript_watch": case "transcript_mtimes": return cmd === "transcript_mtimes" ? {} : null;
-      case "herdr_ping": return { version: "browser-fake", protocol: 0 };
       case "herdr_tree": return treeOf(legacy ? null : args.server);
       case "servers_list": case "servers_seen":
         if (legacy) throw new Error(`Command ${cmd} not found`);
@@ -426,11 +425,6 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
         return changed();
       }
       case "server_forget": { const i = servers.findIndex((x) => x.id === args.id); if (i >= 0) servers.splice(i, 1); return changed(); }
-      case "server_add": {
-        const path = String(args.address).trim().replace(/^\\\\\.\\pipe\\/, "");
-        if (!servers.some((x) => x.id === path)) servers.push({ id: path, name: path, kind: "herdr", address: `\\\\.\\pipe\\${path}`, connected: true, manual: true, found: false, new: false, status: { state: "offline", error: `herdr server is not reachable at \\\\.\\pipe\\${path}: The system cannot find the file specified. (os error 2) — is herdr server running?` } });
-        return changed();
-      }
       case "herdr_pane_read": {
         const paneId = String(args.paneId);
         // Test hook: a page script may script the snapshots (`window.__deckPaneRead`)

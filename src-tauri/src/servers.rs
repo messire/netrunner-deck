@@ -971,51 +971,6 @@ impl Registry {
         Ok(())
     }
 
-    /// Add an address by hand and connect it. Returns its id. A bare SSH
-    /// host (`user@host`, `ssh://user@host`) is asked for its servers first
-    /// (blocking: one SSH session); the preferred one is connected and the
-    /// others are offered like found local ones.
-    pub fn add(&self, app: &AppHandle, address: &str) -> Result<String, String> {
-        let endpoint = match Endpoint::parse_host(address) {
-            Some(host) => {
-                lanes::hurry(&Machine::Ssh(host.clone()));
-                let sockets = endpoint::list_remote(&host)?;
-                let socket = preferred_remote(&sockets).cloned().ok_or_else(|| {
-                    format!("no Herdr or deck-server is running on {}", host.key())
-                })?;
-                let mut st = self.lock();
-                for s in &sockets {
-                    let e = Endpoint::Ssh {
-                        host: host.clone(),
-                        socket: s.clone(),
-                    };
-                    let place = place_of_endpoint(&self.root, &e);
-                    if !st.found.iter().any(|f| f.place.id == place.id) {
-                        st.found.push(Found {
-                            place,
-                            endpoint: e,
-                            status: Status::default(),
-                        });
-                    }
-                }
-                Endpoint::Ssh { host, socket }
-            }
-            None => Endpoint::parse(address).ok_or("empty address")?,
-        };
-        lanes::hurry(&endpoint.machine());
-        let place = place_of_endpoint(&self.root, &endpoint);
-        {
-            let mut st = self.lock();
-            // A remote server stays in the list (its host is scanned through
-            // it) even when it is not in a known app dir.
-            let manual = place.app.is_none() || endpoint.is_remote();
-            st.prefs.entry(&place.id, &endpoint, manual).connected = true;
-            self.save(&st)?;
-        }
-        self.attach(app, &place.id, endpoint);
-        Ok(place.id)
-    }
-
     /// Remove a manually added server from the list.
     pub fn forget(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         self.disconnect(app, id)?;
@@ -1349,16 +1304,6 @@ pub fn server_rename(app: AppHandle, id: String, name: String) -> Result<Servers
     Ok(view_of(&app))
 }
 
-/// Async: a bare SSH host is listed over SSH first, which takes a moment.
-#[tauri::command]
-pub async fn server_add(app: AppHandle, address: String) -> Result<ServersView, String> {
-    crate::blocking(move || {
-        app.state::<Registry>().add(&app, &address)?;
-        Ok(view_of(&app))
-    })
-    .await
-}
-
 /// CHECK in the ADD dialog. Async: an SSH listing, then pings through the bridge.
 #[tauri::command]
 pub async fn server_probe(
@@ -1482,7 +1427,7 @@ mod tests {
 
     #[test]
     fn remote_places_mirror_local_ones_under_the_host() {
-        let host = Endpoint::parse_host("dev@build-box.example.com").unwrap();
+        let host = SshHost::from_fields("dev", "build-box.example.com", 22).unwrap();
         let p = place_of_remote(&host, "/home/dev/.config/deck-server/herdr.sock");
         assert_eq!(p.id, "dev@build-box.example.com/deck-server");
         assert_eq!(kind_of(&p), "deck-server");
@@ -1534,7 +1479,10 @@ mod tests {
             "u@h:/home/u/.config/deck-server/herdr.sock"
         );
         assert_eq!(p.servers[1].endpoint(), Some(remote));
-        assert_eq!(p.remote_hosts(), vec![Endpoint::parse_host("u@h").unwrap()]);
+        assert_eq!(
+            p.remote_hosts(),
+            vec![SshHost::from_fields("u", "h", 22).unwrap()]
+        );
     }
 
     #[test]

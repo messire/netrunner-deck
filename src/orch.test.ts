@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import accounts from "../server/fixtures/orch/deck.providers.accounts.json";
-import { ableText, limitText, refused, shortCount, unknownAbilities, type Part } from "./orch";
+import { limitText, refused, shortCount, unknownAbilities, type Part } from "./orch";
 import type { ProviderAccounts } from "./providers";
 
 const NOW = 1798560700000;
@@ -29,8 +29,6 @@ it("abilities nobody answered for are named, also those left out", () => {
   expect(unknownAbilities({ steer: { is: "yes" }, images: { is: "no", why: "x" }, usage: { is: "unknown" } } as never, ["steer", "images", "resume"])).toEqual(["resume", "usage"]);
 });
 
-it("what a provider did not say is not known, not a yes", () => {
-  expect(ableText(undefined)).toBe("not known");
-  expect(ableText({ is: "no", why: "not in its protocol" } as never)).toBe("no: not in its protocol");
+it("counts are short", () => {
   expect([shortCount(900), shortCount(200_000), shortCount(1_500_000)]).toEqual(["900", "200K", "1.5M"]);
 });

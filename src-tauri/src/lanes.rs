@@ -1006,7 +1006,7 @@ mod tests {
             Err(down())
         }
         let machine = |host: &str| {
-            Machine::Ssh(crate::endpoint::Endpoint::parse_host(&format!("dev@{host}")).unwrap())
+            Machine::Ssh(crate::endpoint::SshHost::from_fields("dev", host, 22).unwrap())
         };
         let (a, b) = (machine("a.example.com"), machine("b.example.com"));
         pretend(&a, stuck);

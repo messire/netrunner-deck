@@ -292,7 +292,6 @@ export type TokenGroup = keyof Groups;
 export type TokenName = { [G in TokenGroup]: keyof Groups[G] }[TokenGroup] & string;
 export const TOKEN_KINDS: Readonly<Record<TokenName, TokenKind>> = Object.assign({}, ...Object.values(TOKEN_GROUPS));
 export const TOKEN_NAMES: readonly TokenName[] = Object.keys(TOKEN_KINDS) as TokenName[];
-export const tokensOfKind = (k: TokenKind): TokenName[] => TOKEN_NAMES.filter((n) => TOKEN_KINDS[n] === k);
 
 /** Ids of families and palette keys: lower case, digits, dashes. */
 export const ID_PATTERN = /^[a-z][a-z0-9-]{0,39}$/;

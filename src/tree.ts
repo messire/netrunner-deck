@@ -118,9 +118,6 @@ export interface Forest { roots: RootNode[]; mains: SessionNode[] }
 /** A session and every session under it (its workers, theirs, ...). */
 export const branch = (s: SessionNode): SessionNode[] => [s, ...s.workers.flatMap(branch)];
 
-/** The most urgent status among the sessions under `s` (not its own). */
-export const workersStatus = (s: SessionNode): AgentStatus => rollup(s.workers.flatMap(branch).map((w) => w.status));
-
 /** Worker → the session it is shown under, for every nested session of the forest. */
 export function ownersOf(f: Forest): Map<string, string> {
   const out = new Map<string, string>();
