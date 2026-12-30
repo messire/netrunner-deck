@@ -13,11 +13,15 @@ them still works by hand.
 | `visual` | besides, when the interface changed | behaviour and pictures of the touched screens beside those of the base; for shared parts all screens, and a sample of them in every look |
 | `full` | on the final revision, by CI | all that CI demands: vitest with the Slack bridge, typecheck, Tauri, the `deck-*` crates of `server/crates`, `cargo check` of deck-server and of the bench client, the end tests of tasks (`server/tests/tasks.rs`: a real deck-server with the provider `demo`), the tests inside `server/src` |
 
-The base is where the branch left `origin/stage` (`--base REF` for another). Edits that are not committed and new files count. A path no rule knows takes
+The base is what `check.mjs start [--base REF]` wrote down for the branch when the task began, else where the branch left `origin/stage`; `--base REF` for once.
+An unknown base means everything. After a pass the plan also lists what changed since then, for the second look at a review; which checks are needed is still judged
+over the whole task. Edits that are not committed and new files count. A path no rule knows takes
 the whole profile of its folder, or everything. Selection rules: `scripts/check/select.mjs`; a test compares them with the sources.
 
 **The last line is the result**: `standard 3f2a90c1d4 PASSED, 2 of 5 reused, OPEN 1, 12.4 s`. The number is the id of the files as they are, committed or not. A pass
-is kept in the git folder for all worktrees and used again only for the same files, command, packages and system; `--again` runs anyway. Exit 0 PASSED, 1 FAILED,
+is kept in the git folder for all worktrees, for the files that check rests on (its package and all that is built into it, manifests, lock files, tools, system): an edit
+elsewhere leaves it. Where that is not known for certain, the whole tree counts. The same check asked for twice at once runs once, and both get its outcome.
+`--again` runs anyway. Exit 0 PASSED, 1 FAILED,
 3 INCOMPLETE: something could not run here (no Zig, no Chrome, old `node_modules`), nothing changed, or the files changed meanwhile. INCOMPLETE is not a pass.
 
 **OPEN** is what the checks do not show; say it when you hand over:
@@ -32,6 +36,16 @@ is kept in the git folder for all worktrees and used again only for the same fil
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).
+
+## A task from hand to hand
+
+1. **Before**: what it has to meet is written down (the issue's list will do), and `check.mjs start` is run on its branch.
+2. **Handing over**: the revision, the last line of `standard` (and `visual`), OPEN, and what was not tried.
+3. **Review**: `plan standard`, the diff, what depends on it. A check that passed counts; running it again needs a reason, which the journal keeps. A blocking remark names
+   the point that is not met or shows the regression. Advice starts no round.
+4. **After the fixes**: these and what they touch, nothing else. The same dispute without new proof goes to whoever coordinates, who decides; a blocker that is
+   not solved stays open.
+5. **Taking over**: each task when it is ready, not when all are. On the final revision CI runs `full`, and again when that revision changes.
 
 ## Where the time went
 

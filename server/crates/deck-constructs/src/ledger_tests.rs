@@ -821,6 +821,8 @@ pub(crate) fn whole(folder: &Path, queue: bool) -> Value {
     s
 }
 
+/// What a crash would leave now. A file that is renamed into its place while
+/// this reads was not there yet: that is a moment before the rename.
 fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for e in std::fs::read_dir(from).unwrap().flatten() {
@@ -828,7 +830,12 @@ fn copy_dir(from: &Path, to: &Path) {
         if e.path().is_dir() {
             copy_dir(&e.path(), &to);
         } else {
-            std::fs::copy(e.path(), to).unwrap();
+            match std::fs::copy(e.path(), to) {
+                Err(gone) if gone.kind() == std::io::ErrorKind::NotFound => {}
+                done => {
+                    done.unwrap();
+                }
+            }
         }
     }
 }
