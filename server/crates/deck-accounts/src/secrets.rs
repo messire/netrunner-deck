@@ -104,11 +104,14 @@ pub fn replace_in(home: &Path, text: &str, was: &str) -> crate::Result<Value> {
     fits(text)?;
     let _turn = lock_file(&lock_path(home))?;
     let path = env_path(home);
-    let same = version(current(&path)?.as_deref()) == was;
+    let now = current(&path)?;
+    let same = version(now.as_deref()) == was;
     if same {
         put(&path, text)?;
     }
-    Ok(json!({ "path": path.to_string_lossy(), "replaced": same }))
+    // (Asked again after its answer was lost: the text is there.)
+    let there = same || now.as_deref() == Some(text);
+    Ok(json!({ "path": path.to_string_lossy(), "replaced": there }))
 }
 
 fn fits(text: &str) -> crate::Result<()> {
@@ -337,6 +340,7 @@ B1=~/work/shop\nB2=../work/shop\nTEAM=backend-core\n";
         assert!(replaced(&h, "A=3\n", &first));
         assert!(!replaced(&h, "A=4\n", &first), "it changed meanwhile");
         assert_eq!(read_in(&h).unwrap()["text"], "A=3\n");
+        assert!(replaced(&h, "A=3\n", &first), "asked again: it is there");
 
         let third = version_in(&h);
         std::fs::remove_file(env_path(&h)).unwrap();

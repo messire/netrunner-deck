@@ -225,6 +225,18 @@ describe("AUTO-SWITCH", () => {
       x.dispose();
     }
   });
+  it("a read that was asked before its list, and answers after it, does not bring the old one back", async () => {
+    const x = await following(said(1, list(ANN, BOB)));
+    await x.of("get a").ok(KEEPS);
+    x.show("a");
+    await x.of("list a").ok(list(ANN, BOB));
+    await after(30_000);
+    const poll = x.of("list a"), round = x.of("list a", true);
+    await round.ok(said(2, list(BOB, ANN)));
+    await poll.ok(list(ANN, BOB));
+    expect(x.seen()).toBe("bob,ann");
+    x.dispose();
+  });
   it("Deck switches a server too old to do it, at most once in two minutes", async () => {
     setLocalAutoSwitch({ enabled: true, order: [], excluded: [] });
     const x = await following(full(list(ANN, BOB)));

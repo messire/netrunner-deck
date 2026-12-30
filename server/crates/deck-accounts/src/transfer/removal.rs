@@ -8,7 +8,9 @@
 //! What this cannot promise: nothing is locked. What another program writes
 //! after its part has been looked at goes with the folder, or is part of what
 //! was compared without the search for what does not travel having seen it. The
-//! deletion follows the checks at once, so that this time is short.
+//! deletion follows the checks at once, so that this time is short. Of what lies
+//! beside a conversation a file that is no transcript is known by its name
+//! alone: one that was rewritten under the same name is not noticed.
 
 use std::path::{Path, PathBuf};
 

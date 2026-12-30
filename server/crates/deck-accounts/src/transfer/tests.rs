@@ -1153,6 +1153,9 @@ fn an_unchanged_repository_goes_with_its_clean_loose_and_inner_worktrees() {
     worktree(&s.repo, &["-b", "inner"], &s.repo.join("trees/inner"));
     std::fs::write(s.repo.join("a.txt"), "two\n").unwrap();
     std::fs::write(s.feat.join("new.txt"), "new\n").unwrap();
+    let side = s.transcript.with_extension("");
+    std::fs::create_dir_all(side.join("subagents")).unwrap();
+    std::fs::write(side.join("subagents/agent-1.jsonl"), "{\"uuid\":\"b\"}\n").unwrap();
     let packed = s.pack(true);
     assert_eq!(packed["state"], json!("done"), "{packed}");
     // What Claude notes when it closes is no new turn, and a fetch is no work.
@@ -1161,7 +1164,7 @@ fn an_unchanged_repository_goes_with_its_clean_loose_and_inner_worktrees() {
     let end = s.remove(true, &packed["fingerprint"]);
     assert_eq!(end["state"], json!("done"), "{end}");
     assert!(!s.repo.exists() && !s.feat.exists() && !loose.exists());
-    assert!(!s.transcript.exists());
+    assert!(!s.transcript.exists() && !side.exists());
     let _ = std::fs::remove_dir_all(&s.root);
 }
 

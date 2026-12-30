@@ -41,7 +41,7 @@ interface State {
  * The Claude accounts of the server shown: read again every 15 s, switched, removed, and AUTO-SWITCH followed on every server.
  *
  * What an answer may change is decided here. `generation` moves on with each read, with each change of server and with each
- * accepted answer to a command, which already holds the change. A read counts only while its generation is the current one.
+ * list taken from elsewhere, which already holds the change. A read counts only while its generation is the current one.
  * Whose list an answer is, and what stays after a failure, say the rules in accounts.ts.
  */
 export function createAccounts(io: AccountsIo) {
@@ -74,7 +74,7 @@ export function createAccounts(io: AccountsIo) {
   };
   createEffect(on(target, () => void read()));
 
-  /** `server`'s answer to a command. */
+  /** What `server` said counts from now on: an answer to a command, or a list newer than any read that still runs. */
   const accept = (server: string | null, list: AccountList) => {
     const was = state().kept, kept = answered(was, io.server(), server, list);
     if (disposed || kept === was) return;
@@ -125,8 +125,8 @@ export function createAccounts(io: AccountsIo) {
     seenSwitch.set(node.id, l.switched?.at_ms ?? 0);
     if (text) {
       io.notify(l.switched?.to ? lexicon.messages.identity.switched : lexicon.messages.quota.depleted, text);
-      // Only a read, no answer to a command: whatever began or was accepted since knows better.
-      if (asked === generation) patch({ kept: answered(state().kept, io.server(), node.id, l) });
+      // Only a read, no answer to a command: whatever began or was accepted since knows better, and one that still runs knows less.
+      if (asked === generation) accept(node.id, l);
       io.onSwitched(node.id);
     }
     if (l.managed === false) return;
