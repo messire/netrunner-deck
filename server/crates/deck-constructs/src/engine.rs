@@ -507,8 +507,9 @@ enum Fate {
     Through(String),
     /// Through too, but it did nothing.
     Nothing(String),
-    /// It stays, with a reason that is no failure of the bot.
-    Waits(String),
+    /// It stays, with a reason that is no failure of the bot, and until then
+    /// nothing else is worth a try either.
+    Waits(String, u64),
     Failed(String),
     Interrupted,
 }
@@ -971,6 +972,7 @@ impl Engine {
             let queue = live.bot.spec.queue.is_some();
             // With a queue its events are not this one's to start.
             let work = !queue
+                && s.rest_until_ms <= now
                 && s.events
                     .iter()
                     .any(|e| e.due_ms <= now && e.stage != Stage::Failed);
@@ -1419,16 +1421,20 @@ impl Engine {
         let started = self.host.now_ms();
         // Only after a crash: `finish`.
         let known = self.ledger.last_words(&p.who);
+        let mut counted = None;
         let answer = known.map_or_else(
             || {
-                self.count(p)
-                    .and_then(|()| self.goes_on(p, whole, task, started))
+                counted = Some(self.count(p)?);
+                self.goes_on(p, whole, task, started)
             },
             |(text, of_it)| {
                 *cost.lock().unwrap_or_else(PoisonError::into_inner) = of_it;
                 Ok(text)
             },
         );
+        // Refused before it did anything: that was no call.
+        let refused = matches!(answer, Err(AskError::Later { .. }));
+        let free = counted.filter(|_| refused && !worked.load(Ordering::Relaxed));
         let now = self.host.now_ms();
         let secrets = self.known_secrets();
         let mut said = answer
@@ -1449,6 +1455,9 @@ impl Engine {
                 noted: queue::noted(self, &p.who),
             };
             let _ = self.with(id, |l| {
+                if let Some(day) = &free {
+                    l.bot.state.not_called(day);
+                }
                 let mut run = queue::over(self, l, &p.who, said, ended);
                 run.cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 self.keep_run(&mut l.bot, p, run);
@@ -1456,6 +1465,9 @@ impl Engine {
             return;
         }
         let _ = self.with(id, |l| {
+            if let Some(day) = &free {
+                l.bot.state.not_called(day);
+            }
             l.sessions.open.retain(|o| o.who.run != p.who.run);
             match &said {
                 Ok(_) => l.sessions.told_and_done(None),
@@ -1580,7 +1592,11 @@ impl Engine {
                     s.look_first = false;
                     s.failures = 0;
                     s.last_ok_ms = Some(now);
-                    s.waiting = full.then(|| "too many events wait to be worked through".into());
+                    // Why its events rest is still so.
+                    if full || s.rest_until_ms <= now {
+                        s.waiting =
+                            full.then(|| "too many events wait to be worked through".into());
+                    }
                     s.next_ms = schedule::next_ms(&p.spec.trigger, now);
                     true
                 }
@@ -1599,6 +1615,10 @@ impl Engine {
             let Some(l) = bots.get(&p.who.bot) else {
                 return;
             };
+            // Refused a moment ago: the same would hold for every event.
+            if started < l.bot.state.rest_until_ms {
+                return;
+            }
             let due = |e: &&Event| e.due_ms <= started && e.stage != Stage::Failed;
             l.bot
                 .state
@@ -1659,9 +1679,9 @@ impl Engine {
                         l.bot.through(&key);
                     });
                 }
-                Fate::Waits(reason) => {
+                Fate::Waits(reason, until) => {
                     // The same would hold for every other one.
-                    waits = Some(reason);
+                    waits = Some((reason, until));
                     break;
                 }
                 Fate::Failed(reason) => {
@@ -1674,7 +1694,9 @@ impl Engine {
         }
         let now = self.host.now_ms();
         let _ = self.with(&p.who.bot, |l| {
-            l.bot.state.waiting = waits;
+            let (why, until) = waits.unzip();
+            l.bot.state.waiting = why;
+            l.bot.state.rest_until_ms = until.unwrap_or(0);
             if !run.notes.is_empty() || run.ai > 0 {
                 run.ms = now.saturating_sub(started);
                 self.keep_run(&mut l.bot, p, run);
@@ -1765,10 +1787,12 @@ impl Engine {
                         });
                     }
                     Err(AskError::Later { reason, until_ms }) => {
-                        e.due_ms = until_ms.unwrap_or(0).max(self.host.now_ms() + 60_000);
+                        let now = self.host.now_ms();
+                        e.due_ms = until_ms.unwrap_or(0).max(now + 60_000);
                         e.error = Some(reason.clone());
                         self.keep(p, &e);
-                        return Fate::Waits(reason);
+                        let rest = e.due_ms.min(now + queue::LIMIT_AGAIN_MS);
+                        return Fate::Waits(reason, rest);
                     }
                     Err(AskError::Failed(_)) if p.stop.load(Ordering::Relaxed) => {
                         return Fate::Interrupted
@@ -1871,7 +1895,7 @@ impl Engine {
             // The source said when: that is a limit, not a failure.
             e.due_ms = now + s.min(86400) * 1000;
             self.keep(p, &e);
-            return Fate::Waits(why);
+            return Fate::Waits(why, e.due_ms);
         }
         put_off(&mut e, &p.spec, why.clone(), now);
         self.keep(p, &e);
@@ -1893,9 +1917,9 @@ impl Engine {
         Fate::Failed(why.to_string())
     }
 
-    /// Takes one of the bot's calls of the day. It is counted before it is
-    /// made: a restart gives none back.
-    pub(crate) fn count(&self, p: &Pass) -> Result<(), AskError> {
+    /// Takes one of the bot's calls of the day, and says of which day. It is
+    /// counted before it is made: a restart gives none back.
+    pub(crate) fn count(&self, p: &Pass) -> Result<String, AskError> {
         self.host.may_ask()?;
         let now = self.host.now_ms();
         let day = schedule::day_of(now);
@@ -1903,7 +1927,7 @@ impl Engine {
         let counted = self.with(&p.who.bot, |l| {
             let s = &mut l.bot.state;
             if s.ai_day != day {
-                (s.ai_day, s.ai_used) = (day, 0);
+                (s.ai_day, s.ai_used) = (day.clone(), 0);
             }
             let free = s.ai_used < max;
             if free {
@@ -1913,7 +1937,7 @@ impl Engine {
             free
         });
         match counted {
-            Ok(true) => Ok(()),
+            Ok(true) => Ok(day),
             Ok(false) => Err(AskError::Later {
                 reason: format!("the bot's {max} AI calls of today are used"),
                 until_ms: Some(now + 600_000),
@@ -1930,7 +1954,7 @@ impl Engine {
         model: Option<&str>,
         e: &Event,
     ) -> Result<(String, Value), AskError> {
-        self.count(p)?;
+        let day = self.count(p)?;
         let mark = runs::random();
         let asker = Asker {
             run: &p.who,
@@ -1940,7 +1964,12 @@ impl Engine {
         let (answer, cost) = self
             .host
             .ask_for(&asker, SYSTEM, &prompt, model, &p.stop)
-            .map_err(|e| said::taken_error(e, &self.known_secrets()))?;
+            .map_err(|e| {
+                if matches!(e, AskError::Later { .. }) {
+                    let _ = self.with(&p.who.bot, |l| l.bot.state.not_called(&day));
+                }
+                said::taken_error(e, &self.known_secrets())
+            })?;
         if answer.trim().is_empty() || answer.len() > DATA_MAX {
             return Err(AskError::Failed("no usable answer".into()));
         }
@@ -2361,6 +2390,7 @@ impl Engine {
                     return Err(("unsupported", p.clone()));
                 }
                 let s = &mut live.bot.state;
+                s.rest_until_ms = 0;
                 if s.desired != Desired::Active || s.failed.is_some() {
                     s.desired = Desired::Active;
                     (s.failed, s.failures, s.waiting) = (None, 0, None);
@@ -2394,6 +2424,7 @@ impl Engine {
                 let verify = live.bot.spec.work.verify.is_some();
                 let s = &mut live.bot.state;
                 (s.failed, s.failures, s.waiting) = (None, 0, None);
+                s.rest_until_ms = 0;
                 for e in &mut s.events {
                     match e.stage {
                         // Never sent again on a guess: only looked up again.

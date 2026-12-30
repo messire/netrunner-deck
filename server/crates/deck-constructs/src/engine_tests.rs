@@ -658,6 +658,115 @@ fn claude_may_say_there_is_nothing_to_do_or_be_out_of_quota() {
     );
 }
 
+/// A bot that found twenty events at once.
+fn twenty(n: &Node) -> String {
+    let mut s = spec();
+    s["backfill"] = json!(true);
+    let id = n.started(s);
+    let found = (0..20).map(|i| pr(&format!("{i}"))).collect();
+    n.prints("check", found, End::Exit(0));
+    id
+}
+
+/// Claude refuses everything until then.
+fn limited(n: &Node, until_ms: u64) {
+    let refused = AskError::Later {
+        reason: "the plan's limit".into(),
+        until_ms: Some(until_ms),
+    };
+    let mut answers = n.host.answers.lock().unwrap();
+    answers.extend(std::iter::repeat_n(Err(refused), 100));
+}
+
+#[test]
+fn a_limit_rests_the_whole_bot_and_costs_none_of_its_calls() {
+    let mut n = node();
+    let id = twenty(&n);
+    limited(&n, T0 + 3_600_000);
+    n.after(0, &id);
+    for _ in 0..20 {
+        n.after(1, &id);
+    }
+    // One that comes meanwhile is kept, and wakes nobody.
+    n.call(
+        "event",
+        json!({ "id": id, "event": pr("late")["event"].clone() }),
+    );
+    n.restart();
+    for _ in 0..9 {
+        n.after(60, &id);
+    }
+    let v = n.get(&id);
+    assert_eq!((n.asked(), v["pending"].as_u64()), (1, Some(21)));
+    assert_eq!((&v["ai_today"], &v["ai_total"]), (&json!(0), &json!(0)));
+    assert_eq!(v["waiting"], "the plan's limit");
+    assert!(n.ran("check") >= 9, "the source is looked at all the same");
+    // The account may be another one by now.
+    n.after(60, &id);
+    assert_eq!(n.asked(), 2);
+    // The limit is over: nothing was lost.
+    n.host.answers.lock().unwrap().clear();
+    n.after(3600, &id);
+    n.after(1, &id);
+    let v = n.get(&id);
+    assert_eq!((n.ran("act"), v["pending"].as_u64()), (21, Some(0)));
+    assert_eq!(v["ai_today"], 21);
+}
+
+#[test]
+fn a_source_that_says_when_is_left_alone_until_then() {
+    let n = node();
+    let id = twenty(&n);
+    let wait = json!({ "error": "slow down", "retry_after_s": 3600 });
+    n.prints("act", vec![wait], End::Exit(75));
+    n.after(0, &id);
+    for _ in 0..59 {
+        n.after(60, &id);
+    }
+    assert_eq!((n.ran("act"), n.asked()), (1, 1));
+    n.prints("act", vec![], End::Exit(0));
+    n.after(60, &id);
+    assert_eq!((n.ran("act"), n.asked()), (21, 20));
+    assert_eq!(n.get(&id)["pending"], 0);
+}
+
+#[test]
+fn the_user_ends_the_rest() {
+    for how in ["retry", "start"] {
+        let n = node();
+        let id = twenty(&n);
+        limited(&n, T0 + 3_600_000);
+        n.after(0, &id);
+        n.after(1, &id);
+        assert_eq!(n.asked(), 1);
+        n.host.answers.lock().unwrap().clear();
+        n.call(how, json!({ "id": id }));
+        n.after(1, &id);
+        // `start` leaves the one that was refused to its own time.
+        let left = if how == "retry" { 0 } else { 1 };
+        assert_eq!(n.get(&id)["pending"], left, "{how}");
+    }
+}
+
+#[test]
+fn a_state_from_before_the_rest_is_read() {
+    let mut n = node();
+    let id = n.started(spec());
+    let e = n.engine.take().unwrap();
+    e.shutdown();
+    drop(e);
+    let path = n.dir.join(&id).join("state.json");
+    let mut state: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    assert!(state
+        .as_object_mut()
+        .unwrap()
+        .remove("rest_until_ms")
+        .is_some());
+    std::fs::write(&path, state.to_string()).unwrap();
+    n.engine = Some(open(&n.dir, &n.host));
+    assert_eq!(n.get(&id)["state"], "active");
+}
+
 fn chat() -> Value {
     let mut s = spec();
     s["name"] = json!("Chat Monitor");
@@ -1202,6 +1311,7 @@ fn a_whole_claude_runs_when_due_and_makes_up_for_nothing() {
     }));
     n.after(60, &id);
     assert_eq!(n.get(&id)["waiting"], "limit");
+    assert_eq!(n.get(&id)["ai_today"], 3);
     n.after(600, &id);
     assert_eq!(n.asked(), 4);
     n.after(3000, &id);

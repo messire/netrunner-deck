@@ -366,10 +366,12 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
         run: &run,
         checks: false,
     };
-    let asked = pass.map_or(Ok(()), |p| engine.count(&p)).and_then(|()| {
-        let host = &engine.host;
-        host.ask_for(&asker, SYSTEM, &prompt, None, stop)
-    });
+    let asked = pass
+        .map_or(Ok(()), |p| engine.count(&p).map(drop))
+        .and_then(|()| {
+            let host = &engine.host;
+            host.ask_for(&asker, SYSTEM, &prompt, None, stop)
+        });
     let (answer, cost) = match asked {
         Ok((a, cost)) if !a.trim().is_empty() => (a, cost),
         other => {

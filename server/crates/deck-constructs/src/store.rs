@@ -196,6 +196,9 @@ pub struct State {
     pub failed: Option<String>,
     /// Why nothing happens just now though it is active (a limit, a busy node).
     pub waiting: Option<String>,
+    /// Before then no event is taken up: Claude or the target refused one, and
+    /// would refuse the others too. The source is looked at all the same.
+    pub rest_until_ms: u64,
     pub last_ok_ms: Option<u64>,
     pub last_run: Option<RunRecord>,
     pub runs: u64,
@@ -215,6 +218,16 @@ pub struct State {
     /// may have been written since that copy was made, so it is looked up first.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub look_first: bool,
+}
+
+impl State {
+    /// Gives back a call counted on `day` that Claude refused to take.
+    pub fn not_called(&mut self, day: &str) {
+        if self.ai_day == day {
+            self.ai_used = self.ai_used.saturating_sub(1);
+        }
+        self.ai_total = self.ai_total.saturating_sub(1);
+    }
 }
 
 pub struct Bot {

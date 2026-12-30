@@ -714,6 +714,32 @@ fn the_limits_of_the_workers_of_the_account_and_of_the_day_hold_the_queue_up() {
 }
 
 #[test]
+fn a_session_refused_before_it_began_costs_no_call_and_a_cut_one_does() {
+    let n = node();
+    let id = n.bot("Atlas", json!({}));
+    let used = || {
+        let v = n.call("get", json!({ "id": id }));
+        (v["ai_today"].as_u64(), v["ai_total"].as_u64())
+    };
+    let limit = || {
+        Err(AskError::Later {
+            reason: "the plan's limit".into(),
+            until_ms: Some(n.host.now_ms() + 3_600_000),
+        })
+    };
+    n.host.idle.store(true, Ordering::Relaxed);
+    n.events(&id, &["a"]);
+    n.runs(&["a"]);
+    n.ends("a", limit());
+    assert_eq!(used(), (Some(0), Some(0)));
+    n.host.idle.store(false, Ordering::Relaxed);
+    n.pass(601);
+    n.runs(&["a"]);
+    n.ends("a", limit());
+    assert_eq!(used(), (Some(1), Some(1)));
+}
+
+#[test]
 fn sixty_empty_checks_start_no_session() {
     let n = node();
     let id = n.bot(
