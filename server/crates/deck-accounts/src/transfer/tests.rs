@@ -813,6 +813,17 @@ impl Source {
     fn is_whole(&self) -> bool {
         self.repo.join("a.txt").is_file() && self.feat.is_dir() && self.transcript.is_file()
     }
+
+    /// Every file with its content: the checkouts, the branches in `.git` and the
+    /// conversations. (Not the packs, and not git's index: looking refreshes it.)
+    fn files(&self) -> Vec<(String, Vec<u8>)> {
+        pack::files_under(&self.root)
+            .unwrap()
+            .into_iter()
+            .filter(|(rel, _)| !rel.starts_with("work/") && !rel.ends_with("/index"))
+            .map(|(rel, path)| (rel, std::fs::read(path).unwrap()))
+            .collect()
+    }
 }
 
 fn worktree(repo: &Path, args: &[&str], at: &Path) {
@@ -826,6 +837,10 @@ fn worktree(repo: &Path, args: &[&str], at: &Path) {
 fn append(path: &Path, text: &str) {
     let mut f = std::fs::OpenOptions::new().append(true).open(path).unwrap();
     f.write_all(text.as_bytes()).unwrap();
+}
+
+fn said_first(end: &Value, start: &str) -> bool {
+    end["message"].as_str().unwrap().starts_with(start)
 }
 
 /// What no pack carries stops a move before anything is packed (#172).
@@ -911,17 +926,26 @@ fn a_move_that_would_lose_something_is_refused_before_packing() {
     for (name, whole, said, make) in cases {
         let s = Source::new(name);
         make(&s);
+        let before = s.files();
         let end = s.pack(*whole);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
             end["message"].as_str().unwrap().contains(said),
             "{name}: {end}"
         );
-        assert!(s.is_whole(), "{name}");
+        assert!(said_first(
+            &end,
+            "a move would delete what does not travel: "
+        ));
+        assert!(s.files() == before, "{name}");
         // A Deck that knows nothing of it is not let through either.
         let end = s.remove(*whole, &Value::Null);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
-        assert!(s.is_whole(), "{name}");
+        assert!(said_first(
+            &end,
+            "nothing was removed, this did not travel: "
+        ));
+        assert!(s.files() == before, "{name}");
         // A copy takes nothing away and goes as ever.
         let mut copy = s.params(*whole);
         copy["move"] = json!(false);
@@ -974,21 +998,131 @@ fn what_changed_after_packing_stops_the_removal() {
             std::fs::create_dir_all(&side).unwrap();
             std::fs::write(side.join("agent-x.jsonl"), "{\"uuid\":\"c\"}\n").unwrap();
         }),
+        ("session-gone", false, SID, |s| {
+            std::fs::remove_file(&s.transcript).unwrap();
+        }),
+        // These no pack would carry at all.
+        ("staged-later", false, "the staged version of", |s| {
+            std::fs::write(s.feat.join("a.txt"), "two\n").unwrap();
+            git(&s.feat, &["add", "a.txt"]);
+            std::fs::write(s.feat.join("a.txt"), "three\n").unwrap();
+        }),
+        ("lfs-later", false, "Git LFS", |s| {
+            std::fs::write(s.feat.join(".gitattributes"), "*.bin filter=lfs\n").unwrap();
+            std::fs::write(s.feat.join("big.bin"), "big").unwrap();
+            commit(&s.feat, "big");
+        }),
+        ("nested-later", false, "the repository", |s| {
+            std::fs::create_dir_all(s.feat.join("lib")).unwrap();
+            git(&s.feat.join("lib"), &["init", "-q", "-b", "main"]);
+            std::fs::write(s.feat.join("lib/x"), "x").unwrap();
+            commit(&s.feat.join("lib"), "inside");
+        }),
     ];
     for (name, whole, said, change) in cases {
         let s = Source::new(name);
         let packed = s.pack(*whole);
         assert_eq!(packed["state"], json!("done"), "{name}: {packed}");
         change(&s);
+        let before = s.files();
         let end = s.remove(*whole, &packed["fingerprint"]);
         assert_eq!(end["state"], json!("failed"), "{name}: {end}");
         assert!(
             end["message"].as_str().unwrap().contains(said),
             "{name}: {end}"
         );
-        assert!(s.is_whole(), "{name}");
+        let start = if name.ends_with("-later") {
+            "nothing was removed, this did not travel: "
+        } else {
+            "nothing was removed, this changed after it was packed: "
+        };
+        assert!(said_first(&end, start), "{name}: {end}");
+        assert!(s.files() == before, "{name}");
         let _ = std::fs::remove_dir_all(&s.root);
     }
+}
+
+/// A move asked for again after its source has gone.
+#[test]
+fn a_removal_without_its_repository_takes_the_conversations_alone() {
+    // An older Deck compares nothing: what is left goes, and again is no error.
+    let s = Source::new("gone");
+    std::fs::remove_dir_all(&s.repo).unwrap();
+    for _ in 0..2 {
+        let end = s.remove(true, &Value::Null);
+        assert_eq!(end["state"], json!("done"), "{end}");
+        assert!(!s.transcript.exists());
+        assert!(s.feat.is_dir(), "without its repository nobody names it");
+    }
+    let _ = std::fs::remove_dir_all(&s.root);
+
+    let s = Source::new("gone-as-packed");
+    let packed = s.pack(true);
+    std::fs::remove_dir_all(&s.repo).unwrap();
+    append(&s.transcript, &row("b"));
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(s.transcript.is_file(), "it went on");
+    std::fs::write(&s.transcript, row("a")).unwrap();
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!s.transcript.exists());
+    // Now the conversation has gone too, which is not as it was packed.
+    let end = s.remove(true, &packed["fingerprint"]);
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains(SID), "{end}");
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// git removes no locked worktree. What went before it is gone, the rest and
+/// the conversations stay.
+#[test]
+fn a_removal_that_stops_halfway_keeps_the_conversations() {
+    let s = Source::new("halfway");
+    let locked = s.root.join("wt-locked");
+    worktree(&s.repo, &["-b", "held"], &locked);
+    git(&s.repo, &["worktree", "lock", &locked.to_string_lossy()]);
+    let mut params = s.params(false);
+    params["worktrees"] = json!([{ "path": s.feat }, { "path": locked }]);
+    let run = |start: crate::Result<Value>| wait(&s.t, start.unwrap()["job"].as_str().unwrap());
+    let packed = run(s.t.export_start(&params));
+    assert_eq!(packed["state"], json!("done"), "{packed}");
+    params["expect"] = packed["fingerprint"].clone();
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(!s.feat.exists());
+    assert!(git(&s.repo, &["branch", "--list", "feat/x"]).is_empty());
+    assert!(locked.join("a.txt").is_file() && s.transcript.is_file());
+    assert!(!git(&s.repo, &["branch", "--list", "held"]).is_empty());
+
+    // The same again is refused: it is not what was packed any more.
+    git(&s.repo, &["worktree", "unlock", &locked.to_string_lossy()]);
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("failed"), "{end}");
+    assert!(end["message"].as_str().unwrap().contains("feat/x"), "{end}");
+    assert!(locked.is_dir() && s.transcript.is_file());
+    params["expect"] = Value::Null;
+    let end = run(s.t.remove_start(&params));
+    assert_eq!(end["state"], json!("done"), "{end}");
+    assert!(!locked.exists() && !s.transcript.exists());
+    assert!(s.repo.join("a.txt").is_file());
+    let _ = std::fs::remove_dir_all(&s.root);
+}
+
+/// A folder that is there but is no repository (any more) cannot be judged.
+#[test]
+fn a_folder_that_is_no_repository_is_not_removed() {
+    let s = Source::new("no-git");
+    let packed = s.pack(true);
+    std::fs::remove_dir_all(s.repo.join(".git")).unwrap();
+    for expect in [&packed["fingerprint"], &Value::Null] {
+        let end = s.remove(true, expect);
+        assert_eq!(end["state"], json!("failed"), "{end}");
+        let said = end["message"].as_str().unwrap();
+        assert!(said.contains("is not a git repository"), "{end}");
+        assert!(s.is_whole());
+    }
+    let _ = std::fs::remove_dir_all(&s.root);
 }
 
 #[test]
