@@ -1002,6 +1002,7 @@ export function buildWording(t: Terms) {
       none: `${empty.activeLinks}. The ${sections.keyVault} lives on a ${node}'s machine.`,
       unsaved: `Unsaved ${sections.keyVault} changes: SAVE or RELOAD first.`,
       noTarget: `no ${link} to another machine`,
+      changed: "The file on the machine is not the one that was read here: nothing was saved. RELOAD reads it again and drops what you typed.",
     },
     connections: {
       none: `${empty.activeLinks}. ${sections.connections} live on a ${node}'s machine.`,

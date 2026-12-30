@@ -963,6 +963,7 @@
  "wording.vault.none": "NO ACTIVE LINKS. The KEY VAULT lives on a node's machine.",
  "wording.vault.unsaved": "Unsaved KEY VAULT changes: SAVE or RELOAD first.",
  "wording.vault.noTarget": "no link to another machine",
+ "wording.vault.changed": "The file on the machine is not the one that was read here: nothing was saved. RELOAD reads it again and drops what you typed.",
  "wording.connections.none": "NO ACTIVE LINKS. CONNECTIONS live on a node's machine.",
  "wording.newTab.claude": "claude — a new run",
  "wording.openRepo.asking": "▞ ASKING THE NODE FOR ITS FOLDERS…",

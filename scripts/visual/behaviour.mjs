@@ -417,6 +417,45 @@ await run("quickhack-steps", { storage: TERM, query: "?hacks", init: heldTrees }
   check("quickhack: ADD, too, starts each step with its whole list", await fresh() && /release-notes/.test(await t.page.locator(".wiz-list").last().innerText()));
 });
 
+// KEY VAULT (#194): SAVE writes over the file that was read, and no other. `__file` is the .env on the machine (null: none), `__written` what was saved.
+const vaultFile = () => {
+  window.__file = "TOKEN=one\n"; window.__written = [];
+  window.__deckAnswer = (cmd, a) => {
+    if (cmd !== "machine_call" || !a.method.startsWith("deck.secrets.")) return undefined;
+    if (a.method === "deck.secrets.write") { window.__file = a.params.text; window.__written.push(a.params.text); return { path: "/home/me/.claude/.env" }; }
+    return window.__unread ? Promise.reject(new Error("no answer within 20s")) : { path: "/home/me/.claude/.env", exists: window.__file !== null, text: window.__file ?? "" };
+  };
+};
+await run("vault-save", { storage: CHAT, init: vaultFile }, async (t) => {
+  const press = async (name) => { await t.page.click(`.secrets button:text-is("${name}")`); await t.settle(); };
+  const elsewhere = (text) => t.page.evaluate((x) => { window.__file = x; }, text);
+  const written = () => t.page.evaluate(() => window.__written.splice(0));
+  const type = async (value) => { await t.page.locator(".sec-val input").last().fill(value); await t.settle(); };
+  const typed = () => t.page.locator(".sec-val input").last().inputValue();
+  const why = async () => (await t.page.locator(".secrets [role=alert]").allTextContents()).join();
+  await t.page.keyboard.press("Control+,"); await t.settle();
+  await t.page.click('.prefs .pnav a:has-text("KEY VAULT")'); await t.settle();
+  await type("two"); await press("SAVE");
+  const same = await written();
+  check("vault: an unchanged file is saved as before", JSON.stringify(same) === '["TOKEN=two\\n"]' && !await why(), JSON.stringify([same, await why()]));
+  for (const [what, now] of [["changed", "TOKEN=two\nOTHER=secret-word\n"], ["deleted", null]]) {
+    await type("three"); await elsewhere(now); await press("SAVE");
+    const reason = await why(), out = await written();
+    check(`vault: a file ${what} meanwhile is not written over; the reason shows, without its values`, out.length === 0 && /nothing was saved/.test(reason) && !/secret-word|two|three/.test(reason), JSON.stringify([out, reason]));
+    check(`vault: ... and what was typed is still there (${what})`, (await typed()) === "three");
+    await press("RELOAD");
+    if (now === null) await press("ADD"); 
+  }
+  await t.page.locator(".sec-key").last().fill("NEW"); await type("four"); await press("SAVE");
+  const made = await written();
+  check("vault: a new file is made", JSON.stringify(made) === '["NEW=four\\n"]', JSON.stringify([made, await why()]));
+  await elsewhere(null); await press("RELOAD"); await press("ADD");
+  await t.page.locator(".sec-key").last().fill("NEW"); await type("five"); await elsewhere("MADE=there\n"); await press("SAVE");
+  check("vault: one made there meanwhile is not written over", (await written()).length === 0 && /nothing was saved/.test(await why()));
+  await press("RELOAD"); await type("six"); await t.page.evaluate(() => { window.__unread = true; }); await press("SAVE");
+  check("vault: it cannot be read again: nothing is written, the reason shows", (await written()).length === 0 && /no answer/.test(await why()) && (await typed()) === "six", await why());
+});
+
 // UPLINK (#191): two nodes with a checkout at the same path show each its own counts.
 const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_sync" ? undefined : a.server.endsWith("/far") ? Promise.reject(new Error("offline")) : { "C:/Temp/atlas": { behind: a.server.endsWith("/elder") ? 5 : 1, ahead: 0, dirty: false } }); };
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
