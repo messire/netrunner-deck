@@ -253,11 +253,15 @@ describe("the chat on screen (ADR 0017)", () => {
     expect(foldChat(c, true, []).live.said).toEqual([]);
   });
   it("a host that is not there yet is no error; a broken link is, until it is back", () => {
-    const c = foldChat(undefined, false, [snapshot({}), { event: "deck.chat.link", data: { error: "agent_not_found: w1:p1" } }]);
+    const absent = { event: "deck.chat.absent", data: {} }, lost = { event: "deck.chat.link", data: { error: "ssh exited" } };
+    const c = foldChat(undefined, false, [snapshot({}), absent]);
     expect(c.live.linkError).toBeNull();
-    const broken = foldChat(c, false, [{ event: "deck.chat.link", data: { error: "ssh exited" } }]);
+    const broken = foldChat(c, false, [lost]);
     expect(broken.live.linkError).toBe("ssh exited");
     expect(foldChat(broken, false, [snapshot({ resumed: true })]).live.linkError).toBeNull();
+    // The server is back before the host: it answers. And a link that breaks again is lost again.
+    expect(foldChat(broken, false, [absent]).live.linkError).toBeNull();
+    expect(foldChat(broken, false, [absent, lost]).live.linkError).toBe("ssh exited");
   });
   it("what the page has is not said twice, and nothing after it is missing", () => {
     const { said } = foldChat(undefined, false, [snapshot({}), event(1, message("a", "one")), event(2, message("b", "")), event(3, message("c", "three"))]).live;

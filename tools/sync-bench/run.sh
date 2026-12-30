@@ -46,7 +46,8 @@ chmod +x "$work/bin/"*
 env=(env -i HOME="$work/home" PATH="$work/bin:/usr/sbin:/usr/bin:/sbin:/bin" LANG=C.UTF-8
   XDG_CONFIG_HOME="$work/config" XDG_STATE_HOME="$work/state")
 
-socket="$work/config/deck-server/herdr.sock"
+# (A debug build has a folder of its own.)
+socket=$("${env[@]}" "$work/bin/deck-server" --version | sed -n 's/^api socket: //p')
 
 # `exec` all the way: the PID is the server's own.
 start_server() {

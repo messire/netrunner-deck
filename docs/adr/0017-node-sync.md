@@ -163,7 +163,8 @@ One more stream, for the pane shown: `{pane_id, epoch?, after_seq?}` → `{proto
 The snapshot is the turn so far with its host `epoch` and `seq`; with `resumed` only what came after `after_seq`, and what Deck has stays. The events
 are those that the chat draws, stripped to what it draws (no tool inputs, pictures, thinking text or directories). A new snapshot comes when another
 host took the pane, and when the bounded queue (256 KB) overflows: it is dropped then. The stream ends when the pane is closed. A pane without an
-agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen. History comes from the
+agent is `agent_not_found`: its host may have yet to come back, so Deck asks again as long as that chat is on screen, and does not call it a lost link:
+the server answered. A stream that broke is opened again at once when the node is back, so the break is not shown for longer than it lasts. History comes from the
 transcript: Deck opens the stream first, then reads the page; what the page already has is dropped by message id, so nothing falls between them.
 
 An answer that ends while the stream is broken is in no snapshot any more, only in the transcript. Two things lead to a read of it, and neither is a
@@ -459,6 +460,12 @@ during a long read. A read ends after 15 s of silence or after 10 minutes. One t
 lists; a request that three reads did not find is looked for only when its chat is opened. Deck says that the node is older and what is missing for
 chats that are not on screen: sign-in requests, notes, models, commands, and what happened while Deck was away. A stock Herdr has no chats at all,
 only its tree. No mass replay in any combination. Update order: any; servers first is better, but on Windows Deck first ("The first update").
+
+*The limit: old pages of a long chat over a slow link.* `deck.transcript.read` of such a server knows where to begin but not where to end: a page brings all
+that comes after it too, up to 4 MB, and the old bridge sends that as one line. At 100 KB/s, 190 ms and 1% loss (measured, one run): the newest 512 KB in 5 s; from 1 MB
+before the end 11 s; the first older page, as Deck asks for it (from 1.5 MB), 17 s; from 2.5 MB 28 s; 4 MB 45 s. Deck waits 15 s, so what is further back than about
+1.3 MB does not come over such a link: the chat says that the read timed out, what is there stays, and it is no lost link. Smaller steps would gain one page
+and make each one dearer on a quick link, so there are none. A connection that really gets some 400 KB/s has all pages in time (reckoned: 4 MB in 11 s). An update of the server ends it: `deck.transcript.page`.
 
 *Rolling back.* Deck: install the older version; it does not look at the copy, and the old methods stay. A server: `deck-server update` to the older
 version (or UPDATES), which makes the bots ready for it first ([constructs.md](../constructs.md)). Conversations, tabs and the journal of workers stay. What

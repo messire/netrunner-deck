@@ -746,7 +746,8 @@ def interrupted(b, build):
         want.append(f"slow {n}")
         send(want[-1])
         stop()
-        wait(lambda: cut() == want, 4)
+        # (The turn is over for its host too: an interrupt while one runs is for that one, not for what waits.)
+        wait(lambda: cut() == want and idle(), 4)
     check("a message is stopped by an interrupt right after it", cut() == want, cut())
     # Its claude is started again meanwhile.
     b.set_claude("down", True)
@@ -1085,7 +1086,62 @@ def update(b, build):
             os.killpg(os.getpgid(new), signal.SIGKILL)
 
 
+def full_disk(b, build):
+    """The disk of the server's own folder is full for a while (a small tmpfs, so only as root)."""
+    b.stop(b.server)
+    folder = os.path.dirname(b.socket)
+    subprocess.check_call(["mount", "-t", "tmpfs", "-o", "size=8m", "tmpfs", folder])
+    try:
+        b.start_server()
+        pane = "check:disk"
+        b.start_agent(pane)
+        saved, filler = os.path.join(folder, "session.json"), os.path.join(folder, "filler")
+
+        def wait(test, seconds=30):
+            end = time.monotonic() + seconds
+            while not test() and time.monotonic() < end:
+                time.sleep(0.1)
+            return test()
+
+        has = lambda label: os.path.exists(saved) and f'"{label}"' in open(saved).read()
+        make = lambda label: b.call("workspace.create", cwd=b.work, focus=True, label=label)
+        texts = lambda: [t for _, t, _ in b.takes()]
+        make("before")
+        check("a session is saved", wait(lambda: has("before")))
+        wait(lambda: any(a["pane_id"] == pane for a in b.call("deck.agent.list")["result"]["agents"]))
+        time.sleep(1)
+        with open(filler, "wb", buffering=0) as f:
+            try:
+                while f.write(b"x" * 4096):
+                    pass
+            except OSError:
+                pass
+        check("the disk is full", os.statvfs(folder).f_bavail == 0, os.statvfs(folder).f_bavail)
+        make("while full")
+        time.sleep(4)
+        check("then a change is not saved, and what was saved stays whole",
+              has("before") and not has("while full") and json.load(open(saved)))
+        b.call("deck.agent.send", pane_id=pane, text="on a full disk")
+        check("messages still go to claude", wait(lambda: texts() == ["on a full disk"]), texts())
+        os.remove(filler)
+        freed = time.monotonic()
+        check("with room again it is saved without another change", wait(lambda: has("while full"), 70))
+        print(f"     {time.monotonic() - freed:.1f} s after there was room", flush=True)
+        b.server.kill()
+        b.server.wait()
+        b.start_server()
+        spaces = lambda: {w.get("label") for w in b.call("workspace.list")["result"]["workspaces"]}
+        check("and is there after a kill", wait(lambda: {"before", "while full"} <= spaces()), spaces())
+        check("the message was taken once", texts().count("on a full disk") == 1, texts())
+    finally:
+        b.stop(b.agent)
+        b.stop(b.server)
+        subprocess.call(["umount", "-l", folder])
+
+
 CASES = {f.__name__: f for f in (stream, inboxes, missing_echo, restarted, interrupted, owed, handed_over, workers, fates, killed, update)}
+if os.geteuid() == 0:
+    CASES["full_disk"] = full_disk
 
 
 def main():
