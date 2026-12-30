@@ -79,7 +79,7 @@ export function createAccounts(io: AccountsIo) {
     const was = state().kept, kept = answered(was, io.server(), server, list);
     if (disposed || kept === was) return;
     generation++;
-    patch({ kept });
+    patch({ kept, error: null });
   };
 
   /** `server` is the one whose list `n` is from: a menu may outlive the session it was opened in. */

@@ -237,6 +237,19 @@ describe("AUTO-SWITCH", () => {
     expect(x.seen()).toBe("bob,ann");
     x.dispose();
   });
+  it("its list takes the reason of a failed read away, which the read that still runs no longer does", async () => {
+    const x = await following(said(1, list(ANN, BOB)));
+    await x.of("get a").ok(KEEPS);
+    x.show("a");
+    await x.of("list a").no("no answer");
+    expect(x.accounts.error()).toContain("no answer");
+    await after(30_000);
+    const poll = x.of("list a"), round = x.of("list a", true);
+    await round.ok(said(2, list(BOB, ANN)));
+    await poll.ok(list(ANN, BOB));
+    expect([x.seen(), x.accounts.error()]).toEqual(["bob,ann", null]);
+    x.dispose();
+  });
   it("Deck switches a server too old to do it, at most once in two minutes", async () => {
     setLocalAutoSwitch({ enabled: true, order: [], excluded: [] });
     const x = await following(full(list(ANN, BOB)));
