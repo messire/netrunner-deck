@@ -78,20 +78,24 @@ export function repeatsOf(runs) {
         : "no reason found"
       : c.run.tree === last.run.tree ? "the same files, another command, base or packages"
       : last.result === "PASSED" ? "the files changed after a pass" : "the files changed after a failure";
-    out.push({ check: c.id, task: c.run.task ?? null, role: c.run.role ?? null, at: c.from, ms: c.compile + c.execute, same: !!twin, why });
+    out.push({ run: c.run, check: c.id, task: c.run.task ?? null, role: c.run.role ?? null, at: c.from, ms: c.compile + c.execute, same: !!twin, why });
   });
   return out;
 }
 
-/** entries: journal.read(). want: { task: [names], batch, since }. */
+/** The build folder a check compiles in, as `cold` names it (check.mjs). */
+export const buildOf = (id) => ({ tauri: "src-tauri", bench: "tools/sync-bench/client" })[id.split(" ")[0]] ?? "server";
+
+/** entries: journal.read(). want: { task: [names], batch: [names], since }: what still ran then counts whole. */
 export function report(entries, want = {}, now = Date.now()) {
-  const all = entries.map((e) => parse(e, now)), mine = (x) => (!want.task || want.task.includes(x.task)) && (!want.batch || x.batch === want.batch) && (!want.since || x.from >= want.since);
+  const all = entries.map((e) => parse(e, now)), mine = (x) => (!want.task || want.task.includes(x.task)) && (!want.batch || want.batch.includes(x.batch)) && (!want.since || (x.to ?? Infinity) > want.since);
   const every = all.flatMap((x) => (x.run ? [x.run] : [])), runs = every.filter(mine);
   // The same file imported twice counts once.
   const seen = new Set(), notes = all.flatMap((x) => x.notes).filter(mine).filter((n) => { const k = n.e === "noted" && JSON.stringify([n.kind, n.task, n.role, n.from, n.to]); return !k || (!seen.has(k) && seen.add(k)); });
   const part = totals(runs, notes);
   const names = [...new Set([...runs, ...notes].map((x) => x.task ?? null))].sort((a, b) => String(a).localeCompare(String(b), "en", { numeric: true }));
-  const repeats = repeatsOf(runs), reasons = {};
+  // The first of two may have been for another task or batch: it is looked for among all, and what is told are the repeats of the wanted runs.
+  const repeats = repeatsOf(every).filter((r) => mine(r.run)).map(({ run, ...r }) => r), reasons = {};
   for (const r of repeats) { const x = (reasons[r.why] ??= { count: 0, ms: 0 }); x.count++; x.ms += r.ms; }
   const checks = {}, ran = runs.flatMap((r) => r.checks.map((c) => ({ ...c, run: r })));
   for (const c of ran) { const x = (checks[c.id] ??= { ran: 0, reused: 0, compile: 0, execute: 0, wait: 0 }); if (c.ran) x.ran++; if (USED.includes(c.cache)) x.reused++; for (const k of ["compile", "execute", "wait"]) x[k] += c[k]; }
@@ -103,7 +107,7 @@ export function report(entries, want = {}, now = Date.now()) {
   const where = (c) => ({ task: c.run.task ?? null, check: c.id, ms: c.compile + c.execute });
   return {
     want, ...part,
-    machines: [...new Set(runs.filter((r) => r.machine).map((r) => JSON.stringify(r.machine)))].map((x) => JSON.parse(x)), coldRuns: runs.filter((r) => r.cold?.length && r.pieces.some((p) => p.kind === "compile")).length,
+    machines: [...new Set(runs.filter((r) => r.machine).map((r) => JSON.stringify(r.machine)))].map((x) => JSON.parse(x)), coldRuns: runs.filter((r) => r.checks.some((c) => c.compile && r.cold?.includes(buildOf(c.id)))).length,
     tasks: names.map((task) => { const has = (x) => (x.task ?? null) === task; return { task, ...totals(runs.filter(has), notes.filter(has)), repeats: repeats.filter((r) => r.task === task).length }; }),
     checks, reused: { count: reused.length, saved: reused.reduce((n, c) => n + (cost.get(c.key) ?? 0), 0), unknown: reused.filter((c) => !cost.has(c.key)).length },
     repeats: { count: repeats.length, ms: repeats.reduce((n, r) => n + r.ms, 0), same: repeats.filter((r) => r.same).length, sameMs: repeats.reduce((n, r) => n + (r.same ? r.ms : 0), 0), reasons, worst: [...repeats].sort((a, b) => b.ms - a.ms).slice(0, 10) },
@@ -144,7 +148,7 @@ export function spell(ms) {
 export function text(r) {
   const out = [], say = (s) => out.push(s), of = (t) => (t === null ? "no task" : t), both = (name, x) => say(`  ${name.padEnd(22)}${spell(x.calendar).padStart(13)}${spell(x.sum).padStart(13)}`);
   const list = (title, rows, line, most = 10) => { if (rows.length) { say(`\n${title}`); for (const x of rows.slice(0, most)) say(`  ${line(x)}`); if (rows.length > most) say(`  and ${rows.length - most} more`); } };
-  const asked = [r.want.batch && `batch ${r.want.batch}`, r.want.task && `task ${r.want.task.join(", ")}`, r.want.since && `since ${new Date(r.want.since).toISOString()}`].filter(Boolean).join(", ") || "everything in the journal";
+  const asked = [r.want.batch && `batch ${r.want.batch.join(", ")}`, r.want.task && `task ${r.want.task.join(", ")}`, r.want.since && `since ${new Date(r.want.since).toISOString()}`].filter(Boolean).join(", ") || "everything in the journal";
   say(`${asked}: ${r.runs} runs`);
   if (r.from === null) { say("nothing recorded"); return out.join("\n"); }
   say(`${new Date(r.from).toISOString()} … ${new Date(r.to).toISOString()}`);

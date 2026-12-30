@@ -267,10 +267,10 @@ describe("the journal and its report", () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), "deck-journal-")); });
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
   /** A run at made-up times: checks as [id, from, to, { key, result, cache, kind, state }], `to` null for one that never ended. */
-  const past = (who, from, to, checks = [], { tree = "t1", ...end } = {}) => {
+  const past = (who, from, to, checks = [], { tree = "t1", cold, ...end } = {}) => {
     let now = T0 + from * S;
     const at = (s) => { now = T0 + s * S; }, r = begin(dir, { mode: "standard", ...who }, { clock: () => now });
-    r.begin("prepare").end({ tree });
+    r.begin("prepare").end({ tree, cold });
     for (const [id, a, b, { key = `${id} ${tree}`, result = "PASSED", cache = "miss", kind = "execute", state = "ended" } = {}] of checks) {
       at(a);
       const c = r.begin("check", { id, key, cache });
@@ -306,7 +306,7 @@ describe("the journal and its report", () => {
     const line = (kind, from, to, more = {}) => JSON.stringify({ kind, task: "1", batch: "b", from: new Date(T0 + from * S).toISOString(), to: (T0 + to * S) / 1000, ...more });
     const file = [line("work", 0, 200), line("review", 300, 350), line("review", 320, 360, { role: "second" }), line("wait", 360, 400), line("review", 500, 600)].join("\r\n");
     for (let i = 0; i < 2; i++) expect(note(dir, ["import", "x"], {}, { input: () => file })).toBe("5 intervals noted");
-    const r = made({ batch: "b" });
+    const r = made({ batch: ["b"] });
     expect(r).toMatchObject({ span: 600 * S, unknown: 200 * S, idle: 40 * S, cycles: 2, noted: { work: { sum: 200 * S, withoutChecks: 140 * S }, review: { calendar: 160 * S, sum: 190 * S } } });
     expect(r.unknownShare).toBeCloseTo(1 / 3);
     expect(reportText(r)).toMatch(/unknown +3 min 20 s \(33 %\)/);
@@ -337,6 +337,16 @@ describe("the journal and its report", () => {
     expect(repeats.worst.map((x) => [x.ms / S, x.why])).toEqual([[60, "the same was running at that time"], [30, "asked for with --again: a doubt"], [20, "the files changed after a pass"], [15, "the files changed after a failure"]]);
     expect(reused).toEqual({ count: 1, saved: 30 * S, unknown: 0 });
     expect(failed).toMatchObject([{ check: "ui", task: "1", ms: 20 * S, timeout: false }]);
+    // Asked for one task: what it repeats of another one is a repeat still, and what the other one repeats is not told.
+    expect(made({ task: ["2"] }).repeats).toMatchObject({ count: 1, same: 1, worst: [{ task: "2", why: "the same was running at that time" }] });
+    expect(made({ since: T0 + 90 * S }).repeats.count).toBe(3);
+  });
+  it("two batches are two, a run that still went on counts, and cold is the folder that was compiled in", () => {
+    past({ batch: "a" }, 0, 50, [["deck-work test", 0, 50, { kind: "compile" }]], { cold: ["src-tauri"] });
+    past({ batch: "b" }, 60, 90, [["tauri test", 60, 90, { kind: "compile" }], ["bench check", 90, 90]], { cold: ["src-tauri", "tools/sync-bench/client"] });
+    past({ batch: "c" }, 100, 110);
+    expect(made({ batch: ["a", "b"] })).toMatchObject({ runs: 2, coldRuns: 1 });
+    expect(made({ since: T0 + 70 * S }).runs).toBe(2);
   });
   it("a run that was killed shows as unfinished, with a line cut in the middle; a hang by its time limit", () => {
     past({ task: "1" }, 0, null, [["ui", 0, 30], ["tauri test", 30, null, { kind: "compile" }]]);

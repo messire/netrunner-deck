@@ -4,7 +4,7 @@
  *   node scripts/check.mjs start [--base REF]         where the task of this branch begins; asked for once, before the first commit
  *   node scripts/check.mjs plan|run [fast|standard|full|visual] [--base REF] [--again]
  *   node scripts/check.mjs plan MODE --files a,b      what a change of these files would need
- *   node scripts/check.mjs report [--task A,B] [--batch NAME] [--since ISO] [--json]      where the time went
+ *   node scripts/check.mjs report [--task A,B] [--batch A,B] [--since ISO] [--json]      where the time went
  *   node scripts/check.mjs note start|end work|review|wait [--result WORD]                what no check shows; also `note import FILE`
  *
  * --task, --batch, --role (or DECK_CHECK_TASK, DECK_CHECK_BATCH, DECK_CHECK_ROLE) say for whom; --reason TEXT says why --again.
@@ -177,7 +177,7 @@ async function main(argv) {
     const given = opts[k]?.split(what === "report" ? "," : undefined).map(nameOf);
     if (given?.includes(null)) return usage(`--${k}: a short name without spaces`);
     who[k] = given?.[0] ?? (what === "report" ? undefined : nameOf(process.env[`DECK_CHECK_${k.toUpperCase()}`]) ?? undefined);
-    if (k === "task" && what === "report" && given) who.task = given;
+    if (["task", "batch"].includes(k) && what === "report" && given) who[k] = given;
   }
   const only = (...names) => Object.keys(opts).find((k) => !["task", "batch", "role", ...names].includes(k));
   if (what === "note" || what === "report") {
@@ -240,7 +240,7 @@ async function main(argv) {
   const fault = plan.checks.some((c) => c.id === "visual" || commandOf(c, root).packages) ? packagesFault(root) : null;
   console.log(`prepared in ${secs(performance.now() - from)}`);
   // `cold`: build folders that are not there yet, so the dependencies are compiled too.
-  preparing?.end({ tree: short, rev: git(["rev-parse", "--short=10", "HEAD"]), base: base?.slice(0, 10), files: changes.length, cold: process.env.CARGO_TARGET_DIR ? undefined : ["server", "src-tauri"].filter((d) => !existsSync(join(root, d, "target/debug"))) });
+  preparing?.end({ tree: short, rev: git(["rev-parse", "--short=10", "HEAD"]), base: base?.slice(0, 10), files: changes.length, cold: process.env.CARGO_TARGET_DIR ? undefined : ["server", "src-tauri", "tools/sync-bench/client"].filter((d) => !existsSync(join(root, d, "target/debug"))) });
 
   const results = [];
   for (const c of plan.checks) {
