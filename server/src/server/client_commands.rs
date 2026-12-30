@@ -234,6 +234,7 @@ mod tests {
         digests
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn advertised_client_shell_method_shapes_stay_at_the_v1_contract() {
         let expected: BTreeMap<String, String> = serde_json::from_str(include_str!(concat!(

@@ -14,6 +14,12 @@ export type Channel = "stable" | "preview";
 export interface Offer { version: string; older: boolean }
 /** Bots that a release cannot read: they stand still there. `error`: why they could not be made ready for it at all. */
 export interface BotsLeft { stopped: string[]; error?: string | null }
+/**
+ * Why Deck did not begin a server's update, and the panes with something unfinished
+ * (`server/crates/deck-accounts/src/update_guard.rs`). `stops`: an older server that would lose
+ * it. `older`: the release to go back to would. `unknown`: it did not say.
+ */
+export interface Postponed { why: "stops" | "older" | "unknown"; turns: string[]; holds: string[]; away: string[]; error?: string | null }
 /** The `update` part of `deck.server.info`. */
 export interface NodeUpdate {
   channel: Channel;
@@ -72,3 +78,11 @@ export function botsNote(b: BotsLeft | null | undefined): string | null {
 /** Pure. The same for what a server is offered now. */
 export const offerNote = (i: RigInfo | undefined): string | null =>
   (nodeOffer(i) ? botsNote({ stopped: i?.update?.available?.stopped ?? [] }) : null);
+
+/** Pure. A postponed update, line by line: why, what is open (`name`: of the pane's chat), what to do. */
+export function postponedLines(by: Postponed, name: (pane: string) => string): string[] {
+  const w = wording.updates.postponed;
+  const open = (say: (names: string) => string, panes: string[]) => (panes.length ? [say(panes.map(name).join(", "))] : []);
+  const steps = { stops: [w.letEnd, w.quiet, w.byHand], older: [w.letEnd, w.again], unknown: [w.again, ...(by.away.length ? [w.closeAway] : [])] }[by.why];
+  return [w[by.why], ...open(w.turns, by.turns), ...open(w.holds, by.holds), ...open(w.away, by.away), ...(by.error ? [by.error] : []), ...steps.map((s, i) => `${i + 1}. ${s}`)];
+}

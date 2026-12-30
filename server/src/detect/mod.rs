@@ -1431,6 +1431,7 @@ mod tests {
         );
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     fn hermes_installer_capture() -> crate::platform::ForegroundJob {
         // Exact reporter capture from #4910; private path components were redacted.
         let capture: serde_json::Value = serde_json::from_str(include_str!(
@@ -1455,6 +1456,7 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn identify_agent_in_job_detects_hermes_installer_capture() {
         let mut job = hermes_installer_capture();
@@ -1471,6 +1473,7 @@ mod tests {
         );
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn hermes_installer_signature_allows_another_install_root() {
         let job = hermes_installer_capture();
@@ -1482,6 +1485,7 @@ mod tests {
         assert_eq!(hermes_installer_agent_name(&argv), Some("hermes".into()));
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn identify_agent_in_job_rejects_hermes_installer_helper_modes() {
         for mode in ["--run-module", "--print-runtime-command"] {
@@ -1493,6 +1497,7 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn hermes_installer_signature_rejects_incidental_source_and_unsafe_roots() {
         let job = hermes_installer_capture();
@@ -1511,6 +1516,7 @@ mod tests {
         }
     }
 
+    #[cfg(herdr_tree)] // fixture not in the fork
     #[test]
     fn identify_agent_in_job_rejects_hermes_source_outside_installer_invocation() {
         for prefix in [

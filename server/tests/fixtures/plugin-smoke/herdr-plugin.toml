@@ -1,0 +1,21 @@
+id = "example.smoke"
+name = "Smoke"
+version = "0.1.0"
+min_herdr_version = "0.6.10"
+description = "One of each"
+platforms = ["linux", "macos", "windows"]
+
+[[actions]]
+id = "run"
+title = "Run"
+contexts = ["workspace"]
+command = ["echo", "action"]
+
+[[events]]
+on = "worktree.created"
+command = ["echo", "event"]
+
+[[panes]]
+id = "board"
+title = "Board"
+command = ["echo", "pane"]

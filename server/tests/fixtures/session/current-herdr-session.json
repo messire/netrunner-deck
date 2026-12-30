@@ -1,0 +1,73 @@
+{
+ "version": 3,
+ "workspaces": [
+  {
+   "id": "w1",
+   "identity_cwd": "/home/test/projects/project-a",
+   "tabs": [
+    {
+     "layout": {
+      "Pane": 1
+     },
+     "panes": {
+      "1": {
+       "cwd": "/home/test/projects/project-a"
+      }
+     },
+     "zoomed": false,
+     "focused": 1,
+     "root_pane": 1
+    },
+    {
+     "custom_name": "logs",
+     "layout": {
+      "Split": {
+       "direction": "Horizontal",
+       "ratio": 0.5,
+       "first": {
+        "Pane": 0
+       },
+       "second": {
+        "Pane": 2
+       }
+      }
+     },
+     "panes": {
+      "0": {
+       "cwd": "/home/test/projects/project-a"
+      },
+      "2": {
+       "cwd": "/home/test/projects/project-a"
+      }
+     },
+     "zoomed": false,
+     "focused": 2,
+     "root_pane": 0
+    }
+   ],
+   "active_tab": 0
+  },
+  {
+   "id": "w2",
+   "identity_cwd": "/home/test/projects/project-b",
+   "tabs": [
+    {
+     "layout": {
+      "Pane": 3
+     },
+     "panes": {
+      "3": {
+       "cwd": "/home/test/projects/project-b"
+      }
+     },
+     "zoomed": false,
+     "focused": 3,
+     "root_pane": 3
+    }
+   ],
+   "active_tab": 0
+  }
+ ],
+ "active": 0,
+ "selected": 0
+}

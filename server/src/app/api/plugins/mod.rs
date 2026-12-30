@@ -988,8 +988,10 @@ action = "open"
     /// Wait for non-empty contents at `path`. Shell `>` creates the file empty
     /// before the command writes, so waiting on existence alone can read EOF.
     /// `pump` advances any event loop the command depends on.
+    /// The time is for a program that hangs: PowerShell alone takes 3 s and more
+    /// to start on a Windows runner.
     fn read_capture_when_ready(path: &std::path::Path, mut pump: impl FnMut()) -> String {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             pump();
             if let Ok(contents) = std::fs::read_to_string(path) {

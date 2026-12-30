@@ -258,11 +258,17 @@ fn time_output_and_memory_end() {
 fn nothing_of_it_is_left_even_when_a_child_slips_away() {
     let Some(b) = walls() else { return };
     // Its own session, no parent, no pipe: only the mark is left of it.
-    b.sh("setsid sh -c 'sleep 41.5' >/dev/null 2>&1 </dev/null & sleep 0.3");
+    // A time of its own: another run of these tests on the machine has such a child too.
+    let time = format!("41.{}", std::process::id());
+    b.sh(&format!(
+        "setsid sh -c 'sleep {time}' >/dev/null 2>&1 </dev/null & sleep 0.3"
+    ));
+    let line = format!("sleep\0{time}\0");
     let left = || {
-        std::fs::read_dir("/proc").unwrap().flatten().any(|e| {
-            std::fs::read(e.path().join("cmdline")).is_ok_and(|c| c.starts_with(b"sleep\x0041.5"))
-        })
+        std::fs::read_dir("/proc")
+            .unwrap()
+            .flatten()
+            .any(|e| std::fs::read(e.path().join("cmdline")).is_ok_and(|c| c == line.as_bytes()))
     };
     assert!(!left());
     sweep(&format!("{};", b.dir.display()));
