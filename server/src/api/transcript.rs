@@ -350,7 +350,9 @@ mod tests {
             "{\"a\":1}\n{\"b\":2}\n{\"c\":3}\n{\"partial\":",
         )
         .unwrap();
-        std::env::set_var("HOME", &dir);
+        let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let before = std::env::var_os(home);
+        std::env::set_var(home, &dir);
         let call = |m: &str, p: Value| -> Value {
             let line = json!({ "id": "x", "method": m, "params": p }).to_string();
             serde_json::from_str(&handle(&line).unwrap()).unwrap()
@@ -454,6 +456,10 @@ mod tests {
             json!({ "sessions": vec![json!({ "session": "x" }); 513] }),
         ] {
             assert_eq!(replies(&bad).unwrap_err().0, "invalid_request");
+        }
+        match before {
+            Some(value) => std::env::set_var(home, value),
+            None => std::env::remove_var(home),
         }
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -82,6 +82,7 @@ jobs:
     name: deck-server and the bench client (check, end tests of tasks, ${{ matrix.system }})
     if: github.event_name != 'push' || github.ref_name != 'stage'
     runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -116,7 +117,7 @@ jobs:
       - run: cargo test --locked -p deck-server --bin deck-server -- --test-threads=1
         working-directory: server
       - if: matrix.system == 'ubuntu-latest'
-        run: cargo check --manifest-path tools/sync-bench/client/Cargo.toml
+        run: cargo check --locked --manifest-path tools/sync-bench/client/Cargo.toml
 
   # Private names and addresses (#130). The list of names is a secret; forks do not get it.
   neutral:

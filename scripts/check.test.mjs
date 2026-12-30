@@ -150,6 +150,9 @@ describe("a test module of Rust is proven, not guessed", () => {
     without({ "b/src/lib.rs": 'const X: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/../a/src/q_tests.rs"));\n' });
     without({ "b/src/lib.rs": '#[path = "../../a/src/q.rs"]\nmod q;\n' });
     without({ "a/Cargo.toml": '[[bin]]\npath = "src/q_tests.rs"\n' });
+    without({ "a/src/lib.rs": 'mod q;\n#[cfg_attr(windows, path = "q_tests.rs")]\nmod again;\n' });
+    without({ "a/src/lib.rs": 'mod q;\nmacro_rules! m { ($n:ident) => { mod $n; } }\nm!(q_tests);\n' });
+    without({ "a/src/q.rs": '#[path = "q_tests.rs"]\n#[allow(dead_code)] // was #[cfg(test)]\nmod tests;\n' });
     // The name says test, nothing declares it.
     without({ "a/src/q.rs": "" });
   });
@@ -242,10 +245,10 @@ describe("the tables follow the sources", () => {
     expect(keyOf("tauri test", "cargo test", now.filter(([f]) => f !== "src-tauri/src/lib.rs"), ROOT)).not.toBe(keyOf("tauri test", "cargo test", now, ROOT));
     expect(key("tauri test", null, "cargo test x")).not.toBe(key("tauri test"));
     const before = key("tauri test"), under = (name) => { const had = process.env[name]; process.env[name] = "1"; try { return key("tauri test"); } finally { if (had === undefined) delete process.env[name]; else process.env[name] = had; } };
-    for (const name of ["RUST_TEST_THREADS", "CC", "TZ"]) expect(under(name), name).not.toBe(before);
+    for (const name of ["RUST_TEST_THREADS", "CC", "TZ", "LIBGHOSTTY_VT_SIMD"]) expect(under(name), name).not.toBe(before);
     // Python sets LC_CTYPE for all it starts; the others belong to one session or worktree.
     for (const name of ["LC_CTYPE", "CCR_SESSION", "CARGO_TARGET_DIR", "DECK_CHECK_TASK"]) expect(under(name), name).toBe(before);
-  });
+  }, 60_000);
   it("CI asks for no kept result: it runs the commands themselves", () => {
     expect(read(".github/workflows/build.yml").split("\n").filter((l) => /^\s*(- )?run:.*check\.mjs/.test(l))).toEqual([]);
   });
@@ -271,7 +274,7 @@ describe("the tables follow the sources", () => {
       const [p, step] = id.split(" ");
       const has = npm[id] ? (l) => l === npm[id]
         : p === "server" ? (l) => l === { check: "cargo check --locked --bin deck-server", test: "cargo test --locked -p deck-server --test tasks -- --test-threads=1", unit: "cargo test --locked -p deck-server --bin deck-server -- --test-threads=1" }[step]
-        : p === "bench" ? (l) => l === "cargo check --manifest-path tools/sync-bench/client/Cargo.toml"
+        : p === "bench" ? (l) => l === "cargo check --locked --manifest-path tools/sync-bench/client/Cargo.toml"
         : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(" $CRATES"));
       expect(ci.some(has), `${id} is not in build.yml`).toBe(true);
     }

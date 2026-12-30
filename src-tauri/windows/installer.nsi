@@ -397,7 +397,12 @@ Function PageLeaveReinstall
     ${Else}
       ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
       ReadRegStr $R1 SHCTX "${UNINSTKEY}" "UninstallString"
-      ${IfThen} $UpdateMode = 1 ${|} StrCpy $R1 "$R1 /UPDATE" ${|} ; append /UPDATE
+      ; Netrunner Deck: also when another version takes its place ($R0 1 or -1). Else the old uninstaller stops
+      ; the server before this setup has asked it whether it can (#160), and forgets what was installed.
+      ${If} $UpdateMode = 1
+      ${OrIf} $R0 <> 0
+        StrCpy $R1 "$R1 /UPDATE" ; append /UPDATE
+      ${EndIf}
       ${IfThen} $PassiveMode = 1 ${|} StrCpy $R1 "$R1 /P" ${|} ; append /P
       StrCpy $R1 "$R1 _?=$4" ; append uninstall directory
       ExecWait '$R1' $0
@@ -889,7 +894,7 @@ Section Install
       ${If} $R2 != 0
         ${IfNot} ${Silent}
         ${AndIf} $PassiveMode <> 1
-          MessageBox MB_OK|MB_ICONINFORMATION "The deck-server on this computer was not changed and goes on. It would lose messages that wait, open questions and running turns if it stopped now, or it did not say.$\r$\n$\r$\nLet the turns end, answer the questions, and let nobody write to its chats. Then run $\"${DECK_SERVER_DIR}\deck-server.exe$\" stop and start this setup again."
+          MessageBox MB_OK|MB_ICONINFORMATION "The deck-server on this computer was not changed and goes on. It would lose messages that wait, open questions and running turns if it stopped now, or it did not say.$\r$\n$\r$\nLet the turns end, answer the questions, and let nobody write to its chats. Then run & $\"${DECK_SERVER_DIR}\deck-server.exe$\" stop in PowerShell and start this setup again."
         ${EndIf}
         Goto deck_server_kept
       ${EndIf}

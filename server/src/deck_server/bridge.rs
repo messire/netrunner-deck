@@ -898,7 +898,11 @@ mod tests {
                 break;
             }
         }
-        assert!(bridge.channels().is_empty());
-        assert_eq!(bridge.out.load().channels, 0);
+        // Its last word is heard before its place is given up.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !(bridge.channels().is_empty() && bridge.out.load().channels == 0) {
+            assert!(std::time::Instant::now() < end, "channels stay");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 }

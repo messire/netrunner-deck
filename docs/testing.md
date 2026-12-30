@@ -20,7 +20,8 @@ the whole profile of its folder, or everything. Selection rules: `scripts/check/
 
 **The last line is the result**: `standard 3f2a90c1d4 PASSED, 2 of 5 reused, OPEN 1, 12.4 s`. The number is the id of the files as they are, committed or not. A pass
 is kept in the git folder for all worktrees, for the files that check rests on (its package and all that is built into it, manifests, lock files, tools, system): an edit
-elsewhere leaves it. Where that is not known for certain, the whole tree counts. The same check asked for twice at once runs once, and both get its outcome.
+elsewhere leaves it. Where that is not known for certain, the whole tree counts. The same check asked for twice at once runs once, and both get its outcome (not on macOS).
+What tests find on the machine itself is in no key: programs on PATH, the C compiler, what the sandbox may do here. After a change of these: `--again --reason`.
 `--again` runs anyway. Exit 0 PASSED, 1 FAILED,
 3 INCOMPLETE: something could not run here (no Zig, no Chrome, old `node_modules`), nothing changed, or the files changed meanwhile. INCOMPLETE is not a pass.
 

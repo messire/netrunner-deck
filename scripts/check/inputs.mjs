@@ -28,7 +28,7 @@ export function inputsOf(id) {
 }
 
 /** Settings of the compilers and of Node, time zone and language. Not what differs from one shell or session to the next: then no two would share a result. */
-const MATTERS = /^((CARGO|RUSTUP|RUSTC|RUST|RUSTDOC|PKG_CONFIG|ZIG|VITE|TAURI)_.*|RUSTC|RUSTFLAGS|ZIG|NODE_(ENV|PATH)|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS)(_.*)?|(LD_)?LIBRARY_PATH|LIB|INCLUDE|CPATH|C_INCLUDE_PATH|CHROME_PATH|TZ|LANG|LC_ALL|LC_MESSAGES)$/;
+const MATTERS = /^((CARGO|RUSTUP|RUSTC|RUST|RUSTDOC|PKG_CONFIG|ZIG|LIBGHOSTTY_VT|VITE|TAURI)_.*|RUSTC|RUSTFLAGS|RUSTDOCFLAGS|ZIG|NODE_(ENV|PATH)|(HOST_|TARGET_)?(CC|CXX|AR|CFLAGS|CXXFLAGS|CPPFLAGS|LDFLAGS)(_.*)?|(LD_)?LIBRARY_PATH|LIB|INCLUDE|CPATH|C_INCLUDE_PATH|CHROME_PATH|TZ|LANG|LC_ALL|LC_MESSAGES)$/;
 const said = new Map();
 /** What a program says in this folder: rustup takes another toolchain in each. */
 function version(cmd, args, cwd) {

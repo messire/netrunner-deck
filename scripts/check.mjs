@@ -108,7 +108,7 @@ export function commandOf(c, root) {
     const args = c.all ? ["run"] : related.length ? ["related", ...related, ...tests, "--run"] : ["run", ...tests];
     return { packages: true, steps: [vitest(args)], otherwise: c.all || !related.length ? undefined : [vitest(["run", ...READERS[0].tests])] };
   }
-  if (c.id === "bench check") return process.platform === "linux" ? { steps: [cargo(["check", "--manifest-path", "tools/sync-bench/client/Cargo.toml"], 20 * MIN, { compile: true })] } : { skip: "Linux only" };
+  if (c.id === "bench check") return process.platform === "linux" ? { steps: [cargo(["check", "--locked", "--manifest-path", "tools/sync-bench/client/Cargo.toml"], 20 * MIN, { compile: true })] } : { skip: "Linux only" };
   if (c.id.startsWith("server ") && !process.env.ZIG && !onPath("zig")) return { absent: "Zig 0.16 is not here: put it on PATH or set ZIG" };
   if (c.id === "server check") return { steps: [cargo(["check", "--locked", "--bin", "deck-server"], 40 * MIN, { cwd: "server", compile: true })] };
   if (c.id === "server test") {
@@ -217,7 +217,8 @@ async function main(argv) {
   }
   if (!["plan", "run"].includes(what) || !MODES.includes(mode) || rest.length || only("base", "again", "reason", ...(what === "plan" ? ["files"] : ["serial"])) || (opts.reason && !opts.again)) return usage("unknown arguments");
 
-  const common = resolve(root, git(["rev-parse", "--git-common-dir"]));
+  // One spelling for all worktrees: on Windows git says a long name where the folder was opened under its short one.
+  const common = realpathSync.native(resolve(root, git(["rev-parse", "--git-common-dir"])));
   // Written before the work: a run that is killed or hangs is in the journal too. A plan is no work.
   const journal = what === "run" ? begin(join(common, "deck-journal"), { mode, ...who, reason: opts.reason && clean(opts.reason), machine: machine() }) : null;
   const preparing = journal?.begin("prepare");
@@ -340,7 +341,7 @@ async function main(argv) {
   const names = (x) => results.filter((r) => r.result === x).map((r) => r.id).join(", ");
   if (names("FAILED")) console.log(`\nfailed: ${names("FAILED")}`);
   if (names("INCOMPLETE")) console.log(`\ncould not run: ${names("INCOMPLETE")}`);
-  console.log(`\n${mode} ${short} ${verdict}${why}, ${results.filter((r) => r.reused).length} of ${results.length} reused, OPEN ${plan.open.length}, ${secs(performance.now() - from)}${plan.note ? `, ${plan.note}` : ""}`);
+  console.log(`\n${mode} ${short} ${verdict}${why}, ${results.filter((r) => r.reused).length} of ${results.length} reused, OPEN ${plan.open.length}, ${secs(performance.now() - from)}${plan.note ? `, ${plan.note}` : ""}${base === mine ? "" : `, seen from ${base.slice(0, 10)} only`}`);
   return { PASSED: 0, FAILED: 1, INCOMPLETE: 3 }[verdict];
 }
 
