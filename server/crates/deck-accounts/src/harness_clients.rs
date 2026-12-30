@@ -33,10 +33,11 @@ use crate::harness_render::{
     owned_json, toml_key, MARK, SKILL_MARK, TOML_BEGIN, TOML_END, TOML_TOP_BEGIN, TOML_TOP_END,
 };
 use crate::harness_sync::{
-    check_rel, description, files_in, hash, mcp_public, mcp_with_private, mtime, read_json,
-    read_json_strict, read_text_strict, remove, remove_dir, tokens_in, tokens_out, write_file,
-    write_json, Content, Obj,
+    description, files_in, hash, mcp_public, mcp_with_private, mtime, read_json, read_json_strict,
+    read_text_strict, remove, remove_dir, tokens_in, tokens_out, write_file, write_json,
+    write_skill, Content, Obj,
 };
+use crate::replace::Access;
 
 pub const KINDS: &[&str] = &[
     "codex-instructions",
@@ -530,23 +531,7 @@ pub fn put(h: &Home, kind: &str, name: &str, content: Option<&Content>) -> crate
         let dir = top.join(name);
         return match content {
             None => remove_dir(&dir),
-            Some(Content::Files(files)) => {
-                if !files.contains_key("SKILL.md") {
-                    return Err("SKILL.md is missing".into());
-                }
-                for rel in files.keys() {
-                    check_rel(rel)?;
-                }
-                for old in files_in(&dir).keys() {
-                    if !files.contains_key(old) {
-                        remove(&dir.join(old))?;
-                    }
-                }
-                for (rel, b) in files {
-                    write_file(&dir.join(rel), b)?;
-                }
-                Ok(())
-            }
+            Some(Content::Files(files)) => write_skill(&dir, files),
             Some(_) => Err("a skill is a folder".into()),
         };
     }
@@ -572,7 +557,7 @@ pub fn put(h: &Home, kind: &str, name: &str, content: Option<&Content>) -> crate
         if !servers.is_empty() {
             m.insert("mcpServers".into(), Value::Object(servers));
         }
-        return write_json(&path, m);
+        return write_json(&path, m, Access::Kept);
     }
     if kind == "codex-mcp" {
         let path = h.codex_config();

@@ -46,11 +46,13 @@ pub mod machine;
 pub mod pack;
 pub mod proc;
 pub mod provider_accounts;
+mod replace;
 pub mod secrets;
 pub mod slots;
 pub mod transfer;
 pub mod uplink;
 pub use http::{Curl, Http, HttpRequest, HttpResponse};
+use replace::{replace_file, Access};
 
 // ---- Claude Code's OAuth client (as the installed CLI uses it) ---------------
 
@@ -264,35 +266,11 @@ pub(crate) fn read_json(path: &Path) -> Result<Option<Value>> {
     }
 }
 
-/// Writes JSON next to `path` and renames it over, readable by the owner only.
+/// Writes JSON in place of `path`; `private`: readable by the owner only.
 pub(crate) fn write_json(path: &Path, value: &Value, private: bool) -> Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
     let text = serde_json::to_string_pretty(value).map_err(|e| e.to_string())?;
-    let tmp = path.with_extension(format!("tmp-{}", std::process::id()));
-    {
-        use std::io::Write;
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
-        #[cfg(unix)]
-        if private {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        let _ = private;
-        let mut file = options
-            .open(&tmp)
-            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-        file.write_all(text.as_bytes())
-            .and_then(|_| file.sync_all())
-            .map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    }
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace {}: {e}", path.display())
-    })
+    let access = if private { Access::Owner } else { Access::Kept };
+    replace_file(path, text.as_bytes(), access)
 }
 
 /// Holds `path` locked until dropped, against other threads and against the
@@ -813,7 +791,8 @@ impl<H: Http> Accounts<H> {
             .filter(Value::is_object)
             .unwrap_or_else(|| json!({}));
         config["oauthAccount"] = slot.account().clone();
-        write_json(&self.paths.global_config, &config, false)
+        // The user's MCP servers are in it, with their keys.
+        write_json(&self.paths.global_config, &config, true)
     }
 
     /// The account (uuid) an access token signs in, from the profile

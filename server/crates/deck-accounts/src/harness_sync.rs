@@ -27,6 +27,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::replace::{replace_file, Access};
+
 const HOME_TOKEN: &str = "{{HOME}}";
 const REPO_TOKEN: &str = "{{REPO}}";
 
@@ -647,21 +649,31 @@ pub(crate) fn read_json_strict(path: &Path) -> crate::Result<Map<String, Value>>
 }
 
 pub(crate) fn write_file(path: &Path, bytes: &[u8]) -> crate::Result<()> {
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)
-            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-    }
-    let tmp = path.with_extension(format!("sync-{}", std::process::id()));
-    std::fs::write(&tmp, bytes).map_err(|e| format!("cannot write {}: {e}", tmp.display()))?;
-    std::fs::rename(&tmp, path).map_err(|e| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace {}: {e}", path.display())
-    })
+    replace_file(path, bytes, Access::Kept)
 }
 
-pub(crate) fn write_json(path: &Path, m: Map<String, Value>) -> crate::Result<()> {
+pub(crate) fn write_json(path: &Path, m: Map<String, Value>, access: Access) -> crate::Result<()> {
     let text = serde_json::to_string_pretty(&Value::Object(m)).map_err(|e| e.to_string())?;
-    write_file(path, format!("{text}\n").as_bytes())
+    replace_file(path, format!("{text}\n").as_bytes(), access)
+}
+
+/// Makes `dir` this skill: files it no longer has go away.
+pub(crate) fn write_skill(dir: &Path, files: &BTreeMap<String, Vec<u8>>) -> crate::Result<()> {
+    if !files.contains_key("SKILL.md") {
+        return Err("SKILL.md is missing".into());
+    }
+    for rel in files.keys() {
+        check_rel(rel)?;
+    }
+    for old in files_in(dir).keys() {
+        if !files.contains_key(old) {
+            remove(&dir.join(old))?;
+        }
+    }
+    for (rel, bytes) in files {
+        replace_file(&dir.join(rel), bytes, Access::KeptOrScript)?;
+    }
+    Ok(())
 }
 
 /// Files of an object must stay inside it.
@@ -711,24 +723,7 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
             let dir = ch.join("skills").join(name);
             match content {
                 None => remove_dir(&dir),
-                Some(Content::Files(files)) => {
-                    if !files.contains_key("SKILL.md") {
-                        return Err(format!("{id}: SKILL.md is missing"));
-                    }
-                    for rel in files.keys() {
-                        check_rel(rel)?;
-                    }
-                    // Files the skill no longer has go away with it.
-                    for old in files_in(&dir).keys() {
-                        if !files.contains_key(old) {
-                            remove(&dir.join(old))?;
-                        }
-                    }
-                    for (rel, bytes) in files {
-                        write_file(&dir.join(rel), bytes)?;
-                    }
-                    Ok(())
-                }
+                Some(Content::Files(files)) => write_skill(&dir, files),
                 Some(_) => Err("a skill is a folder".into()),
             }
         }
@@ -783,7 +778,7 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
                     m.insert("hooks".into(), Value::Object(hooks));
                 }
             }
-            write_json(&path, m)
+            write_json(&path, m, Access::Kept)
         }
         "mcp" => {
             let path = &sc.mcp;
@@ -806,7 +801,12 @@ pub fn put(scopes: &[Scope], id: &str, content: Option<&Content>) -> crate::Resu
                 Some(_) => return Err("an MCP server is JSON".into()),
             }
             m.insert("mcpServers".into(), Value::Object(servers));
-            write_json(path, m)
+            // The personal one holds the login's identity and the keys of the servers.
+            let access = match sc.key {
+                None => Access::Owner,
+                Some(_) => Access::Kept,
+            };
+            write_json(path, m, access)
         }
         _ => Err(format!("bad object kind {kind}")),
     }
@@ -1433,6 +1433,63 @@ mod tests {
         assert_eq!(changed_ms(&a), 0);
         call_in(&a, "put", &json!({"objects": {"skill/none": null}})).unwrap();
         assert!(changed_ms(&a) > 0);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_sync_leaves_the_rights_of_files_and_closes_the_one_with_keys() {
+        use std::os::unix::fs::PermissionsExt;
+        let a = places("rights");
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let set = |p: &Path, m: u32| {
+            std::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).unwrap()
+        };
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        let skill = a.claude_home.join("skills/review");
+        std::fs::create_dir_all(skill.join("scripts")).unwrap();
+        std::fs::write(skill.join("SKILL.md"), "old").unwrap();
+        std::fs::write(skill.join("scripts/run"), "echo old").unwrap();
+        set(&skill.join("scripts/run"), 0o755);
+        std::fs::write(a.claude_home.join("settings.json"), "{}").unwrap();
+        set(&a.claude_home.join("settings.json"), 0o640);
+        std::fs::write(&a.global_config, "{}").unwrap();
+        set(&a.global_config, 0o644);
+        let repo = a.home.join("app");
+        std::fs::create_dir_all(&repo).unwrap();
+        std::fs::write(repo.join(".mcp.json"), "{}").unwrap();
+        set(&repo.join(".mcp.json"), 0o644);
+        let files = json!({ "files": {
+            "SKILL.md": b64("new"), "scripts/run": b64("echo new"),
+            "scripts/new": b64("#!/bin/sh\n"), "scripts/data": b64("x"),
+        }});
+        call_in(
+            &a,
+            "put",
+            &json!({
+                "repos": [{ "key": "app", "root": repo }],
+                "objects": {
+                    "skill/review": files, "copilot-skill/review": files,
+                    "setting/model": { "json": "opus" },
+                    "mcp/gh": { "json": { "command": "gh" } },
+                    "@app:mcp/gh": { "json": { "command": "gh" } },
+                },
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            std::fs::read_to_string(skill.join("scripts/run")).unwrap(),
+            "echo new"
+        );
+        assert_eq!(mode(&skill.join("scripts/run")), 0o755);
+        for dir in [&skill, &a.home.join(".copilot/skills/review")] {
+            assert_eq!(mode(&dir.join("scripts/new")) & 0o100, 0o100);
+            assert_eq!(mode(&dir.join("scripts/data")) & 0o111, 0);
+        }
+        assert_eq!(mode(&a.claude_home.join("settings.json")), 0o640);
+        assert_eq!(mode(&a.global_config), 0o600);
+        assert_eq!(mode(&repo.join(".mcp.json")), 0o644);
+        // Nothing is left beside them.
+        assert_eq!(std::fs::read_dir(skill.join("scripts")).unwrap().count(), 3);
     }
 
     #[test]

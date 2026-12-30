@@ -582,6 +582,27 @@ fn another_accounts_tokens_written_live_go_to_their_own_slot() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn a_switch_leaves_the_login_and_the_global_config_to_the_owner_alone() {
+    use std::os::unix::fs::PermissionsExt;
+    let p = paths();
+    let fake = Fake::default();
+    let accounts = Accounts::new(p.clone(), &fake);
+    live_login(&p, "u1", "one@example.com", "a1");
+    accounts.list().unwrap();
+    live_login(&p, "u2", "two@example.com", "a2");
+    accounts.list().unwrap();
+    for path in [&p.credentials(), &p.global_config] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    accounts.switch(1).unwrap();
+    for path in [&p.credentials(), &p.global_config] {
+        let mode = std::fs::metadata(path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600, "{}", path.display());
+    }
+}
+
 #[test]
 fn a_slot_holding_another_accounts_login_is_not_switched_to() {
     let p = paths();
