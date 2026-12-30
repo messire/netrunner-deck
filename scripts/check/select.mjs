@@ -27,6 +27,7 @@ export const READERS = [
   { files: /^server\/crates\/deck-constructs\/src\/(spec|release)\.rs$|^scripts\/(bot-contract|older-version)\.mjs$/, tests: ["src/updates.test.ts"] },
   { files: /^plugins\/slack-tasks\/(bridge|reply)\.mjs$/, tests: ["plugins/slack-tasks/bridge.test.mjs"] },
   { files: /^scripts\/visual\/(scenarios|behaviour)\.mjs$|^\.github\/workflows\/build\.yml$|^(src|plugins)\/.*\.test\.(ts|mjs)$|^(server\/(src|crates)|src-tauri|tools)\/.*\.rs$|(^|\/)Cargo\.toml$/, tests: ["scripts/check.test.mjs"], slow: true },
+  { files: /^docs\/testing\.md$/, tests: ["scripts/check.test.mjs"] },
   { files: /^plugins\/slack-/, tests: ["plugins/slack-tasks/bridge.test.mjs"], slow: true },
 ];
 /** The tests of the choice, and of the runs. */

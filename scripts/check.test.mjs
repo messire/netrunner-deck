@@ -221,7 +221,7 @@ describe("the tables follow the sources", () => {
     expect(seen).toBeGreaterThan(50);
     // Prose is left out for vitest unless a test names it; everything else is in.
     for (const t of tests.filter((x) => !x.startsWith("scripts/") && /node:fs|node:child_process|import\.meta\.glob|\?raw/.test(read(x)))) for (const [f] of read(t).replace(/^\s*(\/\/|\/?\*).*$/gm, "").matchAll(/[\w./-]+\.md\b/g)) for (const x of [f.replace(/^(\.\.?\/)+/, ""), posix.join(posix.dirname(t), f)]) if (files.includes(x)) needs("ui", x, `named in ${t}`);
-    for (const f of ["src/api.ts", "server/crates/deck-agent/src/pages.rs", "scripts/visual/scenarios.mjs", ".gitignore", "docs/constructs.md"]) needs("ui", f, "read by a test");
+    for (const f of ["src/api.ts", "server/crates/deck-agent/src/pages.rs", "scripts/visual/scenarios.mjs", ".gitignore", "docs/constructs.md", "docs/testing.md"]) needs("ui", f, "read by a test");
     for (const id of ["version", "neutral test", "visual"]) needs(id, "README.md", "nothing is known of it");
   });
   it("typecheck: all that the compiler opens, and a change of it brings the check", () => {
@@ -253,7 +253,7 @@ describe("the tables follow the sources", () => {
     expect(read(".github/workflows/build.yml").split("\n").filter((l) => /^\s*(- )?run:.*check\.mjs/.test(l))).toEqual([]);
   });
   it("this test runs when what it reads changes", () => {
-    for (const f of ["scripts/visual/scenarios.mjs", "scripts/visual/behaviour.mjs", ".github/workflows/build.yml", "src/tree.test.ts", "plugins/slack-tasks/tasks.test.mjs", "server/crates/deck-agent/src/pages.rs", "src-tauri/src/lib.rs", "tools/sync-bench/client/Cargo.toml"]) {
+    for (const f of ["scripts/visual/scenarios.mjs", "scripts/visual/behaviour.mjs", ".github/workflows/build.yml", "src/tree.test.ts", "plugins/slack-tasks/tasks.test.mjs", "server/crates/deck-agent/src/pages.rs", "src-tauri/src/lib.rs", "tools/sync-bench/client/Cargo.toml", "docs/testing.md"]) {
       const { ui } = plan("standard", f);
       expect(ui.all || ui.tests.includes("scripts/check.test.mjs"), f).toBe(true);
     }
