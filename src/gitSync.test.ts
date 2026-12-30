@@ -26,6 +26,13 @@ it("a closed repository and a node that left are gone", () => {
   expect(syncAt(t, "a", "/home/me/notes")?.behind).toBe(2);
   expect([...t.keys()]).toEqual(["a"]);
 });
+it("two folders that differ by letter case alone keep their own counts, in whatever order they come", () => {
+  const answer = { "/work/App": at(1), "/work/app": at(5) };
+  for (const part of [answer, Object.fromEntries(Object.entries(answer).reverse())]) {
+    const t = syncAfter(NONE, new Map([["a", part]]));
+    expect([syncAt(t, "a", "/work/App")?.behind, syncAt(t, "a", "/work/app")?.behind]).toEqual([1, 5]);
+  }
+});
 it("a Windows path is found however it is written", () => {
   const t = syncAfter(NONE, new Map([["a", { "\\\\?\\C:\\Temp\\Atlas": at(3) }]]));
   for (const p of ["C:\\Temp\\Atlas", "C:/Temp/Atlas/", "c:\\temp\\\\atlas", "\\\\?\\C:\\Temp\\Atlas"]) expect(syncAt(t, "a", p)?.behind).toBe(3);

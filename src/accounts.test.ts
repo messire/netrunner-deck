@@ -5,7 +5,7 @@ import type { AccountList } from "./api";
 const list = (...emails: string[]): AccountList => ({ managed: true, activeAccountNumber: 1, accounts: emails.map((email, i) => ({ number: i + 1, email, active: i === 0 }) as AccountList["accounts"][number]) });
 const A = list("ann@example.com", "bob@example.com"), B = list("eve@example.com");
 
-/** What App keeps, and the server on screen; `later` is an answer that comes when it is called. */
+/** What is kept, and the server on screen; `later` is an answer that comes when it is called. */
 const scene = () => {
   let kept: KeptAccounts | undefined, on: string | null = "a";
   return {
