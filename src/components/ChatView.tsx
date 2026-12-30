@@ -240,6 +240,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     },
   };
   const [error, setError] = createSignal<string | null>(null);
+  /** The chat an action began in is still the one shown: only then its late end is said here. */
+  const onScreen = (pane: string) => !disposed && pane === p.paneId;
+  const failIn = (pane: string, why: string) => { if (onScreen(pane)) setError(why); };
   /** Why the history could not be read; gone with the next read that succeeds. */
   const [readError, setReadError] = createSignal<string | null>(null);
   // Sent, not in the transcript yet: shown at once, dimmed, with where it is.
@@ -334,7 +337,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   /** What is being done with a run, and why the last action on it failed; by the run, so every report of it shows it. */
   const [runBusy, setRunBusy] = createSignal<Readonly<Record<string, RunDoing>>>({});
   const [runError, setRunError] = createSignal<RunFailures>({});
-  const [stopAsk, setStopAsk] = createSignal<{ event: string; title: string } | null>(null);
+  const [stopAsk, setStopAsk] = createSignal<{ pane: string; event: string; title: string } | null>(null);
   const onRun = async (event: string, doing: RunDoing, work: () => Promise<void>) => {
     const run = report(event)?.run;
     if (!run || runBusy()[run]) return;
@@ -345,14 +348,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     p.onRunsChanged?.();
     setRunBusy(({ [run]: _, ...rest }) => rest);
   };
-  const closeRun = async (event: string, stop = false) => {
+  const closeRun = async (pane: string, event: string, stop = false) => {
     let working: string | null = null;
+    const title = report(event)?.title ?? "";
     await onRun(event, "closing", async () => {
-      const r = await api.runClose(p.paneId, event, stop);
-      if (r.state === "working") working = r.title ?? report(event)?.title ?? "";
+      const r = await api.runClose(pane, event, stop);
+      if (r.state === "working") working = r.title ?? title;
     });
-    if (working !== null && !disposed) setStopAsk({ event, title: working });
+    if (working !== null && onScreen(pane)) setStopAsk({ pane, event, title: working });
   };
+  /** The chat came on screen in place of another. (The prop itself is told again at every refresh of the tree.) */
+  const cameTo = createMemo(() => p.paneId);
+  createEffect(on(cameTo, () => setStopAsk(null), { defer: true }));
   const restoreRun = (event: string) => onRun(event, "restoring", async () => {
     const pane = p.paneId;
     p.onRestoring?.(serverOf(pane), true);
@@ -449,7 +456,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       <RunActs report={r()} name={named() ? r().title : undefined} busy={runBusy()[r().run]} error={runError()[r().run]?.why} on={{
         onReply: () => startReply(event, words !== undefined ? withoutMarks(words) : (told(r().text ?? "").text.trim() || wording.comms.report[r().type]), words !== undefined),
         onOpen: () => { const id = r().pane_id; if (id) p.onOpenRun?.(id); },
-        onClose: () => void closeRun(event),
+        onClose: () => void closeRun(p.paneId, event),
         onRestore: () => void restoreRun(event),
       }} />
     )}</Show>
@@ -724,7 +731,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     const session = cur.id || p.sessionId;
     let was: { text: string; reply?: ReplyHead } = it;
     // (Its quote and its files may stand in what was left out.)
-    if (hasMarks(it.text)) try { was = { reply: it.reply, ...readUser(await wholeText(it.text, parts.text)) }; } catch (e) { setError(String(e)); return; }
+    if (hasMarks(it.text)) try { was = { reply: it.reply, ...readUser(await wholeText(it.text, parts.text)) }; } catch (e) { failIn(pane, String(e)); return; }
     if (disposed || pane !== p.paneId || replySending()) return;
     // Files put to the edit that is left now are not this one's.
     if (editing()) setAttachments((m) => ({ ...m, [p.paneId]: (m[p.paneId] ?? []).filter((a) => a.held) }));
@@ -806,15 +813,17 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
       return;
     }
     typing = true;
+    const pane = p.paneId;
     try {
-      if (text) await api.sendText(p.paneId, text);
-      await api.sendKeys(p.paneId, ["enter"]);
+      if (text) await api.sendText(pane, text);
+      await api.sendKeys(pane, ["enter"]);
+      if (!onScreen(pane)) { drafts.delete(pane); return; }
       lastSent = text;
       setHint((h) => ({ ...h, suggestion: "" }));
       setDraft(""); setPasted([]); histAt = -1; histDraft = "";
       setTimeout(readHint, 600); setTimeout(readHint, 2000);
       input.style.height = "";
-    } catch (e) { setError(String(e)); }
+    } catch (e) { failIn(pane, String(e)); }
     finally { typing = false; }
   };
   // The agent's input holds the images as `[Image #N]` placeholders; one
@@ -823,7 +832,8 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const dropLastImage = () => {
     if (!pasted().length) return;
     if (headless()) { setPasted((l) => l.slice(0, -1)); return; }
-    api.sendKeys(p.paneId, ["backspace"]).then(() => setPasted((l) => l.slice(0, -1)), (err) => setError(String(err)));
+    const pane = p.paneId;
+    api.sendKeys(pane, ["backspace"]).then(() => changePasted(pane, (l) => l.slice(0, -1)), (err) => failIn(pane, String(err)));
   };
   // ↑/↓ walk the session's own prompts (newest first) when the caret is on the
   // first/last line of the draft, like the CLI's history; the unsent draft is
@@ -906,6 +916,17 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     queueMicrotask(grow);
   }));
   onCleanup(() => keep(draftPane));
+  /** The images of `pane`'s next message; when another chat came on screen meanwhile, those its draft keeps. */
+  const changePasted = (pane: string, f: (l: string[]) => string[]) => {
+    if (onScreen(pane)) { setPasted(f); return; }
+    const d = drafts.get(pane) ?? { text: "", pasted: [] };
+    drafts.set(pane, { ...d, pasted: f(d.pasted) });
+  };
+  const addImage = (pane: string, file: File) => {
+    const reader = new FileReader();
+    reader.onload = () => changePasted(pane, (l) => l.concat(String(reader.result)));
+    reader.readAsDataURL(file);
+  };
   // Any file (attach button, drop, or a file copied in Explorer and pasted)
   // goes up to the pane's server at once; the message names where it was saved.
   const files = createMemo(() => (attachments()[p.paneId] ?? []).filter((a) => !a.held));
@@ -929,11 +950,7 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // Images become pasted images (sent inline, as before); everything else is attached as a file.
   const takeFiles = (list: File[]) => {
     const images = headless() ? list.filter((f) => IMAGE_TYPES.includes(f.type)) : [];
-    for (const f of images) {
-      const reader = new FileReader();
-      reader.onload = () => setPasted((l) => l.concat(String(reader.result)));
-      reader.readAsDataURL(f);
-    }
+    for (const f of images) addImage(p.paneId, f);
     addFiles(list.filter((f) => !images.includes(f)));
   };
   let picker!: HTMLInputElement;
@@ -949,13 +966,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
     if (!files.length) return;
     if (e.clipboardData?.getData("text/plain")) return; // text wins; the image is a preview of it
     e.preventDefault();
-    const file = files[0];
-    const keep = (): Promise<unknown> => (headless() ? Promise.resolve() : api.sendKeys(p.paneId, [IMAGE_PASTE_KEY]));
-    keep().then(() => {
-      const reader = new FileReader();
-      reader.onload = () => setPasted((l) => l.concat(String(reader.result)));
-      reader.readAsDataURL(file);
-    }, (err) => setError(String(err)));
+    const file = files[0], pane = p.paneId;
+    const keep = (): Promise<unknown> => (headless() ? Promise.resolve() : api.sendKeys(pane, [IMAGE_PASTE_KEY]));
+    keep().then(() => addImage(pane, file), (err) => failIn(pane, String(err)));
   };
   // A new session in the same terminal starts with an empty agent input; a tab switch keeps the pane's own (see `keep`).
   // Props re-notify on every tree refresh with the same values, so compare: only a real session change clears.
@@ -982,7 +995,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   // A numbered menu the CLI is showing (permission prompt, AskUserQuestion…),
   // drawn as a card; a click moves the CLI's cursor with arrow keys and Enter.
   const [menu, setMenu] = createSignal<CliMenu | null>(null);
-  const [choosing, setChoosing] = createSignal(false);
+  /** The chats a choice is on its way in. */
+  const [choices, setChoices] = createSignal<ReadonlySet<string>>(new Set());
+  const choosing = () => choices().has(p.paneId);
   const readHint = debounceTrailing(() => {
     if (headless()) return; // no terminal to read
     const id = p.paneId;
@@ -996,15 +1011,18 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const choose = async (index: number) => {
     const m = menu();
     if (!m || choosing()) return;
-    setChoosing(true);
+    const pane = p.paneId;
+    setChoices((s) => new Set(s).add(pane));
     try {
       const d = index - m.current;
       const keys = Array.from({ length: Math.abs(d) }, () => (d > 0 ? "down" : "up"));
-      if (keys.length) await api.sendKeys(p.paneId, keys);
-      await api.sendKeys(p.paneId, ["enter"]);
-      setMenu(null);
-    } catch (e) { setError(String(e)); } finally { setChoosing(false); readHint(); }
+      if (keys.length) await api.sendKeys(pane, keys);
+      await api.sendKeys(pane, ["enter"]);
+      if (onScreen(pane)) setMenu(null);
+    } catch (e) { failIn(pane, String(e)); } finally { setChoices((s) => { const n = new Set(s); n.delete(pane); return n; }); readHint(); }
   };
+  // (Its options would go to the chat shown now.)
+  createEffect(on(cameTo, () => setMenu(null), { defer: true }));
   createEffect(on(() => [p.outputTick, p.paneId, status()], () => { if (status() !== "blocked") setMenu(null); readHint(); }));
   onCleanup(() => readHint.cancel());
   // What was just sent must not come back as a "suggestion" from a stale screen read.
@@ -1012,16 +1030,16 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const ghost = () => { const g = (!draft() && hint().suggestion) || ""; return g && g !== lastSent ? g : ""; };
   // Permission mode from the CLI's status line; the chip in the header cycles it (Shift+Tab in the CLI).
   const mode = createMemo(() => cliMode(hint().status));
-  const cycleMode = () => api.sendKeys(p.paneId, ["shift+tab"]).then(() => setTimeout(readHint, 400), (e) => setError(String(e)));
+  const cycleMode = () => { const pane = p.paneId; return api.sendKeys(pane, ["shift+tab"]).then(() => setTimeout(readHint, 400), (e) => failIn(pane, String(e))); };
   // Headless: the session's own mode and model, changed through `deck.agent.set`.
   const why = (e: unknown) => (e instanceof NotConfirmed ? wording.comms.unsure : reasonOf(e));
-  const setAgent = (params: Record<string, unknown>) => api.command(p.paneId, "set", params).catch((e) => setError(why(e)));
+  const setAgent = (params: Record<string, unknown>) => { const pane = p.paneId; return api.command(pane, "set", params).catch((e) => failIn(pane, why(e))); };
   const agentMode = () => live()?.permissionMode ?? "default";
   const [modelMenu, setModelMenu] = createSignal(false);
   const [modeMenu, setModeMenu] = createSignal(false);
   const interrupt = async () => {
     const wasWorking = status() !== "idle", pane = p.paneId;
-    try { await api.command(pane, "interrupt"); } catch (e) { setError(why(e)); return; }
+    try { await api.command(pane, "interrupt"); } catch (e) { failIn(pane, why(e)); return; }
     // Like Claude Code: the message the stopped turn answered goes back to
     // the input, to be added to and sent again in its place.
     if (pane !== p.paneId || !wasWorking || editing() || replyTo() || draft().trim()) return;
@@ -1035,14 +1053,15 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   };
   /** The answer to a question of this session, or of one of its workers; true: it has one, given here or elsewhere. */
   const answer = async (paneId: string, requestId: string, response: Record<string, unknown>, then?: "acceptEdits"): Promise<boolean> => {
+    const shownIn = p.paneId;
     try {
       await api.command(paneId, "respond", { request_id: requestId, response });
     } catch (e) {
       if (/already_answered|is not open/.test(String(e))) return true;
-      setError(why(e));
+      failIn(shownIn, why(e));
       return false;
     }
-    if (then) await api.command(paneId, "set", { permission_mode: then }).catch((e) => setError(why(e)));
+    if (then) await api.command(paneId, "set", { permission_mode: then }).catch((e) => failIn(shownIn, why(e)));
     return true;
   };
   /** Why the questions of a chat cannot be answered now. */
@@ -1090,7 +1109,9 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
   const takeGhost = () => { const g = ghost(); if (!g) return false; setDraft(g); queueMicrotask(grow); return true; };
 
   // Sub-agents (and background shells) of the session, for the AGENTS panel.
-  const agents = createMemo(() => subAgents(chat().items, chat().taskNotes, live()?.tasks));
+  // (The tasks apart: the record is another one at every piece of an answer.)
+  const tasks = createMemo(() => live()?.tasks);
+  const agents = createMemo(() => subAgents(chat().items, chat().taskNotes, tasks()));
   // DAEMONS on the chat's right: shown or hidden per run (dock.ts); the window's right side asks how much room it takes.
   const agentsOpen = () => daemonsOpen(p.paneId);
   createEffect(() => setDaemonsWidth(agentsOpen() && agents().length ? Math.min(340, window.innerWidth * 0.38) : 0));
@@ -1317,12 +1338,12 @@ export default function ChatView(p: { paneId: string; sessionId: string; tree?: 
         </Show>
       </div>
       <Reveal as="window" when={stopAsk()}>{(a) => {
-        const { event, title } = a();
+        const { pane, event, title } = a();
         let keep: HTMLButtonElement | undefined;
         return (
           <Dialog onClose={() => setStopAsk(null)} label={wording.comms.stopTitle} title={wording.comms.stopTitle} initialFocus={() => keep}
             actions={<><Button ref={keep} onClick={() => setStopAsk(null)}>{lexicon.verbs.cancel}</Button>
-              <Button variant="danger" onClick={() => { setStopAsk(null); void closeRun(event, true); }}>{wording.comms.stopConfirm}</Button></>}>
+              <Button variant="danger" onClick={() => { setStopAsk(null); void closeRun(pane, event, true); }}>{wording.comms.stopConfirm}</Button></>}>
             <div class="wiz-desc">{wording.comms.stopText(title)}</div>
           </Dialog>
         );

@@ -1526,6 +1526,124 @@ for (const [name, text] of [["ordinary", PLAIN], ["hostile", HOSTILE]]) await ru
   check("markdown in LOADOUT: nothing of a file leaves its block", isHeld(h, at), JSON.stringify(h));
 });
 
+// One chat component serves every tab: what ends late belongs to the chat it began in (#192).
+/** Page-side: the calls `hold` names wait for `window.__free(value | Error)`; every key and text sent is noted. */
+const holding = (hold, more = "") => inPlace(`(() => {
+  const held = [], sent = window.__keys = [], hold = ${hold};
+  window.__held = held; window.__hold = true;
+  window.__free = (v) => { const h = held.shift(); if (v instanceof Error) h.fail(v); else h.done(v); };
+  ${more}
+  return (cmd, args) => {
+    if (/send_(keys|text)$/.test(cmd)) sent.push([args.paneId, ...(args.keys ?? [args.text])].join(" "));
+    if (window.__hold && hold(cmd, args)) return new Promise((done, fail) => held.push({ cmd, args, done, fail }));
+    return typeof other === "function" ? other(cmd, args) : undefined;
+  };
+})()`);
+const free = async (t, js) => { await t.page.evaluate(js); await t.settle(); };
+/** Two Claude CLIs of the user's Herdr, both with a menu open. */
+const CLIS = `
+  const pane = (n) => ({ pane_id: "w1:p" + n, terminal_id: "t" + n, workspace_id: "w1", tab_id: "w1:t" + n, focused: n === 1, cwd: "/work", agent: "claude", agent_status: "blocked", agent_session: { kind: "id", value: "cli-" + n } });
+  const tree = { workspaces: [{ workspace_id: "w1", number: 1, label: "one", focused: true, pane_count: 2, tab_count: 2, active_tab_id: "w1:t1", agent_status: "blocked" }],
+    tabs: [1, 2].map((n) => ({ tab_id: "w1:t" + n, workspace_id: "w1", number: n, label: "cli " + n, focused: n === 1, pane_count: 1, agent_status: "blocked" })), panes: [1, 2].map(pane), agents: [1, 2].map(pane) };
+  window.__deckPaneRead = (id) => ({ text: ["Go on with " + id + "?", "❯ 1. Yes", "  2. No", "", "Enter to select · ↑/↓ to navigate · Esc to cancel"].join("\\n"), revision: 1 });
+  const other = (cmd, args) => (cmd === "herdr_tree" && args.server === "herdr" ? tree : undefined);`;
+const toTab = async (t, name) => { await t.page.evaluate((n) => [...document.querySelectorAll(".tabs .tab")].find((e) => e.innerText.toUpperCase().includes(n)).click(), name); await t.settle(1200); };
+const errorsIn = (t) => t.page.evaluate(() => [...document.querySelectorAll(".chat-log .chat-note.err")].map((e) => e.innerText).join("|"));
+const pasteImage = (t) => t.page.evaluate((sel) => {
+  const data = new DataTransfer(); data.items.add(new File([Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0))], "a.png", { type: "image/png" }));
+  document.querySelector(sel).dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+}, INPUT);
+
+const KEYS = '(cmd) => cmd === "herdr_pane_send_keys"';
+await run("late-choice", { storage: TERM, init: holding(KEYS, CLIS) }, async (t) => {
+  await t.settle(1500);
+  const options = ".chat-menu .cm-opt, .chat-menu [class*=cm-opt]", keys = () => t.page.evaluate(() => window.__keys.join("|"));
+  check("late: the CLI's menu is a card", (await t.page.locator(".chat-menu").innerText()).includes("Go on with w1:p1?"));
+  await t.page.locator(options).nth(1).click(); await t.settle();
+  await toTab(t, "CLI 2");
+  await t.page.evaluate(() => { window.__hold = false; });
+  await free(t, () => window.__free(null));
+  check("late: the arrows and Enter of one choice go to one chat", (await keys()) === "w1:p1 down|w1:p1 enter", await keys());
+  check("... and the other chat's own menu stays", (await t.page.locator(".chat-menu").innerText()).includes("Go on with w1:p2?"));
+});
+
+await run("late-cli-paste", { storage: TERM, init: holding(KEYS, CLIS) }, async (t) => {
+  await t.settle(1500);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "CLI 2");
+  await free(t, () => window.__free(null));
+  const inB = await t.live(".chat-pending .thumb");
+  await toTab(t, "CLI 1");
+  check("late: an image pasted into a chat that was left stands in its draft, not in the next chat", inB === 0 && (await t.live(".chat-pending .thumb")) === 1, `${inB}`);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "CLI 2");
+  await free(t, () => window.__free(new Error("pipe one is closed")));
+  check("late: a failure is not said in the next chat", (await errorsIn(t)) === "", await errorsIn(t));
+});
+
+await run("late-cli-send", { storage: TERM, init: holding('(cmd) => cmd === "herdr_pane_send_text"', CLIS) }, async (t) => {
+  await t.settle(1500);
+  await typeIn(t, "for one"); await t.page.keyboard.press("Enter"); await t.settle();
+  await toTab(t, "CLI 2"); await typeIn(t, "for two");
+  await free(t, () => window.__free(null));
+  const keys = await t.page.evaluate(() => window.__keys.join("|"));
+  check("late: a sent text and its Enter go to one chat, the next chat's draft stays", keys === "w1:p1 for one|w1:p1 enter" && (await t.page.inputValue(INPUT)) === "for two", keys);
+  await toTab(t, "CLI 1");
+  check("... and the sent words are gone from its input", (await t.page.inputValue(INPUT)) === "");
+});
+
+await run("late-headless", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=1", init: holding('(cmd, a) => cmd === "node_command" && a.method === "set"', `
+  const Real = FileReader, late = window.__late = [];
+  window.FileReader = class extends Real { readAsDataURL(f) { late.push(() => super.readAsDataURL(f)); } };`) }, async (t) => {
+  await t.settle(1500);
+  await pasteImage(t); await t.settle();
+  await toTab(t, "API");
+  await t.page.evaluate(() => window.__late.shift()()); await t.page.waitForTimeout(300); await t.settle();
+  const inB = await t.live(".chat-pending .thumb");
+  await toTab(t, "LEAD");
+  check("late, headless: an image read after the chat was left stands in its draft only", inB === 0 && (await t.live(".chat-pending .thumb")) === 1, `${inB}`);
+  await t.page.click('.term.chat .th button:has-text("MANUAL")'); await t.settle();
+  await t.page.locator(".mode-pop .slash-it").nth(1).click(); await t.settle();
+  await toTab(t, "API");
+  const held = await t.page.evaluate(() => window.__held.length);
+  await free(t, () => window.__free(new Error("refused for lead")));
+  check("late, headless: a refused mode is not said in the next chat", held === 1 && (await errorsIn(t)) === "", `${held} ${await errorsIn(t)}`);
+});
+
+await run("late-stop", { storage: { "deck.selectedPane": "deck-server/try|w1:p3" }, query: "?orchestra=reports", init: holding('(cmd, a) => cmd === "agent_call" && a.method === "run_close"') }, async (t) => {
+  await t.settle(1500);
+  const close = '.run-acts button:text-is("CLOSE RUN")', ask = ".dlgbox", tabs = await t.page.locator(".tabs .tab:not(.add)").allInnerTexts();
+  const lead = await t.page.locator(".tabs .tab.on, .tabs .tab.sel, .tabs .tab[aria-selected=true]").first().innerText();
+  const next = tabs.find((x) => x !== lead).toUpperCase();
+  await t.page.locator(close).first().click(); await t.settle();
+  await toTab(t, next);
+  await free(t, () => window.__free({ state: "working", title: "a run" }));
+  check("late: the question to stop a run is not asked in another chat", (await t.live(ask)) === 0);
+  await toTab(t, lead.toUpperCase());
+  await t.page.locator(close).first().click(); await t.settle();
+  await free(t, () => window.__free({ state: "working", title: "a run" }));
+  const asked = await t.live(ask);
+  await toTab(t, next);
+  check("late: an open question to stop a run closes with its chat", asked === 1 && (await t.live(ask)) === 0, `${asked}`);
+});
+
+await run("daemons-while-writing", { storage: CHAT, init: { content: `{
+  const values = Object.values; window.__joined = 0;
+  Object.values = (o) => { if (o && o["task-1"]?.toolUseId === "call-1") window.__joined++; return values(o); };
+}` } }, async (t) => {
+  await t.settle(5000);
+  const joined = () => t.page.evaluate(() => window.__joined);
+  await t.page.evaluate(() => window.__deckSay({ type: "system", subtype: "task_started", task_id: "task-1", tool_use_id: "call-1", description: "look around", subagent_type: "Explore" }));
+  await t.settle();
+  const once = await joined();
+  await t.page.evaluate(() => { for (const text of "one two three four five six".split(" ")) window.__deckSay({ type: "stream_event", event: { type: "content_block_delta", delta: { type: "text_delta", text } } }); });
+  await t.settle();
+  const after = await joined();
+  await t.page.evaluate(() => window.__deckSay({ type: "system", subtype: "task_progress", task_id: "task-1", last_tool_name: "Read" }));
+  await t.settle();
+  check("DAEMONS: made anew when a task moves, not at every piece of an answer", once > 0 && after === once && (await joined()) > after, JSON.stringify([once, after, await joined()]));
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

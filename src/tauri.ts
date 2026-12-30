@@ -302,6 +302,8 @@ const fake = (() => {
     session: (pane) => (scene ? `fake-${pane}` : null),
   });
   const agentEmit = (msg: Record<string, unknown>) => nodeScene.say(msg);
+  // Test hook: `window.__deckSay(message)` is one more message of the talking chat's stream.
+  (window as any).__deckSay = agentEmit;
   (window as any).__deckSession = (id: string) => agentEmit({ type: "system", subtype: "init", session_id: id, model: "claude-opus-5-5", permissionMode: "default" });
   const history = historyScene(q.get("history"), "fake-session", (len) => emit("deck://transcript", { session_id: "fake-session", len }));
   const agentAsk = (id: string, tool: string, input: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
