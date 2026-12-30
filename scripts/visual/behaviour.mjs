@@ -679,6 +679,65 @@ const openOptics = async (t, label = "OPTICS") => {
   await t.page.click(`.prefs .pnav a:has-text("${label}")`); await t.settle();
 };
 
+// PANE SWITCH (#190): from the switch on nothing of the pane before is shown, whatever still comes of it. Each read waits for `__read(pane, answer)`.
+const heldReads = () => {
+  window.__reads = [];
+  window.__deckAnswer = (cmd, a) => (cmd === "herdr_pane_read" ? new Promise((ok, no) => window.__reads.push({ pane: a.paneId, ok, no })) : undefined);
+  window.__read = (pane, text) => { for (const r of window.__reads.filter((x) => x.pane === pane)) { window.__reads.splice(window.__reads.indexOf(r), 1); if (text === null) r.no(new Error(`no answer of ${pane}`)); else r.ok({ read: { text, revision: 0 } }); } };
+  window.__box = (words, typed) => `● ${words}\n\n${"─".repeat(40)}\n❯ ${typed}\n${"─".repeat(40)}`;
+};
+await run("terminal-pane-switch", { storage: TERM, init: heldReads }, async (t) => {
+  const A = "w1:p1", B = "w1:p2";
+  const answer = async (pane, text, ms = 400) => { await t.page.evaluate(([p, x]) => window.__read(p, x), [pane, text]); await t.settle(ms); };
+  const box = (words, typed) => t.page.evaluate(([w, x]) => window.__box(w, x), [words, typed]);
+  const shows = () => t.page.evaluate(() => {
+    const text = (sel) => { const b = document.querySelector(sel).xterm.buffer.active; return Array.from({ length: b.length }, (_, i) => b.getLine(i).translateToString(true)).join("\n").trim(); };
+    return { chat: text(".xterm-host"), input: text(".xterm-input"), head: document.querySelector(".term .th .right").textContent, asked: window.__reads.map((r) => r.pane), frames: document.querySelectorAll(".xterm-host .dlg").length };
+  });
+  const tab = async (name, ms = 100) => { await t.page.click(`.tabs .tab:has-text("${name}")`); await t.settle(ms); };
+  await answer(A, await box("words of the first", "typed one"));
+  const first = await shows();
+  check("pane switch: the first pane is there", /words of the first/.test(first.chat) && /typed one/.test(first.input), JSON.stringify(first));
+  await t.page.click(".xterm-host"); await t.settle(3000);
+  const caret = await t.focusedIn(".xterm-input");
+  const waits = (await shows()).asked;
+  await tab("tests");
+  const at = await shows();
+  check("pane switch: at once neither text nor input line of the first", !at.chat && !at.input && !at.frames, JSON.stringify(at));
+  check("pane switch: the second is read without waiting for the first", waits.includes(A) && at.asked.includes(B), JSON.stringify([waits, at.asked]));
+  await answer(A, await box("late words", "late line"));
+  const late = await shows();
+  check("pane switch: a late answer of the first shows nothing", !late.chat && !late.input, JSON.stringify(late));
+  await answer(B, null);
+  const failed = await shows();
+  check("pane switch: the second failed: its reason, not the first's screen", /no answer of w1:p2/.test(failed.head) && !failed.chat && !failed.input, JSON.stringify(failed));
+  await t.settle(10500);
+  await answer(B, await box("words of the second", "typed two"));
+  const second = await shows();
+  check("pane switch: then the second's own", /words of the second/.test(second.chat) && /typed two/.test(second.input) && !/no answer/.test(second.head), JSON.stringify(second));
+
+  // The switch comes while xterm still writes what was read.
+  await t.settle(10500);
+  const back = await t.page.evaluate(async ([p, x]) => {
+    const held = window.__reads.some((r) => r.pane === p);
+    window.__read(p, x);
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+    [...document.querySelectorAll(".tabs .tab")].find((e) => /main/i.test(e.textContent)).click();
+    return held && window.__reads.map((r) => r.pane);
+  }, [B, await box("written while leaving", "left one")]);
+  await t.settle(400);
+  const gone = await shows();
+  check("pane switch: a write under way leaves nothing behind", !gone.chat && !gone.input && back && back.includes(A), JSON.stringify([gone, back]));
+  await answer(A, null);
+  await tab("tests");
+  check("pane switch: an error stays with its pane", !/no answer/.test((await shows()).head), (await shows()).head);
+  await t.settle(10500);
+  await answer(B, "PS> ");
+  check("pane switch: a shell after it: only its own", (await shows()).chat === "PS>" , JSON.stringify(await shows()));
+  await tab("main"); await t.page.click(".xterm-host"); await answer(A, await box("words of the first", "typed one"));
+  check("pane switch: the caret is in the input line", caret && await t.focusedIn(".xterm-input"));
+});
+
 await run("appearance-settings", { storage: TERM }, async (t) => {
   await t.page.emulateMedia({ colorScheme: "light" });
   const vault = '.prefs .pbody:has(h3:text-is("KEY VAULT")) input.ui-field >> nth=0';
