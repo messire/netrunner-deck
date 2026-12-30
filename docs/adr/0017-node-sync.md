@@ -214,7 +214,8 @@ ADR 0002's "one bridge per machine" becomes **two for a remote machine, never mo
 
 * `talk`: P0 ping, interrupt, answers to HOLD (chats' and bots'); P1 send, first page, asks, directories of the chat, everything a person started.
 * `feed`: P2 node and chat streams, output events, `deck.construct.list` (it already sends only what is new); P3 older pages and parts, attachments,
-  replies, account polls; P4 archives, and git by timers (`deck.uplink.sync`, `.fetch`, `.pulls`; `.pull` is a person's).
+  replies, account polls; P4 archives and git (`deck.uplink.*`, `deck.archive.scan`, `.excerpt`, `.delete`). A pull and a delete are a person's, but git may
+  work for minutes in them (Deck waits 10), and in P1 two of them would take both places a server on this machine has.
 
 `talk` is what Deck has today, with the user's whole SSH configuration, shared master connection included (some can sign in only that way). `feed` adds
 `ControlMaster=no` and `ControlPath=none`: otherwise both could end in one TCP stream and nothing would be gained. Host key checking stays.

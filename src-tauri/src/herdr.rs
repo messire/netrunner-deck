@@ -46,16 +46,23 @@ pub const SCAN_TIMEOUT: Duration = Duration::from_secs(120);
 /// gives a preview 40 seconds.
 const PREVIEW_TIMEOUT: Duration = Duration::from_secs(45);
 
-/// How long one request may take: [`SCAN_TIMEOUT`] for the archive scan,
-/// [`PREVIEW_TIMEOUT`] for what waits for a model,
-/// [`CALL_TIMEOUT`] for everything else.
+/// `git pull` and `git worktree remove` take what the repository needs, and
+/// the server does not stop them when Deck stops waiting.
+const GIT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// A part of a file is up to 1.4 MB on its way, and a slow line has 50 KB/s.
+const PART_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// How long one request may take.
 pub fn deadline_for(method: &str) -> Duration {
-    if method == "deck.archive.scan" {
-        SCAN_TIMEOUT
-    } else if matches!(method, "deck.persona.preview" | "deck.learn.from") {
-        PREVIEW_TIMEOUT
-    } else {
-        CALL_TIMEOUT
+    match method {
+        "deck.archive.scan" => SCAN_TIMEOUT,
+        "deck.persona.preview" | "deck.learn.from" => PREVIEW_TIMEOUT,
+        "deck.uplink.pull" | "deck.archive.delete" => GIT_TIMEOUT,
+        "deck.agent.attach" | "deck.transfer.export.read" | "deck.transfer.import.write" => {
+            PART_TIMEOUT
+        }
+        _ => CALL_TIMEOUT,
     }
 }
 
@@ -63,7 +70,8 @@ pub fn deadline_for(method: &str) -> Duration {
 /// server at the same time. On this machine few: Herdr's listener is an
 /// `interprocess` local socket, and on Windows a client that connects while no
 /// pipe instance is free gets `ERROR_PIPE_BUSY`. P4 has its number twice, for
-/// archives and for the rest: a scan takes minutes, git waits for its remotes.
+/// archives and for the rest: a scan or a delete takes minutes, git waits for
+/// its remotes.
 const LOCAL_CALLS: [usize; 5] = [2, 2, 2, 1, 1];
 
 /// The same for a server reached over SSH: its round trips are long.
@@ -590,6 +598,39 @@ mod tests {
             assert_eq!(deadline_for(m), PREVIEW_TIMEOUT, "{m}");
         }
         assert_eq!(deadline_for("deck.learn.list"), CALL_TIMEOUT);
+    }
+
+    /// At 50 KB/s, and with a pause of the line in it.
+    #[test]
+    fn a_part_of_a_file_has_time_on_a_slow_line() {
+        let base64 = |bytes: u64| bytes * 4 / 3;
+        for (method, part) in [
+            ("deck.agent.attach", 1024 * 1024),
+            ("deck.transfer.export.read", crate::machine::CHUNK),
+            ("deck.transfer.import.write", crate::machine::CHUNK),
+        ] {
+            let needs = Duration::from_secs(base64(part) / 50_000);
+            assert!(deadline_for(method) > needs * 3, "{method}");
+        }
+    }
+
+    #[test]
+    fn git_that_works_long_is_waited_for_and_keeps_no_chat_from_opening() {
+        let here = Endpoint::Local("/long-git".into());
+        for method in ["deck.uplink.pull", "deck.archive.delete"] {
+            assert_eq!(deadline_for(method), Duration::from_secs(600), "{method}");
+            let prio = lane_of(method).1;
+            let slots = call_slots(&here, method, prio);
+            let held: Vec<_> =
+                std::iter::from_fn(|| slots.acquire_until(Instant::now(), None)).collect();
+            assert!(!held.is_empty());
+            for person in ["deck.transcript.page", "deck.agent.send", "deck.agent.node"] {
+                let slots = call_slots(&here, person, lane_of(person).1);
+                let free = slots.acquire_until(Instant::now(), None);
+                assert!(free.is_some(), "{person} beside {method}");
+            }
+        }
+        assert_eq!(deadline_for("deck.uplink.fetch"), CALL_TIMEOUT);
     }
 
     #[test]

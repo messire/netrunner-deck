@@ -50,7 +50,7 @@ pub enum Prio {
     P2,
     /// History, files, polls.
     P3,
-    /// Archives, and git by timers.
+    /// Archives and git.
     P4,
 }
 
@@ -113,9 +113,12 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
         | "deck.transcript.part"
         | "deck.transfer.export.read"
         | "deck.transfer.import.write" => Prio::P3,
-        // Git by timers; `deck.uplink.pull` is a person's.
-        "deck.uplink.sync" | "deck.uplink.fetch" | "deck.uplink.pulls" => Prio::P4,
-        "deck.archive.scan" | "deck.archive.excerpt" => Prio::P4,
+        // A pull and a delete are a person's, but git may work for minutes in
+        // them: two would keep a chat of this machine from opening.
+        "deck.uplink.sync" | "deck.uplink.fetch" | "deck.uplink.pulls" | "deck.uplink.pull" => {
+            Prio::P4
+        }
+        "deck.archive.scan" | "deck.archive.excerpt" | "deck.archive.delete" => Prio::P4,
         _ => Prio::P1,
     };
     (prio.lane(), prio)
@@ -717,11 +720,12 @@ mod tests {
             ("deck.accounts.list", Prio::P3),
             ("deck.server.info", Prio::P3),
             ("deck.uplink.sync", Prio::P4),
-            ("deck.uplink.pull", Prio::P1),
+            ("deck.uplink.pull", Prio::P4),
             ("plugin.log.list", Prio::P3),
             ("deck.transcript.part", Prio::P3),
             ("deck.archive.dir", Prio::P1),
             ("deck.archive.scan", Prio::P4),
+            ("deck.archive.delete", Prio::P4),
         ] {
             let lane = if prio <= Prio::P1 {
                 Lane::Talk
