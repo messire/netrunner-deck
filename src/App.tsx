@@ -72,6 +72,7 @@ import { LEGACY_SEARCH } from "./lexicon/terms";
 import { Button, Dialog, focusSoon } from "./ui";
 import { createOnce } from "./once";
 import { syncAfter, type SyncTable } from "./gitSync";
+import { withOpen } from "./paths";
 import { cardOf, linkedBot, placed, plain } from "./constructs";
 import { backTo, follow, isMarked, loadMarks, paneName, saveMarks, shownPane, toggleMark, visit, type Bookmark } from "./nav";
 
@@ -819,12 +820,10 @@ export default function App() {
   const repoTarget = () => repoServer() ?? targetServer();
   const repoServerName = () => { const id = repoTarget(); return connected().find((s) => s.id === id)?.name ?? ""; };
   const knownRepos = (): KnownRepo[] => {
-    const norm = (p: string) => p.replace(/^\\\\\?\\/, "").replace(/[\\/]+/g, "/").replace(/\/$/, "").toLowerCase();
     const target = repoTarget();
-    const open = new Set((fullTree()?.workspaces ?? []).filter((w) => target === null || serverOf(w.workspace_id) === target).map((w) => norm(w.worktree?.checkout_path ?? "")).filter(Boolean));
+    const checkouts = (fullTree()?.workspaces ?? []).filter((w) => target === null || serverOf(w.workspace_id) === target).flatMap((w) => w.worktree?.checkout_path || []);
     // A server on another machine: the folders Claude Code knows there, never this computer's.
-    if (isRemote(target)) return (remoteFolders() ?? []).map((f) => ({ name: f.name, root: f.root, open: open.has(norm(f.root)) }));
-    return (harnessOf(target) ?? []).filter((r) => !r.personal && r.exists).map((r) => ({ name: r.name, root: r.root, open: open.has(norm(r.root)) }));
+    return withOpen(isRemote(target) ? remoteFolders() ?? [] : (harnessOf(target) ?? []).filter((r) => !r.personal && r.exists), checkouts);
   };
   /** Opens `root` on the box's server; a failure is thrown for the box to show. */
   const openRepo = async (root: string) => {
