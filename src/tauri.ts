@@ -373,6 +373,8 @@ const fake = (() => {
         // Test hooks: `window.__deckSent` is every message the page gave to a chat; `window.__deckSession(id)`
         // puts the talking chat into another session.
         if (args.method === "send" || args.method === "rewind") ((window as any).__deckSent ??= []).push({ pane: args.paneId, method: args.method, ...(args.params as object) });
+        // `?sendlag=MS`: a slow link, the message is so long on its way (scripts/visual/chat-send.mjs).
+        if (args.method === "send" && q.has("sendlag")) await new Promise((r) => setTimeout(r, Number(q.get("sendlag"))));
         // `?send=refused`: every other message is refused, the first one too.
         if (args.method === "send" && q.get("send") === "refused" && ++sends % 2) return { state: "refused", error: "the disk is full" };
         // `?send=unsure`: the link breaks before every other answer; that message did not arrive.
