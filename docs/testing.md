@@ -31,8 +31,8 @@ elsewhere leaves it. Where that is not known for certain, the whole tree counts.
   installer) is shown by nothing.
 - `tools/orch-check`: the orchestra as a whole on made-up providers (#143), a line for each criterion. With `--server` it starts and kills servers of its own.
 - `tools/usage-scenarios`: what fixed pieces of work cost, before and after a saving (ADR 0019). Started by hand, on Linux or in WSL.
-- What in `server/src` has no test: see below.
-- The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server only.
+- What in `server/src` has no test of its own: named when it changes, listed below.
+- The tests of `server/crates/ghostty-vt`: run by nobody, they need Zig. A change there gets `cargo check` of deck-server and the tests inside `server/src`.
 - Pictures that differ from the base, failures of behaviour that the base has too, and the other operating system.
 
 Visual needs Chrome or Edge (`CHROME_PATH` for another place) and leaves its pictures in `.local/visual`. deck-server needs Zig 0.16 (`ZIG`).
@@ -73,6 +73,7 @@ REPEATS are checks that had been run before, for the same key or in the same tas
     cd server && cargo test --locked -p deck-server --bin deck-server -- --test-threads=1
 
 They came with the fork, most of them Herdr's, some 80 of Deck's own (`deck_server`, `api`, `app/api/plugins`), and did not build in it until #159. They need Zig.
+`check.mjs` runs them as `server unit`: in `full`, and in `standard` when `server/src`, `server/vendor`, their fixtures, `ghostty-vt` or `deck-agent` changed.
 **One thread**: they share one process, and many set its environment (`PATH`, `HOME`, sockets), so side by side now and then one fails that is not broken.
 On Linux 2,774 tests: 2,765 run, 9 ignored. On four cores: 126-129 s on one thread, three runs of three green; 45-47 s on four, where one failed in two runs of
 four (`PATH` of another test). The build: 105 s from nothing, 12 s after an edit of `api/agent.rs`. For Windows they are known to compile, as far as `cargo check` says;

@@ -4,11 +4,12 @@ import { tmpdir } from "node:os";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { commandOf } from "./check.mjs";
 import { inputsOf, keyOf } from "./check/inputs.mjs";
 import { begin, clean, nameOf, note, parseNotes, read as readJournal, tidy } from "./check/journal.mjs";
 import { report, text as reportText } from "./check/report.mjs";
 import { testModules } from "./check/rust.mjs";
-import { CRATES, LOOK_SAMPLE, OWN_FILES_ONLY, READERS, packagesOf, screensOf, select } from "./check/select.mjs";
+import { CRATES, LOOK_SAMPLE, NO_TEST, OWN_FILES_ONLY, READERS, packagesOf, screensOf, select } from "./check/select.mjs";
 import { scenarios } from "./visual/scenarios.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
@@ -56,7 +57,23 @@ describe("which checks a change needs", () => {
       expect(plan("standard", f).ids, f).toContain("server test");
       expect(plan("fast", f).ids, f).not.toContain("server test");
     }
-    expect(plan("standard", "server/src/config.rs").ids).not.toContain("server test");
+    for (const f of ["server/src/config.rs", "server/tests/fixtures/session/legacy-pre-tabs-v2.json"]) expect(plan("standard", f).ids, f).not.toContain("server test");
+  });
+  it("the tests inside server/src run for what they are built from, and what has none is named", () => {
+    for (const f of ["server/src/config.rs", "server/vendor/portable-pty/src/lib.rs", "server/tests/fixtures/session/legacy-pre-tabs-v2.json", "server/crates/ghostty-vt/src/lib.rs", "server/crates/deck-agent/src/pages.rs"]) {
+      expect(plan("standard", f).ids, f).toContain("server unit");
+      expect(plan("fast", f).ids, f).not.toContain("server unit");
+      expect(plan("fast", f).left, f).toContain("server unit: standard");
+    }
+    for (const f of ["server/tests/tasks.rs", "server/crates/deck-work/src/desk.rs", "server/crates/deck-agent/src/node/tests.rs"]) expect(plan("standard", f).ids, f).not.toContain("server unit");
+    expect(plan("full", "README.md").ids).toContain("server unit");
+    expect(commandOf({ id: "server unit" }, ROOT).steps?.at(-1).args.at(-1) ?? "--test-threads=1").toBe("--test-threads=1");
+    const none = files.filter((f) => NO_TEST.test(f)), said = read("docs/testing.md").split("**No test of its own**")[1];
+    expect(none.length).toBe(10);
+    for (const f of none) { expect(read(f), f).not.toContain("#[test]"); expect(said, f).toContain(f.includes("/node/") ? "api/node/" : posix.basename(f)); }
+    expect(plan("standard", "server/src/deck_server/work.rs").open.join()).toContain("no test of its own");
+    expect(plan("standard", "server/src/config.rs").open).toEqual([]);
+    for (const f of ["server/crates/deck-accounts/src/update_guard.rs", "server/src/deck_server/self_update.rs", "server/src/api/agent/leave.rs", "src-tauri/windows/installer.nsi"]) { expect(files, f).toContain(f); expect(plan("standard", f).open.join(), f).toContain("first_update.py"); }
   });
   it("a mixed change is the sum of its parts, each check once", () => {
     const p = plan("standard", "src/reports.ts", "src/api.ts", "server/crates/deck-constructs/src/queue.rs");
@@ -95,7 +112,7 @@ describe("which checks a change needs", () => {
   });
   it("full does not look at the change", () => {
     expect(plan("full", "README.md").ids).toEqual(plan("full", "src/api.ts", "server/src/main.rs").ids);
-    expect(plan("full", "server/src/main.rs").open.join()).toContain("run by nobody");
+    expect(plan("full", "server/src/main.rs").open.join()).not.toContain("run by nobody");
     for (const mode of ["fast", "standard", "full"]) expect(plan(mode, "server/crates/ghostty-vt/src/lib.rs").open.join()).toContain("ghostty-vt are run by nobody");
   });
   it("visual: the screens of a component, everything for a shared part, nothing without interface", () => {
@@ -215,11 +232,13 @@ describe("the tables follow the sources", () => {
   it("a key goes with what the check rests on, not with the rest", () => {
     const now = files.map((f) => [f, "1"]), key = (id, changed, how = "cargo test") => keyOf(id, how, changed ? [...now.filter(([f]) => f !== changed), [changed, "2"]].sort() : [...now].sort(), ROOT);
     const same = (id, f) => key(id, f) === key(id);
-    for (const id of ["deck-constructs test", "tauri clippy", "server check", "typecheck", "ui"]) expect(same(id, "README.md"), id).toBe(true);
+    for (const id of ["deck-constructs test", "tauri clippy", "server check", "server unit", "typecheck", "ui"]) expect(same(id, "README.md"), id).toBe(true);
     expect(same("version", "README.md")).toBe(false);
     // A package two steps down, a crossing include, settings that are not there yet, the lock file, the tool itself.
     for (const f of ["server/crates/deck-constructs/src/queue.rs", "server/src/deck_server/bridge.rs", "server/crates/deck-agent/fixtures/node-sync.json", "src-tauri/Cargo.lock", "rust-toolchain.toml", ".cargo/config.toml", "scripts/check/run.mjs", "package.json"]) expect(same("tauri test", f), f).toBe(false);
     for (const f of ["src/api.ts", "server/src/config.rs", "server/crates/deck-work/src/desk.rs"]) expect(same("tauri test", f), f).toBe(true);
+    for (const f of ["server/src/config.rs", "server/vendor/portable-pty/src/lib.rs", "server/tests/fixtures/session/legacy-pre-tabs-v2.json", "server/crates/deck-work/src/desk.rs"]) expect(same("server unit", f), f).toBe(false);
+    expect(same("server unit", "src-tauri/src/lib.rs")).toBe(true);
     expect(keyOf("tauri test", "cargo test", now.filter(([f]) => f !== "src-tauri/src/lib.rs"), ROOT)).not.toBe(keyOf("tauri test", "cargo test", now, ROOT));
     expect(key("tauri test", null, "cargo test x")).not.toBe(key("tauri test"));
     const before = key("tauri test"), under = (name) => { const had = process.env[name]; process.env[name] = "1"; try { return key("tauri test"); } finally { if (had === undefined) delete process.env[name]; else process.env[name] = had; } };
@@ -251,7 +270,7 @@ describe("the tables follow the sources", () => {
     for (const { id } of plan("full", "README.md").checks) {
       const [p, step] = id.split(" ");
       const has = npm[id] ? (l) => l === npm[id]
-        : p === "server" ? (l) => l === (step === "check" ? "cargo check --locked --bin deck-server" : "cargo test --locked -p deck-server --test tasks -- --test-threads=1")
+        : p === "server" ? (l) => l === { check: "cargo check --locked --bin deck-server", test: "cargo test --locked -p deck-server --test tasks -- --test-threads=1", unit: "cargo test --locked -p deck-server --bin deck-server -- --test-threads=1" }[step]
         : p === "bench" ? (l) => l === "cargo check --manifest-path tools/sync-bench/client/Cargo.toml"
         : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(" $CRATES"));
       expect(ci.some(has), `${id} is not in build.yml`).toBe(true);

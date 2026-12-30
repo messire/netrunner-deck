@@ -114,6 +114,11 @@ export function commandOf(c, root) {
     const test = ["test", "--locked", "-p", "deck-server", "--test", "tasks"], cwd = "server";
     return { steps: [cargo(["build", "--locked", "-p", "deck-agent", "--example", "fake_agent"], 30 * MIN, { cwd, compile: true }), cargo([...test, "--no-run"], 40 * MIN, { cwd, compile: true }), cargo([...test, "--", "--test-threads=1"], 15 * MIN, { cwd, tests: "cargo" })] };
   }
+  if (c.id === "server unit") {
+    // One thread: they share one process, and many set its environment.
+    const test = ["test", "--locked", "-p", "deck-server", "--bin", "deck-server"], cwd = "server";
+    return { steps: [cargo([...test, "--no-run"], 40 * MIN, { cwd, compile: true }), cargo([...test, "--", "--test-threads=1"], 15 * MIN, { cwd, tests: "cargo" })] };
+  }
   const [name, step] = c.id.split(" ");
   const own = CRATES.includes(name);
   const where = own ? ["-p", name] : ["--manifest-path", "src-tauri/Cargo.toml"], cwd = own ? "server" : undefined;
@@ -156,7 +161,7 @@ export async function runCheck({ steps, otherwise }, root, stage) {
   return { ...r, compileMs, runMs, said };
 }
 
-const ORDER = ["neutral", "version", "fmt", "typecheck", "ui", "clippy", "test", "check", "visual"];
+const ORDER = ["neutral", "version", "fmt", "typecheck", "ui", "clippy", "test", "check", "unit", "visual"];
 const rank = (id) => ORDER.findIndex((o) => id.endsWith(o));
 
 const VALUES = ["base", "files", "task", "batch", "role", "reason", "result", "since"];
