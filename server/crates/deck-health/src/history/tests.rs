@@ -989,6 +989,34 @@ fn what_the_node_no_longer_has_is_not_asked_again() {
 }
 
 #[test]
+fn a_step_that_just_ended_is_not_loading_while_nothing_is_asked() {
+    // It has data of its last two minutes only, and ended 2 s ago.
+    let step = 5 * MINUTE_MS;
+    let mut r = Rig::start(None, "a", START + 3 * MINUTE_MS - 3000);
+    r.run(2 * MINUTE_MS + 5000);
+    let mut copy = Copy::new();
+    let period = (START - HOUR, r.now, step);
+    fetch(&mut copy, &r.h, r.now, period, &[]);
+    let gaps = copy.gaps(START - HOUR, r.now, step, &[]);
+    assert!(
+        !gaps.is_empty() && gaps.iter().all(|g| !g.loading),
+        "{gaps:?}"
+    );
+}
+
+#[test]
+fn a_clock_that_is_a_moment_off_asks_for_nothing_again() {
+    let mut r = Rig::start(None, "a", START);
+    r.run(10 * MINUTE_MS);
+    let mut copy = Copy::new();
+    let from = START + 5 * MINUTE_MS;
+    fetch(&mut copy, &r.h, r.now, (from, r.now, 0), &[]);
+    assert_eq!(copy.ask_for(from - 2, r.now, 0, &[]), None);
+    assert!(copy.gaps(from - 2, r.now, 0, &[]).is_empty());
+    assert!(copy.ask_for(from - MINUTE_MS, r.now, 0, &[]).is_some());
+}
+
+#[test]
 fn a_live_view_costs_little_and_stays_right() {
     let cols: Vec<String> = vec!["cpu_pm".into(), "mem_avail_mib".into()];
     let mut r = Rig::start(None, "a", START);

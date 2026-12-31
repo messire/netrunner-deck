@@ -251,7 +251,8 @@ impl Copy {
                 if x > at {
                     all.push(gap(at, x, false));
                 }
-                all.push(gap(x, y, true));
+                // (What just ended is asked for again soon; it came as it was.)
+                all.push(gap(x, y, !(view.is_quiet(to) && x >= view.until)));
                 at = y;
             }
             if at < b {
@@ -315,7 +316,12 @@ impl View {
     /// From where on asking makes sense.
     fn first(&self, from: u64) -> u64 {
         let floor = self.floor.map_or(0, |f| f.1);
-        from.max(self.kept_from).max(floor)
+        let from = from.max(self.kept_from).max(floor);
+        // (Between two answers the node's clock is some ms off: what was asked
+        // for then began at the same time.)
+        let begins = self.have.iter().map(|h| h.0);
+        let mut near = begins.filter(|a| (from..=from + SLACK_MS).contains(a));
+        near.next().unwrap_or(from)
     }
 
     /// What of `[a, b)` was not told, the oldest first.
