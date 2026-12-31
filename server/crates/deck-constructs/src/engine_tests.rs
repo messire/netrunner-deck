@@ -4,10 +4,10 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
-#[path = "economy_tests.rs"]
-mod economy_tests;
 #[path = "confirm_tests.rs"]
 mod confirm_tests;
+#[path = "economy_tests.rs"]
+mod economy_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]

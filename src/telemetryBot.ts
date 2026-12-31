@@ -116,7 +116,7 @@ export function costPerResult(s: BotSum, cover = FULL): { cost: number; gap: boo
   return { cost: s.total.est / s.results, gap: s.total.gaps.usd || cover.usd };
 }
 
-const pc = (part: number, of: number, gap = false) => {
+export const pc = (part: number, of: number, gap = false) => {
   if (!of) return UNKNOWN;
   const n = (part / of) * 100;
   return `${gap ? "~" : ""}${n > 0 && n < 1 ? "<1" : n > 99 && n < 100 ? ">99" : Math.round(n)}%`;

@@ -145,6 +145,25 @@ export interface UsageBot {
   proofs?: Record<string, number>;
 }
 
+/** One bot of `UsageBots`: what `UsageBot` has too is the same there. */
+export interface UsageBotPart extends Pick<UsageBot, "bot" | "name" | "total" | "untied" | "rows" | "looks" | "results"> {
+  /** Its first and last run or look the node knows of, whenever that was; `null`: of none. */
+  first: number | null;
+  last: number | null;
+}
+/** Every bot that ran, looked or cost anything in the period. */
+export interface UsageBots {
+  v: number;
+  store_id: string;
+  now: number;
+  header: string[];
+  since: number | null;
+  bots: UsageBotPart[];
+  /** So many that spent less did not fit into the reply. */
+  more: number;
+}
+
+export interface UsageBotsAsk { from: number; to: number }
 export interface UsageBotAsk { from: number; to: number; bot: string }
 export interface UsageReportAsk { edges: number[] }
 export interface UsageDetailAsk {

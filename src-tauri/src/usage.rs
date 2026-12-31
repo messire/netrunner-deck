@@ -17,6 +17,7 @@ fn full(method: &str) -> Result<&'static str, String> {
         "detail" => Ok("deck.usage.detail"),
         "calls" => Ok("deck.usage.calls"),
         "bot" => Ok("deck.usage.bot"),
+        "bots" => Ok("deck.usage.bots"),
         _ => Err(format!("unknown usage method {method}")),
     }
 }
@@ -79,6 +80,11 @@ mod tests {
         });
         assert_eq!((a, b), (false, true));
         assert!(!running().contains_key("a") && !running().contains_key("b"));
-        assert!(full("report").is_ok() && full("bot").is_ok() && full("import").is_err());
+        assert!(
+            full("report").is_ok()
+                && full("bot").is_ok()
+                && full("bots").is_ok()
+                && full("import").is_err()
+        );
     }
 }
