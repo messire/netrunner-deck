@@ -371,6 +371,9 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
             Ok(())
         })
         .map_err(|_| missing(id))??;
+    // This node's own hooks: whoever agreed there did not agree to that here.
+    let spec = engine.read(id, |b| b.spec.clone())?;
+    let no_guards = engine.without_guards(&spec);
     meta(engine, id, |b| {
         if part("as_before") == true {
             b.mark_as_before(b.meta.version).map_err(internal)?;
@@ -404,6 +407,16 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
             no_hooks: Vec::new(),
             ..state
         };
+        if no_guards {
+            let asks = vec![crate::profile::NO_HOOKS.to_string()];
+            b.state.asks.insert(b.meta.version, asks);
+            if b.state.desired == Desired::Active {
+                b.state.desired = Desired::Stopped;
+                b.state.waiting = Some(
+                    "it moved here and asks you first: hooks of this machine's settings would not run in it".into(),
+                );
+            }
+        }
         for e in &mut b.state.events {
             if e.stage == Stage::Acting {
                 e.stage = Stage::Unknown;

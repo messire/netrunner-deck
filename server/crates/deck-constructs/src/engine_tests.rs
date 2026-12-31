@@ -1500,6 +1500,40 @@ fn the_users_own_guards_are_given_up_by_the_user_alone() {
 }
 
 #[test]
+fn a_bot_that_moves_to_a_node_with_guards_stands_still_until_the_user_agrees() {
+    let (a, b) = (node(), node());
+    let id = a.made(with_harness(&a.dir, &["Read"]));
+    a.call("approve", json!({ "id": id, "version": 1 }));
+    a.settle(&id);
+    a.call("trial", json!({ "id": id }));
+    a.settle(&id);
+    a.call("start", json!({ "id": id }));
+    b.host.guards.store(true, Ordering::Relaxed);
+    let pack = a.call("files", json!({ "id": id }));
+    b.call(
+        "receive",
+        json!({ "id": id, "spec": pack["spec"], "files": pack["files"] }),
+    );
+    b.call("trial", json!({ "id": id }));
+    b.settle(&id);
+    a.call(
+        "leave",
+        json!({ "id": id, "to": "b", "features": FEATURES }),
+    );
+    let mut state = a.call("handover", json!({ "id": id }));
+    state["id"] = json!(id);
+    b.call("accept", state);
+    a.call("gone", json!({ "id": id }));
+    let v = b.call("settle", json!({ "id": id }));
+    assert_eq!(v["state"], "stopped");
+    assert_eq!(v["asks"][0]["wants"], json!([crate::profile::NO_HOOKS]));
+    assert_eq!(b.refused("start", json!({ "id": id })), "needs_consent");
+    b.call("approve", json!({ "id": id, "version": 1 }));
+    b.settle(&id);
+    assert_eq!(b.call("start", json!({ "id": id }))["state"], "active");
+}
+
+#[test]
 fn guards_that_come_after_the_first_profile_are_asked_about_too() {
     let n = node();
     let id = n.made(with_harness(&n.dir, &["Read"]));

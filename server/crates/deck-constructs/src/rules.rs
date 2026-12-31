@@ -58,7 +58,8 @@ impl Found {
             .collect();
         all.sort();
         for path in all {
-            if path.is_dir() && deep > 0 {
+            // A linked folder may lead into any tree: it is not walked.
+            if path.is_dir() && !path.is_symlink() && deep > 0 {
                 self.rules(folder, &path, deep - 1);
             } else if path.extension().is_some_and(|e| e == "md") {
                 self.add(folder, &path, DEEP);

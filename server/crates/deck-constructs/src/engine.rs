@@ -1597,7 +1597,7 @@ impl Engine {
     }
 
     /// The user's own guards would not run in it: that is theirs to allow.
-    fn without_guards(&self, spec: &Spec) -> bool {
+    pub(crate) fn without_guards(&self, spec: &Spec) -> bool {
         let own = spec.whole().is_some_and(|(a, _)| a.harness.is_some());
         own && self.host.guards(spec)
     }
@@ -2896,6 +2896,10 @@ impl Engine {
                         "not_tested",
                         format!("version {v} has not passed a trial on this node yet"),
                     ));
+                }
+                // It moved here: tried, and not agreed to on this node.
+                if let Some(asks) = live.bot.state.asks.get(&v) {
+                    return Err(consent(v, asks));
                 }
                 if let Some(p) = self.problems(&live.bot.spec).first() {
                     return Err(("unsupported", p.clone()));
