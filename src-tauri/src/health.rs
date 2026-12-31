@@ -2,22 +2,28 @@
 //! its links, and what the nodes keep, read when the screen is open.
 //!
 //! Here is what Deck measures of its calls and links; nothing in it dials,
-//! waits for a disk or runs by itself. The engine asks for a row
-//! ([`link_cells`], [`window_cells`]), a minute ([`calls`]) and a beat
-//! ([`pulse`]).
+//! waits for a disk or runs by itself. The engine (`health/engine.rs`) asks for
+//! a row ([`link_cells`], [`window_cells`]), a minute ([`calls`]) and a beat
+//! ([`pulse`]); `health/fetch.rs` reads what a node keeps, and `health/show.rs`
+//! lays both sides beside each other for the window.
 //!
 //! * [`Timed`] is one call as `herdr.rs` goes through it. Its slot is free with
 //!   the reply; what the bridge tells of it comes a moment later, to its
 //!   [`Split`]. Whichever of the two is last takes the parts from each other
 //!   and puts them into the server's [`Meter`].
-// The engine is not there yet: what it will ask for has only tests now.
-#![allow(dead_code)]
+
+#[path = "health/engine.rs"]
+pub mod engine;
+#[path = "health/fetch.rs"]
+mod fetch;
+#[path = "health/show.rs"]
+mod show;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use deck_health::meter::{Meter, Open, OpenCalls, Outcome};
+use deck_health::meter::{Meter, Open, Outcome};
 use deck_health::wire::{group_of, Calls, Cell, Group, Part, Queue, LINK};
 use serde_json::{json, Value};
 
@@ -362,6 +368,33 @@ fn beat(at: &Endpoint, link: &Arc<Link>, timeout: Duration) -> Option<Beat> {
     Some(beat)
 }
 
+/// The newest beat of `at` that is over, and when that was.
+fn last_beat(at: &Endpoint) -> Option<(Beat, Instant)> {
+    lock(&server(at).pulse).last.clone()
+}
+
+/// The server at the other end of this connection has said that it does not
+/// know `deck.health.*`: it is not asked again before the next one.
+fn is_old(at: &Endpoint) -> bool {
+    let Some(link) = lanes::talk(&at.machine()) else {
+        return false;
+    };
+    let server = server(at);
+    let pulse = lock(&server.pulse);
+    pulse.old.as_ref().is_some_and(|w| is(w, &link))
+}
+
+/// It said so when it was asked for its history over `link`.
+fn note_old(at: &Endpoint, link: &Arc<Link>) {
+    lock(&server(at).pulse).old = Some(Arc::downgrade(link));
+}
+
+/// The server itself is there anew, perhaps as another build, while the link
+/// to its machine has stayed.
+fn ask_again(at: &Endpoint) {
+    lock(&server(at).pulse).old = None;
+}
+
 fn is(weak: &Weak<Link>, link: &Arc<Link>) -> bool {
     std::ptr::eq(weak.as_ptr(), Arc::as_ptr(link))
 }
@@ -530,11 +563,6 @@ pub fn queues(at: &Endpoint) -> Vec<Queue> {
     (0..PRIOS).map(of).collect()
 }
 
-/// The calls to `at` that have no answer yet.
-pub fn open_calls(at: &Endpoint) -> OpenCalls {
-    server(at).meter.open_calls()
-}
-
 // ---- the window ------------------------------------------------------------------
 
 /// The worst the window told since the last row.
@@ -585,6 +613,7 @@ mod tests {
     use crate::bridge::flow::{Outbox, Terms};
     use crate::bridge::{fake, StartError, Traffic};
     use crate::herdr::{call, call_with, How};
+    use deck_health::meter::OpenCalls;
 
     /// What is made late in a test, and nothing else in it takes so long.
     const LATE: Duration = Duration::from_millis(400);
@@ -596,6 +625,10 @@ mod tests {
         let at = Endpoint::parse(&format!("dev@{name}.example.com:/{name}")).unwrap();
         lanes::pretend(&at.machine(), bridge);
         at
+    }
+
+    fn open_calls(at: &Endpoint) -> OpenCalls {
+        server(at).meter.open_calls()
     }
 
     fn done(at: &Endpoint) {

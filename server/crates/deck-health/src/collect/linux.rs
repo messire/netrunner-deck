@@ -42,6 +42,16 @@ impl Source {
         Ok(parse(&String::from_utf8_lossy(&self.buf)))
     }
 
+    fn nets(&mut self, route: Option<IpAddr>) -> Got<Nets> {
+        self.of("net/dev", proc_text::nets).map(|mut all| {
+            let route = route
+                .and_then(interface_of)
+                .filter(|name| all.iter().any(|n| n.id == *name));
+            all.retain(|n| n.id != LOOPBACK || route.as_deref() == Some(LOOPBACK));
+            Nets { all, route }
+        })
+    }
+
     pub(super) fn look(&mut self, route: Option<IpAddr>) -> Look {
         let page = self.page;
         let memory = self.of("meminfo", proc_text::memory);
@@ -52,13 +62,7 @@ impl Source {
             psi("pressure/io"),
             psi("pressure/cpu"),
         ];
-        let nets = self.of("net/dev", proc_text::nets).map(|mut all| {
-            let route = route
-                .and_then(interface_of)
-                .filter(|name| all.iter().any(|n| n.id == *name));
-            all.retain(|n| n.id != LOOPBACK || route.as_deref() == Some(LOOPBACK));
-            Nets { all, route }
-        });
+        let nets = self.nets(route);
         Look {
             cpu: self.of("stat", proc_text::cpu).and_then(|got| got),
             load_c: self.of("loadavg", proc_text::load_c).and_then(|got| got),
@@ -76,6 +80,10 @@ impl Source {
             own_wr: self.of("self/io", proc_text::written).and_then(|got| got),
         }
     }
+}
+
+pub(super) fn nets(route: Option<IpAddr>) -> Got<Nets> {
+    Source::default().nets(route)
 }
 
 /// (Pressure that is switched off is there and says so when it is read.)

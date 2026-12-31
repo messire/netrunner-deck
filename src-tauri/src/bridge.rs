@@ -754,6 +754,18 @@ pub mod fake {
         *n = n.saturating_add_signed(more);
     }
 
+    /// What the server at a socket replies to a request, without the `id`.
+    /// `None`: nothing.
+    type Answer = Arc<dyn Fn(&Value) -> Option<Value> + Send + Sync>;
+    static ANSWERS: Mutex<Option<HashMap<String, Answer>>> = Mutex::new(None);
+
+    /// The server at `socket` is this from now on.
+    pub fn answer(socket: &str, with: impl Fn(&Value) -> Option<Value> + Send + Sync + 'static) {
+        let mut all = lock(&ANSWERS);
+        let all = all.get_or_insert_with(HashMap::new);
+        all.insert(socket.into(), Arc::new(with));
+    }
+
     /// Each open half is a thread of the bridge.
     pub fn halves(socket: &str) -> usize {
         let map = lock(&OPEN);
@@ -815,6 +827,18 @@ pub mod fake {
             let Some(mut reply) = self.0.reply.take() else {
                 return Ok(buf.len());
             };
+            let answer = lock(&ANSWERS)
+                .as_ref()
+                .and_then(|m| m.get(&self.1).cloned());
+            if let Some(answer) = answer {
+                std::thread::spawn(move || {
+                    if let Some(mut line) = answer(&v) {
+                        line["id"] = v["id"].clone();
+                        let _ = writeln!(reply, "{line}");
+                    }
+                });
+                return Ok(buf.len());
+            }
             let text = "\u{44f}".repeat(params["bytes"].as_u64().unwrap_or(0) as usize / 2);
             let request = self.0.request.len();
             let mut line = json!({ "id": v["id"], "result": { "text": text, "request": request } });

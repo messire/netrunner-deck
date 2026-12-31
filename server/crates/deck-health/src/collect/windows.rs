@@ -232,7 +232,7 @@ fn net(row: &MIB_IF_ROW2) -> Net {
     }
 }
 
-fn nets(route: Option<IpAddr>) -> Got<Nets> {
+pub(super) fn nets(route: Option<IpAddr>) -> Got<Nets> {
     // One interface is asked for alone: the whole table takes long.
     if let Some(luid) = route.and_then(interface_of) {
         let mut row = MIB_IF_ROW2::default();

@@ -42,6 +42,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::bridge::Cancel;
 use crate::data_file::DataFile;
 use crate::endpoint::{self, Endpoint, Machine, SshHost};
+use crate::health::engine::{Health, Known};
 use crate::herdr;
 use crate::lanes;
 use crate::node::Nodes;
@@ -650,6 +651,26 @@ impl Registry {
             .map(|s| s.id.clone())
     }
 
+    /// The address of a server Deck knows, connected or not.
+    pub fn endpoint(&self, id: &str) -> Result<Endpoint, String> {
+        let endpoint = self.endpoint_of(&self.lock(), id);
+        let endpoint = endpoint.map(|(endpoint, _)| endpoint);
+        endpoint.ok_or_else(|| format!("unknown server {id}"))
+    }
+
+    /// The saved servers System Health is about: all but Herdr's own.
+    pub fn known(&self) -> Vec<Known> {
+        let st = self.lock();
+        let known = |s: &SavedServer| {
+            let at = s.endpoint()?;
+            let app = place_of_endpoint(&self.root, &at).app;
+            let herdr = app.is_some_and(|app| !app.starts_with("deck-server"));
+            let connected = s.connected;
+            (!herdr).then_some(Known { at, connected })
+        };
+        st.prefs.servers.iter().filter_map(known).collect()
+    }
+
     /// Whether `server` is on another machine.
     pub fn is_remote(&self, server: &str) -> bool {
         self.lock()
@@ -903,6 +924,7 @@ impl Registry {
 
     pub fn disconnect(&self, app: &AppHandle, id: &str) -> Result<(), String> {
         let saved = self.let_go(&app.state::<Nodes>(), id);
+        app.state::<Health>().again();
         let _ = app.emit(EVENT, "changed");
         saved
     }
@@ -979,12 +1001,13 @@ impl Registry {
         // (Not one that was connected again meanwhile.)
         let gone = |s: &SavedServer| s.id == id && s.manual && !s.connected;
         let entry = st.prefs.servers.iter().find(|s| gone(s));
-        let address = entry.and_then(SavedServer::endpoint).map(|e| e.address());
+        let endpoint = entry.and_then(SavedServer::endpoint);
         st.prefs.servers.retain(|s| !gone(s));
         self.save(&st)?;
         drop(st);
-        if let Some(address) = address {
-            app.state::<Nodes>().forget(&address);
+        if let Some(endpoint) = endpoint {
+            app.state::<Nodes>().forget(&endpoint.address());
+            app.state::<Health>().forget(&endpoint);
         }
         Ok(())
     }
@@ -1139,10 +1162,14 @@ impl Registry {
     pub fn remove_host(&self, app: &AppHandle, machine: &str) -> Result<(), String> {
         let removed = self.let_go_host(&app.state::<Nodes>(), machine);
         let _ = app.emit(EVENT, "changed");
-        removed
+        for endpoint in removed? {
+            app.state::<Health>().forget(&endpoint);
+        }
+        Ok(())
     }
 
-    fn let_go_host(&self, nodes: &Nodes, machine: &str) -> Result<(), String> {
+    /// The servers that are gone with it.
+    fn let_go_host(&self, nodes: &Nodes, machine: &str) -> Result<Vec<Endpoint>, String> {
         let saved: Vec<Endpoint> = (self.lock().prefs.servers.iter())
             .filter_map(SavedServer::endpoint)
             .collect();
@@ -1151,18 +1178,19 @@ impl Registry {
             live.end(nodes, id);
         }
         let on_host = Machine::Ssh(host);
+        let mut gone = saved;
         if removed.is_ok() {
             // Added again meanwhile: what is kept of it belongs to the new connection.
             let again: Vec<Endpoint> = (self.lock().prefs.servers.iter())
                 .filter_map(SavedServer::endpoint)
                 .collect();
-            for endpoint in (saved.iter()).filter(|e| e.machine() == on_host && !again.contains(e))
-            {
+            gone.retain(|e| e.machine() == on_host && !again.contains(e));
+            for endpoint in &gone {
                 nodes.forget(&endpoint.address());
             }
         }
         self.close_unused(&on_host);
-        removed
+        removed.map(|()| gone)
     }
 
     /// The user saw the found servers: they stop being "new".
@@ -1235,8 +1263,12 @@ impl Registry {
         stop: &Arc<AtomicBool>,
         status: Status,
     ) -> bool {
+        let online = status.state == "online";
         let changed = self.record(id, stop, status);
         if changed == Some(true) {
+            if let Some(at) = online.then(|| self.endpoint(id).ok()).flatten() {
+                app.state::<Health>().renew(&at);
+            }
             let _ = app.emit(EVENT, "changed");
         }
         changed.is_some()
@@ -1926,7 +1958,20 @@ mod tests {
         assert!(!connected(&reg));
         // The machine was not removed: that can be tried again.
         std::fs::remove_dir(&blocked).unwrap();
-        reg.let_go_host(&nodes, &host.key()).unwrap();
+        // Health has nothing of Herdr's own servers, and forgets what was removed.
+        let herdr = Endpoint::parse(&format!("dev@herdr-box.example.com:{HD}")).unwrap();
+        reg.lock().prefs.entry("herdr", &herdr, true);
+        let known = |at: &Endpoint| {
+            let at = at.clone();
+            let connected = false;
+            Known { at, connected }
+        };
+        let known = [&there.1, &here.1].map(known);
+        assert!(known.iter().all(|k| reg.known().contains(k)));
+        assert!(!reg.known().iter().any(|k| k.at == herdr));
+        reg.lock().prefs.servers.retain(|s| s.id != "herdr");
+        let gone = reg.let_go_host(&nodes, &host.key()).unwrap();
+        assert_eq!(gone, [there.1]);
         let saved = load(&dir).unwrap();
         assert!(saved.remote_hosts().is_empty());
         let _ = std::fs::remove_dir_all(&dir);

@@ -56,13 +56,14 @@ const PACKAGES = [
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
-  [/^src-tauri\/src\/((bridge|data_file|endpoint|health|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
+  [/^src-tauri\/src\/((bridge|data_file|endpoint|health|herdr|lanes|runtime)\.rs|(node|health)\/)/, ["tauri", "bench"]],
   [/^src-tauri\//, ["tauri"]],
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
   [/^src\/fixtures\/constructs-rpc\.json$/, ["deck-constructs"]],
   [/^src\/fixtures\/usage-(rpc|task)\.json$/, ["deck-usage"]],
   [/^src\/fixtures\/health-view\.json$/, ["deck-health"]],
+  [/^src\/fixtures\/health-view-deck\.json$/, ["tauri"]],
   [/^tools\/bots-acceptance\/bots\.json$/, ["deck-constructs"]],
 ];
 export const packagesOf = (f) => PACKAGES.find(([re]) => re.test(f))?.[1].filter((p) => !p.startsWith("deck-") || CRATES.includes(p)) ?? [];

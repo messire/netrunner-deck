@@ -505,6 +505,42 @@ impl Space {
     }
 }
 
+/// Errors and losses one interface has counted so far: Deck has several links,
+/// and each may leave by another one than the [`Collector`]'s route does.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Faults {
+    id: String,
+    err: u64,
+    drop: u64,
+}
+
+impl Faults {
+    /// Of the interface with this address of this machine. `None`: it is not
+    /// known, or a program of this machine is at the other end.
+    pub fn of(local: IpAddr) -> Option<Faults> {
+        let local = local.to_canonical();
+        if local.is_loopback() {
+            return None;
+        }
+        let nets = system::nets(Some(local)).ok()?;
+        let route = nets.route?;
+        let net = nets.all.into_iter().find(|n| n.id == route)?;
+        Some(Faults {
+            id: net.id,
+            err: net.err,
+            drop: net.drop,
+        })
+    }
+
+    /// Errors and losses since `before`; `None` when that was another interface
+    /// or its counters began again.
+    pub fn since(&self, before: &Faults) -> Option<(u64, u64)> {
+        let same = self.id == before.id;
+        let err = grown(before.err, self.err).filter(|_| same)?;
+        Some((err, grown(before.drop, self.drop)?))
+    }
+}
+
 /// The address of this machine that the route to `host` leaves by, for
 /// [`Collector::route`]. Sends nothing: a UDP socket is connected, no more.
 /// `None`: there is no route, or the name was not resolved.

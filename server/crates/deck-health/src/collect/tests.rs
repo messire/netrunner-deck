@@ -238,6 +238,21 @@ fn an_address_is_answered_by_the_route_and_nonsense_by_nothing() {
     assert_eq!(address_towards(""), None);
 }
 
+#[test]
+fn faults_are_only_taken_from_the_same_interface_that_goes_on_counting() {
+    let of = |id: &str, err, drop| Faults {
+        id: id.into(),
+        err,
+        drop,
+    };
+    let before = of("a", 5, 7);
+    assert_eq!(of("a", 6, 7).since(&before), Some((1, 0)));
+    assert_eq!(of("a", 6, 1).since(&before), None);
+    assert_eq!(of("b", 6, 8).since(&before), None);
+    assert_eq!(Faults::of("127.0.0.1".parse().unwrap()), None);
+    assert_eq!(Faults::of("192.0.2.1".parse().unwrap()), None);
+}
+
 #[cfg(any(target_os = "linux", windows))]
 #[test]
 fn this_machine_is_told_in_the_order_of_the_header() {

@@ -3,7 +3,7 @@
 use std::net::IpAddr;
 use std::path::Path;
 
-use super::{Free, Got, Look};
+use super::{Free, Got, Look, Nets};
 use crate::wire::Cap;
 
 #[derive(Default)]
@@ -16,5 +16,9 @@ impl Source {
 }
 
 pub(super) fn space(_folder: &Path) -> Got<Free> {
+    Err(Cap::Unsupported)
+}
+
+pub(super) fn nets(_route: Option<IpAddr>) -> Got<Nets> {
     Err(Cap::Unsupported)
 }

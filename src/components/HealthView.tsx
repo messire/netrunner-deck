@@ -5,7 +5,7 @@ import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
 import { Badge, Button, ChoiceGroup, Notice, Tag } from "../ui";
 import {
-  CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, ioOf, markOf, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
+  CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
   type By, type CallRow, type NameOf, type Range,
 } from "../health";
 import { createHealth, type HealthTransport } from "../healthLoad";
@@ -117,7 +117,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
         const state = () => stateOf(q.v, s.place, late());
         return (
           <li class={`hl-station ${state()}`} title={w().placeHint[s.place]}>
-            <div class="hl-st-head"><StateMark state={state()} /><b>{w().place[s.place]}</b><span>{w().state[state()]}</span></div>
+            <div class="hl-st-head"><StateMark state={state()} /><b>{placeName(s.place)}</b><span>{w().state[state()]}</span></div>
             <div class="hl-facts"><For each={s.facts.slice(0, 2)} fallback={<span class="hl-fact"><small>{w().noneYet}</small><b>{DASH}</b></span>}>{(f) => <Fig v={q.v} f={f} />}</For></div>
           </li>
         );
@@ -187,7 +187,7 @@ export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element
             </div>
             <For each={rows()}>{(r) => (
               <div class="hl-tr" role="row">
-                <span role="cell" class="hl-who"><span>{w().group[r.group] ?? r.group}</span></span>
+                <span role="cell" class="hl-who"><span>{groupName(r.group)}</span></span>
                 <span role="cell">{r.n.toLocaleString("en-US")}</span>
                 <span role="cell" classList={{ "tm-main": r.p95 !== null, few: r.p95 === null }}>{r.p95 === null ? w().tooFew : figure("x_us", r.p95)}</span>
                 <For each={CALL_PARTS}>{(part) => <span role="cell" class="hl-share" classList={{ most: r.most === part, zero: !share(r, part) }} style={{ "--part": `${share(r, part) ?? 0}%` }} title={hint(r, part)}>{pc(share(r, part))}</span>}</For>
