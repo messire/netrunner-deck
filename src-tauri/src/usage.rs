@@ -80,6 +80,11 @@ mod tests {
         });
         assert_eq!((a, b), (false, true));
         assert!(!running().contains_key("a") && !running().contains_key("b"));
-        assert!(full("report").is_ok() && full("bot").is_ok() && full("bots").is_ok() && full("import").is_err());
+        assert!(
+            full("report").is_ok()
+                && full("bot").is_ok()
+                && full("bots").is_ok()
+                && full("import").is_err()
+        );
     }
 }
