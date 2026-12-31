@@ -77,7 +77,7 @@ A call of the model is for work, never for the question whether there is any. Ta
 | What tells it that there is work | It is |
 |---|---|
 | the source tells it by itself (a socket, a stream) | `live` |
-| someone can hand it events (`construct event`) | the trigger `event`; where none may be missed, a `queue` with a `check` beside it, say every 15 minutes |
+| someone can hand it events (`construct event`) | the trigger `event`, or a `queue` with a `check` beside it that makes sure none was missed, say every 15 minutes |
 | the source can be asked by a program (an API, `git`, a file, a page) | `check` |
 | only Claude can look (a claude.ai connector, no token for a program) | a whole Claude Code by `interval` or `cron`: every round is a call |
 
