@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 
 #[path = "economy_tests.rs"]
 mod economy_tests;
+#[path = "confirm_tests.rs"]
+mod confirm_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -53,6 +55,8 @@ struct Fake {
     known: Mutex<std::collections::HashSet<String>>,
     /// Looked at while the model is asked.
     asking: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// And what it was told was found of what they said.
+    proved: Mutex<Vec<confirm::Proof>>,
 }
 
 impl Host for Fake {
@@ -114,6 +118,9 @@ impl Host for Fake {
         if self.known.lock().unwrap().insert(ran.who.run.clone()) {
             self.over.lock().unwrap().push(ran);
         }
+    }
+    fn proved(&self, proof: confirm::Proof) {
+        self.proved.lock().unwrap().push(proof);
     }
     fn migration(&self) -> u32 {
         self.of.load(Ordering::Relaxed)

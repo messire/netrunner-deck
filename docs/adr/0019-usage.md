@@ -57,6 +57,16 @@ A server holds the last 100,000 lines (some 35 MB) and none that is older than t
 A result is a confirmed write, by a hash of its event, so a retry is the same result; the first line about a run stays. A call counts when it was made, a run when it
 began and a result when its run ended: a run over the border of a period can cost something in both and is one run in the first.
 
+**Late proofs** (#223). What a session only said may be found in the target later, by the bot's own program (ADR 0016, "Confirming"). The line of the run stays
+the first word and is never written again: its `out` is `said` and `want` names the result that is looked for, by the same hash. The last word about it comes in
+`usage/proofs/<server>-<month>.jsonl`, `{bot, run, id, at, out}`, with `out` one of `there`, `missing`, `foreign`, `timeout`, `denied`, `source`, `unclear`; a folder of its own, so an older server
+does not see it. The engine tells it again after a restart; the store takes it once, `there` stays, and of other words the newest holds.
+
+`deck.usage.bot` has these beside its sums as `proofs`, a count by word, each result once, in the period its run ended in; `waiting` has no last word yet, `none` counts the runs that said
+something while nothing looks for it. `proofs` is absent when no run of the period wanted one, and `rows` and `results` are the same with and without: totals of before do not
+change, and a Deck of before shows what it did. Deck adds `there` to the confirmed ones. It gives the cost of a result only when nothing but `there` is in `proofs`,
+else the reasons in words: a report that was not found is no proof that the work was useless. What every try cost, a look that found nothing included, stays in the bot's cell.
+
 **Names** (#218) are looked up when asked, never stored here: a bot's from its engine or, once it is gone, from the constructs' ledger. One that nobody knows is `null`.
 
 **Unknown is `null`, never 0**, and every sum says how many of its calls lack the figure. On a subscription nothing is `paid`; `est` is what the

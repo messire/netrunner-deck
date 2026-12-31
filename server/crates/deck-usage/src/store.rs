@@ -7,6 +7,8 @@
 //! * `bots/<server>-YYYY-MM.jsonl`: what it knows of its bots' runs
 //!   ([`crate::bots`]); apart, because an older server would take the lines
 //!   for broken ones;
+//! * `proofs/<server>-YYYY-MM.jsonl`: what was found of the results their
+//!   sessions spoke of ([`crate::bots::Proof`]); apart for the same reason;
 //! * `files.json`: how far each transcript is read; `status.json`: how far
 //!   all of it is.
 //!
@@ -21,7 +23,7 @@ use std::sync::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::bots::Note;
+use crate::bots::{Note, Proof};
 use crate::facts::{Facts, Line};
 use crate::record::Record;
 use crate::{day_of, DAY_MS};
@@ -139,6 +141,7 @@ impl Store {
         std::fs::create_dir_all(dir.join("calls"))?;
         std::fs::create_dir_all(dir.join("runs"))?;
         std::fs::create_dir_all(dir.join("bots"))?;
+        std::fs::create_dir_all(dir.join("proofs"))?;
         let file = dir.join("store.json");
         let id = || {
             let v: serde_json::Value =
@@ -205,6 +208,10 @@ impl Store {
         self.write("bots", notes, now)
     }
 
+    pub fn note_proofs(&self, proofs: &[Proof], now: u64) -> io::Result<()> {
+        self.write("proofs", proofs, now)
+    }
+
     fn write<T: Serialize>(&self, part: &str, lines: &[T], now: u64) -> io::Result<()> {
         let name = format!("{}-{}.jsonl", self.server, &day_of(now)[..7]);
         let text: Vec<String> = lines.iter().map(json).collect();
@@ -216,6 +223,7 @@ impl Store {
         let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
         facts.bad += self.news("runs", &mut read, |l: Line| facts.take(l))?;
         facts.bad += self.news("bots", &mut read, |n: Note| facts.bots.take(n))?;
+        facts.bad += self.news("proofs", &mut read, |p: Proof| facts.bots.proved(p))?;
         Ok(())
     }
 
@@ -295,6 +303,7 @@ impl Store {
         let mut kept = Vec::new();
         let mut noted = files_in(&self.dir.join("runs"))?;
         noted.extend(files_in(&self.dir.join("bots"))?);
+        noted.extend(files_in(&self.dir.join("proofs"))?);
         for path in noted {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             // The month at its end.

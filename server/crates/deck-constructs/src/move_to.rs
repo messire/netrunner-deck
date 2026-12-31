@@ -19,7 +19,8 @@
 //! old to carry it.
 //!
 //! Giving up before 5: `refuse` on the new node deletes the copy, then
-//! `stay` on the old one. Secrets never travel, only their names.
+//! `stay` on the old one. Secrets never travel, only their names; nor does what
+//! is still to be confirmed (`confirm`): it ends as unclear on the old node.
 
 use std::io::Write;
 use std::path::Path;
@@ -30,7 +31,7 @@ use crate::engine::{files_of, internal, missing, text, Engine, Live, Refusal};
 use crate::ledger::{sync_dir, Query, Record};
 use crate::spec::{LifeKind, Spec};
 use crate::store::{make_dirs, write_whole, Bot, Desired, Meta, RunRecord, Stage, State};
-use crate::{hold, life, queue, runs};
+use crate::{confirm, hold, life, queue, runs};
 
 /// What the data folder may weigh to travel.
 const DATA_MAX: u64 = 4 * 1024 * 1024;
@@ -180,6 +181,9 @@ fn needs(live: &Live) -> Vec<(&'static str, &'static str)> {
     }
     if live.bot.spec.queue.is_some() || !live.tasks.tasks.is_empty() {
         out.push(("queue", "a queue of tasks"));
+    }
+    if confirm::does(&live.bot.spec) {
+        out.push(("confirm", "a program that confirms what its sessions did"));
     }
     out
 }

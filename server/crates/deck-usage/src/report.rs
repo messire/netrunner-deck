@@ -767,6 +767,7 @@ impl Reports {
             looks: facts.bots.looks(bot, p.from, p.to),
             since: facts.bots.since(),
             results: facts.bots.results(bot, p.from, p.to),
+            proofs: facts.bots.proofs(bot, p.from, p.to),
         })
     }
 

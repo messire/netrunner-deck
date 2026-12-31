@@ -22,6 +22,8 @@ export interface BotSum {
   untied: Sum | null;
   looks: number;
   results: number;
+  /** What became of the results it reported itself, by the server's codes; null: no program looks for them. */
+  proofs: Record<string, number> | null;
   /** Some node notes runs. */
   noted: boolean;
   /** The latest time within the period from which a node does; what was before it is not known. */
@@ -32,6 +34,24 @@ export interface BotSum {
 
 /** The figures of a bot stand for all it did: every node said what its runs were for. */
 const whole = (s: BotSum) => !s.waiting && !s.failed.length;
+
+/** All nodes together. Beside one that says so, what the bot reported on a node that does not is looked for by nobody. */
+function proofsOf(replies: readonly UsageBot[]): Record<string, number> | null {
+  if (!replies.some((r) => r.proofs)) return null;
+  const all: Record<string, number> = {};
+  for (const r of replies) {
+    const none = r.rows.reduce((a, l) => a + (l.out === "said" && l.why !== "service" ? l.runs : 0), 0);
+    for (const [code, n] of Object.entries(r.proofs ?? { none })) if (n) all[code] = (all[code] ?? 0) + n;
+  }
+  return all;
+}
+
+/** The reports in words, in the order of the words; `open`: only those that are not confirmed. */
+function proofText(proofs: Record<string, number> | null, open: boolean): string {
+  const w = wording.telemetry.bot, known = Object.keys(w.proof), codes = Object.keys(proofs ?? {});
+  const order = [...known.filter((c) => codes.includes(c)), ...codes.filter((c) => !known.includes(c)).sort()];
+  return order.filter((c) => !open || c !== "there").map((c) => w.proof[c]?.(proofs![c]) ?? w.proofOther(proofs![c], c)).join(" · ");
+}
 
 export function botSum(replies: readonly BotReply[], from: number): BotSum {
   const ok = replies.flatMap((r) => (r.reply ? [r.reply] : []));
@@ -47,6 +67,7 @@ export function botSum(replies: readonly BotReply[], from: number): BotSum {
       lines.set(id, line);
     }
   }
+  const proofs = proofsOf(ok);
   const starts = ok.flatMap((r) => (r.since === null ? [] : [r.since]));
   const late = starts.filter((s) => s > from);
   return {
@@ -57,7 +78,8 @@ export function botSum(replies: readonly BotReply[], from: number): BotSum {
     total,
     untied: valueOf(untied, "tokens") || untied.calls || Object.values(untied.gaps).some(Boolean) ? untied : null,
     looks: ok.reduce((a, r) => a + r.looks, 0),
-    results: ok.reduce((a, r) => a + r.results, 0),
+    results: ok.reduce((a, r) => a + r.results, 0) + (proofs?.there ?? 0),
+    proofs,
     noted: starts.length > 0,
     since: late.length ? Math.max(...late) : null,
     silent: starts.length < ok.length,
@@ -86,6 +108,9 @@ export function costPerResult(s: BotSum, cover = FULL): { cost: number; gap: boo
   if (!whole(s) || cover.away) return { why: w.notAll };
   if (s.since !== null) return { why: w.lateSince(timeLabel(s.since)) };
   if (s.silent) return { why: w.notNoted };
+  // One that is still looked for, or could not be, may be a result too.
+  const open = proofText(s.proofs, true);
+  if (open) return { why: w.notCovered(open) };
   if (!s.results) return { why: s.lines.some((l) => l.out === "said" && l.runs) ? w.onlySaid : w.noResult };
   if (s.total.est === null) return { why: w.noPrice };
   return { cost: s.total.est / s.results, gap: s.total.gaps.usd || cover.usd };
@@ -114,7 +139,7 @@ export function botFacts(s: BotSum, period: string, cover = FULL): Fact[] {
     { head: b.heads.runs, figure: noted(over(s.lines, "runs")), more: s.noted ? [b.asked(over(s.lines, "asked")), lost ? b.lost(lost) : null].filter(Boolean).join(" · ") : "" },
     { head: b.heads.looks, figure: noted(s.looks), more: "" },
     { head: b.heads.idle, figure: of ? pc(n, of, low) : w.noData, more: of ? [b.idleOf(count(n), count(of)), b.asked(over(idle, "asked")), n ? atLeast(usd(spent.est), spent.gap) : null].filter(Boolean).join(" · ") : "" },
-    { head: b.heads.results, figure: noted(s.results), more: "" },
+    { head: b.heads.results, figure: noted(s.results), more: proofText(s.proofs, false) },
     { head: b.heads.perResult, figure: "why" in per ? w.noData : atLeast(usd(per.cost), per.gap), more: "why" in per ? per.why : b.formula(atLeast(usd(s.total.est), per.gap), count(s.results), period) },
     { head: w.heads.cr, figure: cr === null || !all ? w.noData : pc(cr, all, gap), more: cr === null || !all ? "" : b.cacheOf(pc(cr, (fresh ?? 0) + cr + (cw ?? 0), gap)) },
   ];

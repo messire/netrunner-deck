@@ -23,6 +23,7 @@ pub const FEATURES: &[&str] = &[
     "postmortem",
     "backup",
     "diff",
+    "confirm",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
@@ -221,7 +222,8 @@ pub struct Work {
     /// The only step that writes outside.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub act: Option<Vec<String>>,
-    /// Asks the source whether `act` got through, when that is not known.
+    /// Asks the source whether `act` got through, when that is not known. In
+    /// a queue: whether what a session says it did is there (`confirm`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<Vec<String>>,
     /// Contract 2: asks the source whether the bot's life is over.
@@ -437,7 +439,13 @@ impl Spec {
             return Err("work is empty: give check, agent or act".into());
         }
         if w.verify.is_some() && w.act.is_none() {
-            return Err("work.verify without work.act has nothing to verify".into());
+            // Without a queue there is no key that says what is looked for.
+            if self.whole().is_none() {
+                return Err("work.verify without work.act has nothing to verify".into());
+            }
+            if self.queue.is_none() {
+                return Err("work.verify beside work.agent.workspace confirms the tasks of a queue: it needs queue (contract 2)".into());
+            }
         }
         if let Some(a) = &w.agent {
             if a.prompt.trim().is_empty() || a.prompt.len() > MAX_TEXT {
@@ -451,7 +459,7 @@ impl Spec {
                 }
                 // What a source says must not reach a Claude that may do anything.
                 Some(_) if w.act.is_some() || (w.check.is_some() && self.queue.is_none()) => {
-                    return Err("work.agent.workspace does the whole work itself: no act or verify beside it, and check only with queue (contract 2)".into());
+                    return Err("work.agent.workspace does the whole work itself: no act beside it, check and verify only with queue (contract 2)".into());
                 }
                 Some(_)
                     if self.queue.is_none()

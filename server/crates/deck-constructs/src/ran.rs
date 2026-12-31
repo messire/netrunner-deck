@@ -55,6 +55,8 @@ pub struct Ran {
     pub asked: u32,
     /// The events whose write is confirmed.
     pub done: Vec<String>,
+    /// The event it says it did, when a program looks for that (`confirm`).
+    pub want: Option<String>,
     /// It only looked at its source, and there was nothing.
     pub look: bool,
 }
@@ -79,6 +81,7 @@ struct Known {
     /// It is at an event of which nobody knows yet how it ends.
     at_one: bool,
     done: Vec<String>,
+    want: Option<String>,
 }
 
 /// What is known of a run while it goes on. Noted at once and beside the
@@ -137,6 +140,11 @@ impl Fare {
         self.known().done.push(key.into());
     }
 
+    /// What it says it did for the event `key` is looked for.
+    pub fn wants(&self, key: &str) {
+        self.known().want = Some(key.into());
+    }
+
     pub fn goes(&self, who: &RunRef, since_ms: u64) -> Goes {
         let k = self.known();
         Goes {
@@ -170,6 +178,7 @@ impl Fare {
             out,
             asked: k.asked,
             done: k.done.clone(),
+            want: k.want.clone(),
             look: out == Out::Nothing && k.asked == 0 && k.events == 0,
         })
     }

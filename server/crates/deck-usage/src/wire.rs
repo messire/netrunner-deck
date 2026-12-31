@@ -364,6 +364,13 @@ pub struct Bot {
     pub since: Option<u64>,
     /// Confirmed ones, each once however often it was tried.
     pub results: u64,
+    /// Beside `results`: those a session spoke of and the bot's program looks
+    /// for, by what was found: `there` (confirmed, later than its run),
+    /// `waiting`, `missing`, `foreign`, `timeout`, `denied`, `source`,
+    /// `unclear`. `none`: runs that said so and nobody looks after. Absent:
+    /// nothing is looked for, or a server from before this.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proofs: Option<BTreeMap<String, u64>>,
 }
 
 /// The runs with the same reason and end, and all that they and what they
@@ -432,5 +439,8 @@ mod tests {
         let rows = b.rows.iter().map(|r| r.cell);
         assert_eq!(b.header, HEADER);
         assert_eq!(sum(rows.chain([b.untied])), sum([b.total].into_iter()));
+        assert_eq!(b.proofs, None);
+        let b: Bot = same("deck.usage.bot, looked after");
+        assert_eq!(b.proofs.unwrap()["there"], 3);
     }
 }

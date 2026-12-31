@@ -7,6 +7,7 @@
 
 pub mod backup;
 pub mod book;
+pub mod confirm;
 pub mod diff;
 pub mod engine;
 pub mod heavy;
@@ -35,6 +36,7 @@ pub mod store;
 pub mod turn;
 pub mod wakes;
 
+pub use confirm::Proof;
 pub use engine::{AskError, Asker, Child, Engine, Host, Refusal, Whole};
 pub use hold::Ice;
 pub use life::Session;

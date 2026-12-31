@@ -30,6 +30,7 @@ fn why_not(node: &Value, spec: &Spec) -> Vec<String> {
     for (needs, feature) in [
         (spec.life.is_some(), "life"),
         (spec.queue.is_some(), "queue"),
+        (crate::confirm::does(spec), "confirm"),
     ] {
         if needs && FEATURES.contains(&feature) && !named("features", feature) {
             out.push(format!("its deck-server does not do `{feature}` yet"));

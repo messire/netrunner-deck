@@ -66,6 +66,28 @@ describe("the summary", () => {
     expect(costPerResult(s, { away: false, usd: true })).toEqual({ cost: 3_000_000, gap: true });
     expect(costPerResult(s, { away: true, usd: false })).toEqual({ why: "not every node said what its runs were for" });
   });
+  it("what a program found afterwards is a result; the cost comes only once every report is confirmed, else the reasons", () => {
+    const by = (proofs: Record<string, number>, o: Partial<UsageBot> = {}) => said("a", { results: 0, proofs, ...o });
+    expect(facts(by({ there: 3 })).slice(3, 5)).toEqual(["CONFIRMED RESULTS: 3 (3 found afterwards)", "COST OF A RESULT: $2.00 (= $6.00 / 3 confirmed, 21 – 27 DEC 2026, with checks and retries)"]);
+    expect(cost(by({ there: 1 }, { results: 2 }))).toEqual({ cost: 2_000_000, gap: false });
+    expect(facts(by({ missing: 1, waiting: 2, there: 3 })).slice(3, 5)).toEqual([
+      "CONFIRMED RESULTS: 3 (3 found afterwards · 2 still being checked · 1 reported but not there)",
+      "COST OF A RESULT: no data (not every result is confirmed: 2 still being checked · 1 reported but not there)",
+    ]);
+    for (const code of ["waiting", "missing", "foreign", "timeout", "denied", "source", "unclear", "none", "later_word"]) expect(cost(by({ there: 3, [code]: 1 })), code).toEqual({ why: expect.stringMatching(/^not every result is confirmed: 1 ./) });
+    // Every try that was paid for stays in the cost, a failed one too.
+    expect(cost(by({ there: 1 }))).toEqual({ cost: 6_000_000, gap: false });
+  });
+  it("a node whose bot nobody looks after, beside one where a program does: its reports are open", () => {
+    const with_ = said("a", { results: 0, proofs: { there: 3 }, rows: [row("event", "said", 3, 1)] });
+    expect(cost(with_, said("b"))).toEqual({ why: "not every result is confirmed: 1 run that nothing checks" });
+    expect(cost(with_, said("b", { rows: [row("event", "confirmed", 2, 1), row("service", "said", 1, 1)] }))).toMatchObject({ gap: false });
+    expect(botSum([with_, said("b")], FROM)).toMatchObject({ results: 5, proofs: { there: 3, none: 1 } });
+  });
+  it("the server's sample with proofs", () => {
+    const reply = sample["deck.usage.bot, looked after"] as unknown as UsageBot;
+    expect(facts({ node: "a", reply })[3]).toContain("3 (3 found afterwards · 1 still being checked · 1 reported but not there)");
+  });
 });
 
 describe("the lines", () => {
