@@ -53,7 +53,7 @@ describe("which checks a change needs", () => {
     expect(plan("standard", "src/node.ts").open.join()).not.toContain("sync-bench");
   });
   it("the end tests of tasks run for what they go through", () => {
-    for (const f of ["server/tests/tasks.rs", "server/src/deck_server/agent_host.rs", "server/src/api/agent/runs.rs", "server/crates/deck-work/src/desk.rs", "server/crates/deck-agent/examples/fake_agent.rs"]) {
+    for (const f of ["server/tests/tasks.rs", "server/tests/tasks/health.rs", "server/src/api/health.rs", "server/src/api/health/measure.rs", "server/src/api/health_calls.rs", "server/src/deck_server/agent_host.rs", "server/src/api/agent/runs.rs", "server/crates/deck-work/src/desk.rs", "server/crates/deck-agent/examples/fake_agent.rs"]) {
       expect(plan("standard", f).ids, f).toContain("server test");
       expect(plan("fast", f).ids, f).not.toContain("server test");
     }

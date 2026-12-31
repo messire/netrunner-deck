@@ -37,8 +37,10 @@ use crate::herdr::HerdrError;
 use crate::lanes;
 use crate::node::folder;
 
-/// The files of one link: a row in 15 s, not in 5.
-const LINK_QUOTA: u64 = 8 * 1024 * 1024;
+/// The files of this computer's series, and those of all links together: with
+/// both Deck takes what one node may.
+const DESK_QUOTA: u64 = 8 * 1024 * 1024;
+const LINKS_QUOTA: u64 = 24 * 1024 * 1024;
 /// How long a link's files stay that belong to no server Deck knows.
 const LEFT: Duration = Duration::from_secs(8 * 24 * 3600);
 const LOOK_AT_DISK: Duration = Duration::from_secs(300);
@@ -386,6 +388,7 @@ impl Inner {
                 *beats = started.is_ok().then_some(tell);
             }
         }
+        self.share_out();
     }
 
     /// Has the link's own series opened, if nobody does yet: one that is not
@@ -406,12 +409,20 @@ impl Inner {
         node.series.get_or_init(|| {
             let dir = self.writer.is_some().then(|| self.folder(&node.at));
             let kept = history::Limits {
-                quota: LINK_QUOTA,
+                quota: share(lock(&self.nodes).len()),
                 ..history::Limits::default()
             };
             let series = Series::open(dir, LINK.to_vec(), self.limits.clone(), kept);
             Arc::new(Mutex::new(series))
         })
+    }
+
+    /// Each link's files may take their part of what there is for all.
+    fn share_out(&self) {
+        let nodes = self.all();
+        for series in nodes.iter().filter_map(|node| node.series.get()) {
+            lock(series).history.set_quota(share(nodes.len()));
+        }
     }
 
     /// Files of links to servers that are not known any more. Not at once: the
@@ -445,7 +456,10 @@ impl Inner {
         });
         // (The only file this thread ever reads, before its first look.)
         let desk = self.desk.get_or_init(|| {
-            let kept = history::Limits::default();
+            let kept = history::Limits {
+                quota: DESK_QUOTA,
+                ..history::Limits::default()
+            };
             let dir = self.root.join("desk");
             let series = Series::open(Some(dir), desk_header(), self.limits.clone(), kept);
             Arc::new(Mutex::new(series))
@@ -627,6 +641,12 @@ impl Inner {
             limits: self.limits.clone(),
         })
     }
+}
+
+/// The files of one link of so many. One alone needs no more than a third: it
+/// has a row in 15 s, not in 5.
+fn share(links: usize) -> u64 {
+    LINKS_QUOTA / links.max(3) as u64
 }
 
 /// The next time after `now`, in even steps.

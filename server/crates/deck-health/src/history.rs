@@ -31,6 +31,7 @@ use std::hash::{BuildHasher, Hash, Hasher};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use crate::rules::end_unseen;
 use crate::wire::{About, Calls, Caps, Event, Row, Top};
 use disk::{Delta, Loaded, Place};
 use pack::{add_calls, Packed, Sums};
@@ -229,7 +230,7 @@ impl History {
             }
             history.place = Some(Arc::new(place));
             history.state.trouble = trouble;
-            history.take_loaded(loaded, now);
+            history.take_loaded(loaded, now, trouble.is_none());
         }
         history
     }
@@ -249,6 +250,15 @@ impl History {
     pub fn set_pace(&mut self, every_ms: u64, detail_until: Option<u64>) {
         self.every_ms = every_ms;
         self.detail_until = detail_until;
+    }
+
+    /// What all files may take from the next batch on.
+    pub fn set_quota(&mut self, bytes: u64) {
+        self.limits.quota = bytes;
+    }
+
+    pub fn quota(&self) -> u64 {
+        self.limits.quota
     }
 
     pub fn every_ms(&self) -> u64 {
@@ -567,7 +577,7 @@ impl History {
                 .chain(&self.new_minutes)
                 .cloned()
                 .collect();
-            self.take_loaded(loaded, left.now);
+            self.take_loaded(loaded, left.now, true);
             for d in mine {
                 merge_into(
                     &mut self.minutes,
@@ -601,7 +611,8 @@ impl History {
         }
     }
 
-    fn take_loaded(&mut self, loaded: Loaded, now: u64) {
+    /// `ours`: the folder is, so nobody else is still at work there.
+    fn take_loaded(&mut self, loaded: Loaded, now: u64, ours: bool) {
         self.state.bad_lines += loaded.bad_lines;
         self.state.bad_files += loaded.bad_files;
         let own = self.runs.pop();
@@ -612,13 +623,22 @@ impl History {
         self.changed
             .extend(self.minutes.keys().map(|at| floor(*at, QUARTER_MS)));
         loaded.made.into_iter().for_each(|d| self.owe(d));
-        for event in loaded.events {
+        for mut event in loaded.events {
+            let run = event.id.rsplit_once('/').map_or("", |(run, _)| run);
+            // Nobody will tell the end of what went on when its run ended.
+            let unseen = event.ended.is_none() && run != self.run();
+            if unseen {
+                let known = loaded.known.get(run).copied().unwrap_or(0);
+                let at = known.max(event.peak);
+                end_unseen(&mut event, at, now);
+            }
             // What this run knows of it is newer.
             if self.events.get(&event.id).is_none_or(|k| k.mark == 0) {
                 let kept = Kept {
                     mark: 0,
                     changed: event.ended.unwrap_or(event.peak),
-                    unsaved: false,
+                    // (With how long it was until this start.)
+                    unsaved: unseen && ours,
                     saved_at: None,
                     event,
                 };

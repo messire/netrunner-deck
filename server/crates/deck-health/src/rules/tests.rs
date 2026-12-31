@@ -160,6 +160,91 @@ fn much_memory_in_use_is_nothing_until_pages_go_both_ways_or_somebody_waits() {
     }
 }
 
+/// Little memory (under a twentieth), and what else is known of it.
+const SHORT: [(&str, Option<i64>); 2] = [("mem_avail_mib", Some(700)), ("psi_mem_pm", None)];
+const NO_RATES: [(&str, Option<i64>); 2] = [("swap_in_bs", None), ("swap_out_bs", None)];
+
+fn swap_of(mut feed: Feed, mib: i64) -> Feed {
+    feed.fixed.insert("swap_total_mib".into(), mib);
+    feed.watch.fixed(&feed.fixed);
+    feed
+}
+
+#[test]
+fn quiet_swap_does_not_clear_little_memory_when_nobody_tells_who_waits() {
+    let mut feed = swap_of(Feed::node(), 8_000);
+    let swapping = [
+        &SHORT[..],
+        &[
+            ("swap_in_bs", Some(9 << 20)),
+            ("swap_out_bs", Some(9 << 20)),
+        ],
+    ]
+    .concat();
+    feed.go(30, &swapping);
+    let known = feed.at;
+    assert_eq!(one(&feed, Kind::Memory).ended, None);
+    feed.go(60, &SHORT);
+    let memory = one(&feed, Kind::Memory);
+    assert_eq!(memory.ended, Some(known));
+    assert!(
+        memory.facts.iter().any(|f| f.col == GAP),
+        "it has not recovered"
+    );
+    // Alone it is no event there: swapping would show.
+    let mut feed = swap_of(Feed::node(), 8_000);
+    feed.go(600, &SHORT);
+    assert_eq!(feed.degraded(), []);
+    // Enough memory is enough, whatever else is not known.
+    let mut feed = swap_of(Feed::node(), 8_000);
+    feed.go(30, &swapping);
+    feed.go(60, &[("psi_mem_pm", None)]);
+    let ended = one(&feed, Kind::Memory);
+    assert!(ended.ended.is_some() && ended.facts.iter().all(|f| f.col != GAP));
+}
+
+#[test]
+fn where_neither_swap_nor_waiting_can_show_little_memory_alone_is_an_event() {
+    let windows = [SHORT, NO_RATES].concat();
+    for (mut feed, short, name) in [
+        (
+            swap_of(Feed::node(), 0),
+            SHORT.to_vec(),
+            "Linux without swap",
+        ),
+        (swap_of(Feed::node(), 8_000), windows.clone(), "Windows"),
+        (swap_of(Feed::desk(), 8_000), windows, "Windows, Deck"),
+    ] {
+        feed.go(30, &short);
+        assert_eq!(feed.degraded(), [], "{name}: a short time");
+        feed.go(60, &short);
+        assert_eq!(feed.degraded(), [Kind::Memory], "{name}");
+        // Less strict than that it neither begins nor ends.
+        let mut less = short.clone();
+        less[0].1 = Some(1_300);
+        feed.go(300, &less);
+        assert_eq!(one(&feed, Kind::Memory).ended, None, "{name}");
+        feed.go(60, &short[1..]);
+        assert!(one(&feed, Kind::Memory).ended.is_some(), "{name}");
+        feed.go(600, &less);
+        assert_eq!(feed.degraded(), [Kind::Memory], "{name}");
+    }
+}
+
+#[test]
+fn a_first_dial_that_goes_on_is_no_lost_link_for_a_minute() {
+    let mut link = Feed::link();
+    link.go(45, &[("talk_up", 0)]);
+    assert_eq!(link.degraded(), []);
+    link.go(30, &[("talk_up", 0)]);
+    assert_eq!(one(&link, Kind::LinkLost).began, T0);
+    // One that was up is lost soon.
+    let mut link = Feed::link();
+    link.quiet(5);
+    link.go(10, &[("talk_up", 0)]);
+    assert_eq!(link.degraded(), [Kind::LinkLost]);
+}
+
 #[test]
 fn a_disk_is_slow_by_latency_with_a_queue_or_by_those_who_wait() {
     let mut feed = Feed::node();
@@ -223,6 +308,7 @@ fn queues_and_losses_and_the_window_have_their_rules() {
         (Feed::link(), ("talk_up", 0), Kind::LinkLost),
         (Feed::link(), ("beats_missed", 2), Kind::LinkLost),
     ] {
+        feed.quiet(5);
         feed.go(20, &[with]);
         assert_eq!(feed.degraded(), [kind], "{with:?}");
         feed.quiet(60);

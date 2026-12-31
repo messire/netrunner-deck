@@ -14,13 +14,24 @@ use std::collections::{BTreeMap, VecDeque};
 
 pub use limits::{High, Hold, Limits, Low};
 pub use read::WAY;
-pub(crate) use read::{cell, series, Judged, Level, Past, Series};
+pub(crate) use read::{cell, long, series, Judged, Level, Past, Series};
 
 use crate::wire::{Calls, Event, Fact, Kind, Row, Top};
 
 /// `Fact::col` of an event that ended because the figures did, with how long
 /// there were none, ms: nobody knows that it had recovered.
 pub const GAP: &str = "gap_ms";
+
+/// Ends `event` at `at` because the figures did; there are some again since `back`.
+pub fn end_unseen(event: &mut Event, at: u64, back: u64) {
+    let at = at.max(event.began);
+    event.ended = Some(at);
+    event.facts.push(Fact {
+        col: GAP.into(),
+        value: back.saturating_sub(at) as i64,
+        limit: None,
+    });
+}
 
 /// Tops kept, for the one before an event: detail brings one in 5 s.
 const TOPS: usize = 8;
@@ -111,6 +122,7 @@ fn top_at(tops: &VecDeque<Top>, at: u64) -> Option<&Top> {
 struct Now<'a> {
     row: &'a Row,
     limits: &'a Limits,
+    hold: Hold,
     tops: &'a VecDeque<Top>,
     /// There is a new one among them.
     new_top: bool,
@@ -218,7 +230,7 @@ impl Track {
 
     /// `Some` when an event began or changed.
     fn step(&mut self, judged: Judged, now: &Now, id: impl FnOnce() -> String) -> Option<Event> {
-        let (row, hold) = (now.row, hold(now.limits, self.kind));
+        let (row, hold) = (now.row, now.hold);
         let since = row.at.saturating_sub(row.span);
         // Rows are never quite as long as they should be.
         let lasted = |ms: u64, of: u64| ms >= of - of / 10;
@@ -326,7 +338,7 @@ impl Watch {
     /// The figures that hardly change ([`crate::wire::FIXED`]): how much is
     /// little memory depends on them. Without them it is a fixed number of MiB.
     pub fn fixed(&mut self, fixed: &BTreeMap<String, i64>) {
-        self.past.mem_total_mib = fixed.get("mem_total_mib").copied();
+        self.past.fixed(fixed);
     }
 
     /// The next row, the durations of this minute so far, the newest top.
@@ -380,12 +392,6 @@ impl Watch {
 
         self.past.add(header, row, calls);
         self.points(header, row, &mut told);
-        let now = Now {
-            row,
-            limits: &self.limits,
-            tops: &self.tops,
-            new_top: new_top.is_some(),
-        };
         for track in &mut self.tracks {
             let by = if track.open.is_some() {
                 &track.by[..]
@@ -393,6 +399,17 @@ impl Watch {
                 &[]
             };
             let judged = self.past.judge(track.kind, header, row, &self.limits, by);
+            let now = Now {
+                row,
+                limits: &self.limits,
+                hold: match track.kind {
+                    Kind::LinkLost if !self.been_up => self.limits.dial_for,
+                    Kind::Memory if judged.alone => self.limits.memory_alone_for,
+                    kind => hold(&self.limits, kind),
+                },
+                tops: &self.tops,
+                new_top: new_top.is_some(),
+            };
             let id = || {
                 self.n += 1;
                 format!("{}/{}", self.run, self.n)

@@ -26,6 +26,8 @@ const FINDINGS: usize = 60;
 /// What there is of one side for the period; all of it may be empty.
 #[derive(Debug, Clone, Copy)]
 pub struct Half<'a> {
+    /// The run now: events of another one are over. Empty: not known.
+    pub run: &'a str,
     /// The columns of `rows` and `aggs`.
     pub header: &'a [String],
     /// Oldest first, of the run now.
@@ -56,6 +58,7 @@ impl Default for Half<'_> {
     fn default() -> Self {
         static NONE: BTreeMap<String, i64> = BTreeMap::new();
         Self {
+            run: "",
             header: &[],
             rows: &[],
             aggs: &[],
@@ -146,6 +149,7 @@ fn station(place: Place, looks: Vec<Look>) -> Station {
     let state = |look: &Look| match look.judged.level {
         // Losses are a reason to be slow, not yet slowness.
         _ if look.open && look.kind == Kind::Net => State::Slow,
+        _ if look.open && look.judged.alone => State::Slow,
         _ if look.open => State::Bad,
         Some(Level::Hard) => State::Bad,
         Some(Level::Over) => State::Slow,
@@ -286,6 +290,7 @@ fn net_sides(items: &mut Vec<Item>, told: &half::Told) {
             f.net = Some(NetSide::Both);
             f.sure = match (f.sure, other.sure) {
                 (Sure::Early, _) | (_, Sure::Early) => Sure::Early,
+                (Sure::Possible, _) | (_, Sure::Possible) => Sure::Possible,
                 _ => Sure::Likely,
             };
             // Again: there may be more than one on the other side.

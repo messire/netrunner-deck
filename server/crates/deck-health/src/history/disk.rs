@@ -255,11 +255,20 @@ pub(super) struct Loaded {
     pub(super) minutes: BTreeMap<u64, Packed>,
     pub(super) quarters: BTreeMap<u64, Packed>,
     pub(super) events: Vec<Event>,
+    /// Until when each run has left anything.
+    pub(super) known: BTreeMap<String, u64>,
     /// Minutes that only rows were left of: not in the files yet.
     pub(super) made: Vec<Delta>,
     /// Lines, and whole files, that could not be read.
     pub(super) bad_lines: u64,
     pub(super) bad_files: u64,
+}
+
+fn until(known: &mut BTreeMap<String, u64>, run: &str, at: u64) {
+    match known.get_mut(run) {
+        Some(last) => *last = at.max(*last),
+        None => drop(known.insert(run.to_string(), at)),
+    }
 }
 
 /// Never fails: what cannot be read is counted and left out.
@@ -299,6 +308,7 @@ pub(super) fn load(dir: &Path, header: &[String], limits: &Limits, now: u64) -> 
                 };
                 let (seq, at, up, span, cells) = line;
                 if fits(at, keep) {
+                    until(&mut all.known, run, at);
                     let v = moved(cells.into_iter(), places, header.len());
                     let row = Row {
                         seq,
@@ -318,6 +328,11 @@ pub(super) fn load(dir: &Path, header: &[String], limits: &Limits, now: u64) -> 
             if !fits(agg.at, keep + QUARTER_MS) {
                 return true;
             }
+            let step = match tier {
+                Tier::Quarters => QUARTER_MS,
+                _ => MINUTE_MS,
+            };
+            until(&mut all.known, run, agg.at + agg.span.min(step));
             if tier == Tier::Quarters {
                 all.quarters.insert(agg.at, Packed::of(&agg));
             } else if seen.insert((run.clone(), agg.at, first)) {

@@ -135,6 +135,12 @@ limits! {
     psi_mem_pm: High = high(100, 30);
     /// Three rows: one push into swap passes by itself.
     memory_for: Hold = hold(15_000, 15_000);
+    /// Where neither swapping nor waiting can be seen (Windows; Linux without
+    /// swap and PSI), half of that: what is left has to tell it alone.
+    mem_alone_pm: Low = low(50, 100);
+    mem_alone_mib: Low = low(512, 1024);
+    /// And longer than a build that is linked.
+    memory_alone_for: Hold = hold(60_000, 30_000);
 
     /// 50 ms is several times what even a turning disk needs for one operation.
     disk_lat_us: High = high(50_000, 20_000);
@@ -207,6 +213,9 @@ limits! {
     beats_missed: High = high(2, 1);
     /// A quick reconnect is no loss.
     lost_for: Hold = hold(10_000, 1_000);
+    /// A link that was never up in this run is still dialled: slow names, a jump
+    /// host and a server that starts take their time.
+    dial_for: Hold = hold(60_000, 1_000);
 
     /// So many agents more within a minute are told as an event of their own.
     agents_more: u64 = 5;

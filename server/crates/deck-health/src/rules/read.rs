@@ -76,6 +76,8 @@ pub(crate) struct Judged {
     pub level: Option<Level>,
     /// Those that are known, most telling first.
     pub readings: Vec<Reading>,
+    /// Little memory with nothing that could confirm it: a guess.
+    pub alone: bool,
 }
 
 impl Judged {
@@ -102,7 +104,11 @@ impl Judged {
 
     fn of(level: Option<Level>, mut readings: Vec<Reading>) -> Self {
         readings.sort_by_key(|r| std::cmp::Reverse((r.level, r.ratio)));
-        Self { level, readings }
+        Self {
+            level,
+            readings,
+            alone: false,
+        }
     }
 }
 
@@ -228,7 +234,11 @@ struct NetSpan {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Past {
     /// Of all memory, when known.
-    pub mem_total_mib: Option<i64>,
+    mem_total_mib: Option<i64>,
+    swap_total_mib: Option<i64>,
+    /// These were known once: that one is missing now is no lack of it.
+    has_psi: bool,
+    has_swap: bool,
     /// The best round trip of each minute.
     quiet: VecDeque<(u64, i64)>,
     net: VecDeque<NetSpan>,
@@ -236,7 +246,8 @@ pub(crate) struct Past {
     turned: u64,
 }
 
-fn long(group: Group) -> bool {
+/// Its calls take long by nature, and have a limit of their own.
+pub(crate) fn long(group: Group) -> bool {
     use Group::*;
     matches!(group, Files | Archive | Git | Usage | Accounts)
 }
@@ -255,7 +266,23 @@ impl Past {
         self.calls.clear();
     }
 
+    /// The figures that hardly change.
+    pub fn fixed(&mut self, fixed: &BTreeMap<String, i64>) {
+        self.mem_total_mib = fixed.get("mem_total_mib").copied();
+        self.swap_total_mib = fixed.get("swap_total_mib").copied();
+    }
+
+    /// Whether a lack of memory would show in anything but how much is left.
+    /// Not on Windows, nor on a Linux without swap and without PSI.
+    fn shows_lack<S: AsRef<str>>(&self, header: &[S]) -> bool {
+        // (A brief has no column for it, and says nothing about it.)
+        let told = header.iter().any(|name| name.as_ref() == "swap_in_bs");
+        self.has_psi || (self.swap_total_mib != Some(0) && (self.has_swap || !told))
+    }
+
     pub fn add<S: AsRef<str>>(&mut self, header: &[S], row: &Row, calls: &[Calls]) {
+        self.has_psi |= cell(header, row, "psi_mem_pm").is_some();
+        self.has_swap |= cell(header, row, "swap_in_bs").is_some();
         if let Some(rtt) = cell(header, row, "rtt_us") {
             let minute = row.up / 60_000;
             match self.quiet.back_mut() {
@@ -393,13 +420,24 @@ impl Past {
                     high("swap_out_bs", limits.swap_bs),
                 ];
                 let psi = high("psi_mem_pm", limits.psi_mem_pm);
-                let avail = self.avail(&get, limits);
                 let swapping = all(&[level(&swap[0]), level(&swap[1])]);
-                // Either shows it; without one of them the other is asked.
-                let want = swapping.max(level(&psi));
-                let whole = all(&[want, level(&avail)]);
+                // Either shows it. Quiet swap alone does not say that nobody waits.
+                let want = match level(&psi) {
+                    None => swapping.filter(|level| *level > Level::Under),
+                    psi => swapping.max(psi),
+                };
+                let alone = want.is_none() && !self.shows_lack(header);
+                let avail = self.avail(&get, limits, alone);
+                let whole = match alone {
+                    true => level(&avail),
+                    false => all(&[want, level(&avail)]),
+                };
                 let [a, b] = swap;
-                Judged::of(whole, [a, b, psi, avail].into_iter().flatten().collect())
+                let known = [a, b, psi, avail].into_iter().flatten().collect();
+                Judged {
+                    alone,
+                    ..Judged::of(whole, known)
+                }
             }
             Kind::DiskSlow => {
                 let lat = high("disk_lat_us", limits.disk_lat_us);
@@ -455,14 +493,24 @@ impl Past {
         }
     }
 
-    fn avail(&self, get: &impl Fn(&str) -> Option<i64>, limits: &Limits) -> Option<Reading> {
-        let pm = under("mem_avail_pm", get("mem_avail_pm"), limits.mem_avail_pm);
+    /// `alone`: nothing else can show it, so it has to be less.
+    fn avail(
+        &self,
+        get: &impl Fn(&str) -> Option<i64>,
+        limits: &Limits,
+        alone: bool,
+    ) -> Option<Reading> {
+        let (share, mib) = match alone {
+            true => (limits.mem_alone_pm, limits.mem_alone_mib),
+            false => (limits.mem_avail_pm, limits.mem_avail_mib),
+        };
+        let pm = under("mem_avail_pm", get("mem_avail_pm"), share);
         let limit = match self.mem_total_mib {
             Some(total) if total > 0 => Low {
-                under: total * limits.mem_avail_pm.under / 1000,
-                back: total * limits.mem_avail_pm.back / 1000,
+                under: total * share.under / 1000,
+                back: total * share.back / 1000,
             },
-            _ => limits.mem_avail_mib,
+            _ => mib,
         };
         pm.or_else(|| under("mem_avail_mib", get("mem_avail_mib"), limit))
     }

@@ -132,7 +132,8 @@ pub(super) fn handled(line: &str) -> Handled {
     Handled {
         call: call.map(|method| {
             let waited = began.saturating_duration_since(accepted);
-            (group_of(method), meter().open(), began, waited)
+            let group = group_of(method);
+            (group, meter().open(group), began, waited)
         }),
         _stream: stream.then(|| Counted::new(&STREAMING)),
     }

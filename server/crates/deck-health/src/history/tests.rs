@@ -2,7 +2,10 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::*;
+use crate::diagnose::{chain, findings, Given, Half};
 use crate::hist::Hist;
+use crate::rules::GAP;
+use crate::view::{State, Sure};
 use crate::wire::{node_header, Ask, Fact, Group, Kind, Page, Part, Proc, ProcKind, PAGE_MAX};
 
 /// 2026-01-31, a UTC midnight.
@@ -312,7 +315,14 @@ fn after_a_kill_the_last_minutes_are_a_gap_but_those_before_an_event_are_not() {
     let aggs = r2.h.aggs(START, START + 23 * MINUTE_MS + 1, MINUTE_MS, &[]);
     assert_eq!(aggs.len(), 24);
     // (Nobody saw its end.)
-    assert_eq!(r2.h.events(0, u64::MAX), [&event]);
+    let mut ended = event;
+    ended.ended = Some(START + 23 * MINUTE_MS);
+    ended.facts.push(Fact {
+        col: GAP.into(),
+        value: MINUTE_MS as i64,
+        limit: None,
+    });
+    assert_eq!(r2.h.events(0, u64::MAX), [&ended]);
     assert!(r2.h.events(r2.now - 1000, u64::MAX).is_empty());
     let _ = fs::remove_dir_all(dir);
 }
@@ -466,6 +476,54 @@ fn the_quota_takes_the_oldest_first() {
 }
 
 #[test]
+fn a_smaller_share_makes_room_with_the_next_batch() {
+    let dir = dir("share");
+    let mut r = Rig::start(Some(&dir), "a", START);
+    r.every = 30_000;
+    r.run(DAY_MS);
+    let size = || disk_files(&dir).iter().map(|f| f.1).sum::<u64>();
+    assert!(size() > 50_000, "{}", size());
+    r.h.set_quota(50_000);
+    r.run(DAY_MS / 4);
+    assert!(size() <= 50_000, "{}", size());
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_live_ask_for_little_goes_on_by_its_cursor() {
+    let cols = node_header();
+    let mut r = Rig::with(None, "a", START, Limits::default(), &cols);
+    r.every = 1000;
+    for i in 0..300 {
+        r.row(lively(cols.len(), i));
+        r.h.push_calls(busy(i));
+    }
+    let ask = Ask {
+        max: 4 * 1024,
+        ..after("a", 0)
+    };
+    let mut seen = Vec::new();
+    let mut last = 0;
+    loop {
+        let page = r.h.read(
+            &Ask {
+                after: Some(last),
+                ..ask.clone()
+            },
+            r.now,
+        );
+        assert!(serde_json::to_string(&page).unwrap().len() <= 4 * 1024);
+        let Some(newest) = page.rows.iter().map(|row| row.seq).max() else {
+            break;
+        };
+        assert!(newest > last);
+        last = newest;
+        seen.extend(page.rows.iter().map(|row| row.seq));
+    }
+    assert_eq!(seen, (1..=300).collect::<Vec<_>>());
+}
+
+#[test]
 fn a_hanging_writer_holds_up_nothing_and_a_batch_given_up_comes_again() {
     let dir = dir("hang");
     let mut r = Rig::start(Some(&dir), "a", START);
@@ -574,6 +632,82 @@ fn a_lasting_event_is_not_written_each_time_its_peak_rises() {
     let r = Rig::start(Some(&dir), "b", now);
     assert_eq!(r.h.events(0, u64::MAX), [&event]);
     let _ = fs::remove_dir_all(dir);
+}
+
+/// How the server is and what is found, from what a node's history has of now.
+fn seen(run: &str, events: &[Event], now: u64) -> (State, Vec<(Sure, Option<u64>)>) {
+    let header: Vec<String> = ["cpu_pm", "mem_avail_mib"].map(String::from).into();
+    let rows = [Row {
+        seq: 1,
+        at: now,
+        up: 5000,
+        span: 5000,
+        v: vec![Some(100), Some(9000)],
+    }];
+    let given = Given {
+        now,
+        node: Half {
+            run,
+            header: &header,
+            rows: &rows,
+            events,
+            age_ms: Some(0),
+            ..Half::default()
+        },
+        desk: Half::default(),
+        link: Half::default(),
+        brief: None,
+        connected: true,
+        limits: &Default::default(),
+    };
+    let found = findings(&given).into_iter().map(|f| (f.sure, f.ended));
+    (chain(&given)[3].state, found.collect())
+}
+
+#[test]
+fn what_a_killed_run_left_open_ended_with_it_and_stays_so() {
+    let dir = dir("left-open");
+    let mut r = Rig::start(Some(&dir), "a", START);
+    r.run(3 * MINUTE_MS);
+    let event = r.event(1, None);
+    // It lasts, and minutes come to the files; then the process is killed.
+    r.run(12 * MINUTE_MS);
+    let (going, killed) = (seen("a", std::slice::from_ref(&event), r.now), r.now);
+    assert_eq!(going, (State::Bad, vec![(Sure::Likely, None)]));
+    drop(r);
+
+    let now = killed + HOUR;
+    let r = Rig::start(Some(&dir), "b", now);
+    let events: Vec<Event> = r.h.events(0, u64::MAX).into_iter().cloned().collect();
+    let end = events[0].ended.unwrap();
+    assert!(end > event.peak + 5 * MINUTE_MS && end <= killed, "{end}");
+    let gap = events[0].facts.last().unwrap();
+    assert_eq!((&*gap.col, gap.value), (GAP, (now - end) as i64));
+    let found = (State::Ok, vec![(Sure::Possible, Some(end))]);
+    assert_eq!(seen("b", &events, now), found);
+    // The next start tells the same.
+    r.stop();
+    let r = Rig::start(Some(&dir), "c", now + HOUR);
+    assert_eq!(r.h.events(0, u64::MAX), [&events[0]]);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_copy_that_saw_an_event_begin_does_not_take_it_for_now_after_a_restart() {
+    let mut r = Rig::start(None, "a", START);
+    r.run(MINUTE_MS);
+    let event = r.event(1, None);
+    r.run(5000);
+    let mut copy = Copy::new();
+    fetch(&mut copy, &r.h, r.now, (START, r.now + 1, 0), &[]);
+    let mut b = Rig::start(None, "b", r.now + MINUTE_MS);
+    b.run(MINUTE_MS);
+    fetch(&mut copy, &b.h, b.now, (START, b.now + 1, 0), &[]);
+    let events: Vec<Event> = copy.events(START, b.now).into_iter().cloned().collect();
+    assert_eq!(events.len(), 1);
+    let run = &copy.newest().unwrap().run;
+    let found = (State::Ok, vec![(Sure::Possible, Some(event.peak))]);
+    assert_eq!(seen(run, &events, b.now), found);
 }
 
 // ---- reading ---------------------------------------------------------------------

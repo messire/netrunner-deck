@@ -32,6 +32,7 @@ collector times itself: a pass that took more than a fiftieth of its period doub
 
 CPU of the machine is per mille of **all** cores; CPU of a process or a tree is per mille of **one** core (so it may be above 1000). RSS counts shared pages in every
 process that has them: it is shown as such, and high RSS alone is no lack of memory.
+Limits of a container (cgroups) are not read: in one, CPU, memory and pressure are the host's, and a container that has used up its own limit is not seen.
 
 ### Processes
 
@@ -77,10 +78,15 @@ No second queue is made for measuring.
 
 ### History
 
-In memory: the last 15 minutes as measured. On disk (`health/` beside `usage/`; Deck: in its data folder): minutes for 24 hours and quarters of an hour for 7 days, each as `[min, max, mean, n]` per column, with the histograms of that time. A step in between is added up when it is read. At most 32 MB. Rows as measured are too many for the budget (3.5 MiB a day): they go to disk at an orderly stop and,
+In memory: the last 15 minutes as measured. On disk (`health/` beside `usage/`; Deck: in its data folder): minutes for 24 hours and quarters of an hour for 7 days, each as `[min, max, mean, n]` per column, with the histograms of that time. A step in between is added up when it is read. At most 32 MB. Deck, which has a folder for itself and one per
+link, has the same for all of them together: 8 MB for itself, 24 MB divided among the servers it knows (never more than 8 MB each). When a server is added the others make room with
+their next write; the folder of one that is not connected keeps what it has until then. Rows as measured are too many for the budget (3.5 MiB a day): they go to disk at an orderly stop and,
 for the two minutes before, when an event begins. So after a kill the last 15 minutes have only their minutes, and up to 5 of those are missing: a gap. One thread
 measures; another one writes, every 5 minutes, through a queue of bounded length: when the disk hangs, measuring goes on and what could not be written is a gap. A last line that is broken is
 left out. A full disk stops the writing, not the server.
+
+What went on when a run was killed ended with it: when the files are read, its event ends at the last time that run left anything, with `gap_ms` (how long nothing was known).
+Deck does the same with an event of a run that is not the node's now. Nobody saw such an end, so what is found of it is at most "possible".
 
 A server's `health/` lies next to its socket, so each session of a machine has its own, and one process at a time writes there. After an update the new server measures
 while the old one ends; it asks for the folder every 5 s and then reads what the old one left.
@@ -115,7 +121,10 @@ while the old one ends; it asks for the folder every 5 s and then reads what the
 Rules without a model, in `rules.rs`: a column over a limit for so long begins an event, under a lower limit for so long ends it; a repetition within a while is the same
 event. An event keeps its beginning, peak, end, the figures that prove it and the top processes before and at the peak. The server runs those of its node
 without a Deck, Deck those of `desk` and `link`. `diagnose.rs` lays both sides beside each other: findings with their figures, what else it could be, and how sure. It
-says a side of the network only when that side's own interface shows errors or losses; a slow round trip alone is `transport, side unknown`. Data that is old or missing
+says a side of the network only when that side's own interface shows errors or losses; a slow round trip alone is `transport, side unknown`. Little memory is an event when pages go both ways or somebody waits
+(PSI). Quiet swap without PSI does not clear it: that is `unknown`. Where neither can be seen (Windows; Linux without swap and PSI), less than a twentieth available for a
+minute is an event by itself, and only "possible". A link that was never up in this run is lost after a minute, one that was after 10 s. Open calls of git, archives, files,
+usage and accounts count as open but never as the oldest: they take minutes by nature and are judged by what they took. Data that is old or missing
 proves nothing, and without data the answer is `unknown`, never `ok`.
 
 ## Not chosen

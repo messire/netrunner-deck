@@ -428,6 +428,40 @@ fn both_sides_are_measured_in_detail_until_it_ends() {
 }
 
 #[test]
+fn all_that_deck_keeps_has_one_quota() {
+    for links in [1, 3, 4, 10, 64, 500] {
+        assert!(share(links) * links as u64 <= LINKS_QUOTA, "{links}");
+        assert!(share(links) <= LINKS_QUOTA / 3);
+    }
+    assert!(share(0) > 0 && DESK_QUOTA + LINKS_QUOTA == 32 << 20);
+    // Who comes later takes from those who are there.
+    let nodes: Vec<_> = (0..5).map(|i| Node::new(&format!("share-{i}"))).collect();
+    let all: Vec<_> = nodes.iter().collect();
+    let deck = Deck::with("share", &all, 200);
+    let quota = |node: &Arc<super::Node>| Some(lock(node.series.get()?).history.quota());
+    let there = || deck.health.inner.all();
+    assert!(settles(|| {
+        let nodes = there();
+        nodes.len() == 5 && nodes.iter().all(|node| quota(node) == Some(share(5)))
+    }));
+}
+
+#[test]
+fn a_live_ask_is_for_a_little_page() {
+    let node = Node::new("little");
+    let deck = Deck::with("little", &[&node], 10_000);
+    let now = node.now();
+    node.measured(now - 2 * MINUTE, now, 300);
+    deck.whole(&node, QUARTER);
+    deck.health.detail(&node.at, true).unwrap();
+    let live = |ask: &Ask| ask.after.is_some();
+    deck.view_until(&node, QUARTER, |_| node.asks().iter().any(live));
+    let asks = node.asks();
+    let mut live = asks.iter().filter(|ask| live(ask));
+    assert!(live.all(|ask| ask.max <= 6 * 1024), "{asks:#?}");
+}
+
+#[test]
 fn a_restart_keeps_what_was_measured_and_a_removed_server_leaves_nothing() {
     let node = Node::new("kept");
     let deck = Deck::with("kept", &[&node], 200);

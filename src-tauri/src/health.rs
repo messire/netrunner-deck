@@ -20,7 +20,7 @@ mod fetch;
 mod show;
 
 use std::collections::HashMap;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError, Weak};
 use std::time::{Duration, Instant};
 
 use deck_health::meter::{Meter, Open, Outcome};
@@ -130,10 +130,11 @@ pub struct Timed {
 /// A call of `method` to `at` begins, and waits for its slot.
 pub fn begin(at: &Endpoint, method: &str) -> Timed {
     let meter = server(at).meter.clone();
+    let group = group_of(method);
     Timed {
-        _open: meter.open(),
+        _open: meter.open(group),
         meter,
-        group: group_of(method),
+        group,
         began: Instant::now(),
         slot: None,
         dial: None,
@@ -327,7 +328,12 @@ pub fn pulse(at: &Endpoint) -> Option<Beat> {
 
 fn beat(at: &Endpoint, link: &Arc<Link>, timeout: Duration) -> Option<Beat> {
     let server = server(at);
-    let _one = server.beating.try_lock().ok()?;
+    let _one = match server.beating.try_lock() {
+        Ok(one) => one,
+        // One panicked. It guards nothing but the turn.
+        Err(TryLockError::Poisoned(one)) => one.into_inner(),
+        Err(TryLockError::WouldBlock) => return None,
+    };
     let old = lock(&server.pulse)
         .old
         .as_ref()
@@ -565,46 +571,57 @@ pub fn queues(at: &Endpoint) -> Vec<Queue> {
 
 // ---- the window ------------------------------------------------------------------
 
-/// The worst the window told since the last row.
+/// The window tells its worst every 5 s, and so long it is true.
+const WINDOW_TELLS: Duration = Duration::from_secs(5);
+
+/// The worst the window told since the last row, and its last report.
 #[derive(Default)]
 struct Window {
     lag_ms: Cell,
     paint_ms: Cell,
+    last: Option<([Cell; 2], Instant)>,
 }
 
 static WINDOW: Mutex<Window> = Mutex::new(Window {
     lag_ms: None,
     paint_ms: None,
+    last: None,
 });
 
 impl Window {
     /// A hidden window's timers are slowed down: what it says is nothing.
-    fn note(&mut self, lag_ms: Option<f64>, paint_ms: Option<f64>, hidden: bool) {
+    fn note(&mut self, lag_ms: Option<f64>, paint_ms: Option<f64>, hidden: bool, now: Instant) {
         if hidden {
             *self = Window::default();
             return;
         }
         let ms = |n: Option<f64>| Some(n.filter(|n| n.is_finite())?.max(0.0).round() as i64);
-        self.lag_ms = self.lag_ms.max(ms(lag_ms));
-        self.paint_ms = self.paint_ms.max(ms(paint_ms));
+        let told = [ms(lag_ms), ms(paint_ms)];
+        self.lag_ms = self.lag_ms.max(told[0]);
+        self.paint_ms = self.paint_ms.max(told[1]);
+        self.last = Some((told, now));
     }
 
-    fn take(&mut self) -> [Cell; 2] {
-        let Window { lag_ms, paint_ms } = std::mem::take(self);
-        [lag_ms, paint_ms]
+    fn take(&mut self, now: Instant) -> [Cell; 2] {
+        let since = [self.lag_ms.take(), self.paint_ms.take()];
+        // Rows in detail come more often than reports.
+        let holds = |at: &Instant| now.saturating_duration_since(*at) < WINDOW_TELLS;
+        let last = self.last.as_ref().filter(|(_, at)| holds(at));
+        let [lag, paint] = last.map_or([None; 2], |(told, _)| *told);
+        [since[0].or(lag), since[1].or(paint)]
     }
 }
 
 /// The window says every few seconds how late its timer and its frames were at
 /// worst since it said so last.
 pub fn window(lag_ms: Option<f64>, paint_ms: Option<f64>, hidden: bool) {
-    lock(&WINDOW).note(lag_ms, paint_ms, hidden);
+    lock(&WINDOW).note(lag_ms, paint_ms, hidden, Instant::now());
 }
 
 /// `ui_lag_ms` and `ui_paint_ms` (`wire::DESK_OWN`) since the last row. `None`:
-/// the window is hidden, or said nothing meanwhile.
+/// the window is hidden, or has said nothing for its 5 s.
 pub fn window_cells() -> [Cell; 2] {
-    lock(&WINDOW).take()
+    lock(&WINDOW).take(Instant::now())
 }
 
 #[cfg(test)]
@@ -955,6 +972,20 @@ mod tests {
         done(&at);
     }
 
+    #[test]
+    fn a_beat_that_panicked_does_not_end_the_pulse() {
+        let at = at("panicked", |_, t| Ok(fake::placed_link(t)));
+        up(&at);
+        let its = server(&at);
+        let panicked = std::thread::spawn(move || {
+            let _one = its.beating.lock().unwrap();
+            panic!("as a beat may");
+        });
+        assert!(panicked.join().is_err());
+        assert!(pulse(&at).is_some_and(|beat| beat.rtt_us.is_some()));
+        done(&at);
+    }
+
     // ---- a row ------------------------------------------------------------------
 
     #[test]
@@ -1022,15 +1053,35 @@ mod tests {
     #[test]
     fn the_window_tells_its_worst_and_nothing_while_it_is_hidden() {
         let mut window = Window::default();
-        assert_eq!(window.take(), [None, None]);
-        window.note(Some(12.4), None, false);
-        window.note(Some(80.6), Some(f64::NAN), false);
-        window.note(Some(3.0), Some(-1.0), false);
-        assert_eq!(window.take(), [Some(81), Some(0)]);
-        assert_eq!(window.take(), [None, None]);
-        window.note(Some(80.0), Some(9.0), false);
-        window.note(Some(1000.0), Some(1000.0), true);
-        assert_eq!(window.take(), [None, None]);
+        let now = Instant::now();
+        assert_eq!(window.take(now), [None, None]);
+        window.note(Some(12.4), None, false, now);
+        window.note(Some(80.6), Some(f64::NAN), false, now);
+        window.note(Some(3.0), Some(-1.0), false, now);
+        assert_eq!(window.take(now), [Some(81), Some(0)]);
+        window.note(Some(80.0), Some(9.0), false, now);
+        window.note(Some(1000.0), Some(1000.0), true, now);
+        assert_eq!(window.take(now), [None, None]);
+    }
+
+    /// In detail there are five rows between two reports.
+    #[test]
+    fn what_the_window_told_holds_for_its_5_s_and_no_longer() {
+        let mut window = Window::default();
+        let began = Instant::now();
+        let at = |ms| began + Duration::from_millis(ms);
+        window.note(Some(900.0), None, false, at(0));
+        for ms in (100..5000).step_by(1000) {
+            assert_eq!(window.take(at(ms)), [Some(900), None], "{ms}");
+        }
+        // Rows of 5 s have it once: one jerk is not two.
+        assert_eq!(window.take(at(5000)), [None, None]);
+        window.note(Some(700.0), None, false, at(5100));
+        window.note(Some(20.0), None, false, at(10_100));
+        assert_eq!(window.take(at(10_200)), [Some(700), None]);
+        assert_eq!(window.take(at(11_200)), [Some(20), None]);
+        window.note(None, None, true, at(12_000));
+        assert_eq!(window.take(at(12_100)), [None, None]);
     }
 
     /// What it costs to measure one call: `cargo test --release overhead -- --ignored --nocapture`.

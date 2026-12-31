@@ -8,7 +8,7 @@
 use std::collections::BTreeMap;
 
 use deck_health::diagnose::{chain, findings, Given, Half};
-use deck_health::rules::Limits;
+use deck_health::rules::{end_unseen, Limits};
 use deck_health::view::{CallsShown, Cover, EventShown, Line, Side, Support, View};
 use deck_health::wire::{
     Agg, Brief, Calls, Caps, Cell, Event, Group, Kind, Part, Queue, Row, Top, LINK,
@@ -156,7 +156,7 @@ pub fn view(mut input: Input) -> View {
         now, period, old, ..
     } = input;
     for told in [&mut input.node, &mut input.desk, &mut input.link] {
-        told.settle();
+        told.settle(now);
     }
     keep_window(&mut input.desk);
     input.node.route = is_route(&input.node, &input.link);
@@ -247,11 +247,16 @@ const SERVERS: [Part; 3] = [Part::Wait, Part::Run, Part::Write];
 
 impl Told {
     /// Nobody will tell the end of what went on when its run ended.
-    fn settle(&mut self) {
+    fn settle(&mut self, now: u64) {
         let mine = format!("{}/", self.run);
+        let first = self.last_run().first();
+        let back = first.map_or(now.saturating_add_signed(-self.shift_ms), |row| {
+            row.at.saturating_sub(row.span)
+        });
         for event in &mut self.events {
             if event.ended.is_none() && !event.id.starts_with(&mine) {
-                event.ended = Some(event.peak.max(event.began));
+                let peak = event.peak;
+                end_unseen(event, peak, back);
             }
         }
     }
@@ -264,6 +269,7 @@ impl Told {
 
     fn half<'a>(&'a self, rows: &'a [Row]) -> Half<'a> {
         Half {
+            run: &self.run,
             header: &self.header,
             rows,
             aggs: &self.aggs,

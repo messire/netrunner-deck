@@ -1,7 +1,7 @@
 //! What each side has told, on Deck's clock, and what is not known of it.
 
 use super::*;
-use crate::rules::{cell, Series};
+use crate::rules::{cell, end_unseen, Series};
 
 /// The columns of a brief as a row's; the same with `b_` stand in a link's.
 const BRIEF: [&str; 7] = [
@@ -46,6 +46,13 @@ impl Half<'_> {
         self.rows.is_empty() || self.age_ms.is_none_or(|age| age > old)
     }
 
+    /// It goes on. One that a run before the one now left open does not.
+    fn goes_on(&self, event: &Event) -> bool {
+        let mine = event.id.strip_prefix(self.run);
+        let mine = mine.is_some_and(|n| self.run.is_empty() || n.starts_with('/'));
+        event.ended.is_none() && mine
+    }
+
     fn at(&self, at: u64) -> u64 {
         at.saturating_add_signed(self.shift_ms)
     }
@@ -53,7 +60,7 @@ impl Half<'_> {
     /// What the rules need of its rows, when the newest is fresh.
     fn past(&self) -> Past {
         let mut past = Past::default();
-        past.mem_total_mib = self.fixed.get("mem_total_mib").copied();
+        past.fixed(self.fixed);
         for (i, row) in self.rows.iter().enumerate() {
             let calls = if i + 1 == self.rows.len() {
                 self.calls
@@ -162,8 +169,10 @@ impl<'a> Told<'a> {
             if let (Some(past), Some(row)) = (past, half.rows.last()) {
                 look.judged = past.judge(kind, half.header, row, limits, &[]);
                 look.known = look.judged.level.is_some() && look.judged.knows(need);
+                // Little, and nothing that could say whether it is too little.
+                look.known &= !look.judged.alone || look.judged.level == Some(Level::Under);
                 let mut events = half.events.iter();
-                look.open = events.any(|e| e.kind == kind && e.ended.is_none());
+                look.open = events.any(|e| e.kind == kind && half.goes_on(e));
             } else if let (Side::Node, Some(brief)) = (side, &self.brief) {
                 look.judged = brief.past.judge(kind, &BRIEF, &brief.row, limits, &[]);
                 // It has all there is of a queue, not all of a machine.
@@ -386,21 +395,36 @@ fn item(side: Side, half: &Half, stale: bool, event: &Event) -> Option<Item> {
     if matches!(event.kind, Kind::Started | Kind::Agents | Kind::Reconnected) {
         return None;
     }
+    let mut event = event.clone();
+    if event.ended.is_none() && !half.goes_on(&event) {
+        // Its run ended first. That is all this side was told.
+        let first = half.rows.first();
+        let back = first.map_or(event.peak, |row| row.at.saturating_sub(row.span));
+        let peak = event.peak;
+        end_unseen(&mut event, peak, back);
+    }
     let began = half.at(event.began);
     let mut facts = event.facts.clone();
-    let mut sure = Sure::Likely;
     let mut ended = event.ended.map(|at| half.at(at));
+    let mut open_end = facts.iter().any(|f| f.col == GAP);
     if ended.is_none() && stale {
         // It went on when the figures stopped. Nobody knows of now.
         let last = half.rows.last().map_or(event.peak, |row| row.at);
         ended = Some(half.at(last.max(event.peak)));
-        sure = Sure::Possible;
+        open_end = true;
         facts.extend(half.age_ms.map(|ms| Fact {
             col: GAP.into(),
             value: ms as i64,
             limit: None,
         }));
     }
+    // Little memory that neither swapping nor waiting has confirmed.
+    let shown_by = |f: &Fact| f.limit.is_some() && !f.col.starts_with("mem_avail");
+    let alone = event.kind == Kind::Memory && !facts.iter().any(shown_by);
+    let sure = match open_end || alone {
+        true => Sure::Possible,
+        false => Sure::Likely,
+    };
     let top = half.top.filter(|_| ended.is_none());
     let net = matches!(event.kind, Kind::Net | Kind::Transport).then_some(NetSide::Unknown);
     Some(Item {
@@ -414,7 +438,7 @@ fn item(side: Side, half: &Half, stale: bool, event: &Event) -> Option<Item> {
             ended,
             facts: shown(side, facts),
             or: Vec::new(),
-            lead: lead::lead(event, top, half.fixed),
+            lead: lead::lead(&event, top, half.fixed),
         },
         explained: false,
     })

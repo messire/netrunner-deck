@@ -500,6 +500,32 @@ fn old_or_missing_figures_are_unknown_and_never_fine() {
 }
 
 #[test]
+fn little_memory_is_never_called_fine_and_alone_only_possible() {
+    let scene = |swap: i64, avail: i64| {
+        let mut scene = Scene::new();
+        scene.node = Feed::node();
+        scene.node.base.remove("psi_mem_pm");
+        scene.node.fixed.insert("swap_total_mib".into(), swap);
+        scene.node.watch.fixed(&scene.node.fixed);
+        scene.node.go(300, FINE);
+        scene.node.go(90, &[("mem_avail_mib", avail)]);
+        scene.desk.go(90, FINE);
+        scene.link.go(90, FINE);
+        scene
+    };
+    // Swap would show it, and does not: nobody knows.
+    let quiet = scene(8_000, 300);
+    assert_eq!((quiet.states()[3], lines(&quiet)), (State::Unknown, vec![]));
+    assert_eq!(scene(8_000, 9_000).states()[3], Ok);
+    // Nothing could show it.
+    let alone = scene(0, 300);
+    assert_eq!(lines(&alone), [(Memory, Node, Possible, None, vec![])]);
+    assert_eq!(alone.states()[3], Slow);
+    assert_eq!(scene(0, 1_300).states()[3], State::Unknown);
+    assert_eq!(scene(0, 9_000).states()[3], Ok);
+}
+
+#[test]
 fn a_brief_gives_an_early_finding_while_the_rest_is_stuck() {
     let stuck = |b: Brief, since| Scene::of(FINE, FINE, SLOW_WAY).blocked(b, since);
     let queue = Brief {

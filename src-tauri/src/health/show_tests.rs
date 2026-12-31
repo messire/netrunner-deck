@@ -1,5 +1,6 @@
 use deck_health::meter::{Meter, Outcome};
-use deck_health::view::{Place, State};
+use deck_health::rules::GAP;
+use deck_health::view::{Place, State, Sure};
 use deck_health::wire::{desk_header, Fact, Proc, ProcKind, DESK_OWN};
 use serde_json::Value;
 
@@ -204,6 +205,7 @@ fn what_went_on_when_its_run_ended_does_not_go_on() {
         at_peak: None,
     };
     input.node = told(&["cpu_pm"], 5 * SECOND);
+    input.node.rows = rows(NOW - MINUTE, NOW, 5 * SECOND, |_| vec![Some(990)]);
     input.node.events = vec![event("z/1"), event("a/1")];
     let view = view(input);
     let ended = |id: &str| {
@@ -215,6 +217,14 @@ fn what_went_on_when_its_run_ended_does_not_go_on() {
             .ended
     };
     assert_eq!((ended("z/1"), ended("a/1")), (Some(NOW - 4 * MINUTE), None));
+    let left = view.findings.iter().find(|f| f.ended.is_some()).unwrap();
+    assert_eq!(left.sure, Sure::Possible, "{left:?}");
+    let gap = left.facts.iter().find(|f| f.col == GAP).unwrap();
+    assert_eq!(
+        gap.value,
+        3 * MINUTE as i64,
+        "until the run now had figures"
+    );
 }
 
 #[test]

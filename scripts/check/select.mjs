@@ -74,8 +74,8 @@ const WIRE_TESTS = ["node", "nodeStore", "pages", "pending", "newsTeller", "live
 /** What only the bench shows: the wire, and what survives a cut or a restart. */
 const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|handover)\.rs$|^server\/src\/deck_server\/agent_host\.rs$|^tools\/sync-bench\//;
 
-/** What server/tests/tasks.rs goes through: a task's chat, its host and its program, on a real deck-server. */
-const TASKS = /^server\/tests\/tasks\.rs$|^server\/src\/(deck_server\/agent_host\.rs|api\/(agent|task|policy|providers)(\.rs|\/))|^server\/crates\/(deck-work\/src\/|deck-agent\/(src\/provider\/|examples\/))/;
+/** What server/tests/tasks.rs goes through: a task's chat, its host and its program, and System Health, on a real deck-server. */
+const TASKS = /^server\/tests\/tasks(\.rs$|\/)|^server\/src\/(deck_server\/agent_host\.rs|api\/(agent|task|policy|providers|health|health_calls)(\.rs|\/))|^server\/crates\/(deck-work\/src\/|deck-agent\/(src\/provider\/|examples\/))/;
 
 /** What the tests inside server/src are built from, or read. The other crates have tests of their own for what the server takes from them. */
 const UNIT = /^server\/(src|vendor|tests\/fixtures|crates\/(ghostty-vt|deck-agent))\//;
