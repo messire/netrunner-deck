@@ -7,7 +7,7 @@ import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
 import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress } from "../ui";
 import {
-  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
+  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, addCell, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, emptySum, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
   shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
 } from "../telemetry";
 import { botFacts, botLineText, botLines, botSum, type BotLine, type BotSum } from "../telemetryBot";
@@ -15,6 +15,7 @@ import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetry
 import type { UsageWhere } from "../usage-rpc";
 import { RANGE_IDS, type Range } from "../health";
 import HealthView from "./HealthView";
+import TelemetryWaste from "./TelemetryWaste";
 import { UsageChart } from "./UsageChart";
 import "../telemetry.css";
 
@@ -88,6 +89,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   createEffect(on([period, nodes], ([at, who]) => usage.load(edgesOf(at), who)));
   const again = () => usage.load(edgesOf(period()), nodes(), true);
   createEffect(on([metric, slice], ([m]) => usage.closeDetail(m), { defer: true }));
+  // What all bots did is asked for only while the groups are the consumers.
+  createEffect(on(slice, (s) => usage.watchBots(s === "consumers")));
 
   const shown = createMemo(() => { rev(); return usage.shown(); }, undefined, { equals: false });
   const stale = () => { rev(); return usage.stale(); };
@@ -130,6 +133,23 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
     return [main(h.time), { head: h.calls, value: (s) => count(s.calls) }, { head: h.average, value: (s) => duration(averageMs(s)) }];
   };
 
+  /** A bot that was opened from the list of those worth a look and stands in no row: a node counts it among its `other`. */
+  const folded = (): (Row & { folded?: true })[] => {
+    const v = view(), all = new Map<string, Row & { folded?: true }>();
+    if (!v || slice() !== "consumers") return [];
+    for (const { node: at, reply } of usage.bots()) for (const b of reply?.bots ?? []) {
+      const id = `key:construct/${b.bot}`;
+      if (!usage.branch(id) || v.rows.some((r) => r.id === id)) continue;
+      const row = all.get(id) ?? { id, key: `construct/${b.bot}`, name: null, names: [], kind: "group" as const, sum: emptySum(), value: null, gap: false, share: null, nodes: [], folded: true as const };
+      row.nodes.push(at);
+      if (b.name !== null) row.names.push([at, b.name]);
+      row.value = valueOf(addCell(row.sum, reply!.header, b.total), metric());
+      row.gap = v.gap || row.sum.gaps[metric()];
+      row.share = shares([row.value], v.value, false)[0];
+      all.set(id, row);
+    }
+    return [...all.values()];
+  };
   const items = createMemo<Item[]>(() => {
     rev();
     const v = view(), out: Item[] = [];
@@ -158,9 +178,10 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
       if (sum.untied) put("untied", lines.length, { name: wording.telemetry.bot.untied, note: "" });
       if (of.length) out.push({ id: `${path}/tasks`, depth: 1, kind: "part", text: wording.telemetry.bot.parts.task });
     };
-    const labels = rowLabels(v?.rows ?? [], slice(), shown()?.replies ?? []);
-    for (const row of v?.rows ?? []) {
-      out.push({ id: row.id, depth: 0, kind: "row", row, label: labels.get(row.id)! });
+    const rows: (Row & { folded?: true })[] = [...(v?.rows ?? []), ...folded()];
+    const labels = rowLabels(rows, slice(), shown()?.replies ?? []);
+    for (const row of rows) {
+      out.push({ id: row.id, depth: row.folded ? 1 : 0, kind: "row", row, label: labels.get(row.id)! });
       bot(row);
       if (slice() === "nodes" && usage.branch(row.id)) out.push({ id: `${row.id}/about`, depth: 1, kind: "about", row });
       under(row.id, 1, row.value);
@@ -171,6 +192,19 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   const drawn = createMemo(() => items().slice(0, MAX_LINES));
   const opened = (id: string) => { rev(); return !!usage.branch(id); };
   const openRow = (r: Row) => usage.toggle(r.id, r.nodes, whereOf(slice(), r.key), LEVELS[0], botOf(slice(), r.key));
+  /** To what a bot's runs were for, in its own row; the keyboard goes with it. */
+  const openBot = (bot: string, alone = false): void => {
+    const id = `key:construct/${bot}`;
+    if (!usage.branch(id)) {
+      const own = view()?.rows.find((r) => r.id === id);
+      const nodes = own?.nodes ?? usage.bots().filter((r) => r.reply?.bots.some((b) => b.bot === bot)).map((r) => r.node);
+      usage.toggle(id, nodes, whereOf("consumers", `construct/${bot}`), LEVELS[0], bot);
+    }
+    // Other rows are open so far that it is not drawn: they close.
+    if (!alone && !drawn().some((i) => i.id === id)) { usage.closeDetail(metric()); return openBot(bot, true); }
+    focusSoon(() => [...body?.querySelectorAll<HTMLElement>(".tm-row") ?? []].find((e) => e.dataset.id === id)?.querySelector<HTMLElement>(".tm-open") ?? null);
+  };
+  let body: HTMLDivElement | undefined;
   const openLine = (l: Line, where: UsageWhere) => usage.toggle(l.id, [l.node], { ...where, [l.level]: l.key }, LEVELS[LEVELS.indexOf(l.level) + 1] as Level);
 
   const Name = (q: { id: string; depth: number; label: Label; can: boolean; open: () => void; note?: string }) => (
@@ -260,7 +294,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
         <Show when={!failed()} fallback={
           <div class="tm-fail"><Notice tone="danger">{wording.telemetry.notIncluded(view()!.missing.map((m) => `${m.name} (${reason(m.error)})`).join(", "))}</Notice><Button onClick={again}>{wording.telemetry.retry}</Button></div>
         }>
-          <div class="tm-body" classList={{ stale: stale() }}>
+          <div class="tm-body" ref={body} classList={{ stale: stale() }}>
             <div class="tm-total" title={metric() === "tokens" && view()?.answered ? count(view()!.value) : undefined}>
               <span>{wording.telemetry.totals[metric()]}</span>
               <b>{loading() ? "…" : atLeast(figure(metric(), view()?.value ?? null), !!view()?.gap)}</b>
@@ -278,6 +312,10 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
             </Show>
             <UsageChart columns={loading() ? [] : view()?.columns ?? []} metric={metric()} week={week()} missing={missing()} />
             <Show when={!none()} fallback={<div class="arc-empty">{wording.telemetry.none}</div>}>
+              <Show when={slice() === "consumers" && view()?.answered ? shown() : null}>{(s) => (
+                <TelemetryWaste replies={(rev(), usage.bots())} period={{ from: s().edges[0], to: s().edges[s().edges.length - 1] }} periodText={periodText()} nodeName={nodeLabel()} tooOld={tooOld} reason={reason}
+                  away={[...view()!.missing.map((m) => `${m.name} (${reason(m.error)})`), ...view()!.waiting]} onOpen={openBot} onRetry={usage.againBots} />
+              )}</Show>
               <div class="tm-table" role="table" aria-label={wording.telemetry.slices[slice()]} style={{ "--tm-cols": cols().length }}>
                 <div class="tm-row tm-th" role="row">
                   <span role="columnheader">{wording.telemetry.group[slice()]}</span>
@@ -290,7 +328,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                   switch (item().kind) {
                     case "row": return (
                       <div class="tm-row" role="row" data-id={item().id}>
-                        <Name id={as("row").id} depth={0} label={as("row").label} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
+                        <Name id={as("row").id} depth={item().depth} label={as("row").label} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
                         <Cells sum={as("row").row.sum} gap={as("row").row.gap} share={as("row").row.share} approx={!!view()?.approx} />
                       </div>
                     );

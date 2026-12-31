@@ -7,9 +7,10 @@
  * in place of the stand-in's servers), `partial` (one node lacks calls, one
  * began in mid-week), `offline`, `old` (a deck-server without it), `fail`
  * (every node), `empty`, `slow` (the first answer after 3 s, the others one by one), `never`, `many` (groups
- * with long names), `bots` (bots with equal, long and missing names, one renamed on one node). Test hook: `window.__deckUsage` (what was asked).
+ * with long names), `bots` (bots with equal, long and missing names, one renamed on one node), with it one of `waste` (some ask the model for nothing),
+ * `few` (hardly any runs), `clear` (nothing to see in any), `oldbots` (no node knows `deck.usage.bots`), `folded` (the bots are among a node's `other`). Test hook: `window.__deckUsage` (what was asked).
  */
-import { USAGE_HEADER, type UsageAttribution, type UsageBot, type UsageBotAsk, type UsageBotRow, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
+import { USAGE_HEADER, type UsageAttribution, type UsageBot, type UsageBotAsk, type UsageBotRow, type UsageBots, type UsageBotsAsk, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
 
 const K = 1000;
 /** in, out, cr, cw of the demo week, and its share of the calls in percent. */
@@ -63,6 +64,16 @@ const RUNS: [UsageBotRow["why"], boolean, UsageBotRow["out"], number, number, nu
   ["event", false, "confirmed", 9, 9, 46], ["time", false, "nothing", 14, 14, 21], ["event", true, "confirmed", 1, 1, 8], ["event", false, "failed", 1, 1, 7], ["answer", false, "waits", 1, 1, 4], ["time", false, "said", 2, 2, 8], ["service", false, "stopped", 1, 0, 0],
 ];
 
+/** The same of `waste`, by the place in BOTS: idle rounds, failures and repeats, idle ones without a price, idle and repeats at once. */
+const WASTED: (typeof RUNS)[] = [
+  [["time", false, "nothing", 290, 290, 62], ["event", false, "confirmed", 34, 34, 28], ["answer", false, "waits", 2, 2, 4]],
+  [["event", false, "failed", 9, 9, 24], ["event", true, "failed", 8, 8, 21], ["event", true, "said", 4, 4, 12], ["event", false, "said", 11, 11, 30]],
+  [["time", false, "nothing", 168, 168, 70], ["time", false, "said", 20, 20, 25]],
+  [["event", false, "confirmed", 6, 6, 40], ["time", false, "nothing", 1, 1, 8]],
+  [["time", false, "nothing", 60, 60, 30], ["time", true, "nothing", 45, 45, 22], ["event", false, "confirmed", 30, 30, 34]],
+];
+const FEW: typeof RUNS = [["event", false, "confirmed", 2, 2, 46], ["time", false, "nothing", 1, 1, 21]];
+
 export const telemetryNodes = () => NODES.map((n) => ({ id: n.id, name: n.name }));
 
 export function telemetryScene(kinds: string) {
@@ -108,6 +119,8 @@ export function telemetryScene(kinds: string) {
     const slice = (name: Exclude<UsageSliceName, "nodes">): UsageSlice => {
       const g = groups(name, node), more = is.has("many") && name === "models" ? 12 : 0;
       const cells = split(total, [...g.map(([, w]) => w), ...(more ? [20] : name === "marks" ? [93] : [])]);
+      const bots = is.has("folded") && name === "consumers" ? cells.filter((_, i) => g[i]?.[0].startsWith("construct/bot-")) : [];
+      if (bots.length) return { rows: g.flatMap(([key, , label], i) => (key.startsWith("construct/bot-") ? [] : [{ key, name: label ?? null, cell: cells[i] }])), other: { groups: bots.length, cell: bots.reduce(add, zero()) } };
       return { rows: is.has("empty") ? [] : g.map(([key, , label], i): UsageGroup => ({ key, name: label ?? null, cell: cells[i] })), other: more ? { groups: more, cell: cells[g.length] } : null };
     };
     const stages = slice("stages");
@@ -149,14 +162,27 @@ export function telemetryScene(kinds: string) {
   /** Two bots differ from the rest: one has nothing confirmed, of one the notes begin in mid-period; the nameless one's second node is too old. */
   const bot = (node: number, ask: UsageBotAsk): UsageBot => {
     const which = BOTS.findIndex((b) => b.id === ask.bot);
-    if (which === 4 && node === 3) throw new Error("invalid request: unknown variant `deck.usage.bot`");
-    const total = cellOf(node, daily(ask), { consumer: `construct/${ask.bot}` }), late = which === 3;
+    if (which === 4 && node === 3 && !is.has("clear") && !is.has("few")) throw new Error("invalid request: unknown variant `deck.usage.bot`");
+    const total = cellOf(node, daily(ask), { consumer: `construct/${ask.bot}` }), late = which === 3 && !is.has("clear") && !is.has("few");
     if (is.has("partial")) total[at("no_est")] = 2;
-    const runs = which === 1 ? RUNS.filter(([, , out]) => out !== "confirmed") : RUNS;
+    if (is.has("waste") && which === 2) { total[at("est")] = null; total[at("no_est")] = total[at("calls")]; }
+    if (is.has("waste") && which === 1) total[at("no_est")] = 6;
+    const runs = is.has("few") ? FEW : is.has("waste") && WASTED[which] ? WASTED[which] : which === 1 ? RUNS.filter(([, , out]) => out !== "confirmed") : RUNS;
     const cells = split(total, [...runs.map((r) => r[5]), late ? 60 : 4]);
     return {
       v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], bot: ask.bot, name: BOTS[which]?.names[node] ?? null, total, untied: cells[runs.length],
       rows: runs.map(([why, again, out, n, asked], i) => ({ why, again, out, runs: n, asked, cell: cells[i] })), looks: 610, since: late ? ask.from + 3 * 86_400_000 + 9 * 3600_000 : ask.from - 9 * 86_400_000, results: which === 1 ? 0 : 10,
+    };
+  };
+
+  const bots = (node: number, ask: UsageBotsAsk): UsageBots => {
+    // (As the last node does with `bot`.)
+    if (is.has("oldbots") || (is.has("bots") && node === 3 && !is.has("clear") && !is.has("few"))) throw new Error("invalid request: unknown variant `deck.usage.bots`");
+    const ids = groups("consumers", node).flatMap(([key]) => (key.startsWith("construct/bot-") ? [key.slice(10)] : []));
+    const all = ids.map((id) => bot(node, { ...ask, bot: id }));
+    return {
+      v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], since: ask.from - 9 * 86_400_000, more: 0,
+      bots: all.map(({ bot, name, total, untied, rows, looks, results }) => ({ bot, name, total, untied, rows, looks, results, first: ask.from - 8 * 86_400_000, last: Math.min(ask.to, Date.now()) - 600_000 })),
     };
   };
 
@@ -168,6 +194,7 @@ export function telemetryScene(kinds: string) {
     if (is.has("fail")) throw new Error("the server closed the connection");
     if (is.has("old") && node === 3) throw new Error("invalid request: unknown variant `deck.usage.report`");
     if (method === "report") return report(node, params.edges as number[]);
+    if (method === "bots") return bots(node, params as unknown as UsageBotsAsk);
     if (method === "bot") return bot(node, params as unknown as UsageBotAsk);
     const ask = params as unknown as UsageDetailAsk;
     const cell = cellOf(node, daily(ask), ask.where ?? {});

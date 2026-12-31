@@ -1752,6 +1752,43 @@ await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial",
   check("telemetry: and back", (await t.live(".telemetry")) === 1 && /23\.78M/.test(await t.page.textContent(TOTAL)));
 });
 
+// Bots worth a look (#225): asked for once, only in CONSUMERS; a press leads to the bot's own row and changes nothing.
+await run("telemetry-waste", { ...TELE, query: "?telemetry=nodes,bots,waste" }, async (t) => {
+  const calls = (method) => t.page.evaluate((m) => (window.__deckUsage ?? []).filter((c) => !m || c.method === m).map((c) => [c.server, c.method, c.params.bot]), method);
+  const row = (id) => t.page.locator(`.tm-row[data-id$="${id}"] .tm-open`).first();
+  await t.settle(1000);
+  check("telemetry, worth a look: nobody is asked before CONSUMERS is open", (await calls("bots")).length === 0 && (await t.live(".tw")) === 0);
+  await t.page.locator(".tm-by .tm-pick button").nth(4).click(); await t.settle(1000);
+  const once = await calls("bots");
+  check("telemetry, worth a look: each node once", once.length === 4 && new Set(once.map(([s]) => s)).size === 4, JSON.stringify(once));
+  await t.settle(120_000);
+  await t.page.locator(".tm-by .tm-pick button").nth(0).click(); await t.settle(); await t.page.locator(".tm-by .tm-pick button").nth(4).click(); await t.settle(1000);
+  check("telemetry, worth a look: no timer asks, nor does coming back to it", (await calls("bots")).length === 4);
+  const first = t.page.locator(".tw-item").first(), id = await first.getAttribute("data-bot");
+  await first.focus(); await t.page.keyboard.press("Enter"); await t.settle(1000);
+  check("telemetry, worth a look: Enter opens that bot's own row and the focus goes with it", (await row(id).getAttribute("aria-expanded")) === "true" && (await t.live(".tm-facts")) === 1 && await row(id).evaluate((e) => e === document.activeElement));
+  check("telemetry, worth a look: its details are of that bot", (await calls("bot")).every(([, , b]) => b === id) && (await calls("bot")).length >= 1);
+  await first.click(); await t.settle();
+  check("telemetry, worth a look: pressed again it stays open", (await row(id).getAttribute("aria-expanded")) === "true");
+  // Two of one name on two nodes: each to its own.
+  const same = await t.page.evaluate(() => [...document.querySelectorAll(".tw-item")].filter((e) => e.querySelector("b").textContent === "Atlas").map((e) => [e.dataset.bot, e.querySelector(".tw-who small").textContent]));
+  for (const [bot] of same) await t.page.locator(`.tw-item[data-bot="${bot}"]`).click().then(() => t.settle(500));
+  check("telemetry, worth a look: equal names on two nodes lead to two rows", same.length === 2 && same[0][1] !== same[1][1] && (await Promise.all(same.map(([bot]) => row(bot).getAttribute("aria-expanded")))).every((x) => x === "true"), JSON.stringify(same));
+  check("telemetry, worth a look: only usage was asked for, nothing was told to a bot", (await calls()).every(([, m]) => ["report", "bots", "bot", "detail"].includes(m)));
+  await t.page.locator(".tm-head > button").last().click(); await t.settle(1000);
+  check("telemetry, worth a look: REFRESH asks each node once more", (await calls("bots")).length === 8);
+  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle(120_000);
+  check("telemetry, worth a look: closed, it asks nothing", (await calls("bots")).length === 8);
+});
+
+await run("telemetry-waste-folded", { ...TELE, query: "?telemetry=nodes,bots,waste,folded" }, async (t) => {
+  await t.page.locator(".tm-by .tm-pick button").nth(4).click(); await t.settle(1000);
+  const id = await t.page.locator(".tw-item").first().getAttribute("data-bot"), row = `.tm-row[data-id$="${id}"]`;
+  const before = await t.live(row);
+  await t.page.locator(".tw-item").first().click(); await t.settle(1000);
+  check("telemetry, worth a look: a bot that a node counts among its others has its details all the same", before === 0 && (await t.live(row)) > 0 && (await t.live(".tm-facts")) === 1 && await t.focusedIn(`${row} .tm-open`));
+});
+
 // System Health inside TELEMETRY (#169): what it asks and when, and that nothing unknown looks well.
 const HEALTH = { "deck.view": "telemetry", "deck.telemetry.view": "health", "deck.health.range": "15m" };
 const askedOf = (t, cmd) => t.page.evaluate((c) => (window.__deckHealth ?? []).filter((x) => x.cmd === c).length, cmd);

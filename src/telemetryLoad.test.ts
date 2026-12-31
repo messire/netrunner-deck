@@ -178,3 +178,62 @@ describe("the detail", () => {
     expect(b.usage.branch("m")!.said).toEqual([{ node: "a" }]);
   });
 });
+
+describe("what all bots did", () => {
+  const bots = (n: number) => ({ store_id: `s${n}`, bots: [], now: n });
+  const asked = (b: ReturnType<typeof bench>) => b.calls.filter((c) => c.method === "bots").map((c) => c.server);
+  const answer = async (b: ReturnType<typeof bench>, server: string, method: string, v: unknown) => { b.calls.filter((c) => c.server === server && c.method === method).at(-1)!.ok(v); await b.settle(); };
+  it("is asked for when somebody looks, once for each report, and never by itself", async () => {
+    const b = bench();
+    b.usage.load([10, 20, 30], nodes("a", "b"));
+    await answer(b, "a", "report", report(1)); await answer(b, "b", "report", report(2));
+    expect(asked(b)).toEqual([]);
+    b.usage.watchBots(true);
+    expect(b.calls.slice(2).map((c) => [c.server, c.method, c.params])).toEqual(["a", "b"].map((s) => [s, "bots", { from: 10, to: 30 }]));
+    await answer(b, "a", "bots", bots(1));
+    expect(b.usage.bots()).toMatchObject([{ node: "a", reply: { now: 1 } }, { node: "b" }]);
+    // Away and back, the same nodes again, time that goes by: nobody is asked.
+    b.usage.watchBots(false); b.usage.watchBots(true); b.usage.load([10, 20, 30], nodes("a", "b"));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(asked(b)).toEqual(["a", "b"]);
+    b.usage.stop();
+    expect(b.cancelled).toEqual([b.calls[3].ticket]);
+  });
+  it("REFRESH asks again after each new report, not after an old one; the figures stay until then", async () => {
+    const b = bench();
+    b.usage.watchBots(true);
+    b.usage.load([0, 1], nodes("a", "b"));
+    await answer(b, "a", "report", report(1)); await answer(b, "b", "report", report(2));
+    await answer(b, "a", "bots", bots(1));
+    b.usage.load([0, 1], nodes("a", "b"), true);
+    expect(asked(b)).toEqual(["a", "b"]);
+    await answer(b, "a", "report", { ...report(1), now: 9 });
+    expect([asked(b), b.usage.bots()[0].reply?.now]).toEqual([["a", "b", "a"], 1]);
+    await answer(b, "a", "bots", bots(9));
+    expect([asked(b), b.usage.bots()[0].reply?.now]).toEqual([["a", "b", "a"], 9]);
+  });
+  it("another period begins without the old one's, whose late answer is nobody's", async () => {
+    const b = bench();
+    b.usage.watchBots(true);
+    b.usage.load([0, 1], nodes("a"));
+    await answer(b, "a", "report", report(1));
+    const late = b.calls[1];
+    b.usage.load([5, 6], nodes("a"));
+    await answer(b, "a", "report", report(2));
+    late.ok(bots(1)); await b.settle();
+    expect([b.calls.at(-1)!.params, b.usage.bots()]).toMatchObject([{ from: 5, to: 6 }, [{ node: "a", reply: undefined }]]);
+  });
+  it("two servers over one store count once; who failed is asked again only when told to, who has no report not at all", async () => {
+    const b = bench();
+    b.usage.watchBots(true);
+    b.usage.load([0, 1], [...nodes("a", "twin", "c"), { id: "off", name: "off", down: "offline" }]);
+    await answer(b, "a", "report", report(1)); await answer(b, "twin", "report", report(1)); await answer(b, "c", "report", report(3));
+    expect(asked(b)).toEqual(["a", "c"]);
+    b.calls.find((c) => c.server === "c" && c.method === "bots")!.fail("gone"); await b.settle();
+    expect(b.usage.bots()).toMatchObject([{ node: "a" }, { node: "c", error: "gone" }]);
+    b.usage.watchBots(true);
+    expect(asked(b)).toEqual(["a", "c"]);
+    b.usage.againBots();
+    expect([asked(b), b.usage.bots()[1].error]).toEqual([["a", "c", "c"], undefined]);
+  });
+});

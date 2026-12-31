@@ -52,6 +52,36 @@ not the run: what follows it is `untied`. When the run is over the engine says o
 A result is a confirmed write, by a hash of its event, so a retry is the same result; the first line about a run stays. A call counts when it was made, a run when it
 began and a result when its run ended: a run over the border of a period can cost something in both and is one run in the first.
 
+`deck.usage.bots` (#225) says the same of every bot at once, from the same function: what each run spent in a quarter of an hour is kept beside the sums of a day, so no record
+is read for it again. Deck asks once for each report, only while the groups are the consumers. One thing is left out where a reply would be longer than a report: the bots that
+spent least, and how many they are is said.
+
+**Bots worth a look** (#225) are worked out of that by Deck (`src/telemetryWaste.ts`), without a model; nothing about a bot is changed by it. For each bot of each node it counts
+the runs that ended, asked the model and were not the server's own `service`:
+
+| Sign | So many | Of these runs | Besides |
+|---|---|---|---|
+| nothing new (`nothing`) | 10 | 50% | 6 in 24 hours |
+| repeats (`again`) | 5 | 30% | |
+| failures (`failed`) | 5 | 30% | |
+
+*Why these.* Ten empty runs are no accident any more, and below half of the runs a bot mostly does what it is there for. Six in 24 hours is one every four hours: a bot that looks less
+often costs little, and a check of its own would save little. A repeat or a failure says more than an empty run, so half as many are enough, but close to a third of the runs has to be
+hit: one bad hour of a source is less. The numbers are chosen, not measured, and stand in one place (`WASTE`).
+
+*How often* is taken over the time that is known: from the start of the period, of the notes or of the bot, whichever is the latest, to its end or now. Less than a day counts as one, so three busy hours are
+not worked up to a day.
+
+*Too little to tell* is no "no signs": fewer than 10 such runs, notes that begin within the period and cover less than a day, or more than 20% of the calls in no run whose end is known.
+It is also said beside a sign. A bot that never asked the model has spent nothing and needs no more. A node that does not know the method is too old to tell.
+
+*No sign*: `said`, since a bot that is a whole Claude can have nothing better; checks without a model; waiting; a high cache read; one run.
+
+*The figure* is the estimate of the rows behind the signs, each once, however many signs it bears. It is what these runs would have cost by the price list: neither a charge nor what could be saved, as
+a check in their place may have had to ask the model too. Unknown prices are marked, and a bot without any stands last.
+
+On a store of 115,200 runs of 40 bots in 30 days (release build, one core) the first report took 0.9 - 1.2 s and the list after it 0.1 s; again 0.02 s and 0.1 s. What is kept for it was 20 MB of 280.
+
 **Names** (#218) are looked up when asked, never stored here: a bot's from its engine or, once it is gone, from the constructs' ledger. One that nobody knows is `null`.
 
 **Unknown is `null`, never 0**, and every sum says how many of its calls lack the figure. On a subscription nothing is `paid`; `est` is what the

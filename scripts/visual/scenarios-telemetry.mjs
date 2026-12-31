@@ -44,4 +44,11 @@ export const scenarios = [
   S("bot-narrow", "nodes,bots,partial", [group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1100, height: 700 } }),
   // Nothing confirmed; the notes begin within the period; a node that is too old.
   S("bot-gaps", "nodes,bots", [metric(1), group(4), opened("0d4e5f6"), opened("0aabbcc"), opened("0ddeeff")], { size: { width: 1440, height: 2700 } }),
+  // Bots worth a look (#225): the list, the way to a bot, too little data, no signs, nodes that are too old.
+  S("waste", "nodes,bots,waste", [group(4), { focus: ".tw-item >> nth=0" }], { size: { width: 1440, height: 1100 }, expect: ".tw-item" }),
+  S("waste-narrow", "nodes,bots,waste,partial", [group(4), { focus: ".tw-item >> nth=-1" }], { size: { width: 1100, height: 700 }, expect: ".tw-item" }),
+  S("waste-opened", "nodes,bots,waste", [metric(1), group(4), { focus: ".tw-item >> nth=0" }, { press: "Enter" }], { size: { width: 1440, height: 1100 }, expect: ".tm-facts" }),
+  S("waste-few", "nodes,bots,few", [group(4)], { size: { width: 1440, height: 1000 }, expect: ".tw-rest" }),
+  S("waste-clear", "nodes,bots,clear", [group(4)], { size: { width: 1440, height: 1000 }, expect: ".tw-rest" }),
+  S("waste-old", "nodes,bots,oldbots", [group(4)], { size: { width: 1440, height: 1000 }, expect: ".tw-rest" }),
 ];
