@@ -2626,6 +2626,20 @@ mod login_tests {
     }
 
     #[test]
+    fn a_message_before_the_host_named_its_conversation_is_told_to_the_usage() {
+        let agent = Agent::default();
+        assert_eq!(agent.tracker.session_id, None);
+        let id = "00000000-0000-4000-8000-000000000001";
+        let mut op = Op::from_request("send", &json!({ "text": "do", "uuid": id })).unwrap();
+        let from = From::Person(None);
+        let told = origin_of("p-none", &agent, &mut op, from, true).unwrap();
+        assert_eq!(
+            (told.msg.as_str(), told.sess.as_str(), told.review),
+            (id, "", true)
+        );
+    }
+
+    #[test]
     fn an_old_chat_holds_the_login_only_where_a_rule_may_bind_it() {
         let works = ["p-1".to_string()];
         assert_eq!(is_asked(Some(&works), "p-2", false), Ok(false));

@@ -9,7 +9,7 @@
  * (every node), `empty`, `slow` (the first answer after 3 s, the others one by one), `never`, `many` (groups
  * with long names). Test hook: `window.__deckUsage` (what was asked).
  */
-import { USAGE_HEADER, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
+import { USAGE_HEADER, type UsageAttribution, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
 
 const K = 1000;
 /** in, out, cr, cw of the demo week, and its share of the calls in percent. */
@@ -74,6 +74,16 @@ export function telemetryScene(kinds: string) {
   const from = (node: number, edges: number[]) => (is.has("partial") && node === 2 ? edges[2] + 9 * 3600 * K : null);
   const columns = (node: number, edges: number[]) => edges.slice(0, -1).map((_, i) => { const f = from(node, edges); return f !== null && f >= edges[i + 1] ? zero() : column(node, i); });
 
+  /** A node that cannot tell whose all of it was: most of the reasons, a little of each. */
+  const attribution = (total: UsageCell): UsageAttribution => {
+    const calls = total[at("calls")] ?? 0, spent = total.slice(0, 4).reduce<number>((a, n) => a + (n ?? 0), 0), rest = total[at("rest")] ?? 0;
+    const part = (n: number): UsageShare => ({ calls: Math.floor(calls * n), tokens: Math.floor(spent * n) });
+    const but = (...lost: UsageShare[]): UsageShare => ({ calls: calls - lost.reduce((a, l) => a + l.calls, 0), tokens: spent - lost.reduce((a, l) => a + l.tokens, 0) });
+    const unknown = { before: part(0.1), unseen: part(0), message: part(0.05), agent: part(0.02), service: part(0.03), rest: { calls: 0, tokens: rest } };
+    const { before, message, agent, service } = unknown;
+    return { consumer: but(before), task: but(before, message, service, unknown.rest), stage: but(before, agent, unknown.rest), unknown };
+  };
+
   const report = (node: number, edges: number[]): UsageReport => {
     const buckets = columns(node, edges), total = buckets.reduce(add, zero());
     const slice = (name: Exclude<UsageSliceName, "nodes">): UsageSlice => {
@@ -85,6 +95,7 @@ export function telemetryScene(kinds: string) {
     const coverage: UsageCoverage = {
       from: from(node, edges) ?? edges[0] - 90 * 86_400 * K, importing: false, behind: 0, foreign: 0, unlisted: { compact: 0, requests: 0 },
       rest: null, history_gap: is.has("partial") && node === 1 ? USAGE_HEADER.map((h) => (h === "in" ? 410_000 : h === "out" ? 90_000 : 0)) : null, unsettled: null, no_total: is.has("partial") && node === 1 ? 2 : 0, undecided: is.has("partial") && node === 0 ? 1 : 0, incomplete: is.has("partial") && node === 1 ? 3 : 0, bad_lines: 0,
+      attribution: is.has("partial") && node === 1 ? attribution(total) : undefined,
     };
     return {
       v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], coverage, total,

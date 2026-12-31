@@ -16,6 +16,14 @@ export interface UsageSlice { rows: UsageGroup[]; other: { groups: number; cell:
 export type UsageSliceName =
   | "nodes" | "identities" | "providers" | "models" | "consumers" | "sources" | "stages" | "marks";
 
+/** A part of the total; what no call accounts for has tokens and no calls. */
+export interface UsageShare { calls: number; tokens: number }
+/** Why a consumer, a task or a stage is unknown: the first link that is missing, each call once. */
+export const USAGE_WHY = ["before", "unseen", "message", "agent", "service", "rest"] as const;
+export type UsageWhy = (typeof USAGE_WHY)[number];
+/** How much of the total has each of the three, and why the rest of it lacks one. */
+export interface UsageAttribution { consumer: UsageShare; task: UsageShare; stage: UsageShare; unknown: Record<UsageWhy, UsageShare> }
+
 export interface UsageCoverage {
   from: number | null;
   importing: boolean;
@@ -31,6 +39,8 @@ export interface UsageCoverage {
   undecided: number;
   incomplete: number;
   bad_lines: number;
+  /** An older deck-server does not say. */
+  attribution?: UsageAttribution;
 }
 
 export interface UsageReport {

@@ -368,6 +368,13 @@ export function buildWording(t: Terms) {
         undecided: (n: number) => `${plural(n, "conversation")} that may not be Deck's, not counted`,
         historyGap: (amount: string) => `not in the total: ${amount} of old conversations`,
         unsettled: (amount: string) => `not in the total: ${amount} not proven`,
+        attributed: (consumer: string, task: string, stage: string) => `known, by calls / tokens: consumer ${consumer}, task ${task}, stage ${stage}`,
+        unknown: (parts: string) => `unknown: ${parts}`,
+        amount: (n: number, tokens: string) => (n ? `${plural(n, "call")} (${tokens} tokens)` : `${tokens} tokens`),
+        why: {
+          before: "from before notes were kept", unseen: "without a note of who ran them", message: "begun by no message from Deck", agent: "by helpers of an unknown kind",
+          service: "of no task, made by deck-server itself", rest: "not listed by call",
+        } as Record<"before" | "unseen" | "message" | "agent" | "service" | "rest", string>,
       },
       notIncluded: (names: string) => `not included: ${names}`,
       waiting: (names: string) => `… ${names}`,

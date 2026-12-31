@@ -169,6 +169,20 @@ describe("gaps are never hidden", () => {
     expect(notesText(n, "time").at(-1)).toBe("not in the total: 500.00K TOKENS not proven");
     expect(notesText(notesOf(all), "calls")).toEqual([]);
   });
+  it("how much is known of whose it is, and why the rest is not; a node that does not say is left out", () => {
+    const node = (id: string, change: (r: UsageReport) => void): NodeReply => { const r = clone(report); r.store_id = id; change(r); return { id, name: id, report: r }; };
+    const a = node("a", () => {});
+    expect(notesText(notesOf([a]), "usd").slice(-2)).toEqual(["known, by calls / tokens: consumer 100% / 100%, task 100% / 98%, stage 100% / 98%", "unknown: 1,222 tokens not listed by call"].map((t) => t.replace("1,222", tokens(1222))));
+    const old = node("b", (r) => { delete r.coverage.attribution; });
+    expect(notesOf([a, old]).whose).toEqual(notesOf([a]).whose);
+    // One call of the second node is from before the notes: it lacks all three.
+    const c = node("c", (r) => { const w = r.coverage.attribution!; for (const k of ["consumer", "task", "stage"] as const) { w[k].calls -= 1; w[k].tokens -= 1000; } w.unknown.before = { calls: 1, tokens: 1000 }; });
+    expect(notesText(notesOf([a, c]), "calls").slice(-2)).toEqual([
+      "known, by calls / tokens: consumer 90% / 99%, task 90% / 98%, stage 90% / 98%", `unknown: 1 call (${tokens(1000)} tokens) from before notes were kept, ${tokens(2444)} tokens not listed by call`,
+    ]);
+    const all = node("d", (r) => { const w = r.coverage.attribution!; w.task = w.stage = w.consumer; w.unknown.rest = { calls: 0, tokens: 0 }; });
+    expect(notesText(notesOf([all]), "tokens").some((t) => t.startsWith("known"))).toBe(false);
+  });
   it("no calls is 0, not unknown", async () => {
     const v = buildView(EDGES, await demo("empty"), "nodes", "tokens");
     expect([v.value, v.gap, v.rows[0].share]).toEqual([0, false, null]);

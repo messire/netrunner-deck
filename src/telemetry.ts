@@ -5,7 +5,7 @@
  */
 
 import { wording } from "./lexicon/copy";
-import type { UsageCall, UsageCell, UsageCoverage, UsageReport, UsageRow, UsageSort, UsageWhere } from "./usage-rpc";
+import { USAGE_WHY, type UsageCall, type UsageCell, type UsageCoverage, type UsageReport, type UsageRow, type UsageShare, type UsageSort, type UsageWhere, type UsageWhy } from "./usage-rpc";
 
 export const METRICS = ["tokens", "usd", "calls", "time"] as const;
 export type Metric = (typeof METRICS)[number];
@@ -96,15 +96,42 @@ export function gapOf(c: UsageCoverage, m: Metric, from: number): boolean {
   });
 }
 
+const THREE = ["consumer", "task", "stage"] as const;
+/** Of the nodes that say so: all of it, what of it has each of the three, and why the other part lacks one. */
+export interface Whose { all: UsageShare; known: Record<(typeof THREE)[number], UsageShare>; why: Record<UsageWhy, UsageShare> }
+const none = (): UsageShare => ({ calls: 0, tokens: 0 });
+const join = (a: UsageShare, b: UsageShare | undefined) => { a.calls += b?.calls ?? 0; a.tokens += b?.tokens ?? 0; };
+function addWhose(to: Whose | null, r: UsageReport): Whose | null {
+  const said = r.coverage.attribution;
+  if (!said) return to;
+  const out = to ?? { all: none(), known: { consumer: none(), task: none(), stage: none() }, why: { before: none(), unseen: none(), message: none(), agent: none(), service: none(), rest: none() } };
+  const total = sumOf(r.header, r.total);
+  join(out.all, { calls: total.calls ?? 0, tokens: valueOf(total, "tokens") ?? 0 });
+  for (const k of THREE) join(out.known[k], said[k]);
+  for (const k of USAGE_WHY) join(out.why[k], said.unknown[k]);
+  return out;
+}
+/** How much is known of whose it is, and of the other part why not; nothing where all is known. */
+function whoseText({ all, known, why }: Whose): string[] {
+  const w = wording.telemetry.cover;
+  const lost = USAGE_WHY.filter((k) => why[k].calls || why[k].tokens);
+  if (!lost.length) return [];
+  // Rounded down: 100% is all of it.
+  const pc = (part: number, of: number) => (!of ? UNKNOWN : part && part / of < 0.01 ? "<1%" : `${Math.floor((part / of) * 100 + 1e-9)}%`);
+  const [consumer, task, stage] = THREE.map((k) => `${pc(known[k].calls, all.calls)} / ${pc(known[k].tokens, all.tokens)}`);
+  return [w.attributed(consumer, task, stage), w.unknown(lost.map((k) => `${w.amount(why[k].calls, tokens(why[k].tokens))} ${w.why[k]}`).join(", "))];
+}
+
 /** What the nodes say they lack, put together; the two sums stand beside the total. */
-export interface Notes { importing: string[]; behind: number; no_total: number; undecided: number; bad_lines: number; unlisted: number; history_gap: Sum | null; unsettled: Sum | null }
+export interface Notes { importing: string[]; behind: number; no_total: number; undecided: number; bad_lines: number; unlisted: number; history_gap: Sum | null; unsettled: Sum | null; whose: Whose | null }
 export function notesOf(replies: readonly NodeReply[]): Notes {
-  const out: Notes = { importing: [], behind: 0, no_total: 0, undecided: 0, bad_lines: 0, unlisted: 0, history_gap: null, unsettled: null };
+  const out: Notes = { importing: [], behind: 0, no_total: 0, undecided: 0, bad_lines: 0, unlisted: 0, history_gap: null, unsettled: null, whose: null };
   for (const { name, report } of onceEach(replies)) {
     if (!report) continue;
     const c = report.coverage;
     if (c.importing) out.importing.push(name);
     for (const f of ["behind", "no_total", "undecided", "bad_lines"] as const) out[f] += c[f];
+    out.whose = addWhose(out.whose, report);
     out.unlisted += c.unlisted.compact + c.unlisted.requests;
     for (const f of ["history_gap", "unsettled"] as const) { const cell = c[f]; if (cell?.some((n) => !!n)) out[f] = addCell(out[f] ?? emptySum(), report.header, cell); }
   }
@@ -124,6 +151,7 @@ export function notesText(n: Notes, m: Metric): string[] {
     n.undecided ? w.undecided(n.undecided) : null,
     n.history_gap ? w.historyGap(amount(n.history_gap)) : null,
     n.unsettled ? w.unsettled(amount(n.unsettled)) : null,
+    ...(n.whose ? whoseText(n.whose) : []),
   ].filter((x): x is string => x !== null);
 }
 

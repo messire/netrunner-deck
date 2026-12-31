@@ -4,7 +4,7 @@
 //! `--by task --json`): so two ways to do the same work are compared. WHAT: identity, provider, model, consumer, source, stage
 //! (the default), mark, task, session or agent.
 
-use deck_usage::wire::{By, Cell, Coverage, Detail, Report, Slice, HEADER};
+use deck_usage::wire::{By, Cell, Coverage, Detail, Report, Share, Slice, HEADER};
 use deck_usage::{DAY_MS, QUARTER_MS};
 use serde_json::{json, Value};
 
@@ -118,7 +118,47 @@ fn covered(c: &Coverage) -> String {
             out.push(format!("{n} {what}"));
         }
     }
+    if let Some(a) = &c.attribution {
+        let u = &a.unknown;
+        for (part, why) in [
+            (u.before, "from before notes were kept"),
+            (u.unseen, "without a note of who ran them"),
+            (u.message, "begun by no message from Deck"),
+            (u.agent, "by subagents of an unknown kind"),
+            (u.service, "of no task, made by the server itself"),
+            (u.rest, "not listed by call"),
+        ] {
+            if part.calls + part.tokens > 0 {
+                let Share { calls, tokens } = part;
+                out.push(format!("unknown: {calls} calls, {tokens} tokens {why}"));
+            }
+        }
+    }
     out.iter().map(|l| format!("  {l}\n")).collect()
+}
+
+/// Of a total, how much has a consumer, a task and a stage.
+fn known(r: &Report) -> String {
+    let Some(a) = &r.coverage.attribution else {
+        return String::new();
+    };
+    let all = ["in", "out", "cr", "cw"].map(|n| f(&r.total, n).unwrap_or(0));
+    let all = Share {
+        calls: f(&r.total, "calls").unwrap_or(0),
+        tokens: all.iter().sum(),
+    };
+    // Rounded down: 100% is all of it.
+    let percent = |part: u64, of: u64| match of {
+        0 => "?".to_string(),
+        of => format!("{}%", part * 100 / of),
+    };
+    let one = |name: &str, s: Share| {
+        let (calls, tokens) = (percent(s.calls, all.calls), percent(s.tokens, all.tokens));
+        format!("{name} {calls} / {tokens}")
+    };
+    let (c, t, s) = (a.consumer, a.task, a.stage);
+    let all = [one("consumer", c), one("task", t), one("stage", s)].join(", ");
+    format!("  known, by calls / tokens: {all}\n")
 }
 
 fn text(by: &str, r: &Report, rows: Vec<(String, Cell)>) -> String {
@@ -138,7 +178,7 @@ fn text(by: &str, r: &Report, rows: Vec<(String, Cell)>) -> String {
             out += &row(name, cell);
         }
     }
-    out + &covered(&r.coverage)
+    out + &known(r) + &covered(&r.coverage)
 }
 
 fn rows_of(slice: &Slice) -> Vec<(String, Cell)> {
@@ -226,6 +266,16 @@ mod tests {
         let line = row("review", &cell);
         let words: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(words, ["review", "3", "?", "~70", "0", "0", "1.23"]);
+    }
+
+    #[test]
+    fn how_much_is_known_and_why_not_all() {
+        let samples = include_str!("../../../src/fixtures/usage-rpc.json");
+        let samples: Value = serde_json::from_str(samples).unwrap();
+        let r: Report = serde_json::from_value(samples["deck.usage.report"].clone()).unwrap();
+        let text = text("stage", &r, Vec::new());
+        assert!(text.contains("consumer 100% / 100%, task 100% / 98%, stage 100% / 98%"));
+        assert!(text.contains("unknown: 0 calls, 1222 tokens not listed by call"));
     }
 
     #[test]

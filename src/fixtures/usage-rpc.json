@@ -36,7 +36,20 @@
       "no_total": 1,
       "undecided": 0,
       "incomplete": 2,
-      "bad_lines": 0
+      "bad_lines": 0,
+      "attribution": {
+        "consumer": {"calls": 5, "tokens": 88521},
+        "task": {"calls": 5, "tokens": 87299},
+        "stage": {"calls": 5, "tokens": 87299},
+        "unknown": {
+          "before": {"calls": 0, "tokens": 0},
+          "unseen": {"calls": 0, "tokens": 0},
+          "message": {"calls": 0, "tokens": 0},
+          "agent": {"calls": 0, "tokens": 0},
+          "service": {"calls": 0, "tokens": 0},
+          "rest": {"calls": 0, "tokens": 1222}
+        }
+      }
     },
     "total": [1237, 1984, 70000, 15300, 5, 28800, 101740, 1900, 1, 0, 1, 1, 2, 1, 4, 1, 1222, 0, 340],
     "overhead": {
