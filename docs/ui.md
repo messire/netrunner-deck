@@ -284,6 +284,23 @@ there is nothing for reduced motion to stop. The chart is one tab stop: arrows,
 Home and End walk the columns, Esc closes the callout, and each column says its
 figures in `aria-label`.
 
+## System Health
+
+The other half of TELEMETRY (#169, ADR 0020); looks in `src/health.css`, tokens only. The
+switch in the head of the screen (`TelemetryView`) shows the usage first and remembers the
+choice; `HealthView` lives only while it is shown, so nothing is asked for otherwise.
+
+- Rules without a DOM are in `src/health.ts` (texts, states, scales, gaps, ticks), asking in
+  `src/healthLoad.ts`, the contract's mirror in `src/health-rpc.ts`.
+- Unknown is `null`: a dash with its reason as hover text, a hatched stretch in a chart,
+  the state UNKNOWN in the chain. It is never 0 and never green. When the data are old,
+  findings are told as last seen, not as now.
+- A state is a shape and a word, colour only helps. The node is columns, this computer a line.
+- `HealthCharts` draws small charts on one time axis: columns with the peak behind them in
+  the theme's own segment, event marks over all, and one cursor for all of them. It is one tab
+  stop: arrows, PageUp / PageDown, Home and End move it, Esc lets it go. Nothing moves by itself.
+- In the browser: `?health=<kind>` (kinds in `src/standin-health.ts`).
+
 ## Dialog
 
 `src/ui/Dialog.tsx`, rules in `src/ui/dialogRules.ts` (tested in `dialogRules.test.ts`). The

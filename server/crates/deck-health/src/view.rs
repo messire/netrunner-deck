@@ -186,3 +186,24 @@ pub struct View {
     pub top_node: Option<Top>,
     pub top_desk: Option<Top>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SAMPLE: &str = include_str!("../../../../src/fixtures/health-view.json");
+
+    #[test]
+    fn the_windows_sample_is_the_contract() {
+        let sample: serde_json::Value = serde_json::from_str(SAMPLE).unwrap();
+        let view: View = serde_json::from_value(sample.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&view).unwrap(), sample);
+        let places: Vec<Place> = view.chain.iter().map(|s| s.place).collect();
+        use Place::*;
+        assert_eq!(places, [Desk, Transport, Queues, Server, Window]);
+        let points = ((view.to - view.from) / view.step) as usize;
+        for line in &view.lines {
+            assert_eq!([line.mean.len(), line.max.len()], [points; 2], "{}", line.col);
+        }
+    }
+}

@@ -61,6 +61,7 @@ export const standard: Vocabulary = {
     decisions: "DECISIONS",
     ledger: "RECORDS",
     telemetry: "STATISTICS",
+    health: "SYSTEM HEALTH",
   }),
 
   verbs: {
@@ -122,6 +123,8 @@ export const standard: Vocabulary = {
     /** Only decoration: Standard shows no sign. */
     afterlife: "",
     allQuiet: "NOTHING TO DECIDE",
+    healthClear: "NOTHING FOUND",
+    overloaded: "overloaded",
   },
 
   /** Sentences that the shared wording cannot say in these words (docs/lexicon.md). */

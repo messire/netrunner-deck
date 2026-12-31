@@ -61,14 +61,16 @@ describe("canonical names", () => {
       loadout: "LOADOUT", loadoutSync: "LOADOUT SYNC", loadoutCatalogue: "LOADOUT CATALOGUE", archives: "ARCHIVES", quickhacks: "QUICKHACKS", constructs: "CONSTRUCTS", tasks: "GIGS",
       uplink: "UPLINK", daemons: "DAEMONS", deckConfig: "DECK CONFIG", commandInterface: "COMMAND INTERFACE", keyVault: "KEY VAULT",
       comms: "COMMS", connections: "CONNECTIONS", alerts: "ALERTS", rigControl: "RIG CONTROL", updates: "UPDATES",
-      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY", telemetry: "TELEMETRY",
+      ice: "ICE", cyberware: "CYBERWARE", persona: "PERSONA", appearance: "OPTICS", decisions: "YOUR CALL", ledger: "MEMORY", telemetry: "TELEMETRY", health: "SYSTEM HEALTH",
     });
     expect(Object.values(lexicon.sections).join("|")).not.toMatch(/RUN (MAP|MATRIX)/);
   });
 
   it("one-off wording the owner approved", () => {
     // Approved later than the others (docs/lexicon.md, #121).
-    const { allQuiet, ...approved } = lexicon.flavor;
+    const { allQuiet, healthClear, overloaded, ...approved } = lexicon.flavor;
+    // System Health (#169): proposed, listed in docs/lexicon.md.
+    expect([healthClear, overloaded]).toEqual(["NOTHING FOUND, CHOOM", "redlined"]);
     expect(allQuiet).toBe("ALL QUIET, CHOOM");
     expect(approved).toEqual({ later: "LATER, CHOOM", memoryDefrag: "MEMORY DEFRAG", afterlife: "AFTERLIFE" });
     expect(lexicon.states.flatlined).toBe("FLATLINED");
@@ -263,9 +265,9 @@ describe("two sets, one contract", () => {
       loadout: "HARNESS", loadoutSync: "HARNESS SYNC", loadoutCatalogue: "HARNESS CATALOGUE", archives: "ARCHIVE", quickhacks: "QUICK ACTIONS", constructs: "BOTS", tasks: "TASKS",
       uplink: "PULL LOG", daemons: "BACKGROUND TASKS", deckConfig: "PREFERENCES", commandInterface: "COMMAND PALETTE", keyVault: "SECRETS",
       comms: "CHAT", connections: "SIGN-INS", alerts: "NOTIFICATIONS", rigControl: "SERVER RESTARTS", updates: "UPDATES",
-      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS", telemetry: "STATISTICS",
+      ice: "GUARDS", cyberware: "PLUGINS", persona: "PERSONA", appearance: "APPEARANCE", decisions: "DECISIONS", ledger: "RECORDS", telemetry: "STATISTICS", health: "SYSTEM HEALTH",
     });
-    expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "", allQuiet: "NOTHING TO DECIDE" });
+    expect(t.flavor).toEqual({ later: "LATER", memoryDefrag: "CONTEXT COMPACTION", afterlife: "", allQuiet: "NOTHING TO DECIDE", healthClear: "NOTHING FOUND", overloaded: "overloaded" });
     expect(t.appearance).toEqual({ name: "STANDARD", theme: "THEME", mode: "COLOR MODE", lexicon: "TERMINOLOGY", dark: "DARK", light: "LIGHT", system: "SYSTEM" });
     expect(wordingFor("standard").appearance.reset).toBe("RESET APPEARANCE");
     expect([t.actions.run.resume, t.actions.identity.switch, t.actions.link.establish, t.actions.nodes.rescan, t.actions.node.reboot, t.actions.quickhack.unslot])
@@ -315,12 +317,12 @@ describe("two sets, one contract", () => {
       ...s.sections,
       app: "ZEN DECK", runs: "PATHS", activityMatrix: "GARDEN", identities: "AVATARS", nodes: "TEMPLES",
       loadout: "DISCIPLINE", loadoutSync: "DISCIPLINE SYNC", loadoutCatalogue: "DISCIPLINE CATALOGUE", archives: "SCROLLS", quickhacks: "TALISMANS", constructs: "SHIKIGAMI",
-      uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE", telemetry: "ABACUS",
+      uplink: "MESSENGER", daemons: "SPIRITS", deckConfig: "HARMONY", commandInterface: "RITUALS", keyVault: "SEALS", comms: "DIALOGUE", telemetry: "ABACUS", health: "PULSE",
       rigControl: "TEMPLE RESTARTS",
     });
     expect(t.appearance).toEqual({ ...s.appearance, name: "ZEN" });
     expect({ verbs: t.verbs, states: t.states, flavor: t.flavor, protectedTerms: t.protectedTerms })
-      .toEqual({ verbs: s.verbs, states: s.states, flavor: s.flavor, protectedTerms: s.protectedTerms });
+      .toEqual({ verbs: s.verbs, states: s.states, flavor: { ...s.flavor, healthClear: "STILL WATER, NOTHING FOUND", overloaded: "overburdened" }, protectedTerms: s.protectedTerms });
     expect([t.actions.identity.add, t.actions.identity.switch, t.actions.identity.remove, t.actions.node.reboot, t.actions.quickhack.slot, t.actions.daemon.terminate])
       .toEqual(["ADD AVATAR", "SWITCH AVATAR", "REMOVE AVATAR", "RESTART TEMPLE", "PIN TALISMAN", "STOP SPIRIT"]);
     // No Standard noun where Zen has its own term. deck-server and Herdr's server are programs' names,

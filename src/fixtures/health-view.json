@@ -1,0 +1,611 @@
+{
+  "v": 1,
+  "now": 1798372803000,
+  "from": 1798371900000,
+  "to": 1798372800000,
+  "step": 90000,
+  "support": "yes",
+  "connected": true,
+  "early": false,
+  "detail_until": null,
+  "cover": [
+    {
+      "side": "node",
+      "age_ms": 3400,
+      "stale": false,
+      "every_ms": 5000,
+      "gaps": [[1798372150000,1798372200000]],
+      "loading": false,
+      "caps": {"net_drop": "denied"},
+      "fixed": {"cores": 8, "mem_total_mib": 32768}
+    },
+    {
+      "side": "link",
+      "age_ms": 6000,
+      "stale": false,
+      "every_ms": 15000,
+      "gaps": [[1798372150000,1798372200000]],
+      "loading": false,
+      "caps": {},
+      "fixed": {}
+    },
+    {
+      "side": "desk",
+      "age_ms": 1200,
+      "stale": false,
+      "every_ms": 5000,
+      "gaps": [],
+      "loading": false,
+      "caps": {"load_c": "unsupported", "psi_mem_pm": "unsupported"},
+      "fixed": {"cores": 16, "mem_total_mib": 16384}
+    }
+  ],
+  "chain": [
+    {
+      "place": "desk",
+      "state": "ok",
+      "facts": [{"side": "desk", "col": "cpu_pm", "value": 135},{"side": "desk", "col": "mem_avail_mib", "value": 7620}]
+    },
+    {
+      "place": "transport",
+      "state": "slow",
+      "facts": [{"side": "link", "col": "rtt_us", "value": 846544},{"side": "link", "col": "beats_missed", "value": 2}]
+    },
+    {
+      "place": "queues",
+      "state": "ok",
+      "facts": [{"side": "link", "col": "out_oldest_ms", "value": 14},{"side": "node", "col": "q_oldest_ms", "value": 17}]
+    },
+    {
+      "place": "server",
+      "state": "bad",
+      "facts": [{"side": "node", "col": "cpu_pm", "value": 1000},{"side": "node", "col": "mem_avail_mib", "value": 20137}]
+    },
+    {
+      "place": "window",
+      "state": "ok",
+      "facts": [{"side": "desk", "col": "ui_lag_ms", "value": 19},{"side": "desk", "col": "ui_paint_ms", "value": 11}]
+    }
+  ],
+  "findings": [
+    {
+      "kind": "cpu",
+      "place": "server",
+      "side": "node",
+      "sure": "likely",
+      "began": 1798372560000,
+      "ended": null,
+      "facts": [
+        {"side": "node", "col": "cpu_pm", "value": 970, "limit": 900},
+        {"side": "node", "col": "load_c", "value": 2140, "limit": 800},
+        {"side": "node", "col": "psi_cpu_pm", "value": 610}
+      ],
+      "or": ["handler"],
+      "lead": {"kind": "agent", "procs": 14, "cpu_pm": 6120, "rss_kib": 3900000, "rd_bs": 5242880, "wr_bs": 11534336, "pane": "w1:p1", "session": "s-1"}
+    },
+    {
+      "kind": "transport",
+      "place": "transport",
+      "side": "link",
+      "sure": "possible",
+      "began": 1798372560000,
+      "ended": null,
+      "facts": [
+        {"side": "link", "col": "rtt_us", "value": 1100000, "limit": 400000},
+        {"side": "link", "col": "beats_missed", "value": 2},
+        {"side": "link", "col": "out_oldest_ms", "value": 3600, "limit": 2000}
+      ],
+      "or": ["net", "queue"],
+      "net": "unknown"
+    },
+    {
+      "kind": "memory",
+      "place": "server",
+      "side": "node",
+      "sure": "likely",
+      "began": 1798372260000,
+      "ended": 1798372410000,
+      "facts": [{"side": "node", "col": "swap_in_bs", "value": 46137344, "limit": 4194304},{"side": "node", "col": "psi_mem_pm", "value": 290, "limit": 100}],
+      "or": ["disk_slow"],
+      "lead": {"kind": "agent", "procs": 3, "cpu_pm": 310, "rss_kib": 21400000, "rd_bs": 120000, "wr_bs": 40000, "pane": "w1:p2", "session": "s-2"}
+    }
+  ],
+  "lines": [
+    {"side": "node", "col": "cpu_pm", "mean": [204,248,308,null,263,285,190,304,969,971], "max": [229,312,356,null,311,369,213,405,1000,1000]},
+    {"side": "desk", "col": "cpu_pm", "mean": [92,124,146,99,133,147,113,107,138,142], "max": [92,134,194,122,171,151,132,125,183,161]},
+    {
+      "side": "node",
+      "col": "mem_avail_mib",
+      "mean": [19935,19829,19879,null,699,543,20231,20279,20057,20027],
+      "max": [20287,20118,19918,null,710,549,20424,20464,20313,20178]
+    },
+    {
+      "side": "desk",
+      "col": "mem_avail_mib",
+      "mean": [7442,7500,7466,7482,7547,7576,7457,7515,7514,7404],
+      "max": [7515,7561,7524,7622,7648,7600,7466,7590,7620,7496]
+    },
+    {"side": "node", "col": "swap_in_bs", "mean": [0,0,0,null,57791068,60258931,0,0,0,0], "max": [0,0,0,null,59882709,60665520,0,0,0,0]},
+    {"side": "node", "col": "swap_out_bs", "mean": [0,0,0,null,31939917,29826815,0,0,0,0], "max": [0,0,0,null,39359639,36586004,0,0,0,0]},
+    {"side": "desk", "col": "swap_in_bs", "mean": [0,0,0,0,0,0,0,0,0,0], "max": [0,0,0,0,0,0,0,0,0,0]},
+    {"side": "desk", "col": "swap_out_bs", "mean": [0,0,0,0,0,0,0,0,0,0], "max": [0,0,0,0,0,0,0,0,0,0]},
+    {
+      "side": "node",
+      "col": "disk_lat_us",
+      "mean": [1528,1000,899,null,1352,1492,777,722,745,1202],
+      "max": [1574,1277,980,null,1475,1632,904,810,943,1298]
+    },
+    {"side": "desk", "col": "disk_lat_us", "mean": [592,313,379,479,686,691,422,551,547,477], "max": [648,368,439,504,694,818,502,705,650,629]},
+    {
+      "side": "link",
+      "col": "rtt_us",
+      "mean": [48037,46327,47926,null,44876,47956,47721,49810,751586,889158],
+      "max": [53585,58015,56872,null,52134,63547,60729,55482,841277,1162860]
+    },
+    {"side": "link", "col": "out_oldest_ms", "mean": [8,4,4,null,8,8,6,4,14,6], "max": [8,5,5,null,11,9,6,5,14,7]},
+    {"side": "node", "col": "q_oldest_ms", "mean": [6,2,14,null,0,11,17,14,16,4], "max": [7,2,19,null,0,12,23,17,17,5]},
+    {"side": "desk", "col": "ui_lag_ms", "mean": [10,7,8,11,16,6,11,14,5,5], "max": [10,7,8,13,19,7,14,18,5,6]}
+  ],
+  "calls": [
+    {
+      "side": "link",
+      "group": "open",
+      "part": "slot",
+      "n": 38,
+      "mean_us": 1200,
+      "p95_us": 2880,
+      "p99_us": 3720,
+      "max_us": 4800,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "dial",
+      "n": 38,
+      "mean_us": 0,
+      "p95_us": 0,
+      "p99_us": 0,
+      "max_us": 0,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "send",
+      "n": 38,
+      "mean_us": 2100,
+      "p95_us": 5040,
+      "p99_us": 6510,
+      "max_us": 8400,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "serve",
+      "n": 38,
+      "mean_us": 305000,
+      "p95_us": 732000,
+      "p99_us": 945500,
+      "max_us": 1220000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "out",
+      "n": 38,
+      "mean_us": 9000,
+      "p95_us": 21600,
+      "p99_us": 27900,
+      "max_us": 36000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "credit",
+      "n": 38,
+      "mean_us": 96000,
+      "p95_us": 230400,
+      "p99_us": 297600,
+      "max_us": 384000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "rest",
+      "n": 38,
+      "mean_us": 704000,
+      "p95_us": 1689600,
+      "p99_us": 2182400,
+      "max_us": 2816000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "parse",
+      "n": 38,
+      "mean_us": 5200,
+      "p95_us": 12480,
+      "p99_us": 16120,
+      "max_us": 20800,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "open",
+      "part": "whole",
+      "n": 38,
+      "mean_us": 1122500,
+      "p95_us": 2694000,
+      "p99_us": 3479750,
+      "max_us": 4490000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "open",
+      "part": "wait",
+      "n": 38,
+      "mean_us": 61000,
+      "p95_us": 146400,
+      "p99_us": 189100,
+      "max_us": 244000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "open",
+      "part": "run",
+      "n": 38,
+      "mean_us": 213500,
+      "p95_us": 512400,
+      "p99_us": 661850,
+      "max_us": 854000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "open",
+      "part": "write",
+      "n": 38,
+      "mean_us": 30500,
+      "p95_us": 73200,
+      "p99_us": 94550,
+      "max_us": 122000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "slot",
+      "n": 3,
+      "mean_us": 400,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 1600,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "dial",
+      "n": 3,
+      "mean_us": 0,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 0,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "send",
+      "n": 3,
+      "mean_us": 700,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 2800,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "serve",
+      "n": 3,
+      "mean_us": 1900000,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 7600000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "out",
+      "n": 3,
+      "mean_us": 300,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 1200,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "credit",
+      "n": 3,
+      "mean_us": 0,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 0,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "rest",
+      "n": 3,
+      "mean_us": 43000,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 172000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "parse",
+      "n": 3,
+      "mean_us": 200,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 800,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "link",
+      "group": "git",
+      "part": "whole",
+      "n": 3,
+      "mean_us": 1944600,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 7778400,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "git",
+      "part": "wait",
+      "n": 3,
+      "mean_us": 380000,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 1520000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "git",
+      "part": "run",
+      "n": 3,
+      "mean_us": 1330000,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 5320000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    },
+    {
+      "side": "node",
+      "group": "git",
+      "part": "write",
+      "n": 3,
+      "mean_us": 190000,
+      "p95_us": null,
+      "p99_us": null,
+      "max_us": 760000,
+      "timeouts": 0,
+      "cancelled": 0,
+      "errors": 0,
+      "unsplit": 0
+    }
+  ],
+  "queues": [{"prio": 1, "n": 2, "bytes": 48000, "oldest_ms": 900, "in_bs": null, "out_bs": 4000}],
+  "events": [
+    {
+      "side": "node",
+      "id": "r1/started-72",
+      "kind": "started",
+      "began": 1798371972000,
+      "peak": 1798372002000,
+      "ended": 1798371972000,
+      "again": 0,
+      "facts": []
+    },
+    {
+      "side": "link",
+      "id": "r1/reconnected-297",
+      "kind": "reconnected",
+      "began": 1798372197000,
+      "peak": 1798372227000,
+      "ended": 1798372197000,
+      "again": 0,
+      "facts": []
+    },
+    {
+      "side": "node",
+      "id": "r1/agents-650",
+      "kind": "agents",
+      "began": 1798372550000,
+      "peak": 1798372580000,
+      "ended": 1798372550000,
+      "again": 0,
+      "facts": []
+    },
+    {
+      "side": "node",
+      "id": "r1/cpu-660",
+      "kind": "cpu",
+      "began": 1798372560000,
+      "peak": 1798372590000,
+      "ended": null,
+      "again": 2,
+      "facts": [{"col": "cpu_pm", "value": 970, "limit": 900},{"col": "load_c", "value": 2140, "limit": 800},{"col": "psi_cpu_pm", "value": 610}],
+      "before": {
+        "at": 1798372800000,
+        "span": 15000,
+        "list": [
+          {"kind": "agent", "procs": 14, "cpu_pm": 6120, "rss_kib": 3900000, "rd_bs": 5242880, "wr_bs": 11534336, "pane": "w1:p1", "session": "s-1"},
+          {"kind": "agent", "procs": 3, "cpu_pm": 310, "rss_kib": 21400000, "rd_bs": 120000, "wr_bs": 40000, "pane": "w1:p2", "session": "s-2"}
+        ],
+        "cpu": [0,1],
+        "rss": [1,0],
+        "io": [0,1],
+        "seen": 214,
+        "hidden": 0
+      },
+      "at_peak": {
+        "at": 1798372800000,
+        "span": 15000,
+        "list": [
+          {"kind": "agent", "procs": 14, "cpu_pm": 6120, "rss_kib": 3900000, "rd_bs": 5242880, "wr_bs": 11534336, "pane": "w1:p1", "session": "s-1"},
+          {"kind": "agent", "procs": 3, "cpu_pm": 310, "rss_kib": 21400000, "rd_bs": 120000, "wr_bs": 40000, "pane": "w1:p2", "session": "s-2"}
+        ],
+        "cpu": [0,1],
+        "rss": [1,0],
+        "io": [0,1],
+        "seen": 214,
+        "hidden": 0
+      }
+    },
+    {
+      "side": "link",
+      "id": "r1/transport-660",
+      "kind": "transport",
+      "began": 1798372560000,
+      "peak": 1798372590000,
+      "ended": null,
+      "again": 0,
+      "facts": [
+        {"col": "rtt_us", "value": 1100000, "limit": 400000},
+        {"col": "beats_missed", "value": 2},
+        {"col": "out_oldest_ms", "value": 3600, "limit": 2000}
+      ]
+    },
+    {
+      "side": "node",
+      "id": "r1/memory-360",
+      "kind": "memory",
+      "began": 1798372260000,
+      "peak": 1798372290000,
+      "ended": 1798372410000,
+      "again": 0,
+      "facts": [{"col": "swap_in_bs", "value": 46137344, "limit": 4194304},{"col": "psi_mem_pm", "value": 290, "limit": 100}]
+    }
+  ],
+  "top_node": {
+    "at": 1798372800000,
+    "span": 15000,
+    "list": [
+      {"kind": "agent", "procs": 14, "cpu_pm": 6120, "rss_kib": 3900000, "rd_bs": 5242880, "wr_bs": 11534336, "pane": "w1:p1", "session": "s-1"},
+      {"kind": "agent", "procs": 3, "cpu_pm": 310, "rss_kib": 21400000, "rd_bs": 120000, "wr_bs": 40000, "pane": "w1:p2", "session": "s-2"},
+      {"kind": "own", "procs": 2, "cpu_pm": 38, "rss_kib": 164000, "rd_bs": 0, "wr_bs": 21000},
+      {"kind": "other", "procs": 4, "cpu_pm": 760, "rss_kib": 820000, "rd_bs": 2097152, "wr_bs": 300000, "name": "indexer"},
+      {"kind": "other", "procs": 9, "cpu_pm": 120, "rss_kib": 2100000, "rd_bs": null, "wr_bs": null, "name": "database"},
+      {"kind": "agent", "procs": 1, "cpu_pm": 45, "rss_kib": 610000, "rd_bs": 0, "wr_bs": 0, "pane": "w9:p9", "session": "s-9"}
+    ],
+    "cpu": [0,3,1,4,5,2],
+    "rss": [1,0,4,3,5,2],
+    "io": [0,3,1,2,5,4],
+    "seen": 214,
+    "hidden": 0
+  },
+  "top_desk": {
+    "at": 1798372800000,
+    "span": 15000,
+    "list": [
+      {"kind": "own", "procs": 6, "cpu_pm": 62, "rss_kib": 412000, "rd_bs": 0, "wr_bs": 9000},
+      {"kind": "other", "procs": 31, "cpu_pm": 420, "rss_kib": 3300000, "rd_bs": 60000, "wr_bs": 410000, "name": "browser.exe"},
+      {"kind": "other", "procs": 8, "cpu_pm": 95, "rss_kib": 1500000, "rd_bs": 12000, "wr_bs": 2000, "name": "editor.exe"}
+    ],
+    "cpu": [1,2,0],
+    "rss": [1,2,0],
+    "io": [1,2,0],
+    "seen": 187,
+    "hidden": 12
+  }
+}

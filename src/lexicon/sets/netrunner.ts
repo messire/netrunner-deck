@@ -66,6 +66,7 @@ export const netrunner: Vocabulary = {
     /** What the bots did and why, kept by their node. */
     ledger: "MEMORY",
     telemetry: "TELEMETRY",
+    health: "SYSTEM HEALTH",
   }),
 
   verbs: {
@@ -135,5 +136,9 @@ export const netrunner: Vocabulary = {
     afterlife: "AFTERLIFE",
     /** No bot waits for the user. */
     allQuiet: "ALL QUIET, CHOOM",
+    /** System Health found nothing, and everything was measured (#169). */
+    healthClear: "NOTHING FOUND, CHOOM",
+    /** Too much asked of a CPU, in a sentence. */
+    overloaded: "redlined",
   },
 };
