@@ -31,11 +31,17 @@ pub(crate) fn apply_pane_base_env(cmd: &mut CommandBuilder) {
         // `deck-server agent` is typed into pane shells (by Deck, and by
         // restore as a resume command, which must be a bare name), so the
         // server's own directory comes first on the pane's PATH.
-        if let Some(path) = executable.parent().and_then(path_with_dir_first) {
+        if let Some(path) = path_with_server_first(&executable) {
             cmd.env("PATH", path);
         }
         cmd.env("HERDR_BIN_PATH", executable);
     }
+}
+
+/// `PATH` with the folder of `executable` (this server) in front, so that what
+/// runs under it finds `deck-server` by its bare name; `None`: it is already.
+pub(crate) fn path_with_server_first(executable: &std::path::Path) -> Option<std::ffi::OsString> {
+    executable.parent().and_then(path_with_dir_first)
 }
 
 /// `PATH` with `dir` in front (unchanged if it already is first).

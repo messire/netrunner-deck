@@ -317,6 +317,15 @@ pub(crate) fn with_artifact_tools(command: &mut Command) {
     }
 }
 
+/// A bot is told to call `deck-server` (its notes, `work heavy`) by its bare
+/// name: as in a chat, the server's own folder comes first.
+fn with_server_on_path(command: &mut Command) {
+    let server = crate::platform::launch_executable().ok();
+    if let Some(path) = server.and_then(|s| crate::integration::path_with_server_first(&s)) {
+        command.env("PATH", path);
+    }
+}
+
 fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
     for folder in [Some(whole.folder), whole.also].into_iter().flatten() {
         may_have(folder, whole.model)?;
@@ -347,6 +356,7 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         command.args(["--add-dir", also]);
     }
     with_artifact_tools(&mut command);
+    with_server_on_path(&mut command);
     if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
         command.args(["--model", m]);
     }
@@ -704,6 +714,24 @@ pub(crate) fn handle(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bots_claude_finds_this_server_by_its_bare_name() {
+        let _lock = crate::integration::integration_env_lock();
+        let mut command = Command::new("claude");
+        with_server_on_path(&mut command);
+        let set = command.get_envs().find(|(k, _)| *k == "PATH");
+        // (Not set: the folder is first already.)
+        let path = set
+            .and_then(|(_, v)| v.map(|v| v.to_os_string()))
+            .or_else(|| std::env::var_os("PATH"))
+            .expect("a PATH");
+        let server = crate::platform::launch_executable().expect("this program");
+        assert_eq!(
+            std::env::split_paths(&path).next().as_deref(),
+            server.parent()
+        );
+    }
 
     #[test]
     fn one_question_too_many_waits_for_its_turn_and_no_longer() {
