@@ -160,7 +160,9 @@ pub struct Row {
 /// none of them knew it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Agg {
+    /// Where the step begins.
     pub at: u64,
+    /// What its rows cover together.
     pub span: u64,
     /// Rows in it; fewer than the time would hold: a gap.
     pub rows: u32,
@@ -427,6 +429,8 @@ pub struct Ask {
     #[serde(default)]
     pub step: u64,
     /// The columns wanted; empty: all. The rows then have these, in this order.
+    /// `calls` among them is no column: the [`Agg`]s then have their durations
+    /// (as they do without `cols`); alone it leaves out the events, too.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cols: Vec<String>,
     /// [`About::hash`] and [`Top::at`] the asker has already.
@@ -474,7 +478,8 @@ pub struct Page {
     pub rows: Vec<Row>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub aggs: Vec<Agg>,
-    /// Those that touch the time asked for, or changed since `after`.
+    /// Those that touch the time asked for, or changed since `after`; without
+    /// their processes when `step` is not 0.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
     /// The newest, with the newest page only and when it is newer.
