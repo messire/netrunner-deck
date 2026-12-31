@@ -77,7 +77,7 @@ A call of the model is for work, never for the question whether there is any. Ta
 | What tells it that there is work | It is |
 |---|---|
 | the source tells it by itself (a socket, a stream) | `live` |
-| someone can hand it events (`construct event`) | a `queue` with a `check` beside it that makes sure none was missed, say every 15 minutes |
+| someone can hand it events (`construct event`) | the trigger `event`; where none may be missed, a `queue` with a `check` beside it, say every 15 minutes |
 | the source can be asked by a program (an API, `git`, a file, a page) | `check` |
 | only Claude can look (a claude.ai connector, no token for a program) | a whole Claude Code by `interval` or `cron`: every round is a call |
 
@@ -87,7 +87,8 @@ A call of the model is for work, never for the question whether there is any. Ta
   such as a token in the KEY VAULT, is said with it.
 * **Compare what matters**, and leave out only what belongs to the look: the time of the poll, the id of the request, the order of a list. A field you are not sure of stays in.
 * **Time is news too.** A due date, a reminder or a retry that was put off comes although no data changed: compare `now_ms` with them at every look, also when
-  the source says that nothing is new. The key is the thing with its time (`invoice-7@2027-01-31`): each date works once.
+  the source says that nothing is new. The key is the thing with its time (`invoice-7@2027-01-31`): each date works once. What is overdue
+  at the very first look is only noted, like all that is there then, unless `backfill` is `true`.
 * **Not known is not nothing.** An error, half an answer or no access: print `{"error": "..."}`, no cursor after it, and exit with 1. Then it is looked at again and
   counted as a failure, not as a quiet look.
 * `check` writes nothing outside, in a trial or not. A program that looks and writes at once is split into `check` and `act`; where that cannot be, the user is told
@@ -96,18 +97,25 @@ A call of the model is for work, never for the question whether there is any. Ta
 Its shape, with a stable key and a date (`fetch` stands for the source):
 
 ```python
-now = given["now_ms"]
+now, seen, keys = given["now_ms"], set(given["cursor"] or []), []
+def tell(key, i):
+    keys.append(key)
+    if key not in seen:                          # told before: not again, however long ago
+        say({"event": {"key": key, "author": i["author"], "data": i}})
 try:
     items = fetch(given["config"])               # all pages, or an exception
 except Exception as e:
     say({"error": str(e)}); sys.exit(1)          # no cursor: nothing counts as read
 for i in items:
-    say({"event": {"key": f"{i['id']}@{i['revision']}", "data": i}})
+    tell(f"{i['id']}@{i['revision']}", i)
     if i["due_ms"] and i["due_ms"] <= now:       # although nothing changed
-        say({"event": {"key": f"{i['id']}@due:{i['due_ms']}", "data": i}})
+        tell(f"{i['id']}@due:{i['due_ms']}", i)
+say({"cursor": keys})                            # last: only a full answer moves it
 ```
 
-A key that was worked on is known, so what there is may be printed at every look. Several thousand things: go by a cursor.
+A key that was worked on is known, but only the last 5000 are: an old thing that is printed at every look would be
+work again one day. So the cursor holds the keys of what is there now, and only those that it lacks are printed. `author` lets `ignore_authors` drop what
+the bot wrote itself. Several thousand things: let the cursor be a time or a number of the source instead, and ask only for what came after it.
 
 ### Four examples
 

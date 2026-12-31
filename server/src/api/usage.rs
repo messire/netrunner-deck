@@ -954,13 +954,15 @@ mod tests {
         // Its bot tells the run again after a crash: there is one line of it.
         *lock(&u.facts) = facts;
         let (told, news) = mpsc::channel();
+        let its = format!("\"{}\"", run.run);
         told.send(News::Ran(run)).unwrap();
         drop(told);
         writes(&u, &news);
         let files = std::fs::read_dir(dir.join("bots")).unwrap().flatten();
         let lines = files.map(|f| std::fs::read_to_string(f.path()).unwrap());
-        let runs = lines.collect::<String>().matches("\"t\":\"run\"").count();
-        assert_eq!(runs, 1);
+        let lines = lines.collect::<String>();
+        let runs = lines.lines().filter(|l| l.contains("\"t\":\"run\""));
+        assert_eq!(runs.filter(|l| l.contains(&its)).count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

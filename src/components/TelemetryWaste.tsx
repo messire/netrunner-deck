@@ -40,7 +40,7 @@ export default function TelemetryWaste(p: {
     const [n, of, share] = [count(runs), count(j.asked), pc(runs, j.asked)];
     return sign === "idle" ? w().signs.idle(n, of, share, j.perDay < 10 ? String(+j.perDay.toFixed(1)) : count(j.perDay)) : w().signs[sign](n, of, share);
   });
-  const lacks = (j: Judged) => j.little.map((l) => (l.why === "few" ? w().few(l.runs) : l.why === "late" ? w().late(timeLabel(l.since)) : w().untied(pc(l.share, 1))));
+  const lacks = (j: Judged) => j.little.map((l) => (l.why === "few" ? w().few(l.runs) : l.why === "late" ? w().late(timeLabel(l.since)) : w().untied(l.share ? pc(l.share, 1) : null)));
   const days = (ms: number) => (ms > 0 && ms < DAY / 10 ? "<0.1" : String(Math.floor((ms / DAY) * 10) / 10));
   const facts = (j: Judged) => [
     j.done ? w().did(j.done) : null, j.waits ? w().waits(j.waits) : null, j.looks ? w().looks(j.looks) : null,
@@ -50,12 +50,13 @@ export default function TelemetryWaste(p: {
   const least = () => waste().little.slice(0, NAMED).map((j) => `${names().get(j.id)} (${p.nodeName(j.node)}): ${lacks(j).join(", ")}`);
   /** What is not in the list, each with its own reason: neither a gap nor too little data is a clean bill. */
   const rest = () => {
-    const { found, clear, little, more, waiting } = waste();
+    const { found, clear, little, more, waiting, late } = waste();
     return [
       clear.length ? w().clear(clear.length) : null,
       little.length ? `${w().little(little.length)}: ${[...least(), ...(little.length > NAMED ? [w().others(little.length - NAMED)] : [])].join("; ")}` : null,
       more ? w().cut(more) : null,
-      !found.length && !clear.length && !little.length && !waiting.length && !waste().failed.length && !p.away.length ? w().nobody : null,
+      ...late.map((l) => `${p.nodeName(l.node)}: ${l.since === null ? w().unnoted : w().late(timeLabel(l.since))}`),
+      !late.length && !found.length && !clear.length && !little.length && !waiting.length && !waste().failed.length && !p.away.length ? w().nobody : null,
     ].filter((x): x is string => x !== null);
   };
 

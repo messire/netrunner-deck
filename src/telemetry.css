@@ -20,7 +20,7 @@
 .tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:28px}
 /* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
 .tm-body.stale :is(.uc-fill,.uc-mark,.sb-segs){opacity:.35}
-.tm-body.stale :is(.tm-total b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
+.tm-body.stale :is(.tm-total b,.tw-cost b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
 .tm-total{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 12px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);border-bottom:var(--border-hairline) solid var(--line-default);color:var(--text-heading);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading)}
 .tm-total b{font-size:var(--size-code-display);font-weight:var(--weight-heavy);color:var(--text-figure)}
 /* On the header's wash a quiet ink is too weak */

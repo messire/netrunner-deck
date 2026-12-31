@@ -565,6 +565,44 @@ fn the_end_of_a_life_waits_for_a_look_but_not_for_ever() {
 }
 
 #[test]
+fn what_the_last_session_did_long_after_the_end_began_is_looked_for_too() {
+    let n = node();
+    let target = Target::default();
+    let free = Arc::new(AtomicBool::new(false));
+    let (go, wrote) = (free.clone(), target.clone());
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        (w.on)(Sign::Working);
+        while !go.load(Ordering::Relaxed) {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let proof = proof_in(w.told.as_deref().unwrap());
+        wrote.lock().unwrap().push((proof, "rec-1".into()));
+        Ok("I told them".into())
+    }));
+    verifies(&n, &target);
+    let mut s = spec_of(&n);
+    let until = life_tests::iso(n.host.now_ms() + 60_000);
+    s["life"] = json!({ "kind": "deadline", "deadline": until });
+    let id = queue_started(&n, s);
+    n.call("event", json!({ "id": id, "event": event("T-1") }));
+    let on = |s: u64| {
+        n.host.now.fetch_add(s * 1000, Ordering::Relaxed);
+        n.e().tick(n.host.now_ms());
+    };
+    for _ in 0..13 {
+        on(60);
+    }
+    assert_eq!(n.get(&id)["life"]["ending"], "draining");
+    free.store(true, Ordering::Relaxed);
+    n.settle(&id);
+    for _ in 0..10 {
+        passes(&n, &id, 1);
+    }
+    assert_eq!(proved(&n), there("T-1"));
+    assert_eq!(n.get(&id)["life"]["ending"], "ended");
+}
+
+#[test]
 fn a_crash_at_any_write_loses_no_result_and_makes_no_second_one() {
     use life_tests::{home, node_at, snapshots, stop_snapshots};
     let n = home();

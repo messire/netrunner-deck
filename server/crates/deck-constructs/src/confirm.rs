@@ -74,6 +74,9 @@ pub(crate) struct Pending {
     source_id: Option<String>,
     /// Since when the bot has the event: nothing was written for it before.
     since_ms: u64,
+    /// Since when it is looked for: the run that did it ended then.
+    #[serde(default)]
+    wanted_ms: u64,
     #[serde(default)]
     tries: u32,
     next_ms: u64,
@@ -144,6 +147,7 @@ pub(crate) fn of(spec: &Spec, who: &RunRef, e: &Event) -> Option<Pending> {
         target: e.target.clone(),
         source_id: e.source_id.clone(),
         since_ms: e.at_ms,
+        wanted_ms: 0,
         tries: 0,
         next_ms: 0,
     })
@@ -165,6 +169,7 @@ pub(crate) fn wanted(live: &mut Live, one: Pending, now: u64) -> bool {
     }
     s.pending.retain(|p| p.key != one.key);
     s.pending.push(Pending {
+        wanted_ms: now,
         next_ms: now,
         ..one
     });
@@ -379,9 +384,11 @@ pub(crate) fn loaded(engine: &Engine) {
     all.into_iter().for_each(|p| engine.host.proved(p));
 }
 
-/// Does the end of the bot, on its way since `since`, wait for a look?
+/// Does the end of the bot, on its way since `since`, wait for a look? What
+/// its last session did while it ended has the same time as all the rest.
 pub(crate) fn delays(live: &Live, since: u64, now: u64) -> bool {
-    !live.confirm.pending.is_empty() && now < since + END_WAITS_MS
+    let last = live.confirm.pending.iter().map(|p| p.wanted_ms).max();
+    last.is_some_and(|at| now < since.max(at) + END_WAITS_MS)
 }
 
 /// The end of the bot does not wait any longer.
@@ -407,6 +414,7 @@ pub(crate) fn sample(who: &RunRef, spec: &Spec, now: u64) -> (String, Value) {
         target: None,
         source_id: None,
         since_ms: now,
+        wanted_ms: now,
         tries: 0,
         next_ms: now,
     };

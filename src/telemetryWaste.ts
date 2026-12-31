@@ -63,6 +63,8 @@ export interface Waste {
   failed: { node: string; error: string }[];
   /** Bots that did not fit into a reply. */
   more: number;
+  /** Told of no bot, and their notes begin within the period, or not yet: what ran before is not known. */
+  late: { node: string; since: number | null }[];
 }
 
 const ended = (r: UsageBotRow) => r.why !== "service" && r.out !== "running" && r.out !== "unknown";
@@ -89,7 +91,9 @@ function judge(node: string, all: UsageBots, b: UsageBotPart, period: { from: nu
   // One that never asked a model has spent nothing: that needs no more runs to be told.
   if (total.calls || total.gaps.calls || asked) {
     if (asked < WASTE.enough) little.push({ why: "few", runs: asked });
-    if (total.calls && lost > WASTE.untied * total.calls) little.push({ why: "untied", share: lost / total.calls });
+    // How many there are is not always said: then they are not few.
+    const share = total.calls ? lost / total.calls : 0;
+    if (share > WASTE.untied || sumOf(all.header, b.untied).gaps.calls) little.push({ why: "untied", share });
     if (all.since !== null && all.since > period.from && ms < DAY) little.push({ why: "late", since: all.since });
   }
   return {
@@ -110,6 +114,7 @@ export function wasteOf(replies: readonly BotsReply[], period: { from: number; t
     waiting: replies.filter((r) => !r.reply && r.error === undefined).map((r) => r.node),
     failed: replies.flatMap((r) => (r.error !== undefined && !r.reply ? [{ node: r.node, error: r.error }] : [])),
     more: replies.reduce((a, r) => a + (r.reply?.more ?? 0), 0),
+    late: replies.flatMap(({ node, reply: r }) => (r && !r.bots.length && !r.more && (r.since === null || r.since > period.from) ? [{ node, since: r.since }] : [])),
   };
 }
 

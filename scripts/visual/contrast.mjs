@@ -25,14 +25,15 @@ if (!url) { console.error("usage: node contrast.mjs --url http://localhost:PORT 
 const LOOKS = [["netrunner", "dark"], ["zen", "light"], ["zen", "dark"], ["classic", "light"], ["classic", "dark"]];
 const WIDTHS = [1100, 1440];
 const TARGET = { text: 4.5, graphic: 3, focus: 3 };
-const SCENES = ["telemetry-bot-narrow", "telemetry-late", "health-mixed", "health-stale"].map((name) => [...telemetry, ...health].find((s) => s.name === name));
+const SCENES = ["telemetry-bot-narrow", "telemetry-late", "telemetry-bot-proofs", "telemetry-waste", "telemetry-waste-narrow", "health-mixed", "health-stale"].map((name) => [...telemetry, ...health].find((s) => s.name === name));
 /** High enough that nothing has to be scrolled to. */
-const HEIGHT = 2300;
+const HEIGHT = 3200;
 
 /** Selector and the property it is painted with; or the other element, or the pseudo-element, that holds its paint. */
 const GRAPHICS = [
   [".uc-fill", "backgroundColor"], [".uc-mark", "backgroundColor"], [".uc-col.none", "::before"], [".uc-lead polyline", "stroke"],
   [".tm-open .arr", "backgroundColor"], [".sb-segs i.on", "backgroundColor"],
+  [".tw-item:not(:focus-visible)", "borderLeftColor"],
   [".hl-state", "stroke"], [".hl-station", "borderLeftColor"], [".hl-cols", "fill"], [".hl-peak", "stroke", "fill"], [".hl-line", "stroke"], [".hl-limit", "stroke"], [".hl-gap", ".hl-hatch"],
   [".hl-key.col", "backgroundColor"], [".hl-key.line", "backgroundColor"], [".hl-key.peak", "borderTopColor", "backgroundColor"], [".hl-key.limit", "borderTopColor"], [".hl-key.gap", "backgroundImage"],
   [".hl-shape", "fill"], [".hl-at.trouble", "stroke"],
@@ -44,9 +45,9 @@ const DECORATIVE = [
   [".hl-tick", "stroke", "the lines of the time axis: its times are text"], [".hl-band", "fill", "the ground of a slow time: its line, its mark and the list of events"],
   [".hl-at:not(.trouble)", "stroke", "the lines under the marks: the marks are shapes"],
 ];
-const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick .v-primary", ".tm-pick .v-secondary", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy",
+const FOCUS = [".hs-mode button.on", ".hs-mode button:not(.on)", ".tm-pick .v-primary", ".tm-pick .v-secondary", ".tm-range", ".tm-gaps button", ".uc-col[tabindex='0']", ".tm-open", ".tm-copy", ".tw-item",
   ".hl-node", ".ui-choice [aria-checked=true]", ".ui-choice [aria-checked=false]", ".hl-detail", ".hl-over"];
-const HOVER = [".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick .v-secondary", ".tm-pick .v-primary", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
+const HOVER = [".tw-item", ".tm-row:not(.sub) .tm-open", ".tm-copy", ".tm-pick .v-secondary", ".tm-pick .v-primary", ".hs-mode button:not(.on)", ".tm-gaps button", ".ui-choice [aria-checked=false]"];
 
 /** Page-side helpers, once per page. */
 const helpers = () => {
@@ -175,7 +176,7 @@ async function measure(page, ctx, look, width, scene) {
   const put = (kind, list, png) => { for (const t of list) { const r = ratio(t, png); if (r) found.push({ look, width, scene, kind, key: t.key, text: t.text ?? "", off: !!t.off, note: t.note, ...r }); } };
   const bare = await shoot(page, NO_TEXT);
   put("text", await page.evaluate(() => window.__contrast.texts()), bare);
-  const ground = await shoot(page, `${NO_TEXT}${GRAPHICS.map(([s]) => s).filter((s) => s !== ".hl-station").join(",")}{visibility:hidden!important}.hl-station{border-left-color:transparent!important}`);
+  const ground = await shoot(page, `${NO_TEXT}${GRAPHICS.map(([s]) => s).filter((s) => s !== ".hl-station" && s !== ".tw-item:not(:focus-visible)").join(",")}{visibility:hidden!important}:is(.hl-station,.tw-item){border-left-color:transparent!important}`);
   put("graphic", await page.evaluate((l) => window.__contrast.graphics(l), GRAPHICS), ground);
   const plain = await shoot(page, `${NO_TEXT}${DECORATIVE.map(([s]) => s).filter((s) => s !== ".tm-row").join(",")}{visibility:hidden!important}`);
   for (const [sel, prop, note] of DECORATIVE) put("decorative", (await page.evaluate((l) => window.__contrast.graphics(l), [[sel, prop]])).map((g) => ({ ...g, note })), plain);

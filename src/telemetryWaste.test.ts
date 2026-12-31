@@ -82,6 +82,8 @@ describe("the thresholds, on both sides", () => {
     const untied = (n: number) => one([row("said", 80), row("unknown", 5, { why: null })], { untied: cell({ calls: n, est: 1 }) });
     expect([untied(15).why, untied(16).why]).toEqual([[], ["untied"]]);
     expect(one([row("nothing", 90)], { untied: cell({ calls: 40 }) })).toMatchObject({ at: "found", why: ["untied"] });
+    // How many calls it is about is not known: that is not few.
+    expect(one([row("said", 90)], { untied: cell({ calls: 0, more: 1 }) })).toMatchObject({ at: "little", why: ["untied"] });
     // From before anything was noted: all of it.
     expect(one([], { untied: cell({ calls: 40 }), first: null, last: null }, { since: null })).toMatchObject({ at: "little", why: ["few", "untied"] });
   });
@@ -111,7 +113,7 @@ describe("nodes", () => {
     const old = { node: "c", error: "unknown variant `deck.usage.bots`" }, gone = { node: "b", error: "offline" };
     const w = wasteOf([node("a", [bot("bot-1", [row("nothing", 90)])]), gone, old, { node: "d" }], WEEK);
     expect([w.found.length, w.clear.length, w.failed, w.waiting]).toEqual([1, 0, [gone, old], ["d"]]);
-    expect(wasteOf([old], WEEK)).toEqual({ found: [], clear: [], little: [], waiting: [], failed: [old], more: 0 });
+    expect(wasteOf([old], WEEK)).toEqual({ found: [], clear: [], little: [], waiting: [], failed: [old], more: 0, late: [] });
   });
   it("equal names, on two nodes and on one, are told apart; one without a name by its id", () => {
     const idle = [row("nothing", 90)];
@@ -121,6 +123,10 @@ describe("nodes", () => {
     // The same bot on two nodes: each is judged by what it did there.
     const moved = wasteOf([node("a", [bot("bot-1", idle)]), node("b", [bot("bot-1", [row("said", 90)])])], WEEK);
     expect([moved.found.map((j) => j.node), moved.clear.map((j) => j.node)]).toEqual([["a"], ["b"]]);
+  });
+  it("a node that tells of no bot, but has not noted for all of the period, does not say that none ran", () => {
+    const late = (since: number | null, o: Partial<UsageBots> = {}) => wasteOf([node("a", [], { since, ...o })], WEEK).late;
+    expect([late(FROM), late(FROM + 1), late(null), late(null, { more: 1 })]).toEqual([[], [{ node: "a", since: FROM + 1 }], [{ node: "a", since: null }], []]);
   });
   it("bots that did not fit into a reply are counted", () => expect(wasteOf([node("a", [], { more: 3 }), node("b", [], { more: 1 })], WEEK).more).toBe(4));
 });

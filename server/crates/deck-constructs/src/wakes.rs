@@ -73,7 +73,7 @@ pub fn wakes(spec: &Spec) -> Wakes {
     });
     if spec.queue.is_some() {
         why.push_str(
-            " A task that waits without a time is looked at again after 10 minutes, then ever less often, and each time is a call.",
+            " An event that came with other data wakes a task that waits; one that waits without a time is looked at again after 10 minutes, then ever less often, and each time is a call.",
         );
     }
     Wakes {

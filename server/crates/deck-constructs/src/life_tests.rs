@@ -72,7 +72,7 @@ fn once() -> Value {
     s
 }
 
-fn iso(ms: u64) -> String {
+pub(super) fn iso(ms: u64) -> String {
     jiff::Timestamp::from_millisecond(ms as i64)
         .unwrap()
         .to_string()

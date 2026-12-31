@@ -3926,6 +3926,7 @@
  "wording.telemetry.waste.late#3": "runs are noted only since true",
  "wording.telemetry.waste.late#4": "runs are noted only since false",
  "wording.telemetry.waste.late#5": "runs are noted only since 0",
+ "wording.telemetry.waste.unnoted": "no run noted yet",
  "wording.telemetry.waste.untied#0": "2 of its calls belong to no known run",
  "wording.telemetry.waste.untied#1": "1 of its calls belong to no known run",
  "wording.telemetry.waste.untied#2": "x of its calls belong to no known run",
