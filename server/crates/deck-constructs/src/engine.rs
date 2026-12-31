@@ -25,6 +25,7 @@ use crate::schedule;
 use crate::settings::Settings;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
+use crate::wakes::{self, Idle, Seen};
 use crate::{backup, diff, hold, life, load, migrate, place, postmortem, queue};
 
 /// A code for programs and a sentence for people.
@@ -2256,7 +2257,10 @@ impl Engine {
         if p.spec.runs_programs() {
             self.host.support()?;
         }
-        let mut t = Trial::default();
+        let mut t = Trial {
+            wakes: Some(wakes::wakes(&p.spec)),
+            ..Default::default()
+        };
         if w.done.is_some() {
             self.ask_done(p)?;
         }
@@ -2272,6 +2276,7 @@ impl Engine {
                 return Ok(t);
             }
         }
+        let sampled = sample.is_some();
         let mut events: Vec<Event> = sample.into_iter().collect();
         if w.check.is_some() {
             let live = p.spec.trigger == Trigger::Live;
@@ -2288,20 +2293,22 @@ impl Engine {
                 fare: p.fare.clone(),
             };
             let now = self.host.now_ms();
-            let (out, told) =
-                self.step(&own, Step::Check, self.check_input(p), false, &mut |v| {
-                    if let Some(e) = v.get("event") {
-                        match queue::event(&p.spec, e, now) {
-                            Ok(e) if events.len() < 20 => events.push(e),
-                            Ok(_) => {}
-                            Err(e) => bad = Some(e),
-                        }
+            let input = self.check_input(p);
+            let mut seen = Seen::default();
+            let (out, told) = self.step(&own, Step::Check, input.clone(), false, &mut |v| {
+                let _ = seen.hear(&p.spec, v);
+                if let Some(e) = v.get("event") {
+                    match queue::event(&p.spec, e, now) {
+                        Ok(e) if events.len() < 20 => events.push(e),
+                        Ok(_) => {}
+                        Err(e) => bad = Some(e),
                     }
-                    if live && v.get("ready").and_then(Value::as_bool) == Some(true) {
-                        ready = true;
-                        stop.store(true, Ordering::Relaxed);
-                    }
-                })?;
+                }
+                if live && v.get("ready").and_then(Value::as_bool) == Some(true) {
+                    ready = true;
+                    stop.store(true, Ordering::Relaxed);
+                }
+            })?;
             t.log = told.whole_log(&out.log);
             let fine = if live { ready } else { out.end == End::Exit(0) };
             let why = bad.or(told.error).or((!fine).then(|| {
@@ -2317,6 +2324,9 @@ impl Engine {
                 } else {
                     format!("{why}\n{}", t.log)
                 });
+            }
+            if !live && !sampled {
+                t.idle = Some(self.look_twice(own, &seen, input));
             }
         }
         if let Some(e) = events
@@ -2354,6 +2364,32 @@ impl Engine {
             )
             .collect();
         Ok(t)
+    }
+
+    /// The source again, right after the first look of a trial: what is found
+    /// now would be found at every look. It asks nobody and fails nothing.
+    fn look_twice(&self, mut own: Pass, first: &Seen, mut input: Value) -> Idle {
+        std::thread::sleep(wakes::PAUSE);
+        own.stop = self.down.clone();
+        let l = &mut own.spec.limits;
+        l.timeout_s = l.timeout_s.min(wakes::SECOND_MAX_S);
+        (input["first"], input["now_ms"]) = (json!(false), json!(self.host.now_ms()));
+        if let Some(c) = &first.cursor {
+            input["cursor"] = c.clone();
+        }
+        let (mut second, mut bad) = (Seen::default(), None);
+        let ran = self.step(&own, Step::Check, input, false, &mut |v| {
+            if let Err(e) = second.hear(&own.spec, v) {
+                bad = Some(e);
+            }
+        });
+        let failed = match ran {
+            Err(e) => Some(e),
+            Ok((out, told)) => bad.or(told.error).or((out.end != End::Exit(0))
+                .then(|| said("the check", out.end, own.spec.limits.timeout_s))),
+        };
+        let failed = failed.map(|why| ledger::clean(&why, &self.known_secrets()));
+        wakes::idle(&own.spec, first, &second, failed)
     }
 
     /// Is there all that a session of `version` needs? Runs nothing of it.
@@ -2407,6 +2443,7 @@ impl Engine {
                 problems.extend(place::no_life(&spec).map(str::to_string));
                 return Ok(json!({
                     "spec": spec, "problems": problems, "similar": self.similar(&spec, None), "unsaid": place::unsaid(&spec),
+                    "wakes": wakes::wakes(&spec),
                 }));
             }
             "create" => return self.create(params, now),
@@ -3164,6 +3201,7 @@ fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
             .map(|n| json!({ "version": n, "tested": b.state.tested.contains(&n), "asks": b.state.asks.get(&n), "runs": n == b.meta.version }))
             .collect();
     v["trial"] = json!(b.state.trial);
+    v["wakes"] = json!(wakes::wakes(&b.spec));
     v["events"] = b
             .state
             .events

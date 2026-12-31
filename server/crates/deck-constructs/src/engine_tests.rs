@@ -4,6 +4,8 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
+#[path = "economy_tests.rs"]
+mod economy_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -1180,8 +1182,8 @@ fn a_moved_bot_goes_on_there_and_never_runs_on_both() {
     b.after(600, &id);
     assert_eq!(
         b.ran("check"),
-        1,
-        "only its trial: the old copy is still there"
+        2,
+        "only the two looks of its trial: the old copy is still there"
     );
     for _ in 0..2 {
         assert_eq!(a.call("gone", json!({ "id": id }))["deleted"], true);

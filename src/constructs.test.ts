@@ -18,7 +18,7 @@ describe("a wish that was not confirmed", () => {
 });
 import { marked } from "marked";
 import { wording } from "./lexicon/copy";
-import { aimAt, brokenOf, callText, cardOf, linkedBot, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
+import { aimAt, brokenOf, callText, cardOf, linkedBot, chatBot, dateOf, does, doubtOf, parseDoubt, triggerOf, grouped, holdsOf, lastOf, lifeOf, linesOf, mainAct, moveConstruct, needsUser, newConstructText, nodeNamed, parsePeriod, periodOf, placed, relayed, slotsOf, span, strayed, tasksSorted, unsettledOf, wakesOf, type ArchivePage, type BackupList, type BotLife, type BotTask, type Construct, type ConstructDetails, type ConstructNode, type Hold, type LedgerBots, type LedgerPage, type ListSays, type Migration, type NodeSays, type Placed, type Postmortem, type Restored, type Verified } from "./constructs";
 
 const bot = (o: Partial<Construct> = {}): Construct => ({
   id: "bot-1", name: "Shop PR Reviewer", about: "", owner: "me", version: 1, last_version: 1, revision: 1, trigger: { kind: "interval", every_s: 60 }, desired: "active", state: "active",
@@ -299,6 +299,24 @@ describe("a command and the bot it is meant for (#106)", () => {
   });
 });
 
+describe("what sets a bot to work (#222)", () => {
+  const wakes = { by: "check" as const, idle_calls_per_day: 0, why: "A program looks." };
+  const idle = { compared: true, n: 0, keys: [], why: "" };
+  it("says why, what a quiet day costs and what the trial saw", () => {
+    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", wakes, idle } })).toEqual({ why: "A program looks.", calls: "no AI calls", trial: "a second look found nothing new" });
+    const time = { ...wakes, by: "time" as const, idle_calls_per_day: 48 };
+    expect(wakesOf({ version: 1, wakes: time, trial: { version: 1, state: "ok", wakes: time } })).toMatchObject({ calls: "up to 48 AI calls a day", trial: null });
+    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", idle: { ...idle, n: 4, keys: ["a", "b", "c"] } } })!.trial).toBe("a second look found 4 to work on again: a, b, c");
+    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", idle: { ...idle, compared: false, why: "it did not answer" } } })!.trial).toContain("it did not answer");
+  });
+  it("names the version when another one was tried, and says nothing of a failed trial", () => {
+    const other = { version: 2, state: "ok", wakes: { ...wakes, idle_calls_per_day: 48 }, idle };
+    expect(wakesOf({ version: 1, wakes, trial: other })!.trial).toBe("version 2 · up to 48 AI calls a day · a second look found nothing new");
+    expect(wakesOf({ version: 1, wakes, trial: { ...other, state: "failed" } })!.trial).toBeNull();
+  });
+  it("shows none of it for an older server", () => { expect(wakesOf({ version: 1, trial: { state: "ok" } })).toBeNull(); });
+});
+
 describe("a new bot (#119)", () => {
   const repo = (path: string) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8").replace(/\\?\r?\n/g, " ");
   const WISHES = ["Is the shop up?", "Tell me when acme/app#12 is deployed", "Watch the shop until Friday evening", "Answer questions in our support channel"];
@@ -308,6 +326,24 @@ describe("a new bot (#119)", () => {
     // Whatever the wish: a rule in here would be a second one beside `construct help`.
     expect(rest).toBe(newConstructText("x").split("\n\n")[1]);
     expect(rest).not.toMatch(/once|until|deadline|persistent|interval|webhook/i);
+  });
+  it("leads from MAIN, a chat, the window and a refused /loop to one strategy", () => {
+    const text = (path: string, from: string, to: string) => { const all = repo(path), i = all.indexOf(from); return all.slice(i, all.indexOf(to, i)); };
+    const agent = "server/crates/deck-agent/src/";
+    const entries = {
+      main: text(`${agent}orchestra.rs`, "pub fn main_prompt", " } "), chat: text(`${agent}meter.rs`, "`deck-server construct` makes and manages bots", "Once you have"),
+      loop: text(`${agent}work.rs`, "pub fn loop_problem", " } "), window: newConstructText("x"),
+    };
+    for (const [name, says] of Object.entries(entries)) {
+      expect(says, name).toContain("construct help");
+      // The strategy is on that page only: a second one beside it would be another answer.
+      expect(says, name).not.toMatch(/idle_calls|matters|cursor|without the model/);
+    }
+    const page = readFileSync(new URL("../docs/constructs.md", import.meta.url), "utf8").replace(/\r/g, "");
+    const making = page.slice(page.indexOf("## Making one"), page.indexOf("\n## bot.json"));
+    expect(making).toContain("](#first-a-signal-without-the-model)");
+    const strategy = making.slice(making.indexOf("### First a signal without the model"), making.indexOf("### Four examples"));
+    for (const rule of ["Never invent a check", "Compare what matters", "Time is news too", "Not known is not nothing", "writes nothing outside", "idle_calls_per_day", "makes sure none was missed"]) expect(strategy).toContain(rule);
   });
   it("sends a worker to the same text as MAIN does for a free request, and it has the four answers", () => {
     const main = repo("server/crates/deck-agent/src/orchestra.rs"), help = repo("docs/constructs.md");

@@ -117,7 +117,14 @@ export interface Migration { version: number; of: number; state: MigrationState;
 /** A chat that wakes itself (`/loop`), as its node tells it (server: `deck_agent::loops`). */
 export interface ChatBot { pane_id: string; session_id: string; status: "idle" | "working" | "blocked"; connected: boolean; failed: boolean; last_ms: number | null; jobs: { id: string; cron: string; prompt: string; created_ms: number; ends_ms: number }[] }
 export interface ConstructEvent { key: string; target: string | null; at_ms: number; stage: "new" | "ready" | "acting" | "unknown" | "failed"; attempts: number; error: string | null; due_ms: number | null; yours: boolean }
-export interface ConstructDetails extends Construct {
+/** What sets it to work, and how often a day the model is asked though nothing changed (#222). Its node computes it from the spec. */
+export interface Wakes { by: "check" | "live" | "event" | "time"; idle_calls_per_day: number; why: string }
+/** Two looks of a trial, one right after the other: `n` things would be work again. */
+export interface Idle { compared: boolean; n: number; keys: string[]; why: string }
+export interface Trial { version?: number; state: string; reason?: string | null; /** Not of an older server. */ wakes?: Wakes; /** Only of a version whose program looks at its source. */ idle?: Idle }
+export interface ConstructDetails extends Omit<Construct, "trial"> {
+  trial: Trial;
+  wakes?: Wakes;
   /** Its runs now; who made it, when that was a bot. */
   runs?: { run: string; task: string | null; since_ms: number }[];
   parent?: RunOwner | null;
@@ -254,6 +261,18 @@ export function lifeOf(l: Life | undefined): string | null {
 export function dateOf(t: string | number): string {
   const d = new Date(t);
   return Number.isNaN(d.getTime()) ? String(t) : d.toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
+}
+
+/** Pure. Why it runs and what a quiet day costs, in words; `trial`: what its last good trial saw of that. `null`: its node does not say. */
+export function wakesOf(d: Pick<ConstructDetails, "wakes" | "trial" | "version">): { why: string; calls: string; trial: string | null } | null {
+  const w = wording.wakes;
+  if (!d.wakes) return null;
+  const { version, state, wakes, idle } = d.trial;
+  const other = version !== undefined && version !== d.version;
+  const looks = !idle ? null : !idle.compared ? w.notCompared(idle.why) : idle.n ? w.again(idle.n, idle.keys.join(", ")) : w.same;
+  // Of a version that does not run yet, its own number counts.
+  const parts = state !== "ok" ? [] : other ? [w.version(version!), wakes && w.calls(wakes.idle_calls_per_day), looks] : [looks];
+  return { why: d.wakes.why, calls: w.calls(d.wakes.idle_calls_per_day), trial: (looks || (other && wakes)) && parts.length ? parts.filter(Boolean).join(" · ") : null };
 }
 
 /** Pure. The slots of a queue and who sits in none: `2 of 3 busy · 4 queued`. */

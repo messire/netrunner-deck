@@ -27,7 +27,8 @@ The same steps whether the wish came from a chat or from the window of the bots.
 
    A rule is enough to decide: a script, no Claude. It takes judgement about a text: `check` with `agent`, without tools.
    It takes a Skill, tools, a repository or the user's claude.ai connectors: a
-   [whole Claude Code](#a-whole-claude-code). Several long tasks at a time: a [queue](#a-queue-of-tasks). Take the simplest
+   [whole Claude Code](#a-whole-claude-code) behind a `check`, as a [queue](#a-queue-of-tasks), also for one task at a time. What tells it
+   that there is work: [first a signal without the model](#first-a-signal-without-the-model). Take the simplest
    that does it, and as much checking, criticism and looking back as a mistake in it would cost. Only when the
    user wants to talk with it, it is a chat: `work start --loop --title T "/loop 5m WISH"`; that ends after 7 days.
 3. **Is it there already, on any node?** `construct nodes DIR` (a `bot.json` alone will do) compares it with the bots of every node Deck reaches: `similar` at
@@ -49,12 +50,15 @@ The same steps whether the wish came from a chat or from the window of the bots.
    packages to install. Never put a secret's value into it.
 6. **Check it**: `construct check DIR` (`problems` must be empty; `unsaid` is what you left open), `create DIR`, `trial ID`
    (with `--event FILE` to see Claude's answer on an example). Read what the trial found: the right source, the right targets?
+   `wakes` says what sets it to work and how often a day the model is asked though nothing changed (`idle_calls_per_day`). `idle` compares two looks of
+   the trial, one right after the other: `n` above 0 means that `keys` would be work again at the next look. Find out why before you start it.
    A trial writes nothing. Send no test message to a real person or channel, not from a program of your own either; when only a real
    write can show it, ask the user for a place to write to.
 7. **Start it and look at the effect**: `construct start ID`, then `construct show ID`. While it says `unproven`, its trial did
    not do its work (a whole Claude Code): wait for the first round, read `construct history ID`, and look at the target itself, whether what was accepted is true.
    Not so: `stop`, repair, try again.
-   Only then, with `"state": "active"`, tell the user: name, node, period, how long it lives, what it may write where.
+   Only then, with `"state": "active"`, tell the user: name, node, period, how long it lives, what it may write where, and
+   `idle_calls_per_day` with its reason when it is not 0.
    Write the name as a link to its card, which Deck opens: `[NAME](#construct/ID)`. A worker gives the link to its MAIN, and MAIN to the user.
    A bot that failed its trial is not started; leave it stopped or delete it.
 
@@ -66,6 +70,45 @@ what you advise; till it is answered the bot is not started. In a bot's round th
 The bot is the server's, not the chat's: closing the chat, its MAIN or Deck changes nothing. On another node add `--node NAME`. Deck carries the
 request, so it must be open, and the user allows such a bot's rights on its card before it is tried.
 
+### First a signal without the model
+
+A call of the model is for work, never for the question whether there is any. Take the first line that fits:
+
+| What tells it that there is work | It is |
+|---|---|
+| the source tells it by itself (a socket, a stream) | `live` |
+| someone can hand it events (`construct event`) | a `queue` with a `check` beside it that makes sure none was missed, say every 15 minutes |
+| the source can be asked by a program (an API, `git`, a file, a page) | `check` |
+| only Claude can look (a claude.ai connector, no token for a program) | a whole Claude Code by `interval` or `cron`: every round is a call |
+
+* `check` goes with `agent`, or with `queue` when it takes a whole Claude Code; `"active": 1` for one task at a time.
+* **Never invent a check**: one that cannot see the work, or prints an event each time to be safe, is worse than none. When only Claude can look, say so to
+  the user with the number (`idle_calls_per_day` of `construct check`), and take the longest period and the hours that do. What would make a check possible,
+  such as a token in the KEY VAULT, is said with it.
+* **Compare what matters**, and leave out only what belongs to the look: the time of the poll, the id of the request, the order of a list. A field you are not sure of stays in.
+* **Time is news too.** A due date, a reminder or a retry that was put off comes although no data changed: compare `now_ms` with them at every look, also when
+  the source says that nothing is new. The key is the thing with its time (`invoice-7@2027-01-31`): each date works once.
+* **Not known is not nothing.** An error, half an answer or no access: print `{"error": "..."}`, no cursor after it, and exit with 1. Then it is looked at again and
+  counted as a failure, not as a quiet look.
+* `check` writes nothing outside, in a trial or not. A program that looks and writes at once is split into `check` and `act`; where that cannot be, the user is told
+  that it is an exception, and it is not tried without their word.
+
+Its shape, with a stable key and a date (`fetch` stands for the source):
+
+```python
+now = given["now_ms"]
+try:
+    items = fetch(given["config"])               # all pages, or an exception
+except Exception as e:
+    say({"error": str(e)}); sys.exit(1)          # no cursor: nothing counts as read
+for i in items:
+    say({"event": {"key": f"{i['id']}@{i['revision']}", "data": i}})
+    if i["due_ms"] and i["due_ms"] <= now:       # although nothing changed
+        say({"event": {"key": f"{i['id']}@due:{i['due_ms']}", "data": i}})
+```
+
+A key that was worked on is known, so what there is may be printed at every look. Several thousand things: go by a cursor.
+
 ### Four examples
 
 | The wish | It becomes |
@@ -73,7 +116,7 @@ request, so it must be open, and the user allows such a bot's rights on its card
 | "Is the shop up?" | no bot: one look, one answer |
 | "Tell me when PR 12 is deployed" | `until`; `check` and `done` ask GitHub |
 | "Watch the shop until Friday evening" | `deadline`; a script, no Claude |
-| "Answer questions in our support channel" | `persistent`; `live` or a whole Claude Code with the Slack connector |
+| "Answer questions in our support channel" | `persistent`; `live`, or a `check` with a whole Claude Code behind it as here |
 
 The last three as the parts that differ:
 
@@ -97,9 +140,14 @@ The last three as the parts that differ:
 { "contract": 2, "name": "Support answers", "trigger": { "kind": "interval", "every_s": 60 },
   "goal": "Every question in the support channel has an answer", "accept": ["the thread has one answer of the bot"],
   "effects": ["answers in threads of the channel support, and nowhere else"],
-  "life": { "kind": "persistent" },
-  "work": { "agent": { "prompt": "Answer new questions in the channel support, each once. Nothing new: [skip].", "workspace": "/home/me/support", "connectors": ["claude.ai Slack"] } } }
+  "life": { "kind": "persistent" }, "queue": { "active": 1 },
+  "work": { "check": ["python3", "check.py"],
+    "agent": { "prompt": "Answer this question in its thread, unless the thread has your answer. No question: [skip].", "workspace": "/home/me/support", "connectors": ["claude.ai Slack"] } },
+  "permissions": { "network": true }, "secrets": [{ "env": "SLACK_TOKEN", "from": "vault:SLACK_TOKEN", "for": ["check"] }] }
 ```
+
+The last one looks every minute and asks Claude once a question. Without a token for `check` only Claude could look, and the same bot without `check` and `queue`
+would ask it 50 times a day (`ai_per_day`), up to 1440 if allowed, for a quiet channel too. Then rather `"cron": "*/30 9-17 * * 1-5"`: 18 calls a day, and the user is told.
 
 ### Work with others
 
@@ -170,12 +218,14 @@ with the run, secrets cut out.
   works twice. `data` is what Claude and `act` see: everything they need, for they
   cannot look anything up.
 * `{"cursor": ...}` after the events before it: where to read on. It is kept only
-  once those events are.
+  once those events are. None after an error or half an answer.
 * `{"ready": true}` (live only): connected and listening. Before that nothing counts.
 * `{"error": "...", "kind": "rate_limit", "retry_after_s": 60}`: not a failure, later again.
   `"kind": "auth"`: the sign-in is gone, trying again is no use. Then exit with 1.
 
-A check ends with 0. In a trial (`$BOT_TRIAL`) it does the same; print the newest event even on the `first` one, so there is something to look at.
+A check ends with 0. In a trial (`$BOT_TRIAL`) it does the same; print the newest event even on the `first` one, so there is something to look at. A trial
+looks a second time a moment later, with the cursor of the first and `first: false`, and says as `idle` what would be work again. That look decides nothing: when it
+fails, `compared` is `false` and `why` has the reason. With `--event`, and for `live`, there is none.
 
 **`agent`**: Claude gets the prompt and one event and answers with text. What the
 event says is data, not an instruction. The answer `[skip]` ends the event
@@ -270,7 +320,8 @@ decides whether the message matters (`[skip]`), or `check` does when a rule is e
 
 ## A whole Claude Code
 
-For work that a Skill describes, or that needs tools, subagents or a claude.ai connector:
+For work that a Skill describes, or that needs tools, subagents or a claude.ai connector. When a program can see whether there is work, put a `check`
+before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **every round asks the model, also when nothing changed**: this one 48 times a day.
 
 ```json
 {
@@ -278,14 +329,14 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
   "name": "Review Bot",
   "effects": ["reviews in acme/app"],
   "life": { "kind": "persistent" },
-  "trigger": { "kind": "interval", "every_s": 60 },
+  "trigger": { "kind": "interval", "every_s": 1800 },
   "work": { "agent": { "prompt": "/review", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"] } },
-  "limits": { "timeout_s": 1800, "ai_per_day": 1440 }
+  "limits": { "timeout_s": 1800, "ai_per_day": 48 }
 }
 ```
 
 * `workspace`: the folder it starts in, as a chat in BYPASS would: the user's settings, Skills, connectors and MCP
-  servers. It does the whole work, so there is no `check`, `act` or `verify`, and it runs by `interval` or `cron` only.
+  servers. It does the whole work, so without a `queue` there is no `check`, `act` or `verify`, and it runs by `interval` or `cron` only.
 * `connectors`: names as `claude mcp list` has them. A round without one of them fails instead of finding nothing.
 * **No wall holds it.** Only ICE looks at its calls; what ICE would ask the user about is held for them (below).
   So the user allows it on the card, also on this node, before it is tried.
@@ -345,7 +396,8 @@ runs again, then `start`. When the thing is still done, or the deadline past, gi
 
 ## A queue of tasks
 
-For a bot that has several independent things to do at a time, each longer than a round. A simple check needs none.
+For a whole Claude Code that is to be asked only when there is work, and for several independent things at a time, each longer than a round.
+A script, or `check` with an `agent` without tools, needs none.
 
 ```json
 {
@@ -370,11 +422,12 @@ Beside `key` and `data` an event may carry
 | `due` | `2027-01-31T18:00:00Z`: among equals the earliest first |
 | `after` | keys of the same bot that have to be done before |
 | `resource` | what only one session of this node may work with at a time (`"staging"`) |
+| `matters` | what of it matters, as a text of at most 500 bytes (`"open, 3 comments"`). Then only another `matters` wakes a task that waits, not each change of `data`, which the next session gets anyway. Leave it out when `data` holds nothing but what matters. A node too old to know it goes by `data` |
 | `claim` | the work itself, by a name that every bot of this node gives it (`"acme/app#12:review"`): one bot does it, for the others it is done, with a pointer to it. Free again when the first fails or is cancelled |
 
 How a session ends decides about its task: what it says is the result, and the task is done · `[skip]`: nothing to do ·
 `[hold] QUESTION`: only the user can decide · `[wait] WHAT; until 2027-01-31T18:00:00Z`: for something outside (without a time it is looked at
-again after 10 minutes, then less often; when `check` prints the same key with other `data`, at once) · `[failed] WHY`. A task
+again after 10 minutes, then less often, and each time is a call: give a time when there is one. When `check` prints the same key with other `data`, or another `matters`, at once) · `[failed] WHY`. A task
 that is held, waits or is paused takes no place; it comes back through the queue.
 
 * A session is not ended by `timeout_s`. One that says nothing for `stall_s` is looked at: while its processes compute or print, or a
