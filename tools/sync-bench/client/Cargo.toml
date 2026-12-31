@@ -15,4 +15,8 @@ serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 
+[features]
+# Deck's own engine of System Health (`src-tauri/src/health/`) for tools/health-bench.
+desk = []
+
 [workspace]
