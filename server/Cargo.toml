@@ -20,8 +20,8 @@ bench = false
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(herdr_tree)"] }
 
 [workspace]
-members = ["crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-constructs", "crates/deck-catalog", "crates/deck-work", "crates/deck-usage"]
-default-members = [".", "crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-constructs", "crates/deck-catalog", "crates/deck-work", "crates/deck-usage"]
+members = ["crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-constructs", "crates/deck-catalog", "crates/deck-work", "crates/deck-usage", "crates/deck-health"]
+default-members = [".", "crates/ghostty-vt", "crates/deck-agent", "crates/deck-accounts", "crates/deck-constructs", "crates/deck-catalog", "crates/deck-work", "crates/deck-usage", "crates/deck-health"]
 
 [dependencies]
 ghostty-vt = { path = "crates/ghostty-vt" }
@@ -31,6 +31,7 @@ deck-constructs = { path = "crates/deck-constructs" }
 deck-catalog = { path = "crates/deck-catalog" }
 deck-work = { path = "crates/deck-work" }
 deck-usage = { path = "crates/deck-usage" }
+deck-health = { path = "crates/deck-health" }
 base64 = "0.22.1"
 bincode = { version = "2", features = ["serde"] }
 bytes = "1"

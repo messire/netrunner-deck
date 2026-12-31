@@ -25,6 +25,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-clipboard-manager = "2"
 # The machine work the bridge answers on its `deck:machine` channel.
 deck-accounts = { path = "../server/crates/deck-accounts" }
+deck-health = { path = "../server/crates/deck-health" }
 
 # Already pulled in by tauri-plugin-notification; used directly so a toast
 # always carries Deck's own AppUserModelID.

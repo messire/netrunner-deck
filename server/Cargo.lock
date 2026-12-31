@@ -413,6 +413,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deck-health"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "deck-server"
 version = "0.10.0"
 dependencies = [
@@ -427,6 +437,7 @@ dependencies = [
  "deck-agent",
  "deck-catalog",
  "deck-constructs",
+ "deck-health",
  "deck-usage",
  "deck-work",
  "futures-util",
