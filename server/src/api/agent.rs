@@ -1667,7 +1667,10 @@ fn sender_of(reg: &HashMap<String, Agent>, pane_id: &str, params: &Value) -> Fro
     let named = word("sender");
     let sender = named.and_then(|s| reg.get(s));
     match (sender, crate::api::orchestra::store().bot_of(pane_id)) {
-        (None, Some(run)) => From::Bot(crate::api::usage::bot_task(&run.bot, run.task.as_deref())),
+        (None, Some(run)) => From::Bot {
+            task: crate::api::usage::bot_task(&run.bot, run.task.as_deref()),
+            by: deck_usage::bots::by(&run.bot, &run.run),
+        },
         (None, None) if named.is_none() => From::Program,
         (sender, _) => From::Agent(sender.and_then(|a| a.tracker.session_id.clone())),
     }

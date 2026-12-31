@@ -604,10 +604,12 @@ fn main() -> io::Result<()> {
         panes_run_agents();
         start_self_update();
         api::accounts::start_auto_switch();
-        api::construct::start();
+        // (First: the bots tell it what an earlier life left.)
         api::usage::start();
+        api::construct::start();
         let result = server::headless::run_server();
         api::construct::stop();
+        api::usage::stop();
         return result;
     }
     for var in INHERITED_HERDR_VARS {
@@ -650,10 +652,12 @@ fn main() -> io::Result<()> {
             panes_run_agents();
             start_self_update();
             api::accounts::start_auto_switch();
-            api::construct::start();
+            // (First: the bots tell it what an earlier life left.)
             api::usage::start();
+            api::construct::start();
             let result = server::headless::run_server();
             api::construct::stop();
+            api::usage::stop();
             result
         }
         Action::Update => update_now(),

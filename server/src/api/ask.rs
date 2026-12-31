@@ -378,6 +378,7 @@ fn of_bot(run: &deck_constructs::RunRef) -> Who {
         task: Some(task),
         stage: Some(stage::MONITORING.into()),
         src: Some("schedule".into()),
+        by: deck_usage::bots::by(&run.bot, &run.run),
         acct: None,
     }
 }
@@ -704,6 +705,19 @@ pub(crate) fn handle(line: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_of_a_bot_names_its_run() {
+        let run = deck_constructs::RunRef {
+            bot: "bot-0a1b2c3d".into(),
+            run: "18c.4".into(),
+            ..Default::default()
+        };
+        let who = of_bot(&run);
+        assert_eq!(who.cons.as_deref(), Some("construct/bot-0a1b2c3d"));
+        assert_eq!(who.by.as_deref(), Some("bot-0a1b2c3d/18c.4"));
+        assert_eq!(of_component("harness", None, "review").by, None);
+    }
 
     #[test]
     fn one_question_too_many_waits_for_its_turn_and_no_longer() {

@@ -256,6 +256,10 @@ impl Host for Server {
         on_account(|| crate::api::ask::claude_looks(whole, stop))
     }
 
+    fn ran(&self, ran: deck_constructs::Ran) {
+        crate::api::usage::ran(ran);
+    }
+
     fn ice(&self, old: bool, tool: &str, input: &Value) -> Ice {
         crate::api::guard::of_a_bot(old, tool, input)
     }

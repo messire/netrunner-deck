@@ -182,11 +182,21 @@ fn text(by: &str, r: &Report, rows: Vec<(String, Cell)>) -> String {
     out + &covered(&r.coverage)
 }
 
+/// Two bots can have one name: the end of the id tells them apart.
+fn label(key: &str, name: Option<&str>) -> String {
+    let (Some(name), Some(bot)) = (name, key.strip_prefix("construct/")) else {
+        return name.unwrap_or(key).to_string();
+    };
+    let name: String = name.chars().take(31).collect();
+    let end = bot.char_indices().rev().nth(5).map_or(0, |(i, _)| i);
+    format!("{name} ({})", &bot[end..])
+}
+
 fn rows_of(slice: &Slice) -> Vec<(String, Cell)> {
-    let rows = slice.rows.iter().map(|g| {
-        let name = g.name.clone().unwrap_or_else(|| g.key.clone());
-        (name, g.cell)
-    });
+    let rows = slice
+        .rows
+        .iter()
+        .map(|g| (label(&g.key, g.name.as_deref()), g.cell));
     let other = slice.other.iter();
     rows.chain(other.map(|o| (format!("{} others", o.groups), o.cell)))
         .collect()
@@ -267,6 +277,16 @@ mod tests {
         let line = row("review", &cell);
         let words: Vec<&str> = line.split_whitespace().collect();
         assert_eq!(words, ["review", "3", "?", "~70", "0", "0", "1.23"]);
+    }
+
+    #[test]
+    fn a_bot_goes_by_its_name_and_the_end_of_its_id() {
+        let of = |name| label("construct/bot-0a1b2c3d", name);
+        assert_eq!(of(Some("Demo reviewer")), "Demo reviewer (1b2c3d)");
+        assert_eq!(of(None), "construct/bot-0a1b2c3d");
+        assert!(of(Some(&"й".repeat(50))).ends_with("й (1b2c3d)"));
+        assert_eq!(label("construct/ab", Some("Demo")), "Demo (ab)");
+        assert_eq!(label("claude/1", Some("a login")), "a login");
     }
 
     #[test]

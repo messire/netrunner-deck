@@ -2,7 +2,8 @@
 //!
 //! * `deck.usage.report {edges}`: the sums between those times;
 //! * `deck.usage.detail {from, to, where, by, sort?, cursor?, limit?}`;
-//! * `deck.usage.calls {from, to, where, cursor?, limit?}`.
+//! * `deck.usage.calls {from, to, where, cursor?, limit?}`;
+//! * `deck.usage.bot {from, to, bot}`: what a bot's spend was for.
 //!
 //! Replies are `deck_usage::wire`. One is answered at a time.
 //!
@@ -11,13 +12,14 @@
 //! and not while a message is handed over. Both do without what the server
 //! holds: no registry, no node list.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use deck_usage::bots::{self, Counter, Note, Run, Running};
 use deck_usage::facts::{Facts, Import, Line, Proc, Total};
 use deck_usage::figures::Usages;
 use deck_usage::reader::{History, Reader};
@@ -41,6 +43,8 @@ const SETTLE: Duration = Duration::from_secs(3);
 const CATCH_UP: Duration = Duration::from_millis(300);
 /// So many times as long as a step took nothing is read after it.
 const REST: u32 = 9;
+/// What is not written down by then, the end of the server does not wait for.
+const LAST_WORDS: Duration = Duration::from_secs(2);
 
 struct Usage {
     store: Store,
@@ -114,6 +118,12 @@ enum News {
         msg: String,
     },
     Lines(Vec<Line>),
+    /// A run of a bot is over.
+    Ran(Run),
+    /// A bot looked, at that time, and found nothing.
+    Looked(String, u64),
+    /// The server ends: all that is still held goes to disk.
+    Last(Sender<()>),
 }
 
 fn tell(news: News) {
@@ -261,6 +271,46 @@ pub(crate) fn note(lines: Vec<Line>) {
     }
 }
 
+/// A run of a bot is over. (Its engine waits for nothing here.)
+pub(crate) fn ran(ran: deck_constructs::Ran) {
+    use deck_constructs::ran::Out;
+    let bot = ran.who.bot;
+    if ran.look {
+        return tell(News::Looked(bot, ran.end_ms));
+    }
+    tell(News::Ran(Run {
+        run: ran.who.run,
+        v: ran.who.version,
+        at: ran.at_ms,
+        end: ran.end_ms,
+        why: ran.why.map(why_of),
+        again: ran.again,
+        out: match ran.out {
+            Out::Confirmed => bots::Out::Confirmed,
+            Out::Said => bots::Out::Said,
+            Out::Nothing => bots::Out::Nothing,
+            Out::Waits => bots::Out::Waits,
+            Out::Failed => bots::Out::Failed,
+            Out::Stopped => bots::Out::Stopped,
+            Out::Refused => bots::Out::Refused,
+        },
+        ask: ran.asked,
+        // What a source calls its events is a text.
+        done: ran.done.iter().map(|k| bots::result(&bot, k)).collect(),
+        bot,
+    }));
+}
+
+fn why_of(why: deck_constructs::ran::Why) -> bots::Why {
+    use deck_constructs::ran::Why;
+    match why {
+        Why::Time => bots::Why::Time,
+        Why::Event => bots::Why::Event,
+        Why::Answer => bots::Why::Answer,
+        Why::Service => bots::Why::Service,
+    }
+}
+
 /// The account a `claude` that starts now runs on.
 pub(crate) fn login() -> Option<String> {
     account_id(&crate::api::accounts::login_email()?)
@@ -344,21 +394,51 @@ fn lines_of(u: &Usage, news: News, ids: &mut HashMap<String, String>) -> Vec<Lin
             bound.map(Line::Origin).into_iter().collect()
         }
         News::Lines(lines) => lines,
+        News::Ran(_) | News::Looked(..) | News::Last(_) => Vec::new(),
     }
+}
+
+/// What of it is of the bots' runs. Looks are kept here until their quarter
+/// is over; the replies know them at once.
+fn notes_of(u: &Usage, news: &News, looks: &mut Counter) -> Vec<Note> {
+    let now = match news {
+        News::Last(_) => u64::MAX,
+        News::Looked(_, at) => *at,
+        _ => now_ms(),
+    };
+    let mut notes = looks.over(now);
+    match news {
+        News::Ran(run) => notes.push(Note::Run(run.clone())),
+        News::Looked(bot, at) => {
+            let known = Note::Looks(looks.look(bot, *at));
+            lock(&u.facts).bots.take(known);
+        }
+        _ => {}
+    }
+    notes
 }
 
 fn writes(u: &Usage, news: &mpsc::Receiver<News>) {
     let mut ids = HashMap::new();
+    let mut looks = Counter::new(now_ms());
     let mut failed = false;
     for one in news {
+        let notes = notes_of(u, &one, &mut looks);
+        let last = match &one {
+            News::Last(done) => Some(done.clone()),
+            _ => None,
+        };
         let lines = lines_of(u, one, &mut ids);
-        if lines.is_empty() {
+        if lines.is_empty() && notes.is_empty() {
+            last.into_iter().for_each(|done| drop(done.send(())));
             continue;
         }
         let done = u
             .store
             .note(&lines, now_ms())
+            .and_then(|()| u.store.note_bots(&notes, now_ms()))
             .and_then(|()| u.store.refresh(&mut lock(&u.facts)));
+        last.into_iter().for_each(|done| drop(done.send(())));
         if let (Err(err), false) = (&done, failed) {
             tracing::warn!(%err, "what Claude spends cannot be written down");
         }
@@ -527,9 +607,42 @@ pub(crate) fn start() {
     }
 }
 
+/// The server ends, after its bots did: what they said last is written down.
+pub(crate) fn stop() {
+    if let Some(u) = USAGE.get() {
+        let (done, written) = mpsc::channel();
+        if u.log.send(News::Last(done)).is_ok() {
+            let _ = written.recv_timeout(LAST_WORDS);
+        }
+    }
+}
+
 // ---- the replies -----------------------------------------------------------------
 
-struct Node;
+/// What this node calls things. That of the bots is taken before anything of
+/// the usage is locked: whoever has their engine's lock may wait for a disk.
+#[derive(Default)]
+struct Node {
+    bots: BTreeMap<String, String>,
+    tasks: BTreeMap<(String, String), String>,
+}
+
+impl Node {
+    fn of(engine: &deck_constructs::Engine, method: &str, params: &Value) -> Node {
+        let tasks = method == "detail" && params["by"] == "task";
+        Node {
+            bots: match method {
+                "report" | "bot" => engine.names(),
+                _ => BTreeMap::new(),
+            },
+            tasks: if tasks {
+                engine.titles()
+            } else {
+                BTreeMap::new()
+            },
+        }
+    }
+}
 
 impl Names for Node {
     fn account(&self, id: &str) -> Option<String> {
@@ -549,6 +662,14 @@ impl Names for Node {
         let cwd = crate::api::transcript::cwd_of(id);
         (title, cwd.map(|c| deck_accounts::archive::basename(&c)))
     }
+
+    fn construct(&self, bot: &str) -> Option<String> {
+        self.bots.get(bot).cloned()
+    }
+
+    fn bot_task(&self, bot: &str, key: &str) -> Option<String> {
+        self.tasks.get(&(bot.into(), key.into())).cloned()
+    }
 }
 
 type Failure = deck_usage::report::Failure;
@@ -564,6 +685,23 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
         "unavailable",
         "this server cannot write down what Claude spends".to_string(),
     ))?;
+    let engine = crate::api::construct::engine();
+    let node = engine.map_or_else(Node::default, |e| Node::of(e, method, &params));
+    let running = |bot: &str| -> Vec<Running> {
+        let all = engine.map_or_else(Vec::new, |e| e.goes_on_now(bot));
+        let of = |g: deck_constructs::Goes| Running {
+            run: g.run,
+            at: g.since_ms,
+            why: g.why.map(why_of),
+            again: g.again,
+            asked: g.asked,
+        };
+        all.into_iter().map(of).collect()
+    };
+    let running = match (method, params["bot"].as_str()) {
+        ("bot", Some(bot)) => running(bot),
+        _ => Vec::new(),
+    };
     let mut reports = lock(&u.reports);
     let (done, read) = mpsc::channel();
     if !lock(&u.changed).is_empty() {
@@ -576,9 +714,13 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
     let facts = lock(&u.facts);
     let now = now_ms();
     match method {
-        "report" => reply(reports.report(&u.store, &facts, &ask(params)?, &Node, now)),
-        "detail" => reply(reports.detail(&u.store, &facts, &ask(params)?, &Node, now)),
+        "report" => reply(reports.report(&u.store, &facts, &ask(params)?, &node, now)),
+        "detail" => reply(reports.detail(&u.store, &facts, &ask(params)?, &node, now)),
         "calls" => reply(reports.calls(&u.store, &facts, &ask(params)?, now)),
+        "bot" => {
+            let ask = ask(params)?;
+            reply(reports.bot(&u.store, &facts, &ask, &node, &running, now))
+        }
         other => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     }
 }
@@ -641,6 +783,79 @@ mod tests {
             base_of(&json!({ "models": null, "settled": true })),
             (None, false)
         );
+    }
+
+    #[test]
+    fn what_the_bots_say_is_written_down_and_known_at_once() {
+        let dir = std::env::temp_dir().join(format!("deck-usage-bots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let u = Usage {
+            store: Store::open(&dir, "s1").unwrap(),
+            facts: Mutex::default(),
+            reports: Mutex::default(),
+            log: mpsc::channel().0,
+            reader: mpsc::channel().0,
+            urgent: AtomicBool::new(false),
+            changed: Mutex::default(),
+        };
+        let now = now_ms();
+        let run = Run {
+            bot: "bot-0a1b2c3d".into(),
+            run: format!("{now:x}.1"),
+            v: 1,
+            at: now,
+            end: now,
+            why: Some(bots::Why::Event),
+            again: false,
+            out: bots::Out::Confirmed,
+            ask: 1,
+            done: vec![bots::result("bot-0a1b2c3d", "demo-1")],
+        };
+        let ask = deck_usage::wire::BotAsk {
+            from: (now / deck_usage::QUARTER_MS - 1) * deck_usage::QUARTER_MS,
+            to: (now / deck_usage::QUARTER_MS + 1) * deck_usage::QUARTER_MS,
+            bot: "bot-0a1b2c3d".into(),
+        };
+        let node = Node {
+            bots: BTreeMap::from([("bot-0a1b2c3d".into(), "Demo reviewer".into())]),
+            ..Default::default()
+        };
+        let said = |facts: &Facts| {
+            let mut reports = Reports::default();
+            let r = reports.bot(&u.store, facts, &ask, &node, &[], now);
+            let r = serde_json::to_value(r.unwrap()).unwrap();
+            (r["name"].clone(), r["looks"].clone(), r["results"].clone())
+        };
+        let is = |looks: u64, results: u64| (json!("Demo reviewer"), json!(looks), json!(results));
+
+        // An open quarter is known before it is on the disk.
+        let mut looks = Counter::new(now);
+        let looked = News::Looked("bot-0a1b2c3d".into(), now);
+        assert!(notes_of(&u, &looked, &mut looks).is_empty());
+        assert_eq!(said(&lock(&u.facts)), is(1, 0));
+        *lock(&u.facts) = Facts::default();
+
+        let (done, written) = mpsc::channel();
+        let (told, news) = mpsc::channel();
+        for one in [
+            News::Looked("bot-0a1b2c3d".into(), now),
+            News::Looked("bot-0a1b2c3d".into(), now),
+            News::Ran(run.clone()),
+            News::Ran(run),
+            News::Last(done),
+        ] {
+            told.send(one).unwrap();
+        }
+        drop(told);
+        writes(&u, &news);
+        assert!(written.try_recv().is_ok(), "the end waits for no more");
+        assert_eq!(said(&lock(&u.facts)), is(2, 1));
+        // Another life of the server reads the same.
+        let mut facts = Facts::default();
+        let next = Store::open(&dir, "s1").unwrap();
+        next.refresh(&mut facts).unwrap();
+        assert_eq!(said(&facts), is(2, 1));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

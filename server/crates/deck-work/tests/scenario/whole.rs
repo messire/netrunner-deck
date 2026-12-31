@@ -97,6 +97,14 @@ impl Names for NoNames {
     fn session(&self, _: &str) -> (Option<String>, Option<String>) {
         (None, None)
     }
+
+    fn construct(&self, _: &str) -> Option<String> {
+        None
+    }
+
+    fn bot_task(&self, _: &str, _: &str) -> Option<String> {
+        None
+    }
 }
 
 /// What a run cost, as its host notes it.
