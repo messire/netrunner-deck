@@ -75,6 +75,8 @@ struct Fake {
     proved: Mutex<Vec<confirm::Proof>>,
     /// The user's settings have guards; and what a session says it has.
     guards: AtomicBool,
+    /// The folder's policy lets nothing of it go to a model.
+    kept: AtomicBool,
     has: Mutex<Option<Value>>,
 }
 
@@ -165,6 +167,15 @@ impl Host for Fake {
     fn ran(&self, ran: Ran) {
         if self.known.lock().unwrap().insert(ran.who.run.clone()) {
             self.over.lock().unwrap().push(ran);
+        }
+    }
+    fn may_have(&self, _: &str, _: Option<&str>) -> Result<(), AskError> {
+        match self.kept.load(Ordering::Relaxed) {
+            true => Err(AskError::Later {
+                reason: "nothing of this folder is sent".into(),
+                until_ms: None,
+            }),
+            false => Ok(()),
         }
     }
     fn guards(&self, _: &Spec) -> bool {

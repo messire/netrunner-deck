@@ -84,7 +84,17 @@ struct Own {
     profile: Profile,
     settings: String,
     env: Vec<(&'static str, String)>,
-    _made: deck_work::limited::Limited,
+    made: deck_work::limited::Limited,
+}
+
+impl Own {
+    /// The servers its run would have: named, or needed by what is named.
+    fn servers<'a>(&'a self, whole: &'a Whole) -> Vec<&'a str> {
+        let named = self.made.given.items.keys();
+        let named = named.filter_map(|i| i.strip_prefix("mcp/"));
+        let connectors = whole.connectors.iter().map(String::as_str);
+        named.chain(connectors).collect()
+    }
 }
 
 /// The same files as for a run (#226), so that both cost what they will cost.
@@ -109,7 +119,7 @@ fn limited(whole: &Whole, system: &str) -> Result<Option<Own>, AskError> {
         },
         settings: stand_in::settings(settings).to_string(),
         env: deck_constructs::profile::env(Some(&made.placed)),
-        _made: made,
+        made,
     }))
 }
 
@@ -123,14 +133,18 @@ pub(crate) fn claude_tries(side: &Side, stop: &AtomicBool) -> Result<Did, AskErr
         None => ask::WHOLE_SYSTEM.into(),
     };
     let dir = Folder::new(whole).map_err(failed)?;
+    let own = limited(whole, &system)?;
+    // With all the user has it has all servers too.
+    let had = match &own {
+        Some(own) => stand_in::answers_of(side.answers, &own.servers(whole)),
+        None => side.answers.clone(),
+    };
     let answers = dir
-        .file("answers.json", &json!(side.answers).to_string())
+        .file("answers.json", &json!(had).to_string())
         .map_err(failed)?;
     let deck = std::env::current_exe().map_err(failed)?;
-    let config = stand_in::mcp_config(side.answers, &deck.to_string_lossy(), &[STAND_IN, &answers]);
+    let config = stand_in::mcp_config(&had, &deck.to_string_lossy(), &[STAND_IN, &answers]);
     let config = dir.file("mcp.json", &config.to_string()).map_err(failed)?;
-
-    let own = limited(whole, &system)?;
     let settings = match &own {
         Some(own) => dir.file("settings.json", &own.settings).map_err(failed)?,
         None => SETTINGS.into(),
@@ -139,7 +153,7 @@ pub(crate) fn claude_tries(side: &Side, stop: &AtomicBool) -> Result<Did, AskErr
     command
         .args(stand_in::argv(
             own.as_ref().map(|o| &o.profile),
-            side.answers,
+            &had,
             &config,
             &settings,
             whole.model,
@@ -164,7 +178,7 @@ pub(crate) fn claude_tries(side: &Side, stop: &AtomicBool) -> Result<Did, AskErr
     let mut calls = Vec::new();
     let r = ask::run(command, asked, stop, whole.on, &mut |v| {
         if v["type"] == "system" && v["subtype"] == "init" {
-            stand_in::fits(v, side.answers, whole.command).map_err(AskError::Failed)?;
+            stand_in::fits(v, &had, whole.command).map_err(AskError::Failed)?;
         }
         ask::note_calls(v, &mut calls);
         Ok(None)

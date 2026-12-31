@@ -57,7 +57,7 @@ fn too_long(within: Duration) -> String {
 
 /// May Claude have what is in `folder` now, by the policy (ADR 0018)? Asked
 /// again when it is asked again: the account may be another one then.
-pub(super) fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
+pub(crate) fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
     crate::api::policy::may_send(folder, model).map_err(|reason| AskError::Later {
         reason,
         until_ms: None,

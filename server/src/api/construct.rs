@@ -244,6 +244,10 @@ impl Host for Server {
         answers(who, system, prompt, model, stop)
     }
 
+    fn may_have(&self, folder: &str, model: Option<&str>) -> Result<(), AskError> {
+        crate::api::ask::may_have(folder, model)
+    }
+
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         self.may_ask()?;
         let _slot = Counted::new();

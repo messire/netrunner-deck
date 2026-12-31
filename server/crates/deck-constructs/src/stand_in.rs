@@ -31,6 +31,14 @@ pub fn settings(mut of_run: Value) -> Value {
 /// other, and the last one again and again.
 pub type Answers = BTreeMap<String, Map<String, Value>>;
 
+/// Those of the servers a side has: one that a draft left out answers in its
+/// comparison no more than it will at work.
+pub fn answers_of(all: &Answers, servers: &[&str]) -> Answers {
+    let has = |name: &String| servers.iter().any(|s| crate::advise::same_server(name, s));
+    let own = all.iter().filter(|(name, _)| has(name));
+    own.map(|(name, a)| (name.clone(), a.clone())).collect()
+}
+
 /// A harness of its own, as it was written for this run.
 #[derive(Debug, Clone, Default)]
 pub struct Profile {
@@ -309,6 +317,23 @@ mod tests {
             config["mcpServers"]["docs"]["args"],
             json!(["stand-in", "a.json", "docs"])
         );
+    }
+
+    #[test]
+    fn a_server_the_draft_left_out_does_not_answer_in_its_comparison() {
+        let all = answers();
+        let names = |a: Answers| a.into_keys().collect::<Vec<_>>();
+        // As its tools name it, or as the account does.
+        assert_eq!(
+            names(answers_of(&all, &["claude_ai_Slack"])),
+            ["claude.ai Slack"]
+        );
+        assert_eq!(names(answers_of(&all, &["docs", "wiki"])), ["docs"]);
+        let none = answers_of(&all, &[]);
+        assert!(none.is_empty());
+        assert!(!argv(None, &none, "f.json", SETTINGS, None, "S")
+            .join(" ")
+            .contains("mcp__"));
     }
 
     #[test]

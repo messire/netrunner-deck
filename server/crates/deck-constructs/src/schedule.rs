@@ -153,7 +153,7 @@ pub fn next_ms(trigger: &Trigger, now_ms: u64) -> Option<u64> {
 /// So often a day `trigger` starts it at most; a cron line: on a day it runs.
 pub fn rounds_a_day(trigger: &Trigger) -> u32 {
     match trigger {
-        Trigger::Interval { every_s } => (86400 / every_s.max(&1)).max(1) as u32,
+        Trigger::Interval { every_s } => 86400u64.div_ceil((*every_s).max(1)) as u32,
         Trigger::Cron { cron, .. } => {
             Cron::parse(cron).map_or(0, |c| c.minute.count_ones() * c.hour.count_ones())
         }
@@ -178,6 +178,12 @@ pub fn day_of(now_ms: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_interval_that_does_not_divide_the_day_counts_its_last_round() {
+        let of = |every_s| rounds_a_day(&Trigger::Interval { every_s });
+        assert_eq!([60, 50_000, 86_400, 604_800].map(of), [1440, 2, 1, 1]);
+    }
 
     fn next(cron: &str, tz: &str, from: &str) -> String {
         let tz = zone(Some(tz)).unwrap();

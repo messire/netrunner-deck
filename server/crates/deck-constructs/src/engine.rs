@@ -170,6 +170,12 @@ pub trait Host: Send + Sync + 'static {
     ) -> Result<(String, Value), AskError> {
         self.ask_cost(system, prompt, model, stop)
     }
+    /// May the model have what is of `folder`? `work_in` asks that itself; a
+    /// call without tools about that folder's events does not.
+    fn may_have(&self, folder: &str, model: Option<&str>) -> Result<(), AskError> {
+        let _ = (folder, model);
+        Ok(())
+    }
     /// Claude Code with all its tools; its last words. They go to `whole.on`
     /// before anything the run started is ended.
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError>;
@@ -2372,6 +2378,10 @@ impl Engine {
         prompt: &str,
         model: Option<&str>,
     ) -> Result<(String, Value), AskError> {
+        // Before anything counts: what is not sent costs nothing.
+        if let Some((_, folder)) = p.spec.whole() {
+            self.host.may_have(folder, model)?;
+        }
         let day = self.count(p)?;
         let asker = Asker {
             run: &p.who,

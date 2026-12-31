@@ -208,6 +208,23 @@ fn a_bot_for_one_job_does_not_end_with_what_the_first_stage_settles() {
 }
 
 #[test]
+fn what_may_not_leave_the_workspace_is_not_shown_to_the_first_stage() {
+    let n = node();
+    let id = queue_of(&n, "next");
+    n.host.kept.store(true, Ordering::Relaxed);
+    given(&n, &id, "simple");
+    n.after(60, &id);
+    assert_eq!((models(&n), prompts(&n)), (Vec::new(), Vec::new()));
+    assert_eq!(n.get(&id)["ai_today"], 0);
+    assert_ne!(task(&n, &id, "simple")["state"], "done");
+    // Once it may, nothing was lost.
+    n.host.kept.store(false, Ordering::Relaxed);
+    (0..20).for_each(|_| n.after(600, &id));
+    assert_eq!(models(&n), ["haiku"]);
+    assert_eq!(task(&n, &id, "simple")["state"], "done");
+}
+
+#[test]
 fn what_it_cannot_tell_goes_by_the_rule() {
     for kind in ["odd", "wrong", "empty", "long"] {
         // On to the main stage.
