@@ -670,3 +670,47 @@ fn rows_of_a_second_give_the_same_and_a_flapping_figure_one_finding() {
     }
     assert_eq!(lines(&scene).len(), 1);
 }
+
+#[test]
+fn a_step_is_of_the_time_that_begins_with_it() {
+    // Events waited from the first to the fourth minute of a step long ago, of
+    // which only the steps are left. In that one the way was good, slow after it.
+    let scene = Scene::new();
+    let step = 300_000;
+    let begin = scene.node.at - 24 * 3600 * 1000;
+    let told = |slow: [bool; 2]| {
+        let rtt = scene.link.header.iter().position(|c| *c == "rtt_us");
+        let agg = |i: usize| {
+            let mut v = vec![None; scene.link.header.len()];
+            let us = if slow[i] { 1_500_000 } else { 40_000 };
+            v[rtt.unwrap()] = Some([us, us, us, 20]);
+            crate::wire::Agg {
+                at: begin + i as u64 * step,
+                span: step,
+                rows: 20,
+                v,
+                calls: Vec::new(),
+            }
+        };
+        let aggs = [agg(0), agg(1)];
+        let event = Event {
+            id: "r/1".into(),
+            kind: Queue,
+            began: begin + 60_000,
+            peak: begin + 120_000,
+            ended: Some(begin + 240_000),
+            again: 0,
+            facts: Vec::new(),
+            before: None,
+            at_peak: None,
+        };
+        scene.ask(|given| {
+            let mut given = *given;
+            given.link.aggs = &aggs;
+            given.node.events = std::slice::from_ref(&event);
+            findings(&given)[0].kind
+        })
+    };
+    assert_eq!(told([false, true]), Queue);
+    assert_eq!(told([true, false]), Transport);
+}

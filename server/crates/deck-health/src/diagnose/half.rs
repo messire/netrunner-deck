@@ -72,15 +72,21 @@ impl Half<'_> {
         past
     }
 
+    /// From when to when a step has data, by the reader's clock: unlike a row it
+    /// is told by its beginning.
+    fn step(&self, agg: &Agg) -> (u64, u64) {
+        let begin = self.at(agg.at);
+        (begin, begin.saturating_add(agg.span))
+    }
+
     /// Whether these columns were known for half of the time of `f` at least.
     fn knows(&self, cols: &[&str], f: &Finding, now: u64) -> bool {
         let (from, to) = (f.began, f.ended.unwrap_or(now).max(f.began));
-        let within = |at: u64, span: u64| {
-            let end = self.at(at);
+        let within = |(begin, end): (u64, u64)| {
             let to = to.saturating_add(self.error_ms);
             let from = from.saturating_sub(self.error_ms);
             // Something of it, also when `f` is but a moment.
-            (end.min(to) + 1).saturating_sub(end.saturating_sub(span).max(from))
+            (end.min(to) + 1).saturating_sub(begin.max(from))
         };
         let places: Vec<_> = cols
             .iter()
@@ -91,8 +97,10 @@ impl Half<'_> {
         let rows = rows.filter(|r| all(&|i| r.v.get(i).is_some_and(|c| c.is_some())));
         let aggs = self.aggs.iter();
         let aggs = aggs.filter(|a| all(&|i| a.v.get(i).is_some_and(|c| c.is_some())));
-        let rows: u64 = rows.map(|r| within(r.at, r.span)).sum();
-        let aggs: u64 = aggs.map(|a| within(a.at, a.span)).sum();
+        let rows: u64 = rows
+            .map(|r| within((self.at(r.at).saturating_sub(r.span), self.at(r.at))))
+            .sum();
+        let aggs: u64 = aggs.map(|a| within(self.step(a))).sum();
         // They may be of the same time.
         rows.max(aggs) > (to - from) / 2
     }
@@ -305,8 +313,8 @@ impl<'a> Told<'a> {
         let at = link.header.iter().position(|name| name == "rtt_us")?;
         let worst = self.given.limits.rtt_worst_us.over;
         let aggs = link.aggs.iter().filter(|a| {
-            let end = link.at(a.at);
-            end >= from && end.saturating_sub(a.span) <= to
+            let (begin, end) = link.step(a);
+            end >= from && begin <= to
         });
         let means = aggs.filter_map(|a| a.v.get(at).copied().flatten());
         let slow = means.map(|[_, _, mean, _]| mean >= worst).max()?;
