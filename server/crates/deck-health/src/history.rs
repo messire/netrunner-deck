@@ -244,6 +244,10 @@ impl History {
         self.detail_until = detail_until;
     }
 
+    pub fn every_ms(&self) -> u64 {
+        self.every_ms
+    }
+
     pub fn about(&self) -> &About {
         &self.about
     }

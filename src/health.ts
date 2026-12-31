@@ -37,10 +37,15 @@ export function span(ms: number): string {
   return h % 24 ? `${Math.floor(h / 24)} d ${h % 24} h` : `${h / 24} d`;
 }
 
+/** What this Deck has no word for, by its own name. */
+const plain = (name: string) => name.replaceAll("_", " ");
+/** `run_us.open`: the figure of one group of requests, its column and the group. */
+const splitCol = (col: string): [string, string | undefined] => { const i = col.indexOf("."); return i < 0 ? [col, undefined] : [col.slice(0, i), col.slice(i + 1)]; };
+
 /** A figure with its unit, which is the end of its column's name. `null` is a dash, never 0. */
 export function figure(col: string, v: number | null | undefined): string {
   if (v == null) return DASH;
-  const unit = /_(pm|us|ms|bs|kib|mib|bytes|flying|c)$/.exec(col)?.[1];
+  const unit = /_(pm|us|ms|bs|kib|mib|bytes|flying|c)$/.exec(splitCol(col)[0])?.[1];
   switch (unit) {
     case "pm": return v > 0 && v < 10 ? "<1%" : `${Math.round(v / 10)}%`;
     case "us": return lag(v / 1000);
@@ -54,8 +59,13 @@ export function figure(col: string, v: number | null | undefined): string {
   }
 }
 /** What a column is called; one this Deck does not know by its own name. */
-export const colName = (col: string): string => wording.health.cols[col] ?? col.replace(/_(pm|us|ms|bs|kib|mib|c)$/, "").replaceAll("_", " ");
-export const colAbout = (col: string): string | undefined => wording.health.about[col];
+export function colName(col: string): string {
+  const [of, group] = splitCol(col), name = wording.health.cols[of] ?? plain(of.replace(/_(pm|us|ms|bs|kib|mib|c)$/, ""));
+  return group ? wording.health.colOf(groupName(group), name) : name;
+}
+export const colAbout = (col: string): string | undefined => wording.health.about[splitCol(col)[0]];
+export const groupName = (group: string): string => wording.health.group[group] ?? plain(group);
+export const placeName = (place: string): string => wording.health.place[place] ?? plain(place);
 
 /** `CPU 97% (limit 90%)`. */
 export const factText = (f: { col: string; value: number; limit?: number }): string =>
@@ -146,7 +156,7 @@ export function procName(p: Proc, side: Side, nameOf: NameOf): string {
 const mainFigure = (f: Shown) => (f.col === "cpu_pm" || f.col === "b_cpu_pm" ? figure(f.col, f.value) : `${colName(f.col)} ${figure(f.col, f.value)}`);
 
 export function whatText(kind: Kind, net?: Finding["net"]): string {
-  const w = wording.health, what = w.found[kind] ?? kind.replaceAll("_", " ");
+  const w = wording.health, what = w.found[kind] ?? plain(kind);
   return net && (kind === "transport" || kind === "net") ? `${what}, ${w.net[net]}` : what;
 }
 
@@ -160,7 +170,7 @@ export function sentence(f: Finding, now: number, node: string, nameOf: NameOf):
     main ? (f.ended === null ? w.lasts(main, long) : w.lasted(main, long)) : long,
   ].filter(Boolean).join(", ");
 }
-export const alternatives = (f: Finding): string | null => (f.or.length ? wording.health.couldBe(f.or.map((k) => wording.health.other[k] ?? k.replaceAll("_", " ")).join(wording.health.or)) : null);
+export const alternatives = (f: Finding): string | null => (f.or.length ? wording.health.couldBe(f.or.map((k) => wording.health.other[k] ?? plain(k)).join(wording.health.or)) : null);
 
 // ---- time ------------------------------------------------------------------------------------------------
 

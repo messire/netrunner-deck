@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
 import sample from "./fixtures/health-view.json";
+import made from "./fixtures/health-view-deck.json";
 import { setLexiconPreference } from "./appearance";
-import type { CallsShown, Cover, Finding, View } from "./health-rpc";
+import { PLACES, type CallsShown, type Cover, type EventShown, type Finding, type View } from "./health-rpc";
 import {
-  RANGES, bandsOf, callRows, chartsOf, columnsPath, coverText, failedText, figure, gapRuns, ioOf, linePath, marksOf, newest, niceTop, pointAt, procName, sentence, span, stateOf, timeTicks, topRows, verdictOf, whyNone,
+  RANGES, bandsOf, callRows, chartsOf, colAbout, colName, columnsPath, coverText, eventText, factText, failedText, figure, gapRuns, ioOf, linePath, marksOf, newest, niceTop, placeName, pointAt, procName, sentence, span, stateOf, timeTicks, topRows, verdictOf, whyNone,
 } from "./health";
 import { healthScene } from "./standin-health";
 
@@ -156,5 +157,82 @@ describe("programs and requests", () => {
     const c = view("ok").cover[0];
     expect(coverText(c, 8600)).toEqual({ text: "12 s old · every 5 s · 1 gap, 50 s missing", bad: false });
     expect(coverText({ ...c, age_ms: null }, 0).bad).toBe(true);
+  });
+});
+
+describe("what Rust makes", () => {
+  // `src-tauri/src/health/show_tests.rs` writes this file and fails when it is another one.
+  const v = made as unknown as View;
+  /** The names in it by where they stand; those that may be left out have a `?`. */
+  const SHAPE: Record<string, string> = {
+    "": "v now from to step support connected early detail_until cover chain findings lines calls queues events top_node top_desk",
+    cover: "side age_ms stale every_ms gaps loading caps fixed",
+    chain: "place state facts",
+    facts: "side? col value limit?",
+    findings: "kind place side sure net? began ended facts or lead?",
+    lines: "side col mean max",
+    calls: "side group part n mean_us p95_us p99_us max_us timeouts cancelled errors unsplit",
+    queues: "prio n bytes oldest_ms in_bs out_bs",
+    events: "side id kind began peak ended again facts before? at_peak?",
+    top: "at span list cpu rss io seen hidden",
+    list: "kind name? pane? session? procs cpu_pm rss_kib rd_bs wr_bs",
+  };
+  const shapes = (x: unknown, at: string): string[] => {
+    if (Array.isArray(x)) return x.flatMap((y) => shapes(y, at));
+    if (x === null || typeof x !== "object" || at === "caps" || at === "fixed") return [];
+    const names = SHAPE[at]?.split(" ") ?? [], has = Object.keys(x);
+    return [
+      ...has.filter((k) => !names.includes(k) && !names.includes(`${k}?`)).map((k) => `${at}.${k} is new`),
+      ...names.filter((k) => !k.endsWith("?") && !has.includes(k)).map((k) => `${at}.${k} is missing`),
+      ...Object.entries(x).flatMap(([k, y]) => shapes(y, /^(top_|before|at_peak)/.test(k) ? "top" : k === "lead" ? "list" : k)),
+    ];
+  };
+  it("has the shape this side reads, and so has the sample", () => {
+    expect(shapes(v, "")).toEqual([]);
+    expect(shapes(sample, "")).toEqual([]);
+    expect(v.chain.map((s) => s.place)).toEqual([...PLACES]);
+    const points = (v.to - v.from) / v.step;
+    expect(v.lines.every((l) => l.mean.length === points && l.max.length === points)).toBe(true);
+  });
+  it("is told in words: the finding, its figures, the calls and the charts", () => {
+    const verdict = verdictOf(v, false);
+    expect([verdict.kind, stateOf(v, "server", false)]).toEqual(["found", "bad"]);
+    expect(sentence(verdict.now[0], v.now, "alpha", () => "build")).toMatch(/^Node alpha: CPU redlined, build leads, 97% for /);
+    const charts = chartsOf(v);
+    expect(newest(charts.find((c) => c.id === "trip")!.there)).toBe(48_000);
+    expect(newest(charts.find((c) => c.id === "memory")!.here)).not.toBeNull();
+    // Nobody measured the computer's disk: that is no 0.
+    expect(newest(charts.find((c) => c.id === "disk")!.here)).toBeNull();
+    const rows = callRows(v.calls);
+    // (One call says nothing of 95 of 100.)
+    expect(rows.find((r) => r.group === "open")).toMatchObject({ n: 6, node: { run: null } });
+    expect(rows.find((r) => r.group === "act")).toMatchObject({ timeouts: 1 });
+    expect(v.events.map(eventText).join()).not.toMatch(/undefined|_/);
+  });
+});
+
+describe("names of figures that are no column", () => {
+  it("have words and units, one group of requests by its own name", () => {
+    const fact = (col: string, value: number, limit?: number) => factText({ col, value, limit });
+    expect([fact("run_us.open", 1_900_000, 1_000_000), fact("wait_us.git", 640_000), fact("calls_way_us", 300_000), fact("gap_ms", 45_000)])
+      .toEqual(["OPEN COMMS: handled in 1.9 s (limit 1 s)", "GIT: in line for 640 ms", "requests on the way for 300 ms", "not measured for 45 s"]);
+    expect(["run_us.open", "wait_us.git", "calls_way_us", "gap_ms"].every((c) => colAbout(c))).toBe(true);
+    setLexiconPreference("standard");
+    expect(fact("run_us.open", 1_900_000)).toBe("SHOW CHAT: handled in 1.9 s");
+    setLexiconPreference("zen");
+    expect(fact("run_us.open", 1_900_000)).toMatch(/: handled in 1\.9 s$/);
+  });
+  it("what a newer server says is shown by its plain name", () => {
+    expect([factText({ col: "run_us.new_thing", value: 5000 }), colName("gpu_load_pm"), figure("gpu_load_pm", 500), colName("fans")]).toEqual(["new thing: handled in 5 ms", "gpu load", "50%", "fans"]);
+    expect(placeName("satellite_link")).toBe("satellite link");
+    const v = view("cpu"), odd = "gpu_hot" as Finding["kind"], place = "satellite" as Finding["place"];
+    v.findings[0] = { ...v.findings[0], kind: odd, place, or: [odd], facts: [{ side: "node", col: "gpu_load_pm", value: 990 }] };
+    v.events.push({ ...v.events[0], kind: odd } as EventShown);
+    v.chain.push({ place, state: "molten" as "ok", facts: [] });
+    v.calls.push({ ...v.calls.find((c) => c.part === "whole")!, group: "new_thing" as "open" });
+    expect(sentence(v.findings[0], NOW, "alpha", () => null)).toMatch(/^Node alpha: gpu hot, .*gpu load 99%/);
+    expect(eventText(v.events[v.events.length - 1])).toContain("gpu hot");
+    expect(callRows(v.calls).some((r) => (r.group as string) === "new_thing")).toBe(true);
+    expect(() => [verdictOf(v, false), stateOf(v, place, false), marksOf(v, 700), bandsOf(v, 700), chartsOf(v)]).not.toThrow();
   });
 });

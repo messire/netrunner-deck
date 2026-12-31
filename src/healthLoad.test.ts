@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { View } from "./health-rpc";
-import { EVERY_MS, createHealth, type HealthTransport } from "./healthLoad";
+import { EVERY_MS, SOON_MS, createHealth, type HealthTransport } from "./healthLoad";
 
 beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
@@ -92,6 +92,38 @@ describe("asking for a node's health", () => {
     b.calls[0].ok(view(1));
     await b.wait(60_000);
     expect([b.calls.length, b.cancelled.length, b.health.shown()]).toEqual([1, 1, null]);
+  });
+});
+
+describe("what Rust reads on for", () => {
+  it("is asked for sooner while something is on its way", async () => {
+    const b = bench();
+    b.health.open({ server: "a", range: 1 });
+    b.calls[0].ok({ ...view(1), connected: true, cover: [{ side: "node", loading: true }] } as View);
+    await b.wait(SOON_MS);
+    expect(b.calls).toHaveLength(2);
+    b.calls[1].ok({ ...view(2), connected: true, cover: [{ side: "node", loading: false }] } as View);
+    await b.wait(SOON_MS);
+    expect(b.calls).toHaveLength(2);
+  });
+  it("ends with the screen, the node, the range and a hidden window, also when the answer has come", async () => {
+    const b = bench(), last = () => b.calls[b.calls.length - 1];
+    const done = async () => { last().ok(view(1)); await b.settle(); };
+    const ended: string[] = [];
+    b.health.open({ server: "a", range: 1 });
+    for (const leave of [() => b.health.open({ server: "a", range: 2 }), () => b.health.open({ server: "b", range: 2 }), () => b.health.show(false), () => { b.health.show(true); }, () => b.health.stop()]) {
+      await done();
+      ended.push(last().ticket);
+      leave();
+    }
+    // (Showing it again ends nothing.)
+    ended.splice(3, 1);
+    expect(b.cancelled).toEqual(ended);
+    // One question after the other ends nothing either.
+    b.health.open({ server: "a", range: 1 });
+    await done();
+    await b.wait(EVERY_MS);
+    expect(b.cancelled).toHaveLength(ended.length);
   });
 });
 

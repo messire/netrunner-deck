@@ -106,7 +106,7 @@ impl History {
         }
         let pick = Pick::of(&self.about.header, &ask.cols);
         if let (0, Some(run), Some(after)) = (ask.step, &ask.run, ask.after) {
-            self.read_after(&mut page, left, &pick, (run, after), ask.from.unwrap_or(0));
+            self.read_after(&mut page, left, &pick, (run, after), ask);
             return page;
         }
         let (from, to) = (ask.from.unwrap_or(0), ask.to.unwrap_or(u64::MAX));
@@ -196,8 +196,9 @@ impl History {
         mut left: usize,
         pick: &Pick,
         (run, after): (&str, u64),
-        from: u64,
+        ask: &Ask,
     ) {
+        let from = ask.from.unwrap_or(0);
         let last = self.runs.len() - 1;
         let has = |i: usize, after: u64| {
             let newest = self.runs[i].rows.back();
@@ -247,7 +248,7 @@ impl History {
             return;
         }
         left = left.saturating_sub(len(&page.rows) + len(&page.events));
-        self.add_newest(page, &mut left, None);
+        self.add_newest(page, &mut left, ask.top_at);
     }
 
     // ---- by time -----------------------------------------------------------------

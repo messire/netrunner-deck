@@ -469,8 +469,10 @@ export function buildWording(t: Terms) {
         out_bytes: "not sent yet", out_flying: "sent, not confirmed", out_oldest_ms: "oldest unsent", out_blocked_ms: "could not send for", there_bytes: `not sent yet by the ${node}`, there_oldest_ms: `oldest unsent by the ${node}`,
         rx_bs: "coming in", tx_bs: "going out",
         b_age_ms: "short report's age", b_cpu_pm: "CPU", b_mem_avail_pm: "memory free", b_psi_mem_pm: "held up by memory", b_q_bytes: "held back", b_q_oldest_ms: "oldest held back", b_net_err: "network errors", b_net_drop: "packets dropped",
-        run_us: "handled in", wait_us: "in line for", write_us: "answer written in",
+        run_us: "handled in", wait_us: "in line for", write_us: "answer written in", calls_way_us: "requests on the way for", gap_ms: "not measured for",
       } as Record<string, string>,
+      /** A column of one group of requests. */
+      colOf: (group: string, col: string) => `${group}: ${col}`,
       about: {
         cpu_pm: "of all cores together", load_c: "programs that run or want to; more than the number of cores is too much", iowait_pm: "time the CPU had nothing to do but wait for the disk",
         mem_avail_mib: "what programs can still get", mem_used_pm: "of all memory; caches count as free", swap_used_mib: "memory moved to the disk for want of room",
@@ -483,6 +485,8 @@ export function buildWording(t: Terms) {
         ui_lag_ms: "how late a timer of Deck's window was at worst: that long it did not react", ui_paint_ms: "from asking for a picture until it was drawn",
         rtt_us: `a short question to the ${node} and back, without its work on it`, jitter_us: "difference between two round trips in a row", beats_missed: `short questions the ${node} did not answer; no count of lost packets`,
         out_bytes: `what Deck has not handed to the ${link} yet`, out_oldest_ms: `how long the oldest piece has stood in Deck before it could go out`, out_flying: "on its way, the other side has not said it came",
+        run_us: `how long the ${node} worked on a request; 95 of 100 were faster`, wait_us: `how long a request stood in line on the ${node}; 95 of 100 were faster`,
+        calls_way_us: `mean time of a request on the way, without the work on it here and on the ${node}`, gap_ms: "it ended because the figures did: nobody knows whether it was over",
         out_blocked_ms: "there was something to send and the other side had not confirmed enough", there_oldest_ms: `how long the oldest piece has stood on the ${node} before it could go out`,
       } as Record<string, string>,
       rtt: "both ways",

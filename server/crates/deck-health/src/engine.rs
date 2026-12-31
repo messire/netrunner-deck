@@ -276,6 +276,12 @@ impl Writer {
         }
     }
 
+    /// Runs `work` after what was handed over before it, for the rest that has to
+    /// do with files. `false`: the writer is behind, and it is not run.
+    pub fn run(&self, work: impl FnOnce() + Send + 'static) -> bool {
+        self.0.try_send(Box::new(work)).is_ok()
+    }
+
     /// Has the room on the disk looked at; skipped when the writer is behind.
     pub fn look_at(&self, space: Space) {
         let _ = self.0.try_send(Box::new(move || space.look()));
@@ -346,10 +352,13 @@ mod tests {
             lock(&of).put(v, look.taken.span_ms, Vec::new(), &[], look.top);
             Series::write_by(&of, &writer);
         }
+        // (What is with the writer holds the folder.)
+        let (done, is_done) = std::sync::mpsc::channel();
+        assert!(writer.run(move || done.send(()).unwrap()));
+        is_done.recv().unwrap();
         Series::stop(&of);
         assert_eq!(lock(&of).history.seq(), 3);
         // Its run ended: the next one has its rows.
-        drop(writer);
         let run = lock(&of).history.run().to_string();
         drop(of);
         let again = series();
