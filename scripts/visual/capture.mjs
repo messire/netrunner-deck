@@ -135,7 +135,7 @@ async function captureOne(sc, dpr) {
 async function attemptOne(sc, dpr, last) {
     const started = Date.now();
     const name = `${sc.name}@${dpr}`;
-    const { context, page, ctx, errors } = await newScenarioPage(browser, dpr);
+    const { context, page, ctx, errors } = await newScenarioPage(browser, dpr, sc.size);
     try {
       await loadScenario(page, ctx, sc, { url, appearance, fixedTime: FIXED_TIME });
       for (const [i, step] of (sc.steps ?? []).entries()) {

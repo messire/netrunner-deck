@@ -249,7 +249,7 @@ fn why_it_is_unknown_is_told_and_each_call_counts_once() {
 
 /// A task out of Slack, no two calls alike: MAIN, a worker, its subagent, that
 /// one's own reviewer, a review and its second round, the bot's answer.
-fn one_task() -> Node {
+pub(super) fn one_task() -> Node {
     let n = Node::new();
     let begin = at("2026-12-29T08:59:00Z");
     n.note(&[

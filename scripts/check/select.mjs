@@ -61,7 +61,7 @@ const PACKAGES = [
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
   [/^src\/fixtures\/constructs-rpc\.json$/, ["deck-constructs"]],
-  [/^src\/fixtures\/usage-rpc\.json$/, ["deck-usage"]],
+  [/^src\/fixtures\/usage-(rpc|task)\.json$/, ["deck-usage"]],
   [/^src\/fixtures\/health-view\.json$/, ["deck-health"]],
   [/^tools\/bots-acceptance\/bots\.json$/, ["deck-constructs"]],
 ];

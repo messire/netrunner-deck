@@ -142,7 +142,9 @@ export default function TelemetryView(p: { servers: ServerView[] }) {
   const [asking, setAsking] = createSignal<Period | null>(null);
   let pick!: HTMLDivElement;
   createEffect(on(() => asking() !== null, (is) => { if (is) onCleanup(listenOutsidePress(window, (t) => pick.contains(t), () => setAsking(null))); }));
-  const apply = () => { const a = asking(); if (a && validPeriod(a)) { setAsking(null); setPeriod(a); } };
+  /** By the keyboard: the focus goes back to what opened it, not to nowhere. */
+  const leave = () => { setAsking(null); pick.querySelector<HTMLElement>(".tm-range")?.focus(); };
+  const apply = () => { const a = asking(); if (a && validPeriod(a)) { leave(); setPeriod(a); } };
   const atEnd = () => period().to >= dayOf(new Date());
 
   return (
@@ -153,7 +155,7 @@ export default function TelemetryView(p: { servers: ServerView[] }) {
           <For each={METRICS}>{(m) => <Button variant={metric() === m ? "primary" : "secondary"} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</Button>}</For>
         </div>
         <span class="sp" />
-        <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); setAsking(null); } }}>
+        <div class="tm-when" ref={pick} onKeyDown={(e) => { if (e.key === "Escape" && asking()) { e.preventDefault(); e.stopPropagation(); leave(); } }}>
           <IconButton label={wording.telemetry.earlier} onClick={() => setPeriod(shifted(period(), -1))}>‹</IconButton>
           <Button class="tm-range" aria-haspopup="dialog" aria-expanded={!!asking()} title={wording.telemetry.period} onClick={() => setAsking(asking() ? null : period())}>{periodLabel(period())} ▾</Button>
           <IconButton label={wording.telemetry.later} disabled={atEnd()} onClick={() => setPeriod(shifted(period(), 1))}>›</IconButton>

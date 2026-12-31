@@ -82,7 +82,7 @@ async function run(name, sc, body) {
 
 /** True when the attempt should be run again (and `last` is not set). */
 async function runOnce(name, sc, body, last) {
-  const { context, page, ctx, errors } = await newScenarioPage(browser, 1);
+  const { context, page, ctx, errors } = await newScenarioPage(browser, 1, sc.size);
   const flake = () => !last && errors.some((e) => e.includes("[vite] optimized dependencies changed"));
   try {
     await loadScenario(page, ctx, { name, init: countKeyListeners, ...sc }, { url, fixedTime: FIXED_TIME });
@@ -1680,6 +1680,76 @@ await run("daemons-while-writing", { storage: CHAT, init: { content: `{
   await t.page.evaluate(() => window.__deckSay({ type: "system", subtype: "task_progress", task_id: "task-1", last_tool_name: "Read" }));
   await t.settle();
   check("DAEMONS: made anew when a task moves, not at every piece of an answer", once > 0 && after === once && (await joined()) > after, JSON.stringify([once, after, await joined()]));
+});
+
+// TELEMETRY (#153, #212) on its demo week: 24.80M on four nodes; two days of it are 6.80M.
+const TELE = { storage: { "deck.view": "telemetry" }, query: "?telemetry=nodes" };
+const TOTAL = ".tm-total b", COL = ".uc-col[tabindex='0']";
+const twoDays = async (t) => {
+  await t.page.click(".tm-range"); await t.settle();
+  const [from, to] = [t.page.locator(".tm-ask input").nth(0), t.page.locator(".tm-ask input").nth(1)];
+  await from.fill("2026-01-05"); await to.fill("2026-01-06"); await t.page.keyboard.press("Enter");
+};
+
+await run("telemetry-keyboard", TELE, async (t) => {
+  const on = () => t.page.evaluate(() => [...document.querySelectorAll(".uc-col")].indexOf(document.activeElement));
+  const press = async (key) => { await t.page.keyboard.press(key); await t.settle(200); };
+  const until = async (sel) => { for (let i = 0; i < 40 && !await t.focusedIn(sel); i++) await t.page.keyboard.press("Tab"); await t.settle(200); return t.focusedIn(sel); };
+  await t.page.focus(".tm-pick button");
+  check("telemetry: Tab goes from the metric over the period and the groups to the chart", await until(".tm-range") && await until(".tm-by .tm-pick") && await until(COL));
+  check("telemetry: the chart is one stop and shows its callout", (await t.live(COL)) === 1 && (await t.live(".uc-call")) === 1);
+  const walked = [];
+  for (const key of ["End", "ArrowRight", "ArrowLeft", "Home", "ArrowLeft", "ArrowRight"]) { await press(key); walked.push(await on()); }
+  check("telemetry: arrows, Home and End walk the columns and stop at the ends", walked.join() === "6,6,5,0,0,1", walked.join());
+  await press("Escape");
+  check("telemetry: Esc closes the callout and leaves the focus", (await t.live(".uc-call")) === 0 && (await on()) === 1 && (await t.live(".telemetry")) === 1);
+  check("telemetry: the next Tab is the first row", await until(".tm-table .tm-open"));
+  await press("Enter");
+  check("telemetry: Enter opens a row and the focus stays on it", (await t.page.locator(".tm-open").first().getAttribute("aria-expanded")) === "true" && (await t.live(".tm-row.sub")) > 0 && await t.focusedIn(".tm-open"));
+  await press("Enter");
+  check("telemetry: and closes it", (await t.live(".tm-row.sub")) === 0);
+  await t.page.focus(".tm-range"); await press("Enter");
+  check("telemetry: the period opens on its first field", await t.focusedIn(".tm-ask input"));
+  await press("Escape");
+  check("telemetry: Esc closes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+});
+
+await run("telemetry-slow", { ...TELE, query: "?telemetry=nodes,slow" }, async (t) => {
+  const total = async () => (await t.page.textContent(TOTAL)).trim(), days = async () => (await t.page.locator(".tm-total .micro").innerText()).trim();
+  check("telemetry, slow: nothing is told before the first answer", (await total()) === "\u2026" && (await t.live(".uc-col")) === 0, await total());
+  await t.settle(1000);
+  check("telemetry, slow: the first node's figures with \u2265, the others are named as waited for", (await total()) === "\u2265 12.40M" && /node-b, node-c, node-d/.test(await t.page.textContent(".tm-gaps")), await total());
+  await t.settle(3000);
+  check("telemetry, slow: all four", (await total()) === "24.80M", await total());
+  await twoDays(t); await t.settle(1500);
+  check("telemetry: Enter takes the period and gives the focus back", (await t.live(".tm-ask")) === 0 && await t.focusedIn(".tm-range"));
+  check("telemetry, slow: a new period leaves the old figures, marked and with their own days", (await total()) === "24.80M" && /^7 /.test(await days()) && (await t.live(".tm-body.stale")) === 1 && (await t.live(".uc-col")) === 7, `${await total()} ${await days()}`);
+  await t.settle(2000);
+  check("telemetry, slow: its first answer replaces them whole, no period is mixed", (await total()) === "\u2265 3.40M" && /^2 /.test(await days()) && (await t.live(".tm-body.stale")) === 0 && (await t.live(".uc-col")) === 2, `${await total()} ${await days()}`);
+  // Away again before the others answered: what they say then is nobody's.
+  await t.page.locator(".tm-when button").first().click(); await t.settle(1200);
+  check("telemetry, slow: a late answer of a period that was left changes nothing", (await total()) === "\u2265 3.40M" && (await t.live(".tm-body.stale")) === 1, await total());
+  await t.settle(6000);
+  check("telemetry, slow: in the end the last period, whole", (await total()) === "6.80M" && (await t.live(".tm-body.stale")) === 0 && (await t.page.getAttribute(".telemetry", "aria-busy")) !== "true", await total());
+});
+
+await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial", size: { width: 1100, height: 700 } }, async (t) => {
+  await t.page.locator(".tm-by .tm-pick button").nth(3).click(); await t.settle();
+  const out = await t.page.evaluate(() => {
+    const view = document.querySelector(".telemetry"), right = view.getBoundingClientRect().right;
+    const past = [...view.querySelectorAll("button, .tm-row > span, .uc-col")].filter((e) => e.getBoundingClientRect().right > right + 1).length;
+    const names = [...view.querySelectorAll(".tm-open")];
+    return { past, wide: view.scrollWidth - view.clientWidth, names: names.length, titled: names.filter((e) => e.title === e.textContent && e.title.length > 60).length, cut: names.every((e) => e.getBoundingClientRect().right <= e.closest(".tm-row").children[1].getBoundingClientRect().left) };
+  });
+  check("telemetry, smallest window: nothing stands past its edge", out.past === 0 && out.wide <= 0, JSON.stringify(out));
+  check("telemetry, smallest window: long names are cut before the figures and whole in the title", out.names === 30 - 1 && out.titled === out.names && out.cut, JSON.stringify(out));
+  await t.page.keyboard.press("Tab"); await t.page.locator(".uc-col").last().focus(); await t.settle();
+  const inside = await t.page.evaluate(() => { const a = document.querySelector(".uc-call").getBoundingClientRect(), b = document.querySelector(".uc").getBoundingClientRect(); return a.left >= b.left && a.right <= b.right && a.top >= b.top && a.bottom <= b.bottom; });
+  check("telemetry, smallest window: the callout of the last day is inside the chart", inside);
+  await t.page.locator(".vtab:has([data-view=archive])").click(); await t.settle();
+  check("telemetry: ARCHIVES is there beside it and opens", (await t.live(".vtab.on [data-view=archive]")) === 1 && (await t.live(".telemetry")) === 0 && (await t.live(".arc-q")) > 0);
+  await t.page.locator(".vtab:has([data-view=telemetry])").click(); await t.settle(1500);
+  check("telemetry: and back", (await t.live(".telemetry")) === 1 && /23\.78M/.test(await t.page.textContent(TOTAL)));
 });
 
 await browser.close();
