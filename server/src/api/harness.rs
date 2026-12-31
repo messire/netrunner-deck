@@ -4,15 +4,18 @@
 //! The methods are in `deck_work::api`, a sample of each reply in
 //! `server/fixtures/orch`.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use deck_accounts::harness_index::{project, Find, Index, Item, List, Live, Whole, Works};
-use deck_accounts::harness_sync::Repo;
+use deck_accounts::harness_sync::{Places, Repo};
 use deck_agent::provider::KitFiles;
 use deck_catalog::{resolve, Catalogue, Kind, Resolved};
+use deck_constructs::profile::{self, Have};
+use deck_constructs::spec::{Harness, Spec};
 use deck_work::apply::Fit;
 use deck_work::kit::{self, Kit, Offer, Want};
+use deck_work::limited::{self, Limited};
 use deck_work::policy::{Policy, What, Who};
 use deck_work::task::{attempt_id, Task};
 use serde_json::{json, Value};
@@ -203,15 +206,7 @@ pub(crate) fn kit_for(
         words: &words,
     };
     let kit = kit::choose(&want, &offers);
-    let content = |item: &kit::Item| {
-        use deck_accounts::harness_sync::Content;
-        let (hash, content) = live().content(&projects, &item.id)?;
-        let content = match content {
-            Content::Files(files) => kit::Content::Files(files),
-            Content::Json(server) => kit::Content::Server(server),
-        };
-        Some((hash, content))
-    };
+    let content = |item: &kit::Item| content_of(&projects, item);
     let written = kit::write(&crate::session::data_dir(), &kit, role, &content)?;
     let files = KitFiles {
         plugin_dirs: vec![written.plugin_dir],
@@ -221,6 +216,141 @@ pub(crate) fn kit_for(
         instructions: Some(written.instructions).filter(|t| !t.is_empty()),
     };
     Ok((kit, files))
+}
+
+fn content_of(projects: &[Repo], item: &kit::Item) -> Option<(String, kit::Content)> {
+    use deck_accounts::harness_sync::Content;
+    let (hash, content) = live().content(projects, &item.id)?;
+    let content = match content {
+        Content::Files(files) => kit::Content::Files(files),
+        Content::Json(server) => kit::Content::Server(server),
+    };
+    Some((hash, content))
+}
+
+/// Where a bot with a harness of its own works, as the index and the settings
+/// see it.
+struct Place {
+    projects: Vec<Repo>,
+    scopes: Vec<String>,
+    places: Places,
+    /// It may see what is of its project.
+    sees: bool,
+}
+
+impl Place {
+    fn of(workspace: &str) -> Place {
+        let projects: Vec<Repo> = project(Path::new(workspace)).into_iter().collect();
+        Place {
+            scopes: projects.iter().map(|p| p.key.clone()).collect(),
+            projects,
+            places: Places::from_env(),
+            sees: sees_own(&Who {
+                cwd: Some(workspace.into()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn look(&self, id: &str) -> Option<Have> {
+        let may = |i: &Item| i.scope == "user" || self.sees;
+        let whole = live().with(&self.projects, Vec::new()).get(id, &may)?;
+        Some(Have {
+            id: whole.item.id,
+            hash: whole.item.hash,
+            needs: whole.item.needs,
+            broken: match whole.works {
+                Works::No { why } => Some(why),
+                _ => None,
+            },
+        })
+    }
+
+    /// The folders whose settings count, the one it starts in first.
+    fn folders(&self, all: &[&str]) -> Vec<PathBuf> {
+        let named = all.iter().map(PathBuf::from);
+        named
+            .chain(self.projects.iter().map(|p| p.root.clone()))
+            .collect()
+    }
+
+    fn theirs(&self, folders: &[&str]) -> Result<profile::Theirs, String> {
+        let files = profile::settings_files(&self.places.claude_home, &self.folders(folders));
+        profile::theirs(&files, Path::new(folders[0]))
+    }
+}
+
+/// The data folder of the bots' own server: its lock says whose runs they are.
+pub(crate) fn of_bots() -> PathBuf {
+    crate::api::socket_path().with_file_name("")
+}
+
+/// The files of a run with a harness of its own; they go when it is dropped.
+pub(crate) fn limited_for(
+    whole: &deck_constructs::Whole,
+    harness: &Harness,
+    ice: &str,
+    system: &str,
+) -> Result<Limited, String> {
+    // Where it goes on in another folder, its workspace is beside that.
+    let workspace = whole.also.unwrap_or(whole.folder);
+    let place = Place::of(workspace);
+    let ice = std::fs::read_to_string(ice).map_err(|e| format!("ICE's settings: {e}"))?;
+    let ice: Value = serde_json::from_str(&ice).map_err(|e| format!("ICE's settings: {e}"))?;
+    let names = |kinds: &[&str]| -> Vec<String> {
+        let all = kinds.iter();
+        all.flat_map(|k| live().names(&place.projects, k)).collect()
+    };
+    let of = limited::For {
+        bot: &whole.run.bot,
+        run: &whole.run.run,
+        harness,
+        connectors: whole.connectors,
+        package: whole.package,
+        workspace: Path::new(workspace),
+        folders: &place.folders(&[whole.folder, workspace]),
+        ice: &ice,
+        system,
+    };
+    let node = limited::Node {
+        scopes: &place.scopes,
+        look: &|id| place.look(id),
+        content: &|item| content_of(&place.projects, item),
+        skills: names(&["skill", "command"]),
+        agents: names(&["agent"]),
+        claude_home: &place.places.claude_home,
+        global: &place.places.global_config,
+    };
+    limited::make(&of_bots(), &of, &node)
+}
+
+/// What the harness of its own in `spec` names and this node has not.
+pub(crate) fn lacks(spec: &Spec) -> Vec<String> {
+    let Some((a, folder)) = spec.whole() else {
+        return Vec::new();
+    };
+    let Some(harness) = &a.harness else {
+        return Vec::new();
+    };
+    let place = Place::of(folder);
+    let look = |id: &str| place.look(id);
+    let found = profile::resolve(harness, &a.connectors, &place.scopes, &look);
+    let (found, mut out) = match found {
+        Ok(found) => (found, Vec::new()),
+        Err(lacks) => (Vec::new(), lacks),
+    };
+    match place.theirs(&[folder]) {
+        Ok(theirs) => out.extend(theirs.forbids(&found, &a.connectors)),
+        Err(why) => out.push(why),
+    }
+    out
+}
+
+/// Do the user's or the project's own hooks look at calls before they are
+/// made? Settings that cannot be read may say so.
+pub(crate) fn guards(spec: &Spec) -> bool {
+    let theirs = spec.whole().map(|(_, dir)| Place::of(dir).theirs(&[dir]));
+    theirs.is_some_and(|t| t.map_or(true, |t| t.guards()))
 }
 
 fn offer(found: deck_accounts::harness_index::Found) -> Offer {

@@ -9,7 +9,7 @@
 //! * `versions/<n>/as-before`: the migration wrote that version (`as_before`);
 //!   an older server does not look at it;
 //! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`,
-//!   `confirm.json`: the parts of ADR 0016, each its module's own; an older server leaves
+//!   `confirm.json`, `used.json`, `compare.json`: the parts of ADR 0016, each its module's own; an older server leaves
 //!   them alone;
 //! * `data/`: the only folder its programs may write.
 //!
@@ -111,6 +111,9 @@ pub struct Event {
     /// Of a bot with a queue: what it says about its task.
     #[serde(default, skip_serializing_if = "crate::queue::Wish::is_empty")]
     pub wish: crate::queue::Wish,
+    /// What the stage before the main one said of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<crate::first::Route>,
 }
 
 fn new_stage() -> Stage {
@@ -184,7 +187,16 @@ pub struct Trial {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wakes: Option<crate::wakes::Wakes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::mode::Mode>,
+    /// Of a harness of its own: what was asked for and what was there, also
+    /// when that is why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<crate::wakes::Idle>,
+    /// What the first stage said of the event it was tried with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<crate::first::Shown>,
     #[serde(default)]
     pub at_ms: u64,
 }
@@ -220,10 +232,16 @@ pub struct State {
     pub tested: Vec<u32>,
     /// A version that wants more than the running one, until the user says yes.
     pub asks: BTreeMap<u32, Vec<String>>,
+    /// Folders in which the user lets it run without their PreToolUse hooks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_hooks: Vec<String>,
     /// It came back from a copy (`backup`): what it takes from its source now
     /// may have been written since that copy was made, so it is looked up first.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub look_first: bool,
+    /// What its last versions with a harness of their own had at hand.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness: crate::profile::Known,
 }
 
 impl State {

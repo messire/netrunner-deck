@@ -950,6 +950,19 @@ body:before{content:"";position:fixed;inset:0;background-image:var(--backdrop-pa
 .ct-prio{display:inline-flex;align-items:center;gap:6px;margin-left:auto}
 .ct-body .xfer-warn p+.ui-btn{margin-top:6px}
 .ct-over summary{cursor:pointer;color:var(--text-label);font-size:var(--size-label);letter-spacing:var(--tracking-label)}
+.ba{margin-top:14px}
+.ba>*+*{margin-top:8px}
+.ba summary:focus-visible{outline:1px solid var(--focus-ring);outline-offset:2px}
+.ba h5{margin:14px 0 4px;color:var(--text-label);letter-spacing:var(--tracking-label);font-size:var(--size-label)}
+.ba .ct-now .ui-badge{flex:none}
+.ba .ct-text{margin:4px 0 8px}
+.ba .ct-lines li+li{margin-top:5px}
+.ba-plan{padding:8px 10px;border:var(--border-hairline) solid var(--line-default);margin-bottom:8px}
+.ba-examples{margin:8px 0}
+.ba .ct-note{color:var(--text-default)}
+.ba .xfer-done .ui-btn{margin-top:8px}
+.ba-examples textarea.arc-q.ct-wish{min-height:150px;resize:vertical;box-sizing:border-box;width:100%;margin:6px 0;font:var(--size-caption) var(--font-mono)}
+.ct-facts.ba-sides{margin:4px 0 0}
 .mg .ct-facts{margin:6px 0 0}
 .ct-find{flex:none;min-width:0;margin:8px 0}
 .ct-list>.ct-find{margin:0}

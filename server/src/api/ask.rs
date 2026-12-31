@@ -20,10 +20,12 @@ use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use deck_constructs::migrate::{Called, Found, Look};
+use deck_constructs::profile::{self, PARTIAL};
 use deck_constructs::{runs, sandbox, AskError, Sign, Whole};
 use deck_usage::record::Who;
 use deck_usage::recorder::{is_partial, Recorder};
 use deck_usage::stage;
+use deck_work::limited::Limited;
 use serde_json::{json, Value};
 
 use crate::thread_spawn::spawn_named;
@@ -55,7 +57,7 @@ fn too_long(within: Duration) -> String {
 
 /// May Claude have what is in `folder` now, by the policy (ADR 0018)? Asked
 /// again when it is asked again: the account may be another one then.
-fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
+pub(crate) fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
     crate::api::policy::may_send(folder, model).map_err(|reason| AskError::Later {
         reason,
         until_ms: None,
@@ -107,12 +109,13 @@ pub(crate) fn claude_answers(
 /// that folder, with the user's settings, skills and connectors, and ICE as
 /// in every chat. One run, no session kept: what lasts, its skill writes down.
 pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
-    let mut command = whole_command(whole, "bypassPermissions")?;
     let system = match &whole.told {
         Some(more) => format!("{WHOLE_SYSTEM}\n\n{more}"),
         None => WHOLE_SYSTEM.into(),
     };
-    command.args(["--append-system-prompt", &system]);
+    // (Its files go when this is over, after all it started.)
+    let (command, own) = whole_command(whole, "bypassPermissions", Some(&system))?;
+    let (mut servers, mut looked) = (Vec::new(), false);
     // The end of the output ends the run, not the first result: what it
     // started in the background may still bring a second one.
     let asked = Asked {
@@ -123,14 +126,25 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     };
     let r = session(command, asked, stop, whole.on, &mut |v| {
         if v["type"] == "system" && v["subtype"] == "init" {
-            missing(whole, v)?;
+            (whole.on)(Sign::Init(v));
+            servers = servers_of(v);
+            missing(whole, own.as_ref(), v)?;
+            looked = true;
+        }
+        // Not known is not as asked for.
+        if own.is_some() && !looked && v["type"] == "assistant" {
+            let why = "Claude Code works without having said what it has at hand";
+            return Err(AskError::Failed(why.into()));
         }
         // A service that is asked again and again says nothing new.
         if v["subtype"] != "api_retry" {
             (whole.on)(Sign::Heard);
         }
-        if uses_tool(v) {
-            (whole.on)(Sign::Working);
+        for (n, used) in calls_of(v, &servers).iter().enumerate() {
+            if n == 0 {
+                (whole.on)(Sign::Working);
+            }
+            (whole.on)(Sign::Used(used));
         }
         Ok(None)
     });
@@ -150,16 +164,29 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     text_of(&r)
 }
 
-/// From its first tool on, a session may have changed something.
-fn uses_tool(v: &Value) -> bool {
+/// What this line calls, by name. From its first tool on, a session may have
+/// changed something.
+fn calls_of(v: &Value, servers: &[String]) -> Vec<String> {
     let content = v.pointer("/message/content").and_then(Value::as_array);
-    v["type"] == "assistant" && content.is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use"))
+    let content = content.filter(|_| v["type"] == "assistant");
+    let calls = content.into_iter().flatten();
+    calls
+        .filter(|b| b["type"] == "tool_use")
+        .map(|b| profile::used(b["name"].as_str().unwrap_or("?"), &b["input"], servers))
+        .collect()
+}
+
+/// The names of its MCP servers, by its first word.
+fn servers_of(init: &Value) -> Vec<String> {
+    let all = init["mcp_servers"].as_array().into_iter().flatten();
+    all.filter_map(|s| s["name"].as_str().map(str::to_string))
+        .collect()
 }
 
 /// Starts it, reads what it has at hand and ends it before it works.
 pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
     // Harmless, should it get that far.
-    let command = whole_command(whole, "plan")?;
+    let (command, own) = whole_command(whole, "plan", None)?;
     let asked = Asked {
         mark: &whole.mark,
         prompt: "Answer OK. Call no tool.",
@@ -170,7 +197,7 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
         if v["type"] != "system" || v["subtype"] != "init" {
             return Ok(None);
         }
-        missing(whole, v)?;
+        missing(whole, own.as_ref(), v)?;
         let mut found = vec![format!(
             "Claude Code {} starts in {}",
             v["claude_code_version"].as_str().unwrap_or("?"),
@@ -178,6 +205,9 @@ pub(crate) fn claude_looks(whole: &Whole, stop: &AtomicBool) -> Result<String, A
         )];
         found.extend(whole.command.map(|c| format!("/{c} is there")));
         found.extend(whole.connectors.iter().map(|c| format!("{c} is there")));
+        if own.is_some() {
+            found.push("it has the harness of its own and nothing else of the user's".into());
+        }
         found.push("nothing was run: a trial cannot hold it from writing".into());
         Ok(Some(json!({ "result": found.join("; ") })))
     })
@@ -251,7 +281,7 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
 }
 
 /// Every call a line of the stream tells of, and how it ended, by its id.
-fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
+pub(super) fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
     let content = v.pointer("/message/content").and_then(Value::as_array);
     for b in content.into_iter().flatten() {
         if b["type"] == "tool_use" {
@@ -270,7 +300,7 @@ fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
     }
 }
 
-const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
+pub(super) const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
 Do one round of the work and end; the next round starts by itself, in a new session that remembers nothing of this one, so \
 whatever it has to know goes into the files your instructions name. Start no loop, schedule or background work that outlives \
 your answer. Your last message goes into the bot's history: say in a few lines what you did. When there was nothing to do, \
@@ -278,14 +308,14 @@ answer exactly [skip]. When a tool or connector you need does not work, change n
 Work you hand to a subagent belongs to this round: wait for it.";
 
 /// What the run needs and `init` does not have.
-fn missing(whole: &Whole, init: &Value) -> Result<(), AskError> {
-    let has = |list: &str, name: &str| {
-        init[list]
-            .as_array()
-            .is_some_and(|l| l.iter().any(|x| x.as_str() == Some(name)))
-    };
+fn missing(whole: &Whole, own: Option<&Limited>, init: &Value) -> Result<(), AskError> {
+    if let (Some(harness), Some(own)) = (whole.harness, own) {
+        let (has, judged) = profile::verdict(harness, whole.connectors, &own.given, init);
+        (whole.on)(Sign::Has(&has));
+        judged.map_err(AskError::Failed)?;
+    }
     if let Some(c) = whole.command {
-        if !has("slash_commands", c) && !has("skills", c) {
+        if !profile::has_command(init, c, own.is_some()) {
             return Err(AskError::Failed(format!("there is no /{c} on this node")));
         }
     }
@@ -317,7 +347,13 @@ pub(crate) fn with_artifact_tools(command: &mut Command) {
     }
 }
 
-fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
+/// The start of a whole Claude Code, and the files of a harness of its own:
+/// they have to stay as long as it runs.
+fn whole_command(
+    whole: &Whole,
+    mode: &str,
+    system: Option<&str>,
+) -> Result<(Command, Option<Limited>), AskError> {
     for folder in [Some(whole.folder), whole.also].into_iter().flatten() {
         may_have(folder, whole.model)?;
     }
@@ -325,15 +361,23 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         claude().ok_or_else(|| AskError::Failed("Claude Code is not on this node".into()))?;
     // Without ICE a bot would have fewer guards than a chat: then rather not at all.
     let ice = crate::ice_settings_file().map_err(AskError::Failed)?;
+    let own = whole.harness.map(|h| {
+        let system = system.unwrap_or(WHOLE_SYSTEM);
+        crate::api::harness::limited_for(whole, h, &ice, system).map(|made| (h, made))
+    });
+    let own = own.transpose().map_err(AskError::Failed)?;
+    let start = profile::Start {
+        mode,
+        ice: &ice,
+        also: whole.also,
+        model: whole.model,
+        system,
+        connectors: whole.connectors,
+        own: own.as_ref().map(|(h, made)| (*h, &made.placed)),
+    };
     let mut command = crate::noninteractive_process::command(program);
     command
-        .args(["-p", "--no-session-persistence", "--permission-mode", mode])
-        .args(["--output-format", "stream-json", "--verbose", PARTIAL])
-        .args(["--settings", &ice])
-        .args([
-            "--disallowedTools",
-            "AskUserQuestion,CronCreate,ScheduleWakeup",
-        ])
+        .args(profile::args(&start))
         .current_dir(whole.folder)
         // The hook asks this server; the run itself is no pane.
         .env(
@@ -342,15 +386,10 @@ fn whole_command(whole: &Whole, mode: &str) -> Result<Command, AskError> {
         )
         .env_remove(crate::integration::HERDR_PANE_ID_ENV_VAR)
         .env("GIT_TERMINAL_PROMPT", "0")
-        .env("GCM_INTERACTIVE", "never");
-    if let Some(also) = whole.also {
-        command.args(["--add-dir", also]);
-    }
+        .env("GCM_INTERACTIVE", "never")
+        .envs(profile::env(own.as_ref().map(|(_, made)| &made.placed)));
     with_artifact_tools(&mut command);
-    if let Some(m) = whole.model.filter(|m| !m.is_empty()) {
-        command.args(["--model", m]);
-    }
-    Ok(command)
+    Ok((command, own.map(|(_, made)| made)))
 }
 
 /// Why a call has to wait when the plan's limit refused it: the reset said
@@ -359,16 +398,13 @@ pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
 /// The same, but the reset is that of another limit, such as one model's.
 pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
 
-/// Only with these does the stream say how much an answer was.
-const PARTIAL: &str = "--include-partial-messages";
-
 /// A run of `claude`: what finds its processes, what it is to do within what
 /// time, and whose it is.
-struct Asked<'a> {
-    mark: &'a str,
-    prompt: &'a str,
-    within: Duration,
-    who: Who,
+pub(super) struct Asked<'a> {
+    pub(super) mark: &'a str,
+    pub(super) prompt: &'a str,
+    pub(super) within: Duration,
+    pub(super) who: Who,
 }
 
 fn of_bot(run: &deck_constructs::RunRef) -> Who {
@@ -420,7 +456,7 @@ fn of_plugin(params: &Value) -> Who {
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
 /// Its mark finds what of it left its process group.
-fn run(
+pub(super) fn run(
     command: Command,
     asked: Asked,
     stop: &AtomicBool,
@@ -585,7 +621,7 @@ fn session(
 
 /// What a `result` line says it cost. `usd` is what it would be by the price
 /// list: on a subscription nobody pays that.
-fn cost_of(r: &Value) -> Value {
+pub(super) fn cost_of(r: &Value) -> Value {
     let usage = |name: &str| r["usage"][name].as_u64();
     let mut out = json!({ "ai": 1 });
     for (name, v) in [
@@ -607,7 +643,7 @@ fn cost_of(r: &Value) -> Value {
 }
 
 /// The words of a `result` line, or its error.
-fn text_of(r: &Value) -> Result<String, AskError> {
+pub(super) fn text_of(r: &Value) -> Result<String, AskError> {
     let text = r["result"].as_str().unwrap_or("").to_string();
     if r["is_error"].as_bool() == Some(true) {
         let why: String = text.chars().take(300).collect();
@@ -739,6 +775,8 @@ mod tests {
             folder: "/srv",
             also: None,
             connectors: &names,
+            harness: None,
+            package: Path::new(""),
             command: Some("review"),
             within: Duration::from_secs(1),
             run: Default::default(),
@@ -750,15 +788,28 @@ mod tests {
             json!({ "slash_commands": [command],
                 "mcp_servers": [{ "name": "claude.ai Slack", "status": status }] })
         };
-        let why = |v: &Value| match missing(&whole, v) {
+        let why = |v: &Value| match missing(&whole, None, v) {
             Err(AskError::Failed(e)) => e,
             other => panic!("{other:?}"),
         };
-        assert!(missing(&whole, &init("connected", "review")).is_ok());
-        assert!(missing(&whole, &init("pending", "review")).is_ok());
+        assert!(missing(&whole, None, &init("connected", "review")).is_ok());
+        assert!(missing(&whole, None, &init("pending", "review")).is_ok());
         assert!(why(&init("needs-auth", "review")).contains("needs-auth"));
         assert!(why(&init("connected", "other")).contains("/review"));
         assert!(why(&json!({ "slash_commands": ["review"] })).contains("connectors"));
+    }
+
+    #[test]
+    fn every_call_is_told_by_its_name() {
+        let call =
+            |name: &str, input: Value| json!({ "type": "tool_use", "name": name, "input": input });
+        let line = json!({ "type": "assistant", "message": { "content": [
+            { "type": "text", "text": "I look" }, call("Read", json!({ "file_path": "/secret" })),
+            call("mcp__claude_ai_Slack__send", json!({})) ] } });
+        let init = json!({ "mcp_servers": [{ "name": "claude.ai Slack", "status": "connected" }] });
+        let said = calls_of(&line, &servers_of(&init));
+        assert_eq!(said, ["Read", "mcp/claude.ai Slack"]);
+        assert!(calls_of(&json!({ "type": "user" }), &[]).is_empty());
     }
 
     #[test]

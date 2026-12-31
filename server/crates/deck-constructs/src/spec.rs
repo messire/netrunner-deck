@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::profile;
 use crate::store::Files;
 
 /// The contract every node speaks: what `node` and `list` have always said.
@@ -24,6 +25,9 @@ pub const FEATURES: &[&str] = &[
     "backup",
     "diff",
     "confirm",
+    "advice",
+    "first",
+    "harness",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
@@ -259,6 +263,49 @@ pub struct AgentStep {
     /// MCP servers and connectors a run cannot do without, by their name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connectors: Vec<String>,
+    /// All it gets of the harness (feature `harness`); left out: everything
+    /// the user has, as in a chat.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Harness>,
+    /// A call without tools before this step (feature `first`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<First>,
+}
+
+/// What a whole Claude Code has at hand and in its context, and nothing else.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Harness {
+    /// Claude Code's own tools; left out: all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tools: Option<Vec<String>>,
+    /// `skill/NAME`, `agent/NAME`, `command/NAME`, `mcp/NAME` of the node.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub needs: Vec<String>,
+    /// Files of the package or the workspace it is given in full.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub instructions: Vec<String>,
+}
+
+/// The stage before the main one: it settles an event, or hands it on.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct First {
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub unsure: Unsure,
+}
+
+/// What happens when the first stage cannot tell, or answers nonsense.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unsure {
+    #[default]
+    Next,
+    /// The event waits for the user.
+    Stop,
 }
 
 impl AgentStep {
@@ -393,8 +440,13 @@ impl Spec {
         match value.get("contract").and_then(serde_json::Value::as_u64) {
             Some(1) => {
                 let had = SECOND.iter().find(|f| value.get(**f).is_some());
-                let done = value.pointer("/work/done").map(|_| &"work.done");
-                if let Some(f) = had.or(done) {
+                let deep = [
+                    ("/work/done", &"work.done"),
+                    ("/work/agent/harness", &"work.agent.harness"),
+                    ("/work/agent/first", &"work.agent.first"),
+                ];
+                let mut deep = deep.iter().filter(|(at, _)| value.pointer(at).is_some());
+                if let Some(f) = had.or(deep.next().map(|(_, f)| *f)) {
                     return Err(format!("{f} needs contract 2"));
                 }
             }
@@ -451,6 +503,7 @@ impl Spec {
             if a.prompt.trim().is_empty() || a.prompt.len() > MAX_TEXT {
                 return Err("work.agent.prompt must be 1 to 16384 bytes".into());
             }
+            profile::check(a)?;
             match &a.workspace {
                 Some(dir) if !std::path::Path::new(dir).is_absolute() => {
                     return Err(format!(
@@ -470,10 +523,23 @@ impl Spec {
                 {
                     return Err("work.agent.workspace runs by interval or cron only".into());
                 }
+                None if a.harness.is_some() => {
+                    return Err("work.agent.harness needs work.agent.workspace: without it there is no harness at all".into());
+                }
                 None if !a.connectors.is_empty() => {
                     return Err("work.agent.connectors need work.agent.workspace".into());
                 }
                 _ => {}
+            }
+        }
+        if let Some(f) = w.agent.as_ref().and_then(|a| a.first.as_ref()) {
+            if f.prompt.trim().is_empty() || f.prompt.len() > MAX_TEXT {
+                return Err("work.agent.first.prompt must be 1 to 16384 bytes".into());
+            }
+            let by_time =
+                w.check.is_none() && self.queue.is_none() && self.trigger != Trigger::Event;
+            if by_time {
+                return Err("work.agent.first looks at an event: a bot by its time alone has none (it needs check, queue or the trigger event)".into());
             }
         }
         match &self.trigger {
@@ -619,6 +685,7 @@ impl Spec {
     pub fn whole_rights(&self, files: &Files) -> Vec<String> {
         let mut out: Vec<String> = self.whole_right().into_iter().collect();
         out.extend(self.fed_right(files));
+        out.extend(self.whole().map_or(Vec::new(), |(a, _)| profile::rights(a)));
         out
     }
 
@@ -698,6 +765,9 @@ impl Spec {
             if self.whole_right().as_ref() != Some(&right) {
                 out.push(right);
             }
+        }
+        if let Some((agent, _)) = next.whole() {
+            out.extend(profile::gains(self.whole().map(|(a, _)| a), agent));
         }
         if next.permissions.network && !self.permissions.network {
             out.push("network".to_string());

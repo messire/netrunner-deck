@@ -494,3 +494,144 @@ fn before_and_after_on_the_same_days() {
         assert_eq!(got, [all, polled, after], "{name}");
     }
 }
+
+// ---- as much model as the work needs (#227) ----
+
+/// Three requests as they come; nobody can tell the last one by a rule.
+const REQUESTS: [(&str, &str); 3] = [
+    ("r1", "invoice 7 is wrong"),
+    ("r2", "the page is slow"),
+    ("r3", "it is wrong again"),
+];
+
+/// What one way of working came to on the same requests.
+#[derive(Default)]
+struct Came {
+    is: Value,
+    /// The arguments of each start of a Claude Code with tools.
+    starts: Vec<Vec<String>>,
+    /// How often the model was asked, without tools and with them.
+    asked: usize,
+    results: Vec<(String, String)>,
+}
+
+fn kind(text: &str) -> &'static str {
+    match () {
+        () if text.contains("invoice") => "billing",
+        () if text.contains("slow") => "speed",
+        () => "unclear",
+    }
+}
+
+fn works(agent: Option<Value>) -> Came {
+    let n = node();
+    let mut s = spec();
+    s["contract"] = json!(2);
+    s["life"] = json!({ "kind": "persistent" });
+    s["backfill"] = json!(true);
+    let tools = agent.as_ref().is_some_and(|a| a["harness"].is_object());
+    match agent {
+        Some(a) if tools => {
+            s = with_harness(&n.dir, &[]);
+            s["work"]["agent"]["harness"] = a["harness"].clone();
+            s["queue"] = json!({ "active": 1 });
+            s["work"]["check"] = json!(["sh", "c"]);
+            s["backfill"] = json!(true);
+        }
+        Some(a) => s["work"]["agent"] = a,
+        None => {
+            s["work"].as_object_mut().unwrap().remove("agent");
+        }
+    }
+    let all = REQUESTS.map(|(key, text)| {
+        json!({ "event": { "key": key, "target": "acme/app", "data": { "text": text } } })
+    });
+    n.prints("check", all.to_vec(), End::Exit(0));
+
+    let wrote = Arc::new(Mutex::new(Vec::new()));
+    let to = wrote.clone();
+    n.on("act", move |given, _, _| {
+        let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+        let result = match &given["result"] {
+            Value::String(said) => said.clone(),
+            _ => kind(&text(&given["event"]["data"]["text"])).into(),
+        };
+        let key = text(&given["event"]["key"]);
+        to.lock().unwrap().push((key, result));
+        End::Exit(0)
+    });
+    *n.host.thinks.lock().unwrap() = Some(Arc::new(|_: &str, prompt: &str, _: Option<&str>| {
+        // By the sense of it, where the rule finds no word.
+        let is = kind(prompt);
+        Ok(if is == "unclear" { "billing" } else { is }.to_string())
+    }));
+    let starts = Arc::new(Mutex::new(Vec::new()));
+    let (to, done) = (starts.clone(), wrote.clone());
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        let at = profile::Placed::default();
+        to.lock().unwrap().push(profile::args(&profile::Start {
+            mode: "bypassPermissions",
+            model: w.model,
+            connectors: w.connectors,
+            own: w.harness.map(|h| (h, &at)),
+            ..Default::default()
+        }));
+        let key = w.run.task.clone().unwrap();
+        done.lock().unwrap().push((key, "fixed".into()));
+        Ok("fixed".into())
+    }));
+
+    let id = if tools { on_duty(&n, s) } else { n.started(s) };
+    n.host.models.lock().unwrap().clear();
+    for _ in 0..8 {
+        n.after(60, &id);
+    }
+    let mut results = wrote.lock().unwrap().clone();
+    results.sort();
+    let starts = starts.lock().unwrap().clone();
+    let asked = n.host.models.lock().unwrap().len();
+    Came {
+        is: n.get(&id)["mode"]["is"].clone(),
+        starts,
+        asked,
+        results,
+    }
+}
+
+#[test]
+fn a_rule_a_judgement_and_work_in_a_repository_take_what_each_needs() {
+    let rule = works(None);
+    let judged = works(Some(json!({ "prompt": "Which kind is it?" })));
+    let hands = json!({ "harness": { "tools": ["Read", "Edit"] } });
+    let repository = works(Some(hands));
+    println!("| the work | mode | asked | of them with tools | results |");
+    println!("|---|---|---|---|---|");
+    for (name, c) in [
+        ("a rule", &rule),
+        ("a text to judge", &judged),
+        ("a repository", &repository),
+    ] {
+        let (with, all) = (c.starts.len(), &c.results);
+        println!("| {name} | {} | {} | {with} | {all:?} |", c.is, c.asked);
+    }
+    let said = |c: &Came| -> Vec<String> { c.results.iter().map(|r| r.1.clone()).collect() };
+    let is = |c: &Came| (c.is.clone(), c.asked, c.starts.len());
+
+    assert_eq!(is(&rule), (json!("program"), 0, 0));
+    assert_eq!(said(&rule), ["billing", "speed", "unclear"]);
+    // One question for each, without a Claude Code and its tools; the unclear one is judged.
+    assert_eq!(is(&judged), (json!("ask"), 3, 0));
+    assert_eq!(said(&judged), ["billing", "speed", "billing"]);
+    // Each a session of its own, with the named tools and nothing of the user's.
+    assert_eq!(is(&repository), (json!("limited"), 3, 3));
+    assert_eq!(said(&repository), ["fixed"; 3]);
+    for start in &repository.starts {
+        let after = |flag: &str| {
+            let at = start.iter().position(|a| a == flag);
+            at.map(|i| start[i + 1].as_str())
+        };
+        assert_eq!(after("--tools"), Some("Read,Edit"));
+        assert_eq!(after("--setting-sources"), Some(""));
+        assert!(start.iter().any(|a| a == "--strict-mcp-config"));
+    }
+}

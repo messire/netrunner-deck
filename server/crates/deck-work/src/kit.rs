@@ -372,7 +372,7 @@ fn gone(dir: &Path) -> std::io::Result<()> {
 }
 
 /// For the user alone: an MCP server's keys are in there.
-fn private_dir(dir: &Path) -> std::io::Result<()> {
+pub(crate) fn private_dir(dir: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(dir)?;
     #[cfg(unix)]
     {
@@ -382,7 +382,7 @@ fn private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-fn file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }

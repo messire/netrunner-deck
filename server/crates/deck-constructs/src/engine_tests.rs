@@ -4,10 +4,14 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
+#[path = "compare_tests.rs"]
+mod compare_tests;
 #[path = "confirm_tests.rs"]
 mod confirm_tests;
 #[path = "economy_tests.rs"]
 mod economy_tests;
+#[path = "first_tests.rs"]
+mod first_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -18,7 +22,10 @@ mod migrate_tests;
 mod ran_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
+type Thinks = Arc<dyn Fn(&str, &str, Option<&str>) -> Result<String, AskError> + Send + Sync>;
 type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
+type OneSide =
+    Arc<dyn Fn(&crate::compare::Side) -> Result<crate::compare::Did, AskError> + Send + Sync>;
 type Script = Arc<Mutex<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>>;
 
 #[derive(Default)]
@@ -30,6 +37,13 @@ struct Fake {
     ran: Mutex<Vec<(String, Value)>>,
     prompts: Mutex<Vec<String>>,
     answers: Mutex<VecDeque<Result<String, AskError>>>,
+    /// What a call without tools answers to its system text, prompt and model;
+    /// missing: `answers`.
+    thinks: Mutex<Option<Thinks>>,
+    /// The model of every call, with tools and without, and whether a call
+    /// without them says what it cost.
+    models: Mutex<Vec<Option<String>>>,
+    costs: AtomicBool,
     unsupported: AtomicBool,
     /// What a whole Claude Code does; missing: it answers like `ask`.
     session: Mutex<Option<Session>>,
@@ -46,6 +60,8 @@ struct Fake {
     /// beside the bots, and another node with whether it answers.
     of: std::sync::atomic::AtomicU32,
     sorter: Mutex<Option<Sorter>>,
+    /// One side of a comparison by a whole Claude Code.
+    side: Mutex<Option<OneSide>>,
     others: Mutex<migrate::Others>,
     peer: Mutex<Option<Arc<Engine>>>,
     peer_answers: AtomicBool,
@@ -57,6 +73,15 @@ struct Fake {
     asking: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// And what it was told was found of what they said.
     proved: Mutex<Vec<confirm::Proof>>,
+    /// The user's settings have guards; and what a session says it has.
+    guards: AtomicBool,
+    /// The folder's policy lets nothing of it go to a model.
+    kept: AtomicBool,
+    has: Mutex<Option<Value>>,
+}
+
+fn of_model(model: Option<&str>) -> Value {
+    json!({ model.unwrap_or("none"): 1 })
 }
 
 impl Host for Fake {
@@ -75,28 +100,53 @@ impl Host for Fake {
     }
     fn ask(
         &self,
-        _: &str,
+        system: &str,
         prompt: &str,
-        _: Option<&str>,
+        model: Option<&str>,
         _: &AtomicBool,
     ) -> Result<String, AskError> {
+        self.models.lock().unwrap().push(model.map(Into::into));
         self.prompts.lock().unwrap().push(prompt.into());
         let asking = self.asking.lock().unwrap().clone();
         asking.iter().for_each(|f| f());
+        let thinks = self.thinks.lock().unwrap().clone();
+        if let Some(f) = thinks.filter(|_| !system.is_empty()) {
+            return f(system, prompt, model);
+        }
         self.answers
             .lock()
             .unwrap()
             .pop_front()
             .unwrap_or(Ok("looks fine".into()))
     }
+    fn ask_cost(
+        &self,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
+        let said = self.ask(system, prompt, model, stop)?;
+        // Counted by the model, so that a test sees whose calls stand where.
+        let told = self.costs.load(Ordering::Relaxed);
+        let cost = if told { of_model(model) } else { Value::Null };
+        Ok((said, cost))
+    }
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         let session = self.session.lock().unwrap().clone();
         match session {
-            Some(f) => f(whole, stop),
+            Some(f) => {
+                let model = whole.model.map(Into::into);
+                self.models.lock().unwrap().push(model);
+                f(whole, stop)
+            }
             None => self.ask("", whole.prompt, whole.model, stop),
         }
     }
     fn look_in(&self, whole: &Whole, _: &AtomicBool) -> Result<String, AskError> {
+        if let Some(has) = &*self.has.lock().unwrap() {
+            (whole.on)(Sign::Has(has));
+        }
         Ok(format!("looked in {}", whole.folder))
     }
     fn children(&self, _: &str) -> Vec<Child> {
@@ -119,6 +169,18 @@ impl Host for Fake {
             self.over.lock().unwrap().push(ran);
         }
     }
+    fn may_have(&self, _: &str, _: Option<&str>) -> Result<(), AskError> {
+        match self.kept.load(Ordering::Relaxed) {
+            true => Err(AskError::Later {
+                reason: "nothing of this folder is sent".into(),
+                until_ms: None,
+            }),
+            false => Ok(()),
+        }
+    }
+    fn guards(&self, _: &Spec) -> bool {
+        self.guards.load(Ordering::Relaxed)
+    }
     fn proved(&self, proof: confirm::Proof) {
         self.proved.lock().unwrap().push(proof);
     }
@@ -128,6 +190,14 @@ impl Host for Fake {
     fn sort(&self, look: &migrate::Look, _: &AtomicBool) -> Result<migrate::Found, AskError> {
         let sorter = self.sorter.lock().unwrap().clone();
         sorter.expect("nobody was to be asked")(look)
+    }
+    fn compare(
+        &self,
+        side: &crate::compare::Side,
+        _: &AtomicBool,
+    ) -> Result<crate::compare::Did, AskError> {
+        let f = self.side.lock().unwrap().clone();
+        f.expect("nothing was to be compared")(side)
     }
     fn others(&self) -> migrate::Others {
         self.others.lock().unwrap().clone()
@@ -1341,6 +1411,186 @@ fn a_whole_claude_waits_for_the_user_even_at_home_and_its_trial_runs_nothing() {
         .unwrap()
         .starts_with("looked in"));
     assert_eq!(n.asked(), 0);
+}
+
+/// The same with a harness of its own.
+fn with_harness(folder: &Path, tools: &[&str]) -> Value {
+    let mut v = whole(folder);
+    v["contract"] = json!(2);
+    v["work"]["agent"]["harness"] = json!({ "tools": tools });
+    v
+}
+
+#[test]
+fn a_harness_of_its_own_asks_only_for_what_it_adds_and_an_open_consent_stays_open() {
+    let n = node();
+    let id = n.made(with_harness(&n.dir, &["Read", "Bash"]));
+    let wants = |v: u32| -> Vec<String> {
+        let asks = n.get(&id)["asks"].clone();
+        let one = asks.as_array().unwrap().iter().find(|a| a["version"] == v);
+        one.map_or(Vec::new(), |a| {
+            serde_json::from_value(a["wants"].clone()).unwrap()
+        })
+    };
+    let update = |spec: Value| {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "update",
+            json!({ "id": id, "revision": revision, "spec": spec }),
+        )
+    };
+    assert_eq!(wants(1).len(), 3, "{:?}", wants(1));
+    // Narrower, and the user has not said yes to anything yet.
+    update(with_harness(&n.dir, &["Read"]));
+    let left = wants(2);
+    assert!(
+        left[0].starts_with("Claude Code with every tool"),
+        "{left:?}"
+    );
+    assert_eq!(left[1..], ["of its harness: tool/Read"]);
+    assert_eq!(
+        n.refused("trial", json!({ "id": id, "version": 2 })),
+        "needs_consent"
+    );
+    n.call("approve", json!({ "id": id, "version": 2 }));
+    n.settle(&id);
+    n.call("trial", json!({ "id": id, "version": 2, "apply": true }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["version"], 2);
+    // From here: less is free, more is one line, all of it is another one.
+    let mut spec = with_harness(&n.dir, &[]);
+    update(spec.clone());
+    assert!(wants(3).is_empty());
+    spec["work"]["agent"]["harness"] = json!({ "tools": ["Read", "Edit"] });
+    update(spec.clone());
+    assert_eq!(wants(4), ["of its harness: tool/Edit"]);
+    spec["work"]["agent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("harness");
+    update(spec);
+    assert_eq!(wants(5), ["everything of the user's harness"]);
+}
+
+#[test]
+fn the_users_own_guards_are_given_up_by_the_user_alone() {
+    let n = node();
+    let id = whole_started(&n);
+    n.host.guards.store(true, Ordering::Relaxed);
+    let update = |spec: Value| {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "update",
+            json!({ "id": id, "revision": revision, "spec": spec }),
+        )
+    };
+    let asks = |v: Value| v["asks"].clone();
+    // One that keeps them asks for nothing; the first profile does.
+    let mut same = whole(&n.dir);
+    same["about"] = json!("Reviews");
+    assert_eq!(asks(update(same)), json!([]));
+    let own = asks(update(with_harness(&n.dir, &["Read"])));
+    let line = json!([crate::profile::NO_HOOKS]);
+    assert_eq!(own[0]["wants"], line);
+    let v = own[0]["version"].clone();
+    n.call("approve", json!({ "id": id, "version": v }));
+    n.settle(&id);
+    n.call("trial", json!({ "id": id, "version": v, "apply": true }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["version"], v);
+    assert_eq!(asks(update(with_harness(&n.dir, &[]))), json!([]));
+    // That yes was about this folder only.
+    let other = n.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let own = asks(update(with_harness(&other, &[])));
+    let last = own.as_array().unwrap().last().unwrap();
+    assert!(
+        last["wants"].as_array().unwrap().contains(&line[0]),
+        "{own}"
+    );
+}
+
+#[test]
+fn a_bot_that_moves_to_a_node_with_guards_stands_still_until_the_user_agrees() {
+    let (a, b) = (node(), node());
+    let id = a.made(with_harness(&a.dir, &["Read"]));
+    a.call("approve", json!({ "id": id, "version": 1 }));
+    a.settle(&id);
+    a.call("trial", json!({ "id": id }));
+    a.settle(&id);
+    a.call("start", json!({ "id": id }));
+    b.host.guards.store(true, Ordering::Relaxed);
+    let pack = a.call("files", json!({ "id": id }));
+    b.call(
+        "receive",
+        json!({ "id": id, "spec": pack["spec"], "files": pack["files"] }),
+    );
+    b.call("trial", json!({ "id": id }));
+    b.settle(&id);
+    a.call(
+        "leave",
+        json!({ "id": id, "to": "b", "features": FEATURES }),
+    );
+    let mut state = a.call("handover", json!({ "id": id }));
+    state["id"] = json!(id);
+    b.call("accept", state);
+    a.call("gone", json!({ "id": id }));
+    let v = b.call("settle", json!({ "id": id }));
+    assert_eq!(v["state"], "stopped");
+    assert_eq!(v["asks"][0]["wants"], json!([crate::profile::NO_HOOKS]));
+    assert_eq!(b.refused("start", json!({ "id": id })), "needs_consent");
+    b.call("approve", json!({ "id": id, "version": 1 }));
+    b.settle(&id);
+    assert_eq!(b.call("start", json!({ "id": id }))["state"], "active");
+}
+
+#[test]
+fn guards_that_come_after_the_first_profile_are_asked_about_too() {
+    let n = node();
+    let id = n.made(with_harness(&n.dir, &["Read"]));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    n.host.guards.store(true, Ordering::Relaxed);
+    let v = n.call(
+        "update",
+        json!({ "id": id, "revision": n.get(&id)["revision"], "spec": with_harness(&n.dir, &[]) }),
+    );
+    assert_eq!(v["asks"][0]["wants"], json!([crate::profile::NO_HOOKS]));
+}
+
+#[test]
+fn what_a_bot_has_at_hand_is_shown_and_written_down_when_it_changes() {
+    let n = node();
+    let has = |hash: &str| json!({ "got": { "tools": ["Read"] }, "own": ["doctor"], "unverified": ["x"], "hashes": { "skill/review": hash } });
+    *n.host.has.lock().unwrap() = Some(has("a"));
+    let checked = n.call("check", json!({ "spec": with_harness(&n.dir, &["Read"]) }));
+    assert_eq!(checked["harness"]["asked"], json!({ "tools": ["Read"] }));
+    assert!(checked["harness"]["got"].is_null());
+    let id = n.made(with_harness(&n.dir, &["Read"]));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    let v = n.get(&id);
+    for shown in [&v["harness"], &v["trial"]["harness"]] {
+        assert_eq!(shown["got"], json!({ "tools": ["Read"] }), "{shown}");
+        assert_eq!(shown["own"], json!(["doctor"]));
+        assert_eq!(shown["changed"], json!([]));
+    }
+    // The Skill of that name is another one now: the bot goes on, and says so.
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        (w.on)(Sign::Has(&has("b")));
+        Ok(SKIP.into())
+    }));
+    n.call("start", json!({ "id": id }));
+    n.after(0, &id);
+    assert_eq!(n.get(&id)["harness"]["changed"], json!(["skill/review"]));
+    let known = |n: &Node| n.e().read(&id, |b| b.state.harness.clone()).unwrap();
+    let before = known(&n);
+    let mut n = n;
+    n.restart();
+    assert_eq!(known(&n), before);
+    // A bot without one is shown without.
+    let plain = n.made(spec());
+    assert!(n.get(&plain)["harness"].is_null());
 }
 
 #[test]

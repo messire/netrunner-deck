@@ -244,6 +244,10 @@ impl Host for Server {
         answers(who, system, prompt, model, stop)
     }
 
+    fn may_have(&self, folder: &str, model: Option<&str>) -> Result<(), AskError> {
+        crate::api::ask::may_have(folder, model)
+    }
+
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         self.may_ask()?;
         let _slot = Counted::new();
@@ -254,6 +258,29 @@ impl Host for Server {
 
     fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         on_account(|| crate::api::ask::claude_looks(whole, stop))
+    }
+
+    fn compare(
+        &self,
+        side: &deck_constructs::compare::Side,
+        stop: &AtomicBool,
+    ) -> Result<deck_constructs::compare::Did, AskError> {
+        if side.look {
+            return crate::api::compare::looks(side);
+        }
+        self.may_ask()?;
+        let _slot = Counted::new();
+        let did = on_account(|| crate::api::compare::claude_tries(side, stop));
+        crate::api::guard::round_over(&side.whole.run.token);
+        did
+    }
+
+    fn harness_lacks(&self, spec: &deck_constructs::spec::Spec) -> Vec<String> {
+        crate::api::harness::lacks(spec)
+    }
+
+    fn guards(&self, spec: &deck_constructs::spec::Spec) -> bool {
+        crate::api::harness::guards(spec)
     }
 
     fn ran(&self, ran: deck_constructs::Ran) {
@@ -567,6 +594,8 @@ pub(crate) fn start() {
             }
             std::thread::sleep(Duration::from_secs(2));
         };
+        // No run of a bot is alive now: what one left of its harness goes.
+        deck_work::limited::sweep(&crate::api::harness::of_bots());
         let engine = ENGINE.get_or_init(|| engine);
         // A program that does not come up holds up no bot.
         let tasks = crate::thread_spawn::spawn_named("deck-tasks", move || {

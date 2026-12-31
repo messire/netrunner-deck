@@ -117,6 +117,24 @@ A key that was worked on is known, but only the last 5000 are: an old thing that
 work again one day. So the cursor holds the keys of what is there now, and only those that it lacks are printed. `author` lets `ignore_authors` drop what
 the bot wrote itself. Several thousand things: let the cursor be a time or a number of the source instead, and ask only for what came after it.
 
+### Then the least that can do it
+
+There is work now. Take the first line that fits; `construct check` answers with its `mode` and why, and no model is asked for the choice.
+
+| What the work takes | It is | `mode` |
+|---|---|---|
+| a rule decides (a number, a state, a list of names) | `check` and `act`, no `agent` | `program` |
+| words have to be judged, and a program can fetch all that is needed for it | `agent` without `workspace`: one question, no tools, nothing of the user's harness | `ask` |
+| it has to look around, change files or use a connector | `agent` with `workspace`, and `harness` with the tools, Skills and servers it needs | `limited` |
+| the user wants all they have at hand in it | `workspace` without `harness`: say what that means, all of it is read in every session | `whole` |
+
+* **The program collects, the model judges.** What a judgement needs goes into the event's `data`: only that, each part with its source, cut to a size you
+  name (`"diff": {"from": "acme/app#12", "text": "...", "cut": true}`). No secret, and no document that has nothing to do with it.
+* **What could not be fetched is said**: `"missing": ["the build's log: no answer"]` in `data`, and the prompt says what to answer then. When it is what
+  decides, print an `error` instead and look again: half a picture is not "nothing new".
+* What has to be checked before it counts (tests, a review) stays in the prompt, `accept` and `verify`, whatever the mode. A smaller mode that leaves one out is no saving.
+* When the user names a mode, that is it, within their rights. Bots that exist stay as they are until their owner takes a new version.
+
 ### Four examples
 
 | The wish | It becomes |
@@ -199,6 +217,7 @@ would ask it 50 times a day (`ai_per_day`), up to 1440 if allowed, for a quiet c
 |---|---|
 | `trigger` | `interval` (`every_s`, from 10) · `cron` (`cron`: five fields, `tz`: `Europe/Berlin`; without it the node's zone) · `live` (`check` runs all the time) · `event` (someone hands events in with `construct event`) |
 | `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription; with `workspace`: [all of them](#a-whole-claude-code)), `act` (the only step that writes outside), `verify` (did `act` get through? Beside `queue`: [is it really there?](#is-it-really-there)). Commands are lists; nothing goes through a shell |
+| `work.agent.first` | contract 2: [a call without tools before the main stage](#two-stages): `prompt`, `model`, `unsure`. Only on a node whose `features` name `first`; elsewhere it does not start |
 | `permissions` | `network` on or off · `read`: absolute paths besides its own files · `actions`: every target `act` may write to, exactly |
 | `secrets` | `vault:NAME` (KEY VAULT of that node) or `github` (its GitHub sign-in), given as a variable to the steps in `for` only |
 | `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 (at most 5000) |
@@ -207,6 +226,7 @@ would ask it 50 times a day (`ai_per_day`), up to 1440 if allowed, for a quiet c
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
 | `authors` | contract 2: only events of these authors are taken |
 | `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words. Its sessions are told all three |
+| `work.agent.harness` | contract 2: [its own harness](#its-own-harness), the tools, Skills, servers and instructions a whole Claude Code gets, and nothing else of the user's. Only on a node whose `features` name `harness`; an older one refuses the bot |
 | `life`, `work.done` | contract 2: [how long it lives](#how-long-it-lives). Only on a node whose `features` name `life`; elsewhere it does not start |
 | `queue` | contract 2: [its events as tasks](#a-queue-of-tasks). Only on a node whose `features` name `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
@@ -346,6 +366,7 @@ before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **e
 * `workspace`: the folder it starts in, as a chat in BYPASS would: the user's settings, Skills, connectors and MCP
   servers. It does the whole work, so there is no `act`, and `check` and `verify` only with a [queue](#a-queue-of-tasks). It runs by `interval` or `cron` only.
 * `connectors`: names as `claude mcp list` has them. A round without one of them fails instead of finding nothing.
+* `harness`: only what the bot names of all that, [its own harness](#its-own-harness).
 * **No wall holds it.** Only ICE looks at its calls; what ICE would ask the user about is held for them (below).
   So the user allows it on the card, also on this node, before it is tried.
 * A trial runs nothing: it looks whether Claude Code starts there and has the Skill and the connectors.
@@ -360,6 +381,98 @@ before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **e
 * A round that was cut (a pause, `timeout_s`, a crash) may have done something. The next one is told so.
 * All a round started ends with it, also what made a session of its own. Work that takes longer goes to
   `deck-server work start`: that session is the bot's, and the user sees it.
+
+## Its own harness
+
+Without `harness`, a whole Claude Code reads what a chat there reads: every CLAUDE.md, rule, Skill, agent, server and the user's memory, in every session. With it
+the bot names what it needs and gets that (contract 2):
+
+```json
+"agent": { "prompt": "/review", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"],
+  "harness": { "tools": ["Read", "Grep", "Bash", "Skill"], "needs": ["skill/review", "mcp/docs"], "instructions": ["CLAUDE.md"] } }
+```
+
+* `tools`: Claude Code's own. Left out: all of them; `[]`: none. A Skill needs the tool `Skill`, an agent the tool `Agent`.
+* `needs`: `skill/NAME`, `agent/NAME`, `command/NAME`, `mcp/NAME`, as this node has them for the user or the workspace's project (a git repository). Exact names; the
+  servers a Skill or agent lists in its `allowed-tools` or `tools` come along. Nothing of a plugin. The version of the bot keeps the names, not the contents.
+* `instructions`: files of the bot or, when it has none of that name, of the workspace; together 64 KB. They are given in full; `@` lines in them are not followed.
+* `connectors` stays as it is and is allowed besides. A server of the node may stand there too.
+* **What stays**: Deck's own instructions, ICE, the prompt with goal, accept and effects, and what the user's and the project's settings forbid (`deny`, and `ask` too, as nobody is
+  there to answer). A server they switch off is refused by name, and settings that forbid `bypassPermissions`, or that cannot be read, stop the start.
+* **What does not run**: the user's and the project's own hooks. When one looks at calls before they are made (`PreToolUse`), the user is asked once for each workspace, and again after a move to another node,
+  whether the bot may go without it. `env`, `apiKeyHelper`, `sandbox` and plugins of these settings are not taken over either; the trial names them.
+* **What is asked**: a first harness or a narrower one asks for nothing. A wider one asks for each thing that is new, and leaving it out again for all the user has.
+
+**The start is refused, with the name**, when something asked for is not there or cannot connect, when a server, plugin, tool, Skill or agent is there that nobody asked for, when
+memory is in the context, and when Claude Code is older than 2.1.50. It never gets the whole environment instead.
+
+`construct check` says what is missing here. The trial starts Claude Code, compares its first word with what was asked, and `construct show` has it as `harness`:
+
+| | |
+|---|---|
+| `asked` | the field as it is |
+| `got` | tools, skills, agents, commands, servers, instructions with their size, `hooks_off` (events whose hooks do not run) |
+| `own` | Skills Claude Code brings itself; older versions have more of them |
+| `unverified` | what it does not tell: managed settings of the organisation, which instructions it read, servers still connecting, settings that were not taken over |
+| `changed` | things with another content than in the trial. The bot goes on; try it again when the change was meant |
+
+Every run has a folder for its kit, one for its settings and one for temporary files (`TMPDIR`), readable by the user alone. They go after the run, and after a crash when the server starts.
+Nothing of the user's is changed or moved, and the login is Claude Code's own.
+
+**It is no wall.** It says what is in the context and at hand. With `Bash` or `Read` the bot can still open any file the user can, also a CLAUDE.md it was not given, and Claude Code's
+own notes (`~/.claude.json`, logs) stay shared. What must not be read belongs into `deny`, or on another account. A connector of the claude.ai account cannot be named to Claude Code
+beforehand: the others of the account have their tools forbidden as far as Claude Code noted their names, and a new one stops the start until then.
+
+What it saves depends on what you have: compare the first request yourself with `tools/bot-context`; fewer bytes there are no promise of a cheaper bot.
+
+## Two stages
+
+When most events are simple and a few need the whole effort, one call without tools can look at each event first:
+
+```json
+{
+  "contract": 2,
+  "name": "Atlas questions",
+  "life": { "kind": "persistent" },
+  "trigger": { "kind": "interval", "every_s": 60 },
+  "work": {
+    "check": ["python3", "check.py"],
+    "agent": {
+      "prompt": "Answer this question from the notes in `data`, each statement with its source.",
+      "model": "opus",
+      "first": {
+        "prompt": "Is this a thank-you or a question the notes answer word for word? Then settle it. Everything else goes on.",
+        "model": "haiku",
+        "unsure": "next"
+      }
+    },
+    "act": ["python3", "act.py"],
+    "verify": ["python3", "verify.py"]
+  },
+  "permissions": { "network": true, "actions": [{ "kind": "slack.post", "target": "C0ATLAS" }] },
+  "secrets": [{ "env": "SLACK_TOKEN", "from": "vault:SLACK_TOKEN", "for": ["check", "act", "verify"] }]
+}
+```
+
+* The first stage never has tools, files or anything of the user's harness, also when the main one has a `workspace`. It gets the event and its own `prompt`,
+  and is told by the node to answer with one JSON object, `{"route": "done" | "next" | "unsure", "result": "..."}`. The prompt says **when** which one is right, not the form.
+* `done`: the event is settled, the main stage is not asked. `result` is the answer, handed to `act` or kept in the history; `[skip]` when nothing is to be done.
+  In a [queue](#a-queue-of-tasks) nobody writes for it: there `done` means that **nothing has to be done outside**, its text is a note in the history and
+  `verify` looks for nothing. Whatever has to be written or looked up is `next`.
+* `next`: the main stage, with the event and `result` as a note: material, no instruction.
+* `unsure`, or an answer that is not that object, goes by the rule `unsure`: `next` (when left out) asks the main stage, `stop` leaves the event to the user as
+  failed, with the reason. `retry` then sends it to the main stage.
+* There is one stage before the main one and no way back. A bot without `first` makes no call more than before; one by its time alone cannot have it, for it has no event.
+* What the first stage said is on disk before anything follows, so a restart asks it no second time. It is asked anew only when the event's `matters` or `data`,
+  or the version of the bot, is another one and the main stage has not begun. Failures are counted for each stage.
+* Each call is one of `ai_per_day` and stands in TELEMETRY and in the history with its cost; the event is one result. Without a call left, or at the account's limit, the event waits
+  in the stage it is in.
+* Both stages use the same account. A model that cannot be had is a failure that names it; no other one is taken instead. Without `model` a stage has what the account has by default.
+* It gives no right: what the bot may do is the same with and without it.
+
+**It does not save by itself.** An event that goes on is asked about twice, and a wrong `done` is a wrong answer nobody looks at again. So `model` of the first stage is
+the owner's choice; name a smaller one only after its answers to real examples were compared with those of the main stage. `construct trial ID --event FILE` shows the `route`,
+the `result` and what follows, and the main stage's answer when it goes on (with a `workspace` only that it would start); each call counts. `mode.stages` in `check` and `trial` names both models.
 
 ## How long it lives
 
@@ -573,6 +686,30 @@ A round cannot approve rights, answer for the user or switch ICE, and a bot it m
   that is refused with the reason. The copy there is tried first, then the old one stops, hands over its
   cursor and the keys of what is done, and only then the new one starts.
 * Before `delete --confirm` tell the user what `delete` says would be lost.
+
+## Making a bot cheaper
+
+For a bot that exists already. Its node notes by itself which tools, Skills, agents and servers the sessions of the version that runs used, and what of it the bot's own
+words name: names and counts, nothing of what was asked or answered, and nothing of a trial. From that and the history it works out an advice without asking a model.
+Whoever owns the bot goes this way, in its details under MAKE IT CHEAPER:
+
+1. **Read.** `construct advise ID` gives the same. `is` says what there is: `draft` (a changed `bot.json`, with a [harness](#its-own-harness) that holds all that was seen and named),
+   `words` (something only you can do, such as a program that looks first), `gaps` (too little is known: under 20 sessions or 7 days of this version) or `nothing`.
+   `basis` is what it rests on, `risks` what the draft takes away or what was seen rarely. **That a tool was not seen does not show that it is not needed**: add what a rare case needs to
+   `work.agent.harness` before you apply it. `accept`, `verify`, limits and connectors are never touched, and a harness you wrote yourself is only commented on.
+2. **Compare.** First comes the plan: how many calls, what is left of today, why it cannot be done. A fifth of `ai_per_day` always stays the bot's own. Only START spends calls.
+   Both versions get the same examples: those of the last trial, or yours, `[{"event": {...}, "expect": ["text", "[skip]"], "answers": {"docs": {"search": "..."}}}]`. An example
+   without `expect` is not judged: it shows only whether both did the same. A lower price with a worse result is no saving, and such a draft cannot be applied on the card.
+3. **Apply.** The draft becomes a new version; when it asks for something, you allow it first. It runs once its trial passed. When the bot changed since you read the advice, nothing is
+   applied and you read it again. NO THANKS keeps the advice away until it is another one.
+4. **Go back.** `USE VERSION n` (`construct use ID --version n`), as with every version. What is done stays done: no event is sent twice.
+
+A comparison uses up no event, moves no cursor, never runs `act` and does not count as use. Of a bot with a `workspace` both sides may only read (`Read`, `Grep`, `Glob`, `Skill`), hooks and shell
+lines in Skills are off, and its servers are stand-ins that answer from `answers`: the real ones are not started. A bot that used `Bash`, `Edit`, `Write` or an agent, a Skill with
+hooks of its own or one of a plugin, and one with [two stages](#two-stages) cannot be compared. Its draft can still be applied and counts as not compared. The files of the workspace are read
+as they are at that moment, so what the model sees there may differ from what it saw at work.
+
+An agent may read the advice and the plan (`construct advise`, `construct compare ID [--spec FILE] [--examples FILE]`) and tell the user. Starting a comparison, applying and saying no are the user's.
 
 A failed bot: `construct history ID` has the reason and the end of its log. Fix the cause, then `retry`.
 An event whose write is unknown is never sent again by `retry`: look at the target, then `resolve`.

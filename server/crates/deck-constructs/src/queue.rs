@@ -26,7 +26,7 @@ use crate::runs::{self, RunRef};
 use crate::said::{End, Said};
 use crate::spec::Spec;
 use crate::store::{Event, RunRecord, Stage};
-use crate::{hold, life, schedule, turn};
+use crate::{first, hold, life, schedule, turn};
 pub(crate) use turn::{look_again, At};
 
 pub(crate) const FILE: &str = "tasks.json";
@@ -187,6 +187,9 @@ pub(crate) struct Task {
     pub cut: bool,
     /// New facts so far: an answer, other data, a word of the user's.
     pub facts: u32,
+    /// The stage before the main one may still be asked: that has not begun.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub ask_first: bool,
     /// The last way is used up: the next session has to name another.
     pub other_way: bool,
     /// It is held because nobody knows another way.
@@ -819,6 +822,8 @@ fn start(engine: &Arc<Engine>, live: &mut Live, key: &str, now: u64) -> Result<(
     };
     let before = t.clone();
     (t.at, t.moved_ms) = (At::Starting, now);
+    // (Kept with the number of sessions, in one file: a crash leaves both or none.)
+    t.ask_first |= before.sessions == 0 && first::has(&live.bot.spec);
     t.sessions += 1;
     t.news = false;
     t.started_ms.get_or_insert(now);
@@ -1195,7 +1200,9 @@ pub(crate) fn over(
         Ok(said) => {
             run.events = 1;
             let empty = said.end == End::Skip;
-            let text = if empty { "nothing to do" } else { &said.text };
+            // The first stage says what it settled, though no work was done.
+            let none = empty && matches!(said.text.trim(), "" | crate::engine::SKIP);
+            let text = if none { "nothing to do" } else { &said.text };
             run.notes.push(format!("{key}: {}", cut(text, 2000)));
             life::said(live, who, &said.end, now);
             let open = asks(live, &key);
@@ -1250,6 +1257,37 @@ pub(crate) fn over(
     run.reason = Some(format!("Claude: {failed}"));
     attempt(engine, live, who, &failed, way, &e);
     (run, out)
+}
+
+/// The first stage could not tell, and the bot's rule is to stop then: no
+/// session starts, the event waits for the user as failed.
+pub(crate) fn stopped(
+    engine: &Engine,
+    live: &mut Live,
+    who: &RunRef,
+    why: &str,
+    e: &Ended,
+) -> (RunRecord, Out) {
+    let key = who.task.clone().unwrap_or_default();
+    let mut run = RunRecord {
+        at_ms: e.started,
+        ms: e.now.saturating_sub(e.started),
+        kind: "work".into(),
+        reason: Some(why.into()),
+        notes: vec![format!("{key}: {why}")],
+        ..Default::default()
+    };
+    if live.bot.event(&key).is_none() {
+        run.notes = vec![format!("{key}: cancelled")];
+        return (run, Out::Stopped);
+    }
+    no_longer(engine, live, &key, e.now);
+    if let Some(t) = live.tasks.tasks.get_mut(&key) {
+        t.rest(At::Failed, e.now, why);
+        (t.what, t.error) = (None, Some(cut(why, 1000)));
+    }
+    engine.note(moved(live, &key, Some(&who.run)));
+    (run, Out::Failed)
 }
 
 /// A session came to nothing. The same way is worth two tries under the same

@@ -8,6 +8,8 @@ use crate::spec::{Spec, CONTRACT, NEWEST};
 
 /// The first release that knows `work.agent.workspace`.
 const WHOLE_SINCE: &str = "0.26.0-preview.8";
+/// None before this one knows `work.agent.harness`: it refuses the bot.
+const HARNESS_SINCE: &str = "0.26.0-preview.26";
 
 /// The numbers, whether it is a release, and the parts of its suffix.
 type Key = ([u64; 3], bool, Vec<(bool, u64, String)>);
@@ -60,8 +62,11 @@ impl Target {
     }
 
     pub(crate) fn reads(&self, spec: &Spec) -> bool {
-        spec.contract <= self.contract
-            && (spec.whole().is_none() || !is_older(&self.version, WHOLE_SINCE))
+        let since = spec.whole().map(|(a, _)| match a.harness {
+            Some(_) => HARNESS_SINCE,
+            None => WHOLE_SINCE,
+        });
+        spec.contract <= self.contract && since.is_none_or(|v| !is_older(&self.version, v))
     }
 }
 

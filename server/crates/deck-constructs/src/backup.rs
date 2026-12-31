@@ -26,6 +26,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::compare;
 use crate::engine::{internal, invalid, text, Answer, Engine, Live, Refusal, NEVER};
 use crate::hold;
 use crate::ledger::{self, Ledger, Query, Record};
@@ -283,12 +284,13 @@ impl Copy<'_> {
 
 /// The files of a bot that the engine writes anew all the time: taken
 /// together, under its lock, or the state would not fit its parts. (What this
-/// node was told of its runs is no news anywhere else.)
+/// node was told of its runs, and what a comparison came to, is no news
+/// anywhere else.)
 fn state_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).map_err(at(dir))?.flatten() {
         let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
-        if path.is_file() && !name.ends_with(".tmp") && name != ran::FILE {
+        if path.is_file() && !name.ends_with(".tmp") && name != ran::FILE && name != compare::FILE {
             out.push((name, std::fs::read(&path).map_err(at(&path))?));
         }
     }
@@ -391,7 +393,10 @@ fn make(engine: &Engine, places: &Places, why: &str) -> Result<Manifest, String>
         let data = bot.data();
         let mut all = Vec::new();
         walk(&from, &mut |p| {
-            if !(heavy && p.starts_with(&data)) && p != from.join(ran::FILE) {
+            if !(heavy && p.starts_with(&data))
+                && p != from.join(ran::FILE)
+                && p != from.join(compare::FILE)
+            {
                 all.push(p.to_path_buf());
             }
         });
@@ -791,8 +796,14 @@ fn settle(
         (b.meta.made_by, b.meta.parent) = (None, None);
         b.state.tested.clear();
         b.state.asks.clear();
+        b.state.no_hooks.clear();
         for v in b.versions() {
-            let mut asks = b.spec_of(v)?.rights(&b.files(v));
+            let spec = b.spec_of(v)?;
+            let mut asks = spec.rights(&b.files(v));
+            // Whether there are any on this node is not looked up here.
+            if spec.whole().is_some_and(|(a, _)| a.harness.is_some()) {
+                asks.push(crate::profile::NO_HOOKS.into());
+            }
             if asks.is_empty() {
                 asks.push("to run at all: it came from another node's copy".into());
             }

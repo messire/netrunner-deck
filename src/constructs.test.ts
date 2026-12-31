@@ -180,6 +180,10 @@ describe("an agent's request for another node", () => {
       expect([c.length, c.some(([, m]) => m === method), !!c[1][2].error]).toEqual([2, false, true]);
     }
   });
+  it("a comparison and a no to the advice are the user's; the plan and the advice are not (#229)", async () => {
+    const goes = async (method: string, more: object) => (await run(method, { id: "bot-1", ...more })).some(([, m]) => m === method);
+    expect([await goes("compare", {}), await goes("compare", { confirm: true }), await goes("advise", {}), await goes("advise", { declined: true })]).toEqual([true, false, true, false]);
+  });
   it("a move goes through the user's question", async () => {
     expect((await run("move", { id: "bot-1", to: "vps" }, ""))[1][2].result).toEqual(["bot-1", "a", "b"]);
   });
@@ -351,6 +355,7 @@ describe("a new bot (#119)", () => {
     expect(making).toContain("](#first-a-signal-without-the-model)");
     const strategy = making.slice(making.indexOf("### First a signal without the model"), making.indexOf("### Four examples"));
     for (const rule of ["Never invent a check", "Compare what matters", "Time is news too", "Not known is not nothing", "writes nothing outside", "idle_calls_per_day", "makes sure none was missed"]) expect(strategy).toContain(rule);
+    for (const rule of ["Then the least that can do it", "`program`", "`ask`", "`limited`", "`whole`", "The program collects, the model judges", "What could not be fetched is said", "no saving"]) expect(strategy).toContain(rule);
   });
   it("sends a worker to the same text as MAIN does for a free request, and it has the four answers", () => {
     const main = repo("server/crates/deck-agent/src/orchestra.rs"), help = repo("docs/constructs.md");

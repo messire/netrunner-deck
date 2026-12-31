@@ -2,6 +2,8 @@ import { For, Show, createEffect, createMemo, createResource, createSignal, on, 
 import { constructCall } from "../constructStore";
 import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, wakesOf, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind, type VersionDiff } from "../constructs";
 import type { Decision } from "../decisions";
+import { harnessOf, modeOf } from "../botAdvice";
+import BotAdvice from "./BotAdvice";
 import BotDiff from "./BotDiff";
 import { kept } from "../kept";
 import { lexicon } from "../lexicon";
@@ -29,14 +31,14 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
   const part = () => (parts().includes(picked()) ? picked() : "about");
   const shows = (x: Part) => (paged() ? part() === x : x === "about" || x === "runs");
   // Read again whenever the list says that something about it changed.
-  const stamp = createMemo(() => (lost() ? null : JSON.stringify([p.x.node.id, b().id, b().revision, b().last_run, b().pending, b().attention, b().state, b().asks, b().trial, b().version, b().queue, b().life, b().running])));
+  const stamp = createMemo(() => (lost() ? null : JSON.stringify([p.x.node.id, b().id, b().revision, b().last_run, b().pending, b().attention, b().state, b().asks, b().trial, b().version, b().queue, b().life, b().running, b().comparing])));
   const [more] = createResource(stamp, async () => {
     const [d, h] = await Promise.all([constructCall(p.x.node.id, "get", { id: b().id }), constructCall(p.x.node.id, "history", { id: b().id, limit: 60 })]);
     return { d: d as ConstructDetails, runs: h.runs as ConstructRun[] };
   });
   const seen = () => (more.state === "errored" ? undefined : more.latest);
   const time = (ms: number | null) => (ms === null ? "—" : new Date(ms - p.x.node.skew).toLocaleString());
-  const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && w().wholeIn(whole), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
+  const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && (d.spec.work.agent?.harness ? wording.advice.limitedIn(whole) : w().wholeIn(whole)), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
   // Asked again after a press; its node knows whether there is anything new to read.
   const [asks, setAsks] = createSignal(0);
   /** The version shown beside the running one. */
@@ -90,6 +92,12 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
                 <Fact k={wording.wakes.trial} v={x().trial} />
               </>
             )}</Show>
+            <Show when={seen()}>{(m) => (
+              <>
+                <Fact k={wording.advice.mode} v={modeOf(m().d)} />
+                <Show when={harnessOf(m().d).length}><dt>{wording.advice.harness.title}</dt><dd><Lines v={harnessOf(m().d)} /></dd></Show>
+              </>
+            )}</Show>
             <Fact k={w().next} v={time(b().next_ms)} />
             <Fact k={w().lastGood} v={b().last_ok_ms === null ? "—" : `${time(b().last_ok_ms)} · ${span(p.now + p.x.node.skew - b().last_ok_ms!)}`} />
             <Fact k={w().calls} v={w().callsOf(b().ai_today, b().ai_per_day, b().ai_total)} />
@@ -114,6 +122,7 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
             )}</Show>
           </dl>
           <Show when={compared() !== null && compared() !== b().version && can("diff") ? compared() : null}>{(v) => <Compared node={p.x.node.id} bot={b().id} from={Math.min(v(), b().version)} to={Math.max(v(), b().version)} />}</Show>
+          <Show when={can("advice") && !b().life?.ended && !b().life?.ending}><BotAdvice x={p.x} stamp={stamp()} off={off()} onAct={p.onAct} /></Show>
         </Show>
         <Show when={more.state === "errored"}><Notice tone="danger">{plain(more.error)}</Notice></Show>
         <Show when={shows("tasks")}><Tasks node={p.x.node} bot={b().id} stamp={stamp()} now={p.now} off={off()} mark={p.task ?? null} decisions={p.decisions} onDecision={p.onDecision} onAct={p.onAct} /></Show>
