@@ -29,6 +29,10 @@ closed and the server restarted, and it must not review twice.
   holds it and the engine cannot see what it wrote, so "nothing twice" is its Skill's to keep; the user allows it on
   the card even for an agent of the same node, and a trial only looks whether everything is there. It takes no
   events: what strangers write would reach a Claude that may do anything without having asked for it.
+* **A harness of its own takes away and gives nothing** (`work.agent.harness`, #226, 2026-12-31). Exact names, given as a kit (ADR 0018) to a Claude Code without the
+  user's settings, memory and CLAUDE.md. What the user forbids goes along, their hooks do not. An empty folder proves nothing: what Claude Code says it has (`init`) is compared with
+  what was asked, and any difference refuses the start before it works. A wall it is not. `tools/bot-context` shows it with the real program. A server's name
+  with other letters than `A-Za-z0-9_-` never goes into `allowedMcpServers`: Claude Code 2.1.50 and 2.1.150 drop the whole settings file for it without a word, ICE too.
 * **More rights need the user**, on the bot's card. An agent has no command for that. So does every right of a bot
   that an agent of another node makes.
 * **Deck is the way between nodes.** Servers do not know each other. An agent's request for another node

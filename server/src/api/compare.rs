@@ -79,19 +79,38 @@ pub(crate) fn looks(side: &Side) -> Result<Did, AskError> {
     Ok(Did::default())
 }
 
-/// The files of a harness of its own, as this run gets them.
+/// A harness of its own as this run gets it; its files go with `made`.
 struct Own {
     profile: Profile,
     settings: String,
     env: Vec<(&'static str, String)>,
+    _made: deck_work::limited::Limited,
 }
 
-/// Until the start of such a harness is here (#226) a draft with one is refused.
-fn limited(whole: &Whole, _system: &str) -> Result<Option<Own>, AskError> {
-    match whole.harness {
-        None => Ok(None),
-        Some(_) => Err(failed("this node cannot start a harness of its own yet")),
-    }
+/// The same files as for a run (#226), so that both cost what they will cost.
+fn limited(whole: &Whole, system: &str) -> Result<Option<Own>, AskError> {
+    let Some(harness) = whole.harness else {
+        return Ok(None);
+    };
+    let ice = crate::ice_settings_file().map_err(failed)?;
+    let made = crate::api::harness::limited_for(whole, harness, &ice, system).map_err(failed)?;
+    let settings = std::fs::read_to_string(&made.placed.settings).map_err(failed)?;
+    let settings = serde_json::from_str(&settings).map_err(failed)?;
+    let path = |p: &Path| p.to_string_lossy().into_owned();
+    Ok(Some(Own {
+        profile: Profile {
+            // (Left out, they are all: then those that read.)
+            tools: harness
+                .tools
+                .clone()
+                .unwrap_or_else(|| stand_in::READS.map(String::from).into()),
+            plugin_dir: Some(path(&made.placed.plugin)),
+            system_file: Some(path(&made.placed.system)),
+        },
+        settings: stand_in::settings(settings).to_string(),
+        env: deck_constructs::profile::env(Some(&made.placed)),
+        _made: made,
+    }))
 }
 
 /// One session of one side, from its start to its last words.

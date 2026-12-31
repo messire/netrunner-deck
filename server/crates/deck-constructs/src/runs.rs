@@ -50,12 +50,14 @@ pub enum Sign<'a> {
     Heard,
     /// It has all it needs and works: from now on it may have done something.
     Working,
-    /// What it has at hand, by its own first word: known before it works.
+    /// What it has at hand (`profile::verdict`), by its own first word: known
+    /// before it works, and only of a harness of its own.
     Has(&'a serde_json::Value),
     /// `init` as it came, of any session: what is at hand and which of it the
     /// bot's own words name.
     Init(&'a serde_json::Value),
-    /// The name of a tool it called, or `skill/NAME`, `agent/NAME`, `mcp/NAME`.
+    /// What it called (`profile::used`): `Read`, or `skill/NAME`, `agent/NAME`,
+    /// `mcp/NAME`. Once for every call, names only.
     Used(&'a str),
     /// What it cost (`{ai, usd, in, out, ...}`), also when it ended on an error.
     Cost(&'a serde_json::Value),

@@ -226,6 +226,7 @@ would ask it 50 times a day (`ai_per_day`), up to 1440 if allowed, for a quiet c
 | `ignore_authors` | events of these authors are dropped: its own account, or it answers itself |
 | `authors` | contract 2: only events of these authors are taken |
 | `goal`, `accept`, `effects` | contract 2: what is true when it did its work, how one sees that, and what a whole Claude Code does outside, in words. Its sessions are told all three |
+| `work.agent.harness` | contract 2: [its own harness](#its-own-harness), the tools, Skills, servers and instructions a whole Claude Code gets, and nothing else of the user's. Only on a node whose `features` name `harness`; an older one refuses the bot |
 | `life`, `work.done` | contract 2: [how long it lives](#how-long-it-lives). Only on a node whose `features` name `life`; elsewhere it does not start |
 | `queue` | contract 2: [its events as tasks](#a-queue-of-tasks). Only on a node whose `features` name `queue`; elsewhere it does not start |
 | `state_format` | raise it when a version cannot read what the one before kept in `$BOT_DATA` or as its cursor |
@@ -365,6 +366,7 @@ before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **e
 * `workspace`: the folder it starts in, as a chat in BYPASS would: the user's settings, Skills, connectors and MCP
   servers. It does the whole work, so there is no `act`, and `check` and `verify` only with a [queue](#a-queue-of-tasks). It runs by `interval` or `cron` only.
 * `connectors`: names as `claude mcp list` has them. A round without one of them fails instead of finding nothing.
+* `harness`: only what the bot names of all that, [its own harness](#its-own-harness).
 * **No wall holds it.** Only ICE looks at its calls; what ICE would ask the user about is held for them (below).
   So the user allows it on the card, also on this node, before it is tried.
 * A trial runs nothing: it looks whether Claude Code starts there and has the Skill and the connectors.
@@ -379,6 +381,49 @@ before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **e
 * A round that was cut (a pause, `timeout_s`, a crash) may have done something. The next one is told so.
 * All a round started ends with it, also what made a session of its own. Work that takes longer goes to
   `deck-server work start`: that session is the bot's, and the user sees it.
+
+## Its own harness
+
+Without `harness`, a whole Claude Code reads what a chat there reads: every CLAUDE.md, rule, Skill, agent, server and the user's memory, in every session. With it
+the bot names what it needs and gets that (contract 2):
+
+```json
+"agent": { "prompt": "/review", "workspace": "/home/me/project", "connectors": ["claude.ai Slack"],
+  "harness": { "tools": ["Read", "Grep", "Bash", "Skill"], "needs": ["skill/review", "mcp/docs"], "instructions": ["CLAUDE.md"] } }
+```
+
+* `tools`: Claude Code's own. Left out: all of them; `[]`: none. A Skill needs the tool `Skill`, an agent the tool `Agent`.
+* `needs`: `skill/NAME`, `agent/NAME`, `command/NAME`, `mcp/NAME`, as this node has them for the user or the workspace's project (a git repository). Exact names; the
+  servers a Skill or agent lists in its `allowed-tools` or `tools` come along. Nothing of a plugin. The version of the bot keeps the names, not the contents.
+* `instructions`: files of the bot or, when it has none of that name, of the workspace; together 64 KB. They are given in full; `@` lines in them are not followed.
+* `connectors` stays as it is and is allowed besides. A server of the node may stand there too.
+* **What stays**: Deck's own instructions, ICE, the prompt with goal, accept and effects, and what the user's and the project's settings forbid (`deny`, and `ask` too, as nobody is
+  there to answer). Settings that cannot be read stop the start.
+* **What does not run**: the user's and the project's own hooks. When one looks at calls before they are made (`PreToolUse`), the user is asked once whether the bot may
+  go without it. `env`, `apiKeyHelper`, `sandbox` and plugins of these settings are not taken over either; the trial names them.
+* **What is asked**: a first harness or a narrower one asks for nothing. A wider one asks for each thing that is new, and leaving it out again for all the user has.
+
+**The start is refused, with the name**, when something asked for is not there or cannot connect, when a server, plugin, tool, Skill or agent is there that nobody asked for, when
+memory is in the context, and when Claude Code is older than 2.1.50. It never gets the whole environment instead.
+
+`construct check` says what is missing here. The trial starts Claude Code, compares its first word with what was asked, and `construct show` has it as `harness`:
+
+| | |
+|---|---|
+| `asked` | the field as it is |
+| `got` | tools, skills, agents, commands, servers, instructions with their size, `hooks_off` (events whose hooks do not run) |
+| `own` | Skills Claude Code brings itself; older versions have more of them |
+| `unverified` | what it does not tell: managed settings of the organisation, which instructions it read, servers still connecting, settings that were not taken over |
+| `changed` | things with another content than in the trial. The bot goes on; try it again when the change was meant |
+
+Every run has a folder for its kit, one for its settings and one for temporary files (`TMPDIR`), readable by the user alone. They go after the run, and after a crash when the server starts.
+Nothing of the user's is changed or moved, and the login is Claude Code's own.
+
+**It is no wall.** It says what is in the context and at hand. With `Bash` or `Read` the bot can still open any file the user can, also a CLAUDE.md it was not given, and Claude Code's
+own notes (`~/.claude.json`, logs) stay shared. What must not be read belongs into `deny`, or on another account. A connector of the claude.ai account cannot be named to Claude Code
+beforehand: the others of the account have their tools forbidden as far as Claude Code noted their names, and a new one stops the start until then.
+
+What it saves depends on what you have: compare the first request yourself with `tools/bot-context`; fewer bytes there are no promise of a cheaper bot.
 
 ## Two stages
 

@@ -212,9 +212,14 @@ impl Live {
 
     /// The names of all of Claude's skills, whoever may see them: to switch off.
     pub fn skills(&self, projects: &[Repo]) -> Vec<String> {
+        self.names(projects, "skill")
+    }
+
+    /// The same for any kind of thing.
+    pub fn names(&self, projects: &[Repo], kind: &str) -> Vec<String> {
         let all = self.items(projects);
-        let skills = all.iter().filter(|i| i.kind == "skill");
-        skills.map(|i| i.name.clone()).collect()
+        let of = all.iter().filter(|i| i.kind == kind);
+        of.map(|i| i.name.clone()).collect()
     }
 
     /// The index for one caller: the disk, and what the server hands in.

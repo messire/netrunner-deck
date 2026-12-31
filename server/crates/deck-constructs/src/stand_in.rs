@@ -16,6 +16,17 @@ pub const READS: [&str; 4] = ["Read", "Grep", "Glob", "Skill"];
 /// Wins over the user's and the project's settings.
 pub const SETTINGS: &str = r#"{"disableAllHooks":true,"disableSkillShellExecution":true}"#;
 
+/// The same upon a run's own settings: what the user forbids stays forbidden.
+/// Which servers there may be is said there of the real ones.
+pub fn settings(mut of_run: Value) -> Value {
+    let more: Value = serde_json::from_str(SETTINGS).unwrap_or_default();
+    if let (Some(all), Value::Object(more)) = (of_run.as_object_mut(), more) {
+        all.remove("allowedMcpServers");
+        all.extend(more);
+    }
+    of_run
+}
+
 /// By server, then by tool: what it answers. Several in a list: one after the
 /// other, and the last one again and again.
 pub type Answers = BTreeMap<String, Map<String, Value>>;
@@ -286,6 +297,13 @@ mod tests {
             "/kit/system.md"
         );
         assert!(!less.iter().any(|a| a == "--model" || a.contains("bypass")));
+        let run = json!({ "permissions": { "deny": ["Read(//x)"] }, "allowedMcpServers": [], "hooks": {} });
+        let safe = settings(run);
+        assert_eq!(safe["permissions"]["deny"], json!(["Read(//x)"]));
+        assert_eq!(
+            (&safe["disableAllHooks"], &safe["allowedMcpServers"]),
+            (&json!(true), &Value::Null)
+        );
         let config = mcp_config(&answers(), "/bin/ds", &["stand-in", "a.json"]);
         assert_eq!(
             config["mcpServers"]["docs"]["args"],

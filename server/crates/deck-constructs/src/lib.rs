@@ -23,6 +23,7 @@ pub mod mode;
 pub mod move_to;
 pub mod place;
 pub mod postmortem;
+pub mod profile;
 pub mod queue;
 pub mod ran;
 pub mod relay;

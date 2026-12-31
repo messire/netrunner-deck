@@ -73,6 +73,9 @@ struct Fake {
     asking: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
     /// And what it was told was found of what they said.
     proved: Mutex<Vec<confirm::Proof>>,
+    /// The user's settings have guards; and what a session says it has.
+    guards: AtomicBool,
+    has: Mutex<Option<Value>>,
 }
 
 fn of_model(model: Option<&str>) -> Value {
@@ -139,6 +142,9 @@ impl Host for Fake {
         }
     }
     fn look_in(&self, whole: &Whole, _: &AtomicBool) -> Result<String, AskError> {
+        if let Some(has) = &*self.has.lock().unwrap() {
+            (whole.on)(Sign::Has(has));
+        }
         Ok(format!("looked in {}", whole.folder))
     }
     fn children(&self, _: &str) -> Vec<Child> {
@@ -160,6 +166,9 @@ impl Host for Fake {
         if self.known.lock().unwrap().insert(ran.who.run.clone()) {
             self.over.lock().unwrap().push(ran);
         }
+    }
+    fn guards(&self, _: &Spec) -> bool {
+        self.guards.load(Ordering::Relaxed)
     }
     fn proved(&self, proof: confirm::Proof) {
         self.proved.lock().unwrap().push(proof);
@@ -1391,6 +1400,129 @@ fn a_whole_claude_waits_for_the_user_even_at_home_and_its_trial_runs_nothing() {
         .unwrap()
         .starts_with("looked in"));
     assert_eq!(n.asked(), 0);
+}
+
+/// The same with a harness of its own.
+fn with_harness(folder: &Path, tools: &[&str]) -> Value {
+    let mut v = whole(folder);
+    v["contract"] = json!(2);
+    v["work"]["agent"]["harness"] = json!({ "tools": tools });
+    v
+}
+
+#[test]
+fn a_harness_of_its_own_asks_only_for_what_it_adds_and_an_open_consent_stays_open() {
+    let n = node();
+    let id = n.made(with_harness(&n.dir, &["Read", "Bash"]));
+    let wants = |v: u32| -> Vec<String> {
+        let asks = n.get(&id)["asks"].clone();
+        let one = asks.as_array().unwrap().iter().find(|a| a["version"] == v);
+        one.map_or(Vec::new(), |a| {
+            serde_json::from_value(a["wants"].clone()).unwrap()
+        })
+    };
+    let update = |spec: Value| {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "update",
+            json!({ "id": id, "revision": revision, "spec": spec }),
+        )
+    };
+    assert_eq!(wants(1).len(), 3, "{:?}", wants(1));
+    // Narrower, and the user has not said yes to anything yet.
+    update(with_harness(&n.dir, &["Read"]));
+    let left = wants(2);
+    assert!(
+        left[0].starts_with("Claude Code with every tool"),
+        "{left:?}"
+    );
+    assert_eq!(left[1..], ["of its harness: tool/Read"]);
+    assert_eq!(
+        n.refused("trial", json!({ "id": id, "version": 2 })),
+        "needs_consent"
+    );
+    n.call("approve", json!({ "id": id, "version": 2 }));
+    n.settle(&id);
+    n.call("trial", json!({ "id": id, "version": 2, "apply": true }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["version"], 2);
+    // From here: less is free, more is one line, all of it is another one.
+    let mut spec = with_harness(&n.dir, &[]);
+    update(spec.clone());
+    assert!(wants(3).is_empty());
+    spec["work"]["agent"]["harness"] = json!({ "tools": ["Read", "Edit"] });
+    update(spec.clone());
+    assert_eq!(wants(4), ["of its harness: tool/Edit"]);
+    spec["work"]["agent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("harness");
+    update(spec);
+    assert_eq!(wants(5), ["everything of the user's harness"]);
+}
+
+#[test]
+fn the_users_own_guards_are_given_up_by_the_user_alone() {
+    let n = node();
+    let id = whole_started(&n);
+    n.host.guards.store(true, Ordering::Relaxed);
+    let update = |spec: Value| {
+        let revision = n.get(&id)["revision"].clone();
+        n.call(
+            "update",
+            json!({ "id": id, "revision": revision, "spec": spec }),
+        )
+    };
+    let asks = |v: Value| v["asks"].clone();
+    // One that keeps them asks for nothing; the first profile does.
+    let mut same = whole(&n.dir);
+    same["about"] = json!("Reviews");
+    assert_eq!(asks(update(same)), json!([]));
+    let own = asks(update(with_harness(&n.dir, &["Read"])));
+    let line = json!([crate::profile::NO_HOOKS]);
+    assert_eq!(own[0]["wants"], line);
+    let v = own[0]["version"].clone();
+    n.call("approve", json!({ "id": id, "version": v }));
+    n.settle(&id);
+    n.call("trial", json!({ "id": id, "version": v, "apply": true }));
+    n.settle(&id);
+    assert_eq!(n.get(&id)["version"], v);
+    assert_eq!(asks(update(with_harness(&n.dir, &[]))), json!([]));
+}
+
+#[test]
+fn what_a_bot_has_at_hand_is_shown_and_written_down_when_it_changes() {
+    let n = node();
+    let has = |hash: &str| json!({ "got": { "tools": ["Read"] }, "own": ["doctor"], "unverified": ["x"], "hashes": { "skill/review": hash } });
+    *n.host.has.lock().unwrap() = Some(has("a"));
+    let checked = n.call("check", json!({ "spec": with_harness(&n.dir, &["Read"]) }));
+    assert_eq!(checked["harness"]["asked"], json!({ "tools": ["Read"] }));
+    assert!(checked["harness"]["got"].is_null());
+    let id = n.made(with_harness(&n.dir, &["Read"]));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    let v = n.get(&id);
+    for shown in [&v["harness"], &v["trial"]["harness"]] {
+        assert_eq!(shown["got"], json!({ "tools": ["Read"] }), "{shown}");
+        assert_eq!(shown["own"], json!(["doctor"]));
+        assert_eq!(shown["changed"], json!([]));
+    }
+    // The Skill of that name is another one now: the bot goes on, and says so.
+    *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
+        (w.on)(Sign::Has(&has("b")));
+        Ok(SKIP.into())
+    }));
+    n.call("start", json!({ "id": id }));
+    n.after(0, &id);
+    assert_eq!(n.get(&id)["harness"]["changed"], json!(["skill/review"]));
+    let known = |n: &Node| n.e().read(&id, |b| b.state.harness.clone()).unwrap();
+    let before = known(&n);
+    let mut n = n;
+    n.restart();
+    assert_eq!(known(&n), before);
+    // A bot without one is shown without.
+    let plain = n.made(spec());
+    assert!(n.get(&plain)["harness"].is_null());
 }
 
 #[test]

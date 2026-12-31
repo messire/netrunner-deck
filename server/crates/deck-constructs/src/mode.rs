@@ -131,7 +131,7 @@ mod tests {
         let repo = json!({ "prompt": "/fix it", "workspace": dir, "connectors": ["docs"] });
         let whole = of(json!({ "check": check, "agent": repo }));
         let mut named = repo.clone();
-        named["harness"] = json!({ "tools": ["Read", "Bash"], "needs": ["skill/fix"] });
+        named["harness"] = json!({ "tools": ["Read", "Skill"], "needs": ["skill/fix"] });
         let limited = of(json!({ "check": check, "agent": named }));
         let all = [&rule, &text, &whole, &limited];
         assert_eq!(
@@ -156,7 +156,7 @@ mod tests {
                 "command/fix",
                 "connector/docs",
                 "tool/Read",
-                "tool/Bash",
+                "tool/Skill",
                 "skill/fix"
             ]
         );

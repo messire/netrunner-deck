@@ -188,6 +188,10 @@ pub struct Trial {
     pub wakes: Option<crate::wakes::Wakes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<crate::mode::Mode>,
+    /// Of a harness of its own: what was asked for and what was there, also
+    /// when that is why it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub harness: Option<Value>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<crate::wakes::Idle>,
     /// What the first stage said of the event it was tried with.
@@ -232,6 +236,9 @@ pub struct State {
     /// may have been written since that copy was made, so it is looked up first.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub look_first: bool,
+    /// What its last versions with a harness of their own had at hand.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub harness: crate::profile::Known,
 }
 
 impl State {

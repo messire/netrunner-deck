@@ -28,7 +28,8 @@ use crate::spec::{Harness, LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
 use crate::wakes::{self, Idle, Seen};
 use crate::{
-    backup, compare, confirm, diff, first, hold, life, load, migrate, place, postmortem, queue, used,
+    backup, compare, confirm, diff, first, hold, life, load, migrate, place, postmortem, profile,
+    queue, used,
 };
 
 /// A code for programs and a sentence for people.
@@ -176,6 +177,17 @@ pub trait Host: Send + Sync + 'static {
     fn look_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError>;
     fn run(&self, job: &Job, on_line: &mut dyn FnMut(&str)) -> Result<Outcome, String> {
         crate::run::run(job, on_line)
+    }
+    /// What the harness of its own in `spec` names and this node has not.
+    fn harness_lacks(&self, spec: &Spec) -> Vec<String> {
+        let _ = spec;
+        Vec::new()
+    }
+    /// Do the settings of the user or of the workspace look at calls before
+    /// they are made? With a harness of its own a bot runs without that.
+    fn guards(&self, spec: &Spec) -> bool {
+        let _ = spec;
+        false
     }
     /// Can this node hold a program to its permissions?
     fn support(&self) -> Result<&'static str, String> {
@@ -1572,6 +1584,24 @@ impl Engine {
         self.host.work_in(&whole, &p.stop)
     }
 
+    /// What a session of `version` has at hand, by its own word: written down
+    /// when it is not what is known.
+    fn has(&self, id: &str, version: u32, has: &Value, trial: bool) {
+        let new = self
+            .lock()
+            .get(id)
+            .and_then(|l| profile::heard(&l.bot.state.harness, version, has, trial));
+        if let Some(new) = new {
+            let _ = self.with(id, |l| l.bot.state.harness = new);
+        }
+    }
+
+    /// The user's own guards would not run in it: that is theirs to allow.
+    fn without_guards(&self, spec: &Spec) -> bool {
+        let own = spec.whole().is_some_and(|(a, _)| a.harness.is_some());
+        own && self.host.guards(spec)
+    }
+
     /// Why a session starts now, as far as its bot knows it.
     fn begins(&self, p: &Pass, task: Option<&str>) {
         let bots = self.lock();
@@ -1606,7 +1636,7 @@ impl Engine {
                 let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 ledger::hand_over(self, &p.who, p.spec.contract, text, &cost);
             }
-            Sign::Has(_) => {}
+            Sign::Has(has) => self.has(id, p.who.version, has, false),
             Sign::Init(init) => names().has(&p.spec, init),
             Sign::Used(name) => names().used(name),
             Sign::Heard => {
@@ -2431,7 +2461,10 @@ impl Engine {
             let secrets = engine.known_secrets();
             let run = run.map_err(|why| ledger::clean(&why, &secrets));
             let _ = engine.with(&id, |l| {
+                let seen = l.bot.state.harness.get(&version);
+                let harness = profile::shown(&p.spec, seen);
                 let t = &mut l.bot.state.trial;
+                t.harness = harness.clone();
                 match run {
                     Ok(mut done) => {
                         done.result = done.result.map(|r| ledger::clean(&r, &secrets));
@@ -2439,6 +2472,7 @@ impl Engine {
                             version,
                             state: "ok".into(),
                             at_ms: now,
+                            harness,
                             ..done
                         };
                         if !l.bot.state.tested.contains(&version) {
@@ -2484,7 +2518,12 @@ impl Engine {
         if w.done.is_some() {
             self.ask_done(p)?;
         }
-        if let Some(whole) = whole_of(p, &|_| {}) {
+        let on = |sign: Sign<'_>| {
+            if let Sign::Has(has) = sign {
+                self.has(&p.who.bot, p.who.version, has, true);
+            }
+        };
+        if let Some(whole) = whole_of(p, &on) {
             // It could write anywhere, so a trial only looks whether all is there.
             t.result = Some(self.host.look_in(&whole, &p.stop).map_err(|e| match e {
                 AskError::Later { reason, .. } | AskError::Failed(reason) => {
@@ -2702,7 +2741,7 @@ impl Engine {
                 problems.extend(place::no_life(&spec).map(str::to_string));
                 return Ok(json!({
                     "spec": spec, "problems": problems, "similar": self.similar(&spec, None), "unsaid": place::unsaid(&spec),
-                    "wakes": wakes::wakes(&spec), "mode": mode::mode(&spec),
+                    "wakes": wakes::wakes(&spec), "mode": mode::mode(&spec), "harness": profile::shown(&spec, None),
                 }));
             }
             "create" => return self.create(params, now),
@@ -3099,6 +3138,14 @@ impl Engine {
                 }
             }
         }
+        // Agreed to once, with the first profile; open there, open here.
+        let open = live.bot.state.asks.get(&old);
+        let open = open.is_some_and(|a| a.iter().any(|a| a == profile::NO_HOOKS));
+        let had = live.bot.spec.whole();
+        let had = had.is_some_and(|(a, _)| a.harness.is_some());
+        if (open || !had) && self.without_guards(&spec) {
+            asks.push(profile::NO_HOOKS.into());
+        }
         let free = asks.is_empty();
         if !free {
             live.bot.state.asks.insert(v, asks);
@@ -3129,6 +3176,7 @@ impl Engine {
         let own = place::request_key(&spec);
         let request = named.unwrap_or(&own);
         let parent = self.author(params)?.map(|r| r.owner());
+        let no_guards = self.without_guards(&spec);
         let mut existing = true;
         let id = {
             let mut bots = self.lock();
@@ -3201,6 +3249,9 @@ or give this one a name of its own when it is another duty",
                     } else {
                         spec.whole_rights(&files)
                     };
+                    if no_guards {
+                        asks.push(profile::NO_HOOKS.into());
+                    }
                     if by_bot && asks.is_empty() {
                         asks.push(MADE_BY_BOT.into());
                     }
@@ -3357,6 +3408,9 @@ or give this one a name of its own when it is another duty",
                 out.push(format!("{dir} is not on this node"));
             }
         }
+        if agent.is_some_and(|a| a.harness.is_some()) {
+            out.extend(self.host.harness_lacks(spec));
+        }
         if spec.work.agent.is_some() {
             if let Err(AskError::Failed(e)) = self.host.may_ask() {
                 out.push(e);
@@ -3470,6 +3524,9 @@ fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
     v["trial"] = json!(b.state.trial);
     v["wakes"] = json!(wakes::wakes(&b.spec));
     v["mode"] = json!(mode::mode(&b.spec));
+    if let Some(own) = profile::shown(&b.spec, b.state.harness.get(&b.meta.version)) {
+        v["harness"] = own;
+    }
     v["events"] = b
             .state
             .events
