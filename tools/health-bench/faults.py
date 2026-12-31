@@ -99,6 +99,37 @@ def finding(kind, name="", early=None, **with_):
     return Check(name or label + (" from the brief alone" if early else ""), of)
 
 
+def clear(event, is_it):
+    """Whether by the event's own peak `is_it` leads as #170 wants it: half of all listed and of what the cores gave, twice the next one."""
+    top = event.get("at_peak") or {}
+    by = sorted(((p.get("cpu_pm") or 0, is_it(p)) for p in top.get("list", [])), key=lambda x: -x[0])
+    if not by or not by[0][1]:
+        return False
+    given = max([f["value"] * os.cpu_count() for f in event["facts"] if f["col"] == "cpu_pm"] + [sum(v for v, _ in by)])
+    return by[0][0] * 2 >= given and by[0][0] >= 2 * (by[1][0] if len(by) > 1 else 0)
+
+
+class Names(Check):
+    """Who took a node's CPU. Not to be judged when something else on this machine was busy too: then Deck is right to name nobody."""
+
+    def __init__(self, kind, word):
+        super().__init__(f"it names the {kind} {word}", None)
+        self.is_it = lambda p: p.get("kind") == kind and word in (p.get("pane") or p.get("name") or "")
+
+    def judge(self, seen):
+        if not seen.desk or not seen.views:
+            self.of = lambda _: None
+            return super().judge(seen)
+        cpu = [f for _, f in reversed(seen.findings()) if (f["kind"], f["side"]) == ("cpu", "node")]
+        named = next((f for f in cpu if f.get("lead") and self.is_it(f["lead"])), None)
+        wrong = next((f for f in cpu if f.get("lead") and not self.is_it(f["lead"])), None)
+        if wrong or named:
+            return (FAIL, told(wrong)) if wrong else (PASS, told(named))
+        if cpu and not any(clear(e, self.is_it) for e in seen.events("cpu")):
+            return OPEN, "other work on this machine took much of the CPU: " + told(cpu[0])
+        return FAIL, told(cpu[0]) if cpu else None
+
+
 def never(name, test, desk=True):
     """In no view, not even in one."""
     return Check("never " + name, lambda seen: next((told(f) for _, f in seen.findings() if test(f)), None), desk, never=True)
@@ -430,10 +461,10 @@ CASES = [
     Case("rss", "a process holds 1 GiB, and nobody has to wait for memory",
          much_rss, [no_event("memory"), never("a lack of memory", lambda f: f["kind"] == "memory")], limits=ANY_MEMORY),
     Case("cpu_outside", "twice as many busy processes as cores, of no agent",
-         cpu_outside, [event("cpu", led_by_that_program=led_by("other", "hb-busy")), finding("cpu", side="node"), no_event("memory"), NO_SIDE],
+         cpu_outside, [event("cpu", led_by_that_program=led_by("other", "hb-busy")), finding("cpu", side="node"), Names("other", "hb-busy"), no_event("memory"), NO_SIDE],
          before=20, hold=50, after=25, alone=True),
     Case("cpu_agent", "the same, started by the host of an agent",
-         cpu_of_an_agent, [event("cpu", led_by_that_agent=led_by("agent", "bench10:p1000")), finding("cpu", side="node"), NO_SIDE],
+         cpu_of_an_agent, [event("cpu", led_by_that_agent=led_by("agent", "bench10:p1000")), finding("cpu", side="node"), Names("agent", "bench10:p1000"), NO_SIDE],
          before=20, hold=50, after=25, alone=True),
     Case("cpu_p4", "as cpu_outside, while P4 is blocked",
          lambda s: together(feed_is_deaf(s), cpu_outside(s)), [BLOCKED, finding("cpu", side="node", early=True), event("cpu"), NO_SIDE],

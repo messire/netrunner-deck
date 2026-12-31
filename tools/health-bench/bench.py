@@ -277,7 +277,7 @@ def verdicts(r):
                 mean, low, high = stats.mean_ci([of(b) - of(a) for a, b in pairs])
                 if what.startswith("link") and g["history"]:
                     continue  # (It is full either way: the difference says nothing.)
-                note = f"payload {stats.mean_ci([b['payload_bs'] for _, b in pairs])[0]:.0f} B/s" if what.startswith("link") else ""
+                note = f"payload {stats.mean_ci([b['payload_bs'] for _, b in pairs])[0]:.0f} B/s" if what.startswith("link") and not r["config"].get("desk") else ""
                 say("+ " + what, where, mean, low, high, limit, stats.judge(low, high, limit), note)
             for kind in ("page", "ping"):
                 a, b = [[f["calls"][kind]["ms"] for f in side] for side in zip(*pairs)]
@@ -339,7 +339,8 @@ def table(r):
     c = r["config"]
     out = [f"{c['cores']} cores, {c['mem_gib']} GiB, Linux {c['kernel']}; link {c['rate']:.0f} B/s each way, RTT {c['rtt']:.0f} ms, loss {c['loss']:.1%}; "
            f"{c['reps']} × {c['seconds']} s after {c['warm']} s, modes {'one by one' if c['one_by_one'] else 'at the same time, ' + str(c['at_once']) + ' servers at once'}; "
-           f"{c['turns']} turns/s of all agents; a page each {c['probe_ms']} ms, a ping each {c['ping_ms']} ms; server {c['build']}"]
+           f"{c['turns']} turns/s of all agents; a page each {c['probe_ms']} ms, a ping each {c['ping_ms']} ms; server {c['build']}"
+           f"{'; beats and reads by Deck itself' if c.get('desk') else ''}"]
     if c["fake"]:
         out.append("\n**Made up: `--fake`. No figure here says anything.**")
     for g in r["groups"]:
@@ -359,7 +360,7 @@ def table(r):
             lost = sum(f["calls"][k]["timeouts"] + f["calls"][k]["failed"] for f in these for k in f["calls"])
             out.append(f"| {mode} | {mean(lambda f: f['cpu_server']):.2f} + {mean(lambda f: f['cpu_bridge']):.2f} | {mean(lambda f: (f['rss_max_kib'] or 0) / KIB):.1f} | "
                        f"{mean(lambda f: f['link_bs']):.0f} ({num(most('link_peak_1s'))} / {num(most('link_peak_10s'))}) | "
-                       f"{mean(lambda f: f['payload_bs']):.0f} | {row[0]} | {row[1]} | {lost} |")
+                       f"{'not counted' if c.get('desk') else num(mean(lambda f: f['payload_bs']))} | {row[0]} | {row[1]} | {lost} |")
     out += ["\n### Against the limits of #170\n", "| | Where | Value | 95 % of it lies in | Limit | |", "|---|---|---|---|---|---|"]
     quiet = [v for v in r["verdicts"] if v["verdict"] == PASS and not v["value"] and not v["limit"]]
     for v in (v for v in r["verdicts"] if v not in quiet):
