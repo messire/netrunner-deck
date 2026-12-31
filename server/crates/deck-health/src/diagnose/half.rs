@@ -118,10 +118,14 @@ impl<'a> Told<'a> {
             let kind = Kind::Transport;
             let judged = past.judge(kind, link.header, row, given.limits, &[]);
             let known = judged.knows("rtt_us") || judged.level >= Some(Level::Over);
-            let fine = judged.level.filter(|_| known).map(|l| l < Level::Over);
             let at = link.at(row.at);
             let mut facts = judged.facts();
             facts.retain(|f| f.limit.is_some());
+            // (A lost packet now and then makes the answers uneven; that alone
+            // holds up no queue.)
+            let uneven = !facts.is_empty() && facts.iter().all(|f| f.col == "jitter_us");
+            let level = judged.level.filter(|_| known);
+            let fine = level.map(|l| l < Level::Over || uneven);
             told.ways.push(Way {
                 from: at.saturating_sub(row.span),
                 to: at,

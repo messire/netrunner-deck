@@ -434,6 +434,19 @@ fn a_server_that_began_anew_explains_a_lost_link() {
 }
 
 #[test]
+fn a_lost_packet_now_and_then_is_not_why_events_wait() {
+    let mut scene = Scene::new();
+    let wait: With = &[("q_oldest_ms", 20_000)];
+    for _ in 0..4 {
+        scene.go(15, wait, FINE, &[("jitter_us", 600_000)]);
+        scene.go(15, wait, FINE, FINE);
+    }
+    let found = scene.findings();
+    let kinds: Vec<_> = found.iter().map(|f| (f.kind, f.side)).collect();
+    assert_eq!(kinds, [(Queue, Node)]);
+}
+
+#[test]
 fn signs_without_a_clear_cause_are_all_only_possible() {
     // Slow, events wait, and no counter knows the route: no answer.
     let mut scene = Scene::new();
