@@ -82,8 +82,8 @@ pub enum From {
     Signal(Vec<String>),
     /// The server makes it go on.
     GoOn,
-    /// The run of a bot: `bot/<id>/<gig>`.
-    Bot(String),
+    /// The run `by` of a bot: `bot/<id>/<gig>`.
+    Bot { task: String, by: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,24 +126,27 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
     }
     .to_string();
     let inherited = |o: Option<&Origin>| match o {
-        Some(o) => (o.who.task.clone(), o.who.src.clone()),
-        None => (None, None),
+        Some(o) => (o.who.task.clone(), o.who.src.clone(), o.who.by.clone()),
+        None => (None, None, None),
     };
     // (A message that nobody's chain is known of has no task: naming it by its
     // own id would make a chain up.)
-    let (task, src) = match &p.from {
+    let (task, src, by) = match &p.from {
         From::Person(src) => {
             if src.as_deref() == Some("slack") {
                 stage = MESSAGES.into();
             }
-            (Some(p.msg.clone()), src.clone())
+            (Some(p.msg.clone()), src.clone(), None)
         }
-        From::Program => (Some(p.msg.clone()), None),
+        From::Program => (Some(p.msg.clone()), None, None),
         From::Agent(by) => inherited(by.as_deref().and_then(|s| facts.works_on(s))),
         From::Signal(of) => {
             let all: Vec<_> = of.iter().map(|s| inherited(facts.works_on(s))).collect();
-            let (tasks, srcs): (Vec<_>, Vec<_>) = all.into_iter().unzip();
-            (together(tasks, SHARED), together(srcs, "internal"))
+            // (Of several runs it is nobody's.)
+            let one = all.first().filter(|a| all.iter().all(|b| a.2 == b.2));
+            let by = one.and_then(|(.., by)| by.clone());
+            let (tasks, srcs) = all.into_iter().map(|(t, s, _)| (t, s)).unzip();
+            (together(tasks, SHARED), together(srcs, "internal"), by)
         }
         From::GoOn => {
             if let Some(o) = here {
@@ -151,7 +154,7 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
             }
             inherited(here)
         }
-        From::Bot(task) => (Some(task.clone()), Some("schedule".into())),
+        From::Bot { task, by } => (Some(task.clone()), Some("schedule".into()), by.clone()),
     };
     Origin {
         who: Who {
@@ -160,6 +163,7 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
             stage: Some(stage),
             cons: Some(p.cons),
             src,
+            by,
         },
         msg: p.msg,
         sess: p.sess,

@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 
+use crate::bots::Bots;
 use crate::figures::Usages;
 use crate::record::{Record, Who, CLAUDE};
 
@@ -99,6 +100,7 @@ pub struct Facts {
     imports: HashMap<String, Import>,
     /// By day.
     pub calls: BTreeMap<String, Vec<Record>>,
+    pub bots: Bots,
     pub bad: u64,
     /// The first message or process that was noted.
     began: Option<u64>,

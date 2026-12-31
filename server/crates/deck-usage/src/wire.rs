@@ -5,6 +5,7 @@
 //! * `deck.usage.report {edges}` → [`Report`]
 //! * `deck.usage.detail {from, to, where?, by, sort?, cursor?, limit?}` → [`Detail`]
 //! * `deck.usage.calls {from, to, where?, cursor?, limit?}` → [`Calls`]
+//! * `deck.usage.bot {from, to, bot}` → [`Bot`]
 //!
 //! Times are unix ms of the node's clock; those of a request are full quarters
 //! of an hour (every zone's midnight is). Money is in millionths of a USD.
@@ -12,6 +13,8 @@
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
+
+pub use crate::bots::{Out, Why};
 
 pub const VERSION: u32 = 1;
 /// The most columns a report has (Deck's days or weeks).
@@ -101,7 +104,8 @@ pub struct Slice {
 #[serde(deny_unknown_fields)]
 pub struct Group {
     pub key: String,
-    /// What the node calls it, where the key says nothing (an account).
+    /// What the node calls it, where the key says nothing (an account, a
+    /// bot).
     pub name: Option<String>,
     pub cell: Cell,
 }
@@ -328,6 +332,56 @@ pub struct Call {
     pub inc: Vec<String>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct BotAsk {
+    pub from: u64,
+    pub to: u64,
+    pub bot: String,
+}
+
+/// What a bot's spend was for. Money and tokens stand at the time of each
+/// call, a run where it began, a result where its run ended: a run over the
+/// border of the period may have cost here and be counted there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bot {
+    pub v: u32,
+    pub store_id: String,
+    pub now: u64,
+    pub header: Vec<String>,
+    pub bot: String,
+    pub name: Option<String>,
+    /// The cell of `construct/<bot>` in the report. `rows` and `untied` add
+    /// up to it in every column.
+    pub total: Cell,
+    /// Calls that name no run of this bot.
+    pub untied: Cell,
+    /// The largest first.
+    pub rows: Vec<BotRow>,
+    /// Checks that found nothing and asked no model; in no row.
+    pub looks: u64,
+    /// Since when this node notes how runs end; `null`: it never did.
+    pub since: Option<u64>,
+    /// Confirmed ones, each once however often it was tried.
+    pub results: u64,
+}
+
+/// The runs with the same reason and end, and all that they and what they
+/// opened spent in the period.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotRow {
+    /// `null`: not known.
+    pub why: Option<Why>,
+    /// It repeats work that had failed or was cut.
+    pub again: bool,
+    pub out: Out,
+    pub runs: u64,
+    /// Those of them that asked the model.
+    pub asked: u64,
+    pub cell: Cell,
+}
+
 /// The samples as a map of method to reply.
 pub type Samples = BTreeMap<String, serde_json::Value>;
 
@@ -374,5 +428,9 @@ mod tests {
         }
         let _: Detail = same("deck.usage.detail");
         let _: Calls = same("deck.usage.calls");
+        let b: Bot = same("deck.usage.bot");
+        let rows = b.rows.iter().map(|r| r.cell);
+        assert_eq!(b.header, HEADER);
+        assert_eq!(sum(rows.chain([b.untied])), sum([b.total].into_iter()));
     }
 }

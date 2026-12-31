@@ -1,3 +1,4 @@
+mod bots;
 mod screen;
 mod whose;
 
@@ -37,6 +38,12 @@ impl Names for NoNames {
     }
     fn session(&self, _: &str) -> (Option<String>, Option<String>) {
         (None, None)
+    }
+    fn construct(&self, _: &str) -> Option<String> {
+        None
+    }
+    fn bot_task(&self, _: &str, _: &str) -> Option<String> {
+        None
     }
 }
 
@@ -1114,11 +1121,14 @@ fn old_days_and_old_notes_go() {
             ..Default::default()
         };
         n.store.note(&[Line::Origin(o)], at).unwrap();
+        let look = crate::bots::Counter::new(1).look("bot-demo", at);
+        let look = crate::bots::Note::Looks(look);
+        n.store.note_bots(&[look], at).unwrap();
     }
     n.store.clean(now, limits).unwrap();
     assert_eq!(n.store.days(), ["2026-12-29"]);
-    let notes = std::fs::read_dir(n.dir.join("usage/runs")).unwrap().count();
-    assert_eq!(notes, 1);
+    let notes = |part| std::fs::read_dir(n.dir.join(part)).unwrap().count();
+    assert_eq!((notes("usage/runs"), notes("usage/bots")), (1, 1));
     // Read again from its beginning, an old transcript brings none back.
     n.store.add(&[record(old)], now, limits).unwrap();
     assert_eq!(n.store.days(), ["2026-12-29"]);
@@ -1412,7 +1422,10 @@ fn who_begins_what() {
         o("g", REVIEW, "worker", From::GoOn, false),
         is("c", "recheck", "desktop")
     );
-    let bot = From::Bot("bot/b/7".into());
+    let bot = From::Bot {
+        task: "bot/b/7".into(),
+        by: Some("b/r".into()),
+    };
     assert_eq!(
         o("h", SESS, "construct/b", bot, false),
         is("bot/b/7", "execution", "schedule")
