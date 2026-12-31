@@ -144,6 +144,17 @@ impl Bots {
         self.since
     }
 
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.all.keys().map(String::as_str)
+    }
+
+    /// When it first and last ran or looked, of all that is known.
+    pub(crate) fn span(&self, bot: &str) -> Option<(u64, u64)> {
+        let looks = self.all.get(bot)?.looks.values().map(|l| (l.at, l.at));
+        let all = self.runs(bot).map(|r| (r.at, r.end)).chain(looks);
+        all.reduce(|(a, b), (from, to)| (a.min(from), b.max(to)))
+    }
+
     pub(crate) fn run(&self, bot: &str, run: &str) -> Option<&Run> {
         self.all.get(bot)?.runs.get(run)
     }

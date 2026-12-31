@@ -3,7 +3,8 @@
 //! * `deck.usage.report {edges}`: the sums between those times;
 //! * `deck.usage.detail {from, to, where, by, sort?, cursor?, limit?}`;
 //! * `deck.usage.calls {from, to, where, cursor?, limit?}`;
-//! * `deck.usage.bot {from, to, bot}`: what a bot's spend was for.
+//! * `deck.usage.bot {from, to, bot}`: what a bot's spend was for;
+//! * `deck.usage.bots {from, to}`: the same of every bot at once.
 //!
 //! Replies are `deck_usage::wire`. One is answered at a time.
 //!
@@ -644,7 +645,7 @@ impl Node {
         let tasks = method == "detail" && params["by"] == "task";
         Node {
             bots: match method {
-                "report" | "bot" => engine.names(),
+                "report" | "bot" | "bots" => engine.names(),
                 _ => BTreeMap::new(),
             },
             tasks: if tasks {
@@ -699,7 +700,7 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
     ))?;
     let engine = crate::api::construct::engine();
     let node = engine.map_or_else(Node::default, |e| Node::of(e, method, &params));
-    let running = |bot: &str| -> Vec<Running> {
+    let running_of = |bot: &str| -> Vec<Running> {
         let all = engine.map_or_else(Vec::new, |e| e.goes_on_now(bot));
         let of = |g: deck_constructs::Goes| Running {
             run: g.run,
@@ -711,8 +712,15 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
         all.into_iter().map(of).collect()
     };
     let running = match (method, params["bot"].as_str()) {
-        ("bot", Some(bot)) => running(bot),
+        ("bot", Some(bot)) => running_of(bot),
         _ => Vec::new(),
+    };
+    let all_running: HashMap<String, Vec<Running>> = match method {
+        "bots" => (node.bots.keys())
+            .map(|bot| (bot.clone(), running_of(bot)))
+            .filter(|(_, runs)| !runs.is_empty())
+            .collect(),
+        _ => HashMap::new(),
     };
     let mut reports = lock(&u.reports);
     let (done, read) = mpsc::channel();
@@ -732,6 +740,10 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
         "bot" => {
             let ask = ask(params)?;
             reply(reports.bot(&u.store, &facts, &ask, &node, &running, now))
+        }
+        "bots" => {
+            let ask = ask(params)?;
+            reply(reports.bots(&u.store, &facts, &ask, &node, &all_running, now))
         }
         other => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     }

@@ -6,6 +6,7 @@
 //! * `deck.usage.detail {from, to, where?, by, sort?, cursor?, limit?}` → [`Detail`]
 //! * `deck.usage.calls {from, to, where?, cursor?, limit?}` → [`Calls`]
 //! * `deck.usage.bot {from, to, bot}` → [`Bot`]
+//! * `deck.usage.bots {from, to}` → [`Bots`]
 //!
 //! Times are unix ms of the node's clock; those of a request are full quarters
 //! of an hour (every zone's midnight is). Money is in millionths of a USD.
@@ -382,6 +383,46 @@ pub struct BotRow {
     pub cell: Cell,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct BotsAsk {
+    pub from: u64,
+    pub to: u64,
+}
+
+/// What the spend of each bot was for that ran, looked or cost anything in
+/// the period (#225).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Bots {
+    pub v: u32,
+    pub store_id: String,
+    pub now: u64,
+    pub header: Vec<String>,
+    /// [`Bot::since`].
+    pub since: Option<u64>,
+    /// The largest first.
+    pub bots: Vec<BotPart>,
+    /// So many that spent less did not fit into the reply.
+    pub more: u64,
+}
+
+/// One of them: every field that [`Bot`] has too is the same there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BotPart {
+    pub bot: String,
+    pub name: Option<String>,
+    pub total: Cell,
+    pub untied: Cell,
+    pub rows: Vec<BotRow>,
+    pub looks: u64,
+    pub results: u64,
+    /// Its first and its last run or look that this node knows of, whenever
+    /// that was; `null`: of none.
+    pub first: Option<u64>,
+    pub last: Option<u64>,
+}
+
 /// The samples as a map of method to reply.
 pub type Samples = BTreeMap<String, serde_json::Value>;
 
@@ -432,5 +473,11 @@ mod tests {
         let rows = b.rows.iter().map(|r| r.cell);
         assert_eq!(b.header, HEADER);
         assert_eq!(sum(rows.chain([b.untied])), sum([b.total].into_iter()));
+        let all: Bots = same("deck.usage.bots");
+        assert_eq!(all.header, HEADER);
+        for b in &all.bots {
+            let rows = b.rows.iter().map(|r| r.cell);
+            assert_eq!(sum(rows.chain([b.untied])), sum([b.total].into_iter()));
+        }
     }
 }
