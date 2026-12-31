@@ -113,11 +113,19 @@ struct Bot {
     looks: HashMap<String, Looks>,
 }
 
-/// All that was said, by bot.
+/// So many runs and quarters of looks are held, some 350 bytes each.
+const KEPT: usize = 100_000;
+
+/// All that was said, by bot. A line for each run that asked or did something:
+/// the oldest go when there are too many, and then `since` says so. (Those
+/// that go on are not here: their engine knows them.)
 #[derive(Debug, Default)]
 pub struct Bots {
     all: HashMap<String, Bot>,
     since: Option<u64>,
+    /// Older ones are not taken, whatever file they come from.
+    from: u64,
+    held: usize,
 }
 
 impl Bots {
@@ -125,18 +133,55 @@ impl Bots {
     pub fn take(&mut self, note: Note) {
         // (A run may have begun before anything was noted here.)
         let (Note::Run(Run { end: at, .. }) | Note::Looks(Looks { at, .. })) = &note;
+        if *at < self.from {
+            return;
+        }
         self.since = Some(self.since.map_or(*at, |s| s.min(*at)));
         match note {
             Note::Run(r) => {
                 let bot = self.all.entry(r.bot.clone()).or_default();
-                bot.runs.entry(r.run.clone()).or_insert(r);
+                bot.runs.entry(r.run.clone()).or_insert_with(|| {
+                    self.held += 1;
+                    r
+                });
             }
             Note::Looks(l) => {
                 let bot = self.all.entry(l.bot.clone()).or_default();
-                let old = bot.looks.entry(l.id.clone()).or_insert_with(|| l.clone());
+                let old = bot.looks.entry(l.id.clone()).or_insert_with(|| {
+                    self.held += 1;
+                    l.clone()
+                });
                 old.n = old.n.max(l.n);
             }
         }
+        if self.held > KEPT {
+            // Some more than one, or each new line would look for the oldest.
+            let runs = self.all.values().flat_map(|b| b.runs.values());
+            let looks = self.all.values().flat_map(|b| b.looks.values());
+            let times = runs.map(|r| r.end).chain(looks.map(|l| l.at));
+            let mut times: Vec<u64> = times.collect();
+            let (_, last, _) = times.select_nth_unstable(KEPT / 8);
+            let last = *last;
+            self.forget(last + 1);
+        }
+    }
+
+    /// Lets go of what was over before `at`: the files of it are deleted.
+    pub fn forget(&mut self, at: u64) {
+        self.from = self.from.max(at);
+        self.since = self.since.map(|s| s.max(at));
+        self.held = 0;
+        self.all.retain(|_, b| {
+            b.runs.retain(|_, r| r.end >= at);
+            b.looks.retain(|_, l| l.at >= at);
+            self.held += b.runs.len() + b.looks.len();
+            !b.runs.is_empty() || !b.looks.is_empty()
+        });
+    }
+
+    /// Was that run written down before? Its bot tells it again after a crash.
+    pub fn knows(&self, r: &Run) -> bool {
+        r.end < self.from || self.run(&r.bot, &r.run).is_some()
     }
 
     /// Since when anything is said of runs on this node.

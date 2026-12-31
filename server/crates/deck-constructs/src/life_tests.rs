@@ -1,5 +1,7 @@
 //! The end of a bot's life: with the clock and the programs of `engine_tests`.
 
+use std::io::ErrorKind;
+
 use super::*;
 use crate::store::{OnWrite, WROTE};
 
@@ -679,9 +681,36 @@ fn only_its_own_processes_go() {
     assert_eq!(lives, [true; 3]);
 }
 
+/// A trial puts its folder away while a snapshot is taken.
+#[test]
+fn a_folder_that_goes_while_it_is_copied_is_left_out() {
+    let at = home().at;
+    let (from, to) = (at.0.join("from"), at.0.join("to"));
+    let trial = from.join("trial");
+    std::fs::create_dir_all(&from).unwrap();
+    let ends = Arc::new(AtomicBool::new(false));
+    let stop = ends.clone();
+    let blinks = std::thread::spawn(move || {
+        while !stop.load(Ordering::Relaxed) {
+            let _ = std::fs::create_dir_all(&trial);
+            let _ = std::fs::remove_dir_all(&trial);
+        }
+    });
+    let all = std::panic::catch_unwind(|| (0..3000).for_each(|_| copy(&from, &to)));
+    ends.store(true, Ordering::Relaxed);
+    blinks.join().unwrap();
+    assert!(all.is_ok());
+}
+
 fn copy(from: &Path, to: &Path) {
+    let all = match std::fs::read_dir(from) {
+        // Listed a moment ago and gone, as a trial's folder is after it (on
+        // Windows it is refused while it goes).
+        Err(gone) if gone.kind() == ErrorKind::NotFound || !from.is_dir() => return,
+        all => all.unwrap(),
+    };
     std::fs::create_dir_all(to).unwrap();
-    for e in std::fs::read_dir(from).unwrap().flatten() {
+    for e in all.flatten() {
         let to = to.join(e.file_name());
         if e.path().is_dir() {
             copy(&e.path(), &to);

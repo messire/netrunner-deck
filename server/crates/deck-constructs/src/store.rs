@@ -357,6 +357,17 @@ impl<T: Default + Serialize + for<'a> Deserialize<'a>> Kept<T> {
             value,
         })
     }
+    /// Of a part no bot has to stand still for: unreadable, it begins anew.
+    pub fn load_or_new(path: PathBuf) -> Self {
+        Self::load(path.clone()).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            Kept {
+                path,
+                value: T::default(),
+                on_disk: String::new(),
+            }
+        })
+    }
     pub fn save(&mut self) -> Result<(), String> {
         let text = json(&self.value);
         if text != self.on_disk {

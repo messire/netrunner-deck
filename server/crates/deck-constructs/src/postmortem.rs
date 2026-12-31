@@ -368,7 +368,8 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
             ..Default::default()
         },
     };
-    let fare = Fare::new(Some(Why::Service));
+    let fare = Arc::new(Fare::new(Some(Why::Service)));
+    let _goes_on = engine.beside.begins(&run, now, &fare);
     let asker = crate::Asker {
         run: &run,
         checks: false,

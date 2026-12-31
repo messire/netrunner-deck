@@ -43,12 +43,17 @@ not the run: what follows it is `untied`. When the run is over the engine says o
 `usage/bots/<server>-<month>.jsonl` has two kinds of lines, with ids, times and numbers only; a server that does not know the folder does not look there:
 
 * `run`: `why` is `time` (its schedule, or the time a task wanted to be woken at), `event`, `answer` (it is told what the user answered) or `service` (a trial, a
-  postmortem); `again`: it repeats work that had failed or was cut. `out`, the worst of its events: `failed`, `stopped`, `refused` (a limit, before any call),
-  `waits`, `confirmed` (its program wrote it, or found it written), `said` (only Claude says so: a bot that is a whole Claude can have nothing better), `nothing`.
+  postmortem); `again`: it repeats work that had failed or was cut, also by a limit once the model had been asked. `out`, the worst of its events: `failed`,
+  `stopped`, `refused` (a limit, before any call), `waits`, `confirmed` (its program wrote it, or found it written), `said` (only Claude says so: a bot that is a whole Claude can have nothing better), `nothing`.
+  A bot keeps the last 20 runs it told for two days in its own `told.json`, written before its state, and tells them again at the next start: a server that goes
+  down in between loses neither cause nor end (of a postmortem it can: a bot that is gone has no such file). A run that is written down is not written again. The file moves with no bot and is in no copy.
 * `looks`: checks that found nothing and asked no model, counted by bot, quarter of an hour and life of the server. A kill loses the open quarter at most.
 
 `deck.usage.bot` sets the calls against these lines: its rows and `untied` together are the bot's cell in the report, in every field. A run without a line is
 `running` where the engine has it, else `unknown`; a call that names no run is `untied`, as all are from before this was kept: no time or number is used to guess.
+Trials and postmortems go on as `service` once they ask. A second server of the same node (another session of the same user) has an engine of its own, which this one
+does not ask: what goes on there is `unknown` here until it is over and in the store, which both read.
+A server holds the last 100,000 lines (some 35 MB) and none that is older than the files; when older ones went, `since` is the time from which on all are there.
 A result is a confirmed write, by a hash of its event, so a retry is the same result; the first line about a run stays. A call counts when it was made, a run when it
 began and a result when its run ended: a run over the border of a period can cost something in both and is one run in the first.
 

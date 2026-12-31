@@ -416,6 +416,8 @@ fn notes_of(u: &Usage, news: &News, looks: &mut Counter) -> Vec<Note> {
     };
     let mut notes = looks.over(now);
     match news {
+        // (Told again after a start: one line is enough.)
+        News::Ran(run) if lock(&u.facts).bots.knows(run) => {}
         News::Ran(run) => notes.push(Note::Run(run.clone())),
         News::Looked(bot, at) => {
             let known = Note::Looks(looks.look(bot, *at));
@@ -572,7 +574,10 @@ fn reads(u: &Usage, projects: &Path, asked: &mpsc::Receiver<Sender<()>>) {
             let today = now_ms() / DAY_MS;
             if cleaned != today {
                 cleaned = today;
-                if let Err(err) = u.store.clean(now_ms(), Limits::default()) {
+                let limits = Limits::default();
+                let oldest = now_ms().saturating_sub(limits.days * DAY_MS);
+                lock(&u.facts).bots.forget(oldest);
+                if let Err(err) = u.store.clean(now_ms(), limits) {
                     tracing::warn!(%err, "old usage could not be deleted");
                 }
             }
@@ -862,7 +867,7 @@ mod tests {
             News::Looked("bot-0a1b2c3d".into(), now),
             News::Looked("bot-0a1b2c3d".into(), now),
             News::Ran(run.clone()),
-            News::Ran(run),
+            News::Ran(run.clone()),
             News::Last(done),
         ] {
             told.send(one).unwrap();
@@ -876,6 +881,16 @@ mod tests {
         let next = Store::open(&dir, "s1").unwrap();
         next.refresh(&mut facts).unwrap();
         assert_eq!(said(&facts), is(2, 1));
+        // Its bot tells the run again after a crash: there is one line of it.
+        *lock(&u.facts) = facts;
+        let (told, news) = mpsc::channel();
+        told.send(News::Ran(run)).unwrap();
+        drop(told);
+        writes(&u, &news);
+        let files = std::fs::read_dir(dir.join("bots")).unwrap().flatten();
+        let lines = files.map(|f| std::fs::read_to_string(f.path()).unwrap());
+        let runs = lines.collect::<String>().matches("\"t\":\"run\"").count();
+        assert_eq!(runs, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

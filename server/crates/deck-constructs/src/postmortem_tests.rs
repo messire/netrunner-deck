@@ -1,4 +1,5 @@
 use super::*;
+use crate::engine::Host;
 use crate::ledger::tests::{whole, Node};
 
 fn why(n: &Node) -> String {
@@ -82,6 +83,36 @@ fn a_failed_bot_gets_one_when_the_node_is_quiet_and_never_a_second_for_the_same(
         .as_str()
         .unwrap()
         .contains("Postmortem:"));
+}
+
+#[test]
+fn while_it_is_written_it_goes_on_as_a_service() {
+    let n = Node::new();
+    let id = failed(&n);
+    n.host.now.fetch_add(20_000, Ordering::Relaxed);
+    n.e().tick(n.host.now_ms());
+    // Claude answers when this is let go.
+    let answers = n.host.answers.lock().unwrap();
+    for _ in 0..2 {
+        n.host.now.fetch_add(60_000, Ordering::Relaxed);
+        n.e().tick(n.host.now_ms());
+    }
+    for _ in 0..4000 {
+        if asked(&n) == 1 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let goes = n.e().goes_on_now(&id);
+    drop(answers);
+    let is: Vec<_> = goes.iter().map(|g| (g.why, g.asked)).collect();
+    assert_eq!(is, [(Some(Why::Service), true)]);
+    n.e().analyst.rest(Duration::from_secs(20));
+    assert_eq!(n.e().goes_on_now(&id), []);
+    assert_eq!(
+        n.host.over.lock().unwrap().last().unwrap().who.run,
+        goes[0].run
+    );
 }
 
 #[test]

@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ledger::{self, Ledger, Record};
-use crate::ran::{out_of, Fare, Goes, Out, Ran, Why};
+use crate::ran::{self, out_of, Fare, Goes, Out, Ran, Why};
 use crate::release::Target;
 use crate::run::{has_program, End, Job, Outcome};
 use crate::runs::{self, RunRef, Runs, Sign};
@@ -285,6 +285,8 @@ pub(crate) struct Live {
     pub(crate) holds: Kept<hold::State>,
     pub(crate) tasks: Kept<queue::State>,
     pub(crate) postmortem: Kept<postmortem::State>,
+    /// What the node was told of it, for the next start.
+    pub(crate) told: Kept<ran::Told>,
     /// It gets another version as soon as nothing of it runs (`migrate`).
     pub(crate) held_back: bool,
 }
@@ -301,13 +303,19 @@ impl Live {
             holds: Kept::load(dir.join(hold::FILE))?,
             tasks: Kept::load(dir.join(queue::FILE))?,
             postmortem: Kept::load(dir.join(postmortem::FILE))?,
+            told: Kept::load_or_new(dir.join(ran::FILE)),
             held_back: false,
         })
     }
     /// The state after its parts: what it says was done is in the other files
     /// by then. A session is over last of all: found open, with its last words
-    /// in the ledger, it is finished again (`Engine::finish`).
+    /// in the ledger, it is finished again (`Engine::finish`). What is told of
+    /// its runs is there first, or a crash in between would keep it for good;
+    /// but no bot stands still for it.
     pub(crate) fn save(&mut self) -> Result<(), String> {
+        if let Err(e) = self.told.save() {
+            eprintln!("{e}");
+        }
         self.life.save()?;
         self.holds.save()?;
         self.tasks.save()?;
@@ -370,6 +378,7 @@ pub struct Engine {
     /// The copies and the ledger's size; the looks back.
     pub(crate) keeper: backup::Keeper,
     pub(crate) analyst: postmortem::Analyst,
+    pub(crate) beside: ran::Beside,
     pub(crate) migrator: migrate::Migrator,
     /// Counts changes, so a client knows whether its picture is current.
     seq: AtomicU64,
@@ -533,6 +542,8 @@ pub(crate) struct Pass {
     stop: Arc<AtomicBool>,
     trial: bool,
     fare: Arc<Fare>,
+    /// Since when it runs, for `over`.
+    at_ms: u64,
 }
 
 impl Engine {
@@ -575,17 +586,24 @@ impl Engine {
                             eprintln!("{e}");
                         }
                     }
-                    if let Err(e) = live.sessions.save().and_then(|()| live.tasks.save()) {
-                        eprintln!("{name}: {e}");
-                    }
                     for open in left {
+                        // (How it ended is known, only the end of the session was not written.)
+                        if live.told.runs.get(&open.who.run).is_some() {
+                            continue;
+                        }
                         let fare = Fare::new(open.why);
                         fare.is_for(open.why, open.again);
                         fare.asks();
-                        fare.ends(Out::Stopped);
                         let ran = fare.over(&open.who, open.since_ms, now);
-                        ran.into_iter().for_each(|r| host.ran(r));
+                        ran.into_iter().for_each(|r| live.told.runs.keep(r));
                     }
+                    let told = live.told.save();
+                    let saved = live.sessions.save().and_then(|()| live.tasks.save());
+                    for e in told.err().into_iter().chain(saved.err()) {
+                        eprintln!("{name}: {e}");
+                    }
+                    // The node may have gone down before it wrote these down.
+                    live.told.runs.since(now).for_each(|r| host.ran(r.clone()));
                     bots.insert(name, live);
                 }
                 Ok(_) => {}
@@ -615,6 +633,7 @@ impl Engine {
             broken: Mutex::new(broken),
             keeper: Default::default(),
             analyst: Default::default(),
+            beside: Default::default(),
             migrator: Default::default(),
             down: Arc::default(),
             count: AtomicU64::new(0),
@@ -653,13 +672,13 @@ impl Engine {
                     .is_some_and(|r| r.run == open.who.run);
                 let spec = l.bot.spec_of(open.who.version).ok().filter(|_| !known)?;
                 let mut p = self.pass_of(&l.bot, spec, open.who.version, Arc::default());
-                p.who = open.who.clone();
+                (p.who, p.at_ms) = (open.who.clone(), open.since_ms);
                 p.fare.is_for(open.why, open.again);
                 Some(p)
             });
             if let Some(p) = pass {
                 self.whole(&p, open.who.task.as_deref());
-                self.over(&p, open.since_ms);
+                self.over(&p);
             }
             let _ = self.with(&id, |l| {
                 l.sessions.open.retain(|o| o.who.run != open.who.run)
@@ -1043,6 +1062,7 @@ impl Engine {
             live.bot.meta.version,
             stop.clone(),
         );
+        pass.at_ms = now;
         if let Does::Task(key) = &does {
             pass.who.task = Some(key.clone());
         }
@@ -1085,20 +1105,32 @@ impl Engine {
                 let _ = engine.with(&id, |l| {
                     l.bot.state.failed =
                         Some("the node hit an error of its own in this bot (see its log)".into());
+                    engine.tells(&mut l.told, &pass);
                 });
             }
             if why.is_some() {
-                engine.over(&pass, now);
+                engine.over(&pass);
             }
             engine.end(&pass.who);
         });
     }
 
-    /// Tells the node of a run that is over, once and whatever became of its bot.
-    fn over(&self, p: &Pass, at_ms: u64) {
-        if let Some(ran) = p.fare.over(&p.who, at_ms, self.host.now_ms()) {
-            self.host.ran(ran);
+    /// Notes with the bot's state what `over` tells of the run `p`, as far as
+    /// it is known: whatever is saved from now on, a crash does not take it
+    /// away. Not a look: there are too many, and they say nothing.
+    fn tells(&self, told: &mut ran::Told, p: &Pass) {
+        let ran = p.fare.over(&p.who, p.at_ms, self.host.now_ms());
+        if let Some(ran) = ran.filter(|r| !r.look) {
+            told.runs.keep(ran);
         }
+    }
+
+    /// Tells the node of a run that is over, once and whatever became of its bot.
+    fn over(&self, p: &Pass) {
+        let noted = |l: &Live| l.told.runs.get(&p.who.run).cloned();
+        let ran = self.lock().get(&p.who.bot).and_then(noted);
+        let ran = ran.or_else(|| p.fare.over(&p.who, p.at_ms, self.host.now_ms()));
+        ran.into_iter().for_each(|r| self.host.ran(r));
     }
 
     /// The runs of `bot` that go on.
@@ -1106,7 +1138,8 @@ impl Engine {
         let bots = self.lock();
         let runs = bots.get(bot).into_iter().flat_map(|l| l.runs.values());
         let all = runs.map(|r| r.fare.goes(&r.who, r.since_ms));
-        all.filter(|g| g.why.is_some()).collect()
+        let own = all.filter(|g| g.why.is_some());
+        own.chain(self.beside.goes(bot)).collect()
     }
 
     /// What the bots here are called, by id, also those that are gone.
@@ -1181,6 +1214,7 @@ impl Engine {
             stop,
             trial: false,
             fare: Arc::default(),
+            at_ms: self.host.now_ms(),
         }
     }
 
@@ -1461,8 +1495,8 @@ impl Engine {
         };
         let cut = l.sessions.told(task).is_some();
         match task.and_then(|key| l.tasks.tasks.get(key)) {
-            Some(t) if t.woken => p.fare.is_for(Some(Why::Time), cut || t.fails > 0),
-            Some(t) => p.fare.is_for(Some(Why::Event), cut || t.fails > 0),
+            Some(t) if t.woken => p.fare.is_for(Some(Why::Time), cut || t.cut || t.fails > 0),
+            Some(t) => p.fare.is_for(Some(Why::Event), cut || t.cut || t.fails > 0),
             None => {
                 let again = cut || l.bot.state.failures > 0;
                 p.fare.is_for(p.fare.why().0, again);
@@ -1568,6 +1602,7 @@ impl Engine {
                 started,
                 now,
                 worked: worked.load(Ordering::Relaxed),
+                asked: at_work,
                 stopped: p.stop.load(Ordering::Relaxed),
                 down: self.goes_down(),
                 noted: queue::noted(self, &p.who),
@@ -1577,10 +1612,9 @@ impl Engine {
                     l.bot.state.not_called(day);
                 }
                 let (mut run, of_task) = queue::over(self, l, &p.who, said, ended);
-                out = match of_task {
-                    Out::Refused if at_work => Out::Stopped,
-                    of_task => of_task,
-                };
+                out = of_task;
+                p.fare.ends(out);
+                self.tells(&mut l.told, p);
                 run.cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 self.keep_run(&mut l.bot, p, run);
             });
@@ -1610,6 +1644,8 @@ impl Engine {
             let stopped = p.stop.load(Ordering::Relaxed);
             hold::settle(self, l, &p.who, &mut said, stopped, now);
             out = out_of(&said, at_work, stopped);
+            p.fare.ends(out);
+            self.tells(&mut l.told, p);
             let mut run = RunRecord {
                 at_ms: started,
                 ms: now.saturating_sub(started),
@@ -1688,6 +1724,7 @@ impl Engine {
                     // Paused in the middle: not its fault, and nothing is lost.
                     if out.end == End::Stopped && told.error.is_none() {
                         p.fare.ends(Out::Stopped);
+                        self.tells(&mut l.told, p);
                         return false;
                     }
                     (told.whole_log(&out.log), reason, told)
@@ -1712,6 +1749,7 @@ impl Engine {
                     // The source said when: that is a limit, not a failure.
                     let limit = told.kind == "rate_limit";
                     p.fare.ends(if limit { Out::Waits } else { Out::Failed });
+                    self.tells(&mut l.told, p);
                     fail(bot, now, r, &told);
                     bot.state.failed.is_none()
                 }
@@ -1820,6 +1858,7 @@ impl Engine {
                             life::worked(l, &p.who, now);
                         }
                         l.bot.through(&key);
+                        self.tells(&mut l.told, p);
                     });
                 }
                 Fate::Waits(reason, until) => {
@@ -1840,6 +1879,7 @@ impl Engine {
             let (why, until) = waits.unzip();
             l.bot.state.waiting = why;
             l.bot.state.rest_until_ms = until.unwrap_or(0);
+            self.tells(&mut l.told, p);
             if !run.notes.is_empty() || run.ai > 0 {
                 run.ms = now.saturating_sub(started);
                 self.keep_run(&mut l.bot, p, run);
@@ -2021,6 +2061,7 @@ impl Engine {
                 if !look {
                     e.due_ms = NEVER;
                 }
+                p.fare.ends(Out::Failed);
                 self.keep(p, &e);
                 Fate::Failed(format!("{why}: it is not known whether it was written"))
             }
@@ -2036,6 +2077,7 @@ impl Engine {
 
     fn keep(&self, p: &Pass, e: &Event) -> bool {
         self.with(&p.who.bot, |l| {
+            self.tells(&mut l.told, p);
             l.bot.event(&e.key).map(|slot| *slot = e.clone()).is_some()
         })
         .unwrap_or(false)
@@ -2058,10 +2100,12 @@ impl Engine {
         if let Some(s) = after_s {
             // The source said when: that is a limit, not a failure.
             e.due_ms = now + s.min(86400) * 1000;
+            p.fare.ends(Out::Waits);
             self.keep(p, &e);
             return Fate::Waits(why, e.due_ms);
         }
         put_off(&mut e, &p.spec, why.clone(), now);
+        p.fare.ends(Out::Failed);
         self.keep(p, &e);
         Fate::Failed(why)
     }
@@ -2077,6 +2121,7 @@ impl Engine {
         } else {
             self.host.now_ms() + p.spec.retry.pause_ms(e.attempts)
         };
+        p.fare.ends(Out::Failed);
         self.keep(p, &e);
         Fate::Failed(why.to_string())
     }
@@ -2192,6 +2237,7 @@ impl Engine {
         self.touched();
         let (engine, id) = (self.clone(), id.to_string());
         std::thread::spawn(move || {
+            let _goes_on = engine.beside.begins(&p.who, now, &p.fare);
             let _ = std::fs::remove_dir_all(&p.data);
             let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 std::fs::create_dir_all(&p.data)
@@ -2206,7 +2252,8 @@ impl Engine {
                     Err(_) if p.stop.load(Ordering::Relaxed) => Out::Stopped,
                     Err(_) => Out::Failed,
                 });
-                engine.over(&p, now);
+                let _ = engine.with(&id, |l| engine.tells(&mut l.told, &p));
+                engine.over(&p);
             }
             let secrets = engine.known_secrets();
             let run = run.map_err(|why| ledger::clean(&why, &secrets));
@@ -2286,6 +2333,7 @@ impl Engine {
                 data: p.data.clone(),
                 trial: true,
                 fare: p.fare.clone(),
+                at_ms: p.at_ms,
             };
             let now = self.host.now_ms();
             let (out, told) =

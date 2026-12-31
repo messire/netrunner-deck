@@ -178,6 +178,9 @@ pub(crate) struct Task {
     pub tried: Vec<Tried>,
     /// Failures since the last new fact.
     pub fails: u32,
+    /// Its last session asked the model and was cut, by a limit or a pause.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     /// New facts so far: an answer, other data, a word of the user's.
     pub facts: u32,
     /// The last way is used up: the next session has to name another.
@@ -1054,6 +1057,8 @@ pub(crate) struct Ended {
     pub now: u64,
     /// It may have done something: it got as far as its first tool.
     pub worked: bool,
+    /// The model had begun to answer, also when no tool was reached.
+    pub asked: bool,
     /// By the engine, a pause or the end of the server.
     pub stopped: bool,
     pub down: bool,
@@ -1095,7 +1100,11 @@ pub(crate) fn over(
         // Cancelled meanwhile: whatever it said, nobody waits for it.
         live.sessions.told_and_done(Some(&key));
         run.notes.push(format!("{key}: cancelled"));
-        return (run, out_of(&said, e.worked, stopped));
+        return (run, out_of(&said, e.asked, stopped));
+    }
+    if let Some(t) = live.tasks.tasks.get_mut(&key) {
+        // (Refused before it asked, it changes nothing of what was before.)
+        t.cut = said.is_err() && (e.asked || t.cut);
     }
     match &said {
         Ok(_) => live.sessions.told_and_done(Some(&key)),
@@ -1111,7 +1120,7 @@ pub(crate) fn over(
         Err(_) => {}
     }
     hold::settle(engine, live, who, &mut said, e.stopped, now);
-    let out = out_of(&said, e.worked, stopped);
+    let out = out_of(&said, e.asked, stopped);
     let again = if e.worked {
         At::Interrupted
     } else {
