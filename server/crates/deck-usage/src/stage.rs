@@ -16,7 +16,7 @@ pub const MAIN: &str = "main";
 /// A message that is about several tasks.
 pub const SHARED: &str = "shared";
 
-/// Subagents whose name says that they review.
+/// Subagents whose name says that they review, a plugin's (`kit:name`) too.
 const REVIEWERS: &[&str] = &[
     "code-reviewer",
     "code-quality-reviewer",
@@ -54,7 +54,8 @@ pub fn of_call(turn: Option<&str>, cons: Option<&str>, agent: Option<&str>) -> O
         // The words of a MAIN are coordination; what it hands to its own
         // subagents is not.
         Some(a) if turn == COORDINATION || turn == EXECUTION => {
-            if REVIEWERS.contains(&a) {
+            let name = a.rsplit(':').next().unwrap_or(a);
+            if REVIEWERS.contains(&name) {
                 REVIEW
             } else if WORKERS.contains(&a) {
                 EXECUTION
@@ -85,6 +86,7 @@ pub enum From {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Passed {
     pub msg: String,
+    /// Empty: its host has yet to say which.
     pub sess: String,
     pub at: u64,
     pub cons: String,

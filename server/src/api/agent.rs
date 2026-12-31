@@ -1620,7 +1620,8 @@ fn origin_of(
     let id = id.get_or_insert_with(crate::agent_host::new_session_id);
     Some(Passed {
         msg: id.clone(),
-        sess: agent.tracker.session_id.clone()?,
+        // (Not known before the host's first event: the message counts all the same.)
+        sess: agent.tracker.session_id.clone().unwrap_or_default(),
         at: now_ms(),
         cons: cons_of(pane_id, agent.started_by.as_deref()),
         from,

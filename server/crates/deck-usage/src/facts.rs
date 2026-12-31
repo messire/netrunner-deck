@@ -120,7 +120,11 @@ impl Facts {
         match line {
             Line::Call(r) => self.calls.entry(crate::day_of(r.at)).or_default().push(*r),
             Line::Origin(o) => {
-                put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
+                // (Of one whose conversation was not known yet only its id
+                // tells what it began.)
+                if !o.sess.is_empty() {
+                    put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
+                }
                 self.origins.entry(o.msg.clone()).or_insert(o);
             }
             Line::Proc(p) => {
