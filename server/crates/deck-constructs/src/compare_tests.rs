@@ -38,9 +38,10 @@ fn seen(n: &Node, more: &'static [&'static str]) -> String {
 
 fn over(n: &Node, id: &str) -> Value {
     for _ in 0..4000 {
-        let v = n.call("advise", json!({ "id": id }));
         let last = n.e().read_live(id, |l| l.compare.last.clone()).unwrap();
         if last.as_ref().is_some_and(|r| r.state != "running") {
+            // Asked after the end was seen: asked before it, it could still say "running".
+            let v = n.call("advise", json!({ "id": id }));
             return if v["comparison"].is_null() {
                 json!(last)
             } else {
@@ -383,7 +384,7 @@ fn a_no_is_kept_until_the_advice_is_another() {
     assert_eq!(n.call("advise", json!({ "id": id }))["declined"], true);
     n.e()
         .with(&id, |l| {
-            drop(l.used.names.insert("Grep".into(), Default::default()))
+            l.used.names.insert("Grep".into(), Default::default());
         })
         .unwrap();
     assert_eq!(n.call("advise", json!({ "id": id }))["declined"], false);
