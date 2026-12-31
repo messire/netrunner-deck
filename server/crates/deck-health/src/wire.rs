@@ -16,11 +16,8 @@ pub const MACHINE: &[&str] = &[
     // Of all cores.
     "cpu_pm",
     "iowait_pm",
-    "cores",
     "load_c",
-    "mem_total_mib",
     "mem_avail_mib",
-    "swap_total_mib",
     "swap_used_mib",
     "swap_in_bs",
     "swap_out_bs",
@@ -30,7 +27,6 @@ pub const MACHINE: &[&str] = &[
     "psi_cpu_pm",
     // Of the disk with the server's (Deck's) own files.
     "disk_free_mib",
-    "disk_total_mib",
     // Of the busiest disk: mean time of an operation, those waiting.
     "disk_lat_us",
     "disk_queue_c",
@@ -44,6 +40,9 @@ pub const MACHINE: &[&str] = &[
     "net_err",
     "net_drop",
 ];
+
+/// Figures that hardly change; told beside the rows ([`About::fixed`]).
+pub const FIXED: &[&str] = &["cores", "mem_total_mib", "swap_total_mib", "disk_total_mib"];
 
 /// Of the measuring process itself, on both ends. CPU of one core.
 pub const SELF: &[&str] = &["own_cpu_pm", "own_rss_kib", "own_threads", "own_wr_bs"];
@@ -75,6 +74,7 @@ pub const SERVER_OWN: &[&str] = &[
 /// What only Deck's own computer has.
 pub const DESK_OWN: &[&str] = &[
     // How late the window's timer was, at worst, and its frames' worst.
+    // `null` while the window is hidden: its timers are slowed down then.
     "ui_lag_ms",
     "ui_paint_ms",
 ];
@@ -102,6 +102,10 @@ pub const LINK: &[&str] = &[
     "tx_bs",
     "calls_open",
     "calls_oldest_ms",
+    // Of the interface here the route to that server leaves by, since the
+    // last row; `null` when it is not known.
+    "net_err",
+    "net_drop",
     // What the last brief said ([`Brief`]).
     "b_age_ms",
     "b_cpu_pm",
@@ -220,9 +224,12 @@ pub struct Top {
 pub enum Part {
     // Deck's.
     Slot,
+    Dial,
     Send,
     Serve,
     Out,
+    /// Both ends' waiting for the other to confirm: transport, like `Rest`.
+    Credit,
     Rest,
     Parse,
     /// From the start until the reply was read.
@@ -259,6 +266,18 @@ pub enum Group {
     /// `deck.health.*` but the pulse.
     Health,
     Other,
+}
+
+/// What waits in one outbox of a bridge, of one priority.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Queue {
+    pub prio: u8,
+    /// Channels with something to send, and their bytes.
+    pub n: u32,
+    pub bytes: u64,
+    pub oldest_ms: u64,
+    pub in_bs: Cell,
+    pub out_bs: Cell,
 }
 
 /// One part of the calls of one group in some time.
@@ -382,7 +401,8 @@ pub struct Brief {
     pub cpu_pm: Cell,
     pub mem_avail_pm: Cell,
     pub psi_mem_pm: Cell,
-    /// Of the route's interface, in the last `span_ms`.
+    /// Of the route's interface, in the last `span_ms` (the time of the last
+    /// rows, 15 s of them, not of one).
     pub net_err: Cell,
     pub net_drop: Cell,
     pub span_ms: Cell,
@@ -405,12 +425,31 @@ pub struct Ask {
     /// ms; 0: rows as measured. Else [`Agg`]s of a multiple of a minute.
     #[serde(default)]
     pub step: u64,
+    /// The columns wanted; empty: all. The rows then have these, in this order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub cols: Vec<String>,
+    /// [`About::hash`] and [`Top::at`] the asker has already.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub have: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub top_at: Option<u64>,
     /// Bytes of the reply, at most [`PAGE_MAX`].
     #[serde(default)]
     pub max: usize,
 }
 
 pub const PAGE_MAX: usize = 16 * 1024;
+
+/// What seldom changes.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct About {
+    pub hash: String,
+    /// All columns the server has.
+    pub header: Vec<String>,
+    pub caps: Caps,
+    /// [`FIXED`]; one that is not known is left out.
+    pub fixed: BTreeMap<String, i64>,
+}
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Page {
@@ -424,8 +463,9 @@ pub struct Page {
     pub every_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail_until: Option<u64>,
-    pub header: Vec<String>,
-    pub caps: Caps,
+    /// When the asker does not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<About>,
     /// Which run the rows are of, when `step` is 0: a page has one run only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub of: Option<String>,
@@ -436,7 +476,7 @@ pub struct Page {
     /// Those that touch the time asked for, or changed since `after`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub events: Vec<Event>,
-    /// The newest, with the newest page only.
+    /// The newest, with the newest page only and when it is newer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<Top>,
     /// Server's durations of the last minute, with the newest page only.
@@ -465,7 +505,7 @@ mod tests {
 
     #[test]
     fn no_name_stands_twice_in_a_header() {
-        for header in [node_header(), desk_header(), LINK.to_vec()] {
+        for header in [node_header(), desk_header(), LINK.to_vec(), FIXED.to_vec()] {
             let mut names = header.clone();
             names.sort_unstable();
             names.dedup();

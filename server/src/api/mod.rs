@@ -23,6 +23,7 @@ mod status;
 mod subscriptions;
 pub(crate) mod task;
 pub(crate) mod transcript;
+pub(crate) mod health;
 pub(crate) mod usage;
 mod wait;
 

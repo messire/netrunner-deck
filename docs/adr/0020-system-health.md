@@ -36,26 +36,33 @@ process that has them: it is shown as such, and high RSS alone is no lack of mem
 ### Processes
 
 The roots are known by what the server started, never by a command line: its own process, and for each headless pane the pid of its host. A tree is the root and its
-descendants; a root inside another tree starts its own. So a process is in one tree or in `other`. A process is `(pid, start time)`: a pid used again is
+descendants; a root inside another tree starts its own. (The host's pid is in its epoch; it counts only when that process began before the epoch.) So a process is in one tree or in `other`. A process is `(pid, start time)`: a pid used again is
 another process without a base. Of processes outside only the file name of the program is told, never arguments or a path. Traffic of the network is the
 machine's; no process is said to have made it.
 
+An agent is `active` while a turn runs, `waiting` with an open request (HOLD), and `stalled` only when a turn runs, its host is linked, no request, tool or
+sub-agent is open, and nothing came from it for 3 minutes. A long tool is no stall.
+
 ### A call taken apart
 
-    slot | send | [ request ... bridge: reply ready ] | out | rest | parse
+    slot | dial | send | [ request ... bridge: reply ready ] | out | rest | parse
 
 | Part | Measured by | What |
 |---|---|---|
 | `slot` | Deck | waited for a place among the calls of its priority |
-| `send` | Deck | from handing over the request to its last byte leaving Deck's outbox |
-| `serve` | bridge there | from the whole request being there to the socket's end of reply |
-| `out` | bridge there | from then until the last byte left the bridge's outbox: other channels before it, and waiting for credit |
-| `rest` | Deck, reckoned | whole time less the four above: the way there and back and what nobody measured. **Never called a direction** |
+| `dial` | Deck | waited for the lane to come up |
+| `send` | Deck | from handing over the request to its last byte leaving Deck's outbox, less `credit` |
+| `serve` | bridge there | from the whole request being there to the last byte the socket gave |
+| `out` | bridge there | from then until the last byte left the bridge's outbox, behind other channels, less `credit` |
+| `credit` | both | bytes were there and no channel could send, as the other side had not confirmed enough: that is a round trip, so it counts as transport |
+| `rest` | Deck, reckoned | whole time less all of the above: the way there and back and what nobody measured. **Never called a direction** |
 | `parse` | Deck | reading the reply |
 
-`serve` and `out` come with the channel's own closing frame: `{"c":N,"close":true,"t":[serve_us,out_us,queued_bytes,oldest_ms]}`. The channel's number is the
-correlation; it is forgotten with the channel. An older bridge sends no `t`: that call has no parts (`unsplit`), only its whole time. Only durations travel, so the clocks of the two need
-not agree. The parts of each call are taken from each other before any percentile is made.
+`serve`, `out` and `credit` come with the channel's own closing frame: `{"c":N,"close":true,"t":[serve_us,out_us,credit_us,queued_bytes,oldest_ms]}`, made when the last
+byte is cut (`flow.rs`). The channel's number is the correlation. Deck has the reply at its line's end, before that frame: the call returns and its slot is free at once, and the
+link keeps `number → what Deck measured` until `t` comes, at most 2 s and 256 of them, and sends its own `close` only then (`deck:machine`, streams and cancelled calls: at once, as before). An
+older bridge sends no `t`: that call has no parts (`unsplit`), only its whole time. Only durations travel, so the clocks of the two need not agree. The parts of each call are taken from each
+other before any percentile is made. `rest` and `credit` together are "transport".
 
 Inside `serve` the server keeps its own: `wait` (accepted until handled, and the queue of the app thread), `run`, `write`, per group of methods. These are not tied to one
 call of Deck's; the handler rule uses them.
@@ -64,20 +71,29 @@ Durations go into histograms with four buckets per octave from 64 us to 134 s (`
 minute, part and **group** of methods (a fixed list, `group_of`). A call without an answer counts when it times out or is cancelled, and while it is open as
 `open_oldest_ms`. A percentile is always given with its number of calls, and none is given for fewer than 5.
 
+**Queues.** `flow.rs` counts for each side and priority: waiting pieces and bytes, the age of the oldest, bytes in and out. The server has no queue of events per client on the node
+stream (ADR 0017): there `q_oldest_ms` is the age of the oldest record a client has yet to get while its connection takes nothing, `q_merged` the records replaced before they went.
+No second queue is made for measuring.
+
 ### History
 
-In memory: the last 15 minutes as measured. On disk (`health/` beside `usage/`; Deck: in its data folder): the same 15 minutes, and minutes for 24 hours and quarters of an hour for 7
-days, each as `[min, max, mean, n]` per column, with the histograms of that time. A step in between is added up when it is read. At most 32 MB. One thread
-measures; another one writes, once a minute, through a queue of bounded length: when the disk hangs, measuring goes on and what could not be written is a gap. A last line that is broken is
+In memory: the last 15 minutes as measured. On disk (`health/` beside `usage/`; Deck: in its data folder): minutes for 24 hours and quarters of an hour for 7 days, each as `[min, max, mean, n]` per column, with the histograms of that time. A step in between is added up when it is read. At most 32 MB. Rows as measured are too many for the budget (3.5 MiB a day): they go to disk at an orderly stop and,
+for the two minutes before, when an event begins. So after a kill the last 15 minutes have only their minutes, and up to 5 of those are missing: a gap. One thread
+measures; another one writes, every 5 minutes, through a queue of bounded length: when the disk hangs, measuring goes on and what could not be written is a gap. A last line that is broken is
 left out. A full disk stops the writing, not the server.
 
 ### On the way to Deck
 
-* **The brief**, P0: `deck.health.pulse {iface?}` every 15 s for each connected node over `talk` → `{b:[…]}`, at most 96 bytes, made of the last finished sample: nothing waits
-  for a measurement. It is what gives round trip, jitter and missed beats, and what is known while the rest is stuck.
-* **Everything else is P4**, only while the screen is open: `deck.health.read {series?, run?, after?, from?, to?, step, max}`. By cursor (`run`, `seq`), so only
-  what is missing is fetched; pages of at most 16 KB; cancelled when the screen closes. The server gives all clients together 1 KiB/s with 48 KiB at once (detail: 5
-  KiB/s); a reply above that is `{wait_ms}`.
+* **The brief**, P0: `deck.health.pulse {iface?}` every 15 s for each connected node over `talk`, one at a time, only when that lane is up already, and nobody's act (it
+  dials nothing and shortens no pause) → `{b:[…]}`, at most 96 bytes, made of the last finished sample in the thread of the connection: nothing waits for a measurement. Its losses
+  and errors cover the last 15 s, so none falls between two briefs. It is what gives round trip (without `serve`), jitter and missed beats, and what is known while the rest is
+  stuck. A server without it is sent `ping` in its place: the same without a brief.
+* **The route's interface.** Only the bridge knows which address of the node Deck came to (`SSH_CONNECTION`): its hello says so (`"local"`), Deck hands it on in the pulse, and the
+  server finds the interface that has it. Deck finds its own by the address its route to the host leaves from. Not found: no side is ever named.
+* **Everything else is P4**, with a slot of its own (git may hold the other for minutes), only while the screen is open: `deck.health.read {run?, after?, from?, to?, step, cols?,
+  have?, max}`. By cursor (`run`, `seq`), so only what is missing is fetched; pages of at most 16 KB; cancelled when the screen closes. What seldom changes (header, caps, fixed figures) comes only
+  when its hash is not `have`, the top only when it is newer. A view has at most 120 points and asks for the columns it draws. The server gives all clients together 1 KiB/s with
+  48 KiB at once (detail: 5 KiB/s); a reply above that is `{wait_ms}`.
 * A server that does not know `deck.health.*` is asked once per connection. Its usage stays available.
 
 ### Diagnosis

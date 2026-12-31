@@ -4,7 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::wire::{Caps, Event, Group, Kind, Part, Top};
+use std::collections::BTreeMap;
+
+use crate::wire::{Caps, Event, Group, Kind, Part, Queue, Top};
 
 /// Where on the way a call loses time, in this order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +144,8 @@ pub struct Cover {
     /// Data of the period are still on their way.
     pub loading: bool,
     pub caps: Caps,
+    /// `cores`, `mem_total_mib`, …
+    pub fixed: BTreeMap<String, i64>,
 }
 
 /// What the node can tell.
@@ -175,6 +179,8 @@ pub struct View {
     pub findings: Vec<Finding>,
     pub lines: Vec<Line>,
     pub calls: Vec<CallsShown>,
+    /// Deck's outboxes to that machine now, by priority.
+    pub queues: Vec<Queue>,
     pub events: Vec<EventShown>,
     /// The newest of each side.
     pub top_node: Option<Top>,

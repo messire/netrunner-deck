@@ -52,6 +52,7 @@ const PACKAGES = [
   [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
   [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
   [/^server\/crates\/deck-usage\//, ["deck-usage", "deck-work", "server"]],
+  [/^server\/crates\/deck-health\//, ["deck-health", "deck-work", "tauri", "server", "bench"]],
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
@@ -61,6 +62,7 @@ const PACKAGES = [
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
   [/^src\/fixtures\/constructs-rpc\.json$/, ["deck-constructs"]],
   [/^src\/fixtures\/usage-rpc\.json$/, ["deck-usage"]],
+  [/^src\/fixtures\/health-view\.json$/, ["deck-health"]],
   [/^tools\/bots-acceptance\/bots\.json$/, ["deck-constructs"]],
 ];
 export const packagesOf = (f) => PACKAGES.find(([re]) => re.test(f))?.[1].filter((p) => !p.startsWith("deck-") || CRATES.includes(p)) ?? [];

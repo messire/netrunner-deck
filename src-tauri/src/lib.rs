@@ -16,6 +16,7 @@ mod servers;
 mod transcript;
 mod transcript_cache;
 mod uplink;
+mod health;
 mod usage;
 
 use std::path::PathBuf;

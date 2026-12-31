@@ -8,7 +8,14 @@
 //!
 //! No arguments of programs, no paths, no texts are ever read or kept here.
 
+pub mod brief;
+pub mod collect;
+pub mod diagnose;
 pub mod hist;
+pub mod history;
+pub mod meter;
+pub mod procs;
+pub mod rules;
 pub mod view;
 pub mod wire;
 
