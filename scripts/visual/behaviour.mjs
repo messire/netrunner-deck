@@ -1752,6 +1752,60 @@ await run("telemetry-narrow", { ...TELE, query: "?telemetry=nodes,many,partial",
   check("telemetry: and back", (await t.live(".telemetry")) === 1 && /23\.78M/.test(await t.page.textContent(TOTAL)));
 });
 
+// System Health inside TELEMETRY (#169): what it asks and when, and that nothing unknown looks well.
+const HEALTH = { "deck.view": "telemetry", "deck.telemetry.view": "health", "deck.health.range": "15m" };
+const askedOf = (t, cmd) => t.page.evaluate((c) => (window.__deckHealth ?? []).filter((x) => x.cmd === c).length, cmd);
+await run("health-asks", { storage: { "deck.view": "telemetry" }, query: "?telemetry=nodes&health=cpu", expect: ".telemetry" }, async (t) => {
+  const views = () => askedOf(t, "health_view");
+  await t.settle(6000);
+  check("health: TELEMETRY opens on the usage and asks for no health", (await t.live(".health")) === 0 && (await views()) === 0, String(await views()));
+  await t.page.click('.hs-mode [data-view="health"]'); await t.settle(1000);
+  const first = await views();
+  check("health: the switch opens it, and keeps the focus", (await t.live(".health .hl-chain")) === 1 && first === 1 && (await t.focusedIn('.hs-mode [data-view="health"]')), String(first));
+  await t.settle(10_000);
+  const later = await views();
+  check("health: asks again every 5 s", later === first + 2, `${first} -> ${later}`);
+  await t.page.click('.hs-mode [data-view="usage"]'); await t.settle(12_000);
+  check("health: asks nothing once the usage is shown again", (await views()) === later && (await t.live(".health")) === 0, String(await views()));
+  await t.page.click('.hs-mode [data-view="health"]'); await t.settle();
+  check("health: the choice is kept", (await t.page.evaluate(() => localStorage.getItem("deck.telemetry.view"))) === "health");
+});
+await run("health-cursor", { storage: HEALTH, query: "?telemetry=nodes&health=cpu", expect: ".hl-chain" }, async (t) => {
+  const when = () => t.page.locator(".hl-when").innerText(), latest = await when();
+  await t.page.focus(".hl-over"); await t.page.keyboard.press("End"); await t.page.keyboard.press("ArrowLeft"); await t.settle();
+  const at = await when();
+  check("health: the arrows move one cursor over all charts", at !== latest && (await t.page.locator(".hl-over").getAttribute("aria-valuetext")).startsWith(at), at);
+  await t.page.keyboard.press("Escape"); await t.settle();
+  check("health: Esc lets it go", (await when()) === latest);
+  const box = await t.page.locator(".hl-over").boundingBox();
+  await t.page.mouse.move(box.x + box.width / 2, box.y + 80); await t.settle();
+  check("health: the pointer moves it too", (await when()) !== latest);
+});
+await run("health-detail", { storage: HEALTH, query: "?telemetry=nodes&health=cpu", expect: ".hl-chain" }, async (t) => {
+  const on = () => t.page.locator(".hl-detail").getAttribute("aria-pressed");
+  await t.page.click(".hl-detail"); await t.settle();
+  check("health: DETAIL is on and says until when", (await on()) === "true" && /\d\d:05:\d\d/.test(await t.page.locator(".hl-detail").innerText()), await t.page.locator(".hl-detail").innerText());
+  await t.settle(303_000);
+  check("health: DETAIL ends by itself", (await on()) === "false");
+});
+await run("health-unknown", { storage: HEALTH, query: "?telemetry=nodes&health=stale", expect: ".hl-chain" }, async (t) => {
+  const states = await t.page.locator(".hl-station").evaluateAll((els) => els.map((e) => ["ok", "slow", "bad", "unknown"].find((s) => e.classList.contains(s))));
+  check("health: what is not measured now is unknown, never well", states.join() === "ok,unknown,unknown,unknown,ok", states.join());
+  check("... and the answer is not green", (await t.live(".hl-answer .tm-total .ok")) === 0);
+});
+await run("health-old", { storage: HEALTH, query: "?telemetry=nodes&health=old", expect: ".health" }, async (t) => {
+  await t.settle();
+  check("health: a server without it says so", (await t.live(".hl-none")) === 1 && (await t.live(".hl-chain")) === 0);
+  await t.page.click('.hs-mode [data-view="usage"]'); await t.settle(2000);
+  check("... and the usage still works", (await t.live(".usage-chart, .tm-total")) > 0 && (await t.live(".health")) === 0);
+});
+await run("health-narrow", { storage: HEALTH, query: "?telemetry=nodes&health=many", expect: ".hl-chain" }, async (t) => {
+  await t.page.setViewportSize({ width: 900, height: 840 }); await t.settle(1500);
+  const wide = await t.page.evaluate(() => { const h = document.querySelector(".health"); return [h.scrollWidth - h.clientWidth, document.documentElement.scrollWidth - innerWidth]; });
+  check("health: nothing sticks out at 900 px", wide.every((x) => x <= 0), wide.join());
+  if (process.env.HEALTH_SHOT) await t.page.screenshot({ path: process.env.HEALTH_SHOT });
+});
+
 await browser.close();
 const failed = results.filter((r) => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} checks passed`);

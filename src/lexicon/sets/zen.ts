@@ -36,11 +36,14 @@ export const zen: Vocabulary = {
     keyVault: "SEALS",
     comms: "DIALOGUE",
     telemetry: "ABACUS",
+    health: "PULSE",
     /** Standard's SERVER RESTARTS, said with this set's word for a server. */
     rigControl: `${e.node.one} RESTARTS`,
   }),
 
   appearance: { ...standard.appearance, name: "ZEN" },
+
+  flavor: { ...standard.flavor, healthClear: "STILL WATER, NOTHING FOUND", overloaded: "overburdened" },
 
   /** Standard's whole-sentence exceptions, in Zen's words (docs/lexicon.md). */
   copy: {

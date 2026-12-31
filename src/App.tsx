@@ -1,6 +1,7 @@
 import { batch, createEffect, createMemo, createResource, createSignal, on, For, onCleanup, onMount, Show, untrack } from "solid-js";
 import Reveal from "./components/Reveal";
-import { getCurrentWindow, inTauri } from "./tauri";
+import { getCurrentWindow, inTauri, invoke } from "./tauri";
+import { watchWindow } from "./windowLag";
 import { api, type AgentStatus, type HarnessItem, type HarnessRepo, type ArchiveEntry, type Hack, type RepoGroup, type Tree, type AccountList, type Tab, type Pane, type Workspace, type Account, type TreeAction, type ActionOptions, usageOf, accountLabel } from "./api";
 import { createAccounts } from "./accountStore";
 import { accountsMode, localAutoSwitch, setLocalAutoSwitch, setRenamingAccount, settingsOf, type AutoSwitch } from "./accountPrefs";
@@ -226,6 +227,8 @@ export default function App() {
   const connectedKey = createMemo(() => (servers() ? JSON.stringify(connected().map((s) => s.id)) : null));
   createEffect(on(connectedKey, (key) => { if (key !== null) nodes.keep(JSON.parse(key) as string[]); }));
   onMount(() => { void nodes.start(); });
+  // How late this window is, for System Health (#169); a browser has nobody to tell it to.
+  onMount(() => { if (inTauri) onCleanup(watchWindow((r) => void invoke("health_window", { ...r }).catch(() => {}))); });
   const [asked, setAsked] = createSignal<Readonly<Record<string, Tree>>>({});
   const toAsk = createMemo<string[]>(() => (nodes.known() === null ? [] : connected().map((s) => s.id).filter((id) => nodes.known() === false || polled(nodes.statusOf(id)))), [], { equals: (a, b) => a.length === b.length && a.every((x, i) => x === b[i]) });
   // (Of these, too, a status changes in its tree, which stays.)
@@ -1424,7 +1427,7 @@ export default function App() {
         <ArchiveView sources={archiveSources()} busy={archiveBusy()} error={archiveError()} onRestore={archiveRestore} onDeleteMany={archiveDeleteMany} onSummarize={archiveSummarize} onRefresh={() => refetchArchive()} groups={groups()} onGroups={saveGroups} />
       </Show>
       <Show when={view() === "telemetry"}>
-        <TelemetryView servers={viewServers()} />
+        <TelemetryView servers={viewServers()} chatName={(id, pane) => (fullIndex().panes.has(tagId(id, pane)) ? paneName(fullIndex(), tagId(id, pane)) || null : null)} />
       </Show>
       <Show when={view() === "deck"}>
       <Sidebar

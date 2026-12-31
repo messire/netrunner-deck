@@ -1,4 +1,4 @@
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from "solid-js";
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { inTauri, invoke } from "../tauri";
 import { Rows } from "../rows";
 import { labelOf, type ServerView } from "../servers";
@@ -11,6 +11,8 @@ import {
 } from "../telemetry";
 import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetryLoad";
 import type { UsageWhere } from "../usage-rpc";
+import { RANGE_IDS, type Range } from "../health";
+import HealthView from "./HealthView";
 import { UsageChart } from "./UsageChart";
 import "../telemetry.css";
 
@@ -29,9 +31,45 @@ const overTauri: Transport = {
 /** An older deck-server does not know the method. */
 const tooOld = (e: string) => /unknown variant|unknown (?:\w+ )?method|not a deck machine method/i.test(e);
 
-/** TELEMETRY: what the model calls of the nodes cost. Asks them only while it is open. */
-export default function TelemetryView(p: { servers: ServerView[] }) {
-  const [period, setPeriod] = createSignal<Period>(lastDays(7));
+/** The last choice, for the next time this is opened (per viewer: nothing breaks without it). */
+function kept<T extends string>(key: string, known: (v: string) => v is T): T | null {
+  try { const v = localStorage.getItem(key); return v !== null && known(v) ? v : null; } catch { return null; }
+}
+const keep = (key: string, v: string) => { try { localStorage.setItem(key, v); } catch { /* per-viewer convenience */ } };
+/** Days up to today that both views have. */
+const SAME: Partial<Record<Range, number>> = { "24h": 1, "7d": 7 };
+
+/** TELEMETRY: what the model calls of the nodes cost, or System Health (#169). Only the open one asks. */
+export default function TelemetryView(p: { servers: ServerView[]; /** An agent's chat by its node and pane, when Deck has it. */ chatName: (server: string, pane: string) => string | null }) {
+  const [what, setWhatRaw] = createSignal<"usage" | "health">(kept("deck.telemetry.view", (v): v is "health" => v === "health") ?? "usage");
+  const setWhat = (v: "usage" | "health") => { setWhatRaw(v); keep("deck.telemetry.view", v); };
+  const [node, setNodeRaw] = createSignal<string | null>(kept("deck.health.node", (v): v is string => !!v));
+  const setNode = (id: string) => { setNodeRaw(id); keep("deck.health.node", id); };
+  const [period, setPeriodRaw] = createSignal<Period>(lastDays(7));
+  const [range, setRangeRaw] = createSignal<Range>(kept("deck.health.range", (v): v is Range => RANGE_IDS.includes(v as Range)) ?? "1h");
+  const putRange = (r: Range) => { setRangeRaw(r); keep("deck.health.range", r); };
+  // A period picked in one view is the other's too, where it has the same.
+  const setRange = (r: Range) => { putRange(r); if (SAME[r]) setPeriodRaw(lastDays(SAME[r])); };
+  const setPeriod = (at: Period) => { setPeriodRaw(at); const r = RANGE_IDS.find((id) => SAME[id] === daysIn(at)); if (r && at.to === dayOf(new Date())) putRange(r); };
+  const Tabs = () => (
+    <div class="hs-mode" role="group" aria-label={wording.health.viewsLabel}>
+      <For each={["usage", "health"] as const}>{(v) => <button type="button" class={what() === v ? "on" : ""} data-view={v} aria-current={what() === v ? "true" : undefined} onClick={() => setWhat(v)}>{wording.health.views[v]}</button>}</For>
+    </div>
+  );
+  let tabs: HTMLDivElement | undefined;
+  // The switch is pressed in one view and stands in the other: the keyboard stays on it.
+  createEffect(on(what, (v) => { focusSoon(() => tabs?.querySelector<HTMLElement>(`[data-view=${v}]`) ?? null); }, { defer: true }));
+  return (
+    <div class="tm-screen" ref={tabs}>
+      <Show when={what() === "health"} fallback={<UsageReport servers={p.servers} tabs={<Tabs />} period={period} setPeriod={setPeriod} />}>
+        <HealthView servers={p.servers} tabs={<Tabs />} node={node()} onNode={setNode} range={range()} onRange={setRange} chatName={p.chatName} />
+      </Show>
+    </div>
+  );
+}
+
+function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () => Period; setPeriod: (at: Period) => void }) {
+  const period = () => p.period(), setPeriod = (at: Period) => p.setPeriod(at);
   const [metric, setMetric] = createSignal<Metric>("tokens");
   const [slice, setSlice] = createSignal<Slice>("nodes");
   const [rev, setRev] = createSignal(0);
@@ -151,6 +189,7 @@ export default function TelemetryView(p: { servers: ServerView[] }) {
     <section class="telemetry" aria-busy={busy()}>
       <div class="tm-head">
         <span class="plate">{lexicon.sections.telemetry}</span>
+        {p.tabs}
         <div class="tm-pick" role="group" aria-label={wording.telemetry.metric}>
           <For each={METRICS}>{(m) => <Button variant={metric() === m ? "primary" : "secondary"} aria-current={metric() === m ? "true" : undefined} onClick={() => setMetric(m)}>{wording.telemetry.metrics[m]}</Button>}</For>
         </div>

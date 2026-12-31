@@ -16,6 +16,7 @@ import { reportsScene } from "./standin-reports";
 import { constructsScene } from "./standin-constructs";
 import { historyScene, nodesScene, type NodeScene } from "./standin-nodes";
 import { telemetryNodes, telemetryScene } from "./standin-telemetry";
+import { healthScene } from "./standin-health";
 import { isOrch, orchScene } from "./standin-orch";
 
 // Repo groups of the browser stand-in, kept for the page's lifetime.
@@ -146,6 +147,8 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
   // `?telemetry=nodes…`: the four nodes of the demo week (src/standin-telemetry.ts) in place of these.
   const usageKinds = q.get("telemetry") ?? "";
   const usage = telemetryScene(usageKinds);
+  // `?health=cpu…`: System Health of these servers (src/standin-health.ts).
+  const health = healthScene(q.get("health") ?? "ok");
   // `?orch=on`: a deck-server with the parts of ADR 0018 (src/standin-orch.ts); without it they are unknown.
   const orchestrated = q.has("orch") ? orchScene(q.get("orch")!) : null;
   if (usageKinds) servers.splice(0, servers.length, ...telemetryNodes().map((n, i): FakeServer => ({
@@ -532,6 +535,7 @@ const fake = !import.meta.env.DEV ? undefined as never : (() => {
       // `?xfer=1`: clone, GitHub sign-in and COPY TO / MOVE TO answer like a deck-server would.
       case "usage_call": return usage(String(args.server), String(args.method), args.params as Record<string, unknown>);
       case "usage_cancel": return null;
+      case "health_view": case "health_cancel": case "health_detail": case "health_window": return health.call(cmd, args);
       case "machine_call": {
         const m = String(args.method), p = (args.params ?? {}) as Record<string, unknown>;
         const jobs = ((window as any).__deckJobs ??= new Map<string, { kind: string; at: number; extra: Record<string, unknown> }>()) as Map<string, { kind: string; at: number; extra: Record<string, unknown> }>;

@@ -17,7 +17,9 @@ export type SectionKey =
   /** In the bots' panel: what waits for the user's word, and what the bots noted. */
   | "decisions" | "ledger"
   /** What the model calls of the nodes cost. */
-  | "telemetry";
+  | "telemetry"
+  /** Inside it: where Deck is slow (#169). */
+  | "health";
 
 export type VerbKey =
   | "new" | "add" | "init" | "execute" | "resume" | "abort" | "terminate" | "establish" | "close" | "switch" | "scan" | "rescan" | "refresh"
@@ -51,7 +53,7 @@ export type PhraseKey =
   /** An archived entry without a name. */
   | "unnamed";
 
-export type FlavorKey = "later" | "memoryDefrag" | "afterlife" | "allQuiet";
+export type FlavorKey = "later" | "memoryDefrag" | "afterlife" | "allQuiet" | "healthClear" | "overloaded";
 
 export type AppearanceKey = "name" | "theme" | "mode" | "lexicon" | "dark" | "light" | "system";
 

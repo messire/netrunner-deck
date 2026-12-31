@@ -74,3 +74,5 @@
 .sb-segs i{flex:1;background:var(--quota-segment-off);mask:var(--mask-segment) 0 0/100% 100% no-repeat;transform:skewX(calc(-1 * atan2(var(--slant-segment),var(--quota-height))))}
 .sb-segs i.on{background:var(--accent-primary)}
 .sb-pc{white-space:nowrap}
+/* The screen's own switch holds no box: the report or System Health stands in the window's grid (health.css) */
+.tm-screen{display:contents}

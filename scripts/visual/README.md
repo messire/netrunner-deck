@@ -21,6 +21,7 @@ Files:
   older server. No lexicon text in its selectors, so one file serves every `--appearance`.
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error, the window of the design (1440×840) and the smallest one
   (1100×700): a scenario's `size` is its window. Same rule for selectors.
+- `scenarios-health.mjs` — System Health in TELEMETRY (#169): each kind of trouble, several at once, old and missing data, an old server, long names. Same rule for selectors.
 - `chat-send.mjs` — how long Deck stands still while a message is sent in a chat of hundreds (#158).
 - `scan.mjs` — reads captures taken under another family (`--appearance`) and lists every computed colour
   that is one of Netrunner Dark's palette colours (pure black and white aside), every `url()` picture and
