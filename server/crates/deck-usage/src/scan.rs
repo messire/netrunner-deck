@@ -147,8 +147,10 @@ impl<'a> Scan<'a> {
 
     /// The end of what is there. `quiet`: nobody has written for long.
     pub fn end(&mut self, quiet: bool) {
+        // One that had its end is told now: often nothing follows it for hours.
+        // Should it go on, it is read again from its beginning, as any other.
+        self.finish(|o| quiet || o.stopped);
         if quiet {
-            self.finish(|_| true);
             self.settle();
         }
         self.state.open = !self.open.is_empty();

@@ -130,3 +130,35 @@ fn what_the_screen_is_given_is_what_the_server_answers() {
         "the answers changed: run it with DECK_WRITE_SAMPLES=1, then src/usage-task.test.ts"
     );
 }
+
+#[test]
+fn the_last_call_of_a_conversation_is_counted_when_it_ended_not_when_the_file_rests() {
+    let n = Node::new();
+    n.note(&[chat(MAIN, "main", at("2026-12-29T08:59:00Z"))]);
+    let mut t = Talk::new("main", "2026-12-29T09:00:00Z");
+    t.call("m1");
+    n.session(MAIN, &t.text);
+    n.pass(false);
+    assert_eq!(f(&n.day().total, "calls"), Some(1));
+    // Seen again with nothing new: not written twice.
+    n.pass(false);
+    assert_eq!(n.records().len(), 1);
+    // It had more to say, and the one after it has no end yet.
+    t.line("m1", Some("end_turn"), None);
+    t.request("m2");
+    t.line("m2", None, None);
+    n.session(MAIN, &t.text);
+    n.pass(false);
+    let r = n.day();
+    assert_eq!(
+        (f(&r.total, "calls"), f(&r.total, "no_out")),
+        (Some(1), Some(0))
+    );
+    assert_eq!(tokens(&r.total), [1, 10, 100, 1000]);
+    n.pass(true);
+    let r = n.day();
+    assert_eq!(
+        (f(&r.total, "calls"), f(&r.total, "no_out")),
+        (Some(2), Some(1))
+    );
+}
