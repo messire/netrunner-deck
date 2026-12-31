@@ -91,7 +91,7 @@ export function HealthCharts(p: { view: View; /** No fresh answer from Deck: the
 
   return (
     <div class="hl-charts">
-      <svg class="hl-defs" aria-hidden="true"><defs><pattern id="hl-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hl-hatch" width="3" height="8" /></pattern></defs></svg>
+      <svg class="hl-defs" aria-hidden="true"><defs><pattern id="hl-hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect class="hl-hatch" width="1.5" height="8" /></pattern></defs></svg>
       <div class="hl-row hl-lane">
         <span class="micro">{t().events}</span>
         <div class="hl-marks">
