@@ -264,7 +264,7 @@ export function dateOf(t: string | number): string {
 }
 
 /** Pure. Why it runs and what a quiet day costs, in words; `trial`: what its last good trial saw of that. `null`: its node does not say. */
-export function wakesOf(d: Pick<ConstructDetails, "wakes" | "trial" | "version">): { why: string; calls: string; trial: string | null } | null {
+export function wakesOf(d: Pick<ConstructDetails, "wakes" | "trial" | "version" | "spec">): { why: string; calls: string; trial: string | null } | null {
   const w = wording.wakes;
   if (!d.wakes) return null;
   const { version, state, wakes, idle } = d.trial;
@@ -272,7 +272,9 @@ export function wakesOf(d: Pick<ConstructDetails, "wakes" | "trial" | "version">
   const looks = !idle ? null : !idle.compared ? w.notCompared(idle.why) : idle.n ? w.again(idle.n, idle.keys.join(", ")) : w.same;
   // Of a version that does not run yet, its own number counts.
   const parts = state !== "ok" ? [] : other ? [w.version(version!), wakes && w.calls(wakes.idle_calls_per_day), looks] : [looks];
-  return { why: d.wakes.why, calls: w.calls(d.wakes.idle_calls_per_day), trial: (looks || (other && wakes)) && parts.length ? parts.filter(Boolean).join(" · ") : null };
+  // Its trial found work where nothing was to be new: then what the spec promises is not certain.
+  const unsure = !other && state === "ok" && !!idle?.n && !!d.spec.work.agent;
+  return { why: d.wakes.why, calls: unsure ? w.unsure : w.calls(d.wakes.idle_calls_per_day), trial: (looks || (other && wakes)) && parts.length ? parts.filter(Boolean).join(" · ") : null };
 }
 
 /** Pure. The slots of a queue and who sits in none: `2 of 3 busy · 4 queued`. */

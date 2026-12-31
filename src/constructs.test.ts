@@ -302,19 +302,26 @@ describe("a command and the bot it is meant for (#106)", () => {
 describe("what sets a bot to work (#222)", () => {
   const wakes = { by: "check" as const, idle_calls_per_day: 0, why: "A program looks." };
   const idle = { compared: true, n: 0, keys: [], why: "" };
+  const spec = { work: { agent: {} } } as unknown as ConstructDetails["spec"];
   it("says why, what a quiet day costs and what the trial saw", () => {
-    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", wakes, idle } })).toEqual({ why: "A program looks.", calls: "no AI calls", trial: "a second look found nothing new" });
+    expect(wakesOf({ version: 1, spec, wakes, trial: { version: 1, state: "ok", wakes, idle } })).toEqual({ why: "A program looks.", calls: "no AI calls", trial: "a second look found nothing new" });
     const time = { ...wakes, by: "time" as const, idle_calls_per_day: 48 };
-    expect(wakesOf({ version: 1, wakes: time, trial: { version: 1, state: "ok", wakes: time } })).toMatchObject({ calls: "up to 48 AI calls a day", trial: null });
-    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", idle: { ...idle, n: 4, keys: ["a", "b", "c"] } } })!.trial).toBe("a second look found 4 to work on again: a, b, c");
-    expect(wakesOf({ version: 1, wakes, trial: { version: 1, state: "ok", idle: { ...idle, compared: false, why: "it did not answer" } } })!.trial).toContain("it did not answer");
+    expect(wakesOf({ version: 1, spec, wakes: time, trial: { version: 1, state: "ok", wakes: time } })).toMatchObject({ calls: "up to 48 AI calls a day", trial: null });
+    expect(wakesOf({ version: 1, spec, wakes, trial: { version: 1, state: "ok", idle: { ...idle, n: 4, keys: ["a", "b", "c"] } } })!.trial).toBe("a second look found 4 to work on again: a, b, c");
+    expect(wakesOf({ version: 1, spec, wakes, trial: { version: 1, state: "ok", idle: { ...idle, compared: false, why: "it did not answer" } } })!.trial).toContain("it did not answer");
+  });
+  it("does not promise a quiet day when the trial found work twice, but for a bot without a model", () => {
+    const trial = { version: 1, state: "ok", wakes, idle: { ...idle, n: 1, keys: ["a"] } };
+    expect(wakesOf({ version: 1, spec, wakes, trial })!.calls).toBe("not certain: see what its trial saw");
+    const script = { work: {} } as unknown as ConstructDetails["spec"];
+    expect(wakesOf({ version: 1, spec: script, wakes, trial })!.calls).toBe("no AI calls");
   });
   it("names the version when another one was tried, and says nothing of a failed trial", () => {
     const other = { version: 2, state: "ok", wakes: { ...wakes, idle_calls_per_day: 48 }, idle };
-    expect(wakesOf({ version: 1, wakes, trial: other })!.trial).toBe("version 2 · up to 48 AI calls a day · a second look found nothing new");
-    expect(wakesOf({ version: 1, wakes, trial: { ...other, state: "failed" } })!.trial).toBeNull();
+    expect(wakesOf({ version: 1, spec, wakes, trial: other })!.trial).toBe("version 2 · up to 48 AI calls a day · a second look found nothing new");
+    expect(wakesOf({ version: 1, spec, wakes, trial: { ...other, state: "failed" } })!.trial).toBeNull();
   });
-  it("shows none of it for an older server", () => { expect(wakesOf({ version: 1, trial: { state: "ok" } })).toBeNull(); });
+  it("shows none of it for an older server", () => { expect(wakesOf({ version: 1, spec, trial: { state: "ok" } })).toBeNull(); });
 });
 
 describe("a new bot (#119)", () => {

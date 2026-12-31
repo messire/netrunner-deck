@@ -992,6 +992,7 @@ export function buildWording(t: Terms) {
     wakes: {
       why: "SET TO WORK BY", idle: "WHILE NOTHING CHANGES", trial: "SEEN IN ITS TRIAL",
       calls: (n: number) => (n ? `up to ${n} AI ${n === 1 ? "call" : "calls"} a day` : "no AI calls"),
+      unsure: "not certain: see what its trial saw",
       same: "a second look found nothing new",
       again: (n: number, keys: string) => `a second look found ${n} to work on again: ${keys}`,
       notCompared: (why: string) => `the second look could not be compared${tail(why)}`,
