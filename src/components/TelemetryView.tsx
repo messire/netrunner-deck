@@ -1,14 +1,16 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { inTauri, invoke } from "../tauri";
+import { api } from "../api";
 import { Rows } from "../rows";
 import { labelOf, type ServerView } from "../servers";
 import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
-import { Button, IconButton, Notice, ShareBar, Tag, focusSoon, listenOutsidePress } from "../ui";
+import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress } from "../ui";
 import {
-  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, notesOf, notesText, overheadOf, periodLabel, shareText, shares,
-  shifted, timeLabel, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
+  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, botOf, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
+  shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
 } from "../telemetry";
+import { botFacts, botLineText, botLines, botSum, type BotLine, type BotSum } from "../telemetryBot";
 import { MAX_LINES, createUsage, type Asked, type Transport } from "../telemetryLoad";
 import type { UsageWhere } from "../usage-rpc";
 import { RANGE_IDS, type Range } from "../health";
@@ -18,10 +20,13 @@ import "../telemetry.css";
 
 /** A row of the table: a group, a line of its detail, or what stands below the lines. */
 type Item =
-  | { id: string; depth: number; kind: "row"; row: Row }
-  | { id: string; depth: number; kind: "line"; line: Line; where: UsageWhere; share: number | null }
+  | { id: string; depth: number; kind: "row"; row: Row; label: Label }
+  | { id: string; depth: number; kind: "line"; line: Line; label: Label; where: UsageWhere; share: number | null }
   | { id: string; depth: number; kind: "foot"; path: string; busy: boolean; error: string | null; more: boolean; none: boolean }
-  | { id: string; depth: number; kind: "about"; row: Row };
+  | { id: string; depth: number; kind: "about"; row: Row }
+  /** What a bot's runs were for: the summary, a line for each cause and outcome, the calls of no run. */
+  | { id: string; depth: number; kind: "bot"; path: string; sum: BotSum }
+  | { id: string; depth: number; kind: "cause"; name: string; note: string; sum: Sum; share: number | null };
 
 /** Through the Rust side (src-tauri/src/usage.rs). */
 const overTauri: Transport = {
@@ -95,25 +100,21 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   const cover = () => notesText(notes(), metric());
   /** Nothing was spent, or no node has anything of the period; unless something is still to be read. */
   const none = () => { const v = view(); return !!v?.answered && !busy() && !v.value && (!v.gap || (!v.missing.length && !notes().importing.length && v.columns.every((c) => c.noData))); };
+  /** The bounds of what is on screen, as words. */
+  const periodText = () => { const e = shown()?.edges; return e ? periodLabel({ from: dayOf(new Date(e[0])), to: dayOf(new Date(e[e.length - 1] - 1)) }) : periodLabel(period()); };
+  const nodeLabel = createMemo(() => nodeNames(shown()?.replies ?? []));
   const week = () => { const e = shown()?.edges; return !!e && e.length > 2 && e[1] - e[0] > 2 * 86_400_000; };
   /** Of what is on screen, which may be the period before. */
   const days = () => { const e = shown()?.edges; return e ? daysIn({ from: dayOf(new Date(e[0])), to: dayOf(new Date(e[e.length - 1] - 1)) }) : daysIn(period()); };
 
   // ---- names --------------------------------------------------------------------------------------
   const reason = (e: string) => (tooOld(e) ? wording.telemetry.reasons.old : /offline|not reachable|not connected|no answer/i.test(e) ? wording.telemetry.reasons.offline : wording.telemetry.reasons.failed);
-  const nameOf = (r: Row): string => {
-    const w = wording.telemetry;
-    if (r.kind !== "group") return r.kind === "unknown" ? w.unknown : w.other;
-    if (slice() === "consumers") { const [kind, name] = [r.key.split("/")[0], r.key.split("/").slice(1).join("/")]; return `${w.consumer[kind] ?? kind}${name ? ` · ${r.name ?? name}` : ""}`; }
-    if (slice() === "sources") return w.source[r.key] ?? r.key;
-    return r.name ?? r.key;
-  };
-  const lineName = (l: Line): string => {
-    const w = wording.telemetry;
-    if (l.level === "call") return l.rest ? w.unlisted : `${timeLabel(l.at!)} · ${l.title}`;
-    if (l.key === "unknown") return w.unknown;
-    return l.level === "stage" ? w.stage[l.key] ?? l.key : l.title ?? l.key;
-  };
+  /** The whole name and id of what has one, and the copy: by the pointer and by the keyboard. */
+  const tip = createTip<string>();
+  const [copied, setCopied] = createSignal<string | null>(null);
+  let forget: number | undefined;
+  onCleanup(() => clearTimeout(forget));
+  const copy = (row: string, id: string) => void api.clipboardWriteText(id).then(() => { setCopied(row); clearTimeout(forget); forget = window.setTimeout(() => setCopied(null), 1500); }, () => {});
 
   // ---- the table ------------------------------------------------------------------------------------
   interface Col { head: string; value: (s: Sum, gap: boolean) => string; title?: (s: Sum) => string; main?: boolean }
@@ -134,29 +135,48 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
     const under = (path: string, depth: number, whole: number | null) => {
       const b = usage.branch(path);
       if (!b) return;
+      const labels = lineLabels(b.lines, shown()?.replies ?? []);
       const parts = shares(b.lines.map((l) => valueOf(l.sum, metric())), whole, false);
       b.lines.forEach((line, i) => {
-        out.push({ id: line.id, depth, kind: "line", line, where: b.where, share: parts[i] });
+        out.push({ id: line.id, depth, kind: "line", line, label: labels.get(line.id)!, where: b.where, share: parts[i] });
         under(line.id, depth + 1, valueOf(line.sum, metric()));
       });
       if (b.busy || b.error || b.more || !b.lines.length) out.push({ id: `${path}/foot`, depth, kind: "foot", path, busy: b.busy, error: b.error, more: b.more, none: !b.lines.length });
     };
+    /** Above a bot's tasks: what its runs were for. */
+    const bot = (row: Row) => {
+      const b = usage.branch(row.id), from = shown()?.edges[0];
+      if (!b || b.bot === null || from === undefined) return;
+      const sum = botSum(b.said, from), path = `${row.id}/bot`;
+      out.push({ id: path, depth: 1, kind: "bot", path: row.id, sum });
+      const lines = botLines(sum, metric()), of = [...lines.map((l) => l.sum), ...(sum.untied ? [sum.untied] : [])];
+      const parts = shares(of.map((x) => valueOf(x, metric())), valueOf(sum.total, metric()), false);
+      const put = (id: string, i: number, text: { name: string; note: string }) => out.push({ id: `${path}/${id}`, depth: 1, kind: "cause", ...text, sum: of[i], share: parts[i] });
+      lines.forEach((l: BotLine, i) => put(l.id, i, botLineText(l)));
+      if (sum.untied) put("untied", lines.length, { name: wording.telemetry.bot.untied, note: "" });
+    };
+    const labels = rowLabels(v?.rows ?? [], slice(), shown()?.replies ?? []);
     for (const row of v?.rows ?? []) {
-      out.push({ id: row.id, depth: 0, kind: "row", row });
+      out.push({ id: row.id, depth: 0, kind: "row", row, label: labels.get(row.id)! });
+      bot(row);
       if (slice() === "nodes" && usage.branch(row.id)) out.push({ id: `${row.id}/about`, depth: 1, kind: "about", row });
       under(row.id, 1, row.value);
     }
     return out;
   });
+  const labelOfRow = (id: string): Label | undefined => { const i = items().find((x) => x.id === id); return i && (i.kind === "row" || i.kind === "line") ? i.label : undefined; };
   const drawn = createMemo(() => items().slice(0, MAX_LINES));
   const opened = (id: string) => { rev(); return !!usage.branch(id); };
-  const openRow = (r: Row) => usage.toggle(r.id, r.nodes, whereOf(slice(), r.key), LEVELS[0]);
+  const openRow = (r: Row) => usage.toggle(r.id, r.nodes, whereOf(slice(), r.key), LEVELS[0], botOf(slice(), r.key));
   const openLine = (l: Line, where: UsageWhere) => usage.toggle(l.id, [l.node], { ...where, [l.level]: l.key }, LEVELS[LEVELS.indexOf(l.level) + 1] as Level);
 
-  const Name = (q: { id: string; depth: number; name: string; can: boolean; open: () => void; note?: string }) => (
+  const Name = (q: { id: string; depth: number; label: Label; can: boolean; open: () => void; note?: string }) => (
     <span class="tm-name" role="cell" style={{ "padding-left": `${17 + q.depth * 18}px` }}>
-      <Show when={q.can} fallback={<span class="tm-leaf" title={q.name}>{q.name}</span>}>
-        <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.name} onClick={() => q.open()}><i class={opened(q.id) ? "arr on" : "arr"} aria-hidden="true" /><span>{q.name}</span></button>
+      <Show when={q.can} fallback={<span class="tm-leaf" title={q.label.text}>{q.label.text}</span>}>
+        <span class="tm-who" classList={{ named: q.label.id !== null }} {...tip.handlers(q.id, () => q.label.id !== null)}>
+          <button type="button" class="tm-open" aria-expanded={opened(q.id)} title={q.label.id === null ? q.label.text : undefined} aria-describedby={tip.describes(q.id)} onClick={() => q.open()}><i class={opened(q.id) ? "arr on" : "arr"} aria-hidden="true" /><span>{q.label.text}</span></button>
+          <Show when={q.label.id}>{(id) => <IconButton size="compact" variant="quiet" class="tm-copy" label={copied() === q.id ? wording.telemetry.copied : wording.telemetry.copyId(q.label.text)} onClick={() => copy(q.id, id())}>{copied() === q.id ? "✓" : "⧉"}</IconButton>}</Show>
+        </span>
       </Show>
       <Show when={q.note}><small title={q.note}>{q.note}</small></Show>
     </span>
@@ -167,6 +187,22 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
       <span role="cell"><ShareBar pct={q.share} text={shareText(q.share, valueOf(q.sum, metric()), q.approx)} /></span>
     </>
   );
+  /** Above a bot's lines: how often it ran, what came of it and what a result cost. */
+  const Summary = (q: { sum: BotSum; path: string }) => {
+    const nodeName = (id: string) => nodeLabel()(id);
+    const old = () => q.sum.failed.filter((f) => tooOld(f.error)), lost = () => q.sum.failed.filter((f) => !tooOld(f.error));
+    return (
+      <Show when={!q.sum.waiting || q.sum.answered} fallback="…">
+        <Show when={q.sum.answered}>
+          <span class="tm-facts"><For each={botFacts(q.sum, periodText())}>{(f) => <span><span>{f.head}</span> <b>{f.figure}</b><Show when={f.more}> <small>{f.more}</small></Show></span>}</For></span>
+          <span class="tm-fine">{wording.telemetry.bot.price}</span>
+        </Show>
+        <Show when={old().length}><span class="tm-fine">{wording.telemetry.bot.tooOld(old().map((f) => nodeName(f.node)).join(", "))}</span></Show>
+        <Show when={lost().length}><span class="tm-fine"><span class="bad">{wording.telemetry.notIncluded(lost().map((f) => `${nodeName(f.node)} (${reason(f.error)})`).join(", "))}</span> <Button size="compact" onClick={() => usage.againBot(q.path)}>{wording.telemetry.retry}</Button></span></Show>
+        <Show when={q.sum.waiting}><span class="tm-fine">…</span></Show>
+      </Show>
+    );
+  };
   /** A node's stages, how much of it is overhead and what nobody can name. */
   const about = (r: Row): string => {
     const o = overheadOf(shown()?.replies.filter((x) => r.nodes.includes(x.id)) ?? []);
@@ -250,18 +286,25 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                   const as = <K extends Item["kind"]>(_: K) => item() as Extract<Item, { kind: K }>;
                   switch (item().kind) {
                     case "row": return (
-                      <div class="tm-row" role="row">
-                        <Name id={as("row").id} depth={0} name={nameOf(as("row").row)} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
+                      <div class="tm-row" role="row" data-id={item().id}>
+                        <Name id={as("row").id} depth={0} label={as("row").label} can={as("row").row.kind !== "other"} open={() => openRow(as("row").row)} />
                         <Cells sum={as("row").row.sum} gap={as("row").row.gap} share={as("row").row.share} approx={!!view()?.approx} />
                       </div>
                     );
                     case "line": return (
-                      <div class="tm-row sub" role="row">
-                        <Name id={as("line").id} depth={item().depth} name={lineName(as("line").line)} can={as("line").line.level !== "call"} open={() => openLine(as("line").line, as("line").where)}
+                      <div class="tm-row sub" role="row" data-id={item().id}>
+                        <Name id={as("line").id} depth={item().depth} label={as("line").label} can={as("line").line.level !== "call"} open={() => openLine(as("line").line, as("line").where)}
                           note={[as("line").line.project, as("line").line.stage && !as("line").line.rest ? wording.telemetry.stage[as("line").line.stage!] : null, as("line").line.mark ? wording.telemetry.mark[as("line").line.mark!] : null].filter(Boolean).join(" · ")} />
                         <Cells sum={as("line").line.sum} gap={as("line").line.sum.gaps[metric()]} share={as("line").share} approx />
                       </div>
                     );
+                    case "cause": return (
+                      <div class="tm-row sub" role="row">
+                        <Name id={item().id} depth={item().depth} label={{ text: as("cause").name, id: null }} can={false} open={() => {}} note={as("cause").note} />
+                        <Cells sum={as("cause").sum} gap={as("cause").sum.gaps[metric()]} share={as("cause").share} approx />
+                      </div>
+                    );
+                    case "bot": return <div class="tm-row note" role="row"><span role="cell" class="micro"><Summary sum={as("bot").sum} path={as("bot").path} /></span></div>;
                     case "about": return <div class="tm-row note" role="row"><span role="cell" class="micro">{about(as("about").row)}</span></div>;
                     case "foot": return (
                       <div class="tm-row note" role="row"><span role="cell" class="micro" style={{ "padding-left": `${17 + item().depth * 18}px` }}>
@@ -281,6 +324,7 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
           </div>
         </Show>
       </Show>
+      {tip.view("top", (row) => <Show when={labelOfRow(row)}>{(l) => <div class="tm-tip"><b>{l().text}</b><code>{l().id}</code></div>}</Show>)}
     </section>
   );
 }

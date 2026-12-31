@@ -10,6 +10,11 @@ export const FIXED_TIME = Date.UTC(2026, 11, 27, 12, 0, 0);
 const metric = (n) => ({ click: `.tm-pick >> nth=0 >> button >> nth=${n}` });
 const group = (n) => ({ click: `.tm-pick >> nth=1 >> button >> nth=${n}` });
 const open = (n) => ({ click: `.tm-open >> nth=${n}` });
+/** The row of a bot, by the end of its id. */
+const bot = (end) => `.tm-row[data-id$="${end}"]`;
+const opened = (end) => ({ click: `${bot(end)} .tm-open` });
+/** Brings a bot's row to the middle of the window, its summary and lines below it. */
+const look = (end) => [{ focus: ".tm-open >> nth=-1" }, { focus: `.tm-row:not(.sub)[data-id$="${end}"] .tm-open` }];
 /** Friday's column, by the keyboard. */
 const friday = [{ focus: ".uc-col[tabindex='0']" }, ...Array.from({ length: 4 }, () => ({ press: "ArrowRight" }))];
 const S = (name, kinds, steps = [], o = {}) => ({ name: `telemetry-${name}`, query: `?telemetry=${kinds}`, storage: { "deck.view": "telemetry" }, steps, ...o });
@@ -29,4 +34,14 @@ export const scenarios = [
   S("empty", "nodes,empty"),
   S("loading", "nodes,never"),
   S("error", "nodes,fail"),
+  // Names (#218): equal ones on two nodes, one bot with two names, a long one, none; the tip and the copy by the keyboard.
+  S("names", "nodes,bots", [group(4)]),
+  S("names-narrow", "nodes,bots", [group(4), ...look("0aabbcc")], { size: { width: 1100, height: 700 } }),
+  S("names-keyboard", "nodes,bots", [group(4), { focus: `${bot("0d4e5f6")} .tm-copy` }, { press: "Shift+Tab" }], { size: { width: 1440, height: 840 } }),
+  // What a bot's runs were for (#219).
+  S("bot", "nodes,bots", [metric(1), group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1440, height: 840 } }),
+  S("bot-tokens", "nodes,bots", [group(4), opened("0a1b2c3"), opened("weekly")], { size: { width: 1440, height: 1700 } }),
+  S("bot-narrow", "nodes,bots,partial", [group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1100, height: 700 } }),
+  // Nothing confirmed; the notes begin within the period; a node that is too old.
+  S("bot-gaps", "nodes,bots", [metric(1), group(4), opened("0d4e5f6"), opened("0aabbcc"), opened("0ddeeff")], { size: { width: 1440, height: 2700 } }),
 ];
