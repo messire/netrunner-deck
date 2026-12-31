@@ -155,6 +155,108 @@ export function notesText(n: Notes, m: Metric): string[] {
   ].filter((x): x is string => x !== null);
 }
 
+// ---- names ------------------------------------------------------------------------------------------
+
+/**
+ * What the replies call the groups of a slice, by store and key. Of two servers
+ * over one store the second may know a name the first does not; a name never
+ * goes from one store to another.
+ */
+function namesIn(all: readonly NodeReply[], slice: Slice): (store: string, key: string) => string | null {
+  const said = new Map<string, Map<string, string>>();
+  if (slice !== "nodes") for (const { report } of all) {
+    if (!report) continue;
+    const of = said.get(report.store_id) ?? new Map<string, string>();
+    for (const g of report.groups[slice].rows) if (g.name !== null && !of.has(g.key)) of.set(g.key, g.name);
+    said.set(report.store_id, of);
+  }
+  return (store, key) => said.get(store)?.get(key) ?? null;
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i, SHORT = 12;
+/** What of an id is enough to tell two apart: the end of a bot's (`bot-…`), the beginning of others. */
+export const shortId = (id: string) => (id.length <= SHORT ? id : id.startsWith("bot-") ? id.slice(-6) : id.slice(0, UUID.test(id) ? 8 : SHORT));
+
+/** A row's text, and its whole id when the text is not it. */
+export interface Label { text: string; id: string | null }
+interface Thing {
+  id: string;
+  key: string;
+  /** What of the key tells it apart, where `shortId` would not. */
+  short?: string;
+  nodes: readonly string[];
+  /** Said before the name, and before a short id where there is none: a role or a kind. */
+  before: string | null;
+  kind: string;
+  names: readonly (readonly [node: string, name: string])[];
+  /** Said after it. */
+  after?: string | null;
+}
+/** A word of Deck's own or a name that is its own id: nothing to look up, nothing to tell apart. */
+interface Word { id: string; word: string }
+
+/** The one rule for all of them. Same texts of different things get their node, then a short id, then the whole one. */
+function labelled(things: readonly (Thing | Word)[], nodeName: (id: string) => string): Map<string, Label> {
+  const short = (t: Thing) => t.short ?? shortId(t.key);
+  const rows = things.map((t) => {
+    if ("word" in t) return { id: t.id, thing: null, text: t.word };
+    const all = [...new Set(t.names.map(([, n]) => n))];
+    const name = all.length > 1 ? t.names.map(([node, n]) => `${n} (${nodeName(node)})`).join(" / ") : all[0];
+    return { id: t.id, thing: t, text: [name === undefined ? t.before ?? t.kind : t.before, name ?? short(t), t.after].filter(Boolean).join(" · ") };
+  });
+  const where = (t: Thing) => t.nodes.map(nodeName).join(", ");
+  for (const more of [where, short, (t: Thing) => t.key]) {
+    const same = new Map<string, typeof rows>();
+    for (const r of rows) same.set(r.text, [...(same.get(r.text) ?? []), r]);
+    // What all of them share tells nothing.
+    for (const [text, group] of same) if (group.length > 1 && new Set(group.map((r) => r.thing && more(r.thing))).size > 1)
+      for (const r of group) if (r.thing && !text.endsWith(` · ${more(r.thing)}`)) r.text = `${text} · ${more(r.thing)}`;
+  }
+  return new Map(rows.map((r) => [r.id, { text: r.text, id: r.thing && r.thing.key !== r.text ? r.thing.key : null }]));
+}
+/** The nodes by id, two of one name told apart. */
+export function nodeNames(all: readonly NodeReply[]): (id: string) => string {
+  const by = labelled(all.map((r) => ({ id: r.id, key: r.id, nodes: [], before: null, kind: wording.telemetry.group.nodes, names: [[r.id, r.name]] })), (id) => id);
+  return (id) => by.get(id)?.text ?? id;
+}
+
+const CONSTRUCT = "construct/";
+/** The bot a group of CONSUMERS is. */
+export const botOf = (slice: Slice, key: string): string | null => (slice === "consumers" && key.startsWith(CONSTRUCT) ? key.slice(CONSTRUCT.length) : null);
+
+/** The groups of a slice as they are called, by row. */
+export function rowLabels(rows: readonly Row[], slice: Slice, all: readonly NodeReply[]): Map<string, Label> {
+  const w = wording.telemetry, nodeName = nodeNames(all);
+  return labelled(rows.map((r): Thing | Word => {
+    const { id, key, nodes, names } = r;
+    if (r.kind !== "group") return { id, word: r.kind === "unknown" ? w.unknown : w.other };
+    const bot = botOf(slice, key);
+    if (bot !== null) return { id, key: bot, nodes, names, before: w.consumer.construct, kind: w.consumer.construct };
+    if (slice === "consumers") { const [kind, ...rest] = key.split("/"); return { id, word: [w.consumer[kind] ?? kind, rest.join("/")].filter(Boolean).join(" · ") }; }
+    if (slice === "nodes" || slice === "identities") return { id, key, nodes: slice === "nodes" ? [] : nodes, names, before: null, kind: w.group[slice] };
+    return { id, word: slice === "sources" ? w.source[key] ?? key : r.name ?? key };
+  }), nodeName);
+}
+/** The lines of one level under one row. A bot's name comes from the store its line came from. */
+export function lineLabels(lines: readonly Line[], all: readonly NodeReply[]): Map<string, Label> {
+  const w = wording.telemetry, bots = namesIn(all, "consumers");
+  return labelled(lines.map((l): Thing | Word => {
+    const { id, key, level } = l;
+    if (level === "call") return { id, word: l.rest ? w.unlisted : `${timeLabel(l.at!)} · ${l.title}` };
+    if (key === "unknown") return { id, word: w.unknown };
+    if (level === "stage") return { id, word: w.stage[key] ?? key };
+    // The kind of a helper is its name.
+    if (level === "agent") return { id, word: key === "main" ? w.itself : l.title ?? key };
+    const one = { id, key, nodes: [l.node], kind: level === "session" ? w.consumer.session : w.task };
+    const names = (name: string | null) => (name === null ? [] : [[l.node, name] as const]);
+    // `bot/<id>` and `bot/<id>/<key>`; the key may have a `/` too.
+    const [, bot, own] = level === "task" ? /^bot\/([^/]+)(?:\/(.+))?$/s.exec(key) ?? [] : [];
+    if (bot === undefined) return { ...one, names: names(l.title), before: null };
+    const name = l.store === null ? null : bots(l.store, CONSTRUCT + bot);
+    return { ...one, names: names(name ?? `${w.consumer.construct} · ${shortId(bot)}`), before: null, short: own?.slice(-6), after: own === undefined ? w.rounds : l.title ?? own };
+  }), nodeNames(all));
+}
+
 // ---- the view ---------------------------------------------------------------------------------------
 
 export interface Column { from: number; to: number; sum: Sum; value: number | null; gap: boolean; /** The number of calls may be too low. */ callsGap: boolean; /** No node has data of this time. */ noData: boolean }
@@ -162,6 +264,8 @@ export interface Row {
   id: string;
   key: string;
   name: string | null;
+  /** The same by node: two may call one thing by different names. */
+  names: [node: string, name: string][];
   kind: "group" | "unknown" | "other";
   sum: Sum;
   value: number | null;
@@ -209,6 +313,12 @@ export function onceEach(replies: readonly NodeReply[]): NodeReply[] {
   });
 }
 
+/** Of what is known of `nodes`: whether some other node is away, and whether calls of theirs are not in the USD. */
+export function coverOf(from: number, all: readonly NodeReply[], nodes: readonly string[]): { away: boolean; usd: boolean } {
+  const replies = onceEach(all);
+  return { away: replies.some((r) => !r.report), usd: replies.some((r) => nodes.includes(r.id) && !!r.report && gapOf(r.report.coverage, "usd", from)) };
+}
+
 /** Everything the screen shows of one period, for one slice and metric. Asks nobody. */
 export function buildView(edges: readonly number[], all: readonly NodeReply[], slice: Slice, metric: Metric): View {
   const replies = onceEach(all);
@@ -229,10 +339,11 @@ export function buildView(edges: readonly number[], all: readonly NodeReply[], s
   });
 
   const total = ok.reduce((s, r) => addCell(s, r.report.header, r.report.total), emptySum());
-  const rows = new Map<string, Row>();
+  const rows = new Map<string, Row>(), named = namesIn(all, slice);
   const put = (id: string, kind: Row["kind"], key: string, name: string | null, node: string, header: readonly string[], cell: UsageCell) => {
-    const row = rows.get(id) ?? { id, key, name: null, kind, sum: emptySum(), value: null, gap: false, share: null, nodes: [] };
+    const row = rows.get(id) ?? { id, key, name: null, names: [], kind, sum: emptySum(), value: null, gap: false, share: null, nodes: [] };
     row.name ??= name;
+    if (name !== null) row.names.push([node, name]);
     if (!row.nodes.includes(node)) row.nodes.push(node);
     addCell(row.sum, header, cell);
     rows.set(id, row);
@@ -240,7 +351,7 @@ export function buildView(edges: readonly number[], all: readonly NodeReply[], s
   for (const r of ok) {
     const { header, groups, store_id, total: all } = r.report;
     if (slice === "nodes") { put(`node:${store_id}`, "group", r.id, r.name, r.id, header, all); continue; }
-    for (const g of groups[slice].rows) put(`key:${g.key}`, g.key === "unknown" ? "unknown" : "group", g.key, g.name, r.id, header, g.cell);
+    for (const g of groups[slice].rows) put(`key:${g.key}`, g.key === "unknown" ? "unknown" : "group", g.key, g.name ?? named(store_id, g.key), r.id, header, g.cell);
     const other = groups[slice].other;
     if (other) put("other", "other", "other", null, r.id, header, other.cell);
   }
@@ -419,14 +530,14 @@ export const whereOf = (slice: Slice, key: string): UsageWhere => (slice === "no
 
 /** A line of the detail, the same for a level and for a call. */
 export interface Line {
-  id: string; node: string; level: Level; key: string; title: string | null; project: string | null; stage: string | null; mark: string | null;
+  id: string; node: string; /** The store of the reply it came with: names are taken from there only. */ store: string | null; level: Level; key: string; title: string | null; project: string | null; stage: string | null; mark: string | null;
   at: number | null; rest: boolean; sum: Sum;
   /** Lines stand from high to low by it. */
   order: number;
 }
-export function rowLine(under: string, node: string, level: Level, header: readonly string[], r: UsageRow, metric: Metric): Line {
+export function rowLine(under: string, node: string, level: Level, header: readonly string[], r: UsageRow, metric: Metric, store: string | null = null): Line {
   const sum = sumOf(header, r.cell);
-  return { id: `${under}/${node}|${r.key}`, node, level, key: r.key, title: r.title, project: r.project, stage: null, mark: null, at: null, rest: false, sum, order: valueOf(sum, metric) ?? -1 };
+  return { id: `${under}/${node}|${r.key}`, node, store, level, key: r.key, title: r.title, project: r.project, stage: null, mark: null, at: null, rest: false, sum, order: valueOf(sum, metric) ?? -1 };
 }
 export function callLine(under: string, node: string, c: UsageCall): Line {
   const no = (v: number | null) => v === null;
@@ -434,7 +545,7 @@ export function callLine(under: string, node: string, c: UsageCall): Line {
     in: c.in, out: c.out, cr: c.cr, cw: c.cw, calls: c.rest ? null : 1, ms: c.ms, est: c.est, paid: c.paid, rest: null, rest_ms: null, rest_est: null,
     gaps: { tokens: no(c.in) || no(c.out) || no(c.cr) || no(c.cw), usd: no(c.est), calls: c.rest, time: no(c.ms) },
   };
-  return { id: `${under}/${node}|${c.id}`, node, level: "call", key: c.id, title: c.model, project: null, stage: c.stage, mark: c.mark, at: c.at, rest: c.rest, sum, order: c.at };
+  return { id: `${under}/${node}|${c.id}`, node, store: null, level: "call", key: c.id, title: c.model, project: null, stage: c.stage, mark: c.mark, at: c.at, rest: c.rest, sum, order: c.at };
 }
 export interface Page { lines: Line[]; cursor: string | null }
 

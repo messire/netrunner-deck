@@ -268,6 +268,16 @@ fn held_allowed_and_run_exactly_once() {
     b.answer(0, "allow_once");
     b.after(1);
     assert!(b.told(1).contains("exactly this call") && b.told(1).contains(MERGE));
+    let over: Vec<_> = {
+        let all = b.n.host.over.lock().unwrap();
+        all.iter().map(|r| (r.why, r.again, r.out)).collect()
+    };
+    // (It tried the call once more, and that is held again.)
+    let (time, answer) = (Some(Why::Time), Some(Why::Answer));
+    assert_eq!(
+        over,
+        [(time, false, Out::Waits), (answer, false, Out::Waits)]
+    );
     for _ in 0..5 {
         b.after(600);
     }

@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 use crate::engine::{event_of, invalid, may_run, text, Answer, AskError, Does, Engine, Live};
 use crate::ledger::{plain, Query, Record};
 use crate::load::Tree;
+use crate::ran::{out_of, Out};
 use crate::runs::{self, RunRef};
 use crate::said::{End, Said};
 use crate::spec::Spec;
@@ -154,6 +155,9 @@ pub(crate) struct Task {
     /// Of the event; kept for the time after it. `wish.priority`: the user's
     /// word replaces the source's.
     pub wish: Wish,
+    /// It is its turn because the time it waited for has come.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub woken: bool,
     /// Since when it waits for its turn.
     pub queued_ms: u64,
     pub what: Option<String>,
@@ -207,6 +211,7 @@ impl Task {
     fn queue(&mut self, now: u64) {
         (self.at, self.moved_ms, self.queued_ms) = (At::Queued, now, now);
         (self.what, self.until_ms) = (None, None);
+        self.woken = false;
         self.holds.clear();
     }
     /// It gives its place away: the next start begins anew.
@@ -450,6 +455,7 @@ fn agree(engine: &Engine, live: &mut Live, now: u64) -> bool {
             }
             At::Waiting if t.until_ms.is_some_and(|at| at <= now) => {
                 t.queue(now);
+                t.woken = true;
                 changed = true;
             }
             At::Held => {
@@ -1054,14 +1060,15 @@ pub(crate) struct Ended {
     pub noted: Vec<Tried>,
 }
 
-/// The session of a task ended. What goes into the bot's history.
+/// The session of a task ended. What goes into the bot's history, and how it
+/// ended.
 pub(crate) fn over(
     engine: &Engine,
     live: &mut Live,
     who: &RunRef,
     mut said: Result<Said, AskError>,
     e: Ended,
-) -> RunRecord {
+) -> (RunRecord, Out) {
     let now = e.now;
     let key = who.task.clone().unwrap_or_default();
     let mut run = RunRecord {
@@ -1083,11 +1090,12 @@ pub(crate) fn over(
         }
         None => (None, None, false),
     };
+    let stopped = drained || (e.stopped && why.is_none());
     if live.bot.event(&key).is_none() {
         // Cancelled meanwhile: whatever it said, nobody waits for it.
         live.sessions.told_and_done(Some(&key));
         run.notes.push(format!("{key}: cancelled"));
-        return run;
+        return (run, out_of(&said, e.worked, stopped));
     }
     match &said {
         Ok(_) => live.sessions.told_and_done(Some(&key)),
@@ -1103,6 +1111,7 @@ pub(crate) fn over(
         Err(_) => {}
     }
     hold::settle(engine, live, who, &mut said, e.stopped, now);
+    let out = out_of(&said, e.worked, stopped);
     let again = if e.worked {
         At::Interrupted
     } else {
@@ -1135,15 +1144,15 @@ pub(crate) fn over(
             run.ai = 0;
             run.reason = Some(reason);
             engine.note(moved(live, &key, Some(&who.run)));
-            return run;
+            return (run, out);
         }
-        Err(AskError::Failed(_)) if drained || (e.stopped && why.is_none()) => {
+        Err(AskError::Failed(_)) if stopped => {
             let error = why.filter(|_| drained);
             back(live, again, 0, error.clone());
             run.ok = false;
             run.reason = Some(error.unwrap_or_else(|| "it was stopped".into()));
             engine.note(moved(live, &key, Some(&who.run)));
-            return run;
+            return (run, out);
         }
         Err(AskError::Failed(r)) => why.unwrap_or(r),
         Ok(Said {
@@ -1201,13 +1210,13 @@ pub(crate) fn over(
             let s = &mut live.bot.state;
             s.begun = true;
             s.last_ok_ms = Some(now);
-            return run;
+            return (run, out);
         }
     };
     run.ok = false;
     run.reason = Some(format!("Claude: {failed}"));
     attempt(engine, live, who, &failed, way, &e);
-    run
+    (run, out)
 }
 
 /// A session came to nothing. The same way is worth two tries under the same

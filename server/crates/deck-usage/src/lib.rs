@@ -7,11 +7,13 @@
 //! * [`recorder`]: the stream of a run without a transcript;
 //! * [`facts`]: what the server knows (who sent what, which process ran on
 //!   which account, what it said it spent), one file per server;
+//! * [`bots`]: what their engine says of the bots' runs;
 //! * [`store`]: the files; [`report`]: the sums, and [`rest`] what no call
 //!   accounts for, [`whose`] how much is known to be somebody's;
 //!   [`wire`]: what Deck gets.
 
 pub mod base;
+pub mod bots;
 pub mod facts;
 pub mod figures;
 pub mod price;

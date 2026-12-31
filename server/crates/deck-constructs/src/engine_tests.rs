@@ -10,6 +10,8 @@ mod hold_tests;
 mod life_tests;
 #[path = "migrate_tests.rs"]
 mod migrate_tests;
+#[path = "ran_tests.rs"]
+mod ran_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
 type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
@@ -43,6 +45,8 @@ struct Fake {
     others: Mutex<migrate::Others>,
     peer: Mutex<Option<Arc<Engine>>>,
     peer_answers: AtomicBool,
+    /// What it was told of runs that are over.
+    over: Mutex<Vec<Ran>>,
 }
 
 impl Host for Fake {
@@ -97,6 +101,9 @@ impl Host for Fake {
     fn ice(&self, old: bool, _: &str, _: &Value) -> hold::Ice {
         self.old.lock().unwrap().push(old);
         self.ice.lock().unwrap().clone()
+    }
+    fn ran(&self, ran: Ran) {
+        self.over.lock().unwrap().push(ran);
     }
     fn migration(&self) -> u32 {
         self.of.load(Ordering::Relaxed)

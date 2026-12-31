@@ -37,6 +37,23 @@ Each call is under the first link that is missing, so nothing is counted there t
 A conversation's first message may be passed on before the conversation has a name; it is bound to it when it is taken in, and a second one that was sent before
 that has no predecessor: a second round of a review then counts as `execution`.
 
+**What a bot's spend was for** (#219) comes from its engine, which did or saw it, never from what Claude says. Each call of a run names it (`by`:
+bot and run), and so do the calls that follow the first message of a session the run opened, with their subagents. A later message to that session says the bot but
+not the run: what follows it is `untied`. When the run is over the engine says once what it was there for and how it ended.
+`usage/bots/<server>-<month>.jsonl` has two kinds of lines, with ids, times and numbers only; a server that does not know the folder does not look there:
+
+* `run`: `why` is `time` (its schedule, or the time a task wanted to be woken at), `event`, `answer` (it is told what the user answered) or `service` (a trial, a
+  postmortem); `again`: it repeats work that had failed or was cut. `out`, the worst of its events: `failed`, `stopped`, `refused` (a limit, before any call),
+  `waits`, `confirmed` (its program wrote it, or found it written), `said` (only Claude says so: a bot that is a whole Claude can have nothing better), `nothing`.
+* `looks`: checks that found nothing and asked no model, counted by bot, quarter of an hour and life of the server. A kill loses the open quarter at most.
+
+`deck.usage.bot` sets the calls against these lines: its rows and `untied` together are the bot's cell in the report, in every field. A run without a line is
+`running` where the engine has it, else `unknown`; a call that names no run is `untied`, as all are from before this was kept: no time or number is used to guess.
+A result is a confirmed write, by a hash of its event, so a retry is the same result; the first line about a run stays. A call counts when it was made, a run when it
+began and a result when its run ended: a run over the border of a period can cost something in both and is one run in the first.
+
+**Names** (#218) are looked up when asked, never stored here: a bot's from its engine or, once it is gone, from the constructs' ledger. One that nobody knows is `null`.
+
 **Unknown is `null`, never 0**, and every sum says how many of its calls lack the figure. On a subscription nothing is `paid`; `est` is what the
 tokens would cost by the price list of `price.rs` (its date is in there), and nothing for a model that is not in it.
 

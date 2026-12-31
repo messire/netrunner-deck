@@ -319,5 +319,51 @@
       }
     ],
     "next": null
+  },
+  "deck.usage.bot": {
+    "v": 1,
+    "store_id": "5f0c7e1a9b3d4c21",
+    "now": 1767160800000,
+    "header": [
+      "in",
+      "out",
+      "cr",
+      "cw",
+      "calls",
+      "ms",
+      "est",
+      "paid",
+      "no_in",
+      "no_out",
+      "no_cr",
+      "no_cw",
+      "no_ms",
+      "no_est",
+      "no_paid",
+      "more",
+      "rest",
+      "rest_ms",
+      "rest_est"
+    ],
+    "bot": "bot-0a1b2c3d",
+    "name": "Demo reviewer",
+    "total": [1187, 14030, 1521000, 266000, 69, 373500, 2996000, null, 0, 0, 0, 0, 1, 1, 69, 1, 500, 0, 900],
+    "untied": [30, 500, 50000, 8000, 3, 20000, 110000, null, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0],
+    "rows": [
+      {"why": "time", "again": false, "out": "nothing", "runs": 40, "asked": 40, "cell": [400, 2000, 800000, 120000, 40, 160000, 1240000, null, 0, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0]},
+      {"why": "event", "again": false, "out": "confirmed", "runs": 5, "asked": 5, "cell": [600, 6000, 300000, 60000, 10, 90000, 760000, null, 0, 0, 0, 0, 0, 0, 10, 1, 500, 0, 900]},
+      {"why": "time", "again": false, "out": "said", "runs": 4, "asked": 4, "cell": [80, 3200, 240000, 40000, 8, 64000, 480000, null, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0]},
+      {"why": "event", "again": true, "out": "confirmed", "runs": 1, "asked": 1, "cell": [20, 900, 60000, 12000, 2, 15000, 160000, null, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0]},
+      {"why": "event", "again": false, "out": "failed", "runs": 1, "asked": 1, "cell": [20, 300, 30000, 9000, 1, 7000, 98000, null, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]},
+      {"why": "answer", "again": false, "out": "waits", "runs": 1, "asked": 1, "cell": [10, 200, 20000, 5000, 1, 4000, 52000, null, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]},
+      {"why": "event", "again": false, "out": "running", "runs": 1, "asked": 1, "cell": [4, 100, 9000, 3000, 1, null, 21000, null, 0, 0, 0, 0, 1, 0, 1, 0, 0, 0, 0]},
+      {"why": "service", "again": false, "out": "said", "runs": 1, "asked": 1, "cell": [6, 700, 0, 9000, 1, 8000, 70000, null, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]},
+      {"why": "time", "again": true, "out": "stopped", "runs": 1, "asked": 1, "cell": [5, 50, 8000, 0, 1, 3000, 5000, null, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]},
+      {"why": null, "again": false, "out": "unknown", "runs": 1, "asked": 1, "cell": [12, 80, 4000, 0, 1, 2500, null, null, 0, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0]},
+      {"why": "time", "again": false, "out": "refused", "runs": 2, "asked": 0, "cell": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]}
+    ],
+    "looks": 1200,
+    "since": 1767060000000,
+    "results": 6
   }
 }

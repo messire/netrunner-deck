@@ -114,6 +114,35 @@ export interface UsageCalls {
   next: string | null;
 }
 
+/** Why a bot ran: its time or a wake, an event or a task in its queue, the user's answer, deck-server's own work on it. */
+export const USAGE_BOT_WHY = ["time", "event", "answer", "service"] as const;
+/** How a run ended. `said`: the bot itself reports it did something, nothing confirms it. */
+export const USAGE_BOT_OUT = ["confirmed", "said", "nothing", "waits", "failed", "stopped", "refused", "running", "unknown"] as const;
+export type UsageBotWhy = (typeof USAGE_BOT_WHY)[number];
+export type UsageBotOut = (typeof USAGE_BOT_OUT)[number];
+/** The runs of one cause and one outcome; `again`: they repeat work that failed or was cut. */
+export interface UsageBotRow { why: UsageBotWhy | null; again: boolean; out: UsageBotOut; runs: number; /** Of them, those that asked the model. */ asked: number; cell: UsageCell }
+/** What a bot's spend was for. The cells of `rows` and `untied` are the total. */
+export interface UsageBot {
+  v: number;
+  store_id: string;
+  now: number;
+  header: string[];
+  bot: string;
+  name: string | null;
+  total: UsageCell;
+  /** Of calls no run is known for. */
+  untied: UsageCell;
+  rows: UsageBotRow[];
+  /** Checks that asked no model and found nothing. */
+  looks: number;
+  /** Since when this node notes runs; `null`: it has noted none. */
+  since: number | null;
+  /** Confirmed results, each once. */
+  results: number;
+}
+
+export interface UsageBotAsk { from: number; to: number; bot: string }
 export interface UsageReportAsk { edges: number[] }
 export interface UsageDetailAsk {
   from: number;

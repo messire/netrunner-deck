@@ -635,9 +635,14 @@ pub(crate) struct Fake {
     pub answers: Mutex<std::collections::VecDeque<Result<String, crate::AskError>>>,
     /// Every step of a program that ran.
     pub ran: Mutex<Vec<String>>,
+    /// What it was told of runs that are over.
+    pub over: Mutex<Vec<crate::Ran>>,
 }
 
 impl crate::Host for Fake {
+    fn ran(&self, ran: crate::Ran) {
+        self.over.lock().unwrap().push(ran);
+    }
     fn now_ms(&self) -> u64 {
         self.now.load(Ordering::Relaxed)
     }

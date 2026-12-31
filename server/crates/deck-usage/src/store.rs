@@ -4,6 +4,9 @@
 //! * `calls/YYYY-MM-DD.jsonl`: what the transcripts gave, by the UTC day of
 //!   the request; written by whoever holds `reader.lock`;
 //! * `runs/<server>-YYYY-MM.jsonl`: what one server knows ([`crate::facts`]);
+//! * `bots/<server>-YYYY-MM.jsonl`: what it knows of its bots' runs
+//!   ([`crate::bots`]); apart, because an older server would take the lines
+//!   for broken ones;
 //! * `files.json`: how far each transcript is read; `status.json`: how far
 //!   all of it is.
 //!
@@ -18,6 +21,7 @@ use std::sync::Mutex;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+use crate::bots::Note;
 use crate::facts::{Facts, Line};
 use crate::record::Record;
 use crate::{day_of, DAY_MS};
@@ -134,6 +138,7 @@ impl Store {
     pub fn open(dir: &Path, server: &str) -> io::Result<Store> {
         std::fs::create_dir_all(dir.join("calls"))?;
         std::fs::create_dir_all(dir.join("runs"))?;
+        std::fs::create_dir_all(dir.join("bots"))?;
         let file = dir.join("store.json");
         let id = || {
             let v: serde_json::Value =
@@ -192,25 +197,47 @@ impl Store {
 
     /// Notes what this server knows, for good.
     pub fn note(&self, lines: &[Line], now: u64) -> io::Result<()> {
+        self.write("runs", lines, now)
+    }
+
+    /// The same of its bots' runs.
+    pub fn note_bots(&self, notes: &[Note], now: u64) -> io::Result<()> {
+        self.write("bots", notes, now)
+    }
+
+    fn write<T: Serialize>(&self, part: &str, lines: &[T], now: u64) -> io::Result<()> {
         let name = format!("{}-{}.jsonl", self.server, &day_of(now)[..7]);
         let text: Vec<String> = lines.iter().map(json).collect();
-        append(&self.dir.join("runs").join(name), &text)
+        append(&self.dir.join(part).join(name), &text)
     }
 
     /// Reads what the servers have noted since the last time.
     pub fn refresh(&self, facts: &mut Facts) -> io::Result<()> {
         let mut read = self.read.lock().unwrap_or_else(|e| e.into_inner());
-        for path in files_in(&self.dir.join("runs"))? {
+        facts.bad += self.news("runs", &mut read, |l: Line| facts.take(l))?;
+        facts.bad += self.news("bots", &mut read, |n: Note| facts.bots.take(n))?;
+        Ok(())
+    }
+
+    /// The new lines of `part`; returned: how many could not be read.
+    fn news<T: DeserializeOwned>(
+        &self,
+        part: &str,
+        read: &mut BTreeMap<PathBuf, u64>,
+        mut take: impl FnMut(T),
+    ) -> io::Result<u64> {
+        let mut broken = 0;
+        for path in files_in(&self.dir.join(part))? {
             let from = read.get(&path).copied().unwrap_or(0);
             if std::fs::metadata(&path)?.len() == from {
                 continue;
             }
-            let (lines, to, bad) = lines_from::<Line>(&path, from)?;
-            facts.bad += bad;
-            lines.into_iter().for_each(|l| facts.take(l));
+            let (lines, to, bad) = lines_from::<T>(&path, from)?;
+            broken += bad;
+            lines.into_iter().for_each(&mut take);
             read.insert(path, to);
         }
-        Ok(())
+        Ok(broken)
     }
 
     /// Adds what the transcripts gave. Nothing older than what is kept.
@@ -266,7 +293,9 @@ impl Store {
     pub fn clean(&self, now: u64, limits: Limits) -> io::Result<()> {
         let oldest = day_of(now.saturating_sub(limits.days * DAY_MS));
         let mut kept = Vec::new();
-        for path in files_in(&self.dir.join("runs"))? {
+        let mut noted = files_in(&self.dir.join("runs"))?;
+        noted.extend(files_in(&self.dir.join("bots"))?);
+        for path in noted {
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
             // The month at its end.
             let month = stem.get(stem.len().saturating_sub(7)..).unwrap_or("");

@@ -159,4 +159,22 @@ describe("the detail", () => {
     b.usage.toggle("m", ["a"], {}, "task");
     expect(b.calls.at(-1)!.params.sort).toBe("est");
   });
+  it("a bot's row asks each of its nodes once what its runs were for, beside its tasks; closing drops the answers", async () => {
+    const b = await open();
+    b.usage.toggle("m", ["a", "b"], { consumer: "construct/x" }, "task", "x");
+    expect(b.calls.map((c) => [c.server, c.method])).toEqual([["a", "detail"], ["b", "detail"], ["a", "bot"], ["b", "bot"]]);
+    expect(b.calls[2].params).toEqual({ from: 10, to: 30, bot: "x" });
+    b.calls[2].ok({ bot: "x" }); b.calls[3].fail("unknown variant `deck.usage.bot`"); b.calls[0].ok(page([row("t", 1)]));
+    await b.settle();
+    // The tasks do not wait for it, nor fail with it.
+    expect(b.usage.branch("m")).toMatchObject({ error: null, lines: [{ key: "t" }], said: [{ node: "a", reply: { bot: "x" } }, { node: "b", error: "unknown variant `deck.usage.bot`" }] });
+    b.usage.againBot("m");
+    expect(b.calls.slice(4).map((c) => [c.server, c.method])).toEqual([["b", "bot"]]);
+    b.usage.toggle("m", ["a", "b"], { consumer: "construct/x" }, "task", "x");
+    expect(b.cancelled).toContain(b.calls[4].ticket);
+    b.usage.toggle("m", ["a"], { consumer: "construct/y" }, "task", "y");
+    b.calls[4].ok({ bot: "x" });
+    await b.settle();
+    expect(b.usage.branch("m")!.said).toEqual([{ node: "a" }]);
+  });
 });

@@ -39,9 +39,14 @@ struct Fake {
     engine: Mutex<std::sync::Weak<Engine>>,
     /// Sessions that never get as far as their first tool.
     idle: AtomicBool,
+    /// How the runs ended that are over.
+    over: Mutex<Vec<Out>>,
 }
 
 impl Host for Fake {
+    fn ran(&self, ran: crate::Ran) {
+        self.over.lock().unwrap().push(ran.out);
+    }
     fn now_ms(&self) -> u64 {
         self.now.load(Ordering::Relaxed)
     }
@@ -1022,6 +1027,8 @@ fn a_hanging_session_is_ended_and_another_way_is_tried() {
     n.pass(90);
     n.runs(&["a"]);
     assert_eq!(n.sessions("a"), 2);
+    // Ended by the engine, and a failure all the same.
+    assert_eq!(*n.host.over.lock().unwrap(), [Out::Failed]);
     // What was seen is in the ledger, and in the next one's prompt, as data.
     let guess = n.ledger("hypothesis")[0]["text"]
         .as_str()

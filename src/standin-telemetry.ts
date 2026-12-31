@@ -7,9 +7,9 @@
  * in place of the stand-in's servers), `partial` (one node lacks calls, one
  * began in mid-week), `offline`, `old` (a deck-server without it), `fail`
  * (every node), `empty`, `slow` (the first answer after 3 s, the others one by one), `never`, `many` (groups
- * with long names). Test hook: `window.__deckUsage` (what was asked).
+ * with long names), `bots` (bots with equal, long and missing names, one renamed on one node). Test hook: `window.__deckUsage` (what was asked).
  */
-import { USAGE_HEADER, type UsageAttribution, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
+import { USAGE_HEADER, type UsageAttribution, type UsageBot, type UsageBotAsk, type UsageBotRow, type UsageCall, type UsageCell, type UsageCoverage, type UsageDetailAsk, type UsageGroup, type UsageReport, type UsageShare, type UsageSlice, type UsageSliceName, type UsageWhere } from "./usage-rpc";
 
 const K = 1000;
 /** in, out, cr, cw of the demo week, and its share of the calls in percent. */
@@ -48,11 +48,30 @@ const GROUPS: Record<Exclude<UsageSliceName, "nodes">, Named[]> = {
   marks: [["retry", 2], ["resume", 3], ["compact", 1], ["switch", 1]],
 };
 
+/** The bots of `bots`: which nodes have it, and what they call it. */
+const BOTS: { id: string; weight: number; names: Record<number, string | null> }[] = [
+  { id: "bot-0000000a1b2c3", weight: 40, names: { 0: "Atlas" } },
+  { id: "bot-0000000d4e5f6", weight: 34, names: { 1: "Atlas" } },
+  { id: "bot-0000000778899", weight: 28, names: { 0: "Beacon", 1: "Beacon West" } },
+  { id: "bot-0000000aabbcc", weight: 22, names: { 0: "Collects the open questions of the acme workspace every morning and sorts them by who can answer them" } },
+  { id: "bot-0000000ddeeff", weight: 16, names: { 0: null, 3: null } },
+];
+/** Tasks of any bot, by their own keys. */
+const GIGS: Named[] = [["", 40], ["question/1767000000.000100", 25, "Answer in the acme channel"], ["question/1767000000.000200", 18, "Answer in the acme channel"], ["weekly", 10]];
+/** Its runs: cause, again, outcome, runs, those that asked the model, weight of their spend. */
+const RUNS: [UsageBotRow["why"], boolean, UsageBotRow["out"], number, number, number][] = [
+  ["event", false, "confirmed", 9, 9, 46], ["time", false, "nothing", 14, 14, 21], ["event", true, "confirmed", 1, 1, 8], ["event", false, "failed", 1, 1, 7], ["answer", false, "waits", 1, 1, 4], ["time", false, "said", 2, 2, 8], ["service", false, "stopped", 1, 0, 0],
+];
+
 export const telemetryNodes = () => NODES.map((n) => ({ id: n.id, name: n.name }));
 
 export function telemetryScene(kinds: string) {
   const is = new Set(kinds.split(","));
-  const groups = (slice: Exclude<UsageSliceName, "nodes">): Named[] => (is.has("many") && slice === "models" ? Array.from({ length: 29 }, (_, i): Named => [`${LONG}-${i + 1}`, 60 - i]) : GROUPS[slice]);
+  const groups = (slice: Exclude<UsageSliceName, "nodes">, node = 0): Named[] => {
+    if (is.has("many") && slice === "models") return Array.from({ length: 29 }, (_, i): Named => [`${LONG}-${i + 1}`, 60 - i]);
+    if (is.has("bots") && slice === "consumers") return [...GROUPS.consumers, ...BOTS.flatMap((b): Named[] => (node in b.names ? [[`construct/${b.id}`, b.weight, b.names[node] ?? undefined]] : []))];
+    return GROUPS[slice];
+  };
   const nodeOf = (server: string) => Math.max(0, NODES.findIndex((n) => n.id === server));
 
   /** The spend of a node in one column. */
@@ -87,7 +106,7 @@ export function telemetryScene(kinds: string) {
   const report = (node: number, edges: number[]): UsageReport => {
     const buckets = columns(node, edges), total = buckets.reduce(add, zero());
     const slice = (name: Exclude<UsageSliceName, "nodes">): UsageSlice => {
-      const g = groups(name), more = is.has("many") && name === "models" ? 12 : 0;
+      const g = groups(name, node), more = is.has("many") && name === "models" ? 12 : 0;
       const cells = split(total, [...g.map(([, w]) => w), ...(more ? [20] : name === "marks" ? [93] : [])]);
       return { rows: is.has("empty") ? [] : g.map(([key, , label], i): UsageGroup => ({ key, name: label ?? null, cell: cells[i] })), other: more ? { groups: more, cell: cells[g.length] } : null };
     };
@@ -113,15 +132,33 @@ export function telemetryScene(kinds: string) {
   const LEVEL: Record<UsageDetailAsk["by"], Named[]> = {
     task: TASKS, session: [["s-1", 5, "Main work"], ["s-2", 3, "Fixes"], ["unknown", 1]], agent: [["main", 7], ["code-reviewer", 2]], stage: GROUPS.stages.slice(0, 4), mark: GROUPS.marks,
   };
+  const level = (by: UsageDetailAsk["by"], where: UsageWhere): Named[] => {
+    const bot = where.consumer?.startsWith("construct/bot-") ? where.consumer.slice(10) : null;
+    return by === "task" && bot ? GIGS.map(([key, weight, title]) => [`bot/${bot}${key && `/${key}`}`, weight, title]) : LEVEL[by];
+  };
   const SLICE_OF: [keyof UsageWhere, Exclude<UsageSliceName, "nodes">][] = [["identity", "identities"], ["provider", "providers"], ["model", "models"], ["consumer", "consumers"], ["source", "sources"]];
   const cellOf = (node: number, edges: number[], where: UsageWhere): UsageCell => {
     let cell = report(node, edges).total;
     const narrow = (names: Named[], key: string | undefined) => { if (key !== undefined) cell = split(cell, names.map(([, w]) => w))[names.findIndex(([k]) => k === key)] ?? zero(); };
-    for (const [k, slice] of SLICE_OF) narrow(groups(slice), where[k]);
-    for (const by of ["task", "session", "agent", "stage"] as const) narrow(LEVEL[by], where[by]);
+    for (const [k, slice] of SLICE_OF) narrow(groups(slice, node), where[k]);
+    for (const by of ["task", "session", "agent", "stage"] as const) narrow(level(by, where), where[by]);
     return cell;
   };
   const daily = (a: { from: number; to: number }) => { const n = Math.max(1, Math.round((a.to - a.from) / 86_400_000)); return Array.from({ length: n + 1 }, (_, i) => (i === n ? a.to : a.from + i * 86_400_000)); };
+
+  /** Two bots differ from the rest: one has nothing confirmed, of one the notes begin in mid-period; the nameless one's second node is too old. */
+  const bot = (node: number, ask: UsageBotAsk): UsageBot => {
+    const which = BOTS.findIndex((b) => b.id === ask.bot);
+    if (which === 4 && node === 3) throw new Error("invalid request: unknown variant `deck.usage.bot`");
+    const total = cellOf(node, daily(ask), { consumer: `construct/${ask.bot}` }), late = which === 3;
+    if (is.has("partial")) total[at("no_est")] = 2;
+    const runs = which === 1 ? RUNS.filter(([, , out]) => out !== "confirmed") : RUNS;
+    const cells = split(total, [...runs.map((r) => r[5]), late ? 60 : 4]);
+    return {
+      v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], bot: ask.bot, name: BOTS[which]?.names[node] ?? null, total, untied: cells[runs.length],
+      rows: runs.map(([why, again, out, n, asked], i) => ({ why, again, out, runs: n, asked, cell: cells[i] })), looks: 610, since: late ? ask.from + 3 * 86_400_000 + 9 * 3600_000 : ask.from - 9 * 86_400_000, results: which === 1 ? 0 : 10,
+    };
+  };
 
   return async (server: string, method: string, params: Record<string, unknown>): Promise<unknown> => {
     ((window as unknown as { __deckUsage?: unknown[] }).__deckUsage ??= []).push({ server, method, params });
@@ -131,12 +168,13 @@ export function telemetryScene(kinds: string) {
     if (is.has("fail")) throw new Error("the server closed the connection");
     if (is.has("old") && node === 3) throw new Error("invalid request: unknown variant `deck.usage.report`");
     if (method === "report") return report(node, params.edges as number[]);
+    if (method === "bot") return bot(node, params as unknown as UsageBotAsk);
     const ask = params as unknown as UsageDetailAsk;
     const cell = cellOf(node, daily(ask), ask.where ?? {});
     const start = Number(ask.cursor ?? 0), limit = ask.limit ?? 50, head = { v: 1, store_id: `store-${node}`, now: Date.now() };
     const next = (n: number) => (start + limit < n ? String(start + limit) : null);
     if (method === "detail") {
-      const names = LEVEL[ask.by], cells = split(cell, names.map(([, w]) => w));
+      const names = level(ask.by, ask.where ?? {}), cells = split(cell, names.map(([, w]) => w));
       const rows = names.map(([key, , title], i) => ({ key, title: title ?? null, project: ask.by === "session" && key !== "unknown" ? "demo-project" : null, first: ask.from, last: ask.to - 1, cell: cells[i] }));
       return { ...head, header: [...USAGE_HEADER], by: ask.by, sort: ask.sort ?? "tokens", rows: rows.slice(start, start + limit), next: next(rows.length) };
     }

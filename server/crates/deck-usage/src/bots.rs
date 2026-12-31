@@ -1,0 +1,212 @@
+//! What the bots' engine says of their runs: what each was there for and how
+//! it ended (#219). The calls name their run (`Who::by`), so the two meet
+//! without a guess. Ids, times and numbers only.
+
+use std::collections::{HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use crate::QUARTER_MS;
+
+/// What a run was there for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Why {
+    /// Its schedule, or the time it had asked to be woken at.
+    Time,
+    Event,
+    /// It goes on with what the user answered.
+    Answer,
+    /// Nothing of the bot's own work: a trial, a postmortem.
+    Service,
+}
+
+/// How a run ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Out {
+    /// The bot's program wrote it, or found it written.
+    Confirmed,
+    /// Claude says it did something, and nothing else does.
+    Said,
+    Nothing,
+    /// For the user, or for something outside.
+    Waits,
+    Failed,
+    Stopped,
+    /// By a limit, before the model was asked.
+    Refused,
+    /// Only in a reply: it goes on, or nobody said how it ended.
+    Running,
+    Unknown,
+}
+
+/// A run that asked the model or did something, once it is over.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Run {
+    pub bot: String,
+    pub run: String,
+    /// The bot's version.
+    #[serde(default)]
+    pub v: u32,
+    pub at: u64,
+    pub end: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
+    pub out: Out,
+    /// So often it asked the model.
+    #[serde(default)]
+    pub ask: u32,
+    /// The confirmed results ([`result`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub done: Vec<String>,
+}
+
+/// Checks that found nothing and asked no model: so many in a quarter of an
+/// hour of one life of a server. The largest `n` of an `id` counts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Looks {
+    pub bot: String,
+    pub id: String,
+    /// The first of them.
+    pub at: u64,
+    pub n: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "t", rename_all = "lowercase")]
+pub enum Note {
+    Run(Run),
+    Looks(Looks),
+}
+
+/// A run that goes on, as far as its engine knows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Running {
+    pub run: String,
+    pub at: u64,
+    pub why: Option<Why>,
+    pub again: bool,
+    pub asked: bool,
+}
+
+/// How a call names the run of a bot it belongs to.
+pub fn by(bot: &str, run: &str) -> Option<String> {
+    (!run.is_empty()).then(|| format!("{bot}/{run}"))
+}
+
+/// A result by what it is the result of: a retry has the same.
+pub fn result(bot: &str, key: &str) -> String {
+    crate::hash(format!("{bot}\n{key}").as_bytes(), 8)
+}
+
+/// When a run began, by its id (`<ms in hex>.<n>`).
+pub(crate) fn began(run: &str) -> Option<u64> {
+    u64::from_str_radix(run.split_once('.')?.0, 16).ok()
+}
+
+#[derive(Debug, Default)]
+struct Bot {
+    runs: HashMap<String, Run>,
+    looks: HashMap<String, Looks>,
+}
+
+/// All that was said, by bot.
+#[derive(Debug, Default)]
+pub struct Bots {
+    all: HashMap<String, Bot>,
+    since: Option<u64>,
+}
+
+impl Bots {
+    /// Said again, it changes nothing: the first word about a run stays.
+    pub fn take(&mut self, note: Note) {
+        // (A run may have begun before anything was noted here.)
+        let (Note::Run(Run { end: at, .. }) | Note::Looks(Looks { at, .. })) = &note;
+        self.since = Some(self.since.map_or(*at, |s| s.min(*at)));
+        match note {
+            Note::Run(r) => {
+                let bot = self.all.entry(r.bot.clone()).or_default();
+                bot.runs.entry(r.run.clone()).or_insert(r);
+            }
+            Note::Looks(l) => {
+                let bot = self.all.entry(l.bot.clone()).or_default();
+                let old = bot.looks.entry(l.id.clone()).or_insert_with(|| l.clone());
+                old.n = old.n.max(l.n);
+            }
+        }
+    }
+
+    /// Since when anything is said of runs on this node.
+    pub fn since(&self) -> Option<u64> {
+        self.since
+    }
+
+    pub(crate) fn run(&self, bot: &str, run: &str) -> Option<&Run> {
+        self.all.get(bot)?.runs.get(run)
+    }
+
+    pub(crate) fn runs(&self, bot: &str) -> impl Iterator<Item = &Run> {
+        self.all.get(bot).into_iter().flat_map(|b| b.runs.values())
+    }
+
+    pub(crate) fn looks(&self, bot: &str, from: u64, to: u64) -> u64 {
+        let looks = self.all.get(bot).into_iter().flat_map(|b| b.looks.values());
+        let there = looks.filter(|l| (from..to).contains(&l.at));
+        there.map(|l| l.n).sum()
+    }
+
+    pub(crate) fn results(&self, bot: &str, from: u64, to: u64) -> u64 {
+        let runs = self.runs(bot).filter(|r| (from..to).contains(&r.end));
+        let all: HashSet<&String> = runs.flat_map(|r| &r.done).collect();
+        all.len() as u64
+    }
+}
+
+/// Counts the looks of this life of the server until their quarter is over:
+/// one line for each quarter, not one for each look.
+#[derive(Debug)]
+pub struct Counter {
+    life: String,
+    open: HashMap<String, Looks>,
+}
+
+impl Counter {
+    /// `started`: when this server did, so that no two lives share a line.
+    pub fn new(started: u64) -> Counter {
+        Counter {
+            life: format!("{started:x}"),
+            open: HashMap::new(),
+        }
+    }
+
+    /// One more; what is known of its quarter now.
+    pub fn look(&mut self, bot: &str, at: u64) -> Looks {
+        let id = format!("{}.{}", at / QUARTER_MS, self.life);
+        let new = || Looks {
+            bot: bot.into(),
+            id: id.clone(),
+            at,
+            n: 0,
+        };
+        let one = self.open.entry(bot.into()).or_insert_with(new);
+        if one.id != id {
+            *one = new();
+        }
+        one.n += 1;
+        one.clone()
+    }
+
+    /// Those whose quarter is over at `now`, to be written down.
+    pub fn over(&mut self, now: u64) -> Vec<Note> {
+        let over = |l: &Looks| l.at / QUARTER_MS < now / QUARTER_MS;
+        let names: Vec<String> = (self.open.iter())
+            .filter(|(_, l)| over(l))
+            .map(|(b, _)| b.clone())
+            .collect();
+        let taken = names.iter().filter_map(|b| self.open.remove(b));
+        taken.map(Note::Looks).collect()
+    }
+}

@@ -39,6 +39,10 @@ pub struct Who {
     pub cons: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub src: Option<String>,
+    /// The run of a bot it was made in, or that began its chain
+    /// ([`crate::bots::by`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
 }
 
 /// Guesses noted in `inc`.
@@ -217,6 +221,7 @@ impl Record {
                 stage: a.who.stage.or(b.who.stage),
                 cons: a.who.cons.or(b.who.cons),
                 src: a.who.src.or(b.who.src),
+                by: a.who.by.or(b.who.by),
             },
             mark: a.mark.or(b.mark),
             ms: known.map(|ms| if same { ms } else { end - at }),

@@ -49,9 +49,17 @@ fn a_failed_bot_gets_one_when_the_node_is_quiet_and_never_a_second_for_the_same(
         .push_back(Ok("The room was gone (#3).".into()));
     n.after(20);
     assert_eq!(asked(&n), 0, "not at once");
+    n.host.over.lock().unwrap().clear();
     n.after(60);
     n.after(20);
     assert_eq!(asked(&n), 1);
+    // A run of its own, so that its cost is not taken for the bot's work.
+    let over = n.host.over.lock().unwrap().clone();
+    assert_eq!(over.len(), 1);
+    let service = (Some(Why::Service), Out::Said, 1, id.as_str());
+    let r = &over[0];
+    assert_eq!((r.why, r.out, r.asked, r.who.bot.as_str()), service);
+    assert!(!r.who.run.is_empty());
     assert!(why(&n).contains("the room is gone") && why(&n).contains("BEGIN RECORDS"));
     let r = &n.records("postmortem")[0];
     assert_eq!(
