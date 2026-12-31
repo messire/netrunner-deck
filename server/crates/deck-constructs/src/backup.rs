@@ -784,6 +784,7 @@ fn settle(
     b.meta.revision += 1;
     if m.node != places.node {
         // What was allowed there, or what somebody wrote into the copy, says nothing here.
+        *live.confirm = Default::default();
         b.meta.owner = owner.into();
         (b.meta.made_by, b.meta.parent) = (None, None);
         b.state.tested.clear();

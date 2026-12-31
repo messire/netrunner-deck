@@ -2,7 +2,7 @@
 //! it ended (#219). The calls name their run (`Who::by`), so the two meet
 //! without a guess. Ids, times and numbers only.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,51 @@ pub struct Run {
     /// The confirmed results ([`result`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub done: Vec<String>,
+    /// The result it said it reached and its bot's program looks for
+    /// ([`Proof`]); `None`: nothing will confirm it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub want: Option<String>,
+}
+
+/// What was found of a result a session said it reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    There,
+    Missing,
+    /// There is one, but not of this bot and task.
+    Foreign,
+    Timeout,
+    Denied,
+    /// The source could not be asked.
+    Source,
+    Unclear,
+}
+
+impl Found {
+    fn code(self) -> &'static str {
+        match self {
+            Found::There => "there",
+            Found::Missing => "missing",
+            Found::Foreign => "foreign",
+            Found::Timeout => "timeout",
+            Found::Denied => "denied",
+            Found::Source => "source",
+            Found::Unclear => "unclear",
+        }
+    }
+}
+
+/// The last word about a [`Run::want`]. It comes after the line of its run,
+/// maybe days, and changes nothing in that.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proof {
+    pub bot: String,
+    pub run: String,
+    /// [`result`].
+    pub id: String,
+    pub at: u64,
+    pub out: Found,
 }
 
 /// Checks that found nothing and asked no model: so many in a quarter of an
@@ -111,6 +156,7 @@ pub(crate) fn began(run: &str) -> Option<u64> {
 struct Bot {
     runs: HashMap<String, Run>,
     looks: HashMap<String, Looks>,
+    proofs: HashMap<String, Proof>,
 }
 
 /// All that was said, by bot.
@@ -139,6 +185,24 @@ impl Bots {
         }
     }
 
+    /// What was found once stays found; of other words the newest counts.
+    pub fn proved(&mut self, proof: Proof) {
+        if !self.knows(&proof) {
+            let bot = self.all.entry(proof.bot.clone()).or_default();
+            bot.proofs.insert(proof.id.clone(), proof);
+        }
+    }
+
+    /// It would change nothing.
+    pub fn knows(&self, proof: &Proof) -> bool {
+        let old = (self.all.get(&proof.bot)).and_then(|b| b.proofs.get(&proof.id));
+        old.is_some_and(|old| match (old.out, proof.out) {
+            (Found::There, _) => true,
+            (_, Found::There) => false,
+            _ => old.at >= proof.at,
+        })
+    }
+
     /// Since when anything is said of runs on this node.
     pub fn since(&self) -> Option<u64> {
         self.since
@@ -156,6 +220,31 @@ impl Bots {
         let looks = self.all.get(bot).into_iter().flat_map(|b| b.looks.values());
         let there = looks.filter(|l| (from..to).contains(&l.at));
         there.map(|l| l.n).sum()
+    }
+
+    /// How many results its sessions spoke of are where, each once, by when
+    /// their run ended; `None`: nobody looks for any of them.
+    pub fn proofs(&self, bot: &str, from: u64, to: u64) -> Option<BTreeMap<String, u64>> {
+        let known = &self.all.get(bot)?.proofs;
+        let runs = || self.runs(bot).filter(|r| (from..to).contains(&r.end));
+        let wanted: HashSet<&String> = runs().filter_map(|r| r.want.as_ref()).collect();
+        if wanted.is_empty() {
+            return None;
+        }
+        // (Confirmed by its run already: it is in `results`.)
+        let done: HashSet<&String> = runs().flat_map(|r| &r.done).collect();
+        let mut all = BTreeMap::new();
+        for id in wanted.difference(&done) {
+            let code = known.get(*id).map_or("waiting", |p| p.out.code());
+            *all.entry(code.to_string()).or_default() += 1;
+        }
+        let none = runs()
+            .filter(|r| r.out == Out::Said && r.want.is_none() && r.why != Some(Why::Service));
+        let none = none.count() as u64;
+        if none > 0 {
+            all.insert("none".into(), none);
+        }
+        Some(all)
     }
 
     pub(crate) fn results(&self, bot: &str, from: u64, to: u64) -> u64 {

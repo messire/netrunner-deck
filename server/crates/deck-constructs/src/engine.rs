@@ -25,7 +25,7 @@ use crate::schedule;
 use crate::settings::Settings;
 use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
-use crate::{backup, diff, hold, life, load, migrate, place, postmortem, queue};
+use crate::{backup, confirm, diff, hold, life, load, migrate, place, postmortem, queue};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -202,6 +202,11 @@ pub trait Host: Send + Sync + 'static {
     fn ran(&self, ran: Ran) {
         let _ = ran;
     }
+    /// The last word about what a run said it did (`confirm`). Told again
+    /// after a restart; like `ran` without the lock, and nobody waits.
+    fn proved(&self, proof: confirm::Proof) {
+        let _ = proof;
+    }
     /// The number up to which the bots are to be brought (`migrate`).
     fn migration(&self) -> u32 {
         migrate::MIGRATION
@@ -272,6 +277,8 @@ pub(crate) enum Does {
     Task(String),
     /// Asks the source whether the bot's life is over.
     Done,
+    /// Looks whether what a session says it did is there.
+    Prove(Box<confirm::Look>),
 }
 
 pub(crate) struct Live {
@@ -279,12 +286,15 @@ pub(crate) struct Live {
     /// By run id, the listener not among them.
     pub(crate) runs: BTreeMap<String, Running>,
     listener: Option<Running>,
+    /// The look that goes on (`confirm`): no run, and in no run's place.
+    pub(crate) proving: Option<Running>,
     /// A file each; saved with the state (`save`).
     pub(crate) sessions: Kept<Runs>,
     pub(crate) life: Kept<life::State>,
     pub(crate) holds: Kept<hold::State>,
     pub(crate) tasks: Kept<queue::State>,
     pub(crate) postmortem: Kept<postmortem::State>,
+    pub(crate) confirm: Kept<confirm::State>,
     /// It gets another version as soon as nothing of it runs (`migrate`).
     pub(crate) held_back: bool,
 }
@@ -296,11 +306,13 @@ impl Live {
             bot,
             runs: BTreeMap::new(),
             listener: None,
+            proving: None,
             sessions: Kept::load(dir.join(runs::FILE))?,
             life: Kept::load(dir.join(life::FILE))?,
             holds: Kept::load(dir.join(hold::FILE))?,
             tasks: Kept::load(dir.join(queue::FILE))?,
             postmortem: Kept::load(dir.join(postmortem::FILE))?,
+            confirm: Kept::load(dir.join(confirm::FILE))?,
             held_back: false,
         })
     }
@@ -312,14 +324,20 @@ impl Live {
         self.holds.save()?;
         self.tasks.save()?;
         self.postmortem.save()?;
+        self.confirm.save()?;
         self.bot.save_state()?;
         self.sessions.save()
     }
     pub(crate) fn idle(&self) -> bool {
-        self.runs.is_empty() && self.listener.is_none()
+        self.runs.is_empty() && self.listener.is_none() && self.proving.is_none()
     }
     pub(crate) fn halt(&self) {
-        for r in self.runs.values().chain(&self.listener) {
+        for r in self
+            .runs
+            .values()
+            .chain(&self.listener)
+            .chain(&self.proving)
+        {
             r.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -621,6 +639,7 @@ impl Engine {
             _lock: lock,
         });
         engine.finish();
+        confirm::loaded(&engine);
         hold::opened(&engine);
         queue::loaded(&engine);
         Ok(engine)
@@ -973,6 +992,7 @@ impl Engine {
         self.start_due(now);
         hold::tick(self, now);
         queue::tick(self, now);
+        confirm::tick(self, now);
         migrate::tick(self, now);
         ledger::tick(self);
         postmortem::tick(self, now);
@@ -1037,21 +1057,21 @@ impl Engine {
 
     pub(crate) fn start(self: &Arc<Self>, id: &str, live: &mut Live, now: u64, does: Does) {
         let stop = Arc::new(AtomicBool::new(false));
-        let mut pass = self.pass_of(
-            &live.bot,
-            live.bot.spec.clone(),
-            live.bot.meta.version,
-            stop.clone(),
-        );
+        // (A look is of the version that did the work.)
+        let (spec, version) = match &does {
+            Does::Prove(look) => (look.spec.clone(), look.version()),
+            _ => (live.bot.spec.clone(), live.bot.meta.version),
+        };
+        let mut pass = self.pass_of(&live.bot, spec, version, stop.clone());
         if let Does::Task(key) = &does {
             pass.who.task = Some(key.clone());
         }
-        // The other two are no runs in this sense: they ask no model, and what
+        // The others are no runs in this sense: they ask no model, and what
         // a listener finds is another run's.
         let why = match &does {
             Does::Round { .. } | Does::Check => Some(Why::Time),
             Does::Task(_) => Some(Why::Event),
-            Does::Listen | Does::Done => None,
+            Does::Listen | Does::Done | Does::Prove(_) => None,
         };
         pass.fare.is_for(why, false);
         let running = Running {
@@ -1063,22 +1083,26 @@ impl Engine {
             watch: queue::Watch::new(now),
             fare: pass.fare.clone(),
         };
-        if matches!(does, Does::Listen) {
-            live.listener = Some(running);
-        } else {
-            live.runs.insert(pass.who.run.clone(), running);
+        match does {
+            Does::Listen => live.listener = Some(running),
+            Does::Prove(_) => live.proving = Some(running),
+            _ => drop(live.runs.insert(pass.who.run.clone(), running)),
         }
         self.touched();
         let (engine, id) = (self.clone(), id.to_string());
         std::thread::spawn(move || {
             // A panic must not leave the bot "running" for good.
-            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match &does {
+            let done = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match does {
                 Does::Listen => engine.listen(&pass),
-                Does::Round { check } => engine.round(&pass, *check),
+                Does::Round { check } => engine.round(&pass, check),
                 Does::Check => drop(engine.look(&pass)),
                 Does::Done => life::looked(&engine, &pass.who, engine.ask_done(&pass)),
-                Does::Task(key) if pass.spec.whole().is_some() => engine.whole(&pass, Some(key)),
-                Does::Task(key) => engine.work(&pass, Some(key)),
+                Does::Task(key) if pass.spec.whole().is_some() => engine.whole(&pass, Some(&key)),
+                Does::Task(key) => engine.work(&pass, Some(&key)),
+                Does::Prove(look) => {
+                    let seen = engine.prove(&pass, look.input(false), &look.proof());
+                    look.over(&engine, seen);
+                }
             }));
             if done.is_err() {
                 pass.fare.ends(Out::Failed);
@@ -1141,7 +1165,12 @@ impl Engine {
         let mut bots = self.lock();
         if let Some(live) = bots.get_mut(&who.bot) {
             if live.runs.remove(&who.run).is_none() {
-                live.listener = None;
+                let proves = live.proving.as_ref().map(|r| &r.who.run);
+                if proves == Some(&who.run) {
+                    live.proving = None;
+                } else {
+                    live.listener = None;
+                }
             }
         }
         // The place is taken again at once.
@@ -1206,6 +1235,11 @@ impl Engine {
             secrets.push((s.env.clone(), self.secret(&s.from)?));
         }
         let l = &p.spec.limits;
+        let mut timeout_s = l.timeout_s;
+        if step == Step::Verify && confirm::does(&p.spec) {
+            // (A whole Claude's `timeout_s` is that of its rounds.)
+            timeout_s = timeout_s.min(confirm::LOOK_MAX_S);
+        }
         let job = Job {
             argv,
             package: &p.package,
@@ -1220,7 +1254,7 @@ impl Engine {
                 processes: l.processes,
                 memory_mb: l.memory_mb,
             },
-            timeout: (!forever).then(|| Duration::from_secs(l.timeout_s)),
+            timeout: (!forever).then(|| Duration::from_secs(timeout_s)),
             output_max: l.output_kb * 1024,
             mark: &p.mark,
             // A write is not cut by a pause: only by the node going down.
@@ -1423,6 +1457,7 @@ impl Engine {
         let told = [
             place::purpose(&p.spec),
             life::tells(&p.spec),
+            confirm::tells(&p.spec, &p.who),
             cut,
             held.told,
         ];
@@ -1511,7 +1546,7 @@ impl Engine {
         let Some(mut whole) = whole_of(p, &on) else {
             return;
         };
-        let mut of_task = String::new();
+        let (mut of_task, mut wants) = (String::new(), None);
         if let Some(key) = task {
             let event = self
                 .lock()
@@ -1519,6 +1554,7 @@ impl Engine {
                 .and_then(|l| l.bot.event(key).cloned());
             let Some(e) = event else { return };
             of_task = queue::prompt(self, whole.prompt, &e, &p.who);
+            wants = confirm::of(&p.spec, &p.who, &e);
             whole.within = queue::NO_END;
         }
         if task.is_some() {
@@ -1581,6 +1617,12 @@ impl Engine {
                     Out::Refused if at_work => Out::Stopped,
                     of_task => of_task,
                 };
+                if let Some(one) = wants.filter(|_| out == Out::Said) {
+                    let key = one.key.clone();
+                    if confirm::wanted(l, one, now) {
+                        p.fare.wants(&key);
+                    }
+                }
                 run.cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 self.keep_run(&mut l.bot, p, run);
             });
@@ -2267,6 +2309,12 @@ impl Engine {
                     format!("Claude: {reason}")
                 }
             })?);
+            if confirm::does(&p.spec) {
+                let (proof, given) = confirm::sample(&p.who, &p.spec, self.host.now_ms());
+                let said = confirm::tried(self.prove(p, given, &proof))?;
+                let found = t.result.take().unwrap_or_default();
+                t.result = Some(format!("{found}\n{said}"));
+            }
             // What feeds a queue is a program like any other: that is tried.
             if w.check.is_none() {
                 return Ok(t);
@@ -2390,6 +2438,26 @@ impl Engine {
             (End::Exit(0), None, None) => Err("done printed no line with a state".into()),
             (end, None, _) => Err(said("done", end, p.spec.limits.timeout_s)),
         }
+    }
+
+    /// One look by `work.verify` for what a session says it wrote.
+    fn prove(&self, p: &Pass, input: Value, proof: &str) -> confirm::Seen {
+        let mut own = p.spec.secrets.iter();
+        if own.any(|s| s.steps.contains(&Step::Verify) && self.secret(&s.from).is_err()) {
+            return confirm::Word::Denied.into();
+        }
+        let mut lines = Vec::new();
+        let done = self.step(p, Step::Verify, input, false, &mut |v| {
+            // A second one makes it unclear, and more of them no more so.
+            if let Some(e) = v.get("evidence").filter(|_| lines.len() < 2) {
+                lines.push(e.clone());
+            }
+        });
+        let Ok((out, told)) = done else {
+            return confirm::Word::Source.into();
+        };
+        let error = told.error.as_ref().map(|_| told.kind.as_str());
+        confirm::judge(out.end, error, told.retry_after_s, &lines, proof)
     }
 
     // ---- what a client asks ----
@@ -3001,7 +3069,7 @@ or give this one a name of its own when it is another duty",
 
     pub(crate) fn remove(&self, id: &str) -> Result<(), Refusal> {
         let mut bots = self.lock();
-        let live = bots.get(id).ok_or_else(|| missing(id))?;
+        let live = bots.get_mut(id).ok_or_else(|| missing(id))?;
         if !live.idle() || live.bot.state.trial.state == "running" {
             return Err(("busy", "the bot still works: try again in a moment".into()));
         }
@@ -3010,7 +3078,10 @@ or give this one a name of its own when it is another duty",
         self.note(backup::gone(&live.bot, self.host.now_ms()));
         sandbox::forget(&live.bot.dir);
         let _ = std::fs::remove_dir_all(&live.bot.dir);
+        let left = live.confirm.close(self.host.now_ms());
         bots.remove(id);
+        drop(bots);
+        left.into_iter().for_each(|p| self.host.proved(p));
         self.touched();
         Ok(())
     }
@@ -3022,6 +3093,7 @@ or give this one a name of its own when it is another duty",
         for (needs, feature) in [
             (spec.life().kind != LifeKind::Persistent, "life"),
             (spec.queue.is_some(), "queue"),
+            (confirm::does(spec), "confirm"),
         ] {
             if needs && !FEATURES.contains(&feature) {
                 out.push(format!("this node does not do `{feature}` yet"));
@@ -3197,8 +3269,9 @@ fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
 
 impl Live {
     /// The listener of the version before ends; the next tick starts the new one.
+    /// So does a look: whether it may go on is asked anew.
     pub(crate) fn restart_listener(&self) {
-        if let Some(l) = &self.listener {
+        for l in self.listener.iter().chain(&self.proving) {
             l.stop.store(true, Ordering::Relaxed);
         }
     }
@@ -3298,6 +3371,7 @@ fn summary(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
         hold::summary(live),
         queue::summary(live),
         postmortem::summary(live),
+        confirm::summary(live),
     ] {
         if let (Value::Object(all), Value::Object(part)) = (&mut v, part) {
             all.extend(part);

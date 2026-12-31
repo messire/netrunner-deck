@@ -142,7 +142,7 @@ The last three as the parts that differ:
 | Field | Meaning |
 |---|---|
 | `trigger` | `interval` (`every_s`, from 10) · `cron` (`cron`: five fields, `tz`: `Europe/Berlin`; without it the node's zone) · `live` (`check` runs all the time) · `event` (someone hands events in with `construct event`) |
-| `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription; with `workspace`: [all of them](#a-whole-claude-code)), `act` (the only step that writes outside), `verify` (did `act` get through?). Commands are lists; nothing goes through a shell |
+| `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription; with `workspace`: [all of them](#a-whole-claude-code)), `act` (the only step that writes outside), `verify` (did `act` get through? Beside `queue`: [is it really there?](#is-it-really-there)). Commands are lists; nothing goes through a shell |
 | `permissions` | `network` on or off · `read`: absolute paths besides its own files · `actions`: every target `act` may write to, exactly |
 | `secrets` | `vault:NAME` (KEY VAULT of that node) or `github` (its GitHub sign-in), given as a variable to the steps in `for` only |
 | `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 (at most 5000) |
@@ -285,7 +285,7 @@ For work that a Skill describes, or that needs tools, subagents or a claude.ai c
 ```
 
 * `workspace`: the folder it starts in, as a chat in BYPASS would: the user's settings, Skills, connectors and MCP
-  servers. It does the whole work, so there is no `check`, `act` or `verify`, and it runs by `interval` or `cron` only.
+  servers. It does the whole work, so there is no `check`, `act` or `verify` (a [queue](#a-queue-of-tasks) may have the first and the last), and it runs by `interval` or `cron` only.
 * `connectors`: names as `claude mcp list` has them. A round without one of them fails instead of finding nothing.
 * **No wall holds it.** Only ICE looks at its calls; what ICE would ask the user about is held for them (below).
   So the user allows it on the card, also on this node, before it is tried.
@@ -388,6 +388,53 @@ that is held, waits or is paused takes no place; it comes back through the queue
 
 `construct tasks ID` lists them; `construct task ID KEY pause | resume | cancel | priority N` changes one. A pause by hand holds over
 restarts and answers until `resume`.
+
+### Is it really there?
+
+What a session says it did is only its word: TELEMETRY calls it "reported by itself" and gives no cost of a result. Where the target can be
+read by a program, give a queue a `verify`, which looks, without a model:
+
+```json
+{
+  "contract": 2,
+  "name": "Atlas",
+  "life": { "kind": "persistent" },
+  "work": {
+    "check": ["python3", "check.py"],
+    "agent": { "prompt": "Answer this request in its thread.", "workspace": "/home/me/project" },
+    "verify": ["python3", "verify.py"]
+  },
+  "queue": { "active": 3 },
+  "permissions": { "network": true },
+  "secrets": [{ "env": "GH_TOKEN", "from": "github", "for": ["check", "verify"] }]
+}
+```
+
+Every session of a task is given a text of its own, `deck-proof:…`, and told to put it into what it writes. Once the task is done `verify` gets
+
+`{"event": {"key", "target", "source_id"}, "expect": {"bot", "key", "proof", "run", "since_ms"}, "config", "trial"}`
+
+and looks for `expect.proof` at the target. It only reads, behind the walls of the other programs, with the secrets named for it, and has at most
+120 seconds. Print one line, and nothing else that begins with `{"evidence"`:
+
+| It found | Print | End with |
+|---|---|---|
+| the text | `{"evidence": {"proof": "<the text as it stands there>", "id": "<id of the record>"}}` | `0` |
+| the place, and not the text | `{"evidence": null}` | `1` |
+| it could not look | `{"error": "…", "kind": "auth" / "rate_limit" / "network", "retry_after_s": 60}` | `1` |
+
+An exit code alone proves nothing, nor does a record without the text. Give back what stands there, never `expect.proof` itself.
+
+* Anything but found is looked for again, `retry.attempts` times in all (6 at most), after `retry.backoff_s`, doubled each time: a record may
+  show up late. No session is started for it, nothing is written twice, and the task stays done whatever comes of it.
+* It goes on after a restart, and rests while the bot is paused or stopped. The end of a bot's life waits ten minutes for it at most. A
+  bot that is deleted or moved away leaves it as "unclear".
+* After an update the version that did the task looks, unless the new one has other `permissions` or `secrets`: then nobody may.
+* The trial runs it once for a text nobody wrote. A program that finds that, or has no access, fails.
+* No proof is wanted of a task that was skipped, held, failed or cancelled. A task that needs nothing written should end with `[skip]`.
+* TELEMETRY counts what was found as confirmed, each task once, and names the reasons for the rest. It gives the cost of a result only
+  when every reported one is confirmed.
+* Rounds of a whole Claude Code without a `queue` have no key to go by, so they cannot have a `verify`: they stay "reported by itself".
 
 ## What it did and why
 

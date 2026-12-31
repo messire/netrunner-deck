@@ -44,4 +44,6 @@ export const scenarios = [
   S("bot-narrow", "nodes,bots,partial", [group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1100, height: 700 } }),
   // Nothing confirmed; the notes begin within the period; a node that is too old.
   S("bot-gaps", "nodes,bots", [metric(1), group(4), opened("0d4e5f6"), opened("0aabbcc"), opened("0ddeeff")], { size: { width: 1440, height: 2700 } }),
+  // What its program found of what it reported (#223).
+  S("bot-proofs", "nodes,bots", [metric(1), group(4), opened("0778899"), ...look("0778899")], { size: { width: 1100, height: 700 } }),
 ];

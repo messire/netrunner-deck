@@ -260,6 +260,10 @@ impl Host for Server {
         crate::api::usage::ran(ran);
     }
 
+    fn proved(&self, proof: deck_constructs::Proof) {
+        crate::api::usage::proved(proof);
+    }
+
     fn ice(&self, old: bool, tool: &str, input: &Value) -> Ice {
         crate::api::guard::of_a_bot(old, tool, input)
     }

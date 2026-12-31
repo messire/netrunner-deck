@@ -4,6 +4,8 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
+#[path = "confirm_tests.rs"]
+mod confirm_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -47,6 +49,8 @@ struct Fake {
     peer_answers: AtomicBool,
     /// What it was told of runs that are over.
     over: Mutex<Vec<Ran>>,
+    /// And what it was told was found of what they said.
+    proved: Mutex<Vec<confirm::Proof>>,
 }
 
 impl Host for Fake {
@@ -104,6 +108,9 @@ impl Host for Fake {
     }
     fn ran(&self, ran: Ran) {
         self.over.lock().unwrap().push(ran);
+    }
+    fn proved(&self, proof: confirm::Proof) {
+        self.proved.lock().unwrap().push(proof);
     }
     fn migration(&self) -> u32 {
         self.of.load(Ordering::Relaxed)

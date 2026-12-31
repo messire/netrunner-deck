@@ -365,5 +365,44 @@
     "looks": 1200,
     "since": 1767060000000,
     "results": 6
+  },
+  "deck.usage.bot, looked after": {
+    "v": 1,
+    "store_id": "5f0c7e1a9b3d4c21",
+    "now": 1767160800000,
+    "header": [
+      "in",
+      "out",
+      "cr",
+      "cw",
+      "calls",
+      "ms",
+      "est",
+      "paid",
+      "no_in",
+      "no_out",
+      "no_cr",
+      "no_cw",
+      "no_ms",
+      "no_est",
+      "no_paid",
+      "more",
+      "rest",
+      "rest_ms",
+      "rest_est"
+    ],
+
+    "bot": "bot-0a1b2c3e",
+    "name": "Demo clerk",
+    "total": [66, 660, 6600, 1320, 6, 6000, 600000, null, 0, 0, 0, 0, 0, 0, 6, 0, 0, 0, 0],
+    "untied": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "rows": [
+      {"why": "event", "again": false, "out": "said", "runs": 5, "asked": 5, "cell": [55, 550, 5500, 1100, 5, 5000, 500000, null, 0, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0]},
+      {"why": "event", "again": false, "out": "failed", "runs": 1, "asked": 1, "cell": [11, 110, 1100, 220, 1, 1000, 100000, null, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0]}
+    ],
+    "looks": 40,
+    "since": 1767060000000,
+    "results": 0,
+    "proofs": {"missing": 1, "there": 3, "waiting": 1}
   }
 }

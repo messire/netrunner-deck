@@ -2,7 +2,7 @@
 //! worked out by hand.
 
 use super::*;
-use crate::bots::{by, result, Counter, Looks, Note, Out, Run, Running, Why};
+use crate::bots::{by, result, Counter, Found, Looks, Note, Out, Proof, Run, Running, Why};
 use crate::wire::{Bot, BotAsk, Group};
 
 const BOT: &str = "bot-demo";
@@ -53,6 +53,7 @@ fn ran(time: &str, end: &str, why: Why, out: Out, ask: u32, done: &[&str]) -> Ru
         out,
         ask,
         done: done.iter().map(|k| result(BOT, k)).collect(),
+        want: None,
     }
 }
 
@@ -568,4 +569,136 @@ fn a_chain_a_run_began_names_it_as_long_as_it_is_one() {
     assert_eq!(of(pass_on(&n, "f", SESS, &cons, both(), false)), None);
     let person = From::Person(None);
     assert_eq!(of(pass_on(&n, "g", WORKER, &cons, person, false)), None);
+}
+
+/// A run that says it did `key`, and has that looked for.
+fn wants(time: &str, end: &str, key: &str) -> Run {
+    Run {
+        want: Some(result(BOT, key)),
+        ..ran(time, end, Why::Event, Out::Said, 1, &[])
+    }
+}
+
+fn found(time: &str, key: &str, when: &str, out: Found) -> Proof {
+    Proof {
+        bot: BOT.into(),
+        run: id(time),
+        id: result(BOT, key),
+        at: on(when),
+        out,
+    }
+}
+
+#[test]
+fn what_is_found_later_is_told_beside_the_first_word_about_the_run() {
+    let n = day_of_a_bot();
+    let before = today(&n);
+    assert_eq!(before.proofs, None);
+    let told = |all: &[(&str, u64)]| Some(all.iter().map(|(k, n)| (k.to_string(), *n)).collect());
+    let look = |n: &Node| {
+        n.store.refresh(&mut n.facts()).unwrap();
+        today(n)
+    };
+
+    let runs = [
+        wants("08:00", "08:10", "a"),
+        wants("08:11", "08:20", "b"),
+        // (Confirmed by a run of this day as well.)
+        wants("08:21", "08:22", "dev/app#1"),
+    ];
+    n.store
+        .note_bots(&runs.map(Note::Run), on("12:00"))
+        .unwrap();
+    let b = look(&n);
+    assert_eq!(b.proofs, told(&[("waiting", 2)]));
+    assert_eq!((b.results, b.total), (before.results, before.total));
+    assert_eq!(row(&b, Some(Why::Event), false, Out::Said).0, 3);
+
+    let proofs = [
+        found("08:00", "a", "12:01", Found::Missing),
+        found("08:11", "b", "12:02", Found::Timeout),
+        found("08:21", "dev/app#1", "12:02", Found::There),
+        // A run nobody told of, and another bot's.
+        found("08:30", "z", "12:02", Found::There),
+        Proof {
+            bot: "bot-2".into(),
+            ..found("08:11", "b", "12:09", Found::There)
+        },
+    ];
+    n.store.note_proofs(&proofs, on("12:03")).unwrap();
+    assert_eq!(look(&n).proofs, told(&[("missing", 1), ("timeout", 1)]));
+
+    // Told twice, by two servers, in any order: one result, and it stays one.
+    let late = [
+        found("08:00", "a", "12:30", Found::There),
+        found("08:00", "a", "12:40", Found::Unclear),
+        found("08:11", "b", "12:00", Found::Denied),
+    ];
+    n.store.note_proofs(&late, on("12:41")).unwrap();
+    let other = Store::open(&n.dir.join("usage"), "two").unwrap();
+    other.note_proofs(&late, on("12:42")).unwrap();
+    let b = look(&n);
+    assert_eq!(b.proofs, told(&[("there", 1), ("timeout", 1)]));
+    assert_eq!((b.results, b.since), (3, before.since));
+    assert_eq!(b.total, before.total, "nothing of the spend moves");
+    let mut facts = Facts::default();
+    Store::open(&n.dir.join("usage"), "three")
+        .unwrap()
+        .refresh(&mut facts)
+        .unwrap();
+    let day = (on("00:00"), on("23:45"));
+    assert_eq!(facts.bots.proofs(BOT, day.0, day.1), b.proofs);
+    assert_eq!(facts.bad, 0);
+
+    // One nobody looks for beside them; a trial is no result.
+    let by_itself = |time, why| Note::Run(ran(time, "08:50", why, Out::Said, 1, &[]));
+    let more = [
+        by_itself("08:40", Why::Event),
+        by_itself("08:41", Why::Service),
+    ];
+    n.store.note_bots(&more, on("12:50")).unwrap();
+    let all = told(&[("none", 1), ("there", 1), ("timeout", 1)]);
+    assert_eq!(look(&n).proofs, all);
+
+    // A server of before has no folder it does not know a line of; there are
+    // ids, times and words of ours only.
+    for part in ["bots", "proofs"] {
+        for file in std::fs::read_dir(n.dir.join("usage").join(part)).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("dev/app"), "{text}");
+            let mut lines = text
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap());
+            assert!(lines.all(|v| (part == "proofs") == v["t"].is_null()));
+        }
+    }
+}
+
+#[test]
+fn a_run_without_a_wish_is_written_as_before() {
+    let line = |r: Run| serde_json::to_value(Note::Run(r)).unwrap();
+    let old = line(ran("09:00", "09:02", Why::Event, Out::Said, 1, &[]));
+    assert!(old.get("want").is_none());
+    let mut new = line(wants("09:00", "09:02", "a"));
+    assert_eq!(new["want"], json!(result(BOT, "a")));
+    new.as_object_mut().unwrap().remove("want");
+    assert_eq!(new, old);
+}
+
+#[test]
+fn old_proofs_go_with_the_rest() {
+    let n = Node::new();
+    let one = [found("08:00", "a", "12:00", Found::There)];
+    n.store.note_proofs(&one, on("12:00")).unwrap();
+    let left = || {
+        std::fs::read_dir(n.dir.join("usage/proofs"))
+            .unwrap()
+            .count()
+    };
+    n.store.clean(on("12:00"), Limits::default()).unwrap();
+    assert_eq!(left(), 1);
+    n.store
+        .clean(on("12:00") + 500 * crate::DAY_MS, Limits::default())
+        .unwrap();
+    assert_eq!(left(), 0);
 }

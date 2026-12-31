@@ -146,7 +146,7 @@ export function telemetryScene(kinds: string) {
   };
   const daily = (a: { from: number; to: number }) => { const n = Math.max(1, Math.round((a.to - a.from) / 86_400_000)); return Array.from({ length: n + 1 }, (_, i) => (i === n ? a.to : a.from + i * 86_400_000)); };
 
-  /** Two bots differ from the rest: one has nothing confirmed, of one the notes begin in mid-period; the nameless one's second node is too old. */
+  /** Three bots differ from the rest: one has nothing confirmed, of one a program looks for what it reported, of one the notes begin in mid-period; the nameless one's second node is too old. */
   const bot = (node: number, ask: UsageBotAsk): UsageBot => {
     const which = BOTS.findIndex((b) => b.id === ask.bot);
     if (which === 4 && node === 3) throw new Error("invalid request: unknown variant `deck.usage.bot`");
@@ -157,6 +157,7 @@ export function telemetryScene(kinds: string) {
     return {
       v: 1, store_id: `store-${node}`, now: Date.now(), header: [...USAGE_HEADER], bot: ask.bot, name: BOTS[which]?.names[node] ?? null, total, untied: cells[runs.length],
       rows: runs.map(([why, again, out, n, asked], i) => ({ why, again, out, runs: n, asked, cell: cells[i] })), looks: 610, since: late ? ask.from + 3 * 86_400_000 + 9 * 3600_000 : ask.from - 9 * 86_400_000, results: which === 1 ? 0 : 10,
+      ...(which === 2 && node === 0 && { proofs: { there: 4, waiting: 1, missing: 1 } }), ...(which === 2 && node === 1 && { proofs: { there: 2, source: 1 } }),
     };
   };
 

@@ -111,6 +111,18 @@ try another way, go on with what does not depend on it, end with `[hold H-7]`.
   and `queue.step_ms` in `list`, so that Deck asks for the tasks then and not by a clock of its own.
 * **One critic, one re-check.** The session of a task is told `goal`, `accept` and `effects`; the critic goes by them, the re-check by the findings alone. This part is words: the server cannot see it.
 
+### Confirming (`confirm.rs`, #223)
+
+`work.verify` is allowed beside a whole Claude Code with a `queue` only (feature `confirm`): there an event has a key, so a task has one result. A round without a queue has none, and stays `said`.
+
+* A session of the task is told a text made of bot and key, the same for every session of it, in words of Deck's own and apart from the event. The program has to give back the text *as it found it*, with the id of
+  the record. An answer of Claude, an exit code or a start of the program proves nothing; `missing` too has to be said (`{"evidence": null}`).
+* It is wanted only when the task goes through as done by what its session said. `confirm.json` is written before `state.json` drops the task, by key: a crash between the two makes no second one and loses none.
+* A look is no round. One goes at a time on a node, in no slot of the queue, on the tick there is. Its tries are those of `retry`, 6 at most. It asks no model, changes no task and never starts one again.
+* The word goes to the node (`Host::proved`), and again at each start for two days: what counts it takes it once (ADR 0019). Neither file holds content, a secret or an answer of the source.
+* It looks with the version that did the work, and only while the present one grants the same rights and secrets; else `denied`. The end of a life waits 10 minutes for it, then it is `unclear`, and does not change the end.
+* Not proven by it: that the work is good, nor who wrote the text. A session that is out to cheat can put it anywhere the program looks.
+
 ### Migration (`migrate.rs`)
 
 `migration.json {version, state, bots}`. While the build's `MIGRATION` is above it, one order is worked through, by the server alone, before the first tick only the backup. Once per number, not per release; any contract 1 bot without an entry is taken, whenever it was made or moved in.
