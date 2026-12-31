@@ -190,6 +190,15 @@ Deck (Tauri: Rust + Solid)
 
 Долгое — job: `*.start` → `{job}`, `*.status` (`src/jobs.ts`).
 
+## System Health (ADR 0020)
+
+- Один крейт, `server/crates/deck-health`, на обоих концах: сбор, гистограммы, история, правила, диагностика.
+  `deck-server` измеряет свою машину всегда (`server/src/api/health/`), Deck: свой компьютер, окно и каждую связь
+  (`src-tauri/src/health/`). Обе стороны складывает `diagnose.rs` в Deck.
+- По связи идёт только сводка до 96 байт раз в 15 с (P0, `deck.health.pulse`); история читается по P4
+  (`deck.health.read`), пока экран открыт. Моделей и внешних программ сбор не вызывает.
+- `null` значит «не известно», не 0. Настройки: `health.json`. Нагрузка и имитация сбоев: `tools/health-bench`.
+
 ## Панели Herdr
 
 Обычный Herdr показывается терминалом: снапшоты `pane.read`, инкрементальная отрисовка

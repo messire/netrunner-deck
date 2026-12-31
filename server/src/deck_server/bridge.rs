@@ -15,10 +15,12 @@
 //! * Deck → bridge: `{"c":N,"open":"<socket path>","prio":0..4,"window":bytes,
 //!   "stream":bool}`, `{"c":N,"d":"text"}` (bytes for the socket),
 //!   `{"c":N,"credit":bytes}`, `{"c":N,"close":true}`.
-//! * bridge → Deck: `{"bridge":1,"flow":1}` once at start (so Deck knows the
-//!   bridge is there and what it can do), `{"c":N,"d":"text"}` (what the
-//!   socket sent), `{"c":N,"credit":bytes}`, `{"c":N,"close":true}` (the
-//!   socket closed), `{"c":N,"err":"…","kind":"not_found|refused|denied|busy|
+//! * bridge → Deck: `{"bridge":1,"flow":1,"local":"<ip>"}` once at start (so
+//!   Deck knows the bridge is there and what it can do; `local` is the address
+//!   of this machine that `ssh` came to), `{"c":N,"d":"text"}` (what the
+//!   socket sent), `{"c":N,"credit":bytes}`,
+//!   `{"c":N,"close":true,"t":[serve_us,out_us,credit_us,queued_bytes,oldest_ms]}`
+//!   (the socket closed; `t` for a call only, ADR 0020), `{"c":N,"err":"…","kind":"not_found|refused|denied|busy|
 //!   too_big|other"}` (open failed, or the reply is too long).
 //!
 //! `credit` says how many bytes of `d` were passed on; which frame goes next
@@ -43,7 +45,9 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{self, BufRead, Read, Write};
+use std::net::IpAddr;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::Instant;
 
 use serde_json::{json, Value};
 
@@ -221,7 +225,17 @@ fn dial(path: &str) -> io::Result<Conn> {
 /// `deck-server bridge`: serve stdin/stdout until stdin closes.
 pub(crate) fn run() -> io::Result<()> {
     let stdin = io::stdin();
-    serve(stdin.lock(), Box::new(io::stdout()))
+    let local = std::env::var("SSH_CONNECTION").ok();
+    let local = local.as_deref().and_then(came_to);
+    serve_at(stdin.lock(), Box::new(io::stdout()), dial, local)
+}
+
+/// The third field of `SSH_CONNECTION`: the address here that `ssh` came to.
+fn came_to(connection: &str) -> Option<IpAddr> {
+    let at = connection.split_whitespace().nth(2)?;
+    // (A link-local one names its interface after a `%`.)
+    let at: IpAddr = at.split('%').next()?.parse().ok()?;
+    Some(at.to_canonical())
 }
 
 /// The bridge over any pair of streams, until `input` ends. Deck runs this
@@ -233,12 +247,26 @@ pub fn serve(input: impl BufRead, output: Box<dyn Write + Send>) -> io::Result<(
 
 /// [`serve`] with sockets of another kind.
 pub fn serve_with(
+    input: impl BufRead,
+    output: Box<dyn Write + Send>,
+    dial: Dial,
+) -> io::Result<()> {
+    serve_at(input, output, dial, None)
+}
+
+/// [`serve_with`], which says that Deck came to the address `local`.
+pub fn serve_at(
     mut input: impl BufRead,
     mut output: Box<dyn Write + Send>,
     dial: Dial,
+    local: Option<IpAddr>,
 ) -> io::Result<()> {
     let bridge = Arc::new(Bridge::default());
-    bridge.out.control(&json!({ "bridge": 1, "flow": 1 }));
+    let mut hello = json!({ "bridge": 1, "flow": 1 });
+    if let Some(local) = local {
+        hello["local"] = json!(local);
+    }
+    bridge.out.control(&hello);
     let writer = bridge.clone();
     spawn("bridge-out", move || {
         while let Some(frame) = writer.out.next() {
@@ -440,6 +468,7 @@ impl Bridge {
                 return self.fail(chan, &why, "too_big");
             }
         }
+        let asked = Instant::now();
         let conn = match dial(path) {
             Ok(conn) => conn,
             Err(err) => return self.fail(chan, &err.to_string(), kind_name(&err)),
@@ -465,7 +494,7 @@ impl Bridge {
         // hold the request back. A socket that did not take the request may
         // have said why before it closed: that is still read, and then the end.
         let (at, own, reader) = (self.clone(), chan.clone(), conn.reader);
-        if let Err(err) = spawn("bridge-pump", move || at.pump(&own, reader)) {
+        if let Err(err) = spawn("bridge-pump", move || at.pump(&own, reader, asked)) {
             return self.fail(chan, &err.to_string(), "other");
         }
         while let Some(d) = chan.take() {
@@ -476,9 +505,12 @@ impl Bridge {
 
     /// Forward what the socket says until it closes or Deck closed the
     /// channel. An ordinary reply is read to its end whatever the link does:
-    /// the server gives a reader 5 s. A stream is read only as fast as it goes out.
-    fn pump(&self, chan: &Arc<Chan>, mut reader: Box<dyn Read + Send>) {
+    /// the server gives a reader 5 s. A stream is read only as fast as it goes
+    /// out. `asked`: when the whole request was here.
+    fn pump(&self, chan: &Arc<Chan>, mut reader: Box<dyn Read + Send>, asked: Instant) {
         let mut buf = vec![0; 16 * 1024];
+        // (A server may take its time to hang up after the last byte.)
+        let mut last = asked;
         loop {
             let room = if chan.terms.stream {
                 match self.out.space(chan.c) {
@@ -490,7 +522,10 @@ impl Bridge {
             };
             let n = match reader.read(&mut buf[..room]) {
                 Ok(0) => break,
-                Ok(n) => n,
+                Ok(n) => {
+                    last = Instant::now();
+                    n
+                }
                 Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             };
@@ -504,8 +539,13 @@ impl Bridge {
             }
         }
         if self.leave(chan) {
-            self.out
-                .finish(chan.c, &json!({ "c": chan.c, "close": true }));
+            let close = json!({ "c": chan.c, "close": true });
+            if chan.terms.stream {
+                self.out.finish(chan.c, &close);
+            } else {
+                let serve = last.saturating_duration_since(asked);
+                self.out.finish_timed(chan.c, &close, serve);
+            }
         }
     }
 }
@@ -774,6 +814,54 @@ mod tests {
             }
         };
         assert_eq!(ping, json!({ "c": 2, "d": "xxxxx\n" }));
+    }
+
+    #[test]
+    fn a_call_ends_with_its_times_and_a_stream_does_not() {
+        let mut rig = Rig::new();
+        rig.open(1, "slow:80", 1, false);
+        let end = loop {
+            let v = rig.next();
+            if closed(1)(&v) {
+                break v;
+            }
+        };
+        let told = flow::Told::of(&end).expect("times");
+        assert!(told.serve_us >= 80_000, "{told:?}");
+        rig.open(2, "big:5", 2, true);
+        rig.until(|v| *v == json!({ "c": 2, "close": true }));
+        // One that closes before it said anything still ends well.
+        rig.open(3, "big:3000000", 3, false);
+        rig.next();
+        rig.say(json!({ "c": 3, "close": true }));
+        rig.open(4, "big:5", 1, false);
+        rig.until(closed(4));
+    }
+
+    #[test]
+    fn the_hello_says_where_ssh_came_to() {
+        for (connection, local) in [
+            ("192.0.2.7 50022 198.51.100.4 22", Some("198.51.100.4")),
+            ("2001:db8::7 50022 2001:db8::4 22", Some("2001:db8::4")),
+            (
+                "192.0.2.7 50022 ::ffff:198.51.100.4 22",
+                Some("198.51.100.4"),
+            ),
+            ("fe80::7%eth0 50022 fe80::4%eth0 22", Some("fe80::4")),
+            ("192.0.2.7 50022", None),
+            ("a b c d", None),
+        ] {
+            let at = came_to(connection);
+            assert_eq!(at.map(|at| at.to_string()).as_deref(), local);
+        }
+        let (input, _open) = io::pipe().unwrap();
+        let (output, w) = io::pipe().unwrap();
+        let local = "198.51.100.4".parse().ok();
+        std::thread::spawn(move || serve_at(io::BufReader::new(input), Box::new(w), fake, local));
+        let mut line = String::new();
+        io::BufReader::new(output).read_line(&mut line).unwrap();
+        let hello = json!({ "bridge": 1, "flow": 1, "local": "198.51.100.4" });
+        assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), hello);
     }
 
     #[test]

@@ -6,6 +6,7 @@ mod data_file;
 mod endpoint;
 mod events;
 mod harness;
+mod health;
 mod herdr;
 mod lanes;
 mod machine;
@@ -23,6 +24,7 @@ use std::path::PathBuf;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+use health::engine::{Health, Setup};
 use runtime::Request;
 
 // Every command below blocks on pipe I/O or a child process. An async command
@@ -1048,6 +1050,48 @@ fn lanes_get() -> Vec<lanes::LaneInfo> {
     lanes::lanes()
 }
 
+/// How late the window's timer and its frames were at worst since it said so
+/// last, ms (`health.rs`). Nothing counts while it is hidden.
+#[tauri::command]
+fn health_window(lag_ms: Option<f64>, paint_ms: Option<f64>, hidden: bool) {
+    health::window(lag_ms, paint_ms, hidden)
+}
+
+/// System Health of one server for the last `range` ms, with what is there
+/// now; the rest is read on for `ticket` until [`health_cancel`]. (The window
+/// also says whether it shows details; the node knows that itself.)
+#[tauri::command]
+async fn health_view(
+    app: AppHandle,
+    server: String,
+    range: u64,
+    ticket: String,
+) -> Result<deck_health::view::View, String> {
+    blocking(move || {
+        let at = app.state::<servers::Registry>().endpoint(&server)?;
+        Ok(app.state::<Health>().view(&at, range, &ticket))
+    })
+    .await
+}
+
+#[tauri::command]
+fn health_cancel(health: State<Health>, ticket: String) {
+    health.cancel(&ticket)
+}
+
+/// Measure every second on both sides for a while, or no longer: until when.
+#[tauri::command]
+async fn health_detail(app: AppHandle, server: String, on: bool) -> Result<Value, String> {
+    blocking(move || {
+        let at = app.state::<servers::Registry>().endpoint(&server)?;
+        let until = app.state::<Health>().detail(&at, on);
+        until
+            .map(|until| json!({ "until": until }))
+            .map_err(|err| err.to_string())
+    })
+    .await
+}
+
 /// Tracing → `<app log dir>/deck.log` (the window has no console; truncated
 /// at 4 MB on start) and stdout, which a dev build started from a terminal
 /// still has. `RUST_LOG` overrides; the default is info so event-pump
@@ -1120,6 +1164,9 @@ pub fn run() {
                 std::thread::spawn(move || register_toast_identity(&dir));
             }
             app.manage(servers::Registry::open(&data_dir));
+            let known = app.handle().clone();
+            let known = move || known.state::<servers::Registry>().known();
+            app.manage(Health::start(Setup::new(&data_dir, Box::new(known))));
             app.manage(archive::Store::open(&data_dir));
             app.manage(transcript::Watch::default());
             app.manage(node::Nodes::new(
@@ -1153,6 +1200,10 @@ pub fn run() {
             update_install,
             accounts_call,
             lanes_get,
+            health_window,
+            health_view,
+            health_cancel,
+            health_detail,
             repos_list,
             fs_call,
             machine_call,
@@ -1219,6 +1270,7 @@ pub fn run() {
             // SSH tunnels are child processes: they must not outlive Deck.
             if let tauri::RunEvent::Exit = event {
                 app.state::<node::Nodes>().stop_all();
+                app.state::<Health>().stop();
                 lanes::close_all();
             }
         });

@@ -43,6 +43,7 @@ pub mod reports;
 pub mod retry;
 pub mod room;
 pub mod state;
+pub mod tally;
 pub mod tree;
 pub mod work;
 pub mod worktrees;
@@ -746,6 +747,22 @@ pub fn helper_started(msg: &Value) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// The tools this message calls (`true`) and those it brings the result of.
+fn tool_steps(msg: &Value) -> impl Iterator<Item = (&str, bool)> {
+    let (block, key) = match msg_type(msg) {
+        "assistant" => ("tool_use", "id"),
+        "user" => ("tool_result", "tool_use_id"),
+        _ => ("", ""),
+    };
+    let blocks = msg.pointer("/message/content").and_then(Value::as_array);
+    blocks
+        .filter(|_| !block.is_empty())
+        .into_iter()
+        .flatten()
+        .filter(move |b| msg_type(b) == block)
+        .filter_map(move |b| Some((b.get(key)?.as_str()?, block == "tool_use")))
+}
+
 /// The background task that this event says has ended.
 pub fn task_ended(msg: &Value) -> Option<&str> {
     if msg_type(msg) != "system" {
@@ -804,6 +821,9 @@ pub struct Tracker {
     /// A helper ended after the running turn had begun: a turn about it may
     /// still follow.
     helper_ended: bool,
+    /// Tools that were called and have not given anything back, of the main
+    /// conversation and of helpers.
+    tools: BTreeSet<String>,
     /// `claude` began a turn that has not ended.
     begun: bool,
     /// The uuid of the message it said last.
@@ -814,6 +834,17 @@ impl Tracker {
     /// How many built-in subagents are at work.
     pub fn helpers(&self) -> usize {
         self.helpers.len()
+    }
+
+    /// How many tools are at work.
+    pub fn tools(&self) -> usize {
+        self.tools.len()
+    }
+
+    /// A turn runs, and nothing is known that it would be waiting for: no
+    /// open request, no tool, no helper. Silence then has no reason.
+    pub fn owes_a_word(&self) -> bool {
+        self.status() == Status::Working && self.tools.is_empty() && self.helpers.is_empty()
     }
 
     /// Whether one more turn can follow by itself right after the last one.
@@ -903,6 +934,7 @@ impl Tracker {
             self.replies = state::Replies::default();
             self.meter.turn_started();
             self.meter.api_failed = false;
+            self.tools.clear();
         }
         if let Some(id) = msg
             .get("session_id")
@@ -934,6 +966,7 @@ impl Tracker {
                 self.busy = false;
                 self.begun = false;
                 self.open.clear();
+                self.tools.clear();
                 let own = self.replies.take();
                 let said = msg.get("deck_reply").and_then(Reply::from_json);
                 self.last_reply = said.or(own).or(self.last_reply.take());
@@ -958,6 +991,7 @@ impl Tracker {
                     self.busy = false;
                     self.open.clear();
                     self.helpers.clear();
+                    self.tools.clear();
                     self.helper_ended = false;
                     self.begun = false;
                 }
@@ -1000,6 +1034,13 @@ impl Tracker {
             self.names_only = facts.names_only;
         }
         self.models = facts.models.or(self.models.take());
+        for (id, begins) in tool_steps(msg) {
+            if begins {
+                self.tools.insert(id.to_string());
+            } else {
+                self.tools.remove(id);
+            }
+        }
         if let Some(id) = helper_started(msg) {
             self.helpers.insert(id.to_string());
         }

@@ -140,6 +140,50 @@ pub struct Coverage {
     /// Calls that lack something.
     pub incomplete: u64,
     pub bad_lines: u64,
+    /// `None`: a server from before this was told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub attribution: Option<Attribution>,
+}
+
+/// A part of the total. (The rest has tokens and no calls.)
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Share {
+    pub calls: u64,
+    pub tokens: u64,
+}
+
+/// How much of the total has a consumer, a task and a stage, each by itself.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attribution {
+    pub consumer: Share,
+    pub task: Share,
+    pub stage: Share,
+    /// What lacks one of them at least.
+    pub unknown: Unknown,
+}
+
+/// Why it does: the first link that is missing, so that each call is counted
+/// once and nothing is in two of them.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Unknown {
+    /// From before Deck took notes on this node.
+    pub before: Share,
+    /// Later, but no server noted a process or a message: most likely the
+    /// conversation went on outside Deck.
+    pub unseen: Share,
+    /// Its process is known, but no message it was given before.
+    pub message: Share,
+    /// The message is known, but not what its sender worked on.
+    pub chain: Share,
+    /// A subagent whose kind does not say what it does: only the stage.
+    pub agent: Share,
+    /// The server's own questions, which are nobody's task: only the task.
+    pub service: Share,
+    /// What a chat's process says beyond its calls.
+    pub rest: Share,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

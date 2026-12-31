@@ -312,6 +312,9 @@ impl Reader {
         now: u64,
         go: &mut dyn FnMut(Duration) -> bool,
     ) -> io::Result<bool> {
+        // What another server has noted since the round began: a message is
+        // told before the lines that answer it are there.
+        store.refresh(&mut facts.lock().unwrap_or_else(|e| e.into_inner()))?;
         let mut file = std::fs::File::open(&f.path)?;
         let born = ms(file.metadata()?.created());
         let mut mark = self.marks.files.get(&f.key).cloned().unwrap_or_default();

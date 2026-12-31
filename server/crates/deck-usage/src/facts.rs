@@ -100,6 +100,8 @@ pub struct Facts {
     /// By day.
     pub calls: BTreeMap<String, Vec<Record>>,
     pub bad: u64,
+    /// The first message or process that was noted.
+    began: Option<u64>,
 }
 
 fn put(list: &mut Vec<(u64, String)>, at: u64, id: &str) {
@@ -116,12 +118,29 @@ fn before(list: Option<&Vec<(u64, String)>>, at: u64) -> Option<&str> {
 }
 
 impl Facts {
+    /// Since when there are notes on this node.
+    pub fn began(&self) -> Option<u64> {
+        self.began
+    }
+
     pub fn take(&mut self, line: Line) {
+        if let Line::Origin(Origin { at, .. }) | Line::Proc(Proc { at, .. }) = &line {
+            self.began = Some(self.began.map_or(*at, |b| b.min(*at)));
+        }
         match line {
             Line::Call(r) => self.calls.entry(crate::day_of(r.at)).or_default().push(*r),
             Line::Origin(o) => {
-                put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
-                self.origins.entry(o.msg.clone()).or_insert(o);
+                // (Of one whose conversation was not known yet only its id
+                // tells what it began.)
+                if !o.sess.is_empty() {
+                    put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
+                }
+                match self.origins.get_mut(&o.msg) {
+                    // (It is said again once its conversation is known.)
+                    Some(old) if old.sess.is_empty() => old.sess = o.sess,
+                    Some(_) => {}
+                    None => drop(self.origins.insert(o.msg.clone(), o)),
+                }
             }
             Line::Proc(p) => {
                 if let (Some(sess), false) = (&p.sess, self.procs.contains_key(&p.key)) {
@@ -158,11 +177,16 @@ impl Facts {
         self.origins.get(before(self.sent.get(sess), at)?)
     }
 
-    /// `sess` took this message in: from now on it works on that.
-    pub fn taken(&mut self, sess: &str, msg: &str) {
-        if self.origins.contains_key(msg) {
-            self.current.insert(sess.to_string(), msg.to_string());
-        }
+    /// `sess` took this message in: from now on it works on that. What is
+    /// returned has to be written down: which conversation it began was not
+    /// known when it was passed on.
+    pub fn taken(&mut self, sess: &str, msg: &str) -> Option<Origin> {
+        let origin = self.origins.get(msg)?;
+        self.current.insert(sess.to_string(), msg.to_string());
+        origin.sess.is_empty().then(|| Origin {
+            sess: sess.to_string(),
+            ..origin.clone()
+        })
     }
 
     /// What `sess` works on.

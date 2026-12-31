@@ -154,6 +154,8 @@ use deck_agent::{Backlog, Facts, Op, Reply as LastReply, Tracker};
 use deck_usage::stage::{From, Passed};
 use serde_json::{json, Value};
 
+use crate::api::health::Client;
+use crate::api::health_calls::writing;
 use crate::api::links::{self, is_running};
 use crate::ipc::{
     is_connection_closed_error, local_stream_peer_closed, poll_local_stream_read_count,
@@ -162,6 +164,7 @@ use crate::ipc::{
 use crate::thread_spawn::{spawn_named, spawn_named_with};
 
 mod hands;
+pub(crate) mod health;
 pub(crate) mod leave;
 mod runs;
 mod watch;
@@ -207,6 +210,8 @@ struct Agent {
     started_by: Option<String>,
     /// When the last event came (unix ms).
     last_activity_ms: u64,
+    /// When that was, or its host came back, by the clock that is never set.
+    heard: Option<Instant>,
     /// When its last turn ended (unix ms).
     idle_ms: u64,
     /// Stays when another host takes the pane.
@@ -276,6 +281,7 @@ impl Agent {
         crate::api::orchestra::store().signals_lost(pane_id, None);
         self.inbox.new_host();
         self.idle_ms = 0;
+        self.heard = None;
         self.gate = Gate::default();
         for watcher in &self.watchers {
             watcher.renew();
@@ -439,11 +445,17 @@ pub(crate) fn registry_stats() -> Value {
 
 /// Bytes that wait for clients of `deck.agent.chat`.
 static QUEUED: AtomicUsize = AtomicUsize::new(0);
+static QUEUED_LINES: AtomicUsize = AtomicUsize::new(0);
 /// Clients of `deck.agent.subscribe`: with none an event needs no line.
 static SUBSCRIBERS: AtomicUsize = AtomicUsize::new(0);
 
 pub(crate) fn queued_bytes() -> usize {
     QUEUED.load(Ordering::Relaxed) + listeners::waiting()
+}
+
+/// The same in events.
+pub(crate) fn queued_lines() -> usize {
+    QUEUED_LINES.load(Ordering::Relaxed) + listeners::lines()
 }
 
 /// Gives the node the agent's record as it is now, and says the `rev` that
@@ -772,7 +784,7 @@ fn answer(
             Some(op) => {
                 let mut reply = command(op, method, &pane, &params);
                 reply["id"] = json!(id);
-                return closed_is_fine(write_line(&mut stream, &reply.to_string()));
+                return closed_is_fine(writing(|| write_line(&mut stream, &reply.to_string())));
             }
             None => operation(method, &pane, &params),
         },
@@ -784,7 +796,7 @@ fn answer(
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     };
     let line = reply_line(&id, result);
-    closed_is_fine(write_line(&mut stream, &line))
+    closed_is_fine(writing(|| write_line(&mut stream, &line)))
 }
 
 fn closed_is_fine(result: io::Result<()>) -> io::Result<()> {
@@ -1620,7 +1632,8 @@ fn origin_of(
     let id = id.get_or_insert_with(crate::agent_host::new_session_id);
     Some(Passed {
         msg: id.clone(),
-        sess: agent.tracker.session_id.clone()?,
+        // (Not known before the host's first event: the message counts all the same.)
+        sess: agent.tracker.session_id.clone().unwrap_or_default(),
         at: now_ms(),
         cons: cons_of(pane_id, agent.started_by.as_deref()),
         from,
@@ -1651,9 +1664,11 @@ fn sender_of(reg: &HashMap<String, Agent>, pane_id: &str, params: &Value) -> Fro
     if word("from") != Some("agent") {
         return From::Person(crate::api::usage::word(params.get("origin")));
     }
-    let sender = word("sender").and_then(|s| reg.get(s));
+    let named = word("sender");
+    let sender = named.and_then(|s| reg.get(s));
     match (sender, crate::api::orchestra::store().bot_of(pane_id)) {
         (None, Some(run)) => From::Bot(crate::api::usage::bot_task(&run.bot, run.task.as_deref())),
+        (None, None) if named.is_none() => From::Program,
         (sender, _) => From::Agent(sender.and_then(|a| a.tracker.session_id.clone())),
     }
 }
@@ -1979,6 +1994,7 @@ fn host(
         agent.events_link = number;
         agent.host_connected = true;
         agent.linked_ms = now_ms();
+        agent.heard = Some(Instant::now());
         agent.login.linked(sent_seq);
         // (Its program may have named it before this server was there.)
         agent.account = account.or(agent.account.take());
@@ -2179,6 +2195,7 @@ fn ingest(pane_id: &str, epoch: &str, line: &str) {
         crate::api::orchestra::store().slot_over(pane_id);
     }
     agent.last_activity_ms = now_ms();
+    agent.heard = Some(Instant::now());
     crate::api::usage::heard(
         crate::api::usage::Heard {
             sess: agent.tracker.session_id.as_deref(),
@@ -2523,13 +2540,17 @@ fn not_written(agent: &mut Agent, order: &Order) {
 /// the server stops; looks for the first and the last every `quiet`.
 fn pump(
     lines: &Lines,
+    client: &Client,
     quiet: Duration,
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
     loop {
         match lines.next(quiet) {
-            Ok(line) => write_line(stream, &line)?,
+            Ok((since, line)) => {
+                let _writes = client.writes(since, line.len(), None);
+                write_line(stream, &line)?;
+            }
             Err(RecvTimeoutError::Timeout) => {
                 if !running.load(Ordering::Relaxed) || local_stream_peer_closed(stream)? {
                     return Ok(());
@@ -2549,6 +2570,7 @@ fn subscribe(
     running: &AtomicBool,
 ) -> io::Result<()> {
     let (client, lines) = listeners::listener();
+    let known = Client::new();
     let number = LINKS.fetch_add(1, Ordering::Relaxed);
     SUBSCRIBERS.fetch_add(1, Ordering::Relaxed);
     let (head, current, replay) = {
@@ -2569,11 +2591,14 @@ fn subscribe(
     let result = (|| {
         set_local_stream_polling(stream, false)?;
         write_line(stream, &reply_line(id, Ok(head)))?;
+        let began = Instant::now();
         for e in &replay {
-            write_line(stream, &event_line(pane_id, &current, e.seq, &e.msg))?;
+            let line = event_line(pane_id, &current, e.seq, &e.msg);
+            let _writes = known.writes(began, line.len(), None);
+            write_line(stream, &line)?;
         }
         drop(replay);
-        pump(&lines, Duration::from_secs(1), stream, running)
+        pump(&lines, &known, Duration::from_secs(1), stream, running)
     })();
     SUBSCRIBERS.fetch_sub(1, Ordering::Relaxed);
     {
@@ -2622,6 +2647,20 @@ mod login_tests {
         reg.get_mut(pane).unwrap().adopt(pane, "1-2");
         assert_eq!(reg.get(pane).unwrap().unlimited_ms, None);
         reg.remove(pane);
+    }
+
+    #[test]
+    fn a_message_before_the_host_named_its_conversation_is_told_to_the_usage() {
+        let agent = Agent::default();
+        assert_eq!(agent.tracker.session_id, None);
+        let id = "00000000-0000-4000-8000-000000000001";
+        let mut op = Op::from_request("send", &json!({ "text": "do", "uuid": id })).unwrap();
+        let from = From::Person(None);
+        let told = origin_of("p-none", &agent, &mut op, from, true).unwrap();
+        assert_eq!(
+            (told.msg.as_str(), told.sess.as_str(), told.review),
+            (id, "", true)
+        );
     }
 
     #[test]

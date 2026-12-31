@@ -8,12 +8,13 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Condvar, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::hold::Timed;
 use crate::state::hash_hex;
+use crate::tally::Tally;
 use crate::{AgentState, Status};
 
 pub const PROTOCOL: u64 = 1;
@@ -70,6 +71,8 @@ struct Record {
     kind: Kind,
     id: String,
     body: Body,
+    /// When it became so.
+    since: Instant,
     /// `h`, and the item as it is sent.
     text: OnceLock<(String, String)>,
 }
@@ -157,6 +160,10 @@ struct Node {
     asking: BTreeSet<u64>,
     /// The newest change of the tree.
     tree_rev: u64,
+    /// Subscribers there are, and changes they were to be told of: each
+    /// change counts for each of them.
+    clients: u64,
+    came: u64,
     /// Grows with every change and [`Hub::poke`]: what a stream waits on.
     wakes: u64,
 }
@@ -169,6 +176,7 @@ impl Node {
     /// Returns the record it replaces, to be dropped without the lock.
     fn put(&mut self, kind: Kind, id: &str, body: Body) -> Option<Arc<Record>> {
         self.rev += 1;
+        self.came += self.clients;
         self.wakes += 1;
         let rev = self.rev;
         let old = self.by_id.insert((kind, id.to_string()), rev);
@@ -182,6 +190,7 @@ impl Node {
             kind,
             id: id.to_string(),
             body,
+            since: Instant::now(),
             text: OnceLock::new(),
         };
         if kind != Kind::Agent {
@@ -295,6 +304,23 @@ impl Hub {
         self.node.lock().rev
     }
 
+    /// One more subscriber, for as long as the guard is there.
+    pub fn joined(&self) -> Joined<'_> {
+        self.node.lock().clients += 1;
+        Joined(self)
+    }
+
+    /// Changes that subscribers were to be told of ([`Tally::came`]).
+    pub fn came(&self) -> u64 {
+        self.node.lock().came
+    }
+
+    /// How many records are newer than `pos`.
+    pub fn newer(&self, pos: u64) -> usize {
+        let node = self.node.lock();
+        node.by_rev.range(pos.saturating_add(1)..).count()
+    }
+
     pub fn stats(&self) -> Value {
         self.node.stats()
     }
@@ -302,6 +328,15 @@ impl Hub {
     fn all(&self) -> (u64, Vec<Arc<Record>>) {
         let node = self.node.lock();
         (node.rev, node.by_rev.values().cloned().collect())
+    }
+}
+
+/// A subscriber that is counted.
+pub struct Joined<'a>(&'a Hub);
+
+impl Drop for Joined<'_> {
+    fn drop(&mut self) {
+        self.0.node.lock().clients -= 1;
     }
 }
 
@@ -378,6 +413,19 @@ pub struct Stream {
     /// of them is by then, whatever the digests say.
     early: HashSet<String>,
     live: Option<u64>,
+    opened: Instant,
+    /// Since when the oldest record of the last line waited.
+    since: Instant,
+    /// What became of the changes (`came` is the hub's).
+    pub tally: Tally,
+}
+
+/// What a client had before the next line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Had {
+    /// Of the records up to here, all but those `left`.
+    pub pos: u64,
+    pub left: usize,
 }
 
 impl Stream {
@@ -422,11 +470,35 @@ impl Stream {
             sent: HashSet::new(),
             early: HashSet::new(),
             live: None,
+            opened: Instant::now(),
+            since: Instant::now(),
+            tally: Tally::default(),
         };
         (stream, head)
     }
 
+    /// How far it is: what it is behind when the line of the next step does
+    /// not get through ([`Hub::newer`]).
+    pub fn had(&self) -> Had {
+        let records = self.parts.iter().filter(|p| p.id().is_some());
+        Had {
+            pos: self.pos,
+            left: records.count(),
+        }
+    }
+
+    /// Since when the client waited for what is in the last line: from its
+    /// record's change on, but not from before it came.
+    pub fn since(&self) -> Instant {
+        self.since
+    }
+
+    fn waited_for(&mut self, record: &Record) {
+        self.since = self.since.min(record.since.max(self.opened));
+    }
+
     pub fn step(&mut self, hub: &Hub, ready: Ready) -> Step {
+        self.since = Instant::now();
         loop {
             match self.stage {
                 Stage::Asks => {
@@ -557,6 +629,10 @@ impl Stream {
                 let fits = match (part, record) {
                     (Part::Record(..), Some(r)) if r.body != Body::Gone => {
                         let fits = batch.add(&r.text().1);
+                        if fits {
+                            self.since = self.opened;
+                            self.tally.went += 1;
+                        }
                         if fits && self.stage == Stage::Tree && r.kind == Kind::Agent {
                             self.sent.insert(r.rev);
                             self.early.insert(r.id.clone());
@@ -615,6 +691,8 @@ impl Stream {
             if !batch.add(&r.text().1) {
                 break;
             }
+            self.waited_for(r);
+            self.tally.went += 1;
             self.asked = r.rev;
             self.sent.insert(r.rev);
             if self.stage == Stage::Tree || !self.planned {
@@ -631,6 +709,7 @@ impl Stream {
             let (next, rev, tree_rev) = {
                 let node = hub.node.lock();
                 if self.pos < node.floor {
+                    self.tally.lost += 1;
                     return Step::Lost;
                 }
                 let next: Vec<Arc<Record>> = node
@@ -659,6 +738,12 @@ impl Stream {
                 if !had && !batch.add(&r.text().1) {
                     break;
                 }
+                if !had {
+                    self.waited_for(r);
+                    self.tally.went += 1;
+                }
+                // (What is not there any more was changed once more.)
+                self.tally.merged += (r.rev - self.pos).saturating_sub(1);
                 self.pos = r.rev;
             }
             if !batch.is_empty() {

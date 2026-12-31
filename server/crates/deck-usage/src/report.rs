@@ -7,9 +7,10 @@ use crate::facts::Facts;
 use crate::record::{Kind, Record};
 use crate::rest::{self, Light, Rests};
 use crate::store::{Status, Store};
+use crate::whose::{self, Gap};
 use crate::wire::{
     By, Call, Calls, CallsAsk, Cell, Coverage, Detail, DetailAsk, Group, Groups, Other, Overhead,
-    Report, ReportAsk, Row, Slice, Sort, Unlisted, Where, CALLS_MOST, DETAIL_MOST, HEADER,
+    Report, ReportAsk, Row, Share, Slice, Sort, Unlisted, Where, CALLS_MOST, DETAIL_MOST, HEADER,
     MAX_BUCKETS, MAX_GROUPS, UNKNOWN, VERSION,
 };
 use crate::{day_of, stage, DAY_MS, QUARTER_MS};
@@ -166,6 +167,8 @@ struct Day {
     /// Everything that is no call.
     notes: Vec<Record>,
     incomplete: Vec<u64>,
+    /// What lacks its consumer, task or stage.
+    gaps: Vec<Gap>,
     first: Option<u64>,
     bad: u64,
 }
@@ -280,6 +283,7 @@ impl Reports {
                 if !r.incomplete().is_empty() {
                     d.incomplete.push(r.at);
                 }
+                d.gaps.extend(whose::gap(&r, false));
                 let n = self.number(dims(&r));
                 let sum = d.sums.entry((r.at / QUARTER_MS, n)).or_default();
                 sum.add(&Tally::of(&r, false));
@@ -458,12 +462,16 @@ impl Reports {
             undecided: status.undecided,
             incomplete: 0,
             bad_lines: facts.bad,
+            attribution: None,
         };
+        let mut lacks: Vec<Gap> = Vec::new();
+        lacks.extend(rests.sure.iter().filter_map(|r| whose::gap(r, true)));
         for day in days_between(p.from, p.to) {
             let Some(d) = self.days.get(&day) else {
                 continue;
             };
             coverage.bad_lines += d.bad;
+            lacks.extend(d.gaps.iter().filter(|g| p.has(g.at)));
             coverage.incomplete += d.incomplete.iter().filter(|at| p.has(**at)).count() as u64;
             for r in d.notes.iter().filter(|r| p.has(r.at)) {
                 match r.k {
@@ -475,6 +483,11 @@ impl Reports {
                 }
             }
         }
+        let whole = Share {
+            calls: total.calls,
+            tokens: total.tokens(),
+        };
+        coverage.attribution = Some(whose::attribution(whole, &lacks, facts.began()));
         let mut report = Report {
             v: VERSION,
             store_id: store.id().to_string(),

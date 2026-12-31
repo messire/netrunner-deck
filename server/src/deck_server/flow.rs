@@ -7,9 +7,13 @@
 //! given to `ssh` cannot be overtaken any more, so an [`Outbox`] gives it at
 //! most [`LANE`] bytes the other side has not confirmed (`credit`), the lowest
 //! `prio` first. Bytes are those of the text in `d`, on both sides.
+//!
+//! It also knows how long what waited did so, and how much of that no channel
+//! could send (ADR 0020): [`Waited`], [`Queues`], [`Told`].
 
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
@@ -21,6 +25,12 @@ pub const LANE: usize = 64 * 1024;
 pub const KEPT: usize = 16 * 1024;
 /// Every so many frames the one that waited longest goes, whatever its `prio`.
 const FAIR: u64 = 8;
+/// The priorities there are.
+pub const PRIOS: usize = 5;
+/// The age of waiting bytes is known to so much, and for so many pieces of a
+/// channel; what comes after counts with the last of them.
+const GRAIN: Duration = Duration::from_millis(10);
+const GRAINS: usize = 64;
 
 /// What a channel was opened with.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -102,16 +112,120 @@ impl Bytes {
     }
 }
 
+/// How long a channel's last bytes waited here.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Waited {
+    /// Behind other channels.
+    pub out: Duration,
+    /// Nothing could go: the other side had not confirmed enough, or the link
+    /// had not taken this channel's own frame before.
+    pub credit: Duration,
+}
+
+/// What a bridge tells of a call in its closing frame:
+/// `"t":[serve_us,out_us,credit_us,queued_bytes,oldest_ms]`.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Told {
+    pub serve_us: u64,
+    pub out_us: u64,
+    pub credit_us: u64,
+    /// The bridge's whole outbox after this channel's last byte.
+    pub queued_bytes: u64,
+    pub oldest_ms: u64,
+}
+
+impl Told {
+    fn to_json(self) -> Value {
+        json!([
+            self.serve_us,
+            self.out_us,
+            self.credit_us,
+            self.queued_bytes,
+            self.oldest_ms
+        ])
+    }
+
+    /// `None`: a bridge of an older build tells nothing.
+    pub fn of(frame: &Value) -> Option<Told> {
+        let t = frame.get("t")?.as_array()?;
+        let at = |i: usize| t.get(i).and_then(Value::as_u64);
+        Some(Told {
+            serve_us: at(0)?,
+            out_us: at(1)?,
+            credit_us: at(2)?,
+            queued_bytes: at(3)?,
+            oldest_ms: at(4)?,
+        })
+    }
+}
+
+/// The frame after the last byte.
+struct Last {
+    frame: Value,
+    /// What the server took, when the frame is to tell the call's times.
+    serve: Option<Duration>,
+}
+
+/// Where the clocks stood when a channel's newest bytes came.
+#[derive(Clone, Copy)]
+struct Mark {
+    at: Instant,
+    credit: Duration,
+    wrote: Duration,
+}
+
 struct Queue {
     terms: Terms,
     bytes: Bytes,
+    /// When those that wait came, and how many; oldest first.
+    came: VecDeque<(Instant, usize)>,
+    mark: Mark,
+    /// The writer's time with this channel's frames.
+    wrote: Duration,
+    /// Of the newest bytes, once they are all sent.
+    waited: Option<Waited>,
     /// Sent and not confirmed yet.
     flying: usize,
     /// Its place among those that wait: the smaller the longer.
     since: u64,
-    /// The frame after the last byte, once there will be no more bytes.
-    last: Option<String>,
+    /// Once there will be no more bytes.
+    last: Option<Last>,
     ended: bool,
+}
+
+impl Queue {
+    fn came(&mut self, n: usize, now: Instant) {
+        if n == 0 {
+            return;
+        }
+        let full = self.came.len() >= GRAINS;
+        match self.came.back_mut() {
+            Some((at, more)) if full || now.saturating_duration_since(*at) < GRAIN => *more += n,
+            _ => self.came.push_back((now, n)),
+        }
+    }
+
+    fn went(&mut self, mut n: usize) {
+        while let Some((_, waits)) = self.came.front_mut() {
+            if *waits > n {
+                *waits -= n;
+                return;
+            }
+            n -= *waits;
+            self.came.pop_front();
+        }
+    }
+
+    fn oldest(&self) -> Option<Instant> {
+        self.came.front().map(|(at, _)| *at)
+    }
+}
+
+#[derive(Default, Clone, Copy)]
+struct Counts {
+    came: u64,
+    went: u64,
+    credit: Duration,
 }
 
 #[derive(Default)]
@@ -125,9 +239,106 @@ struct State {
     frames: u64,
     turn: u64,
     closed: bool,
+    counts: [Counts; PRIOS],
+    /// How long bytes waited and nothing had room: until now, and since when
+    /// they do again, with the priorities of those that wait.
+    credit: Duration,
+    stalled: Option<(Instant, [bool; PRIOS])>,
+    /// The same of the writer in its frames; and the channel of this one.
+    wrote: Duration,
+    writing: Option<(Option<u64>, Instant)>,
+}
+
+fn since(then: Instant, now: Instant) -> Duration {
+    now.saturating_duration_since(then)
 }
 
 impl State {
+    fn credit_at(&self, now: Instant) -> Duration {
+        self.credit
+            + self
+                .stalled
+                .map_or(Duration::ZERO, |(at, _)| since(at, now))
+    }
+
+    /// The writer's time with frames of channel `c`, whose is `q`.
+    fn wrote_at(&self, c: u64, q: &Queue, now: Instant) -> Duration {
+        match self.writing {
+            Some((Some(own), at)) if own == c => q.wrote + since(at, now),
+            _ => q.wrote,
+        }
+    }
+
+    fn mark(&self, c: u64, q: &Queue, now: Instant) -> Mark {
+        Mark {
+            at: now,
+            credit: self.credit_at(now),
+            wrote: self.wrote_at(c, q, now),
+        }
+    }
+
+    /// How long the newest bytes of `c` waited up to `now`.
+    fn waited(&self, c: u64, q: &Queue, now: Instant) -> Waited {
+        let (from, to) = (q.mark, self.mark(c, q, now));
+        let whole = since(from.at, now);
+        let credit = to.credit.saturating_sub(from.credit) + to.wrote.saturating_sub(from.wrote);
+        let credit = credit.min(whole);
+        Waited {
+            out: whole - credit,
+            credit,
+        }
+    }
+
+    /// The writer is back for the next frame.
+    fn written(&mut self, now: Instant) {
+        if let Some((c, at)) = self.writing.take() {
+            let took = since(at, now);
+            self.wrote += took;
+            if let Some(q) = c.and_then(|c| self.queues.get_mut(&c)) {
+                q.wrote += took;
+            }
+        }
+    }
+
+    /// What waits can go again.
+    fn flows(&mut self, now: Instant) {
+        if let Some((at, prios)) = self.stalled.take() {
+            let took = since(at, now);
+            self.credit += took;
+            for (counts, _) in self.counts.iter_mut().zip(prios).filter(|(_, p)| *p) {
+                counts.credit += took;
+            }
+        }
+    }
+
+    /// There is nothing to write; is it for want of room?
+    fn stalls(&mut self, now: Instant) {
+        self.flows(now);
+        let mut prios = [false; PRIOS];
+        for q in self.queues.values().filter(|q| q.bytes.ready(q.ended)) {
+            prios[place(q.terms)] = true;
+        }
+        self.stalled = prios.contains(&true).then_some((now, prios));
+    }
+
+    /// The closing frame of a channel whose last byte is sent.
+    fn end(&self, last: Last, waited: Waited, now: Instant) -> String {
+        let Last { mut frame, serve } = last;
+        if let Some(serve) = serve {
+            let us = |d: Duration| d.as_micros() as u64;
+            let oldest = self.queues.values().filter_map(Queue::oldest).min();
+            let told = Told {
+                serve_us: us(serve),
+                out_us: us(waited.out),
+                credit_us: us(waited.credit),
+                queued_bytes: self.queues.values().map(|q| q.bytes.len() as u64).sum(),
+                oldest_ms: oldest.map_or(0, |at| since(at, now).as_millis() as u64),
+            };
+            frame["t"] = told.to_json();
+        }
+        frame.to_string()
+    }
+
     /// How much channel `q` may send now.
     fn room(&self, q: &Queue) -> usize {
         let Some(window) = q.terms.window.filter(|_| q.terms.limited()) else {
@@ -166,18 +377,40 @@ impl State {
         self.frames += 1;
         self.turn += 1;
         let q = self.queues.get_mut(&c)?;
+        let before = q.bytes.len();
         let text = q.bytes.cut(room, q.ended)?;
+        let gone = before - q.bytes.len();
+        q.went(gone);
         q.since = self.turn;
-        if q.bytes.len() == 0 {
-            self.control.extend(q.last.take());
-        }
         let terms = q.terms;
+        self.counts[place(terms)].went += gone as u64;
+        if gone == before {
+            self.emptied(c);
+        }
+        let q = self.queues.get_mut(&c)?;
         if terms.limited() {
             q.flying += text.len();
             self.flew(terms, text.len());
         }
         self.sweep(c);
         Some(Frame::Data(c, text))
+    }
+
+    /// The last of what channel `c` has now is cut.
+    fn emptied(&mut self, c: u64) {
+        let now = Instant::now();
+        let Some(q) = self.queues.get(&c) else {
+            return;
+        };
+        let waited = self.waited(c, q, now);
+        let last = self.queues.get_mut(&c).and_then(|q| {
+            q.waited = Some(waited);
+            q.last.take()
+        });
+        if let Some(last) = last {
+            let line = self.end(last, waited, now);
+            self.control.push_back(line);
+        }
     }
 
     /// Forget a channel that has said everything and got all its credit.
@@ -189,6 +422,18 @@ impl State {
     }
 }
 
+fn place(terms: Terms) -> usize {
+    usize::from(terms.prio).min(PRIOS - 1)
+}
+
+/// What [`Outbox::next_in`] has for the writer.
+pub enum Next {
+    Frame(Frame),
+    /// Nothing for so long.
+    Nothing,
+    Closed,
+}
+
 /// One frame, turned into its line outside every lock.
 pub enum Frame {
     Control(String),
@@ -196,6 +441,13 @@ pub enum Frame {
 }
 
 impl Frame {
+    fn channel(&self) -> Option<u64> {
+        match self {
+            Frame::Control(_) => None,
+            Frame::Data(c, _) => Some(*c),
+        }
+    }
+
     /// The line for the wire, with its newline.
     pub fn line(self) -> String {
         match self {
@@ -216,6 +468,31 @@ pub struct Load {
     pub queued: usize,
 }
 
+/// What waits in an [`Outbox`] of one priority, and what went through it since
+/// the outbox began.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Waiting {
+    /// Channels with something to send, and how much.
+    pub channels: usize,
+    pub bytes: usize,
+    pub oldest: Option<Duration>,
+    pub bytes_in: u64,
+    pub bytes_out: u64,
+    /// The time bytes of it waited and no channel had room.
+    pub credit: Duration,
+}
+
+/// All of an [`Outbox`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Queues {
+    /// By priority.
+    pub prio: [Waiting; PRIOS],
+    /// The time bytes waited and no channel had room.
+    pub credit: Duration,
+    /// The time the writer was in its writes: the link took nothing more.
+    pub wrote: Duration,
+}
+
 /// The frames one side of a bridge still has to write. Any thread puts in;
 /// one writer takes out with [`Outbox::next`].
 #[derive(Default)]
@@ -234,19 +511,45 @@ impl Outbox {
 
     /// The next frame to write; waits for one. `None`: closed.
     pub fn next(&self) -> Option<Frame> {
+        loop {
+            match self.next_in(None) {
+                Next::Frame(frame) => return Some(frame),
+                Next::Nothing => {}
+                Next::Closed => return None,
+            }
+        }
+    }
+
+    /// The next frame to write, waited for no longer than `longest`. Only the
+    /// writer asks, when it has written the one before.
+    pub fn next_in(&self, longest: Option<Duration>) -> Next {
         let mut state = self.lock();
+        let began = Instant::now();
+        state.written(began);
         loop {
             if state.closed {
-                return None;
+                return Next::Closed;
             }
             let frame = state.control.pop_front().map(Frame::Control);
-            if let Some(frame) = frame.or_else(|| state.pick()) {
-                return Some(frame);
+            let frame = frame.or_else(|| state.pick());
+            let now = Instant::now();
+            if let Some(frame) = frame {
+                state.flows(now);
+                state.writing = Some((frame.channel(), now));
+                return Next::Frame(frame);
             }
-            state = self
-                .work
-                .wait(state)
-                .unwrap_or_else(PoisonError::into_inner);
+            state.stalls(now);
+            state = match longest.map(|longest| longest.saturating_sub(since(began, now))) {
+                None => self
+                    .work
+                    .wait(state)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(left) if left.is_zero() => return Next::Nothing,
+                Some(left) => {
+                    let woken = self.work.wait_timeout(state, left);
+                    woken.unwrap_or_else(PoisonError::into_inner).0
+                }
+            };
         }
     }
 
@@ -268,6 +571,14 @@ impl Outbox {
         let queue = Queue {
             terms,
             bytes: Bytes::default(),
+            came: VecDeque::new(),
+            mark: Mark {
+                at: Instant::now(),
+                credit: Duration::ZERO,
+                wrote: Duration::ZERO,
+            },
+            wrote: Duration::ZERO,
+            waited: None,
             flying: 0,
             since,
             last: None,
@@ -280,7 +591,13 @@ impl Outbox {
     pub fn push(&self, c: u64, bytes: &[u8]) -> Option<usize> {
         let mut state = self.lock();
         let turn = state.turn + 1;
-        let q = state.queues.get_mut(&c).filter(|q| !q.ended)?;
+        let q = state.queues.get(&c).filter(|q| !q.ended)?;
+        let (now, prio) = (Instant::now(), place(q.terms));
+        let mark = state.mark(c, q, now);
+        state.counts[prio].came += bytes.len() as u64;
+        let q = state.queues.get_mut(&c)?;
+        q.mark = mark;
+        q.came(bytes.len(), now);
         if q.bytes.len() == 0 {
             q.since = turn;
         }
@@ -312,18 +629,48 @@ impl Outbox {
     /// Channel `c` has no more bytes: `last` goes after those that wait. What
     /// is on its way counts until its credit comes.
     pub fn finish(&self, c: u64, last: &Value) {
+        self.end(c, last, None);
+    }
+
+    /// The same, and `last` tells the call's times ([`Told`]): `serve` is what
+    /// the server took.
+    pub fn finish_timed(&self, c: u64, last: &Value, serve: Duration) {
+        self.end(c, last, Some(serve));
+    }
+
+    fn end(&self, c: u64, last: &Value, serve: Option<Duration>) {
         let mut state = self.lock();
         let Some(q) = state.queues.get_mut(&c) else {
             return;
         };
+        let last = Last {
+            frame: last.clone(),
+            serve,
+        };
         q.ended = true;
         if q.bytes.len() == 0 {
-            state.control.push_back(last.to_string());
+            let waited = q.waited.unwrap_or_default();
+            let line = state.end(last, waited, Instant::now());
+            state.control.push_back(line);
             state.sweep(c);
         } else {
-            q.last = Some(last.to_string());
+            q.last = Some(last);
         }
         self.work.notify_one();
+    }
+
+    /// How long the newest bytes of channel `c` waited, until now if some still
+    /// do. `None`: it is gone.
+    pub fn waited(&self, c: u64) -> Option<Waited> {
+        let state = self.lock();
+        let q = state.queues.get(&c)?;
+        let now = Instant::now();
+        let waits = q.bytes.len() > 0;
+        Some(match q.waited.filter(|_| !waits) {
+            Some(waited) => waited,
+            None if waits => state.waited(c, q, now),
+            None => Waited::default(),
+        })
     }
 
     /// Channel `c` ends now: what waits is dropped and what was on its way no
@@ -364,6 +711,35 @@ impl Outbox {
         };
         self.work.notify_all();
         self.space.notify_all();
+    }
+
+    /// What waits now, and what went through, by priority.
+    pub fn queues(&self) -> Queues {
+        let state = self.lock();
+        let now = Instant::now();
+        let mut all = Queues {
+            credit: state.credit_at(now),
+            wrote: state.wrote
+                + state
+                    .writing
+                    .map_or(Duration::ZERO, |(_, at)| since(at, now)),
+            ..Queues::default()
+        };
+        for (prio, (waiting, counts)) in all.prio.iter_mut().zip(state.counts).enumerate() {
+            waiting.bytes_in = counts.came;
+            waiting.bytes_out = counts.went;
+            waiting.credit = counts.credit;
+            if let Some((at, _)) = state.stalled.filter(|(_, prios)| prios[prio]) {
+                waiting.credit += since(at, now);
+            }
+        }
+        for q in state.queues.values().filter(|q| q.bytes.len() > 0) {
+            let waiting = &mut all.prio[place(q.terms)];
+            waiting.channels += 1;
+            waiting.bytes += q.bytes.len();
+            waiting.oldest = waiting.oldest.max(q.oldest().map(|at| since(at, now)));
+        }
+        all
     }
 
     pub fn load(&self) -> Load {
@@ -615,5 +991,131 @@ mod tests {
             bytes.cut(FRAME, false);
         }
         assert_eq!(bytes.data.capacity(), 0);
+    }
+
+    const STEP: Duration = Duration::from_millis(60);
+
+    /// The writer asks for a frame and gets one at once.
+    fn written(out: &Outbox) -> Frame {
+        match out.next_in(Some(Duration::ZERO)) {
+            Next::Frame(frame) => frame,
+            _ => panic!("nothing to write"),
+        }
+    }
+
+    fn nothing(out: &Outbox) {
+        assert!(matches!(out.next_in(Some(Duration::ZERO)), Next::Nothing));
+    }
+
+    fn told(frame: Frame) -> Told {
+        let v: Value = serde_json::from_str(&frame.line()).unwrap();
+        assert_eq!(v["close"], true, "{v}");
+        Told::of(&v).unwrap()
+    }
+
+    const CLOSE: fn(u64) -> Value = |c| json!({ "c": c, "close": true });
+
+    #[test]
+    fn waiting_behind_another_channel_is_out_and_for_room_is_credit() {
+        let out = Outbox::default();
+        out.open(1, terms(1, LANE));
+        out.open(2, terms(3, LANE));
+        // Behind a frame of another channel, which the link takes slowly.
+        out.push(1, &vec![b'x'; FRAME]);
+        assert!(matches!(written(&out), Frame::Data(1, _)));
+        out.push(2, b"reply\n");
+        std::thread::sleep(STEP);
+        assert!(matches!(written(&out), Frame::Data(2, _)));
+        let waited = out.waited(2).unwrap();
+        assert!(waited.out >= STEP && waited.credit < STEP, "{waited:?}");
+        // The lane is full, and nobody confirms.
+        out.push(1, &vec![b'x'; LANE]);
+        while matches!(out.next_in(Some(Duration::ZERO)), Next::Frame(_)) {}
+        out.push(2, b"reply\n");
+        out.finish_timed(2, &CLOSE(2), STEP * 7);
+        nothing(&out);
+        std::thread::sleep(STEP);
+        let now = out.queues();
+        assert!(now.credit >= STEP && now.prio[1].credit >= STEP, "{now:?}");
+        assert!(now.prio[3].credit >= STEP && now.prio[0].credit.is_zero());
+        assert!(now.prio[3].oldest >= Some(STEP) && now.prio[3].channels == 1);
+        out.credit(1, LANE);
+        assert!(matches!(written(&out), Frame::Data(1, _)));
+        out.cancel(1, None);
+        assert!(matches!(written(&out), Frame::Data(2, _)));
+        let told = told(written(&out));
+        let step = STEP.as_micros() as u64;
+        assert_eq!((told.serve_us, told.queued_bytes), (step * 7, 0));
+        assert!(told.credit_us >= step && told.out_us < step, "{told:?}");
+    }
+
+    /// The link itself is slow: its own frames before are transport, those of
+    /// others are the queue.
+    #[test]
+    fn a_channels_own_frames_on_a_slow_link_are_no_queue() {
+        let out = Outbox::default();
+        out.open(1, terms(1, LANE));
+        out.push(1, &vec![b'x'; 3 * FRAME]);
+        out.finish_timed(1, &CLOSE(1), Duration::ZERO);
+        for _ in 0..3 {
+            assert!(matches!(written(&out), Frame::Data(1, _)));
+            std::thread::sleep(STEP);
+        }
+        let told = told(written(&out));
+        let step = STEP.as_micros() as u64;
+        assert!(told.credit_us >= 2 * step && told.out_us < step, "{told:?}");
+        assert!(out.queues().wrote >= 3 * STEP);
+    }
+
+    #[test]
+    fn the_closing_frame_tells_of_the_last_byte_also_when_the_end_comes_later() {
+        let out = Outbox::default();
+        out.open(1, terms(1, LANE));
+        out.push(1, b"reply\n");
+        assert!(matches!(written(&out), Frame::Data(1, _)));
+        nothing(&out);
+        std::thread::sleep(STEP);
+        out.open(2, terms(4, LANE));
+        out.push(2, b"other\n");
+        out.finish_timed(1, &CLOSE(1), Duration::from_micros(5));
+        let told = told(written(&out));
+        let step = STEP.as_micros() as u64;
+        assert!(told.out_us + told.credit_us < step, "{told:?}");
+        assert_eq!((told.serve_us, told.queued_bytes), (5, 6));
+        // Without times there are none.
+        out.finish(2, &CLOSE(2));
+        written(&out);
+        assert_eq!(written(&out).line(), "{\"c\":2,\"close\":true}\n");
+    }
+
+    #[test]
+    fn what_waits_is_counted_by_priority_and_its_age_is_that_of_the_oldest_byte() {
+        let out = Outbox::default();
+        out.open(1, terms(2, LANE));
+        out.push(1, &vec![b'x'; FRAME]);
+        std::thread::sleep(STEP);
+        out.push(1, b"new\n");
+        let of = |out: &Outbox| out.queues().prio[2];
+        assert_eq!((of(&out).channels, of(&out).bytes), (1, FRAME + 4));
+        assert!(of(&out).oldest >= Some(STEP));
+        written(&out);
+        assert!(of(&out).oldest < Some(STEP));
+        written(&out);
+        let end = of(&out);
+        assert_eq!((end.channels, end.oldest), (0, None));
+        assert_eq!(
+            (end.bytes_in, end.bytes_out),
+            (FRAME as u64 + 4, FRAME as u64 + 4)
+        );
+        // Many small pieces take no room of their own.
+        out.push(1, b"x");
+        let mut state = out.lock();
+        let q = state.queues.get_mut(&1).unwrap();
+        for n in 0..10_000 {
+            q.came(1, Instant::now() + GRAIN * 2 * n);
+        }
+        assert_eq!(q.came.len(), GRAINS);
+        q.went(10_001);
+        assert!(q.came.is_empty());
     }
 }

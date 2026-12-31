@@ -8,7 +8,8 @@
 //! * [`facts`]: what the server knows (who sent what, which process ran on
 //!   which account, what it said it spent), one file per server;
 //! * [`store`]: the files; [`report`]: the sums, and [`rest`] what no call
-//!   accounts for; [`wire`]: what Deck gets.
+//!   accounts for, [`whose`] how much is known to be somebody's;
+//!   [`wire`]: what Deck gets.
 
 pub mod base;
 pub mod facts;
@@ -22,6 +23,7 @@ pub mod rest;
 pub mod scan;
 pub mod stage;
 pub mod store;
+pub mod whose;
 pub mod wire;
 
 #[cfg(test)]

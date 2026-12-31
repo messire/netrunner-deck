@@ -19,8 +19,10 @@ use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use deck_agent::node::{Hub, Ready, Step, Stream};
+use deck_agent::tally;
 use serde_json::{json, Value};
 
+use crate::api::health::Client;
 use crate::api::{ApiRequestSender, EventHub};
 use crate::ipc::{
     local_stream_peer_closed, set_local_stream_polling, write_patiently, LocalStream,
@@ -97,13 +99,29 @@ fn write_stats(path: PathBuf) {
     });
 }
 
-/// Counts a stream while it is open.
-pub(super) struct Open;
+/// Counts a stream while it is open, and sends its lines.
+pub(super) struct Open {
+    client: Client,
+}
 
 impl Open {
     pub(super) fn new() -> Open {
         STREAMS.fetch_add(1, Ordering::Relaxed);
-        Open
+        Open {
+            client: Client::new(),
+        }
+    }
+
+    /// `since`: when what is in the line began to wait.
+    pub(super) fn send(
+        &self,
+        stream: &mut LocalStream,
+        line: String,
+        since: Instant,
+        running: &AtomicBool,
+    ) -> io::Result<()> {
+        let _writes = self.client.writes(since, line.len(), None);
+        send(stream, line, running)
     }
 }
 
@@ -123,11 +141,7 @@ fn hosts_are_back() -> bool {
             .all(|p| hub().has_agent(p))
 }
 
-pub(super) fn send(
-    stream: &mut LocalStream,
-    mut line: String,
-    running: &AtomicBool,
-) -> io::Result<()> {
+fn send(stream: &mut LocalStream, mut line: String, running: &AtomicBool) -> io::Result<()> {
     line.push('\n');
     write_patiently(stream, line.as_bytes(), || running.load(Ordering::Relaxed))
 }
@@ -139,18 +153,19 @@ pub(super) fn stream(
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
-    let _open = Open::new();
+    let open = Open::new();
     set_local_stream_polling(stream, false)?;
     // From here on the tree is looked at; `live` waits for one look that
     // began after this.
     let watch = publisher::watch();
     let hub = hub();
+    let _joined = hub.joined();
     let (mut position, mut head) = Stream::open(hub, params, ops);
     // `last_reply.at` is by this clock, and the client's may be another.
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     head["now"] = json!(now.map_or(0, |t| t.as_millis() as u64));
     let head = json!({ "id": id, "result": head });
-    send(stream, head.to_string(), running)?;
+    open.send(stream, head.to_string(), Instant::now(), running)?;
     let (mut said, mut checked) = (Instant::now(), Instant::now());
     while running.load(Ordering::Relaxed) {
         let seen = hub.seen();
@@ -158,8 +173,13 @@ pub(super) fn stream(
             tree: watch.looked(),
             hosts: hosts_are_back(),
         };
-        match position.step(hub, ready) {
+        let had = position.had();
+        let step = position.step(hub, ready);
+        tally::note(std::mem::take(&mut position.tally));
+        match step {
             Step::Line(line) => {
+                let since = position.since();
+                let _writes = open.client.writes(since, line.len(), Some(had));
                 send(stream, line, running)?;
                 said = Instant::now();
             }
@@ -168,7 +188,7 @@ pub(super) fn stream(
                 if said.elapsed() >= HEARTBEAT {
                     let beat =
                         json!({ "event": "deck.node.heartbeat", "data": { "rev": hub.rev() } });
-                    send(stream, beat.to_string(), running)?;
+                    open.send(stream, beat.to_string(), Instant::now(), running)?;
                     said = Instant::now();
                 }
                 if checked.elapsed() >= PEER_CHECK {

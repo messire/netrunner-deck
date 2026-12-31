@@ -1,0 +1,249 @@
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, type JSX } from "solid-js";
+import { inTauri, invoke } from "../tauri";
+import { labelOf, type ServerView } from "../servers";
+import { wording } from "../lexicon/copy";
+import { lexicon } from "../lexicon";
+import { Badge, Button, ChoiceGroup, Notice, Tag } from "../ui";
+import {
+  CALL_PARTS, DASH, LATE_MS, RANGES, RANGE_IDS, alternatives, callRows, clock, colAbout, colName, coverOf, coverText, eventText, failedText, factText, figure, freshFinding, groupName, ioOf, markOf, placeName, procName, seenUntil, sentence, span, stateOf, topRows, verdictOf, whyNone,
+  type By, type CallRow, type NameOf, type Range,
+} from "../health";
+import { createHealth, type HealthTransport } from "../healthLoad";
+import type { Finding, Proc, Shown, StationState, View } from "../health-rpc";
+import { HealthCharts, MarkShape } from "./HealthCharts";
+import "../health.css";
+
+/** Through the Rust side, which lays both computers' figures beside each other. */
+const overTauri: HealthTransport = {
+  view: (ask) => invoke("health_view", ask),
+  cancel: (ticket) => void invoke("health_cancel", { ticket }).catch(() => {}),
+  detail: (server, on) => invoke("health_detail", { server, on }),
+};
+/** Findings that are over and events shown at once. */
+const FEW = 2, EVENTS = 7;
+const TONE = { likely: "danger", possible: "warning", early: "info" } as const;
+
+/** A state by its shape; the colour only helps. */
+const StateMark = (p: { state: StationState }) => (
+  <svg class={`hl-state ${p.state}`} width="14" height="14" viewBox="0 0 14 14" aria-hidden="true">
+    <path d={{ ok: "M2 7.5L5.5 11L12 3.5", slow: "M7 2L12.5 12H1.5Z", bad: "M3 3L11 11M11 3L3 11", unknown: "M4.5 5a2.5 2.5 0 1 1 3.6 2.2Q7 7.8 7 9M7 11.2V12" }[p.state]} />
+  </svg>
+);
+
+/** System Health (#169): where Deck is slow, now and in the past days. Asks for one node, only while it is open. */
+export default function HealthView(p: { servers: ServerView[]; tabs: JSX.Element; node: string | null; onNode: (id: string) => void; range: Range; onRange: (r: Range) => void; /** An agent's chat by its pane. */ chatName: (server: string, pane: string) => string | null }) {
+  const [rev, setRev] = createSignal(0);
+  const load = createHealth(overTauri, () => setRev((n) => n + 1));
+  onCleanup(load.stop);
+  // Ages go on while no answer comes.
+  const [now, setNow] = createSignal(Date.now());
+  const clockTimer = setInterval(() => { if (!document.hidden) setNow(Date.now()); }, 1000);
+  const seen = () => { load.show(!document.hidden); setNow(Date.now()); };
+  document.addEventListener("visibilitychange", seen);
+  onCleanup(() => { clearInterval(clockTimer); document.removeEventListener("visibilitychange", seen); });
+
+  const nodes = createMemo(() => p.servers.filter((s) => s.kind === "deck-server").map((s) => ({ id: s.id, name: labelOf(s) })), [], { equals: (a: { id: string; name: string }[], b: { id: string; name: string }[]) => JSON.stringify(a) === JSON.stringify(b) });
+  const server = createMemo(() => nodes().find((n) => n.id === p.node)?.id ?? nodes()[0]?.id ?? null);
+  const nodeName = () => nodes().find((n) => n.id === server())?.name ?? "";
+  createEffect(on([server, () => p.range], ([id, range]) => { if (id) load.open({ server: id, range: RANGES[range] }); }));
+
+  const shown = createMemo(() => { rev(); return load.shown(); });
+  const view = () => shown()?.view ?? null;
+  const error = () => { rev(); return load.error(); };
+  const stale = () => { rev(); return load.stale(); };
+  const by = () => Math.max(0, now() - (shown()?.at ?? now()));
+  const late = () => by() > LATE_MS;
+  const verdict = createMemo(() => { const v = view(); return v && verdictOf(v, late()); });
+  const empty = () => { const v = view(); return !!v && v.cover.every((c) => c.age_ms === null) && !v.findings.length; };
+  const whole = () => { const v = view(); return v ? v.to - v.from : 0; };
+  const nameOf: NameOf = (x: Proc) => (x.pane && server() ? p.chatName(server()!, x.pane) : null);
+
+  const [until, setUntil] = createSignal<number | null>(null);
+  createEffect(() => { rev(); now(); setUntil(load.detailUntil()); });
+  const [refused, setRefused] = createSignal<string | null>(null);
+  const [asking, setAsking] = createSignal(false);
+  const detail = async () => {
+    setAsking(true); setRefused(null);
+    try { await load.setDetail(until() === null); } catch (e) { setRefused(e instanceof Error ? e.message : String(e)); } finally { setAsking(false); }
+  };
+  createEffect(on(server, () => setRefused(null), { defer: true }));
+
+  const [all, setAll] = createSignal(false);
+  const [side, setSide] = createSignal<"node" | "desk">("node");
+  const [sort, setSort] = createSignal<By>("cpu");
+  const w = () => wording.health;
+
+  // ---- parts ---------------------------------------------------------------------------------------------
+  const Fig = (q: { v: View; f: Shown }) => (
+    <span class="hl-fact" title={colAbout(q.f.col)}><small>{colName(q.f.col)}</small><b title={q.f.value == null ? whyNone(coverOf(q.v, q.f.side), q.f.col) : undefined}>{figure(q.f.col, q.f.value)}</b></span>
+  );
+  const Found = (q: { f: Finding; v: View }) => {
+    const fresh = () => q.f.ended !== null || freshFinding(q.v, q.f, late());
+    return (
+    <li class="hl-found" classList={{ over: q.f.ended !== null || !fresh() }}>
+      <StateMark state={!fresh() ? "unknown" : q.f.sure === "possible" ? "slow" : "bad"} />
+      <div>
+        <p>{sentence(q.f, fresh() ? q.v.now : seenUntil(q.v, q.f.facts[0]?.side ?? q.f.side), nodeName(), nameOf)}</p>
+        <small>{w().shownBy} <For each={q.f.facts}>{(f, i) => <><Show when={i()}> · </Show><span title={colAbout(f.col)}>{factText(f)}</span></>}</For><Show when={alternatives(q.f)}>{(x) => <> — {x()}</>}</Show></small>
+      </div>
+      <span class="micro">{q.f.ended === null ? w().since(clock(q.f.began, whole())) : `${clock(q.f.began, whole())} – ${clock(q.f.ended, whole())}`}</span>
+      <Badge size="compact" tone={!fresh() ? "warning" : q.f.ended === null ? TONE[q.f.sure] : "neutral"} title={w().sureHint[q.f.sure]}>{fresh() ? w().sure[q.f.sure] : w().lastSeen}</Badge>
+    </li>
+    );
+  };
+  const answer = () => {
+    const x = verdict()!;
+    return x.kind === "found" ? w().problems(x.now.filter((f) => freshFinding(view()!, f, late())).length) : x.kind === "seen" ? w().problemsSeen(x.now.length) : { clear: w().clear, partly: w().partly, unclear: w().unclear, unknown: w().unknown }[x.kind];
+  };
+  const answerState = (): StationState => ({ found: "bad", seen: "unknown", clear: "ok", partly: "unknown", unclear: "slow", unknown: "unknown" } as const)[verdict()!.kind];
+
+  const Answer = (q: { v: View }) => (
+    <div class="hl-answer" role="status">
+      <div class="tm-total">
+        <StateMark state={answerState()} /><b class={answerState()}>{answer()}</b>
+        <small>{verdict()!.why.length ? verdict()!.why.join(" · ") : verdict()!.kind === "clear" ? w().clearNote : ""}</small>
+      </div>
+      <Show when={verdict()!.now.length}><ul><For each={verdict()!.now}>{(f) => <Found f={f} v={q.v} />}</For></ul></Show>
+      <Show when={verdict()!.earlier.length}>
+        <div class="hl-earlier"><span class="micro">{w().earlier}</span><Show when={verdict()!.earlier.length > FEW}><Button size="compact" variant="quiet" aria-expanded={all()} onClick={() => setAll(!all())}>{all() ? w().showLess : w().showMore(verdict()!.earlier.length - FEW)}</Button></Show></div>
+        <ul><For each={all() ? verdict()!.earlier : verdict()!.earlier.slice(0, FEW)}>{(f) => <Found f={f} v={q.v} />}</For></ul>
+      </Show>
+    </div>
+  );
+
+  const Chain = (q: { v: View }) => (
+    <ol class="hl-chain" aria-label={w().chain}>
+      <For each={q.v.chain}>{(s) => {
+        const state = () => stateOf(q.v, s.place, late());
+        return (
+          <li class={`hl-station ${state()}`} title={w().placeHint[s.place]}>
+            <div class="hl-st-head"><StateMark state={state()} /><b>{placeName(s.place)}</b><span>{w().state[state()]}</span></div>
+            <div class="hl-facts"><For each={s.facts.slice(0, 2)} fallback={<span class="hl-fact"><small>{w().noneYet}</small><b>{DASH}</b></span>}>{(f) => <Fig v={q.v} f={f} />}</For></div>
+          </li>
+        );
+      }}</For>
+    </ol>
+  );
+
+  const TopList = (q: { v: View }) => {
+    const top = () => (side() === "node" ? q.v.top_node : q.v.top_desk);
+    const cell = (x: Proc, col: "cpu_pm" | "rss_kib" | "io"): [string, string | undefined] => {
+      const v = col === "io" ? ioOf(x) : x[col];
+      return [figure(col === "io" ? "rd_bs" : col, v), v === null ? whyNone(coverOf(q.v, side()), col === "io" ? "rd_bs" : col) : undefined];
+    };
+    const Cell = (z: { x: Proc; col: "cpu_pm" | "rss_kib" | "io"; main: boolean }) => <span role="cell" classList={{ "tm-main": z.main }} title={cell(z.x, z.col)[1]}>{cell(z.x, z.col)[0]}</span>;
+    return (
+      <div class="hl-top">
+        <div class="hl-head">
+          <b>{w().top}</b>
+          <ChoiceGroup size="compact" label={w().topWhere} value={side()} onChange={setSide} items={[{ id: "node", label: w().place.server, title: nodeName() }, { id: "desk", label: w().place.desk }]} />
+          <span class="sp" />
+          <ChoiceGroup size="compact" label={w().topBy} value={sort()} onChange={setSort} items={(["cpu", "rss", "io"] as const).map((id) => ({ id, label: w().by[id] }))} />
+        </div>
+        <Show when={topRows(top(), sort()).length} fallback={<p class="micro">{w().noTop}</p>}>
+          <div class="hl-table" role="table" aria-label={w().top}>
+            <div class="hl-tr hl-th" role="row"><span role="columnheader">{w().topWho}</span><For each={["cpu", "rss", "io"] as const}>{(id) => <span role="columnheader" aria-sort={sort() === id ? "descending" : undefined} title={w().topNote[id]}>{w().by[id]}{sort() === id ? " ↓" : ""}</span>}</For></div>
+            <For each={topRows(top(), sort()).slice(0, 8)}>{(x) => (
+              <div class="hl-tr" role="row">
+                <span role="cell" class="hl-who" title={`${procName(x, side(), nameOf)} · ${w().procs(x.procs)}`}><Show when={x.kind === "agent"}><small>{w().agent}</small></Show><span>{procName(x, side(), nameOf)}</span></span>
+                <Cell x={x} col="cpu_pm" main={sort() === "cpu"} /><Cell x={x} col="rss_kib" main={sort() === "rss"} /><Cell x={x} col="io" main={sort() === "io"} />
+              </div>
+            )}</For>
+          </div>
+          <p class="micro">{w().topNote[sort()]} · {w().seen(top()!.seen, top()!.hidden)}</p>
+        </Show>
+      </div>
+    );
+  };
+
+  const Events = (q: { v: View }) => {
+    const list = createMemo(() => [...q.v.events].filter((e) => e.began <= q.v.to && (e.ended ?? q.v.to) >= q.v.from).sort((a, b) => b.began - a.began));
+    return (
+      <div class="hl-events">
+        <div class="hl-head"><b>{w().events}</b><span class="sp" /><span class="micro">{list().length ? w().many(list().length) : ""}</span></div>
+        <Show when={list().length} fallback={<p class="micro">{w().noEvents}</p>}>
+          <ul><For each={list().slice(0, EVENTS)}>{(e) => (
+            <li title={[eventText(e), ...e.facts.map(factText)].join("\n")}><MarkShape kind={markOf(e.kind)} /><time>{clock(e.began, whole())}</time><span>{eventText(e)}</span><small>{markOf(e.kind) !== "trouble" ? "" : e.ended === null ? (late() || coverOf(q.v, e.side)?.stale ? w().lastSeen.toLowerCase() : w().goesOn) : span(e.ended - e.began)}</small></li>
+          )}</For></ul>
+        </Show>
+      </div>
+    );
+  };
+
+  const Calls = (q: { v: View }) => {
+    const rows = createMemo(() => callRows(q.v.calls));
+    const share = (r: CallRow, part: (typeof CALL_PARTS)[number]) => (r.parts ? r.parts[part] : null);
+    const pc = (n: number | null) => (n === null ? DASH : n > 0 && n < 1 ? "<1%" : `${Math.round(n)}%`);
+    const hint = (r: CallRow, part: (typeof CALL_PARTS)[number]) => (!r.parts ? w().whole : part === "serve" && r.node ? w().ofIt(figure("x_us", r.node.wait), figure("x_us", r.node.run), figure("x_us", r.node.write)) : w().partHint[part]);
+    return (
+      <div class="hl-calls">
+        <div class="hl-head"><b>{w().calls}</b><span class="micro">{w().callsNote}</span><span class="sp" />
+          <span class="micro">{w().outbox}: {q.v.queues.filter((x) => x.n).map((x) => w().outboxOf(w().prio[x.prio] ?? String(x.prio), figure("x_bytes", x.bytes), figure("x_ms", x.oldest_ms))).join(" · ") || w().outboxNone}</span></div>
+        <Show when={rows().length} fallback={<p class="micro">{w().noCalls}</p>}>
+          <div class="hl-table wide" role="table" aria-label={w().calls}>
+            <div class="hl-tr hl-th" role="row">
+              <span role="columnheader">{w().heads.group}</span><span role="columnheader">{w().heads.n}</span><span role="columnheader" title={w().p95Hint} aria-sort="descending">{w().heads.p95} ↓</span>
+              <For each={CALL_PARTS}>{(part) => <span role="columnheader" title={w().partHint[part]}>{w().part[part]}</span>}</For><span role="columnheader">{w().heads.bad}</span>
+            </div>
+            <For each={rows()}>{(r) => (
+              <div class="hl-tr" role="row">
+                <span role="cell" class="hl-who"><span>{groupName(r.group)}</span></span>
+                <span role="cell">{r.n.toLocaleString("en-US")}</span>
+                <span role="cell" classList={{ "tm-main": r.p95 !== null, few: r.p95 === null }}>{r.p95 === null ? w().tooFew : figure("x_us", r.p95)}</span>
+                <For each={CALL_PARTS}>{(part) => <span role="cell" class="hl-share" classList={{ most: r.most === part, zero: !share(r, part) }} style={{ "--part": `${share(r, part) ?? 0}%` }} title={hint(r, part)}>{pc(share(r, part))}</span>}</For>
+                <span role="cell" classList={{ bad: !!failedText(r) }}>{failedText(r) || "0"}</span>
+              </div>
+            )}</For>
+          </div>
+        </Show>
+      </div>
+    );
+  };
+
+  return (
+    <section class="telemetry health">
+      <div class="tm-head">
+        <span class="plate">{lexicon.sections.telemetry}</span>
+        {p.tabs}
+        <Show when={nodes().length}>
+          <select class="asel hl-node" aria-label={w().pickNode} title={nodeName()} onChange={(e) => p.onNode(e.currentTarget.value)}><For each={nodes()}>{(n) => <option value={n.id} selected={n.id === server()}>{n.name}</option>}</For></select>
+        </Show>
+        <span class="sp" />
+        <ChoiceGroup label={w().range} value={p.range} onChange={p.onRange} items={RANGE_IDS.map((id) => ({ id, label: w().ranges[id] }))} />
+        <Button class="hl-detail" variant={until() !== null ? "primary" : "secondary"} aria-pressed={until() !== null} disabled={asking() || view()?.support !== "yes" || !view()?.connected} title={until() !== null ? w().detailOff : w().detailHint} onClick={() => void detail()}>
+          {until() !== null ? w().detailOn(clock(until()!, RANGES["1h"])) : w().detail}
+        </Button>
+      </div>
+
+      <Show when={nodes().length} fallback={<div class="arc-empty">{w().noNodes}</div>}>
+        <Show when={refused()}>{(e) => <Notice tone="danger">{w().detailFailed(e())}</Notice>}</Show>
+        <Show when={error()}>{(e) => <div class="hl-error"><Notice tone="danger">{w().failedView(e())}</Notice><Button size="compact" onClick={load.again}>{w().retry}</Button></div>}</Show>
+        <Show when={view()} fallback={<Show when={!error()}><div class="arc-empty" role="status">{w().loadingView}</div></Show>}>{(v) => (
+          <div class="tm-body" classList={{ stale: stale() }} aria-busy={stale()}>
+            <Show when={v().support === "yes"} fallback={
+              <div class="hl-none"><Notice tone="warning"><Show when={v().support === "old"} fallback={w().away}><b>{w().tooOldTitle}</b><br />{w().tooOld}</Show></Notice></div>
+            }>
+              <div class="hl-cover micro" role="group" aria-label={w().cover}>
+                <For each={v().cover}>{(c) => { const x = () => coverText(c, by()); return <span classList={{ bad: x().bad || late() }}><b>{w().side[c.side]}</b> {x().text}<Show when={c.stale || late()}> <Badge size="compact" tone="warning">{w().old}</Badge></Show></span>; }}</For>
+                <span class="sp" />
+                <Show when={!inTauri}><Tag>{w().demo}</Tag></Show>
+              </div>
+              <Show when={!empty()} fallback={<div class="arc-empty" role="status">{w().empty}<p class="micro">{w().emptyHint}</p></div>}>
+                <Answer v={v()} />
+                <Chain v={v()} />
+                <div class="hl-mid">
+                  <div>
+                    <div class="hl-head"><b>{w().timeline}</b><span class="sp" /><span class="micro hl-legend"><span><i class="hl-key peak" aria-hidden="true" />{w().legend.peak}</span><span><i class="hl-key limit" aria-hidden="true" />{w().legend.limit}</span><span><i class="hl-key gap" aria-hidden="true" />{w().legend.gap}</span></span></div>
+                    <HealthCharts view={v()} late={late()} />
+                  </div>
+                  <div><TopList v={v()} /><Events v={v()} /></div>
+                </div>
+                <Calls v={v()} />
+              </Show>
+            </Show>
+          </div>
+        )}</Show>
+      </Show>
+    </section>
+  );
+}

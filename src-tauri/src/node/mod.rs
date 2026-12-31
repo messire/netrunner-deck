@@ -45,7 +45,7 @@ mod told;
 mod view;
 
 use chat::Chats;
-pub use copy::lock_file;
+pub use copy::{folder, lock_file};
 use copy::{Copy, Directories, Lock};
 use count::Counts;
 use fold::{Fold, Kind};

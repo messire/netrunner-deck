@@ -15,6 +15,9 @@ const friday = [{ focus: ".uc-col[tabindex='0']" }, ...Array.from({ length: 4 },
 const S = (name, kinds, steps = [], o = {}) => ({ name: `telemetry-${name}`, query: `?telemetry=${kinds}`, storage: { "deck.view": "telemetry" }, steps, ...o });
 export const scenarios = [
   S("callout", "nodes", friday),
+  // The window of the design, and the smallest Deck has.
+  S("window", "nodes", friday, { size: { width: 1440, height: 840 } }),
+  S("narrow", "nodes,many,partial", [group(3), open(0)], { size: { width: 1100, height: 700 } }),
   S("usd", "nodes", [metric(1)]),
   S("calls", "nodes", [metric(2)]),
   S("time", "nodes", [metric(3)]),

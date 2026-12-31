@@ -31,6 +31,11 @@ it is shown beside the total; a host that does not tell its base gives none. Con
 **Whose it is** comes from what the server did, never from a text. For every message it hands over it writes down the message's id, who sent it, the
 kind of session, the task and the stage; a call belongs to the last such message before it, a subagent's to that of its parent. The task is the id of
 the message that began the chain. What nobody can tell is `unknown`: it is no overhead, and the share of the unknown is always given with the overhead.
+`coverage.attribution` says how much of the total has a consumer, a task and a stage, by calls and by tokens, and why the other part lacks one: from before
+notes were kept, no note of who ran it, no message before it, a message whose chain is not known (its sender's own task is unknown, or one of several is), a subagent whose kind says nothing, the server's own question (nobody's task), the rest.
+Each call is under the first link that is missing, so nothing is counted there twice. A call before any message has the stage its kind of session usually has.
+A conversation's first message may be passed on before the conversation has a name; it is bound to it when it is taken in, and a second one that was sent before
+that has no predecessor: a second round of a review then counts as `execution`.
 
 **Unknown is `null`, never 0**, and every sum says how many of its calls lack the figure. On a subscription nothing is `paid`; `est` is what the
 tokens would cost by the price list of `price.rs` (its date is in there), and nothing for a model that is not in it.

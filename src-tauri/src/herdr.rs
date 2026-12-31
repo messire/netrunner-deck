@@ -24,13 +24,15 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, PoisonError};
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use deck_health::meter::Outcome;
 use serde_json::{json, Value};
 
-use crate::bridge::Cancel;
+use crate::bridge::{Cancel, Link, Open};
 use crate::endpoint::{Endpoint, Stream};
+use crate::health::{self, Split, Timed};
 use crate::lanes::{self, lane_of, Need, Prio};
 
 /// Upper bound for one request/reply exchange, including waiting for a
@@ -69,9 +71,9 @@ pub fn deadline_for(method: &str) -> Duration {
 /// How many request/reply connections of each priority may be open to one
 /// server at the same time. On this machine few: Herdr's listener is an
 /// `interprocess` local socket, and on Windows a client that connects while no
-/// pipe instance is free gets `ERROR_PIPE_BUSY`. P4 has its number twice, for
-/// archives and for the rest: a scan or a delete takes minutes, git waits for
-/// its remotes.
+/// pipe instance is free gets `ERROR_PIPE_BUSY`. P4 has its number for each of
+/// its kinds: a scan or a delete takes minutes, git waits for its remotes, and
+/// System Health is wanted just then.
 const LOCAL_CALLS: [usize; 5] = [2, 2, 2, 1, 1];
 
 /// The same for a server reached over SSH: its round trips are long.
@@ -146,13 +148,14 @@ pub fn config_root() -> PathBuf {
 /// How long a long-lived stream may wait for its lane to come up.
 const STREAM_CONNECT: Duration = Duration::from_secs(25);
 
-/// Send `request` on a new connection. `forever`: its reads have no deadline,
-/// which the long-lived streams need: an idle one must not be torn down just
-/// because nothing happened for a while.
-fn ask(endpoint: &Endpoint, need: Need, params: Value, forever: bool) -> Result<BufReader<Stream>> {
-    let mut stream = endpoint
-        .connect(need, forever)
-        .map_err(|source| failed(endpoint, need, source, true))?;
+/// Send `request` on the new connection `stream`.
+fn ask(
+    endpoint: &Endpoint,
+    need: Need,
+    params: Value,
+    stream: std::io::Result<Stream>,
+) -> Result<BufReader<Stream>> {
+    let mut stream = stream.map_err(|source| failed(endpoint, need, source, true))?;
     let request = json!({ "id": next_id(), "method": need.method, "params": params });
     stream.write_all(format!("{request}\n").as_bytes())?;
     Ok(BufReader::new(stream))
@@ -247,17 +250,29 @@ impl Drop for SlotGuard {
     }
 }
 
+/// What of P4 does not wait for each other.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Kind {
+    Archive,
+    Health,
+    Other,
+}
+
 /// Slots for request/reply connections, one set per server socket (a busy or
-/// hung server must not starve the others) and priority, in P4 one more for
-/// archives.
+/// hung server must not starve the others) and priority, in P4 one for each
+/// [`Kind`].
 /// Leaked on purpose: one small struct per server address ever used.
 fn call_slots(endpoint: &Endpoint, method: &str, prio: Prio) -> &'static Semaphore {
-    type Slots = HashMap<(Endpoint, Prio, bool), &'static Semaphore>;
+    type Slots = HashMap<(Endpoint, Prio, Kind), &'static Semaphore>;
     static SLOTS: Mutex<Option<Slots>> = Mutex::new(None);
-    let archive = prio == Prio::P4 && method.starts_with("deck.archive.");
+    let kind = match prio {
+        Prio::P4 if method.starts_with("deck.archive.") => Kind::Archive,
+        Prio::P4 if method.starts_with(lanes::HEALTH) => Kind::Health,
+        _ => Kind::Other,
+    };
     let mut map = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
     map.get_or_insert_with(HashMap::new)
-        .entry((endpoint.clone(), prio, archive))
+        .entry((endpoint.clone(), prio, kind))
         .or_insert_with(|| {
             let calls = if endpoint.is_remote() {
                 REMOTE_CALLS
@@ -348,19 +363,89 @@ fn sent_again(first: Result<Value>, again: impl FnOnce() -> Result<Value>) -> Re
 }
 
 fn call_once(endpoint: &Endpoint, need: Need, params: Value) -> Result<Value> {
-    let method = need.method;
+    let mut timed = health::begin(endpoint, need.method);
+    let result = in_a_slot(endpoint, need, params, &mut timed);
+    timed.end(outcome(&result));
+    result
+}
+
+fn in_a_slot(endpoint: &Endpoint, need: Need, params: Value, timed: &mut Timed) -> Result<Value> {
     let slot = call_slots(endpoint, need.method, need.prio)
         .acquire_until(need.deadline, need.cancel)
         .ok_or_else(|| ran_out(need))?;
-    let mut reader = ask(endpoint, need, params, false)?;
+    timed.has_slot();
+    let stream = endpoint.connect(need, false);
+    // The channel and the slot are not held while a large reply is read.
+    let line = exchange(endpoint, need, params, stream, timed)?;
+    drop(slot);
+    parse_reply(need.method, &line)
+}
+
+/// One request and its reply's line, over a new connection.
+fn exchange(
+    endpoint: &Endpoint,
+    need: Need,
+    params: Value,
+    stream: std::io::Result<Stream>,
+    timed: &mut Timed,
+) -> Result<String> {
+    if stream.is_ok() {
+        timed.has_lane();
+    }
+    let mut reader = ask(endpoint, need, params, stream)?;
     let mut line = String::new();
     read_line(endpoint, need, &mut reader, &mut line)?;
     if line.is_empty() {
         return Err(closed_without_reply(endpoint));
     }
-    // The channel and the slot are not held while a large reply is read.
-    drop((reader, slot));
-    parse_reply(method, &line)
+    let split = timed.replied();
+    if endpoint.socket() == deck_accounts::machine::CHANNEL {
+        // It ends only when Deck ends it, and tells no times.
+        drop(reader);
+        split.told(None);
+    } else {
+        reader.into_inner().leave(split);
+    }
+    Ok(line)
+}
+
+fn outcome<T>(result: &Result<T>) -> Outcome {
+    match result {
+        Ok(_) => Outcome::Answered,
+        Err(HerdrError::Timeout { .. }) => Outcome::Timeout,
+        Err(HerdrError::Cancelled { .. }) => Outcome::Cancelled,
+        Err(_) => Outcome::Error,
+    }
+}
+
+/// [`call`] over a link that is up already, in no slot: for the pulse, which
+/// is one at a time and must not take the place of a person's call. With the
+/// call's times, when there was a reply.
+pub fn call_over(
+    link: &Arc<Link>,
+    endpoint: &Endpoint,
+    method: &str,
+    params: Value,
+    timeout: Duration,
+) -> (Result<Value>, Option<Arc<Split>>) {
+    let need = Need {
+        method,
+        prio: lane_of(method).1,
+        deadline: Instant::now() + timeout,
+        cancel: None,
+    };
+    let how = Open {
+        prio: need.prio as u8,
+        deadline: Some(need.deadline),
+        ..Open::default()
+    };
+    let mut timed = health::begin(endpoint, method);
+    timed.has_slot();
+    let stream = link.open(&endpoint.socket(), how);
+    let line = exchange(endpoint, need, params, stream, &mut timed);
+    let result = line.and_then(|line| parse_reply(method, &line));
+    let split = timed.end(outcome(&result));
+    (result, split)
 }
 
 fn ran_out(need: Need) -> HerdrError {
@@ -549,7 +634,9 @@ pub fn stream(
         deadline: Instant::now() + STREAM_CONNECT,
         cancel: Some(cancel),
     };
-    let mut reader = ask(endpoint, need, params, true)?;
+    // Its reads have no deadline: an idle stream must not be torn down just
+    // because nothing happened for a while.
+    let mut reader = ask(endpoint, need, params, endpoint.connect(need, true))?;
     let mut line = String::new();
     loop {
         read_line(endpoint, need, &mut reader, &mut line)?;
@@ -784,7 +871,8 @@ mod tests {
     fn archives_git_and_a_copy_do_not_wait_for_each_other() {
         let at = server("kinds");
         let chunk = "deck.transfer.export.read";
-        let kinds = ["deck.archive.scan", "deck.uplink.fetch", chunk];
+        let health = "deck.health.read";
+        let kinds = ["deck.archive.scan", "deck.uplink.fetch", health, chunk];
         for busy in kinds {
             let prio = lane_of(busy).1;
             let slots = call_slots(&at, busy, prio);

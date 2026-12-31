@@ -7,29 +7,37 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+use crate::tally::{self, Tally};
 
 /// What may wait for one of them. (A single longer line may, too.)
 pub const MOST_WAITING: usize = 1024 * 1024;
 
 /// All that waits, for the server's numbers.
 static WAITING: AtomicUsize = AtomicUsize::new(0);
+static LINES: AtomicUsize = AtomicUsize::new(0);
 
 pub fn waiting() -> usize {
     WAITING.load(Relaxed)
 }
 
+/// The same in lines.
+pub fn lines() -> usize {
+    LINES.load(Relaxed)
+}
+
 /// The end that tells.
 #[derive(Debug)]
 pub struct Listener {
-    tx: mpsc::Sender<Arc<str>>,
+    tx: mpsc::Sender<(Instant, Arc<str>)>,
     waiting: Arc<AtomicUsize>,
 }
 
 /// The end that is written to the client.
 #[derive(Debug)]
 pub struct Lines {
-    rx: mpsc::Receiver<Arc<str>>,
+    rx: mpsc::Receiver<(Instant, Arc<str>)>,
     waiting: Arc<AtomicUsize>,
 }
 
@@ -49,33 +57,56 @@ impl Listener {
     pub fn tell(&self, line: &Arc<str>) -> bool {
         let behind = self.waiting.load(Relaxed);
         if behind > 0 && behind + line.len() > MOST_WAITING {
+            tally::note(Tally {
+                came: 1,
+                lost: 1,
+                ..Tally::default()
+            });
             return false;
         }
         self.waiting.fetch_add(line.len(), Relaxed);
         WAITING.fetch_add(line.len(), Relaxed);
-        let told = self.tx.send(Arc::clone(line)).is_ok();
-        if !told {
+        LINES.fetch_add(1, Relaxed);
+        let told = self.tx.send((Instant::now(), Arc::clone(line))).is_ok();
+        if told {
+            tally::note(Tally {
+                came: 1,
+                ..Tally::default()
+            });
+        } else {
             WAITING.fetch_sub(line.len(), Relaxed);
+            LINES.fetch_sub(1, Relaxed);
         }
         told
     }
 }
 
 impl Lines {
-    /// `Disconnected`: there will be no more.
-    pub fn next(&self, timeout: Duration) -> Result<Arc<str>, RecvTimeoutError> {
-        let line = self.rx.recv_timeout(timeout)?;
+    /// The next line, and since when it waited. `Disconnected`: there will be
+    /// no more.
+    pub fn next(&self, timeout: Duration) -> Result<(Instant, Arc<str>), RecvTimeoutError> {
+        let (since, line) = self.rx.recv_timeout(timeout)?;
         self.waiting.fetch_sub(line.len(), Relaxed);
         WAITING.fetch_sub(line.len(), Relaxed);
-        Ok(line)
+        LINES.fetch_sub(1, Relaxed);
+        tally::note(Tally {
+            went: 1,
+            ..Tally::default()
+        });
+        Ok((since, line))
     }
 }
 
 /// (Its other end is dropped before.)
 impl Drop for Lines {
     fn drop(&mut self) {
-        let left: usize = self.rx.try_iter().map(|line| line.len()).sum();
-        WAITING.fetch_sub(left, Relaxed);
+        let (mut left, mut bytes) = (0, 0);
+        for (_, line) in self.rx.try_iter() {
+            left += 1;
+            bytes += line.len();
+        }
+        WAITING.fetch_sub(bytes, Relaxed);
+        LINES.fetch_sub(left, Relaxed);
     }
 }
 
@@ -101,7 +132,7 @@ mod tests {
             let line: Arc<str> = crate::event_line(seq, &msg).into();
             assert!(fast.tell(&line), "it waits for nobody");
             to_fast.push(
-                crate::parse_event_line(&others.next(NOW).unwrap())
+                crate::parse_event_line(&others.next(NOW).unwrap().1)
                     .unwrap()
                     .0,
             );
@@ -115,7 +146,7 @@ mod tests {
         let mut seen = Vec::new();
         let end = loop {
             match lines.next(NOW) {
-                Ok(line) => seen.push(crate::parse_event_line(&line).unwrap().0),
+                Ok((_, line)) => seen.push(crate::parse_event_line(&line).unwrap().0),
                 Err(end) => break end,
             }
         };
@@ -133,7 +164,7 @@ mod tests {
         let long: Arc<str> = "x".repeat(MOST_WAITING + 1).into();
         assert!(tell.tell(&long));
         assert!(!tell.tell(&"next".into()));
-        assert_eq!(lines.next(NOW), Ok(long.clone()));
+        assert_eq!(lines.next(NOW).unwrap().1, long);
         assert!(tell.tell(&long));
         drop(lines);
         assert!(!tell.tell(&"nobody is there".into()));

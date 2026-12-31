@@ -52,15 +52,18 @@ const PACKAGES = [
   [/^server\/crates\/deck-catalog\//, ["deck-catalog", "deck-work", "server"]],
   [/^server\/crates\/deck-work\//, ["deck-work", "server"]],
   [/^server\/crates\/deck-usage\//, ["deck-usage", "deck-work", "server"]],
+  [/^server\/crates\/deck-health\//, ["deck-health", "deck-work", "tauri", "server", "bench"]],
   [/^server\/fixtures\/orch\//, ["deck-work", "deck-accounts", "deck-agent", "deck-constructs", "server"]],
   [/^server\/src\/deck_server\/(bridge|flow)\.rs$/, ["server", "tauri", "bench"]],
   [/^server\//, ["server"]],
-  [/^src-tauri\/src\/((bridge|data_file|endpoint|herdr|lanes|runtime)\.rs|node\/)/, ["tauri", "bench"]],
+  [/^src-tauri\/src\/((bridge|data_file|endpoint|health|herdr|lanes|runtime)\.rs|(node|health)\/)/, ["tauri", "bench"]],
   [/^src-tauri\//, ["tauri"]],
   [/^tools\/sync-bench\/client\//, ["bench"]],
   [/^docs\/constructs\.md$/, ["deck-constructs", "server"]],
   [/^src\/fixtures\/constructs-rpc\.json$/, ["deck-constructs"]],
-  [/^src\/fixtures\/usage-rpc\.json$/, ["deck-usage"]],
+  [/^src\/fixtures\/usage-(rpc|task)\.json$/, ["deck-usage"]],
+  [/^src\/fixtures\/health-view\.json$/, ["deck-health"]],
+  [/^src\/fixtures\/health-view-deck\.json$/, ["tauri"]],
   [/^tools\/bots-acceptance\/bots\.json$/, ["deck-constructs"]],
 ];
 export const packagesOf = (f) => PACKAGES.find(([re]) => re.test(f))?.[1].filter((p) => !p.startsWith("deck-") || CRATES.includes(p)) ?? [];
@@ -71,8 +74,8 @@ const WIRE_TESTS = ["node", "nodeStore", "pages", "pending", "newsTeller", "live
 /** What only the bench shows: the wire, and what survives a cut or a restart. */
 const BENCH = /^server\/crates\/deck-agent\/src\/(echoes|courier|owed|hosts|handover)\.rs$|^server\/src\/deck_server\/agent_host\.rs$|^tools\/sync-bench\//;
 
-/** What server/tests/tasks.rs goes through: a task's chat, its host and its program, on a real deck-server. */
-const TASKS = /^server\/tests\/tasks\.rs$|^server\/src\/(deck_server\/agent_host\.rs|api\/(agent|task|policy|providers)(\.rs|\/))|^server\/crates\/(deck-work\/src\/|deck-agent\/(src\/provider\/|examples\/))/;
+/** What server/tests/tasks.rs goes through: a task's chat, its host and its program, and System Health, on a real deck-server. */
+const TASKS = /^server\/tests\/tasks(\.rs$|\/)|^server\/src\/(deck_server\/agent_host\.rs|api\/(agent|task|policy|providers|health|health_calls)(\.rs|\/))|^server\/crates\/(deck-work\/src\/|deck-agent\/(src\/provider\/|examples\/))/;
 
 /** What the tests inside server/src are built from, or read. The other crates have tests of their own for what the server takes from them. */
 const UNIT = /^server\/(src|vendor|tests\/fixtures|crates\/(ghostty-vt|deck-agent))\//;
@@ -85,7 +88,7 @@ const FIRST_UPDATE = /^server\/(crates\/deck-accounts\/src\/update_guard|src\/de
 const EVERYTHING = /^(package(-lock)?\.json|tsconfig[^/]*\.json|vite\.config\.ts|index\.html|rust-toolchain\.toml|\.github\/.*|scripts\/check(\.mjs|\/.*)|(server|src-tauri)\/(Cargo\.(toml|lock)|build\.rs|clippy\.toml|rust-toolchain\.toml)|server\/crates\/[^/]+\/(Cargo\.toml|build\.rs))$/;
 const DOCS = /^(docs\/.*|[^/]*\.md|LICENSE|\.gitignore|server\/(LICENSE|NOTICE)|scripts\/visual\/README\.md|tools\/.*\.md)$/;
 /** Checked by no command: looked at or tried by hand. */
-const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bots-acceptance|usage-scenarios|orch-check)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
+const BY_HAND = /^(scripts\/(visual|zen-art)\/.*|scripts\/(fake-herdr|sync-version|bot-contract|older-version)\.mjs|scripts\/(try-deck-server\.ps1|tauri\.try\.conf\.json)|tools\/sync-bench\/[^/]*|tools\/(bots-acceptance|usage-scenarios|orch-check|health-bench)\/.*|plugins\/[^/]+\/herdr-plugin\.toml)$/;
 
 const UI = /^src\/(components|ui|theme|lexicon|assets|fonts)\/|^src\/(App|index|rows)\.tsx$|^src\/styles\.css$|^src\/(tauri|standin-[a-z]+)\.ts$|^index\.html$/;
 /** Behaviour tests (scripts/visual/behaviour.mjs) and scenarios (capture.mjs) by component; a component without a row takes all. */

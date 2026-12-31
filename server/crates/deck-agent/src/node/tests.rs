@@ -965,3 +965,61 @@ fn nothing_is_live_before_the_tree_was_looked_through() {
     client.drain(&hub, &mut stream, READY);
     assert!(client.live && !client.has("pane", "p2"));
 }
+
+fn changed(id: &str, n: u64) -> Vec<Change> {
+    vec![Change {
+        kind: Kind::Pane,
+        id: id.into(),
+        set: Some(json!({ "n": n })),
+    }]
+}
+
+#[test]
+fn a_client_that_takes_nothing_is_behind_by_what_there_is_not_by_each_change() {
+    let hub = hub("e");
+    hub.tree(changed("old", 0));
+    let before = Instant::now();
+    let _joined = hub.joined();
+    let mut client = Client::default();
+    let mut stream = client.connect(&hub);
+    assert_eq!((stream.had(), hub.newer(0)), (Had { pos: 0, left: 0 }, 1));
+    client.drain(&hub, &mut stream, READY);
+    let had = stream.had();
+    assert_eq!((had.left, hub.newer(had.pos)), (0, 0));
+
+    // One pane changes ten times, another one once, while nothing is sent.
+    let changing = Instant::now();
+    hub.tree(changed("other", 1));
+    let after_first = Instant::now();
+    for n in 0..10 {
+        hub.tree(changed("old", n));
+    }
+    assert_eq!(hub.newer(stream.had().pos), 2);
+    stream.tally = Tally::default();
+    client.drain(&hub, &mut stream, READY);
+    assert_eq!((stream.tally.went, stream.tally.merged), (2, 9));
+    assert_eq!((hub.came(), hub.newer(stream.had().pos)), (11, 0));
+
+    // It waited since the first of them, and never since before it came.
+    hub.tree(changed("other", 2));
+    assert!(matches!(stream.step(&hub, READY), Step::Line(_)));
+    assert!(stream.since() >= after_first && stream.since() >= changing);
+    let (mut late, _) = Stream::open(&hub, &json!({}), 0);
+    while !matches!(late.step(&hub, READY), Step::Wait) {
+        assert!(late.since() >= before);
+    }
+}
+
+#[test]
+fn changes_count_for_those_who_are_there() {
+    let hub = hub("e");
+    hub.tree(changed("a", 1));
+    let first = hub.joined();
+    let second = hub.joined();
+    hub.tree(changed("a", 2));
+    drop(first);
+    hub.tree(changed("a", 3));
+    drop(second);
+    hub.tree(changed("a", 4));
+    assert_eq!(hub.came(), 3);
+}

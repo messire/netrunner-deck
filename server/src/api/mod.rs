@@ -6,6 +6,8 @@ pub(crate) mod construct;
 mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod harness;
+pub(crate) mod health;
+pub(crate) mod health_calls;
 pub(crate) mod learn;
 mod links;
 pub(crate) mod machine;
@@ -47,6 +49,8 @@ pub struct ApiRequestMessage {
     pub request: Request,
     pub respond_to: std::sync::mpsc::Sender<String>,
     pub response_write_complete: Option<std::sync::mpsc::Receiver<()>>,
+    /// How long it waits for the app thread. `None`: nobody measures it.
+    pub(crate) queued: Option<health_calls::Queued>,
 }
 
 pub type ApiRequestSender = mpsc::UnboundedSender<ApiRequestMessage>;

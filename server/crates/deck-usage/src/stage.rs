@@ -16,7 +16,7 @@ pub const MAIN: &str = "main";
 /// A message that is about several tasks.
 pub const SHARED: &str = "shared";
 
-/// Subagents whose name says that they review.
+/// Subagents whose name says that they review, a plugin's (`kit:name`) too.
 const REVIEWERS: &[&str] = &[
     "code-reviewer",
     "code-quality-reviewer",
@@ -54,7 +54,8 @@ pub fn of_call(turn: Option<&str>, cons: Option<&str>, agent: Option<&str>) -> O
         // The words of a MAIN are coordination; what it hands to its own
         // subagents is not.
         Some(a) if turn == COORDINATION || turn == EXECUTION => {
-            if REVIEWERS.contains(&a) {
+            let name = a.rsplit(':').next().unwrap_or(a);
+            if REVIEWERS.contains(&name) {
                 REVIEW
             } else if WORKERS.contains(&a) {
                 EXECUTION
@@ -72,7 +73,10 @@ pub fn of_call(turn: Option<&str>, cons: Option<&str>, agent: Option<&str>) -> O
 pub enum From {
     /// A person, through `desktop`, `slack` or a client that did not say (`None`).
     Person(Option<String>),
-    /// The agent of that conversation, or of one that is not known.
+    /// A program that names no agent: a brief, a shell. It begins a chain.
+    Program,
+    /// The agent of that conversation; it was named, but `None`: which one that
+    /// is cannot be told.
     Agent(Option<String>),
     /// The server tells of what these conversations did.
     Signal(Vec<String>),
@@ -85,12 +89,26 @@ pub enum From {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Passed {
     pub msg: String,
+    /// Empty: its host has yet to say which.
     pub sess: String,
     pub at: u64,
     pub cons: String,
     pub from: From,
     /// `work start --for review`.
     pub review: bool,
+}
+
+/// One for all, or `several` when two of them are known to differ; not known when
+/// one that is missing could be another.
+fn together(all: Vec<Option<String>>, several: &str) -> Option<String> {
+    let mut known: Vec<&String> = all.iter().flatten().collect();
+    known.sort_unstable();
+    known.dedup();
+    match known[..] {
+        [one] if all.iter().all(Option::is_some) => Some(one.clone()),
+        [_, _, ..] => Some(several.into()),
+        _ => None,
+    }
 }
 
 /// What is noted of a message that is passed on. The message that began the
@@ -111,26 +129,21 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
         Some(o) => (o.who.task.clone(), o.who.src.clone()),
         None => (None, None),
     };
+    // (A message that nobody's chain is known of has no task: naming it by its
+    // own id would make a chain up.)
     let (task, src) = match &p.from {
         From::Person(src) => {
             if src.as_deref() == Some("slack") {
                 stage = MESSAGES.into();
             }
-            (None, src.clone())
+            (Some(p.msg.clone()), src.clone())
         }
+        From::Program => (Some(p.msg.clone()), None),
         From::Agent(by) => inherited(by.as_deref().and_then(|s| facts.works_on(s))),
         From::Signal(of) => {
             let all: Vec<_> = of.iter().map(|s| inherited(facts.works_on(s))).collect();
-            let one = |mut l: Vec<Option<String>>| {
-                l.dedup();
-                (l.len() == 1).then(|| l.remove(0)).flatten()
-            };
-            let task = one(all.iter().map(|(t, _)| t.clone()).collect());
-            let src = one(all.into_iter().map(|(_, s)| s).collect());
-            (
-                Some(task.unwrap_or_else(|| SHARED.into())),
-                Some(src.unwrap_or_else(|| "internal".into())),
-            )
+            let (tasks, srcs): (Vec<_>, Vec<_>) = all.into_iter().unzip();
+            (together(tasks, SHARED), together(srcs, "internal"))
         }
         From::GoOn => {
             if let Some(o) = here {
@@ -143,7 +156,7 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
     Origin {
         who: Who {
             acct: None,
-            task: task.or_else(|| Some(p.msg.clone())),
+            task,
             stage: Some(stage),
             cons: Some(p.cons),
             src,

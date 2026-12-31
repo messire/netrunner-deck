@@ -212,10 +212,10 @@ export async function runStep(page, ctx, step) {
   await settle(page, ctx, step.wait ?? step.settle ?? SETTLE);
 }
 
-/** A fresh browser context and page at this device pixel ratio; `ctx.inflight` counts the requests in flight. */
-export async function newScenarioPage(browser, dpr) {
+/** A fresh browser context and page at this device pixel ratio, in a window of `size` (a scenario's own, else VIEW); `ctx.inflight` counts the requests in flight. */
+export async function newScenarioPage(browser, dpr, size = VIEW) {
   const context = await browser.newContext({
-    viewport: VIEW, deviceScaleFactor: dpr, locale: "en-US", timezoneId: "UTC", colorScheme: "dark", reducedMotion: "no-preference",
+    viewport: size, deviceScaleFactor: dpr, locale: "en-US", timezoneId: "UTC", colorScheme: "dark", reducedMotion: "no-preference",
     serviceWorkers: "block",
   });
   const ctx = { inflight: 0 };
