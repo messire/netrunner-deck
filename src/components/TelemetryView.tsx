@@ -196,9 +196,10 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
   const openBot = (bot: string, alone = false): void => {
     const id = `key:construct/${bot}`;
     if (!usage.branch(id)) {
-      const own = view()?.rows.find((r) => r.id === id);
-      const nodes = own?.nodes ?? usage.bots().filter((r) => r.reply?.bots.some((b) => b.bot === bot)).map((r) => r.node);
-      usage.toggle(id, nodes, whereOf("consumers", `construct/${bot}`), LEVELS[0], bot);
+      // One node may have a row for it where another counts it among its `other`.
+      const own = view()?.rows.find((r) => r.id === id)?.nodes ?? [];
+      const nodes = usage.bots().filter((r) => r.reply?.bots.some((b) => b.bot === bot)).map((r) => r.node);
+      usage.toggle(id, [...new Set([...own, ...nodes])], whereOf("consumers", `construct/${bot}`), LEVELS[0], bot);
     }
     // Other rows are open so far that it is not drawn: they close.
     if (!alone && !drawn().some((i) => i.id === id)) { usage.closeDetail(metric()); return openBot(bot, true); }
