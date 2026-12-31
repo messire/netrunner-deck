@@ -100,6 +100,8 @@ pub struct Facts {
     /// By day.
     pub calls: BTreeMap<String, Vec<Record>>,
     pub bad: u64,
+    /// The first message or process that was noted.
+    began: Option<u64>,
 }
 
 fn put(list: &mut Vec<(u64, String)>, at: u64, id: &str) {
@@ -116,7 +118,15 @@ fn before(list: Option<&Vec<(u64, String)>>, at: u64) -> Option<&str> {
 }
 
 impl Facts {
+    /// Since when there are notes on this node.
+    pub fn began(&self) -> Option<u64> {
+        self.began
+    }
+
     pub fn take(&mut self, line: Line) {
+        if let Line::Origin(Origin { at, .. }) | Line::Proc(Proc { at, .. }) = &line {
+            self.began = Some(self.began.map_or(*at, |b| b.min(*at)));
+        }
         match line {
             Line::Call(r) => self.calls.entry(crate::day_of(r.at)).or_default().push(*r),
             Line::Origin(o) => {
