@@ -12,6 +12,10 @@ use std::time::{Duration, Instant};
 use deck_work::task;
 use serde_json::{json, Value};
 
+/// How the node is (ADR 0020), on the same server.
+#[path = "tasks/health.rs"]
+mod health;
+
 struct Server {
     dir: PathBuf,
     child: Child,

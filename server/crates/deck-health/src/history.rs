@@ -24,7 +24,7 @@ mod tests;
 pub use copy::{Copy, Gap};
 pub use disk::{Batch, Outcome, Trouble};
 pub use limiter::Limiter;
-pub use read::{gaps_in_aggs, gaps_in_rows, CALLS};
+pub use read::{gaps_in_aggs, gaps_in_rows, page_max, CALLS};
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::hash::{BuildHasher, Hash, Hasher};
@@ -38,6 +38,9 @@ use pack::{add_calls, Packed, Sums};
 pub const MINUTE_MS: u64 = 60_000;
 pub const QUARTER_MS: u64 = 15 * MINUTE_MS;
 const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
+/// So often a folder that another process has is asked for. After an update
+/// that is the old server, which ends a moment later.
+const TAKEN_MS: u64 = 5000;
 
 /// How much is kept, and how often it is written. Its own, not deck-usage's.
 #[derive(Debug, Clone)]
@@ -219,7 +222,11 @@ impl History {
         history.set_about(Caps::new(), BTreeMap::new());
         if let Some(dir) = dir {
             let (place, trouble) = Place::open(dir);
-            let loaded = disk::load(&place.dir, &history.about.header, &history.limits, now);
+            let mut loaded = disk::load(&place.dir, &history.about.header, &history.limits, now);
+            if trouble.is_some() {
+                // (It is read again when the folder is ours: not twice.)
+                loaded.made.clear();
+            }
             history.place = Some(Arc::new(place));
             history.state.trouble = trouble;
             history.take_loaded(loaded, now);
@@ -434,8 +441,16 @@ impl History {
         let event = self.raw_from.is_some()
             && self.state.trouble.is_none()
             && now.abs_diff(self.tried) >= self.limits.event_ms;
-        if self.place.is_none() || self.out || !(regular || event) {
+        let taken =
+            self.state.trouble == Some(Trouble::Taken) && now.abs_diff(self.tried) >= TAKEN_MS;
+        if self.place.is_none() || self.out || !(regular || event || taken) {
             return None;
+        }
+        if taken && !regular {
+            // Only asks for the folder. What there is to write has its time.
+            self.tried = now;
+            self.out = true;
+            return self.batch_of(now, Vec::new(), None, Vec::new(), Vec::new());
         }
         self.next = now + self.limits.write_ms;
         self.tried = now;
@@ -449,7 +464,7 @@ impl History {
     }
 
     fn batch(&mut self, now: u64, last: bool) -> Option<Batch> {
-        let place = self.place.clone()?;
+        self.place.as_ref()?;
         let raw_from = self.raw_from.take();
         let mut raw = Vec::new();
         let from = if last { Some(0) } else { raw_from };
@@ -494,24 +509,36 @@ impl History {
                 events.push(kept.event.clone());
             }
         }
-        let batch = Batch {
-            place,
-            run: self.run().to_string(),
-            header: self.about.header.clone(),
-            limits: self.limits.clone(),
-            now,
-            raw,
-            raw_from,
-            minutes: std::mem::take(&mut self.new_minutes).into(),
-            quarters,
-            events,
-        };
+        let mut batch = self.batch_of(now, raw, raw_from, quarters, events)?;
+        batch.minutes = std::mem::take(&mut self.new_minutes).into();
         let some = !batch.raw.is_empty()
             || !batch.minutes.is_empty()
             || !batch.quarters.is_empty()
             || !batch.events.is_empty();
         self.out |= some;
         some.then_some(batch)
+    }
+
+    fn batch_of(
+        &self,
+        now: u64,
+        raw: Vec<Row>,
+        raw_from: Option<u64>,
+        quarters: Vec<(u64, Packed)>,
+        events: Vec<Event>,
+    ) -> Option<Batch> {
+        Some(Batch {
+            place: self.place.clone()?,
+            run: self.run().to_string(),
+            header: self.about.header.clone(),
+            limits: self.limits.clone(),
+            now,
+            raw,
+            raw_from,
+            minutes: Vec::new(),
+            quarters,
+            events,
+        })
     }
 
     /// What came of a batch. What could not be written is tried again with

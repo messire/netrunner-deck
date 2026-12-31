@@ -51,6 +51,8 @@ pub fn run_server() -> io::Result<()> {
         Err(err) => return Err(err),
     };
 
+    api::health::start();
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -98,6 +100,7 @@ pub fn run_server() -> io::Result<()> {
     // The app is dropped by now, and the processes of its panes have ended.
     api::agent::leave::orders();
     api::orchestra::flush();
+    api::health::stop();
     rt.shutdown_timeout(Duration::from_millis(100));
     crate::logging::shutdown("server");
     result
@@ -182,6 +185,7 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
             event_hub.clone(),
             server_stop.clone(),
         )?;
+        api::health::start();
         let mut server = HeadlessServer::new(
             app,
             &loaded_config.diagnostics,
@@ -213,6 +217,7 @@ fn run_handoff_import_server(socket_path: &Path, token: &str) -> io::Result<()> 
     // The app is dropped by now, and the processes of its panes have ended.
     api::agent::leave::orders();
     api::orchestra::flush();
+    api::health::stop();
     rt.shutdown_timeout(Duration::from_millis(100));
     crate::logging::shutdown("server");
     result

@@ -523,6 +523,32 @@ fn two_processes_on_one_folder_do_not_mix_and_the_second_takes_over() {
 }
 
 #[test]
+fn what_the_old_server_leaves_is_there_seconds_after_it_ended() {
+    let dir = dir("handed");
+    let mut a = Rig::start(Some(&dir), "a", START);
+    a.run(7 * MINUTE_MS);
+    // Rows are on the disk whose minutes are not yet.
+    a.event(1, None);
+    a.run(MINUTE_MS);
+    let mut b = Rig::start(Some(&dir), "b", a.now);
+    a.stop();
+    b.run(10_000);
+    assert_eq!(b.h.state().trouble, None);
+    assert_eq!(b.h.rows(0, START + 8 * MINUTE_MS).len(), 7 * 12 + 12 - 1);
+    let aggs = b.h.aggs(START, START + 8 * MINUTE_MS, MINUTE_MS, &[]);
+    let rows: Vec<u32> = aggs.iter().map(|a| a.rows).collect();
+    assert_eq!(rows, [11, 12, 12, 12, 12, 12, 12, 12], "none twice");
+    // What the new one measured meanwhile goes to the disk in its time.
+    b.run(6 * MINUTE_MS);
+    let now = b.now;
+    drop(b);
+    let c = Rig::start(Some(&dir), "c", now);
+    let aggs = c.h.aggs(START, START + 12 * MINUTE_MS, MINUTE_MS, &[]);
+    assert_eq!(aggs.iter().map(|a| a.rows).sum::<u32>(), 12 * 12 - 1);
+    let _ = fs::remove_dir_all(dir);
+}
+
+#[test]
 fn a_lasting_event_is_not_written_each_time_its_peak_rises() {
     let dir = dir("event");
     let mut r = Rig::start(Some(&dir), "a", START);
@@ -666,6 +692,11 @@ fn a_page_has_the_columns_asked_for_and_what_is_known_is_not_sent_again() {
     ask.top_at = page.top.map(|t| t.at);
     let page = r.h.read(&ask, r.now);
     assert_eq!((page.about, page.top), (None, None));
+    // By cursor the same.
+    let mut news = after("a", 30);
+    (news.have, news.top_at) = (ask.have.clone(), ask.top_at);
+    let page = r.h.read(&news, r.now);
+    assert_eq!((page.rows.len(), page.about, page.top), (6, None, None));
     // Another cap is news.
     r.h.set_about(
         Caps::from([("swap_in_bs".into(), crate::wire::Cap::Denied)]),

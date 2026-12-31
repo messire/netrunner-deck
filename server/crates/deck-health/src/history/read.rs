@@ -72,6 +72,14 @@ enum Src {
     Event(String),
 }
 
+/// The most bytes the page for `ask` has.
+pub fn page_max(ask: &Ask) -> usize {
+    match ask.max {
+        0 => PAGE_MAX,
+        n => n.clamp(PAGE_MIN, PAGE_MAX),
+    }
+}
+
 /// The bytes a value takes in a list.
 fn len(value: &impl Serialize) -> usize {
     serde_json::to_vec(value).map_or(0, |v| v.len() + 1)
@@ -85,10 +93,7 @@ impl History {
     /// `step` 0; a cursor that is not known, or ahead of this run, begins
     /// with the oldest there is.
     pub fn read(&self, ask: &Ask, now: u64) -> Page {
-        let max = match ask.max {
-            0 => PAGE_MAX,
-            n => n.clamp(PAGE_MIN, PAGE_MAX),
-        };
+        let max = page_max(ask);
         let mut page = Page {
             v: HEALTH_V,
             run: self.run().to_string(),
@@ -106,7 +111,7 @@ impl History {
         }
         let pick = Pick::of(&self.about.header, &ask.cols);
         if let (0, Some(run), Some(after)) = (ask.step, &ask.run, ask.after) {
-            self.read_after(&mut page, left, &pick, (run, after), ask.from.unwrap_or(0));
+            self.read_after(&mut page, left, &pick, (run, after), ask);
             return page;
         }
         let (from, to) = (ask.from.unwrap_or(0), ask.to.unwrap_or(u64::MAX));
@@ -196,8 +201,9 @@ impl History {
         mut left: usize,
         pick: &Pick,
         (run, after): (&str, u64),
-        from: u64,
+        ask: &Ask,
     ) {
+        let from = ask.from.unwrap_or(0);
         let last = self.runs.len() - 1;
         let has = |i: usize, after: u64| {
             let newest = self.runs[i].rows.back();
@@ -247,7 +253,7 @@ impl History {
             return;
         }
         left = left.saturating_sub(len(&page.rows) + len(&page.events));
-        self.add_newest(page, &mut left, None);
+        self.add_newest(page, &mut left, ask.top_at);
     }
 
     // ---- by time -----------------------------------------------------------------

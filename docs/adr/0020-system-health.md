@@ -82,6 +82,9 @@ for the two minutes before, when an event begins. So after a kill the last 15 mi
 measures; another one writes, every 5 minutes, through a queue of bounded length: when the disk hangs, measuring goes on and what could not be written is a gap. A last line that is broken is
 left out. A full disk stops the writing, not the server.
 
+A server's `health/` lies next to its socket, so each session of a machine has its own, and one process at a time writes there. After an update the new server measures
+while the old one ends; it asks for the folder every 5 s and then reads what the old one left.
+
 ### On the way to Deck
 
 * **The brief**, P0: `deck.health.pulse {iface?}` every 15 s for each connected node over `talk`, one at a time, only when that lane is up already, and nobody's act (it
@@ -90,6 +93,8 @@ left out. A full disk stops the writing, not the server.
   stuck. A server without it is sent `ping` in its place: the same without a brief.
 * **The route's interface.** Only the bridge knows which address of the node Deck came to (`SSH_CONNECTION`): its hello says so (`"local"`), Deck hands it on in the pulse, and the
   server finds the interface that has it. Deck finds its own by the address its route to the host leaves from. Not found: no side is ever named.
+  A node has one row for all its clients, so one interface is measured: that of the client who asked first, until it has sent no pulse for 45 s or nothing has its address.
+  A client on another one, or that says none, gets `null` for losses and errors; those of two interfaces are never added up.
 * **Everything else is P4**, with a slot of its own (git may hold the other for minutes), only while the screen is open: `deck.health.read {run?, after?, from?, to?, step, cols?,
   have?, max}`. By cursor (`run`, `seq`), so only what is missing is fetched; pages of at most 16 KB; cancelled when the screen closes. What seldom changes (header, caps, fixed figures) comes only
   when its hash is not `have`, the top only when it is newer. A view has at most 120 points and asks for the columns it draws. The server gives all clients together 1 KiB/s with
@@ -103,6 +108,7 @@ left out. A full disk stops the writing, not the server.
 
 `health.json` in the settings folder of a `deck-server`, and of Deck: `{"collect": false}` measures nothing, `{"limits": {…}}` changes the limits of the rules
 (`rules::Limits::read`). Read at the start; what is not understood is logged and left at its default.
+`health.json` counts for all servers of the settings folder. One that does not measure answers all the same: a brief of `null`s, pages without rows and with `every_ms` 0, no detail.
 
 ### Diagnosis
 

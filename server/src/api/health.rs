@@ -1,5 +1,6 @@
 //! How this node is (ADR 0020): what the server knows of its own queues,
-//! calls and agents for `deck_health`, and the replies to `deck.health.*`.
+//! calls and agents for `deck_health` (here), the thread that measures
+//! (`measure`), and the replies to `deck.health.*` (`replies`).
 //!
 //! * [`server_cells`]: the columns of `wire::SERVER_OWN`; [`roots`]: the hosts
 //!   whose trees `deck_health::procs` sums up. One thread asks for them.
@@ -18,7 +19,13 @@ use deck_agent::tally::{self, Tally};
 use deck_health::procs::Root;
 use deck_health::wire::{Cell, SERVER_OWN};
 
-use super::{agent, node};
+use super::{agent, health_calls, node};
+
+mod measure;
+mod replies;
+
+pub(crate) use measure::{start, stop};
+pub(crate) use replies::handle;
 
 /// A write that takes less is a copy into the socket's buffer: the client did
 /// not hold it up.
@@ -136,24 +143,22 @@ fn cell(n: usize) -> Cell {
     i64::try_from(n).ok()
 }
 
-/// `calls_open`, `calls_oldest_ms`, `conns`: measured where requests are
-/// accepted and answered (`api/server.rs`, #167). Unknown until that is there.
+/// `calls_open`, `calls_oldest_ms`, `conns`.
 fn call_cells() -> [Cell; 3] {
-    [None; 3]
+    let open = health_calls::open_calls();
+    let oldest = i64::try_from(open.oldest_ms).ok();
+    [cell(open.n), oldest, cell(health_calls::conns())]
 }
 
 /// The server's own columns, in the order of [`SERVER_OWN`]. For the thread
 /// that measures: what is told "since the last row" is since its last call.
 /// Holds the lock of the agents and that of the node's records for a moment each,
 /// one after the other.
-// (The engine that calls these comes with #168.)
-#[allow(dead_code)]
-pub(crate) fn server_cells() -> Vec<Cell> {
+fn server_cells() -> Vec<Cell> {
     static LAST: Mutex<Option<Counted>> = Mutex::new(None);
-    let (streams, writes) = {
+    let writes: Vec<Write> = {
         let clients = lock(&CLIENTS);
-        let writes: Vec<Write> = clients.iter().filter_map(|c| *lock(c)).collect();
-        (clients.len(), writes)
+        clients.iter().filter_map(|c| *lock(c)).collect()
     };
     let hub = node::hub();
     let late = behind(&writes, Instant::now(), |pos| hub.newer(pos));
@@ -183,7 +188,7 @@ pub(crate) fn server_cells() -> Vec<Cell> {
         stuck,
         calls_open,
         calls_oldest,
-        cell(streams),
+        cell(health_calls::streams()),
         conns,
         cell(agents.active),
         cell(agents.waiting),
@@ -206,8 +211,7 @@ fn root(epoch: &str, pane: String, session: Option<String>) -> Option<Root> {
 
 /// The hosts of the headless panes; whether a pid is still that host is
 /// for `deck_health::procs` to see.
-#[allow(dead_code)]
-pub(crate) fn roots() -> Vec<Root> {
+fn roots() -> Vec<Root> {
     let hosts = agent::health::hosts().into_iter();
     hosts
         .filter_map(|(epoch, pane, session)| root(&epoch, pane, session))
@@ -274,14 +278,21 @@ mod tests {
     fn a_stuck_write_is_told_while_it_is_and_after() {
         let first = server_cells();
         assert_eq!(first.len(), SERVER_OWN.len());
-        for unknown in ["calls_open", "calls_oldest_ms", "conns"] {
-            assert_eq!(at(&first, unknown), None);
-        }
+        let ping = r#"{"id":"1","method":"ping","params":{}}"#;
+        health_calls::connection(Instant::now(), || {
+            let _call = health_calls::handled(ping);
+            std::thread::sleep(Duration::from_millis(20));
+            let now = server_cells();
+            assert!(at(&now, "calls_open") >= Some(1) && at(&now, "conns") >= Some(1));
+            assert!(at(&now, "calls_oldest_ms") >= Some(20), "{now:?}");
+        });
+        let stream = health_calls::handled(r#"{"method":"deck.agent.node"}"#);
+        assert!(at(&server_cells(), "streams") >= Some(1));
+        drop(stream);
         let client = Client::new();
         let writes = client.writes(Instant::now(), 5000, None);
         std::thread::sleep(Duration::from_millis(30));
         let now = server_cells();
-        assert!(at(&now, "streams") >= Some(1));
         assert!(at(&now, "q_events") >= Some(1) && at(&now, "q_bytes") >= Some(5000));
         assert!(at(&now, "q_oldest_ms") >= Some(30));
         assert!(at(&now, "write_blocked_ms") >= Some(29), "{now:?}");
