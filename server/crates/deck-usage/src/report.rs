@@ -812,7 +812,7 @@ impl Reports {
             looks: one.looks,
             since: facts.bots.since(),
             results: one.results,
-            proofs: facts.bots.proofs(&ask.bot, p.from, p.to),
+            proofs: one.proofs,
         })
     }
 
@@ -1053,6 +1053,7 @@ fn part(
         results: facts.bots.results(bot, p.from, p.to),
         first,
         last,
+        proofs: facts.bots.proofs(bot, p.from, p.to),
     }
 }
 

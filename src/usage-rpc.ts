@@ -146,7 +146,7 @@ export interface UsageBot {
 }
 
 /** One bot of `UsageBots`: what `UsageBot` has too is the same there. */
-export interface UsageBotPart extends Pick<UsageBot, "bot" | "name" | "total" | "untied" | "rows" | "looks" | "results"> {
+export interface UsageBotPart extends Pick<UsageBot, "bot" | "name" | "total" | "untied" | "rows" | "looks" | "results" | "proofs"> {
   /** Its first and last run or look the node knows of, whenever that was; `null`: of none. */
   first: number | null;
   last: number | null;

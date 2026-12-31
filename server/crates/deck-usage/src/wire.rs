@@ -428,6 +428,8 @@ pub struct BotPart {
     /// that was; `null`: of none.
     pub first: Option<u64>,
     pub last: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proofs: Option<BTreeMap<String, u64>>,
 }
 
 /// The samples as a map of method to reply.
