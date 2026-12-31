@@ -4,6 +4,8 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
+#[path = "compare_tests.rs"]
+mod compare_tests;
 #[path = "confirm_tests.rs"]
 mod confirm_tests;
 #[path = "economy_tests.rs"]
@@ -19,6 +21,8 @@ mod ran_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
 type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
+type OneSide =
+    Arc<dyn Fn(&crate::compare::Side) -> Result<crate::compare::Did, AskError> + Send + Sync>;
 type Script = Arc<Mutex<dyn FnMut(&Value, &mut dyn FnMut(&str), &AtomicBool) -> End + Send>>;
 
 #[derive(Default)]
@@ -46,6 +50,8 @@ struct Fake {
     /// beside the bots, and another node with whether it answers.
     of: std::sync::atomic::AtomicU32,
     sorter: Mutex<Option<Sorter>>,
+    /// One side of a comparison by a whole Claude Code.
+    side: Mutex<Option<OneSide>>,
     others: Mutex<migrate::Others>,
     peer: Mutex<Option<Arc<Engine>>>,
     peer_answers: AtomicBool,
@@ -128,6 +134,14 @@ impl Host for Fake {
     fn sort(&self, look: &migrate::Look, _: &AtomicBool) -> Result<migrate::Found, AskError> {
         let sorter = self.sorter.lock().unwrap().clone();
         sorter.expect("nobody was to be asked")(look)
+    }
+    fn compare(
+        &self,
+        side: &crate::compare::Side,
+        _: &AtomicBool,
+    ) -> Result<crate::compare::Did, AskError> {
+        let f = self.side.lock().unwrap().clone();
+        f.expect("nothing was to be compared")(side)
     }
     fn others(&self) -> migrate::Others {
         self.others.lock().unwrap().clone()

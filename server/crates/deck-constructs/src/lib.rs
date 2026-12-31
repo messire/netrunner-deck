@@ -5,8 +5,10 @@
 //! own share of the methods (`life`, `hold`, `queue`, `postmortem`,
 //! `migrate`), and one ledger for all of them.
 
+pub mod advise;
 pub mod backup;
 pub mod book;
+pub mod compare;
 pub mod confirm;
 pub mod diff;
 pub mod engine;
@@ -33,8 +35,10 @@ pub mod schedule;
 pub mod secrets;
 pub mod settings;
 pub mod spec;
+pub mod stand_in;
 pub mod store;
 pub mod turn;
+pub mod used;
 pub mod wakes;
 
 pub use confirm::Proof;
