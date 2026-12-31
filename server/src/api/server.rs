@@ -11,6 +11,7 @@ use tracing::{debug, error, info, warn};
 #[cfg(all(test, unix))]
 use std::fs;
 
+use crate::api::health_calls::{self, Queued};
 use crate::api::schema::{
     ErrorBody, ErrorResponse, Method, Request, ResponseResult, ServerCapabilities, SuccessResponse,
 };
@@ -134,6 +135,7 @@ fn start_server_inner(
             &listener_running,
             ACCEPT_ERROR_BACKOFF,
             |stream| {
+                let accepted = Instant::now();
                 let api_tx = api_tx.clone();
                 let event_hub = event_hub.clone();
                 let capabilities = capabilities.clone();
@@ -147,17 +149,20 @@ fn start_server_inner(
                     return;
                 };
                 spawn_connection_handler(move || {
-                    if let Err(err) = handle_connection_with_stop(
-                        stream,
-                        Some(slot),
-                        &api_tx,
-                        &event_hub,
-                        &connection_running,
-                        capabilities,
-                        server_stop.as_ref(),
-                        #[cfg(unix)]
-                        ssh_agents.as_ref(),
-                    ) {
+                    let handled = health_calls::connection(accepted, || {
+                        handle_connection_with_stop(
+                            stream,
+                            Some(slot),
+                            &api_tx,
+                            &event_hub,
+                            &connection_running,
+                            capabilities,
+                            server_stop.as_ref(),
+                            #[cfg(unix)]
+                            ssh_agents.as_ref(),
+                        )
+                    });
+                    if let Err(err) = handled {
                         warn!(err = %err, "api connection failed");
                     }
                 });
@@ -382,6 +387,7 @@ fn handle_connection_with_stop(
     let Some(line) = read_initial_request_line(&mut stream)? else {
         return Ok(());
     };
+    let _handled = health_calls::handled(&line);
     // A long call or a stream is none of the new ones.
     if !crate::api::agent::is_host(&line) {
         slot = None;
@@ -974,9 +980,11 @@ fn stream_subscriptions(
 }
 
 fn write_text_line(stream: &mut LocalStream, value: &str) -> std::io::Result<()> {
-    stream.write_all(value.as_bytes())?;
-    stream.write_all(b"\n")?;
-    stream.flush()
+    health_calls::writing(|| {
+        stream.write_all(value.as_bytes())?;
+        stream.write_all(b"\n")?;
+        stream.flush()
+    })
 }
 
 fn write_text_line_allow_disconnect(stream: &mut LocalStream, value: &str) -> std::io::Result<()> {
@@ -1046,10 +1054,12 @@ fn dispatch_to_app(
 ) -> String {
     let request_id = request.id.clone();
     let (respond_to, response_rx) = std::sync::mpsc::channel();
+    let queued = Queued::new();
     if let Err(err) = api_tx.send(ApiRequestMessage {
         request,
         respond_to,
         response_write_complete,
+        queued: Some(queued.clone()),
     }) {
         return error_response_json(
             request_id,
@@ -1076,6 +1086,7 @@ fn dispatch_to_app(
             .recv()
             .map_err(|err| std::io::Error::new(std::io::ErrorKind::BrokenPipe, err)),
     };
+    queued.over();
 
     match response {
         Ok(response) => response,

@@ -81,6 +81,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "deck-health"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "windows-sys",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -335,6 +345,7 @@ version = "0.0.0"
 dependencies = [
  "command",
  "deck-accounts",
+ "deck-health",
  "serde",
  "serde_json",
  "thiserror",
