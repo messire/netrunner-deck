@@ -4,7 +4,7 @@
 //! `--by task --json`): so two ways to do the same work are compared. WHAT: identity, provider, model, consumer, source, stage
 //! (the default), mark, task, session or agent.
 
-use deck_usage::wire::{By, Cell, Coverage, Detail, Report, Share, Slice, HEADER};
+use deck_usage::wire::{Attribution, By, Cell, Coverage, Detail, Report, Share, Slice, HEADER};
 use deck_usage::{DAY_MS, QUARTER_MS};
 use serde_json::{json, Value};
 
@@ -138,13 +138,10 @@ fn covered(c: &Coverage) -> String {
 }
 
 /// Of a total, how much has a consumer, a task and a stage.
-fn known(r: &Report) -> String {
-    let Some(a) = &r.coverage.attribution else {
-        return String::new();
-    };
-    let all = ["in", "out", "cr", "cw"].map(|n| f(&r.total, n).unwrap_or(0));
+fn known(total: &Cell, a: &Attribution) -> String {
+    let all = ["in", "out", "cr", "cw"].map(|n| f(total, n).unwrap_or(0));
     let all = Share {
-        calls: f(&r.total, "calls").unwrap_or(0),
+        calls: f(total, "calls").unwrap_or(0),
         tokens: all.iter().sum(),
     };
     // Rounded down: 100% is all of it.
@@ -178,7 +175,10 @@ fn text(by: &str, r: &Report, rows: Vec<(String, Cell)>) -> String {
             out += &row(name, cell);
         }
     }
-    out + &known(r) + &covered(&r.coverage)
+    if let Some(a) = &r.coverage.attribution {
+        out += &known(&r.total, a);
+    }
+    out + &covered(&r.coverage)
 }
 
 fn rows_of(slice: &Slice) -> Vec<(String, Cell)> {
@@ -269,13 +269,21 @@ mod tests {
     }
 
     #[test]
-    fn how_much_is_known_and_why_not_all() {
-        let samples = include_str!("../../../src/fixtures/usage-rpc.json");
-        let samples: Value = serde_json::from_str(samples).unwrap();
-        let r: Report = serde_json::from_value(samples["deck.usage.report"].clone()).unwrap();
-        let text = text("stage", &r, Vec::new());
-        assert!(text.contains("consumer 100% / 100%, task 100% / 98%, stage 100% / 98%"));
-        assert!(text.contains("unknown: 0 calls, 1222 tokens not listed by call"));
+    fn how_much_is_known_is_rounded_down() {
+        let mut total: Cell = [Some(0); HEADER.len()];
+        for (name, n) in [("in", 100), ("cr", 900), ("calls", 4)] {
+            total[HEADER.iter().position(|h| *h == name).unwrap()] = Some(n);
+        }
+        let share = |calls, tokens| Share { calls, tokens };
+        let a = Attribution {
+            consumer: share(4, 1000),
+            task: share(3, 999),
+            stage: share(0, 5),
+            unknown: Default::default(),
+        };
+        let is =
+            "  known, by calls / tokens: consumer 100% / 100%, task 75% / 99%, stage 0% / 0%\n";
+        assert_eq!(known(&total, &a), is);
     }
 
     #[test]
