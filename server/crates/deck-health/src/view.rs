@@ -203,7 +203,12 @@ mod tests {
         assert_eq!(places, [Desk, Transport, Queues, Server, Window]);
         let points = ((view.to - view.from) / view.step) as usize;
         for line in &view.lines {
-            assert_eq!([line.mean.len(), line.max.len()], [points; 2], "{}", line.col);
+            assert_eq!(
+                [line.mean.len(), line.max.len()],
+                [points; 2],
+                "{}",
+                line.col
+            );
         }
     }
 }
