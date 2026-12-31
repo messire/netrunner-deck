@@ -6,6 +6,7 @@ pub(crate) mod construct;
 mod event_hub;
 pub(crate) mod guard;
 pub(crate) mod harness;
+pub(crate) mod health;
 pub(crate) mod learn;
 mod links;
 pub(crate) mod machine;
@@ -23,7 +24,6 @@ mod status;
 mod subscriptions;
 pub(crate) mod task;
 pub(crate) mod transcript;
-pub(crate) mod health;
 pub(crate) mod usage;
 mod wait;
 
