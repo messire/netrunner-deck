@@ -180,6 +180,10 @@ describe("an agent's request for another node", () => {
       expect([c.length, c.some(([, m]) => m === method), !!c[1][2].error]).toEqual([2, false, true]);
     }
   });
+  it("a comparison and a no to the advice are the user's; the plan and the advice are not (#229)", async () => {
+    const goes = async (method: string, more: object) => (await run(method, { id: "bot-1", ...more })).some(([, m]) => m === method);
+    expect([await goes("compare", {}), await goes("compare", { confirm: true }), await goes("advise", {}), await goes("advise", { declined: true })]).toEqual([true, false, true, false]);
+  });
   it("a move goes through the user's question", async () => {
     expect((await run("move", { id: "bot-1", to: "vps" }, ""))[1][2].result).toEqual(["bot-1", "a", "b"]);
   });

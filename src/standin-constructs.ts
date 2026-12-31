@@ -1,3 +1,4 @@
+import { adviceScene } from "./standin-advice";
 import { lifeScene } from "./standin-life";
 
 /**
@@ -7,6 +8,7 @@ import { lifeScene } from "./standin-life";
  * Claude Code. `?constructs=broken`: records that could not be loaded, one id on both nodes.
  * `life`, `night`, `equal`, `migration`, `long`, `down`, `mixed`: src/standin-life.ts; several are joined with commas.
  * `?constructs=trial`: bots that say what sets them to work and what a quiet day costs (#222).
+ * `?constructs=advice`: what could make a bot cheaper, and its comparisons (src/standin-advice.ts, #229).
  * `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes), `__deckBotsBroken`,
  * `__deckBotsDown` (ids of nodes that do not answer), `__deckBotsOld`.
  */
@@ -45,6 +47,7 @@ export function constructsScene(kind: string) {
     nodes.vps.push(bot("bot-7", "Channel Reader", min(30), { ai_per_day: 48, workspace: "/home/me/support", wakes: { by: "time", idle_calls_per_day: 48, why: time }, saw: { version: 1, state: "ok" } }));
   }
   const kinds = kind.split(","), life = lifeScene(kinds, nodes, bot);
+  const advises = kinds.includes("advice"), advice = adviceScene(advises, nodes, bot);
   const newer = kinds.some((k) => /^(life|night|equal|migration|long|down|mixed)$/.test(k));
   if (kind === "many") for (let i = 0; i < 100; i++) nodes[i % 2 ? "vps" : "local"].push(bot(`bot-m${i}`, i % 9 ? `Watcher ${i}` : `A watcher with a name that is far too long for any card, number ${i}`, min(5), i % 5 ? {} : { desired: "stopped", state: "stopped" }));
   const w = window as any;
@@ -73,7 +76,7 @@ export function constructsScene(kind: string) {
       if (r?.archived) gone = life.ended(r.archived);
       else if (r !== undefined) { await new Promise((ok) => setTimeout(ok, 150)); return r; }
     }
-    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), broken: w.__deckBotsBroken[own], chats: structuredClone(chats[own]), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own), ...(newer ? life.list(own) : {}) };
+    if (m === "list") return { contract: 1, seq: seq++, now_ms: Date.now(), bots: structuredClone(list), broken: w.__deckBotsBroken[own], chats: structuredClone(chats[own]), relays: (w.__deckRelays ?? []).filter((r: any) => r.source === own), ...(newer ? life.list(own) : advises ? { features: ["diff", "advice"] } : {}) };
     if (m === "relay.take") { const at = w.__deckRelays.findIndex((r: any) => r.id === p.relay_id); return { taken: at >= 0 && !!w.__deckRelays.splice(at, 1) }; }
     if (m === "relay.answer") { w.__deckRelayed = p; return { known: true }; }
     if (m === "node") return { contract: 1, programs_allowed: own === "vps", reason: null };
@@ -85,6 +88,8 @@ export function constructsScene(kind: string) {
     await new Promise((r) => setTimeout(r, 250));
     const spec = { name: x.name, trigger: x.trigger, work: { check: ["python3", "check.py"], agent: { prompt: "Review it." }, act: ["python3", "act.py"], verify: ["python3", "verify.py"] }, permissions: { network: true, read: [], actions: [{ kind: "github.review", target: "acme/shop" }] }, secrets: [{ env: "GH_TOKEN", from: "github", for: ["check", "act"] }], limits: { timeout_s: 120, processes: 32, memory_mb: 1024, output_kb: 512, ai_per_day: 50 } };
     Object.assign(spec, x.spec);
+    const advised = advice.call(x, m, p);
+    if (advised !== undefined && advised !== x) return advised;
     if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/review", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
     switch (m) {
       case "history": return { runs: x.last_run ? [
@@ -98,8 +103,8 @@ export function constructsScene(kind: string) {
       case "start": case "retry": x.desired = x.state = "active"; x.reason = null; x.next_ms = Date.now() + 1000; if (x.trigger.kind === "live") x.listening = true; break;
       case "approve": x.asks = []; x.tested = true; break;
       case "resolve": case "drop": x.events = []; x.attention = x.pending = 0; break;
-      case "use": x.version = p.version; break;
-      case "update": if (p.revision !== x.revision) throw new Error("the bot changed meanwhile: read it again"); Object.assign(x, p.set); x.revision++; break;
+      case "use": if (advised) break; x.version = p.version; break;
+      case "update": if (advised) break; if (p.revision !== x.revision) throw new Error("the bot changed meanwhile: read it again"); Object.assign(x, p.set); x.revision++; break;
       case "delete": if (p.confirm) list.splice(list.indexOf(x), 1); return { deleted: !!p.confirm, would_delete: { runs: 214, events: x.pending, data_bytes: 18_400, unknown: x.attention } };
       case "leave": x.leaving = p.to; return { stopped: true };
       case "handover": return { state: { desired: x.desired, state: x.state } };

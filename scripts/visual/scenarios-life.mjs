@@ -12,6 +12,9 @@ const row = (id) => ({ click: `[data-decision="${id}"]` });
 const bot = (id) => ({ click: `[data-bot="${id}"] .ct-main` });
 const part = (n) => ({ click: `.ct-box .ui-choice [role=radio]:nth-child(${n})` });
 const fold = (n) => ({ click: `[data-view=decisions] .ct-group:nth-of-type(${n}) .ct-gh` });
+const advice = (id) => [bot(id), { click: ".ba>summary" }, { wait: 600 }];
+/** COMPARE is the first small button of the section, and START the green one of the plan. */
+const plan = { click: ".ba>.ct-row:not(:last-child) .ui-btn" };
 const S = (name, kinds, steps = [], o = {}) => ({ name: `life-${name}`, query: `?constructs=${kinds}`, storage: dock(), steps, ...o });
 export const scenarios = [
   S("list", "life,migration"),
@@ -36,6 +39,18 @@ export const scenarios = [
   S("wakes", "trial", [bot("vps|bot-1")]),
   S("wakes-again", "trial", [bot("deck-server/try|bot-3")]),
   S("wakes-time", "trial", [bot("vps|bot-7")]),
+  S("advice", "advice", advice("vps|bot-20")),
+  S("advice-plan", "advice", [...advice("vps|bot-20"), plan, { wait: 600 }, { click: ".ba-examples summary" }, { scrollIntoView: ".ba-plan" }]),
+  S("advice-running", "advice", [...advice("vps|bot-20"), plan, { wait: 600 }, { click: ".ba-plan>.ct-row .ui-btn" }, { wait: 3500 }, { scrollIntoView: ".ba-result" }]),
+  S("advice-compared", "advice", [...advice("vps|bot-20"), plan, { wait: 600 }, { click: ".ba-plan>.ct-row .ui-btn" }, { wait: 11000 }, { scrollIntoView: ".ba-result" }]),
+  S("advice-refused", "advice", [...advice("vps|bot-21"), plan, { wait: 600 }, { scrollIntoView: ".ba-plan" }]),
+  S("advice-worse", "advice", [...advice("deck-server/try|bot-22"), { scrollIntoView: ".ba-result" }]),
+  S("advice-better", "advice", [...advice("deck-server/try|bot-23"), { scrollIntoView: ".ba-result" }]),
+  S("advice-gaps", "advice", advice("deck-server/try|bot-24")),
+  S("advice-words", "advice", [...advice("deck-server/try|bot-25"), { scrollIntoView: ".ba" }]),
+  S("advice-applied", "advice", [...advice("deck-server/try|bot-23"), { click: ".ba>.ct-row:last-child .ui-btn:first-child" }, { click: ".ba>.ct-row:last-child .ui-btn:first-child" }, { wait: 4500 }, { scrollIntoView: ".ba" }]),
+  S("advice-declined", "advice", [...advice("vps|bot-20"), { click: ".ba>.ct-row:last-child .ui-btn:last-child" }, { wait: 1200 }, { scrollIntoView: ".ba" }]),
+  S("advice-conflict", "advice", [...advice("vps|bot-20"), { eval: '__deckAdvice("vps","bot-20",(a)=>{a.id="other"})' }, { wait: 3500 }, { scrollIntoView: ".ba" }]),
   S("rights", "life", [bot("deck-server/try|bot-desk")]),
   S("archive", "life,migration", [view(3)]),
   S("kept", "life", [view(3), { click: '[data-kept="vps|bot-z1"]' }]),

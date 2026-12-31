@@ -31,12 +31,14 @@ export interface Construct {
   /** Only a bot whose events are tasks. */
   queue?: { active: number; max: number; queued: number; held: number; waiting: number; /** When a worker of a task ended last: its tasks are worth asking for again. */ step_ms?: number };
   postmortem_ms?: number;
+  /** While a comparison of it goes on: how many examples are through (#229). */
+  comparing?: number;
 }
 
 // ---- the life of a bot (ADR 0016, "Settled after the second review") ----
 
 /** A part of ADR 0016 a node does. Clients go by this alone: what is not named is not offered. */
-export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup" | "diff";
+export type Feature = "life" | "ledger" | "holds" | "queue" | "migration" | "postmortem" | "backup" | "diff" | "advice";
 export interface Life { kind: "once" | "until" | "deadline" | "persistent"; source?: string; id?: string; condition?: string; deadline?: string; end: "stop" | "archive" | "dispose" }
 /** What a source says about the end: `work.done`, or a session's `[done]`. */
 export interface Evidence { id?: string; state: "done" | "open" | "cancelled" | "unknown"; version?: string; proof?: Record<string, unknown>; children_open?: number; undelivered?: number; error?: string }
@@ -122,9 +124,15 @@ export interface Wakes { by: "check" | "live" | "event" | "time"; idle_calls_per
 /** Two looks of a trial, one right after the other: `n` things would be work again. */
 export interface Idle { compared: boolean; n: number; keys: string[]; why: string }
 export interface Trial { version?: number; state: string; reason?: string | null; /** Not of an older server. */ wakes?: Wakes; /** Only of a version whose program looks at its source. */ idle?: Idle }
+/** With how much it works once there is work (#227). */
+export interface Mode { is: "program" | "ask" | "limited" | "whole"; why: string; needs?: string[] }
+/** A harness of its own (#226): what was asked for, and what its last start said it has. */
+export interface Harness { asked: { tools?: string[] | null; needs?: string[]; instructions?: string[] }; got: Record<string, unknown> | null; own: string[]; unverified: string[]; changed: string[] }
 export interface ConstructDetails extends Omit<Construct, "trial"> {
   trial: Trial;
   wakes?: Wakes;
+  /** Not of an older server; `harness`: `null` for a bot without one. */
+  mode?: Mode; harness?: Harness | null;
   /** Its runs now; who made it, when that was a bot. */
   runs?: { run: string; task: string | null; since_ms: number }[];
   parent?: RunOwner | null;
@@ -420,6 +428,8 @@ export async function moveConstruct(call: Call, id: string, from: string, to: st
 
 /** What only the user may do: no agent gets it through Deck, whatever its node lets by. */
 const USERS_OWN = /^(approve|hold\.answer|migration\.undo)$/;
+/** Anybody may ask for a plan or read the advice; to start the one and to refuse the other is the user's (#229). */
+const usersOwn = ({ method, params }: RelayJob) => USERS_OWN.test(method) || (method === "compare" && params.confirm != null) || (method === "advise" && params.declined != null);
 
 /**
  * Does what an agent of node `source` asked of another one. `move`: asks the user first (an
@@ -430,7 +440,7 @@ export async function relayed(p: { call: Call; source: string; deck: string; job
   if (!(await p.call(source, "relay.take", { relay_id: job.id, deck: p.deck })).taken) return;
   const answer: Record<string, unknown> = { relay_id: job.id };
   try {
-    if (USERS_OWN.test(job.method)) throw new Error("only the user can do this, in Deck");
+    if (usersOwn(job)) throw new Error("only the user can do this, in Deck");
     const node = nodeNamed(p.nodes, job.node, source);
     if (job.method === "move") answer.result = await p.move(String(job.params.id), node, nodeNamed(p.nodes, String(job.params.to ?? ""), source));
     else answer.result = await p.call(node, job.method, { ...job.params, ...(job.method === "create" ? { foreign: node !== source, made_by: null } : {}) });

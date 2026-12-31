@@ -82,7 +82,7 @@ export default function Constructs(p: Props) {
   const act = (aim: Aim, method: string, params: Record<string, unknown> = {}) => run(aim.id, () => { same(aim); return p.store.act(aim.node, method, { id: aim.bot, ...params }); });
 
   // A box over the window belongs to the bot it was opened for and goes with it.
-  const [open, setOpen] = createSignal<{ aim: Aim; part?: Part; task?: string | null } | null>(null);
+  const [open, setOpen] = createSignal<{ aim: Aim; part?: Part; task?: string | null; /** The version they had tried, to run from then on: no news to them when it does. */ next?: number } | null>(null);
   const [period, setPeriod] = createSignal<{ aim: Aim; text: string } | null>(null);
   const [removing, setRemoving] = createSignal<{ aim: Aim; node: string; would: { runs: number; events: number; data_bytes: number; unknown: number } } | null>(null);
   const [moving, setMoving] = createSignal<{ aim: Aim; from: string; to: string; name: string } | null>(null);
@@ -97,10 +97,12 @@ export default function Constructs(p: Props) {
   const press = (x: Placed, a: Act) => { if (x.bot.chat) p.onOpenPane(x.bot.chat.pane); else if (a === "details") details(x.id); else void act(aimAt(x), a); };
   /** A command from the details: what changed under them is said once, then they stand for what is shown now. */
   const actOpen = async (method: string, params: Record<string, unknown> = {}) => {
-    const o = open()!, x = find(o.aim.id);
+    let o = open()!;
+    const x = find(o.aim.id);
+    if (x && o.next === x.bot.version && o.next !== o.aim.version) setOpen(o = { ...o, aim: aimAt(x), next: undefined });
     const stray = x && strayed(o.aim, x);
     const ok = await act(o.aim, method, params);
-    if (open() === o) { if (stray === "changed") setOpen({ ...o, aim: aimAt(x!) }); else if (ok && method === "use") setOpen({ ...o, aim: { ...o.aim, version: Number(params.version) } }); }
+    if (open() === o) { if (stray === "changed") setOpen({ ...o, aim: aimAt(x!) }); else if (ok && method === "trial" && params.apply) setOpen({ ...o, next: Number(params.version) }); else if (ok && method === "use") setOpen({ ...o, aim: { ...o.aim, version: Number(params.version) } }); }
     return ok;
   };
   const decide = (d: Decision) => {

@@ -304,6 +304,7 @@ Proposed, waiting for the owner (#142): the section `tasks` (GIGS / TASKS / TASK
 | `sections.health` | SYSTEM HEALTH | SYSTEM HEALTH | PULSE | proposed, waiting for the owner (#169): where Deck is slow; its other words are in `copy.ts`, `health` |
 | `wording.telemetry.bot` | same words | same words | same words | approved by the owner on 2026-12-31 (#219): what a bot's runs were for and how they ended, in `copy.ts`; with `task`, `rounds`, `itself`, `copyId` and `copied` of #218 |
 | `wording.wakes` | same words | same words | same words | proposed, waiting for the owner (#222): what sets a bot to work, its AI calls while nothing changes, and what its trial saw of that, in `copy.ts` |
+| `wording.advice` | same words | same words | same words | proposed, waiting for the owner (#229): MAKE IT CHEAPER, the advice for a bot, its comparison, applying it and the way back; WORKS WITH and ITS LOADOUT (the approved word) in its details (#226, #227), in `copy.ts` |
 | `wording.telemetry.bot.proof`, `proofOther`, `notCovered` | same words | same words | same words | proposed, waiting for the owner (#223): what became of the results a bot reported itself, in `copy.ts` |
 | `wording.telemetry.waste` | same words | same words | same words | proposed, waiting for the owner (#225): WORTH A LOOK, the bots that may ask the model for nothing, in `copy.ts` |
 | `flavor.healthClear` | NOTHING FOUND, CHOOM | NOTHING FOUND | STILL WATER, NOTHING FOUND | proposed (#169): said only when everything was measured and nothing is wrong |
