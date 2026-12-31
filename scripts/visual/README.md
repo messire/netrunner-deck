@@ -10,7 +10,7 @@ Files:
 
 - `scenarios.mjs` — the named states: URL query, seeded localStorage, interaction steps, an `expect`ed element.
 - `capture.mjs` — runs every scenario × device pixel ratio in Chrome (playwright-core, no browser download).
-- `compare.mjs` — diffs two capture directories (no dependencies: PNGs decoded with `node:zlib`).
+- `compare.mjs` — diffs two capture directories (no dependencies: PNGs decoded with `node:zlib`, `png.mjs`).
 - `standin.mjs` — what capture and behaviour share: Chrome's launch flags, the page-side init (seeded
   random, observers), the fake-clock `settle` / `quiet`, the steps, and loading a scenario's start.
 - `scenarios-standard.mjs` — the same scenarios for the Standard lexicon: every quoted selector text is put
@@ -22,6 +22,9 @@ Files:
 - `scenarios-telemetry.mjs` — TELEMETRY (#153): the callout, each metric, the detail, gaps, no data, an error, the window of the design (1440×840) and the smallest one
   (1100×700): a scenario's `size` is its window. Same rule for selectors.
 - `scenarios-health.mjs` — System Health in TELEMETRY (#169): each kind of trouble, several at once, old and missing data, an old server, long names. Same rule for selectors.
+- `contrast.mjs` — the contrast of TELEMETRY and System Health as painted (#224), in every look at 1100 and 1440 px: each text with the
+  opacity of its ancestors over the pixels under it, graphics that carry meaning, the focus ring, hover; what is decorative is listed as
+  such. Also a copy button over its name. `node scripts/visual/contrast.mjs --url http://localhost:PORT [--md FILE]`, exit 1 under 4.5 (text) or 3.
 - `chat-send.mjs` — how long Deck stands still while a message is sent in a chat of hundreds (#158).
 - `scan.mjs` — reads captures taken under another family (`--appearance`) and lists every computed colour
   that is one of Netrunner Dark's palette colours (pure black and white aside), every `url()` picture and

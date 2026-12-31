@@ -42,6 +42,8 @@ export const scenarios = [
   S("bot", "nodes,bots", [metric(1), group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1440, height: 840 } }),
   S("bot-tokens", "nodes,bots", [group(4), opened("0a1b2c3"), opened("weekly")], { size: { width: 1440, height: 1700 } }),
   S("bot-narrow", "nodes,bots,partial", [group(4), opened("0a1b2c3"), ...look("0a1b2c3")], { size: { width: 1100, height: 700 } }),
+  // What contrast.mjs measures beside the bot: days without data and a day of nothing, the callout.
+  S("late", "nodes,late", friday),
   // Nothing confirmed; the notes begin within the period; a node that is too old.
   S("bot-gaps", "nodes,bots", [metric(1), group(4), opened("0d4e5f6"), opened("0aabbcc"), opened("0ddeeff")], { size: { width: 1440, height: 2700 } }),
 ];

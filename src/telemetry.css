@@ -1,6 +1,10 @@
 /* TELEMETRY (#153): the screen, its chart (UsageChart) and ShareBar. Tokens only, as everywhere (docs/theming.md). */
 .vseal[data-view=telemetry]{--seal-mark:var(--seal-telemetry)}
 .telemetry{grid-column:1/-1;overflow:auto;padding:18px 18px 12px;font-size:var(--size-text)}
+/* Small explanations, ages and reasons are read here, not skimmed: the stronger of the two quiet inks (contrast.mjs measures it, #224) */
+.telemetry :is(.micro,.arc-empty){color:var(--text-dim)}
+/* The switch's open side is filled with the accent, where the ring of the theme does not show */
+.telemetry .hs-mode button.on:focus-visible{outline-color:var(--text-on-selected)}
 .tm-head{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px;min-height:31px}
 .tm-head .plate{margin:0}
 .tm-by{gap:10px 16px;margin:18px 0 10px}
@@ -9,14 +13,18 @@
 .tm-when{position:relative;display:flex;gap:16px}
 .tm-range{min-width:158px}
 .tm-ask{position:absolute;top:calc(100% + 6px);right:0;z-index:5;display:flex;align-items:flex-end;gap:12px;padding:12px 14px;background:var(--surface-panel);border:var(--border-hairline) solid var(--line-accent);box-shadow:var(--shadow-popover)}
-.tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}
+.tm-ask label{display:flex;flex-direction:column;gap:5px;font:var(--size-meta) var(--font-mono);color:var(--text-dim);letter-spacing:var(--tracking-meta)}
 .tm-ask .ui-field{padding:5px 8px}
+/* The field's own contour changes too little in some themes: the ring goes round it and its name */
+.tm-ask label:focus-within{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:4px}
 .tm-fail{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin-top:28px}
-/* The figures of the period before, until the new one has its first answer */
-.tm-body.stale{opacity:.45}
+/* The figures of the period before, until the new one has its first answer: the bars fade, the figures step back and stay readable */
+.tm-body.stale :is(.uc-fill,.uc-mark,.sb-segs){opacity:.35}
+.tm-body.stale :is(.tm-total b,.tm-row:not(.tm-th),.tm-row:not(.tm-th) .tm-main){color:var(--text-dim);font-weight:400}
 .tm-total{display:flex;align-items:center;gap:12px;min-height:40px;padding:0 12px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);border-bottom:var(--border-hairline) solid var(--line-default);color:var(--text-heading);font-family:var(--font-display);font-weight:var(--weight-strong);letter-spacing:var(--tracking-heading)}
 .tm-total b{font-size:var(--size-code-display);font-weight:var(--weight-heavy);color:var(--text-figure)}
-.tm-total small{font:var(--size-meta) var(--font-mono);color:var(--text-muted);letter-spacing:var(--tracking-meta)}
+/* On the header's wash a quiet ink is too weak */
+.tm-total small{font:var(--size-meta) var(--font-mono);color:var(--text-default);letter-spacing:var(--tracking-meta)}
 .tm-gaps{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;padding:7px 12px 0}
 .tm-gaps .bad,.tm-row .bad{color:var(--text-warning)}
 
@@ -27,7 +35,7 @@
 .uc-col{position:absolute;outline:none}
 .uc-col>span{position:absolute;left:var(--uc-in);right:var(--uc-in);bottom:0;pointer-events:none}
 .uc-empty{height:100%;background:var(--chart-empty)}
-.uc-fill{background:var(--chart-fill);opacity:.68}
+.uc-fill{background:var(--chart-fill);opacity:.8}
 .uc-col.on .uc-fill{opacity:1}
 /* Brushed blocks: one print of the theme's segment each */
 .uc.stroke .uc-empty,.uc.stroke .uc-fill{mask:var(--mask-segment) left bottom/100% 9px repeat-y,repeating-linear-gradient(0deg,currentColor 0 7px,transparent 7px 9px);mask-composite:intersect}
@@ -37,17 +45,19 @@
 .uc.plain .uc-mark{height:2px}
 .uc-col.on .uc-mark{margin-inline:-4px}
 .uc-col:focus-visible:after{content:"";position:absolute;inset:-6px 2px;border:var(--border-hairline) solid var(--focus-ring);pointer-events:none}
-.uc-col.none .uc-empty{opacity:1;clip-path:none;mask:none;background:repeating-linear-gradient(135deg,var(--chart-empty) 0 3px,transparent 3px 9px)}
+/* No data is no zero: thin lines in ink over the whole height, where a zero leaves the empty column */
+.uc-col.none .uc-empty{visibility:hidden}
+.uc-col.none:before{content:"";position:absolute;inset:0 var(--uc-in);pointer-events:none;background:repeating-linear-gradient(135deg,var(--text-muted) 0 1.5px,transparent 1.5px 9px)}
 .uc-col .uc-day{left:0;right:0;bottom:auto;top:calc(100% + 16px);text-align:center;white-space:nowrap;font:var(--size-code) var(--font-mono);color:var(--text-accent)}
 .uc-lead{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 .uc-lead polyline{fill:none;stroke:var(--line-accent);stroke-width:1}
 .uc-call{position:absolute;display:flex;flex-direction:column;justify-content:center;gap:8px;padding:11px 14px;pointer-events:none;font:var(--size-code) var(--font-mono);color:var(--text-accent);background:linear-gradient(225deg,var(--line-accent) calc(var(--cut-card) * .78),var(--surface-panel) calc(var(--cut-card) * .78));border:var(--border-hairline) solid var(--line-accent);clip-path:polygon(0 0,calc(100% - var(--cut-card)) 0,100% var(--cut-card),100% 100%,0 100%)}
 .uc-call b{font-weight:var(--weight-medium);color:var(--text-highlight)}
-.uc-call small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-muted)}
+.uc-call small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- the table ---- */
-.tm-table{margin-top:8px;min-width:860px}
-.tm-row{display:grid;grid-template-columns:minmax(150px,1.25fr) repeat(var(--tm-cols),minmax(112px,1fr)) minmax(150px,1.8fr);align-items:center;min-height:51px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--size-code-large) var(--font-mono);color:var(--text-default)}
+.tm-table{margin-top:8px;min-width:896px}
+.tm-row{display:grid;grid-template-columns:minmax(186px,1.25fr) repeat(var(--tm-cols),minmax(112px,1fr)) minmax(150px,1.8fr);align-items:center;min-height:51px;border-bottom:var(--border-hairline) solid var(--line-default);font:var(--size-code-large) var(--font-mono);color:var(--text-default)}
 .tm-row>span{min-width:0;padding-right:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .tm-row .tm-main{color:var(--text-figure);font-weight:var(--weight-strong)}
 .tm-th{min-height:36px;background:linear-gradient(90deg,var(--overlay-wash-header),transparent 60%);color:var(--text-heading);font:var(--weight-strong) var(--size-control)/1 var(--font-display);letter-spacing:var(--tracking-heading)}
@@ -61,12 +71,12 @@
 .tm-row.note>span{white-space:normal;padding-left:35px}
 .tm-name{display:flex;align-items:center;gap:10px}
 .tm-open{display:flex;align-items:center;gap:12px;min-width:0;padding:4px 0;background:none;border:0;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-name) var(--font-display);text-align:left}
-/* The copy of the id: seen while the row is pointed at or the keyboard is in it. It moves nothing: behind the name, or over its end where that is cut */
+/* The copy of the id: seen while the row is pointed at or the keyboard is in it. Its place is always kept, so it moves nothing and is never over the name */
 .tm-who{display:flex;align-items:center;min-width:0}
-.tm-copy{flex:none;position:sticky;right:0;margin:0 calc(-10px - var(--control-height-compact)) 0 10px}
+.tm-copy{flex:none;margin-left:6px}
 .tm-row:not(:hover) .tm-who:not(:focus-within)>.tm-copy{opacity:0;pointer-events:none}
 .tm-tip b{display:block;font-weight:var(--weight-medium)}
-.tm-tip code{font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
+.tm-tip code{font:var(--size-meta) var(--font-mono);color:var(--text-dim)}
 /* What a bot's runs were for, above its lines */
 .tm-row.note .tm-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px 24px;padding:10px 0 4px}
 .tm-facts b{color:var(--text-figure);font-weight:var(--weight-strong);padding-left:4px}
@@ -80,7 +90,7 @@
 .tm-open:hover{color:var(--text-default)}
 .tm-open:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:-1px}
 .tm-row.sub .tm-open{font-size:var(--size-name-small)}
-.tm-name small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-muted)}
+.tm-name small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-dim)}
 
 /* ---- ShareBar ---- */
 .share-bar{display:flex;align-items:center;gap:14px}
