@@ -569,3 +569,44 @@ fn a_chain_a_run_began_names_it_as_long_as_it_is_one() {
     let person = From::Person(None);
     assert_eq!(of(pass_on(&n, "g", WORKER, &cons, person, false)), None);
 }
+
+/// A line for each run and nothing that ever took one away: at a run a minute
+/// some 1,440 a day and bot.
+#[test]
+fn the_oldest_runs_go_when_there_are_too_many_and_the_reply_says_since_when() {
+    let mut facts = Facts::default();
+    let run = |n: u64| Run {
+        run: format!("{:x}.7", on("00:00") + n * 60_000),
+        at: on("00:00") + n * 60_000,
+        end: on("00:01") + n * 60_000,
+        ..ran("00:00", "00:01", Why::Time, Out::Said, 1, &[])
+    };
+    let all = 250_000;
+    for n in 0..all {
+        facts.bots.take(Note::Run(run(n)));
+        facts.bots.take(Note::Run(run(n)));
+    }
+    let held = facts.bots.runs(BOT).count() as u64;
+    assert!((80_000..=100_000).contains(&held), "{held}");
+    // The newest, without a gap, and it says from when on.
+    let first = run(all - held);
+    assert!(facts.bots.runs(BOT).all(|r| r.end >= first.end));
+    let since = facts.bots.since().unwrap();
+    assert!((run(all - held - 1).end + 1..=first.end).contains(&since));
+    // Another server's file with old lines brings none of them back.
+    facts.bots.take(Note::Run(run(0)));
+    assert_eq!(facts.bots.runs(BOT).count() as u64, held);
+    // What is told again is known, also if it is gone.
+    assert!(facts.bots.knows(&run(0)) && facts.bots.knows(&run(all - 1)));
+    assert!(!facts.bots.knows(&run(all)));
+
+    facts.bots.forget(run(all).end);
+    assert_eq!(facts.bots.runs(BOT).count(), 0);
+    assert_eq!(facts.bots.since(), Some(run(all).end));
+
+    // One that goes on is its engine's to tell, whatever was let go here.
+    let n = Node::new();
+    n.facts().bots.forget(on("23:00"));
+    let row = &today(&n).rows[0];
+    assert_eq!((row.out, row.runs), (Out::Running, 1));
+}

@@ -29,6 +29,7 @@ use serde_json::{json, Value};
 use crate::engine::{internal, invalid, text, Answer, Engine, Live, Refusal, NEVER};
 use crate::hold;
 use crate::ledger::{self, Ledger, Query, Record};
+use crate::ran;
 use crate::settings::Settings;
 use crate::store::{write_whole, Bot, Desired, Event, Stage};
 
@@ -281,12 +282,13 @@ impl Copy<'_> {
 }
 
 /// The files of a bot that the engine writes anew all the time: taken
-/// together, under its lock, or the state would not fit its parts.
+/// together, under its lock, or the state would not fit its parts. (What this
+/// node was told of its runs is no news anywhere else.)
 fn state_files(dir: &Path) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut out = Vec::new();
     for e in std::fs::read_dir(dir).map_err(at(dir))?.flatten() {
         let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
-        if path.is_file() && !name.ends_with(".tmp") {
+        if path.is_file() && !name.ends_with(".tmp") && name != ran::FILE {
             out.push((name, std::fs::read(&path).map_err(at(&path))?));
         }
     }
@@ -389,7 +391,7 @@ fn make(engine: &Engine, places: &Places, why: &str) -> Result<Manifest, String>
         let data = bot.data();
         let mut all = Vec::new();
         walk(&from, &mut |p| {
-            if !(heavy && p.starts_with(&data)) {
+            if !(heavy && p.starts_with(&data)) && p != from.join(ran::FILE) {
                 all.push(p.to_path_buf());
             }
         });

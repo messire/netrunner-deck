@@ -45,8 +45,12 @@ struct Fake {
     others: Mutex<migrate::Others>,
     peer: Mutex<Option<Arc<Engine>>>,
     peer_answers: AtomicBool,
-    /// What it was told of runs that are over.
+    /// What it was told of runs that are over; like the usage it takes the
+    /// first word about a run and no other.
     over: Mutex<Vec<Ran>>,
+    known: Mutex<std::collections::HashSet<String>>,
+    /// Looked at while the model is asked.
+    asking: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl Host for Fake {
@@ -71,6 +75,8 @@ impl Host for Fake {
         _: &AtomicBool,
     ) -> Result<String, AskError> {
         self.prompts.lock().unwrap().push(prompt.into());
+        let asking = self.asking.lock().unwrap().clone();
+        asking.iter().for_each(|f| f());
         self.answers
             .lock()
             .unwrap()
@@ -103,7 +109,9 @@ impl Host for Fake {
         self.ice.lock().unwrap().clone()
     }
     fn ran(&self, ran: Ran) {
-        self.over.lock().unwrap().push(ran);
+        if self.known.lock().unwrap().insert(ran.who.run.clone()) {
+            self.over.lock().unwrap().push(ran);
+        }
     }
     fn migration(&self) -> u32 {
         self.of.load(Ordering::Relaxed)
