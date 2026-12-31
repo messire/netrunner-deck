@@ -23,7 +23,9 @@ import json
 import os
 import random
 import resource
+import shlex
 import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -277,6 +279,8 @@ async def main():
     p.add_argument("--state", help="JSON: each agent's pane, session and last event, for the client")
     p.add_argument("--log", help="JSON lines: the facts a client must not lose")
     p.add_argument("--truth", help="JSON: what each agent has, written on SIGUSR1")
+    p.add_argument("--first", type=int, default=0, help="the number of the first agent: beside other hosts")
+    p.add_argument("--child", action="append", default=[], help="a program these hosts run until they end")
     p.add_argument("--life", type=int, default=0, help="how often these hosts were started before: no id is used twice")
     args = p.parse_args()
     _, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
@@ -287,7 +291,7 @@ async def main():
         if out:
             out.write(dumps(record) + "\n")
 
-    agents = [Agent(args, i, log) for i in range(args.agents)]
+    agents = [Agent(args, i, log) for i in range(args.first, args.first + args.agents)]
     if args.claude_dir:
         transcripts(args.claude_dir, agents[: args.chats], args.chat_bytes)
     loop = asyncio.get_running_loop()
@@ -303,6 +307,7 @@ async def main():
         with open(args.state, "w") as f:
             json.dump([{"pane": a.pane, "session": a.session, "seq": a.seq} for a in agents], f)
     kept = sum(len(t) + 30 for a in agents for _, t in a.kept)
+    children = [subprocess.Popen(shlex.split(c), stdout=subprocess.DEVNULL) for c in args.child]
     print("ready " + dumps({"agents": len(agents), "kept_bytes": kept,
                             "seconds": round(time.monotonic() - began, 2)}), flush=True)
     if args.rate:
@@ -318,6 +323,9 @@ async def main():
     if args.truth:
         loop.add_signal_handler(signal.SIGUSR1, settle)
     await stop.wait()
+    for c in children:
+        c.kill()
+        c.wait()
     for t in tasks:
         t.cancel()
 

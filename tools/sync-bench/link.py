@@ -5,14 +5,20 @@ netem is not in every kernel (WSL2's has none), so two TUN devices are joined he
 real kernel TCP and real ssh on both ends, with packets delayed, dropped and paced
 in between. Each direction has its own rate, delay, loss and drop-tail queue.
 
-  link.py --a NS_A --b NS_B --rate 100000 --rtt 190 --loss 0.01 [--queue 65536] [--stats FILE]
+  link.py --a NS_A --b NS_B --rate 100000 --rtt 190 --loss 0.01 [--queue 65536] [--stats FILE] [--control FILE]
 
-SIGUSR1 cuts the link (every packet is dropped), SIGUSR2 brings it back.
+SIGUSR1 cuts the link (every packet is dropped), SIGUSR2 brings it back. --control: a JSON
+object that is read again whenever it changes, with any of `rate`, `rtt`, `loss` and
+`strays_a`, `strays_b`: so many broken packets a second reach that end besides, and its
+interface counts each of them as dropped.
 """
 import argparse, ctypes, fcntl, heapq, json, os, random, select, signal, struct, subprocess, time
 
 TUNSETIFF, IFF_TUN, IFF_NO_PI, CLONE_NEWNET = 0x400454CA, 1, 0x1000, 0x40000000
 libc = ctypes.CDLL("libc.so.6", use_errno=True)
+A, B = "10.77.0.1", "10.77.0.2"
+# Neither IPv4 nor IPv6: the interface it arrives at drops it.
+BROKEN = b"\0" * 64
 
 
 def tun_in(ns, name, addr, peer, mtu):
@@ -36,6 +42,10 @@ class Way:
         self.rate, self.delay, self.loss, self.limit = args.rate, args.rtt / 2000.0, args.loss, args.queue
         self.rng, self.free_at, self.flying, self.n = rng, 0.0, [], 0
         self.bytes = self.packets = self.lost = self.overflow = 0
+
+    def change(self, to):
+        self.rate, self.loss = to.get("rate", self.rate), to.get("loss", self.loss)
+        self.delay = to["rtt"] / 2000.0 if "rtt" in to else self.delay
 
     def put(self, now, packet, up):
         waiting = max(0.0, self.free_at - now) * self.rate
@@ -61,6 +71,36 @@ class Way:
         return {"bytes": self.bytes, "packets": self.packets, "lost": self.lost, "overflow": self.overflow}
 
 
+class Strays:
+    """Broken packets that arrive at one end."""
+
+    def __init__(self, fd):
+        self.fd, self.rate, self.owed, self.at, self.n = fd, 0.0, 0.0, time.monotonic(), 0
+
+    def due(self, now):
+        self.owed += self.rate * (now - self.at)
+        self.at = now
+        while self.owed >= 1:
+            self.owed -= 1
+            self.n += 1
+            try:
+                os.write(self.fd, BROKEN)
+            except OSError:
+                pass  # (EINVAL: that is the drop.)
+
+
+def read_control(path, seen):
+    """`(what it says, its time)`; None when that is not new."""
+    try:
+        at = os.stat(path).st_mtime_ns
+        if at == seen:
+            return None, seen
+        with open(path) as f:
+            return json.load(f), at
+    except FileNotFoundError:
+        return None, seen
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--a", required=True); p.add_argument("--b", required=True)
@@ -71,17 +111,20 @@ def main():
     p.add_argument("--mtu", type=int, default=1400)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--stats")
+    p.add_argument("--control")
     args = p.parse_args()
-    a = tun_in(args.a, "slow0", "10.77.0.1", "10.77.0.2", args.mtu)
-    b = tun_in(args.b, "slow0", "10.77.0.2", "10.77.0.1", args.mtu)
+    a = tun_in(args.a, "slow0", A, B, args.mtu)
+    b = tun_in(args.b, "slow0", B, A, args.mtu)
     rng = random.Random(args.seed)
     ways = {a: (Way(args, rng), b), b: (Way(args, rng), a)}
+    strays = {"a": Strays(a), "b": Strays(b)}
     state = {"up": True, "run": True}
     signal.signal(signal.SIGUSR1, lambda *_: state.update(up=False))
     signal.signal(signal.SIGUSR2, lambda *_: state.update(up=True))
     signal.signal(signal.SIGTERM, lambda *_: state.update(run=False))
     print("link up", flush=True)
-    wrote = 0.0
+    wrote = looked = 0.0
+    told = None
     while state["run"]:
         now = time.monotonic()
         nexts = [w.flying[0][0] for w, _ in ways.values() if w.flying]
@@ -97,11 +140,21 @@ def main():
                 ways[fd][0].put(now, packet, state["up"])
         for way, out in ways.values():
             way.due(now, out)
+        for stray in strays.values():
+            stray.due(now)
+        if args.control and now - looked > 0.2:
+            looked = now
+            to, told = read_control(args.control, told)
+            for way, _ in ways.values() if to else ():
+                way.change(to)
+            for end, stray in strays.items() if to else ():
+                stray.rate = to.get("strays_" + end, stray.rate)
         if args.stats and now - wrote > 0.25:
             wrote = now
             tmp = args.stats + ".tmp"
             with open(tmp, "w") as f:
-                json.dump({"t": time.time(), "up": state["up"], "a_to_b": ways[a][0].stats(), "b_to_a": ways[b][0].stats()}, f)
+                json.dump({"t": time.time(), "up": state["up"], "a_to_b": ways[a][0].stats(), "b_to_a": ways[b][0].stats(),
+                           "strays": {end: s.n for end, s in strays.items()}}, f)
             os.replace(tmp, args.stats)
 
 

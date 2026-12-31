@@ -11,8 +11,12 @@
 //! * `probes`: 100 pings and 100 first pages of a transcript, while P3 history
 //!   loads the whole time (and `hosts.py --rate` makes events).
 //!
+//! * `health`: for `tools/health-bench`, in `after/monitor.rs`.
+//!
 //! `run.sh` does what needs another process ([`order`]). Each mode ends with
 //! `check`: what Deck has against what the hosts have.
+
+mod monitor;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -622,6 +626,7 @@ pub fn run(mode: &str, address: &str, agents: Agents, seconds: u64) -> Value {
         "cut" | "server" | "hosts" => broken(mode, address, &agents, seconds),
         "cursor" => cursor(address, &agents),
         "probes" => probes(address, &agents, seconds),
+        "health" => monitor::run(address, &agents, seconds),
         other => panic!("unknown mode {other}"),
     };
     report["mode"] = json!(mode);
