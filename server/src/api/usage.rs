@@ -430,7 +430,9 @@ fn writes(u: &Usage, news: &mpsc::Receiver<News>) {
         };
         let lines = lines_of(u, one, &mut ids);
         if lines.is_empty() && notes.is_empty() {
-            last.into_iter().for_each(|done| drop(done.send(())));
+            if let Some(done) = last {
+                let _ = done.send(());
+            }
             continue;
         }
         let done = u
@@ -438,7 +440,9 @@ fn writes(u: &Usage, news: &mpsc::Receiver<News>) {
             .note(&lines, now_ms())
             .and_then(|()| u.store.note_bots(&notes, now_ms()))
             .and_then(|()| u.store.refresh(&mut lock(&u.facts)));
-        last.into_iter().for_each(|done| drop(done.send(())));
+        if let Some(done) = last {
+            let _ = done.send(());
+        }
         if let (Err(err), false) = (&done, failed) {
             tracing::warn!(%err, "what Claude spends cannot be written down");
         }
