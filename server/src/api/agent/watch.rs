@@ -16,10 +16,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use deck_agent::chat::{snapshot, Queue};
+use deck_agent::tally;
 use serde_json::json;
 
-use super::{no_agent, registry, reply_line, QUEUED};
-use crate::api::node::{send, Open, HEARTBEAT, PEER_CHECK};
+use super::{no_agent, registry, reply_line, QUEUED, QUEUED_LINES};
+use crate::api::node::{Open, HEARTBEAT, PEER_CHECK};
 use crate::ipc::{local_stream_peer_closed, set_local_stream_polling, LocalStream};
 
 /// Open chats: with none an event needs no line.
@@ -45,10 +46,13 @@ impl Watcher {
     /// Changes the queue, and what is counted of it.
     fn change<T>(&self, change: impl FnOnce(&mut Queue) -> T) -> T {
         let mut queue = self.queue();
-        let before = queue.bytes();
+        let (bytes, lines) = (queue.bytes(), queue.len());
         let out = change(&mut queue);
         QUEUED.fetch_add(queue.bytes(), Ordering::Relaxed);
-        QUEUED.fetch_sub(before, Ordering::Relaxed);
+        QUEUED.fetch_sub(bytes, Ordering::Relaxed);
+        QUEUED_LINES.fetch_add(queue.len(), Ordering::Relaxed);
+        QUEUED_LINES.fetch_sub(lines, Ordering::Relaxed);
+        tally::note(std::mem::take(&mut queue.tally));
         out
     }
 
@@ -133,31 +137,32 @@ pub(super) fn chat(
     stream: &mut LocalStream,
     running: &AtomicBool,
 ) -> io::Result<()> {
-    let _open = Open::new();
+    let open = Open::new();
     set_local_stream_polling(stream, false)?;
     let Some(watching) = Watching::new(pane_id) else {
-        let none = no_agent(pane_id);
-        return send(stream, reply_line(id, Err(none)), running);
+        let none = reply_line(id, Err(no_agent(pane_id)));
+        return open.send(stream, none, Instant::now(), running);
     };
     let head = json!({ "id": id, "result": { "protocol": 1, "pane_id": pane_id } });
-    send(stream, head.to_string(), running)?;
+    open.send(stream, head.to_string(), Instant::now(), running)?;
     let (mut said, mut checked) = (Instant::now(), Instant::now());
     let watcher = &watching.watcher;
     while running.load(Ordering::Relaxed) && !watcher.closed.load(Ordering::Relaxed) {
         let (stale, line) = watcher.change(|q| (q.stale, q.pop()));
         let line = if stale {
-            watching.snapshot(from.take())
+            let line = watching.snapshot(from.take());
+            line.map(|l| (Instant::now(), l))
         } else {
-            line.map(|l| l.to_string())
+            line.map(|(since, l)| (since, l.to_string()))
         };
-        if let Some(line) = line {
-            send(stream, line, running)?;
+        if let Some((since, line)) = line {
+            open.send(stream, line, since, running)?;
             said = Instant::now();
             continue;
         }
         if said.elapsed() >= HEARTBEAT {
             let beat = json!({ "event": "deck.chat.heartbeat", "data": {} });
-            send(stream, beat.to_string(), running)?;
+            open.send(stream, beat.to_string(), Instant::now(), running)?;
             said = Instant::now();
         }
         if checked.elapsed() >= PEER_CHECK {

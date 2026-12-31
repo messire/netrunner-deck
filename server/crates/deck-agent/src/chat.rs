@@ -5,9 +5,11 @@
 
 use std::collections::VecDeque;
 use std::sync::Arc;
+use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
+use crate::tally::Tally;
 use crate::{msg_type, subtype, Entry};
 
 /// What may wait for a watcher; more, and it gets a new snapshot instead.
@@ -212,8 +214,11 @@ pub fn event_line(seq: u64, msg: &Value) -> Option<Arc<str>> {
 /// What waits for one watcher of a chat.
 #[derive(Debug, Default)]
 pub struct Queue {
-    lines: VecDeque<Arc<str>>,
+    /// With the time each came.
+    lines: VecDeque<(Instant, Arc<str>)>,
     bytes: usize,
+    /// What became of its lines, for whoever adds them up.
+    pub tally: Tally,
     /// It needs a snapshot: it has none yet, fell behind, or another host
     /// took the pane.
     pub stale: bool,
@@ -221,27 +226,42 @@ pub struct Queue {
 
 impl Queue {
     pub fn push(&mut self, line: Arc<str>) {
+        self.tally.came += 1;
         if self.stale {
+            self.tally.merged += 1;
             return;
         }
         self.bytes += line.len();
-        self.lines.push_back(line);
+        self.lines.push_back((Instant::now(), line));
         if self.bytes > QUEUE_BYTES {
+            self.tally.lost += self.lines.len() as u64;
+            self.lines.clear();
             self.renew();
         }
     }
 
     /// Drops what waits: a snapshot says it all.
     pub fn renew(&mut self) {
+        self.tally.merged += self.lines.len() as u64;
         self.lines.clear();
         self.bytes = 0;
         self.stale = true;
     }
 
-    pub fn pop(&mut self) -> Option<Arc<str>> {
-        let line = self.lines.pop_front()?;
+    /// The next line, and since when it waited.
+    pub fn pop(&mut self) -> Option<(Instant, Arc<str>)> {
+        let (since, line) = self.lines.pop_front()?;
         self.bytes -= line.len();
-        Some(line)
+        self.tally.went += 1;
+        Some((since, line))
+    }
+
+    pub fn len(&self) -> usize {
+        self.lines.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.is_empty()
     }
 
     pub fn bytes(&self) -> usize {
@@ -357,5 +377,31 @@ mod tests {
         assert!(q.stale);
         q.push(line);
         assert_eq!((q.bytes(), q.pop()), (0, None));
+        // Three were too many; the one after them is in the snapshot.
+        let (came, went, merged, lost) = (4, 0, 1, 3);
+        assert_eq!(
+            q.tally,
+            Tally {
+                came,
+                went,
+                merged,
+                lost
+            }
+        );
+    }
+
+    #[test]
+    fn a_line_knows_since_when_it_waits() {
+        let mut q = Queue::default();
+        let before = Instant::now();
+        q.push("one".into());
+        let between = Instant::now();
+        q.push("two".into());
+        assert_eq!(q.len(), 2);
+        let (since, line) = q.pop().unwrap();
+        assert!(&*line == "one" && since >= before && since <= between);
+        q.renew();
+        assert!(q.is_empty());
+        assert_eq!((q.tally.went, q.tally.merged, q.tally.lost), (1, 1, 0));
     }
 }
