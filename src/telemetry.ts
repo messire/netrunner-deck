@@ -104,7 +104,7 @@ const join = (a: UsageShare, b: UsageShare | undefined) => { a.calls += b?.calls
 function addWhose(to: Whose | null, r: UsageReport): Whose | null {
   const said = r.coverage.attribution;
   if (!said) return to;
-  const out = to ?? { all: none(), known: { consumer: none(), task: none(), stage: none() }, why: { before: none(), unseen: none(), message: none(), agent: none(), service: none(), rest: none() } };
+  const out = to ?? { all: none(), known: { consumer: none(), task: none(), stage: none() }, why: { before: none(), unseen: none(), message: none(), chain: none(), agent: none(), service: none(), rest: none() } };
   const total = sumOf(r.header, r.total);
   join(out.all, { calls: total.calls ?? 0, tokens: valueOf(total, "tokens") ?? 0 });
   for (const k of THREE) join(out.known[k], said[k]);

@@ -340,8 +340,8 @@ fn lines_of(u: &Usage, news: News, ids: &mut HashMap<String, String>) -> Vec<Lin
             .into_iter()
             .collect(),
         News::Taken { sess, msg } => {
-            lock(&u.facts).taken(&sess, &msg);
-            Vec::new()
+            let bound = lock(&u.facts).taken(&sess, &msg);
+            bound.map(Line::Origin).into_iter().collect()
         }
         News::Lines(lines) => lines,
     }

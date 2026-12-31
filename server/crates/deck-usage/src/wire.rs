@@ -176,6 +176,8 @@ pub struct Unknown {
     pub unseen: Share,
     /// Its process is known, but no message it was given before.
     pub message: Share,
+    /// The message is known, but not what its sender worked on.
+    pub chain: Share,
     /// A subagent whose kind does not say what it does: only the stage.
     pub agent: Share,
     /// The server's own questions, which are nobody's task: only the task.

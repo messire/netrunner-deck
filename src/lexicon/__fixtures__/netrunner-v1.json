@@ -2539,6 +2539,7 @@
  "wording.telemetry.cover.why.before": "from before notes were kept",
  "wording.telemetry.cover.why.unseen": "without a note of who ran them",
  "wording.telemetry.cover.why.message": "begun by no message from Deck",
+ "wording.telemetry.cover.why.chain": "by messages whose task nobody can tell",
  "wording.telemetry.cover.why.agent": "by helpers of an unknown kind",
  "wording.telemetry.cover.why.service": "of no task, made by deck-server itself",
  "wording.telemetry.cover.why.rest": "not listed by call",

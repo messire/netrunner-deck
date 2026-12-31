@@ -19,7 +19,7 @@ export type UsageSliceName =
 /** A part of the total; what no call accounts for has tokens and no calls. */
 export interface UsageShare { calls: number; tokens: number }
 /** Why a consumer, a task or a stage is unknown: the first link that is missing, each call once. */
-export const USAGE_WHY = ["before", "unseen", "message", "agent", "service", "rest"] as const;
+export const USAGE_WHY = ["before", "unseen", "message", "chain", "agent", "service", "rest"] as const;
 export type UsageWhy = (typeof USAGE_WHY)[number];
 /** How much of the total has each of the three, and why the rest of it lacks one. */
 export interface UsageAttribution { consumer: UsageShare; task: UsageShare; stage: UsageShare; unknown: Record<UsageWhy, UsageShare> }

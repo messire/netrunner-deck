@@ -135,7 +135,12 @@ impl Facts {
                 if !o.sess.is_empty() {
                     put(self.sent.entry(o.sess.clone()).or_default(), o.at, &o.msg);
                 }
-                self.origins.entry(o.msg.clone()).or_insert(o);
+                match self.origins.get_mut(&o.msg) {
+                    // (It is said again once its conversation is known.)
+                    Some(old) if old.sess.is_empty() => old.sess = o.sess,
+                    Some(_) => {}
+                    None => drop(self.origins.insert(o.msg.clone(), o)),
+                }
             }
             Line::Proc(p) => {
                 if let (Some(sess), false) = (&p.sess, self.procs.contains_key(&p.key)) {
@@ -172,11 +177,16 @@ impl Facts {
         self.origins.get(before(self.sent.get(sess), at)?)
     }
 
-    /// `sess` took this message in: from now on it works on that.
-    pub fn taken(&mut self, sess: &str, msg: &str) {
-        if self.origins.contains_key(msg) {
-            self.current.insert(sess.to_string(), msg.to_string());
-        }
+    /// `sess` took this message in: from now on it works on that. What is
+    /// returned has to be written down: which conversation it began was not
+    /// known when it was passed on.
+    pub fn taken(&mut self, sess: &str, msg: &str) -> Option<Origin> {
+        let origin = self.origins.get(msg)?;
+        self.current.insert(sess.to_string(), msg.to_string());
+        origin.sess.is_empty().then(|| Origin {
+            sess: sess.to_string(),
+            ..origin.clone()
+        })
     }
 
     /// What `sess` works on.

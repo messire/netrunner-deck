@@ -372,9 +372,9 @@ export function buildWording(t: Terms) {
         unknown: (parts: string) => `unknown: ${parts}`,
         amount: (n: number, tokens: string) => (n ? `${plural(n, "call")} (${tokens} tokens)` : `${tokens} tokens`),
         why: {
-          before: "from before notes were kept", unseen: "without a note of who ran them", message: "begun by no message from Deck", agent: "by helpers of an unknown kind",
+          before: "from before notes were kept", unseen: "without a note of who ran them", message: "begun by no message from Deck", chain: "by messages whose task nobody can tell", agent: "by helpers of an unknown kind",
           service: "of no task, made by deck-server itself", rest: "not listed by call",
-        } as Record<"before" | "unseen" | "message" | "agent" | "service" | "rest", string>,
+        } as Record<"before" | "unseen" | "message" | "chain" | "agent" | "service" | "rest", string>,
       },
       notIncluded: (names: string) => `not included: ${names}`,
       waiting: (names: string) => `… ${names}`,

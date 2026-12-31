@@ -79,7 +79,7 @@ export function telemetryScene(kinds: string) {
     const calls = total[at("calls")] ?? 0, spent = total.slice(0, 4).reduce<number>((a, n) => a + (n ?? 0), 0), rest = total[at("rest")] ?? 0;
     const part = (n: number): UsageShare => ({ calls: Math.floor(calls * n), tokens: Math.floor(spent * n) });
     const but = (...lost: UsageShare[]): UsageShare => ({ calls: calls - lost.reduce((a, l) => a + l.calls, 0), tokens: spent - lost.reduce((a, l) => a + l.tokens, 0) });
-    const unknown = { before: part(0.1), unseen: part(0), message: part(0.05), agent: part(0.02), service: part(0.03), rest: { calls: 0, tokens: rest } };
+    const unknown = { before: part(0.1), unseen: part(0), message: part(0.04), chain: part(0.01), agent: part(0.02), service: part(0.03), rest: { calls: 0, tokens: rest } };
     const { before, message, agent, service } = unknown;
     return { consumer: but(before), task: but(before, message, service, unknown.rest), stage: but(before, agent, unknown.rest), unknown };
   };

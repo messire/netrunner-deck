@@ -239,6 +239,7 @@ fn why_it_is_unknown_is_told_and_each_call_counts_once() {
             before: share(1, 0),
             unseen: share(1, 0),
             message: share(1, 0),
+            chain: Share::default(),
             agent: share(1, 0),
             service: share(1, 0),
             rest: share(0, 26),
@@ -404,4 +405,52 @@ fn one_task_comes_to_what_was_worked_out_by_hand_however_often_it_is_read() {
     n.pass(true);
     assert!(n.records().len() > 9, "it was read again");
     assert_eq!(n.day(), r);
+}
+
+#[test]
+fn a_task_that_nobody_can_tell_stays_unknown() {
+    let n = Node::new();
+    let begin = at("2026-12-29T08:59:00Z");
+    // Both ran before their messages were noted.
+    n.note(&[chat(MAIN, "main", begin), chat(WORKER, "worker", begin)]);
+    let of = |msg, sess, from| {
+        let who = pass_on(&n, msg, sess, "main", from, false).who;
+        (who.task, who.src)
+    };
+    let signal = |of: &[&str]| From::Signal(of.iter().map(|s| s.to_string()).collect());
+    assert_eq!(of("told", MAIN, signal(&[WORKER])), (None, None));
+    assert_eq!(of("on", WORKER, From::GoOn), (None, None));
+    assert_eq!(of("asked", REVIEW, From::Agent(None)), (None, None));
+    // One of two is known: the other may be the same task or not.
+    let person = From::Person(Some("desktop".into()));
+    pass_on(&n, "x", REVIEW, "worker", person, false);
+    assert_eq!(of("both", MAIN, signal(&[WORKER, REVIEW])), (None, None));
+
+    let mut t = Talk::new("main", "2026-12-29T09:00:01Z");
+    t.said("told");
+    t.call("m1");
+    n.session(MAIN, &t.text);
+    n.pass(true);
+    let gap = crate::whose::gap(&n.records()[0], false).expect("its task is not known");
+    let is = crate::whose::attribution(Share::default(), &[gap], Some(begin));
+    assert_eq!((is.unknown.chain.calls, is.unknown.agent.calls), (1, 0));
+}
+
+#[test]
+fn a_conversation_that_named_itself_late_goes_on_with_its_first_message() {
+    let mut n = Node::new();
+    let by = || From::Person(Some("slack".into()));
+    pass_on(&n, "look", "", "worker", by(), true);
+    let bound = n.facts().taken(REVIEW, "look").expect("it is new");
+    n.note(&[Line::Origin(bound)]);
+    assert_eq!(n.facts().taken(REVIEW, "look"), None, "written down once");
+    // The server starts again.
+    n.facts = Mutex::default();
+    n.store = Store::open(&n.dir.join("usage"), "one").unwrap();
+    n.note(&[]);
+    let on = pass_on(&n, "on", REVIEW, "worker", From::GoOn, false).who;
+    assert_eq!(on.task.as_deref(), Some("look"));
+    assert_eq!(on.src.as_deref(), Some("slack"));
+    let again = pass_on(&n, "look-again", REVIEW, "worker", by(), false);
+    assert!(again.review);
 }
