@@ -77,7 +77,7 @@ fn what_the_screen_is_given_is_what_the_server_answers() {
         "2026-10-25T22:30:00Z",
         "2026-10-25T23:00:00Z",
     );
-    let mut all = vec![
+    let mut all = [
         ("report UTC", in_zone("00")),
         ("report Pacific/Honolulu", in_zone("10")),
         ("detail task", detail(By::Task)),
