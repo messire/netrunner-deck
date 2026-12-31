@@ -10,6 +10,8 @@ mod compare_tests;
 mod confirm_tests;
 #[path = "economy_tests.rs"]
 mod economy_tests;
+#[path = "first_tests.rs"]
+mod first_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -20,6 +22,7 @@ mod migrate_tests;
 mod ran_tests;
 
 type Session = Arc<dyn Fn(&Whole, &AtomicBool) -> Result<String, AskError> + Send + Sync>;
+type Thinks = Arc<dyn Fn(&str, &str, Option<&str>) -> Result<String, AskError> + Send + Sync>;
 type Sorter = Arc<dyn Fn(&migrate::Look) -> Result<migrate::Found, AskError> + Send + Sync>;
 type OneSide =
     Arc<dyn Fn(&crate::compare::Side) -> Result<crate::compare::Did, AskError> + Send + Sync>;
@@ -34,6 +37,13 @@ struct Fake {
     ran: Mutex<Vec<(String, Value)>>,
     prompts: Mutex<Vec<String>>,
     answers: Mutex<VecDeque<Result<String, AskError>>>,
+    /// What a call without tools answers to its system text, prompt and model;
+    /// missing: `answers`.
+    thinks: Mutex<Option<Thinks>>,
+    /// The model of every call, with tools and without, and whether a call
+    /// without them says what it cost.
+    models: Mutex<Vec<Option<String>>>,
+    costs: AtomicBool,
     unsupported: AtomicBool,
     /// What a whole Claude Code does; missing: it answers like `ask`.
     session: Mutex<Option<Session>>,
@@ -65,6 +75,10 @@ struct Fake {
     proved: Mutex<Vec<confirm::Proof>>,
 }
 
+fn of_model(model: Option<&str>) -> Value {
+    json!({ model.unwrap_or("none"): 1 })
+}
+
 impl Host for Fake {
     fn now_ms(&self) -> u64 {
         self.now.load(Ordering::Relaxed)
@@ -81,24 +95,46 @@ impl Host for Fake {
     }
     fn ask(
         &self,
-        _: &str,
+        system: &str,
         prompt: &str,
-        _: Option<&str>,
+        model: Option<&str>,
         _: &AtomicBool,
     ) -> Result<String, AskError> {
+        self.models.lock().unwrap().push(model.map(Into::into));
         self.prompts.lock().unwrap().push(prompt.into());
         let asking = self.asking.lock().unwrap().clone();
         asking.iter().for_each(|f| f());
+        let thinks = self.thinks.lock().unwrap().clone();
+        if let Some(f) = thinks.filter(|_| !system.is_empty()) {
+            return f(system, prompt, model);
+        }
         self.answers
             .lock()
             .unwrap()
             .pop_front()
             .unwrap_or(Ok("looks fine".into()))
     }
+    fn ask_cost(
+        &self,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
+        stop: &AtomicBool,
+    ) -> Result<(String, Value), AskError> {
+        let said = self.ask(system, prompt, model, stop)?;
+        // Counted by the model, so that a test sees whose calls stand where.
+        let told = self.costs.load(Ordering::Relaxed);
+        let cost = if told { of_model(model) } else { Value::Null };
+        Ok((said, cost))
+    }
     fn work_in(&self, whole: &Whole, stop: &AtomicBool) -> Result<String, AskError> {
         let session = self.session.lock().unwrap().clone();
         match session {
-            Some(f) => f(whole, stop),
+            Some(f) => {
+                let model = whole.model.map(Into::into);
+                self.models.lock().unwrap().push(model);
+                f(whole, stop)
+            }
             None => self.ask("", whole.prompt, whole.model, stop),
         }
     }

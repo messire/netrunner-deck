@@ -217,6 +217,7 @@ would ask it 50 times a day (`ai_per_day`), up to 1440 if allowed, for a quiet c
 |---|---|
 | `trigger` | `interval` (`every_s`, from 10) · `cron` (`cron`: five fields, `tz`: `Europe/Berlin`; without it the node's zone) · `live` (`check` runs all the time) · `event` (someone hands events in with `construct event`) |
 | `work` | any of `check` (reads the source), `agent` (Claude on one event, no tools, on the machine's subscription; with `workspace`: [all of them](#a-whole-claude-code)), `act` (the only step that writes outside), `verify` (did `act` get through? Beside `queue`: [is it really there?](#is-it-really-there)). Commands are lists; nothing goes through a shell |
+| `work.agent.first` | contract 2: [a call without tools before the main stage](#two-stages): `prompt`, `model`, `unsure`. Only on a node whose `features` name `first`; elsewhere it does not start |
 | `permissions` | `network` on or off · `read`: absolute paths besides its own files · `actions`: every target `act` may write to, exactly |
 | `secrets` | `vault:NAME` (KEY VAULT of that node) or `github` (its GitHub sign-in), given as a variable to the steps in `for` only |
 | `limits` | `timeout_s` 120, `processes` 32, `memory_mb` 1024, `output_kb` 512, `ai_per_day` 50 (at most 5000) |
@@ -378,6 +379,55 @@ before it: that is a [queue](#a-queue-of-tasks). By its time alone, as here, **e
 * A round that was cut (a pause, `timeout_s`, a crash) may have done something. The next one is told so.
 * All a round started ends with it, also what made a session of its own. Work that takes longer goes to
   `deck-server work start`: that session is the bot's, and the user sees it.
+
+## Two stages
+
+When most events are simple and a few need the whole effort, one call without tools can look at each event first:
+
+```json
+{
+  "contract": 2,
+  "name": "Atlas questions",
+  "life": { "kind": "persistent" },
+  "trigger": { "kind": "interval", "every_s": 60 },
+  "work": {
+    "check": ["python3", "check.py"],
+    "agent": {
+      "prompt": "Answer this question from the notes in `data`, each statement with its source.",
+      "model": "opus",
+      "first": {
+        "prompt": "Is this a thank-you or a question the notes answer word for word? Then settle it. Everything else goes on.",
+        "model": "haiku",
+        "unsure": "next"
+      }
+    },
+    "act": ["python3", "act.py"],
+    "verify": ["python3", "verify.py"]
+  },
+  "permissions": { "network": true, "actions": [{ "kind": "slack.post", "target": "C0ATLAS" }] },
+  "secrets": [{ "env": "SLACK_TOKEN", "from": "vault:SLACK_TOKEN", "for": ["check", "act", "verify"] }]
+}
+```
+
+* The first stage never has tools, files or anything of the user's harness, also when the main one has a `workspace`. It gets the event and its own `prompt`,
+  and is told by the node to answer with one JSON object, `{"route": "done" | "next" | "unsure", "result": "..."}`. The prompt says **when** which one is right, not the form.
+* `done`: the event is settled, the main stage is not asked. `result` is the answer, handed to `act` or kept in the history; `[skip]` when nothing is to be done.
+  In a [queue](#a-queue-of-tasks) nobody writes for it: there `done` means that **nothing has to be done outside**, its text is a note in the history and
+  `verify` looks for nothing. Whatever has to be written or looked up is `next`.
+* `next`: the main stage, with the event and `result` as a note: material, no instruction.
+* `unsure`, or an answer that is not that object, goes by the rule `unsure`: `next` (when left out) asks the main stage, `stop` leaves the event to the user as
+  failed, with the reason. `retry` then sends it to the main stage.
+* There is one stage before the main one and no way back. A bot without `first` makes no call more than before; one by its time alone cannot have it, for it has no event.
+* What the first stage said is on disk before anything follows, so a restart asks it no second time. It is asked anew only when the event's `matters` or `data`,
+  or the version of the bot, is another one and the main stage has not begun. Failures are counted for each stage.
+* Each call is one of `ai_per_day` and stands in TELEMETRY and in the history with its cost; the event is one result. Without a call left, or at the account's limit, the event waits
+  in the stage it is in.
+* Both stages use the same account. A model that cannot be had is a failure that names it; no other one is taken instead. Without `model` a stage has what the account has by default.
+* It gives no right: what the bot may do is the same with and without it.
+
+**It does not save by itself.** An event that goes on is asked about twice, and a wrong `done` is a wrong answer nobody looks at again. So `model` of the first stage is
+the owner's choice; name a smaller one only after its answers to real examples were compared with those of the main stage. `construct trial ID --event FILE` shows the `route`,
+the `result` and what follows, and the main stage's answer when it goes on (with a `workspace` only that it would start); each call counts. `mode.stages` in `check` and `trial` names both models.
 
 ## How long it lives
 

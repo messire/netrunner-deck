@@ -527,7 +527,7 @@ fn side(
         let target = e.target.clone();
         e.target = target.or_else(|| (own.len() == 1).then(|| own[0].target.clone()));
         keeps(engine, &p)?;
-        match engine.think(&p, &agent.prompt, agent.model.as_deref(), &e) {
+        match engine.think(&p, &agent.prompt, agent.model.as_deref(), &e, "") {
             Ok((text, cost)) => (Ok(text), cost, Vec::new()),
             Err(e) => (Err(e), Value::Null, Vec::new()),
         }

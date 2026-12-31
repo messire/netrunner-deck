@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::spec::Spec;
+use crate::spec::{AgentStep, Spec};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -26,6 +26,31 @@ pub struct Mode {
     /// What it cannot do without: `mcp/NAME`, `skill/NAME`, `tool/NAME`, `connector/NAME`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
+    /// The stages of the model in their order, when there is more than one.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub stages: Vec<StageOf>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StageOf {
+    /// `first` or `main`.
+    pub stage: String,
+    /// As the bot names it; `None`: what the account has by default.
+    #[serde(default)]
+    pub model: Option<String>,
+}
+
+/// None for a bot of one stage: its model is `work.agent.model`.
+fn stages(agent: &AgentStep) -> Vec<StageOf> {
+    let Some(first) = &agent.first else {
+        return Vec::new();
+    };
+    [("first", &first.model), ("main", &agent.model)]
+        .map(|(stage, model)| StageOf {
+            stage: stage.into(),
+            model: model.clone(),
+        })
+        .into()
 }
 
 pub fn mode(spec: &Spec) -> Mode {
@@ -34,6 +59,7 @@ pub fn mode(spec: &Spec) -> Mode {
             is: Is::Program,
             why: "Its programs do the work: no step of it asks a model.".into(),
             needs: Vec::new(),
+            stages: Vec::new(),
         };
     };
     if agent.workspace.is_none() {
@@ -41,6 +67,7 @@ pub fn mode(spec: &Spec) -> Mode {
             is: Is::Ask,
             why: "The model judges what the programs give it: one question, no tools, no files, nothing of the user's harness.".into(),
             needs: Vec::new(),
+            stages: stages(agent),
         };
     }
     let mut needs: Vec<String> = Vec::new();
@@ -70,7 +97,12 @@ session. `work.agent.harness` names only those it needs."
                 .into(),
         ),
     };
-    Mode { is, why, needs }
+    Mode {
+        is,
+        why,
+        needs,
+        stages: stages(agent),
+    }
 }
 
 #[cfg(test)]
@@ -107,6 +139,16 @@ mod tests {
             [Is::Program, Is::Ask, Is::Whole, Is::Limited]
         );
         assert!(rule.needs.is_empty() && text.needs.is_empty());
+        assert!(all.iter().all(|m| m.stages.is_empty()));
+        assert!(json!(text).get("stages").is_none());
+        let mut two = repo.clone();
+        two["first"] = json!({ "prompt": "Simple?", "model": "haiku" });
+        let two = of(json!({ "check": check, "agent": two }));
+        assert_eq!(two.is, Is::Whole);
+        assert_eq!(
+            json!(two)["stages"],
+            json!([{ "stage": "first", "model": "haiku" }, { "stage": "main", "model": null }])
+        );
         assert_eq!(whole.needs, ["command/fix", "connector/docs"]);
         assert_eq!(
             limited.needs,

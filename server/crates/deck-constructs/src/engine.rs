@@ -27,8 +27,9 @@ use crate::settings::Settings;
 use crate::spec::{Harness, LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
 use crate::wakes::{self, Idle, Seen};
-use crate::{backup, confirm, diff, hold, life, load, migrate, place, postmortem, queue};
-use crate::{compare, used};
+use crate::{
+    backup, compare, confirm, diff, first, hold, life, load, migrate, place, postmortem, queue, used,
+};
 
 /// A code for programs and a sentence for people.
 pub type Refusal = (&'static str, String);
@@ -503,7 +504,10 @@ impl Told {
 pub(crate) fn event_of(v: &Value, now: u64) -> Result<Event, String> {
     let mut v = v.clone();
     // Not the source's to write: `queue::event` reads what it says of its task.
-    v.as_object_mut().map(|o| o.remove("wish"));
+    if let Some(o) = v.as_object_mut() {
+        o.remove("wish");
+        o.remove("first");
+    }
     let e: Event = serde_json::from_value(v).map_err(|e| format!("not an event: {e}"))?;
     if e.key.is_empty() || e.key.len() > 500 {
         return Err("an event needs a key of 1 to 500 bytes".into());
@@ -525,6 +529,7 @@ pub(crate) fn event_of(v: &Value, now: u64) -> Result<Event, String> {
         error: None,
         due_ms: 0,
         wish: Default::default(),
+        first: None,
     })
 }
 
@@ -586,6 +591,12 @@ pub(crate) struct Pass {
     pub(crate) fare: Arc<Fare>,
     /// Since when it runs, for `over`.
     pub(crate) at_ms: u64,
+}
+
+impl Pass {
+    pub(crate) fn stops(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
 }
 
 impl Engine {
@@ -895,7 +906,7 @@ impl Engine {
     }
 
     /// Keeps a run in the bot's history, and in the ledger when it did something.
-    fn keep_run(&self, bot: &mut Bot, p: &Pass, mut run: RunRecord) {
+    pub(crate) fn keep_run(&self, bot: &mut Bot, p: &Pass, mut run: RunRecord) {
         run.run = p.who.run.clone();
         run.task = p.who.task.clone();
         if !run.empty() {
@@ -1166,7 +1177,7 @@ impl Engine {
     /// Notes with the bot's state what `over` tells of the run `p`, as far as
     /// it is known: whatever is saved from now on, a crash does not take it
     /// away. Not a look: there are too many, and they say nothing.
-    fn tells(&self, told: &mut ran::Told, p: &Pass) {
+    pub(crate) fn tells(&self, told: &mut ran::Told, p: &Pass) {
         let ran = p.fare.over(&p.who, p.at_ms, self.host.now_ms());
         if let Some(ran) = ran.filter(|r| !r.look) {
             told.runs.keep(ran);
@@ -1485,6 +1496,7 @@ impl Engine {
         started: u64,
     ) -> Result<String, AskError> {
         let id = &p.who.bot;
+        let mut two = false;
         // On disk before it starts: found there after a crash, it was cut.
         let (cut, held) = self
             .with(id, |l| {
@@ -1493,6 +1505,18 @@ impl Engine {
                     None => l.sessions.told(None),
                 };
                 let held = hold::begins(self, l, &p.who, started);
+                // With a stage before it both calls are told, whatever comes now.
+                two = task.is_some_and(|key| {
+                    let e = l.bot.event(key).filter(|e| e.first.is_some());
+                    e.map(|e| first::begins(e, true)).is_some()
+                });
+                if let Some(t) = task.and_then(|key| l.tasks.tasks.get_mut(key)) {
+                    t.ask_first = false;
+                }
+                if two {
+                    p.fare.asks();
+                    self.tells(&mut l.told, p);
+                }
                 let (mut why, again) = p.fare.why();
                 if held.answered {
                     why = Some(Why::Answer);
@@ -1542,7 +1566,9 @@ impl Engine {
         if let Some(cwd) = &held.cwd {
             (whole.also, whole.folder, whole.command) = (Some(whole.folder), cwd, None);
         }
-        p.fare.asks();
+        if !two {
+            p.fare.asks();
+        }
         self.host.work_in(&whole, &p.stop)
     }
 
@@ -1609,25 +1635,34 @@ impl Engine {
         let Some(mut whole) = whole_of(p, &on) else {
             return;
         };
+        let started = self.host.now_ms();
+        // Only after a crash: `finish`.
+        let known = self.ledger.last_words(&p.who);
+        let mut note = String::new();
+        if known.is_none() {
+            self.begins(p, task);
+            if let Some(key) = task {
+                match first::of_task(self, p, key, started) {
+                    Some(first::Go::Main(said)) => note = first::note(&said),
+                    _ => return,
+                }
+            }
+        }
         let (mut of_task, mut wants) = (String::new(), None);
+        let mut before = None;
         if let Some(key) = task {
             let event = self
                 .lock()
                 .get_mut(id)
                 .and_then(|l| l.bot.event(key).cloned());
             let Some(e) = event else { return };
-            of_task = queue::prompt(self, whole.prompt, &e, &p.who);
+            of_task = queue::prompt(self, whole.prompt, &e, &p.who) + &note;
             wants = confirm::of(&p.spec, &p.who, &e);
             whole.within = queue::NO_END;
+            before = Some(e);
         }
         if task.is_some() {
             whole.prompt = &of_task;
-        }
-        let started = self.host.now_ms();
-        // Only after a crash: `finish`.
-        let known = self.ledger.last_words(&p.who);
-        if known.is_none() {
-            self.begins(p, task);
         }
         let mut counted = None;
         let answer = known.map_or_else(
@@ -1637,18 +1672,24 @@ impl Engine {
             },
             |(text, of_it)| {
                 p.fare.asks();
+                let first = before.as_ref().and_then(|e| e.first.as_ref());
+                if first.is_some_and(|r| r.run == p.who.run) {
+                    p.fare.asks();
+                }
                 *cost.lock().unwrap_or_else(PoisonError::into_inner) = of_it;
                 Ok(text)
             },
         );
         // Refused before it did anything: that was no call.
         let refused = matches!(answer, Err(AskError::Later { .. }));
+        let taken = counted.is_some();
         let free = counted.filter(|_| refused && !worked.load(Ordering::Relaxed));
         // (Refused in the middle of its first answer it was asked all the same.)
         let answered =
             cost.lock().unwrap_or_else(PoisonError::into_inner)["out"].as_u64() > Some(0);
         let at_work = worked.load(Ordering::Relaxed) || answered;
-        if refused && !at_work {
+        // (Without a call left the session was not asked; the stage before it was.)
+        if refused && !at_work && taken {
             p.fare.not_asked();
         }
         let now = self.host.now_ms();
@@ -1669,7 +1710,7 @@ impl Engine {
                 l.used.note(p.who.version, session, ended, now);
             }
         };
-        if task.is_some() {
+        if let Some(key) = task {
             let ended = queue::Ended {
                 started,
                 now,
@@ -1684,6 +1725,8 @@ impl Engine {
                 if let Some(day) = &free {
                     l.bot.state.not_called(day);
                 }
+                // (The event may be gone after this.)
+                let owed = before.as_ref().and_then(|e| first::owed(&l.bot.history, e));
                 let (mut run, of_task) = queue::over(self, l, &p.who, said, ended);
                 out = of_task;
                 if let Some(one) = wants.filter(|_| out == Out::Said) {
@@ -1695,6 +1738,13 @@ impl Engine {
                 p.fare.ends(out);
                 self.tells(&mut l.told, p);
                 run.cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                first::add(&mut run, owed);
+                if let (Some(was), Some(e)) = (&before, l.bot.event(key)) {
+                    first::paid(e);
+                    if refused && !at_work {
+                        first::begins(e, first::begun(was));
+                    }
+                }
                 self.keep_run(&mut l.bot, p, run);
             });
             p.fare.ends(out);
@@ -1888,7 +1938,7 @@ impl Engine {
             ok: true,
             ..Default::default()
         };
-        let mut waits = None;
+        let (mut waits, mut seen) = (None, Vec::new());
         self.is_for(p, &keys);
         for key in keys {
             if p.stop.load(Ordering::Relaxed) {
@@ -1897,6 +1947,12 @@ impl Engine {
             }
             p.fare.event();
             let fate = self.event(p, &key, &mut run);
+            if let Some(l) = self.lock().get_mut(&p.who.bot) {
+                let e = l.bot.event(&key).cloned();
+                let owed = e.and_then(|e| first::owed(&l.bot.history, &e));
+                first::add(&mut run, owed);
+            }
+            seen.push(key.clone());
             match &fate {
                 // (`event` said by what.)
                 Fate::Through(_) => {}
@@ -1959,6 +2015,10 @@ impl Engine {
             let (why, until) = waits.unzip();
             l.bot.state.waiting = why;
             l.bot.state.rest_until_ms = until.unwrap_or(0);
+            let events = l.bot.state.events.iter_mut();
+            events
+                .filter(|e| seen.contains(&e.key))
+                .for_each(first::paid);
             self.tells(&mut l.told, p);
             if !run.notes.is_empty() || run.ai > 0 {
                 run.ms = now.saturating_sub(started);
@@ -2052,9 +2112,30 @@ impl Engine {
 
         if e.stage == Stage::New {
             if let Some(agent) = &p.spec.work.agent {
-                match self.think(p, &agent.prompt, agent.model.as_deref(), &e) {
-                    Ok((answer, cost)) => {
-                        run.ai += 1;
+                let begun = first::begun(&e);
+                // (What the first stage took is counted by `work`.)
+                let answer = match first::goes(self, p, &mut e) {
+                    Ok(first::Go::Done(text)) => Ok((text, 0, Value::Null)),
+                    Ok(first::Go::Stop(why)) => return Fate::Failed(why),
+                    Ok(first::Go::Main(said)) => {
+                        if e.first.is_some() && !begun {
+                            first::begins(&mut e, true);
+                            self.keep(p, &e);
+                        }
+                        self.think(
+                            p,
+                            &agent.prompt,
+                            agent.model.as_deref(),
+                            &e,
+                            &first::note(&said),
+                        )
+                        .map(|(text, cost)| (text, 1, cost))
+                    }
+                    Err(why) => Err(why),
+                };
+                match answer {
+                    Ok((answer, asked, cost)) => {
+                        run.ai += asked;
                         run.cost = ledger::add(&run.cost, &cost);
                         if answer.trim() == SKIP {
                             return Fate::Nothing("nothing to do".into());
@@ -2068,6 +2149,7 @@ impl Engine {
                     }
                     Err(AskError::Later { reason, until_ms }) => {
                         p.fare.ends(Out::Refused);
+                        first::begins(&mut e, begun);
                         let now = self.host.now_ms();
                         e.due_ms = until_ms.unwrap_or(0).max(now + 60_000);
                         e.error = Some(reason.clone());
@@ -2235,25 +2317,36 @@ impl Engine {
         }
     }
 
-    /// Asks Claude about one event, within the bot's calls of the day.
+    /// Asks Claude about one event, within the bot's calls of the day. `note`: what the stage before said of it.
     pub(crate) fn think(
         &self,
         p: &Pass,
         instruction: &str,
         model: Option<&str>,
         e: &Event,
+        note: &str,
+    ) -> Result<(String, Value), AskError> {
+        let prompt = prompt_of(instruction, e, &runs::random()) + note;
+        self.put(p, SYSTEM, &prompt, model)
+    }
+
+    /// One call without tools, within the bot's calls of the day.
+    pub(crate) fn put(
+        &self,
+        p: &Pass,
+        system: &str,
+        prompt: &str,
+        model: Option<&str>,
     ) -> Result<(String, Value), AskError> {
         let day = self.count(p)?;
-        let mark = runs::random();
         let asker = Asker {
             run: &p.who,
             checks: !p.trial,
         };
-        let prompt = prompt_of(instruction, e, &mark);
         p.fare.asks();
         let (answer, cost) = self
             .host
-            .ask_for(&asker, SYSTEM, &prompt, model, &p.stop)
+            .ask_for(&asker, system, prompt, model, &p.stop)
             .map_err(|e| {
                 if matches!(e, AskError::Later { .. }) {
                     p.fare.not_asked();
@@ -2405,7 +2498,7 @@ impl Engine {
                 t.result = Some(format!("{found}\n{said}"));
             }
             // What feeds a queue is a program like any other: that is tried.
-            if w.check.is_none() {
+            if w.check.is_none() && !(first::has(&p.spec) && sample.is_some()) {
                 return Ok(t);
             }
         }
@@ -2473,22 +2566,34 @@ impl Engine {
                 e.target.as_deref().unwrap_or("")
             ));
         }
-        if let Some(a) = w.agent.as_ref().filter(|a| a.workspace.is_none()) {
+        if let Some(a) = &w.agent {
             let time = Event {
                 key: "trial".into(),
                 ..event_of(&json!({ "key": "trial" }), 0)?
             };
-            let e = events.first().or(w.check.is_none().then_some(&time));
-            if let Some(e) = e {
-                t.result = Some(
-                    self.think(p, &a.prompt, a.model.as_deref(), e)
-                        .map_err(|e| match e {
-                            AskError::Later { reason, .. } | AskError::Failed(reason) => {
-                                format!("Claude: {reason}")
-                            }
-                        })?
-                        .0,
-                );
+            let alone = w.check.is_none() && a.workspace.is_none();
+            let said = |e| match e {
+                AskError::Later { reason, .. } | AskError::Failed(reason) => {
+                    format!("Claude: {reason}")
+                }
+            };
+            if let Some(e) = events.first().or(alone.then_some(&time)) {
+                let (shown, go) = first::tried(self, p, e).map_err(said)?.unzip();
+                t.first = shown;
+                let go = go.unwrap_or(first::Go::Main(String::new()));
+                match go {
+                    first::Go::Done(text) | first::Go::Stop(text) => {
+                        // What a session was looked at for stays the result.
+                        t.result.get_or_insert(text);
+                    }
+                    first::Go::Main(note) if a.workspace.is_none() => {
+                        let model = a.model.as_deref();
+                        let main = self.think(p, &a.prompt, model, e, &first::note(&note));
+                        t.result = Some(main.map_err(said)?.0);
+                    }
+                    // A trial starts no session.
+                    first::Go::Main(_) => {}
+                }
             }
         }
         t.events = events
@@ -3220,7 +3325,7 @@ or give this one a name of its own when it is another duty",
             (spec.queue.is_some(), "queue"),
             (confirm::does(spec), "confirm"),
             (agent.is_some_and(|a| a.harness.is_some()), "harness"),
-            (agent.is_some_and(|a| a.first.is_some()), "first"),
+            (first::has(spec), "first"),
         ] {
             if needs && !FEATURES.contains(&feature) {
                 out.push(format!("this node does not do `{feature}` yet"));

@@ -25,6 +25,7 @@ pub const FEATURES: &[&str] = &[
     "diff",
     "confirm",
     "advice",
+    "first",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
@@ -526,6 +527,16 @@ impl Spec {
                     return Err("work.agent.connectors need work.agent.workspace".into());
                 }
                 _ => {}
+            }
+        }
+        if let Some(f) = w.agent.as_ref().and_then(|a| a.first.as_ref()) {
+            if f.prompt.trim().is_empty() || f.prompt.len() > MAX_TEXT {
+                return Err("work.agent.first.prompt must be 1 to 16384 bytes".into());
+            }
+            let by_time =
+                w.check.is_none() && self.queue.is_none() && self.trigger != Trigger::Event;
+            if by_time {
+                return Err("work.agent.first looks at an event: a bot by its time alone has none (it needs check, queue or the trigger event)".into());
             }
         }
         match &self.trigger {

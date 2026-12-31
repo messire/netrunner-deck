@@ -12,6 +12,7 @@ pub mod compare;
 pub mod confirm;
 pub mod diff;
 pub mod engine;
+pub mod first;
 pub mod heavy;
 pub mod hold;
 pub mod ledger;

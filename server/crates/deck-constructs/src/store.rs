@@ -111,6 +111,9 @@ pub struct Event {
     /// Of a bot with a queue: what it says about its task.
     #[serde(default, skip_serializing_if = "crate::queue::Wish::is_empty")]
     pub wish: crate::queue::Wish,
+    /// What the stage before the main one said of it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<crate::first::Route>,
 }
 
 fn new_stage() -> Stage {
@@ -187,6 +190,9 @@ pub struct Trial {
     pub mode: Option<crate::mode::Mode>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<crate::wakes::Idle>,
+    /// What the first stage said of the event it was tried with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first: Option<crate::first::Shown>,
     #[serde(default)]
     pub at_ms: u64,
 }
