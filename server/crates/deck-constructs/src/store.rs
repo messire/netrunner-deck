@@ -180,6 +180,11 @@ pub struct Trial {
     pub events: Vec<Value>,
     #[serde(default)]
     pub result: Option<String>,
+    /// Why this version would run, and what a second look at its source found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wakes: Option<crate::wakes::Wakes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<crate::wakes::Idle>,
     #[serde(default)]
     pub at_ms: u64,
 }

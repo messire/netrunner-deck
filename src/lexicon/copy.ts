@@ -988,6 +988,17 @@ export function buildWording(t: Terms) {
       restoreHint: "It comes back stopped. Its rights and its trial are checked again.",
     },
 
+    /** What sets a bot to work and what a quiet day costs (#222), in its details. */
+    wakes: {
+      why: "SET TO WORK BY", idle: "WHILE NOTHING CHANGES", trial: "SEEN IN ITS TRIAL",
+      calls: (n: number) => (n ? `up to ${n} AI ${n === 1 ? "call" : "calls"} a day` : "no AI calls"),
+      unsure: "not certain: see what its trial saw",
+      same: "a second look found nothing new",
+      again: (n: number, keys: string) => `a second look found ${n} to work on again: ${keys}`,
+      notCompared: (why: string) => `the second look could not be compared${tail(why)}`,
+      version: (v: number) => `version ${v}`,
+    },
+
     /** Decisions over every node (#121). */
     decide: {
       kinds: { call: "WANTS TO RUN", question: "ASKS YOU", limit: "TAKES LONG", rights: "WANTS MORE RIGHTS", writes: "NEEDS YOUR LOOK", chat: "ASKS YOU" } as Record<"call" | "question" | "limit" | "rights" | "writes" | "chat", string>,

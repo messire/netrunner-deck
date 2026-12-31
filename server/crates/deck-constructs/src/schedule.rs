@@ -150,6 +150,17 @@ pub fn next_ms(trigger: &Trigger, now_ms: u64) -> Option<u64> {
     }
 }
 
+/// So often a day `trigger` starts it at most; a cron line: on a day it runs.
+pub fn rounds_a_day(trigger: &Trigger) -> u32 {
+    match trigger {
+        Trigger::Interval { every_s } => (86400 / every_s.max(&1)).max(1) as u32,
+        Trigger::Cron { cron, .. } => {
+            Cron::parse(cron).map_or(0, |c| c.minute.count_ones() * c.hour.count_ones())
+        }
+        Trigger::Live | Trigger::Event => 0,
+    }
+}
+
 /// The node's own zone by name, when it has one.
 pub fn local_zone() -> Option<String> {
     TimeZone::system().iana_name().map(str::to_string)

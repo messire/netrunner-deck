@@ -1,6 +1,6 @@
 import { For, Show, createEffect, createMemo, createResource, createSignal, on, onCleanup, type JSX } from "solid-js";
 import { constructCall } from "../constructStore";
-import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind, type VersionDiff } from "../constructs";
+import { dateOf, does, lastOf, lifeOf, linesOf, periodOf, plain, slotsOf, span, taskOver, tasksSorted, wakesOf, type BotTask, type ConstructDetails, type ConstructNode, type ConstructRun, type LedgerPage, type LedgerRecord, type LedgerSearch, type Placed, type Postmortem, type RecordKind, type VersionDiff } from "../constructs";
 import type { Decision } from "../decisions";
 import BotDiff from "./BotDiff";
 import { kept } from "../kept";
@@ -83,6 +83,13 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
             <Fact k={w().nextStep} v={b().next} />
             <Show when={b().queue}>{(q) => <Fact k={lexicon.entities.task.many} v={slotsOf(q())} />}</Show>
             <Fact k={w().when} v={periodOf(b().trigger)} />
+            <Show when={seen() && wakesOf(seen()!.d)}>{(x) => (
+              <>
+                <Fact k={wording.wakes.why} v={x().why} />
+                <Fact k={wording.wakes.idle} v={x().calls} />
+                <Fact k={wording.wakes.trial} v={x().trial} />
+              </>
+            )}</Show>
             <Fact k={w().next} v={time(b().next_ms)} />
             <Fact k={w().lastGood} v={b().last_ok_ms === null ? "—" : `${time(b().last_ok_ms)} · ${span(p.now + p.x.node.skew - b().last_ok_ms!)}`} />
             <Fact k={w().calls} v={w().callsOf(b().ai_today, b().ai_per_day, b().ai_total)} />

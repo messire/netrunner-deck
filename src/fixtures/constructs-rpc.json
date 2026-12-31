@@ -243,6 +243,11 @@
       "result": "looked",
       "at_ms": 1800000000000
     },
+    "wakes": {
+      "by": "event",
+      "idle_calls_per_day": 0,
+      "why": "It works on the events it is handed; only an event with a new key asks the model."
+    },
     "tested": true,
     "leaving": null,
     "arriving": false,
