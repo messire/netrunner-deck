@@ -1488,6 +1488,29 @@ fn the_users_own_guards_are_given_up_by_the_user_alone() {
     n.settle(&id);
     assert_eq!(n.get(&id)["version"], v);
     assert_eq!(asks(update(with_harness(&n.dir, &[]))), json!([]));
+    // That yes was about this folder only.
+    let other = n.dir.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    let own = asks(update(with_harness(&other, &[])));
+    let last = own.as_array().unwrap().last().unwrap();
+    assert!(
+        last["wants"].as_array().unwrap().contains(&line[0]),
+        "{own}"
+    );
+}
+
+#[test]
+fn guards_that_come_after_the_first_profile_are_asked_about_too() {
+    let n = node();
+    let id = n.made(with_harness(&n.dir, &["Read"]));
+    n.call("approve", json!({ "id": id, "version": 1 }));
+    n.settle(&id);
+    n.host.guards.store(true, Ordering::Relaxed);
+    let v = n.call(
+        "update",
+        json!({ "id": id, "revision": n.get(&id)["revision"], "spec": with_harness(&n.dir, &[]) }),
+    );
+    assert_eq!(v["asks"][0]["wants"], json!([crate::profile::NO_HOOKS]));
 }
 
 #[test]

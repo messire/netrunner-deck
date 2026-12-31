@@ -27,6 +27,8 @@ fn thinks(system: &str, prompt: &str, model: Option<&str>) -> Result<String, Ask
         () if has("quiet") => ("done", "[skip]"),
         () if has("odd") => ("unsure", "two topics in one"),
         () if has("wrong") => return Ok("Sure, that is a simple one!".into()),
+        () if has("empty") => return Ok(" \n".into()),
+        () if has("long") => return Ok("x".repeat(DATA_MAX + 1)),
         () => ("next", "it is about the build"),
     };
     Ok(json!({ "route": route, "result": result }).to_string())
@@ -176,9 +178,10 @@ fn a_task_is_settled_without_a_session_or_gets_one() {
     assert_eq!(task(&n, &id, "complex")["result"], "did it");
     given(&n, &id, "quiet");
     assert_eq!(models(&n), ["haiku"]);
+    // What the first stage settles is no work done.
     assert_eq!(
         told(&n),
-        [(Out::Said, 1), (Out::Said, 2), (Out::Nothing, 1)]
+        [(Out::Nothing, 1), (Out::Said, 2), (Out::Nothing, 1)]
     );
     let runs = history(&n, &id);
     let is: Vec<_> = runs.iter().map(|r| (r.ai, r.cost.clone())).collect();
@@ -188,8 +191,25 @@ fn a_task_is_settled_without_a_session_or_gets_one() {
 }
 
 #[test]
+fn a_bot_for_one_job_does_not_end_with_what_the_first_stage_settles() {
+    let n = node();
+    ready(&n);
+    let mut s = sessions(&n, "next");
+    s["life"] = json!({ "kind": "once" });
+    let id = queue_started(&n, s);
+    given(&n, &id, "simple");
+    (0..5).for_each(|_| n.after(60, &id));
+    assert_eq!(models(&n), ["haiku"]);
+    assert_eq!(n.get(&id)["life"]["ending"], Value::Null);
+    given(&n, &id, "complex");
+    assert_eq!(models(&n), BOTH);
+    n.after(60, &id);
+    n.until(&id, |v| v["life"]["ending"] == "confirmed");
+}
+
+#[test]
 fn what_it_cannot_tell_goes_by_the_rule() {
-    for kind in ["odd", "wrong"] {
+    for kind in ["odd", "wrong", "empty", "long"] {
         // On to the main stage.
         let n = node();
         let id = asks(&n, "next");
@@ -211,10 +231,11 @@ fn what_it_cannot_tell_goes_by_the_rule() {
             (&json!(1), &json!("failed"))
         );
         let why = v["events"][0]["error"].as_str().unwrap();
-        let of = if kind == "odd" {
-            "two topics in one"
-        } else {
-            "Sure, that is a simple one!"
+        let of = match kind {
+            "odd" => "two topics in one",
+            "wrong" => "Sure, that is a simple one!",
+            "long" => "too long",
+            _ => "cannot be used",
         };
         assert!(why.contains("could not tell") && why.contains(of), "{why}");
         // Taken up again it goes to the main stage.

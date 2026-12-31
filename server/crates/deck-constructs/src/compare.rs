@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::advise::{advise, same_server, Advice, Facts, From, INSTRUCTIONS};
+use crate::advise::{advise, same_server, Advice, Facts, From};
 use crate::engine::{
     event_of, internal, invalid, missing, prompt_of, text, whole_of, Answer, AskError, Engine,
     Live, Pass, Refusal, Whole, SKIP,
@@ -747,7 +747,11 @@ fn begin(engine: &Arc<Engine>, id: &str, plan: &Plan, pair: Pair) -> Result<(), 
             of: plan.examples.len(),
             ..Default::default()
         });
-        live.compare.save().map_err(internal)?;
+        if let Err(why) = live.compare.save() {
+            // Nobody works on it: the next one may.
+            live.compare.last = None;
+            return Err(internal(why));
+        }
     }
     engine.touched();
     let (engine, id, examples) = (engine.clone(), id.to_string(), plan.examples.clone());
@@ -797,14 +801,12 @@ fn advice(engine: &Engine, id: &str) -> Result<Advice, Refusal> {
         used: l.used.clone(),
         history: l.bot.history.iter().cloned().collect(),
         instructions: Vec::new(),
+        beyond: Vec::new(),
         now_ms: engine.host.now_ms(),
     })?;
     if let Some((_, folder)) = facts.spec.whole() {
-        let size = |p: &str| {
-            let of = std::fs::metadata(std::path::Path::new(folder).join(p)).ok()?;
-            of.is_file().then(|| (p.to_string(), of.len()))
-        };
-        facts.instructions = INSTRUCTIONS.into_iter().filter_map(size).collect();
+        let found = crate::rules::found(std::path::Path::new(folder));
+        (facts.instructions, facts.beyond) = (found.inside, found.outside);
     }
     Ok(advise(&facts))
 }

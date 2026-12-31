@@ -325,6 +325,46 @@ fn what_the_user_forbids_stays_forbidden() {
 }
 
 #[test]
+fn what_is_switched_off_there_is_not_given_to_a_bot() {
+    let d = Dir::new();
+    let app = d.0.join("app");
+    d.write("app/x", "");
+    let read = |text: &str| {
+        d.write("home/settings.json", text);
+        theirs(
+            &settings_files(&d.0.join("home"), std::slice::from_ref(&app)),
+            &app,
+        )
+    };
+    let off = read(r#"{ "permissions": { "disableBypassPermissionsMode": "disable" } }"#);
+    assert!(off.unwrap_err().contains("switches off bypassPermissions"));
+
+    let have = |id: &str| Have {
+        id: id.into(),
+        ..Default::default()
+    };
+    let found = [
+        have("mcp/docs"),
+        have("project:acme/mcp/wiki"),
+        have("skill/look"),
+    ];
+    let slack = ["claude.ai Slack".to_string()];
+    let t = read(r#"{ "disabledMcpjsonServers": ["wiki", "other"], "deniedMcpServers": [{ "serverName": "claude.ai Slack" }] }"#).unwrap();
+    let why = t.forbids(&found, &slack).join("\n");
+    assert!(
+        why.contains("mcp/wiki") && why.contains("mcp/claude.ai Slack"),
+        "{why}"
+    );
+    assert!(!why.contains("docs") && !why.contains("other"), "{why}");
+    assert!(t.forbids(&found[..1], &[]).is_empty());
+
+    let t =
+        read(r#"{ "deniedMcpServers": [{ "serverUrl": "https://*.example.com/*" }] }"#).unwrap();
+    assert!(t.forbids(&found, &[])[0].contains("cannot be told"));
+    assert!(t.forbids(&found[2..], &[]).is_empty());
+}
+
+#[test]
 fn without_a_profile_the_start_is_what_it_always_was() {
     let start = Start {
         mode: "bypassPermissions",

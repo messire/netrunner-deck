@@ -796,8 +796,14 @@ fn settle(
         (b.meta.made_by, b.meta.parent) = (None, None);
         b.state.tested.clear();
         b.state.asks.clear();
+        b.state.no_hooks.clear();
         for v in b.versions() {
-            let mut asks = b.spec_of(v)?.rights(&b.files(v));
+            let spec = b.spec_of(v)?;
+            let mut asks = spec.rights(&b.files(v));
+            // Whether there are any on this node is not looked up here.
+            if spec.whole().is_some_and(|(a, _)| a.harness.is_some()) {
+                asks.push(crate::profile::NO_HOOKS.into());
+            }
             if asks.is_empty() {
                 asks.push("to run at all: it came from another node's copy".into());
             }

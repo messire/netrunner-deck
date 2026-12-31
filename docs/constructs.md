@@ -398,9 +398,9 @@ the bot names what it needs and gets that (contract 2):
 * `instructions`: files of the bot or, when it has none of that name, of the workspace; together 64 KB. They are given in full; `@` lines in them are not followed.
 * `connectors` stays as it is and is allowed besides. A server of the node may stand there too.
 * **What stays**: Deck's own instructions, ICE, the prompt with goal, accept and effects, and what the user's and the project's settings forbid (`deny`, and `ask` too, as nobody is
-  there to answer). Settings that cannot be read stop the start.
-* **What does not run**: the user's and the project's own hooks. When one looks at calls before they are made (`PreToolUse`), the user is asked once whether the bot may
-  go without it. `env`, `apiKeyHelper`, `sandbox` and plugins of these settings are not taken over either; the trial names them.
+  there to answer). A server they switch off is refused by name, and settings that forbid `bypassPermissions`, or that cannot be read, stop the start.
+* **What does not run**: the user's and the project's own hooks. When one looks at calls before they are made (`PreToolUse`), the user is asked once for each workspace
+  whether the bot may go without it. `env`, `apiKeyHelper`, `sandbox` and plugins of these settings are not taken over either; the trial names them.
 * **What is asked**: a first harness or a narrower one asks for nothing. A wider one asks for each thing that is new, and leaving it out again for all the user has.
 
 **The start is refused, with the name**, when something asked for is not there or cannot connect, when a server, plugin, tool, Skill or agent is there that nobody asked for, when

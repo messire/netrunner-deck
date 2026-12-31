@@ -29,6 +29,7 @@ pub mod ran;
 pub mod relay;
 pub mod release;
 mod room;
+mod rules;
 pub mod run;
 pub mod runs;
 pub mod said;

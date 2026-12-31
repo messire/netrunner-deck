@@ -75,6 +75,10 @@ pub fn make(data: &Path, of: &For, node: &Node) -> Result<Limited, String> {
     let mut theirs = profile::theirs(&files, folder)?;
     let found = profile::resolve(of.harness, of.connectors, node.scopes, node.look);
     let found = found.map_err(|lacks| lacks.join("; "))?;
+    let off = theirs.forbids(&found, of.connectors);
+    if !off.is_empty() {
+        return Err(off.join("; "));
+    }
     let (text, texts) = profile::instructions(of.harness, of.package, of.workspace)?;
     let servers = if profile::asks_account(of.connectors) {
         let global = std::fs::read(node.global).unwrap_or_default();

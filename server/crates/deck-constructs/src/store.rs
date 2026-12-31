@@ -232,6 +232,9 @@ pub struct State {
     pub tested: Vec<u32>,
     /// A version that wants more than the running one, until the user says yes.
     pub asks: BTreeMap<u32, Vec<String>>,
+    /// Folders in which the user lets it run without their PreToolUse hooks.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub no_hooks: Vec<String>,
     /// It came back from a copy (`backup`): what it takes from its source now
     /// may have been written since that copy was made, so it is looked up first.
     #[serde(skip_serializing_if = "std::ops::Not::not")]

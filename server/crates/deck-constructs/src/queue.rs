@@ -1200,7 +1200,9 @@ pub(crate) fn over(
         Ok(said) => {
             run.events = 1;
             let empty = said.end == End::Skip;
-            let text = if empty { "nothing to do" } else { &said.text };
+            // The first stage says what it settled, though no work was done.
+            let none = empty && matches!(said.text.trim(), "" | crate::engine::SKIP);
+            let text = if none { "nothing to do" } else { &said.text };
             run.notes.push(format!("{key}: {}", cut(text, 2000)));
             life::said(live, who, &said.end, now);
             let open = asks(live, &key);

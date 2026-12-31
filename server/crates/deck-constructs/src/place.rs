@@ -35,6 +35,7 @@ fn why_not(node: &Value, spec: &Spec) -> Vec<String> {
             spec.whole().is_some_and(|(a, _)| a.harness.is_some()),
             "harness",
         ),
+        (crate::first::has(spec), "first"),
     ] {
         if needs && FEATURES.contains(&feature) && !named("features", feature) {
             out.push(format!("its deck-server does not do `{feature}` yet"));

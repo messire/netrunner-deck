@@ -24,9 +24,7 @@ const RARE: u32 = 10;
 const COMMON: [&str; 8] = [
     "Agent", "Bash", "Edit", "Glob", "Grep", "Read", "WebFetch", "Write",
 ];
-/// The files of the workspace that Claude Code reads by itself, and how much
-/// of them a profile takes.
-pub(crate) const INSTRUCTIONS: [&str; 2] = ["CLAUDE.md", ".claude/CLAUDE.md"];
+/// So much of instructions a profile takes.
 const INSTRUCTIONS_MAX: u64 = 64 * 1024;
 
 pub struct Facts {
@@ -37,8 +35,10 @@ pub struct Facts {
     pub before: bool,
     pub used: used::State,
     pub history: Vec<RunRecord>,
-    /// Those of [`INSTRUCTIONS`] that are there, with their size.
+    /// What a session reads by itself in its workspace, with the size.
     pub instructions: Vec<(String, u64)>,
+    /// And of the project's from above or beside the workspace.
+    pub beyond: Vec<String>,
     pub now_ms: u64,
 }
 
@@ -189,6 +189,12 @@ fn profile(f: &Facts, out: &mut Advice) {
                 list(quiet)
             ));
         }
+        if runs < RUNS {
+            out.gaps.push(format!(
+                "what it uses of its harness: {runs} of {RUNS} sessions of version {} are known",
+                f.version
+            ));
+        }
         return;
     }
     if runs < RUNS || days < DAYS {
@@ -223,6 +229,10 @@ fn profile(f: &Facts, out: &mut Advice) {
                 out.gaps.push(format!(
                     "{name} belongs to a plugin, and a harness of its own cannot name it: without it the bot would not work"
                 ));
+            }
+            // Claude Code's own: it comes with the tool.
+            Some(("agent", own)) if crate::profile::OWN_AGENTS.contains(&own) => {
+                tools.insert("Agent".into());
             }
             Some((kind, _)) => {
                 match kind {
@@ -264,7 +274,7 @@ fn profile(f: &Facts, out: &mut Advice) {
         or_none(list(&needs))
     ));
     out.changes.push(format!(
-        "instructions it is given: {} (now: also the user's own, rules and memory)",
+        "instructions it is given: {} (now: also the user's own and memory)",
         or_none(list(&harness.instructions))
     ));
     if connectors != agent.connectors {
@@ -287,6 +297,13 @@ fn profile(f: &Facts, out: &mut Advice) {
         );
     }
 
+    if !f.beyond.is_empty() {
+        out.risks.push(format!(
+            "it reads these too now, and the draft cannot name them, because they are not in its workspace: {}. What of them it has \
+to keep to goes into its prompt or a file of the workspace first",
+            list(&f.beyond)
+        ));
+    }
     let rare: Vec<String> = (u.names.iter())
         .filter(|(_, n)| n.runs.saturating_mul(RARE) <= runs)
         .map(|(name, n)| format!("{name} ({} of {runs})", n.runs))
@@ -319,7 +336,7 @@ fn profile(f: &Facts, out: &mut Advice) {
         );
     }
     out.risks.push(
-        "the user's own CLAUDE.md, rules, memory and hooks are not there any more: what the bot needs of them has to go into its prompt"
+        "the user's own CLAUDE.md, rules and memory are not there any more, nor the hooks of the user and the project: what the bot needs of them has to go into its prompt"
             .into(),
     );
     if f.before {
@@ -407,6 +424,7 @@ mod tests {
             },
             history: Vec::new(),
             instructions: vec![("CLAUDE.md".into(), 100)],
+            beyond: vec!["/srv/acme/CLAUDE.md".into()],
             now_ms: NOW,
         }
     }
@@ -443,6 +461,18 @@ mod tests {
         assert!(a.basis[0].contains("40 sessions of version 3 in 12 days"));
         let not_seen = a.risks.iter().find(|r| r.contains("Bash")).unwrap();
         assert!(not_seen.contains("does not show that it never needs them"));
+        let beyond = |r: &&String| r.contains("/srv/acme/CLAUDE.md");
+        assert!(a.risks.iter().any(|r| beyond(&r)));
+    }
+
+    #[test]
+    fn claude_code_s_own_agents_come_with_the_tool_and_are_no_need() {
+        let used = [("Read", 40), ("agent/Explore", 9), ("agent/helper", 9)];
+        let a = advise(&facts(json!({}), &used, 40, 12));
+        let h = a.draft.unwrap().work.agent.unwrap().harness.unwrap();
+        assert!(h.tools.unwrap().contains(&"Agent".to_string()));
+        assert!(h.needs.contains(&"agent/helper".to_string()));
+        assert!(!h.needs.iter().any(|n| n.contains("Explore")));
     }
 
     #[test]

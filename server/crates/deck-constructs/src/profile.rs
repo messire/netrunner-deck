@@ -27,7 +27,7 @@ pub const PARTIAL: &str = "--include-partial-messages";
 /// All files of `instructions` together.
 const TEXT_MAX: u64 = 64 * 1024;
 /// Claude Code's own agents: one of the user's may bear the same name.
-const OWN_AGENTS: [&str; 8] = [
+pub(crate) const OWN_AGENTS: [&str; 8] = [
     "general-purpose",
     "Explore",
     "Plan",
@@ -346,6 +346,10 @@ pub struct Theirs {
     pub hooks_off: Vec<String>,
     /// Set there and not taken over, by name.
     pub left: Vec<String>,
+    /// Servers they switch off, by name.
+    pub servers_off: Vec<String>,
+    /// Servers they switch off by command or address, in this file.
+    pub servers_by: Option<String>,
 }
 
 /// One settings file, and the folder a rule like `Read(/docs/**)` starts at.
@@ -428,6 +432,24 @@ pub fn theirs(files: &[File], folder: &Path) -> Result<Theirs, String> {
         if !all.is_object() {
             return Err(fail("not an object".into()));
         }
+        // A run with a harness of its own works in that mode or not at all.
+        if all["permissions"]["disableBypassPermissionsMode"] == "disable" {
+            return Err(fail(
+                "it switches off bypassPermissions, and a bot with a harness of its own works in that mode only".into(),
+            ));
+        }
+        let off = all["disabledMcpjsonServers"]
+            .as_array()
+            .into_iter()
+            .flatten();
+        let off = off.filter_map(Value::as_str).map(str::to_string);
+        out.servers_off.extend(off);
+        for one in all["deniedMcpServers"].as_array().into_iter().flatten() {
+            match one["serverName"].as_str() {
+                Some(name) => out.servers_off.push(name.into()),
+                None => out.servers_by = Some(path.display().to_string()),
+            }
+        }
         for list in ["deny", "ask"] {
             let rules = &all["permissions"][list];
             if rules.is_null() {
@@ -475,6 +497,26 @@ impl Theirs {
     /// Calls the user's own guards would have looked at.
     pub fn guards(&self) -> bool {
         self.hooks_off.iter().any(|e| e == "PreToolUse")
+    }
+
+    /// What the run would have though the user or the project switched it off.
+    pub fn forbids(&self, found: &[Have], connectors: &[String]) -> Vec<String> {
+        let of = |h: &Have| h.id.rsplit_once("mcp/").map(|(_, n)| n.to_string());
+        let mut names: Vec<String> = found.iter().filter_map(of).collect();
+        names.extend(connectors.iter().cloned());
+        names.sort_unstable();
+        names.dedup();
+        let off = names.iter().filter(|n| self.servers_off.contains(n));
+        let mut out: Vec<String> = off
+            .map(|n| format!("mcp/{n}: the settings there switch it off"))
+            .collect();
+        if let (Some(file), false) = (&self.servers_by, names.is_empty()) {
+            out.push(format!(
+                "{file} forbids servers by command or address, and whether {} is one of them cannot be told",
+                names.join(", ")
+            ));
+        }
+        out
     }
 }
 

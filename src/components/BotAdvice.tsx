@@ -51,7 +51,7 @@ export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boo
     const read = a()!;
     // An event raises the revision too: what counts is that the advice is still the one that was read.
     const now = (await call("advise")) as Advice;
-    if (now.id !== read.id || !now.draft) throw new Error(w().changed);
+    if (now.id !== read.id || !now.draft || !mayApply(now.comparison)) throw new Error(w().changed);
     if (!(await p.onAct("update", { revision: now.from.revision, spec: now.draft }))) return;
     const d = (await call("get")) as ConstructDetails;
     setBefore(now.from.version);

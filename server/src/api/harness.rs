@@ -335,8 +335,14 @@ pub(crate) fn lacks(spec: &Spec) -> Vec<String> {
     let place = Place::of(folder);
     let look = |id: &str| place.look(id);
     let found = profile::resolve(harness, &a.connectors, &place.scopes, &look);
-    let mut out = found.err().unwrap_or_default();
-    out.extend(place.theirs(&[folder]).err());
+    let (found, mut out) = match found {
+        Ok(found) => (found, Vec::new()),
+        Err(lacks) => (Vec::new(), lacks),
+    };
+    match place.theirs(&[folder]) {
+        Ok(theirs) => out.extend(theirs.forbids(&found, &a.connectors)),
+        Err(why) => out.push(why),
+    }
     out
 }
 

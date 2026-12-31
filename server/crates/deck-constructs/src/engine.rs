@@ -39,7 +39,7 @@ pub(crate) type Answer = Result<Value, Refusal>;
 /// Runs at the same moment (listeners are not counted).
 const PASSES: usize = 8;
 /// What a source or Claude may hand on at once.
-const DATA_MAX: usize = 200 * 1024;
+pub(crate) const DATA_MAX: usize = 200 * 1024;
 pub(crate) const NEVER: u64 = u64::MAX;
 /// How long a listener has to hold until its earlier failures are forgotten.
 const STEADY_MS: u64 = 60_000;
@@ -2357,7 +2357,11 @@ impl Engine {
         note: &str,
     ) -> Result<(String, Value), AskError> {
         let prompt = prompt_of(instruction, e, &runs::random()) + note;
-        self.put(p, SYSTEM, &prompt, model)
+        let (answer, cost) = self.put(p, SYSTEM, &prompt, model)?;
+        if answer.trim().is_empty() || answer.len() > DATA_MAX {
+            return Err(AskError::Failed("no usable answer".into()));
+        }
+        Ok((answer, cost))
     }
 
     /// One call without tools, within the bot's calls of the day.
@@ -2374,8 +2378,7 @@ impl Engine {
             checks: !p.trial,
         };
         p.fare.asks();
-        let (answer, cost) = self
-            .host
+        self.host
             .ask_for(&asker, system, prompt, model, &p.stop)
             .map_err(|e| {
                 if matches!(e, AskError::Later { .. }) {
@@ -2383,11 +2386,7 @@ impl Engine {
                     let _ = self.with(&p.who.bot, |l| l.bot.state.not_called(&day));
                 }
                 said::taken_error(e, &self.known_secrets())
-            })?;
-        if answer.trim().is_empty() || answer.len() > DATA_MAX {
-            return Err(AskError::Failed("no usable answer".into()));
-        }
-        Ok((answer, cost))
+            })
     }
 
     /// Tries a version without writing anything outside: the check with its
@@ -3040,11 +3039,13 @@ impl Engine {
                     .get("version")
                     .and_then(Value::as_u64)
                     .ok_or_else(|| invalid("version is required"))? as u32;
-                live.bot
-                    .state
-                    .asks
-                    .remove(&v)
-                    .ok_or(("not_found", format!("version {v} asks for nothing")))?;
+                let asks = live.bot.state.asks.remove(&v);
+                let asks = asks.ok_or(("not_found", format!("version {v} asks for nothing")))?;
+                if asks.iter().any(|a| a == profile::NO_HOOKS) {
+                    let spec = live.bot.spec_of(v).map_err(internal)?;
+                    let folder = spec.whole().map(|(_, dir)| dir.to_string());
+                    live.bot.state.no_hooks.extend(folder);
+                }
                 if live.bot.state.tested.contains(&v) && v > live.bot.meta.version {
                     switch(&mut live.bot, v, now)?;
                     live.restart_listener();
@@ -3138,12 +3139,10 @@ impl Engine {
                 }
             }
         }
-        // Agreed to once, with the first profile; open there, open here.
-        let open = live.bot.state.asks.get(&old);
-        let open = open.is_some_and(|a| a.iter().any(|a| a == profile::NO_HOOKS));
-        let had = live.bot.spec.whole();
-        let had = had.is_some_and(|(a, _)| a.harness.is_some());
-        if (open || !had) && self.without_guards(&spec) {
+        // Agreed to for a folder; hooks that came later were in no yes.
+        let folder = spec.whole().map(|(_, dir)| dir);
+        let agreed = folder.is_some_and(|f| live.bot.state.no_hooks.iter().any(|x| x == f));
+        if !agreed && self.without_guards(&spec) {
             asks.push(profile::NO_HOOKS.into());
         }
         let free = asks.is_empty();

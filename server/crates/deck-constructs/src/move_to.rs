@@ -188,6 +188,9 @@ fn needs(live: &Live) -> Vec<(&'static str, &'static str)> {
     if (live.bot.spec.whole()).is_some_and(|(a, _)| a.harness.is_some()) {
         out.push(("harness", "a harness of its own"));
     }
+    if crate::first::has(&live.bot.spec) {
+        out.push(("first", "a first stage"));
+    }
     out
 }
 
@@ -398,6 +401,7 @@ fn accept(engine: &Engine, id: &str, params: &Value) -> Answer {
             trial,
             tested,
             asks: Default::default(),
+            no_hooks: Vec::new(),
             ..state
         };
         for e in &mut b.state.events {
