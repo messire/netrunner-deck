@@ -6,6 +6,7 @@ mod data_file;
 mod endpoint;
 mod events;
 mod harness;
+mod health;
 mod herdr;
 mod lanes;
 mod machine;
@@ -16,7 +17,6 @@ mod servers;
 mod transcript;
 mod transcript_cache;
 mod uplink;
-mod health;
 mod usage;
 
 use std::path::PathBuf;
