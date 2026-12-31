@@ -739,6 +739,8 @@ mod tests {
             folder: "/srv",
             also: None,
             connectors: &names,
+            harness: None,
+            package: Path::new(""),
             command: Some("review"),
             within: Duration::from_secs(1),
             run: Default::default(),

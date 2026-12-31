@@ -23,7 +23,7 @@ use crate::said;
 use crate::sandbox::{self, Walls};
 use crate::schedule;
 use crate::settings::Settings;
-use crate::spec::{LifeKind, Spec, Step, Trigger, FEATURES};
+use crate::spec::{Harness, LifeKind, Spec, Step, Trigger, FEATURES};
 use crate::store::{Bot, Desired, Event, Files, Kept, Meta, RunRecord, Stage, Taken, Trial};
 use crate::wakes::{self, Idle, Seen};
 use crate::{backup, confirm, diff, hold, life, load, migrate, place, postmortem, queue};
@@ -74,6 +74,10 @@ pub struct Whole<'a> {
     pub also: Option<&'a str>,
     /// Without one of these the run is a failure, not a quiet one.
     pub connectors: &'a [String],
+    /// All it gets of the harness; `None`: everything, as in a chat.
+    pub harness: Option<&'a Harness>,
+    /// The bot's files, for instructions of its own.
+    pub package: &'a Path,
     /// The command that has to be there.
     pub command: Option<&'a str>,
     pub within: Duration,
@@ -530,6 +534,8 @@ fn whole_of<'a>(p: &'a Pass, on: &'a (dyn Fn(Sign) + Sync)) -> Option<Whole<'a>>
         folder,
         also: None,
         connectors: &a.connectors,
+        harness: a.harness.as_ref(),
+        package: &p.package,
         command: a.command(),
         within: Duration::from_secs(spec.limits.timeout_s),
         run: p.who.clone(),
@@ -1555,6 +1561,7 @@ impl Engine {
                 let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 ledger::hand_over(self, &p.who, p.spec.contract, text, &cost);
             }
+            Sign::Has(_) | Sign::Used(_) => {}
             Sign::Heard => {
                 if let Some(r) = self
                     .lock()
@@ -3174,11 +3181,14 @@ or give this one a name of its own when it is another duty",
     /// Why this node cannot run `spec`; empty: it can.
     pub(crate) fn problems(&self, spec: &Spec) -> Vec<String> {
         let mut out = Vec::new();
+        let agent = spec.work.agent.as_ref();
         // Started without them it would do something else than it was made for.
         for (needs, feature) in [
             (spec.life().kind != LifeKind::Persistent, "life"),
             (spec.queue.is_some(), "queue"),
             (confirm::does(spec), "confirm"),
+            (agent.is_some_and(|a| a.harness.is_some()), "harness"),
+            (agent.is_some_and(|a| a.first.is_some()), "first"),
         ] {
             if needs && !FEATURES.contains(&feature) {
                 out.push(format!("this node does not do `{feature}` yet"));

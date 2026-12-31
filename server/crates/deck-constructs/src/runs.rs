@@ -50,6 +50,10 @@ pub enum Sign<'a> {
     Heard,
     /// It has all it needs and works: from now on it may have done something.
     Working,
+    /// What it has at hand, by its own first word: known before it works.
+    Has(&'a serde_json::Value),
+    /// The name of a tool it called, or `skill/NAME`, `agent/NAME`, `mcp/NAME`.
+    Used(&'a str),
     /// What it cost (`{ai, usd, in, out, ...}`), also when it ended on an error.
     Cost(&'a serde_json::Value),
     /// Its last words. All it started is still there, and goes once this
