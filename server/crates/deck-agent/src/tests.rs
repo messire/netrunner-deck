@@ -421,6 +421,49 @@ fn subagents_are_followed_until_they_end() {
     assert_eq!((t.helpers(), replay(&b)), (0, 0));
 }
 
+#[test]
+fn a_turn_that_waits_for_a_tool_is_known_to() {
+    let calls = |id: &str, by: Option<&str>| {
+        json!({ "type": "assistant", "parent_tool_use_id": by, "message": { "id": "m", "content": [
+            { "type": "text", "text": "now" }, { "type": "tool_use", "id": id, "name": "Bash" } ] } })
+    };
+    let gives = |id: &str| {
+        json!({ "type": "user", "message": { "content": [
+            { "type": "tool_result", "tool_use_id": id, "content": "done" } ] } })
+    };
+    let init = json!({ "type": "system", "subtype": "init", "session_id": "s" });
+    let mut t = Tracker::default();
+    assert!(!t.owes_a_word(), "no turn runs");
+    t.observe(&json!({ "type": "user", "message": { "content": "do it" } }));
+    t.observe(&init);
+    assert!(t.owes_a_word());
+    t.observe(&calls("a", None));
+    // (One message comes in pieces, and again.)
+    t.observe(&calls("a", None));
+    t.observe(&calls("b", Some("a")));
+    assert_eq!((t.tools(), t.owes_a_word()), (2, false));
+    t.observe(&gives("b"));
+    t.observe(&gives("a"));
+    assert_eq!((t.tools(), t.owes_a_word()), (0, true));
+    // A helper at work, and a request to the user, are reasons too.
+    let helper = |kind: &str| json!({ "type": "system", "subtype": kind, "task_id": "h", "task_type": "local_agent" });
+    t.observe(&helper("task_started"));
+    assert!(!t.owes_a_word());
+    t.observe(&helper("task_notification"));
+    assert!(t.owes_a_word());
+    t.observe(&json!({ "type": "control_request", "request_id": "r",
+        "request": { "subtype": "can_use_tool", "tool_name": "Bash", "input": {} } }));
+    assert!(!t.owes_a_word());
+    // A turn that was cut takes its tools with it, and so does its program.
+    t.observe(&json!({ "type": "deck_resolved", "request_id": "r" }));
+    t.observe(&calls("c", None));
+    t.observe(&json!({ "type": "result", "subtype": "success" }));
+    assert_eq!((t.tools(), t.owes_a_word()), (0, false));
+    t.observe(&calls("d", None));
+    t.observe(&json!({ "type": "deck_host", "state": "exited" }));
+    assert_eq!((t.tools(), t.owes_a_word()), (0, false));
+}
+
 /// A resumed chat follows the rules of this server, not those its first
 /// message was sent with.
 #[test]
