@@ -52,6 +52,9 @@ pub enum Sign<'a> {
     Working,
     /// What it has at hand, by its own first word: known before it works.
     Has(&'a serde_json::Value),
+    /// `init` as it came, of any session: what is at hand and which of it the
+    /// bot's own words name.
+    Init(&'a serde_json::Value),
     /// The name of a tool it called, or `skill/NAME`, `agent/NAME`, `mcp/NAME`.
     Used(&'a str),
     /// What it cost (`{ai, usd, in, out, ...}`), also when it ended on an error.

@@ -15,7 +15,7 @@ fn seen(n: &Node, more: &'static [&'static str]) -> String {
     let id = queue_started(n, s);
     let turn = AtomicU64::new(0);
     *n.host.session.lock().unwrap() = Some(Arc::new(move |w: &Whole, _: &AtomicBool| {
-        (w.on)(Sign::Has(
+        (w.on)(Sign::Init(
             &json!({ "tools": ["Read", "Write"], "skills": ["review"] }),
         ));
         (w.on)(Sign::Working);

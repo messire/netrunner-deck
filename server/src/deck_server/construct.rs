@@ -26,6 +26,12 @@ const USAGE: &str = "usage: deck-server construct <command> [--node NAME]
   trial ID [--version N] [--event FILE] [--apply]
                                 try the newest version without writing anything; waits for the end
                                 (--event: on this event; --apply: it runs from then on if it passed)
+  advise ID                     what could make it cheaper: a draft that takes away what its sessions never used, on what that
+                                rests, what could go wrong and what nobody knows. No model is asked and nothing is applied
+  compare ID [--spec FILE] [--examples FILE]
+                                only the plan of trying that draft (or FILE) beside the bot as it is: the calls, what is left
+                                today, why it cannot be done. The user starts and applies it, on the bot's card.
+                                FILE of examples: [{\"event\": {..}, \"expect\": [\"text\" or \"[skip]\"], \"answers\": {SERVER: {TOOL: ..}}}]
   start | pause | stop | retry ID
   use ID --version N            go (back) to a version that passed its trial
   resolve ID KEY written|not-written
@@ -71,6 +77,8 @@ struct Args {
     request: Option<String>,
     prefer: Option<String>,
     event: Option<String>,
+    spec: Option<String>,
+    examples: Option<String>,
     version: Option<u64>,
     apply: bool,
     confirm: bool,
@@ -112,6 +120,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--request" => out.request = Some(value()?),
             "--prefer" => out.prefer = Some(value()?),
             "--event" => out.event = Some(value()?),
+            "--spec" => out.spec = Some(value()?),
+            "--examples" => out.examples = Some(value()?),
             "--version" => {
                 out.version = Some(value()?.parse().map_err(|_| "--version needs a number")?)
             }
@@ -418,6 +428,19 @@ fn answer(a: &Args) -> Result<Value, String> {
             }
             Ok(
                 json!({ "id": v["id"], "trial": v["trial"], "running_version": v["version"], "state": v["state"] }),
+            )
+        }
+        "advise" => call(node, "advise", json!({ "id": id()? })),
+        "compare" if a.confirm => Err(
+            "the user starts a comparison, on the bot's card in Deck: it costs calls of the day"
+                .into(),
+        ),
+        "compare" => {
+            let file = |f: &Option<String>| f.as_deref().map(read_json).transpose();
+            call(
+                node,
+                "compare",
+                json!({ "id": id()?, "spec": file(&a.spec)?, "examples": file(&a.examples)? }),
             )
         }
         "start" | "pause" | "stop" | "retry" => call(node, &command, json!({ "id": id()? })),

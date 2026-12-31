@@ -7,6 +7,7 @@
 //! the text of a Skill is not executed, and the user's context is read.
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 
 use serde_json::{json, Map, Value};
 
@@ -24,6 +25,9 @@ pub type Answers = BTreeMap<String, Map<String, Value>>;
 pub struct Profile {
     pub tools: Vec<String>,
     pub plugin_dir: Option<String>,
+    /// All that is added to the system prompt: with the files it was given it
+    /// may be too long for an argument.
+    pub system_file: Option<String>,
 }
 
 /// `profile`: none is a bot with all the user has.
@@ -67,7 +71,10 @@ pub fn argv(
     add("--setting-sources", sources.into());
     add("--settings", settings.into());
     add("--mcp-config", mcp_config.into());
-    add("--append-system-prompt", system.into());
+    match profile.and_then(|p| p.system_file.as_ref()) {
+        Some(file) => add("--append-system-prompt-file", file.clone()),
+        None => add("--append-system-prompt", system.into()),
+    }
     if let Some(dir) = profile.and_then(|p| p.plugin_dir.as_ref()) {
         add("--plugin-dir", dir.clone());
     }
@@ -97,6 +104,35 @@ pub fn mcp_config(answers: &Answers, program: &str, args: &[&str]) -> Value {
     json!({ "mcpServers": answers.keys().map(one).collect::<Map<_, _>>() })
 }
 
+/// Has it by its first word what it needs, and nothing that could do anything?
+/// `command`: what its prompt begins with; a kit's bears the kit's name too.
+pub fn fits(init: &Value, answers: &Answers, command: Option<&str>) -> Result<(), String> {
+    let all = |list: &str| -> Vec<&str> {
+        let list = init[list].as_array().into_iter().flatten();
+        list.filter_map(|x| x.as_str().or(x["name"].as_str()))
+            .collect()
+    };
+    let own = |t: &&&str| !READS.contains(*t) && !t.starts_with("mcp__");
+    if let Some(t) = all("tools").iter().find(own) {
+        return Err(format!(
+            "the tool {t} is there, and a comparison has none that could write"
+        ));
+    }
+    let servers = all("mcp_servers");
+    if let Some(s) = servers.iter().find(|s| !answers.contains_key(**s)) {
+        return Err(format!("the server {s} is there, and it is no stand-in"));
+    }
+    if let Some(s) = answers.keys().find(|s| !servers.contains(&s.as_str())) {
+        return Err(format!("the stand-in for {s} did not come up"));
+    }
+    let Some(c) = command else { return Ok(()) };
+    let mut had = all("slash_commands").into_iter().chain(all("skills"));
+    match had.any(|x| x == c || x.strip_prefix("kit:") == Some(c)) {
+        true => Ok(()),
+        false => Err(format!("there is no /{c} on this node")),
+    }
+}
+
 /// Does the head of a Skill or an agent bring hooks or servers of its own?
 pub fn brings(text: &str) -> Option<&'static str> {
     let head = text.trim_start_matches('\u{feff}').strip_prefix("---")?;
@@ -106,6 +142,41 @@ pub fn brings(text: &str) -> Option<&'static str> {
             .any(|l| l.trim_start_matches(['"', '\'']).starts_with(key))
     };
     ["hooks", "mcpServers"].into_iter().find(|key| has(key))
+}
+
+/// The files of `skill/NAME`, `agent/NAME` or `command/NAME` under `roots`
+/// (the `.claude` of the user and of the folders). One nobody can look at is
+/// an error: what it brings is not known.
+pub fn texts_of(name: &str, roots: &[PathBuf]) -> Result<Vec<String>, String> {
+    let (kind, id) = name.split_once('/').unwrap_or((name, ""));
+    let fail = |why: &str| Err(format!("{name}: {why}, so it cannot be compared"));
+    if id.contains(':') {
+        return fail("it belongs to a plugin");
+    }
+    if id.is_empty()
+        || id
+            .split(['/', '\\'])
+            .any(|p| p.is_empty() || p == "." || p == "..")
+    {
+        return fail("that is no name");
+    }
+    let (skill, command) = (format!("skills/{id}/SKILL.md"), format!("commands/{id}.md"));
+    let places = match kind {
+        "skill" | "command" => vec![skill, command],
+        _ => vec![format!("agents/{id}.md")],
+    };
+    let mut out = Vec::new();
+    for file in roots.iter().flat_map(|r| places.iter().map(|p| r.join(p))) {
+        match std::fs::read_to_string(&file) {
+            Ok(text) => out.push(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(_) => return fail("its file cannot be read"),
+        }
+    }
+    match out.is_empty() {
+        true => fail("its file is in no folder this bot reads"),
+        false => Ok(out),
+    }
 }
 
 /// The server that stands in for `name`, line by line over stdio.
@@ -203,18 +274,37 @@ mod tests {
         let own = Profile {
             tools: vec!["Read".into(), "Bash".into()],
             plugin_dir: Some("/kit".into()),
+            system_file: Some("/kit/system.md".into()),
         };
         let less = argv(Some(&own), &Answers::new(), "f.json", SETTINGS, None, "S");
         assert_eq!(after(&less, "--tools"), "Read");
         assert_eq!(after(&less, "--allowedTools"), "Read");
         assert_eq!(after(&less, "--setting-sources"), "");
         assert_eq!(after(&less, "--plugin-dir"), "/kit");
+        assert_eq!(
+            after(&less, "--append-system-prompt-file"),
+            "/kit/system.md"
+        );
         assert!(!less.iter().any(|a| a == "--model" || a.contains("bypass")));
         let config = mcp_config(&answers(), "/bin/ds", &["stand-in", "a.json"]);
         assert_eq!(
             config["mcpServers"]["docs"]["args"],
             json!(["stand-in", "a.json", "docs"])
         );
+    }
+
+    #[test]
+    fn one_that_has_more_or_less_than_that_does_not_begin() {
+        let init = |tools: Value, servers: Value| json!({ "tools": tools, "mcp_servers": servers, "slash_commands": ["compact"], "skills": ["kit:review"] });
+        let both = json!([{ "name": "docs" }, { "name": "claude.ai Slack" }]);
+        let good = init(json!(["Read", "mcp__docs__search"]), both.clone());
+        assert_eq!(fits(&good, &answers(), Some("review")), Ok(()));
+        let why = |v: &Value, c| fits(v, &answers(), c).unwrap_err();
+        assert!(why(&good, Some("deploy")).contains("/deploy"));
+        assert!(why(&init(json!(["Bash"]), both), None).contains("Bash"));
+        assert!(why(&init(json!([]), json!([{ "name": "docs" }])), None).contains("Slack"));
+        let more = json!([{ "name": "docs" }, { "name": "claude.ai Slack" }, { "name": "mail" }]);
+        assert!(why(&init(json!([]), more), None).contains("mail"));
     }
 
     #[test]
@@ -259,5 +349,24 @@ mod tests {
         );
         assert_eq!(brings("---\nname: a\n---\nhooks: are told of here"), None);
         assert_eq!(brings("hooks: no head at all"), None);
+    }
+
+    #[test]
+    fn a_skill_nobody_can_look_at_is_not_compared() {
+        let root = std::env::temp_dir().join(format!("stand-in-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("skills/review")).unwrap();
+        std::fs::write(root.join("skills/review/SKILL.md"), "---\nhooks: {}\n---").unwrap();
+        let of = |name: &str| texts_of(name, std::slice::from_ref(&root));
+        assert_eq!(brings(&of("skill/review").unwrap()[0]), Some("hooks"));
+        assert_eq!(of("command/review").unwrap().len(), 1);
+        for name in [
+            "skill/deploy",
+            "skill/pack:review",
+            "skill/../review",
+            "agent/review",
+        ] {
+            assert!(of(name).is_err(), "{name}");
+        }
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

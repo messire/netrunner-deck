@@ -1580,7 +1580,8 @@ impl Engine {
                 let cost = cost.lock().unwrap_or_else(PoisonError::into_inner).clone();
                 ledger::hand_over(self, &p.who, p.spec.contract, text, &cost);
             }
-            Sign::Has(has) => names().has(&p.spec, has),
+            Sign::Has(_) => {}
+            Sign::Init(init) => names().has(&p.spec, init),
             Sign::Used(name) => names().used(name),
             Sign::Heard => {
                 if let Some(r) = self

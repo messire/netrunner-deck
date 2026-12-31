@@ -55,7 +55,7 @@ fn too_long(within: Duration) -> String {
 
 /// May Claude have what is in `folder` now, by the policy (ADR 0018)? Asked
 /// again when it is asked again: the account may be another one then.
-fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
+pub(super) fn may_have(folder: &str, model: Option<&str>) -> Result<(), AskError> {
     crate::api::policy::may_send(folder, model).map_err(|reason| AskError::Later {
         reason,
         until_ms: None,
@@ -123,6 +123,7 @@ pub(crate) fn claude_works(whole: &Whole, stop: &AtomicBool) -> Result<String, A
     };
     let r = session(command, asked, stop, whole.on, &mut |v| {
         if v["type"] == "system" && v["subtype"] == "init" {
+            (whole.on)(Sign::Init(v));
             missing(whole, v)?;
         }
         // A service that is asked again and again says nothing new.
@@ -251,7 +252,7 @@ pub(crate) fn claude_sorts(look: &Look, stop: &AtomicBool) -> Result<Found, AskE
 }
 
 /// Every call a line of the stream tells of, and how it ended, by its id.
-fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
+pub(super) fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
     let content = v.pointer("/message/content").and_then(Value::as_array);
     for b in content.into_iter().flatten() {
         if b["type"] == "tool_use" {
@@ -270,7 +271,7 @@ fn note_calls(v: &Value, calls: &mut Vec<(String, Called)>) {
     }
 }
 
-const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
+pub(super) const WHOLE_SYSTEM: &str = "You run as an automatic bot of Deck: started on a schedule, with nobody to read along or answer. \
 Do one round of the work and end; the next round starts by itself, in a new session that remembers nothing of this one, so \
 whatever it has to know goes into the files your instructions name. Start no loop, schedule or background work that outlives \
 your answer. Your last message goes into the bot's history: say in a few lines what you did. When there was nothing to do, \
@@ -360,15 +361,15 @@ pub(crate) const AT_LIMIT: &str = "the account's usage limit is reached";
 pub(crate) const AT_OTHER_LIMIT: &str = "a usage limit is reached";
 
 /// Only with these does the stream say how much an answer was.
-const PARTIAL: &str = "--include-partial-messages";
+pub(super) const PARTIAL: &str = "--include-partial-messages";
 
 /// A run of `claude`: what finds its processes, what it is to do within what
 /// time, and whose it is.
-struct Asked<'a> {
-    mark: &'a str,
-    prompt: &'a str,
-    within: Duration,
-    who: Who,
+pub(super) struct Asked<'a> {
+    pub(super) mark: &'a str,
+    pub(super) prompt: &'a str,
+    pub(super) within: Duration,
+    pub(super) who: Who,
 }
 
 fn of_bot(run: &deck_constructs::RunRef) -> Who {
@@ -420,7 +421,7 @@ fn of_plugin(params: &Value) -> Who {
 /// Runs `command` until `seen` has what it wants; else its last result, once
 /// the output ends. One that is cut short has none, whatever it said before.
 /// Its mark finds what of it left its process group.
-fn run(
+pub(super) fn run(
     command: Command,
     asked: Asked,
     stop: &AtomicBool,
@@ -585,7 +586,7 @@ fn session(
 
 /// What a `result` line says it cost. `usd` is what it would be by the price
 /// list: on a subscription nobody pays that.
-fn cost_of(r: &Value) -> Value {
+pub(super) fn cost_of(r: &Value) -> Value {
     let usage = |name: &str| r["usage"][name].as_u64();
     let mut out = json!({ "ai": 1 });
     for (name, v) in [
@@ -607,7 +608,7 @@ fn cost_of(r: &Value) -> Value {
 }
 
 /// The words of a `result` line, or its error.
-fn text_of(r: &Value) -> Result<String, AskError> {
+pub(super) fn text_of(r: &Value) -> Result<String, AskError> {
     let text = r["result"].as_str().unwrap_or("").to_string();
     if r["is_error"].as_bool() == Some(true) {
         let why: String = text.chars().take(300).collect();

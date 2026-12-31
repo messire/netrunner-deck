@@ -74,6 +74,8 @@ impl Session {
                 let Some(name) = v.as_str().or(v["name"].as_str()) else {
                     continue;
                 };
+                // (What a harness of its own brings bears the kit's name.)
+                let name = name.strip_prefix("kit:").unwrap_or(name);
                 let of_server = name.starts_with("mcp__");
                 let named = names(&text, name) && (list != "tools" || as_tool(&text, name));
                 if !of_server && name.len() <= NAME_MAX && named {

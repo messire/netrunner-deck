@@ -267,12 +267,18 @@ fn hands(specs: [&Spec; 2], u: &used::State, examples: &[Example]) -> Vec<String
         .iter()
         .filter_map(|s| s.work.agent.as_ref()?.harness.as_ref());
     let named = own.filter_map(|h| h.tools.as_ref()).flatten();
-    let tools: BTreeSet<&String> = (u.names.keys().chain(&u.named).filter(|n| !n.contains('/')))
-        .chain(named)
+    // (A subagent is noted by its own name, and starts by the tool Agent.)
+    let tool = |n: &String| match n.split_once('/') {
+        None => Some(n.clone()),
+        Some(("agent", _)) => Some("Agent".into()),
+        Some(_) => None,
+    };
+    let tools: BTreeSet<String> = (u.names.keys().chain(&u.named).filter_map(tool))
+        .chain(named.cloned())
         .filter(|t| !READS.contains(&t.as_str()) && !HARMLESS.contains(&t.as_str()))
         .collect();
     if !tools.is_empty() {
-        let tools: Vec<&str> = tools.into_iter().map(String::as_str).collect();
+        let tools: Vec<String> = tools.into_iter().collect();
         out.push(format!(
             "it works with {}: that could change something outside, and without it the comparison would say nothing",
             tools.join(", ")

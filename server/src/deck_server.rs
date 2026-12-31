@@ -575,6 +575,10 @@ fn main() -> io::Result<()> {
         config::set_app_dir_name(APP_DIR_NAME);
         std::process::exit(construct::run(&raw[2..]));
     }
+    // The stand-in for a server in a comparison of a bot (#229), started by Claude Code.
+    if raw.get(1).map(String::as_str) == Some(api::compare::STAND_IN) {
+        std::process::exit(api::compare::stands_in(&raw[2..]));
+    }
     // `deck-server usage ...`: what Claude spent on this node (ADR 0019).
     if raw.get(1).map(String::as_str) == Some("usage") {
         config::set_app_dir_name(APP_DIR_NAME);

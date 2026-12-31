@@ -256,6 +256,21 @@ impl Host for Server {
         on_account(|| crate::api::ask::claude_looks(whole, stop))
     }
 
+    fn compare(
+        &self,
+        side: &deck_constructs::compare::Side,
+        stop: &AtomicBool,
+    ) -> Result<deck_constructs::compare::Did, AskError> {
+        if side.look {
+            return crate::api::compare::looks(side);
+        }
+        self.may_ask()?;
+        let _slot = Counted::new();
+        let did = on_account(|| crate::api::compare::claude_tries(side, stop));
+        crate::api::guard::round_over(&side.whole.run.token);
+        did
+    }
+
     fn ran(&self, ran: deck_constructs::Ran) {
         crate::api::usage::ran(ran);
     }

@@ -2,6 +2,7 @@ pub(crate) mod accounts;
 pub(crate) mod agent;
 pub(crate) mod ask;
 pub mod client;
+pub(crate) mod compare;
 pub(crate) mod construct;
 mod event_hub;
 pub(crate) mod guard;
