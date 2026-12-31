@@ -73,7 +73,10 @@ pub fn of_call(turn: Option<&str>, cons: Option<&str>, agent: Option<&str>) -> O
 pub enum From {
     /// A person, through `desktop`, `slack` or a client that did not say (`None`).
     Person(Option<String>),
-    /// The agent of that conversation, or of one that is not known.
+    /// A program that names no agent: a brief, a shell. It begins a chain.
+    Program,
+    /// The agent of that conversation; it was named, but `None`: which one that
+    /// is cannot be told.
     Agent(Option<String>),
     /// The server tells of what these conversations did.
     Signal(Vec<String>),
@@ -135,6 +138,7 @@ pub fn origin(facts: &Facts, p: Passed) -> Origin {
             }
             (Some(p.msg.clone()), src.clone())
         }
+        From::Program => (Some(p.msg.clone()), None),
         From::Agent(by) => inherited(by.as_deref().and_then(|s| facts.works_on(s))),
         From::Signal(of) => {
             let all: Vec<_> = of.iter().map(|s| inherited(facts.works_on(s))).collect();

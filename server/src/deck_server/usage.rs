@@ -124,6 +124,7 @@ fn covered(c: &Coverage) -> String {
             (u.before, "from before notes were kept"),
             (u.unseen, "without a note of who ran them"),
             (u.message, "begun by no message from Deck"),
+            (u.chain, "by messages whose task nobody can tell"),
             (u.agent, "by subagents of an unknown kind"),
             (u.service, "of no task, made by the server itself"),
             (u.rest, "not listed by call"),

@@ -104,7 +104,8 @@ while the old one ends; it asks for the folder every 5 s and then reads what the
 * **Everything else is P4**, with a slot of its own (git may hold the other for minutes), only while the screen is open: `deck.health.read {run?, after?, from?, to?, step, cols?,
   have?, max}`. By cursor (`run`, `seq`), so only what is missing is fetched; pages of at most 16 KB; cancelled when the screen closes. What seldom changes (header, caps, fixed figures) comes only
   when its hash is not `have`, the top only when it is newer. A view has at most 120 points and asks for the columns it draws. The server gives all clients together 1 KiB/s with
-  48 KiB at once (detail: 5 KiB/s); a reply above that is `{wait_ms}`.
+  48 KiB at once (detail: 5 KiB/s); who asks when nothing is left gets `{wait_ms}`. A page may exceed what is left, and all wait until
+  that is made up for: so a large first page also comes beside many small ones.
   A period is `[from, to)`. Durations of the steps come only when `cols` has `"calls"` (or is empty): the chart first, they afterwards. Events come without their
   processes when `step` is not 0; those of one event are asked for by its own time. What a newer server adds (a column, a kind, a group) is left out by an older Deck, the
   rest of the page counts.

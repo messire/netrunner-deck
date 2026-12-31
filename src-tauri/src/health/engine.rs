@@ -222,7 +222,8 @@ impl Health {
         }
         let until = node.fetch.detail(on)?;
         node.detail.set(until.is_some());
-        self.inner.woken.notify_all();
+        // (Else the first row would wait for the end of the usual pace.)
+        self.again();
         Ok(until)
     }
 

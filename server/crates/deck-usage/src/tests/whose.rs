@@ -421,6 +421,9 @@ fn a_task_that_nobody_can_tell_stays_unknown() {
     assert_eq!(of("told", MAIN, signal(&[WORKER])), (None, None));
     assert_eq!(of("on", WORKER, From::GoOn), (None, None));
     assert_eq!(of("asked", REVIEW, From::Agent(None)), (None, None));
+    // Who names nobody begins something; the brief of a task does.
+    let brief = of("brief", REVIEW, From::Program);
+    assert_eq!(brief, (Some("brief".into()), None));
     // One of two is known: the other may be the same task or not.
     let person = From::Person(Some("desktop".into()));
     pass_on(&n, "x", REVIEW, "worker", person, false);
