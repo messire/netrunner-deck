@@ -10,6 +10,8 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ran::Why;
+
 pub(crate) const FILE: &str = "runs.json";
 /// So many runs without an end are told to the next one.
 const CUTS_KEPT: usize = 20;
@@ -113,6 +115,11 @@ pub(crate) struct Open {
     pub pid: Option<u32>,
     #[serde(default)]
     pub born: Option<u64>,
+    /// For `ran`, should this server not see its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub why: Option<Why>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub again: bool,
 }
 
 /// A session that ended without its last words.
@@ -137,7 +144,7 @@ impl Runs {
     /// What an earlier life of the server left: none of it goes on. One that
     /// `handed` its last words over stays open until its bot knows them too
     /// (`Engine::finish`). Those that were cut.
-    pub fn left(&mut self, now: u64, handed: impl Fn(&RunRef) -> bool) -> Vec<RunRef> {
+    pub fn left(&mut self, now: u64, handed: impl Fn(&RunRef) -> bool) -> Vec<Open> {
         let mut cut = Vec::new();
         for o in std::mem::take(&mut self.open) {
             if let (Some(pid), Some(born)) = (o.pid, o.born) {
@@ -148,7 +155,7 @@ impl Runs {
                 continue;
             }
             self.cut(&o.who, o.since_ms, now, "the server went down".into());
-            cut.push(o.who);
+            cut.push(o);
         }
         cut
     }

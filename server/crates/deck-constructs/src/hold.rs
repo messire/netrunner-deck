@@ -689,6 +689,8 @@ pub(crate) struct Begins {
     pub cwd: Option<String>,
     /// It goes on with something: an answer, or what is still held.
     pub goes_on: bool,
+    /// It hears what the user said to a question of its work.
+    pub answered: bool,
 }
 
 /// A whole Claude Code starts for `who`. The caller writes the bot down right
@@ -713,6 +715,10 @@ pub(crate) fn begins(engine: &Engine, live: &mut Live, who: &RunRef, now: u64) -
             }
         }
         h.goes.told_in = Some(who.run.clone());
+        out.answered |= matches!(
+            h.state,
+            Status::Allowed | Status::Declined | Status::Replied
+        );
         said.push(answered(h));
     }
     let open: Vec<String> = live

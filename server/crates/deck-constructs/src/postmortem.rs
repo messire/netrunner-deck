@@ -21,6 +21,7 @@ use serde_json::{json, Value};
 
 use crate::engine::{internal, missing, text, Answer, AskError, Engine, Live, Refusal};
 use crate::ledger::{self, Query, Record};
+use crate::ran::{Fare, Out, Why};
 use crate::schedule;
 use crate::settings::Settings;
 use crate::store::Kept;
@@ -358,10 +359,16 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
         let b = &l.bot;
         engine.pass_of(b, b.spec.clone(), b.meta.version, stop.clone())
     });
-    let run = crate::RunRef {
-        bot: cause.bot.clone(),
-        ..Default::default()
+    // (One that is gone has no pass: its postmortem is a run all the same.)
+    let run = match &pass {
+        Some(p) => p.who.owner(),
+        None => crate::RunRef {
+            bot: cause.bot.clone(),
+            run: engine.run_id(),
+            ..Default::default()
+        },
     };
+    let fare = Fare::new(Some(Why::Service));
     let asker = crate::Asker {
         run: &run,
         checks: false,
@@ -369,9 +376,21 @@ fn write(engine: &Engine, cause: &Cause, found: &mut Vec<Record>, now: u64) {
     let asked = pass
         .map_or(Ok(()), |p| engine.count(&p).map(drop))
         .and_then(|()| {
+            fare.asks();
             let host = &engine.host;
             host.ask_for(&asker, SYSTEM, &prompt, None, stop)
         });
+    if matches!(asked, Err(AskError::Later { .. })) {
+        fare.not_asked();
+    }
+    fare.ends(match &asked {
+        Ok((a, _)) if !a.trim().is_empty() => Out::Said,
+        Err(AskError::Later { .. }) => Out::Refused,
+        _ if stop.load(Ordering::Relaxed) => Out::Stopped,
+        _ => Out::Failed,
+    });
+    let over = fare.over(&run, now, engine.host.now_ms());
+    over.into_iter().for_each(|r| engine.host.ran(r));
     let (answer, cost) = match asked {
         Ok((a, cost)) if !a.trim().is_empty() => (a, cost),
         other => {
