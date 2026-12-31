@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ledger::{self, Ledger, Record};
+use crate::mode;
 use crate::ran::{self, out_of, Fare, Goes, Out, Ran, Why};
 use crate::release::Target;
 use crate::run::{has_program, End, Job, Outcome};
@@ -2355,6 +2356,7 @@ impl Engine {
         }
         let mut t = Trial {
             wakes: Some(wakes::wakes(&p.spec)),
+            mode: Some(mode::mode(&p.spec)),
             ..Default::default()
         };
         if w.done.is_some() {
@@ -2566,7 +2568,7 @@ impl Engine {
                 problems.extend(place::no_life(&spec).map(str::to_string));
                 return Ok(json!({
                     "spec": spec, "problems": problems, "similar": self.similar(&spec, None), "unsaid": place::unsaid(&spec),
-                    "wakes": wakes::wakes(&spec),
+                    "wakes": wakes::wakes(&spec), "mode": mode::mode(&spec),
                 }));
             }
             "create" => return self.create(params, now),
@@ -3332,6 +3334,7 @@ fn details(live: &Live, nexts: &BTreeMap<String, String>) -> Value {
             .collect();
     v["trial"] = json!(b.state.trial);
     v["wakes"] = json!(wakes::wakes(&b.spec));
+    v["mode"] = json!(mode::mode(&b.spec));
     v["events"] = b
             .state
             .events

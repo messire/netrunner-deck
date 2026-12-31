@@ -184,6 +184,8 @@ pub struct Trial {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wakes: Option<crate::wakes::Wakes>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::mode::Mode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle: Option<crate::wakes::Idle>,
     #[serde(default)]
     pub at_ms: u64,

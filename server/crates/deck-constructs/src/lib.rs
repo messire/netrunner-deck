@@ -16,6 +16,7 @@ pub mod ledger;
 pub mod life;
 pub mod load;
 pub mod migrate;
+pub mod mode;
 pub mod move_to;
 pub mod place;
 pub mod postmortem;

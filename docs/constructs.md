@@ -117,6 +117,24 @@ A key that was worked on is known, but only the last 5000 are: an old thing that
 work again one day. So the cursor holds the keys of what is there now, and only those that it lacks are printed. `author` lets `ignore_authors` drop what
 the bot wrote itself. Several thousand things: let the cursor be a time or a number of the source instead, and ask only for what came after it.
 
+### Then the least that can do it
+
+There is work now. Take the first line that fits; `construct check` answers with its `mode` and why, and no model is asked for the choice.
+
+| What the work takes | It is | `mode` |
+|---|---|---|
+| a rule decides (a number, a state, a list of names) | `check` and `act`, no `agent` | `program` |
+| words have to be judged, and a program can fetch all that is needed for it | `agent` without `workspace`: one question, no tools, nothing of the user's harness | `ask` |
+| it has to look around, change files or use a connector | `agent` with `workspace`, and `harness` with the tools, Skills and servers it needs | `limited` |
+| the user wants all they have at hand in it | `workspace` without `harness`: say what that means, all of it is read in every session | `whole` |
+
+* **The program collects, the model judges.** What a judgement needs goes into the event's `data`: only that, each part with its source, cut to a size you
+  name (`"diff": {"from": "acme/app#12", "text": "...", "cut": true}`). No secret, and no document that has nothing to do with it.
+* **What could not be fetched is said**: `"missing": ["the build's log: no answer"]` in `data`, and the prompt says what to answer then. When it is what
+  decides, print an `error` instead and look again: half a picture is not "nothing new".
+* What has to be checked before it counts (tests, a review) stays in the prompt, `accept` and `verify`, whatever the mode. A smaller mode that leaves one out is no saving.
+* When the user names a mode, that is it, within their rights. Bots that exist stay as they are until their owner takes a new version.
+
 ### Four examples
 
 | The wish | It becomes |

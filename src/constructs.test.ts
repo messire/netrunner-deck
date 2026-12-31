@@ -351,6 +351,7 @@ describe("a new bot (#119)", () => {
     expect(making).toContain("](#first-a-signal-without-the-model)");
     const strategy = making.slice(making.indexOf("### First a signal without the model"), making.indexOf("### Four examples"));
     for (const rule of ["Never invent a check", "Compare what matters", "Time is news too", "Not known is not nothing", "writes nothing outside", "idle_calls_per_day", "makes sure none was missed"]) expect(strategy).toContain(rule);
+    for (const rule of ["Then the least that can do it", "`program`", "`ask`", "`limited`", "`whole`", "The program collects, the model judges", "What could not be fetched is said", "no saving"]) expect(strategy).toContain(rule);
   });
   it("sends a worker to the same text as MAIN does for a free request, and it has the four answers", () => {
     const main = repo("server/crates/deck-agent/src/orchestra.rs"), help = repo("docs/constructs.md");
