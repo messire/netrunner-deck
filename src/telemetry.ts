@@ -313,6 +313,12 @@ export function onceEach(replies: readonly NodeReply[]): NodeReply[] {
   });
 }
 
+/** Of what is known of `nodes`: whether some other node is away, and whether calls of theirs are not in the USD. */
+export function coverOf(from: number, all: readonly NodeReply[], nodes: readonly string[]): { away: boolean; usd: boolean } {
+  const replies = onceEach(all);
+  return { away: replies.some((r) => !r.report), usd: replies.some((r) => nodes.includes(r.id) && !!r.report && gapOf(r.report.coverage, "usd", from)) };
+}
+
 /** Everything the screen shows of one period, for one slice and metric. Asks nobody. */
 export function buildView(edges: readonly number[], all: readonly NodeReply[], slice: Slice, metric: Metric): View {
   const replies = onceEach(all);

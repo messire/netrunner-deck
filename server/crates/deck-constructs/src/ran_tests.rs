@@ -156,6 +156,17 @@ fn of_several_events_the_worst_end_counts_and_every_result() {
 }
 
 #[test]
+fn a_limit_after_the_first_event_is_not_told_as_one_before_any_call() {
+    let n = node();
+    let id = events(&n, |_| {});
+    n.prints("check", vec![pr("a"), pr("b")], End::Exit(0));
+    says(&n, Ok("[skip]"));
+    says(&n, later());
+    n.after(0, &id);
+    assert_eq!(told(&n), [(EVENT, false, Out::Stopped, 1)]);
+}
+
+#[test]
 fn without_a_program_that_looks_or_writes_it_is_time_and_claude_s_word() {
     let n = node();
     let id = events(&n, |s| {

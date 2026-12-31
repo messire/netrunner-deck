@@ -246,6 +246,14 @@ fn base_of(v: &Value) -> (Option<Usages>, bool) {
     (models, settled)
 }
 
+/// The run a bot's message to a session is of. Known only for the one a
+/// session is opened for: a later message says the bot, not the run, and the
+/// one that opened the session may be over for days.
+pub(crate) fn run_of(bot: &str, run: &str, params: &Value) -> Option<String> {
+    let first = params.get("initial").and_then(Value::as_bool) == Some(true);
+    first.then(|| deck_usage::bots::by(bot, run)).flatten()
+}
+
 /// The kind of session in a pane: what `consumers` tell apart.
 pub(crate) fn cons_of(is_main: bool, bot: Option<&str>, is_worker: bool) -> String {
     match bot {
@@ -759,6 +767,15 @@ pub(crate) fn word(v: Option<&Value>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_first_message_of_a_session_is_the_run_s_that_opened_it() {
+        let by = |params: Value| run_of("bot-1", "18f.1", &params);
+        assert_eq!(by(json!({ "initial": true })), Some("bot-1/18f.1".into()));
+        // `work start` with a key that is open, `work send`: of a later run, maybe.
+        assert_eq!(by(json!({ "from": "agent", "sender": "bot:bot-1" })), None);
+        assert_eq!(run_of("bot-1", "", &json!({ "initial": true })), None);
+    }
 
     #[test]
     fn only_its_own_methods_are_answered() {

@@ -4,7 +4,7 @@
  * telemetryLoad.ts. A cost over results is told only where both are known.
  */
 import { wording } from "./lexicon/copy";
-import { UNKNOWN, addCell, atLeast, count, emptySum, timeLabel, usd, valueOf, type Metric, type Sum } from "./telemetry";
+import { UNKNOWN, addCell, atLeast, count, type coverOf, emptySum, timeLabel, usd, valueOf, type Metric, type Sum } from "./telemetry";
 import type { UsageBot, UsageBotOut, UsageBotWhy } from "./usage-rpc";
 
 /** What one node said of the bot: its reply, why there is none, or neither yet. */
@@ -29,6 +29,9 @@ export interface BotSum {
   /** A node that has noted no run at all. */
   silent: boolean;
 }
+
+/** The figures of a bot stand for all it did: every node said what its runs were for. */
+const whole = (s: BotSum) => !s.waiting && !s.failed.length;
 
 export function botSum(replies: readonly BotReply[], from: number): BotSum {
   const ok = replies.flatMap((r) => (r.reply ? [r.reply] : []));
@@ -73,14 +76,19 @@ export function botLineText(l: BotLine): { name: string; note: string } {
   };
 }
 
+/** Nothing is missing (`coverOf`). */
+const FULL: ReturnType<typeof coverOf> = { away: false, usd: false };
+
 /** The cost of one confirmed result, or why nobody can tell it. */
-export function costPerResult(s: BotSum): { cost: number; gap: boolean } | { why: string } {
+export function costPerResult(s: BotSum, cover = FULL): { cost: number; gap: boolean } | { why: string } {
   const w = wording.telemetry.bot;
+  // (Its results could make the cost lower, so not even "at least" would hold.)
+  if (!whole(s) || cover.away) return { why: w.notAll };
   if (s.since !== null) return { why: w.lateSince(timeLabel(s.since)) };
   if (s.silent) return { why: w.notNoted };
   if (!s.results) return { why: s.lines.some((l) => l.out === "said" && l.runs) ? w.onlySaid : w.noResult };
   if (s.total.est === null) return { why: w.noPrice };
-  return { cost: s.total.est / s.results, gap: s.total.gaps.usd };
+  return { cost: s.total.est / s.results, gap: s.total.gaps.usd || cover.usd };
 }
 
 const pc = (part: number, of: number, gap = false) => {
@@ -90,22 +98,22 @@ const pc = (part: number, of: number, gap = false) => {
 };
 export interface Fact { head: string; figure: string; more: string }
 /** The summary: every figure with what it is made of. `period`: the bounds it holds for. */
-export function botFacts(s: BotSum, period: string): Fact[] {
+export function botFacts(s: BotSum, period: string, cover = FULL): Fact[] {
   const w = wording.telemetry, b = w.bot;
-  /** What was before the notes began is missing. */
-  const low = s.since !== null || s.silent;
+  /** What was before the notes began is missing, and what a node that said nothing knows. */
+  const low = s.since !== null || s.silent || !whole(s) || cover.away;
   const noted = (n: number) => (!n && !s.noted ? w.noData : atLeast(count(n), low));
   const over = (ls: BotLine[], of: "runs" | "asked") => ls.reduce((a, l) => a + l[of], 0);
   const ended = s.lines.filter((l) => l.out !== "running" && l.out !== "unknown"), idle = ended.filter((l) => l.out === "nothing");
   const spent = idle.reduce<{ est: number | null; gap: boolean }>((a, l) => ({ est: l.sum.est === null ? a.est : (a.est ?? 0) + l.sum.est, gap: a.gap || l.sum.gaps.usd }), { est: null, gap: false });
   const lost = over(s.lines.filter((l) => l.out === "unknown"), "runs");
-  const { in: fresh, cr, cw } = s.total, all = valueOf(s.total, "tokens"), gap = s.total.gaps.tokens;
-  const per = costPerResult(s);
+  const { in: fresh, cr, cw } = s.total, all = valueOf(s.total, "tokens"), gap = s.total.gaps.tokens || low;
+  const per = costPerResult(s, cover);
   const [n, of] = [over(idle, "runs"), over(ended, "runs")];
   return [
-    { head: b.heads.runs, figure: noted(over(s.lines, "runs")), more: [b.asked(over(s.lines, "asked")), lost ? b.lost(lost) : null].filter(Boolean).join(" · ") },
+    { head: b.heads.runs, figure: noted(over(s.lines, "runs")), more: s.noted ? [b.asked(over(s.lines, "asked")), lost ? b.lost(lost) : null].filter(Boolean).join(" · ") : "" },
     { head: b.heads.looks, figure: noted(s.looks), more: "" },
-    { head: b.heads.idle, figure: of ? pc(n, of) : w.noData, more: of ? [b.idleOf(count(n), count(of)), b.asked(over(idle, "asked")), n ? atLeast(usd(spent.est), spent.gap) : null].filter(Boolean).join(" · ") : "" },
+    { head: b.heads.idle, figure: of ? pc(n, of, low) : w.noData, more: of ? [b.idleOf(count(n), count(of)), b.asked(over(idle, "asked")), n ? atLeast(usd(spent.est), spent.gap) : null].filter(Boolean).join(" · ") : "" },
     { head: b.heads.results, figure: noted(s.results), more: "" },
     { head: b.heads.perResult, figure: "why" in per ? w.noData : atLeast(usd(per.cost), per.gap), more: "why" in per ? per.why : b.formula(atLeast(usd(s.total.est), per.gap), count(s.results), period) },
     { head: w.heads.cr, figure: cr === null || !all ? w.noData : pc(cr, all, gap), more: cr === null || !all ? "" : b.cacheOf(pc(cr, (fresh ?? 0) + cr + (cw ?? 0), gap)) },

@@ -7,7 +7,7 @@ import { wording } from "../lexicon/copy";
 import { lexicon } from "../lexicon";
 import { Button, IconButton, Notice, ShareBar, Tag, createTip, focusSoon, listenOutsidePress } from "../ui";
 import {
-  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, botOf, buildView, count, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
+  LEVELS, MAX_DAYS, METRICS, SLICES, UNKNOWN, atLeast, averageMs, botOf, buildView, count, coverOf, dateLabel, dayOf, daysIn, duration, edgesOf, figure, lastDays, lineLabels, nodeNames, notesOf, notesText, overheadOf, periodLabel, rowLabels, shareText, shares,
   shifted, tokens, tokensPerCall, unitFor, usd, validPeriod, valueOf, whereOf, type Label, type Level, type Line, type Metric, type Period, type Row, type Slice, type Sum,
 } from "../telemetry";
 import { botFacts, botLineText, botLines, botSum, type BotLine, type BotSum } from "../telemetryBot";
@@ -25,7 +25,8 @@ type Item =
   | { id: string; depth: number; kind: "foot"; path: string; busy: boolean; error: string | null; more: boolean; none: boolean }
   | { id: string; depth: number; kind: "about"; row: Row }
   /** What a bot's runs were for: the summary, a line for each cause and outcome, the calls of no run. */
-  | { id: string; depth: number; kind: "bot"; path: string; sum: BotSum }
+  | { id: string; depth: number; kind: "bot"; path: string; sum: BotSum; cover: ReturnType<typeof coverOf> }
+  | { id: string; depth: number; kind: "part"; text: string }
   | { id: string; depth: number; kind: "cause"; name: string; note: string; sum: Sum; share: number | null };
 
 /** Through the Rust side (src-tauri/src/usage.rs). */
@@ -148,12 +149,14 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
       const b = usage.branch(row.id), from = shown()?.edges[0];
       if (!b || b.bot === null || from === undefined) return;
       const sum = botSum(b.said, from), path = `${row.id}/bot`;
-      out.push({ id: path, depth: 1, kind: "bot", path: row.id, sum });
+      out.push({ id: path, depth: 1, kind: "bot", path: row.id, sum, cover: coverOf(from, shown()!.replies, row.nodes) });
       const lines = botLines(sum, metric()), of = [...lines.map((l) => l.sum), ...(sum.untied ? [sum.untied] : [])];
       const parts = shares(of.map((x) => valueOf(x, metric())), valueOf(sum.total, metric()), false);
       const put = (id: string, i: number, text: { name: string; note: string }) => out.push({ id: `${path}/${id}`, depth: 1, kind: "cause", ...text, sum: of[i], share: parts[i] });
+      if (of.length) out.push({ id: `${path}/causes`, depth: 1, kind: "part", text: wording.telemetry.bot.parts.cause });
       lines.forEach((l: BotLine, i) => put(l.id, i, botLineText(l)));
       if (sum.untied) put("untied", lines.length, { name: wording.telemetry.bot.untied, note: "" });
+      if (of.length) out.push({ id: `${path}/tasks`, depth: 1, kind: "part", text: wording.telemetry.bot.parts.task });
     };
     const labels = rowLabels(v?.rows ?? [], slice(), shown()?.replies ?? []);
     for (const row of v?.rows ?? []) {
@@ -188,13 +191,13 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
     </>
   );
   /** Above a bot's lines: how often it ran, what came of it and what a result cost. */
-  const Summary = (q: { sum: BotSum; path: string }) => {
+  const Summary = (q: { sum: BotSum; path: string; cover: ReturnType<typeof coverOf> }) => {
     const nodeName = (id: string) => nodeLabel()(id);
     const old = () => q.sum.failed.filter((f) => tooOld(f.error)), lost = () => q.sum.failed.filter((f) => !tooOld(f.error));
     return (
       <Show when={!q.sum.waiting || q.sum.answered} fallback="…">
         <Show when={q.sum.answered}>
-          <span class="tm-facts"><For each={botFacts(q.sum, periodText())}>{(f) => <span><span>{f.head}</span> <b>{f.figure}</b><Show when={f.more}> <small>{f.more}</small></Show></span>}</For></span>
+          <span class="tm-facts"><For each={botFacts(q.sum, periodText(), q.cover)}>{(f) => <span><span>{f.head}</span> <b>{f.figure}</b><Show when={f.more}> <small>{f.more}</small></Show></span>}</For></span>
           <span class="tm-fine">{wording.telemetry.bot.price}</span>
         </Show>
         <Show when={old().length}><span class="tm-fine">{wording.telemetry.bot.tooOld(old().map((f) => nodeName(f.node)).join(", "))}</span></Show>
@@ -304,7 +307,8 @@ function UsageReport(p: { servers: ServerView[]; tabs: JSX.Element; period: () =
                         <Cells sum={as("cause").sum} gap={as("cause").sum.gaps[metric()]} share={as("cause").share} approx />
                       </div>
                     );
-                    case "bot": return <div class="tm-row note" role="row"><span role="cell" class="micro"><Summary sum={as("bot").sum} path={as("bot").path} /></span></div>;
+                    case "bot": return <div class="tm-row note" role="row"><span role="cell" class="micro"><Summary sum={as("bot").sum} path={as("bot").path} cover={as("bot").cover} /></span></div>;
+                    case "part": return <div class="tm-row note" role="row"><span role="cell" class="micro">{as("part").text}</span></div>;
                     case "about": return <div class="tm-row note" role="row"><span role="cell" class="micro">{about(as("about").row)}</span></div>;
                     case "foot": return (
                       <div class="tm-row note" role="row"><span role="cell" class="micro" style={{ "padding-left": `${17 + item().depth * 18}px` }}>

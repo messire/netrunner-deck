@@ -148,6 +148,11 @@ impl Fare {
         let k = self.known();
         // (It asked and nobody knows more: then it did not come to its end.)
         let out = k.out.or((k.asked > 0).then_some(Out::Stopped))?;
+        // One event was through before the limit came: the run did cost something.
+        let out = match out {
+            Out::Refused if k.asked > 0 => Out::Stopped,
+            out => out,
+        };
         Some(Ran {
             who: who.owner(),
             at_ms,

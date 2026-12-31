@@ -38,7 +38,8 @@ A conversation's first message may be passed on before the conversation has a na
 that has no predecessor: a second round of a review then counts as `execution`.
 
 **What a bot's spend was for** (#219) comes from its engine, which did or saw it, never from what Claude says. Each call of a run names it (`by`:
-bot and run), and so do the calls of a session the run opened and of its subagents. When the run is over the engine says once what it was there for and how it ended.
+bot and run), and so do the calls that follow the first message of a session the run opened, with their subagents. A later message to that session says the bot but
+not the run: what follows it is `untied`. When the run is over the engine says once what it was there for and how it ended.
 `usage/bots/<server>-<month>.jsonl` has two kinds of lines, with ids, times and numbers only; a server that does not know the folder does not look there:
 
 * `run`: `why` is `time` (its schedule, or the time a task wanted to be woken at), `event`, `answer` (it is told what the user answered) or `service` (a trial, a

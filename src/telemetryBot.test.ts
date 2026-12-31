@@ -22,7 +22,7 @@ describe("the summary", () => {
   it("runs, what asked no model, what changed nothing, and the cost of a result with both its numbers", () => {
     expect(facts(said("a"))).toEqual([
       "TIMES IT RAN: 10 (10 asked the model)", "CHECKS WITHOUT A MODEL: 96", "NOTHING NEW: 60% (6 of 10 finished runs · 6 asked the model · $2.00)", "CONFIRMED RESULTS: 2",
-      "COST OF A RESULT: $3.00 ($6.00 / 2 confirmed, 21 – 27 DEC 2026, with checks and retries)", "CACHE READ: 64% (of all tokens · 70% of what was read in)",
+      "COST OF A RESULT: $3.00 (= $6.00 / 2 confirmed, 21 – 27 DEC 2026, with checks and retries)", "CACHE READ: 64% (of all tokens · 70% of what was read in)",
     ]);
   });
   it("several nodes: costs and results are added before they are divided, a line for each cause and outcome", () => {
@@ -40,20 +40,31 @@ describe("the summary", () => {
     expect(cost(said("a", { since: FROM }))).toMatchObject({ cost: 3_000_000 });
     const none = said("a", { since: null, rows: [], results: 0, looks: 0 });
     expect(cost(none)).toEqual({ why: "outcomes are not noted yet" });
-    expect(facts(none).slice(0, 4)).toEqual(["TIMES IT RAN: no data (0 asked the model)", "CHECKS WITHOUT A MODEL: no data", "NOTHING NEW: no data", "CONFIRMED RESULTS: no data"]);
+    expect(facts(none).slice(0, 4)).toEqual(["TIMES IT RAN: no data", "CHECKS WITHOUT A MODEL: no data", "NOTHING NEW: no data", "CONFIRMED RESULTS: no data"]);
     expect(facts(said("a"), said("b", { since: FROM + 1 }))[0]).toMatch(/^TIMES IT RAN: ≥ 20/);
   });
   it("some price missing: at least; none known: no data", () => {
-    expect(facts(said("a", { total: cell({ est: 6_000_000, no_est: 1 }) }))[4]).toContain("≥ $3.00 (≥ $6.00 / 2");
+    expect(facts(said("a", { total: cell({ est: 6_000_000, no_est: 1 }) }))[4]).toContain("≥ $3.00 (= ≥ $6.00 / 2");
     expect(cost(said("a", { total: cell({ est: null, no_est: 3 }) }))).toEqual({ why: "no price is known" });
   });
   it("runs that go on or whose outcome nobody knows are in no share, and are told", () => {
     const s = facts(said("a", { rows: [row("time", "nothing", 1, 5), row("event", "confirmed", 1, 5), row("event", "running", 1, 5), row(null, "unknown", 2, 5)] }));
     expect([s[0], s[2]]).toEqual(["TIMES IT RAN: 5 (5 asked the model · outcome of 2 unknown)", "NOTHING NEW: 50% (1 of 2 finished runs · 1 asked the model · <$0.01)"]);
   });
-  it("a node that failed is named and in no figure; one that still answers is waited for", () => {
-    const s = botSum([said("a"), { node: "b", error: "unknown variant `deck.usage.bot`" }, { node: "c" }], FROM);
-    expect([s.answered, s.waiting, s.failed, costPerResult(s)]).toEqual([1, true, [{ node: "b", error: "unknown variant `deck.usage.bot`" }], { cost: 3_000_000, gap: false }]);
+  it("a node that failed, or has yet to answer, is named; without it nothing is divided, and the counts are at least so high", () => {
+    const failed = { node: "b", error: "unknown variant `deck.usage.bot`" };
+    for (const other of [failed, { node: "c" }]) {
+      expect(cost(said("a"), other)).toEqual({ why: "not every node said what its runs were for" });
+      expect(facts(said("a"), other).slice(0, 5)).toEqual([
+        "TIMES IT RAN: ≥ 10 (10 asked the model)", "CHECKS WITHOUT A MODEL: ≥ 96", expect.stringMatching(/^NOTHING NEW: ~60%/), "CONFIRMED RESULTS: ≥ 2", "COST OF A RESULT: no data (not every node said what its runs were for)",
+      ]);
+    }
+    expect(botSum([said("a"), failed, { node: "c" }], FROM)).toMatchObject({ answered: 1, waiting: true, failed: [failed] });
+  });
+  it("what the screen knows to be missing holds for the cost too: calls that were not counted, a node that is away", () => {
+    const s = botSum([said("a")], FROM);
+    expect(costPerResult(s, { away: false, usd: true })).toEqual({ cost: 3_000_000, gap: true });
+    expect(costPerResult(s, { away: true, usd: false })).toEqual({ why: "not every node said what its runs were for" });
   });
 });
 
