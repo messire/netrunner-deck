@@ -155,6 +155,7 @@ use deck_usage::stage::{From, Passed};
 use serde_json::{json, Value};
 
 use crate::api::health::Client;
+use crate::api::health_calls::writing;
 use crate::api::links::{self, is_running};
 use crate::ipc::{
     is_connection_closed_error, local_stream_peer_closed, poll_local_stream_read_count,
@@ -783,7 +784,7 @@ fn answer(
             Some(op) => {
                 let mut reply = command(op, method, &pane, &params);
                 reply["id"] = json!(id);
-                return closed_is_fine(write_line(&mut stream, &reply.to_string()));
+                return closed_is_fine(writing(|| write_line(&mut stream, &reply.to_string())));
             }
             None => operation(method, &pane, &params),
         },
@@ -795,7 +796,7 @@ fn answer(
         (other, _) => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     };
     let line = reply_line(&id, result);
-    closed_is_fine(write_line(&mut stream, &line))
+    closed_is_fine(writing(|| write_line(&mut stream, &line)))
 }
 
 fn closed_is_fine(result: io::Result<()>) -> io::Result<()> {

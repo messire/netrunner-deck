@@ -27,6 +27,8 @@ mod data_file;
 #[allow(dead_code)]
 #[path = "../../../../src-tauri/src/endpoint.rs"]
 mod endpoint;
+#[path = "../../../../src-tauri/src/health.rs"]
+mod health;
 #[allow(dead_code)]
 #[path = "../../../../src-tauri/src/herdr.rs"]
 mod herdr;

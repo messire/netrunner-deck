@@ -86,7 +86,8 @@ pub const LINK: &[&str] = &[
     "feed_up",
     "connects",
     // The pulse: its last round trip, how much that differs from the one
-    // before, and those without an answer (no lost packets: beats).
+    // before, and those without an answer, one after the other until now (no
+    // lost packets: beats).
     "rtt_us",
     "jitter_us",
     "beats_missed",

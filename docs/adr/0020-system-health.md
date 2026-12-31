@@ -54,7 +54,7 @@ sub-agent is open, and nothing came from it for 3 minutes. A long tool is no sta
 | `send` | Deck | from handing over the request to its last byte leaving Deck's outbox, less `credit` |
 | `serve` | bridge there | from the whole request being there to the last byte the socket gave |
 | `out` | bridge there | from then until the last byte left the bridge's outbox, behind other channels, less `credit` |
-| `credit` | both | bytes were there and no channel could send, as the other side had not confirmed enough: that is a round trip, so it counts as transport |
+| `credit` | both | bytes were there and no channel could send, as the other side had not confirmed enough, or the link was slow to take the frames of this same call: that is the way, so it counts as transport |
 | `rest` | Deck, reckoned | whole time less all of the above: the way there and back and what nobody measured. **Never called a direction** |
 | `parse` | Deck | reading the reply |
 

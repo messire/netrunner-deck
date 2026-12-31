@@ -71,12 +71,16 @@ pub enum Lane {
     Feed,
 }
 
+/// What System Health asks (ADR 0020).
+pub const HEALTH: &str = "deck.health.";
+
 /// Where a method goes. What is not named here a person started. A few have
 /// uses of both kinds (a page of a transcript): `herdr::call_with` takes the
 /// priority from its caller.
 pub fn lane_of(method: &str) -> (Lane, Prio) {
     let prio = match method {
         "ping"
+        | "deck.health.pulse"
         | "deck.agent.interrupt"
         | "deck.agent.respond"
         | "deck.construct.hold.answer"
@@ -119,6 +123,8 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
             Prio::P4
         }
         "deck.archive.scan" | "deck.archive.excerpt" | "deck.archive.delete" => Prio::P4,
+        // How a node is must never make it slower.
+        _ if method.starts_with(HEALTH) => Prio::P4,
         _ => Prio::P1,
     };
     (prio.lane(), prio)
@@ -141,9 +147,12 @@ pub struct Need<'a> {
 
 impl Need<'_> {
     /// A person is behind it, so a lane that is down is dialled at once. A ping
-    /// and the terminal's picture are asked for by Deck itself, over and over.
+    /// and the terminal's picture are asked for by Deck itself, over and over;
+    /// so is all of System Health.
     fn acts(&self) -> bool {
-        self.prio <= Prio::P1 && !matches!(self.method, "ping" | "pane.read")
+        self.prio <= Prio::P1
+            && !matches!(self.method, "ping" | "pane.read")
+            && !self.method.starts_with(HEALTH)
     }
 }
 
@@ -692,6 +701,43 @@ pub fn lanes() -> Vec<LaneInfo> {
         .collect()
 }
 
+/// One lane, for what measures it.
+pub struct LaneNow {
+    pub lane: Lane,
+    /// When it is up.
+    pub link: Option<Arc<Link>>,
+    pub connects: u32,
+    /// Bytes of frames since Deck started.
+    pub received: u64,
+    pub sent: u64,
+}
+
+/// The lanes of `machine` as they are; none when Deck never had a bridge to it.
+/// Nothing is dialled.
+pub fn now(machine: &Machine) -> Vec<LaneNow> {
+    let ways = machines().get(machine).cloned();
+    let Some(ways) = ways else {
+        return Vec::new();
+    };
+    let of = |way: &Arc<Way>| {
+        let link = way.up();
+        LaneNow {
+            lane: way.lane,
+            link,
+            connects: way.lock().connects,
+            received: way.traffic.received.load(Ordering::Relaxed),
+            sent: way.traffic.sent.load(Ordering::Relaxed),
+        }
+    };
+    ways.each().map(of).collect()
+}
+
+/// `talk` of `machine` if it is up. Nothing is dialled and no pause ends.
+pub fn talk(machine: &Machine) -> Option<Arc<Link>> {
+    let ways = machines().get(machine).cloned();
+    ways?.talk.up()
+}
+
 /// Machines whose bridges are made up, for the tests of what is above.
 #[cfg(test)]
 pub fn pretend(machine: &Machine, dial: fn(Lane, Arc<Traffic>) -> Result<Arc<Link>, StartError>) {
@@ -749,6 +795,9 @@ mod tests {
             ("deck.archive.dir", Prio::P1),
             ("deck.archive.scan", Prio::P4),
             ("deck.archive.delete", Prio::P4),
+            ("deck.health.pulse", Prio::P0),
+            ("deck.health.read", Prio::P4),
+            ("deck.health.detail", Prio::P4),
         ] {
             let lane = if prio <= Prio::P1 {
                 Lane::Talk
@@ -759,6 +808,22 @@ mod tests {
         }
         assert!(is_stream("deck.agent.node") && is_stream("deck.agent.chat"));
         assert!(!is_stream("deck.agent.subscribe") && !is_stream("events.subscribe"));
+    }
+
+    #[test]
+    fn system_health_is_nobodys_act() {
+        for (method, prio) in [
+            ("deck.health.pulse", Prio::P0),
+            ("deck.health.read", Prio::P1),
+            ("ping", Prio::P0),
+        ] {
+            let need = Need {
+                prio,
+                ..need(method, 0)
+            };
+            assert!(!need.acts(), "{method}");
+        }
+        assert!(need("deck.agent.send", 0).acts());
     }
 
     #[test]

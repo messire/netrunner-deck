@@ -1049,6 +1049,13 @@ fn lanes_get() -> Vec<lanes::LaneInfo> {
     lanes::lanes()
 }
 
+/// How late the window's timer and its frames were at worst since it said so
+/// last, ms (`health.rs`). Nothing counts while it is hidden.
+#[tauri::command]
+fn health_window(lag_ms: Option<f64>, paint_ms: Option<f64>, hidden: bool) {
+    health::window(lag_ms, paint_ms, hidden)
+}
+
 /// Tracing → `<app log dir>/deck.log` (the window has no console; truncated
 /// at 4 MB on start) and stdout, which a dev build started from a terminal
 /// still has. `RUST_LOG` overrides; the default is info so event-pump
@@ -1154,6 +1161,7 @@ pub fn run() {
             update_install,
             accounts_call,
             lanes_get,
+            health_window,
             repos_list,
             fs_call,
             machine_call,

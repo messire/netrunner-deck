@@ -11,18 +11,28 @@
 //!
 //! Which frame goes next, and how much may be on its way, is the bridge's own
 //! `flow.rs`, the same in both directions. Nothing here sends anything twice.
+//!
+//! When a call has its reply, its channel is left ([`Channel::leave`]) and
+//! whoever waited goes on at once. The bridge's closing frame, which tells how
+//! long the call took there (ADR 0020), comes right behind: until then, and
+//! [`TOLD_WITHIN`] at most, the link keeps the call's [`Split`] by its number.
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::IpAddr;
 use std::process::{Child, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
+use deck_health::meter::Kept;
 use serde_json::{json, Value};
 
-use server::flow::{self, Outbox, Terms};
+pub use server::flow;
+use server::flow::{Next, Outbox, Terms, Told, Waited};
+
+use crate::health::Split;
 
 /// The bridge itself, the same source as `deck-server bridge`.
 #[allow(dead_code)]
@@ -35,9 +45,16 @@ const WINDOW: usize = flow::LANE;
 /// only be older states waiting in the bridge.
 const STREAM_WINDOW: usize = 32 * 1024;
 
+/// How long the times of an answered call are waited for, and of how many.
+pub const TOLD_WITHIN: Duration = Duration::from_secs(2);
+const TOLD_MOST: usize = 256;
+/// How often the writer looks whether that time is over, while calls are open.
+const LOOK: Duration = Duration::from_secs(1);
+
 enum Msg {
     Data(Vec<u8>),
-    Close,
+    /// The bridge closed it: what the request waited here, and what it tells.
+    Close(Option<(Waited, Told)>),
     Failed(io::ErrorKind, String),
     Cancelled,
 }
@@ -130,6 +147,14 @@ pub struct Link {
     /// Frames that came.
     frames: AtomicU64,
     traffic: Arc<Traffic>,
+    /// The address over there that `ssh` came to, if the hello said so.
+    local: OnceLock<IpAddr>,
+    /// Answered calls whose times are to come. Locked after `channels`.
+    kept: Mutex<Kept<(Waited, Arc<Split>)>>,
+    /// Channels of calls, with those that are kept.
+    calls: AtomicUsize,
+    /// The bridge's outbox as its last closing frame told it, and when.
+    there: Mutex<Option<(Told, Instant)>>,
 }
 
 impl Link {
@@ -153,6 +178,21 @@ impl Link {
         self.out.load()
     }
 
+    /// The same by priority, with what went through.
+    pub fn queues(&self) -> flow::Queues {
+        self.out.queues()
+    }
+
+    /// What the bridge last told of itself, and how long ago.
+    pub fn there(&self) -> Option<(Told, Duration)> {
+        lock(&self.there).map(|(told, at)| (told, at.elapsed()))
+    }
+
+    /// The address of the other machine this link came to.
+    pub fn local(&self) -> Option<IpAddr> {
+        self.local.get().copied()
+    }
+
     /// Channels that are open now.
     pub fn open_channels(&self) -> usize {
         lock(&self.channels).len()
@@ -172,6 +212,9 @@ impl Link {
                 return Err(io::Error::new(io::ErrorKind::BrokenPipe, "bridge closed"));
             }
             channels.insert(c, tx.clone());
+            if how.deadline.is_some() {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+            }
         }
         let window = if how.stream { STREAM_WINDOW } else { WINDOW };
         // What Deck says is never a stream: a request goes whole.
@@ -193,6 +236,7 @@ impl Link {
             buf: Vec::new(),
             pos: 0,
             done: false,
+            left: false,
             deadline: how.deadline,
             cancel: how.cancel.map(|cancel| (cancel.clone(), cancel.watch(tx))),
         })
@@ -219,8 +263,29 @@ impl Link {
     /// The bridge is gone: every open channel reads its end.
     fn end_channels(&self) {
         for (_, tx) in lock(&self.channels).drain() {
-            let _ = tx.send(Msg::Close);
+            let _ = tx.send(Msg::Close(None));
         }
+        let kept = lock(&self.kept).clear();
+        self.calls.fetch_sub(kept.len(), Ordering::SeqCst);
+        for (_, (_, split)) in kept {
+            split.told(None);
+        }
+    }
+
+    /// The bridge does not tell the times of these: their channels are closed.
+    fn untold(&self, late: impl IntoIterator<Item = (u64, (Waited, Arc<Split>))>) {
+        for (c, (_, split)) in late {
+            self.calls.fetch_sub(1, Ordering::SeqCst);
+            let close = json!({ "c": c, "close": true });
+            self.out.cancel(c, Some(&close));
+            split.told(None);
+        }
+    }
+
+    /// Give up the calls whose times have not come by `now`.
+    fn sweep(&self, now: Instant) {
+        let late = lock(&self.kept).expired(now);
+        self.untold(late);
     }
 
     /// One frame from the bridge.
@@ -242,17 +307,31 @@ impl Link {
             }
             return;
         }
-        let last = match v.get("err").and_then(Value::as_str) {
-            Some(why) => {
-                let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
-                Msg::Failed(kind_of(kind), why.to_string())
-            }
-            None => Msg::Close,
-        };
-        if let Some(tx) = channels.remove(&c) {
-            let _ = tx.send(last);
-        }
+        // All under this lock: whoever leaves the channel meanwhile finds what
+        // was told either in it or not yet come.
+        let told = Told::of(&v);
+        let waited = self.out.waited(c);
         self.out.cancel(c, None);
+        let mut kept = None;
+        if let Some(tx) = channels.remove(&c) {
+            let _ = tx.send(match v.get("err").and_then(Value::as_str) {
+                Some(why) => {
+                    let kind = v.get("kind").and_then(Value::as_str).unwrap_or("");
+                    Msg::Failed(kind_of(kind), why.to_string())
+                }
+                None => Msg::Close(waited.zip(told)),
+            });
+        } else {
+            kept = lock(&self.kept).take(c);
+        }
+        drop(channels);
+        if let Some(told) = told {
+            *lock(&self.there) = Some((told, Instant::now()));
+        }
+        if let Some((waited, split)) = kept {
+            self.calls.fetch_sub(1, Ordering::SeqCst);
+            split.told(told.map(|told| (waited, told)));
+        }
     }
 }
 
@@ -291,13 +370,27 @@ fn link(
         flow: AtomicBool::new(false),
         frames: AtomicU64::new(0),
         traffic: traffic.clone(),
+        local: OnceLock::new(),
+        kept: Mutex::new(Kept::new(TOLD_WITHIN, TOLD_MOST)),
+        calls: AtomicUsize::new(0),
+        there: Mutex::default(),
     });
     let out = link.out.clone();
+    let of = Arc::downgrade(&link);
     std::thread::Builder::new()
         .name(format!("deck-bridge-out:{name}"))
         .spawn(move || {
-            while let Some(frame) = out.next() {
-                let line = frame.line();
+            loop {
+                // Only while a call is open there may be times to give up on.
+                let calls = of.upgrade().is_some_and(|link| {
+                    link.sweep(Instant::now());
+                    link.calls.load(Ordering::SeqCst) > 0
+                });
+                let line = match out.next_in(calls.then_some(LOOK)) {
+                    Next::Frame(frame) => frame.line(),
+                    Next::Nothing => continue,
+                    Next::Closed => return,
+                };
                 let written = input
                     .write_all(line.as_bytes())
                     .and_then(|()| input.flush());
@@ -467,6 +560,10 @@ fn read_frames(stdout: impl Read, link: std::sync::Weak<Link>, hello: Sender<boo
             greeted = v.get("bridge").is_some();
             let flow = v.get("flow").and_then(Value::as_u64).unwrap_or(0);
             link.flow.store(flow >= 1, Ordering::SeqCst);
+            let local = v.get("local").and_then(Value::as_str);
+            if let Some(local) = local.and_then(|at| at.parse().ok()) {
+                let _ = link.local.set(local);
+            }
             let _ = hello.send(greeted);
             if !greeted {
                 break;
@@ -496,6 +593,8 @@ pub struct Channel {
     buf: Vec<u8>,
     pos: usize,
     done: bool,
+    /// Its place in the link is given up already.
+    left: bool,
     deadline: Option<Instant>,
     cancel: Option<(Cancel, u64)>,
 }
@@ -503,14 +602,14 @@ pub struct Channel {
 impl Channel {
     fn wait(&self) -> io::Result<Msg> {
         let Some(deadline) = self.deadline else {
-            return Ok(self.rx.recv().unwrap_or(Msg::Close));
+            return Ok(self.rx.recv().unwrap_or(Msg::Close(None)));
         };
         match self
             .rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
             Ok(msg) => Ok(msg),
-            Err(RecvTimeoutError::Disconnected) => Ok(Msg::Close),
+            Err(RecvTimeoutError::Disconnected) => Ok(Msg::Close(None)),
             Err(RecvTimeoutError::Timeout) => Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "no reply through the bridge",
@@ -533,7 +632,7 @@ impl Read for Channel {
                     self.buf = d;
                     self.pos = 0;
                 }
-                Msg::Close => self.done = true,
+                Msg::Close(_) => self.done = true,
                 Msg::Failed(kind, why) => {
                     self.done = true;
                     return Err(io::Error::new(kind, why));
@@ -572,27 +671,64 @@ impl Write for Channel {
     }
 }
 
-impl Drop for Channel {
-    fn drop(&mut self) {
+impl Channel {
+    /// The call has its reply: the channel is given up at once, and `split`
+    /// gets what the bridge tells of it.
+    pub fn leave(mut self, split: Arc<Split>) {
+        self.end(Some(split));
+    }
+
+    fn end(&mut self, split: Option<Arc<Split>>) {
+        if std::mem::replace(&mut self.left, true) {
+            return;
+        }
         if let Some((cancel, n)) = self.cancel.take() {
             cancel.unwatch(n);
         }
-        let open = lock(&self.link.channels).remove(&self.c).is_some();
-        if open {
+        let link = &self.link;
+        let call = self.deadline.is_some();
+        let mut channels = lock(&link.channels);
+        let open = channels.remove(&self.c).is_some();
+        let mut over = None;
+        if let (true, Some(split)) = (open, &split) {
+            // (Under the lock of the channels, so its close finds one of the two.)
+            let waited = link.out.waited(self.c).unwrap_or_default();
+            let kept = (waited, split.clone());
+            over = lock(&link.kept).put(self.c, kept, Instant::now());
+        }
+        drop(channels);
+        link.untold(over);
+        if call && !(open && split.is_some()) {
+            link.calls.fetch_sub(1, Ordering::SeqCst);
+        }
+        if open && split.is_none() {
             let close = json!({ "c": self.c, "close": true });
-            self.link.out.cancel(self.c, Some(&close));
+            link.out.cancel(self.c, Some(&close));
             return;
         }
         // The bridge has said everything and counts what was not read.
-        let unread = |msg| match msg {
-            Msg::Data(d) => d.len(),
-            _ => 0,
-        };
-        let mut left: usize = self.rx.try_iter().map(unread).sum();
+        let mut told = None;
+        let mut left = 0;
+        for msg in self.rx.try_iter() {
+            match msg {
+                Msg::Data(d) => left += d.len(),
+                Msg::Close(times) => told = times,
+                Msg::Failed(..) | Msg::Cancelled => {}
+            }
+        }
         if self.pos < self.buf.len() {
             left += self.buf.len();
         }
-        self.link.credit(self.c, left);
+        link.credit(self.c, left);
+        if let Some(split) = split.filter(|_| !open) {
+            split.told(told);
+        }
+    }
+}
+
+impl Drop for Channel {
+    fn drop(&mut self) {
+        self.end(None);
     }
 }
 
@@ -651,8 +787,9 @@ pub mod fake {
         }
     }
 
-    /// Answers a request as its params say: `bytes` of text, `hang`, or
-    /// `lines` and then nothing. `/quiet` never says anything.
+    /// Answers a request as its params say: `bytes` of text, after `wait` ms,
+    /// `hang`, or `lines` and then nothing. `/quiet…` never says anything, and
+    /// `/older…` does not know the pulse.
     struct Server {
         /// The whole request must be here by then, as at a real server.
         until: Instant,
@@ -672,7 +809,7 @@ pub mod fake {
             count(&CAME, &self.1, 1);
             let v: Value = serde_json::from_slice(&self.0.request).unwrap();
             let params = &v["params"];
-            if params["hang"] == true || self.1 == "/quiet" {
+            if params["hang"] == true || self.1.starts_with("/quiet") {
                 return Ok(buf.len());
             }
             let Some(mut reply) = self.0.reply.take() else {
@@ -680,10 +817,19 @@ pub mod fake {
             };
             let text = "\u{44f}".repeat(params["bytes"].as_u64().unwrap_or(0) as usize / 2);
             let request = self.0.request.len();
-            let line = json!({ "id": v["id"], "result": { "text": text, "request": request } });
+            let mut line = json!({ "id": v["id"], "result": { "text": text, "request": request } });
+            if v["method"] == "deck.health.pulse" {
+                line["result"]["b"] = json!([request, params["iface"]]);
+                if self.1.starts_with("/older") {
+                    let why = "invalid request: unknown variant `deck.health.pulse`";
+                    line = json!({ "id": v["id"], "error": { "message": why } });
+                }
+            }
+            let wait = Duration::from_millis(params["wait"].as_u64().unwrap_or(0));
             let keep = params["lines"].as_bool().unwrap_or(false);
             let socket = Half::new((), &self.1);
             std::thread::spawn(move || {
+                std::thread::sleep(wait);
                 let _ = writeln!(reply, "{line}");
                 while keep && writeln!(reply, "{}", json!({ "event": "tick" })).is_ok() {
                     std::thread::sleep(Duration::from_millis(20));
@@ -755,6 +901,11 @@ pub mod fake {
     /// The same over a link of any width where everything arrives `late`, both
     /// ways; at most `rate` bytes a second go to the bridge (0: any).
     pub fn far_link(traffic: Arc<Traffic>, late: Duration, rate: u64) -> Arc<Link> {
+        way_link(traffic, [late, late], rate)
+    }
+
+    /// The same, with what is on the way there and back late by its own time.
+    pub fn way_link(traffic: Arc<Traffic>, late: [Duration; 2], rate: u64) -> Arc<Link> {
         start_here(traffic, Duration::from_secs(10), move |input, output| {
             let (there, to_bridge) = io::pipe()?;
             let (from_bridge, back) = io::pipe()?;
@@ -762,8 +913,8 @@ pub mod fake {
                 0 => Box::new(to_bridge),
                 rate => Box::new(Slow(Box::new(to_bridge), rate)),
             };
-            delayed(input, to_bridge, late);
-            delayed(from_bridge, output, late);
+            delayed(input, to_bridge, late[0]);
+            delayed(from_bridge, output, late[1]);
             server::serve_with(BufReader::new(there), Box::new(back), dial)
         })
         .unwrap()
@@ -790,6 +941,37 @@ pub mod fake {
                 }
             }
         });
+    }
+
+    /// A bridge of the build before calls told their times.
+    pub fn older_link(traffic: Arc<Traffic>) -> Arc<Link> {
+        start_here(traffic, Duration::from_secs(10), move |input, output| {
+            server::serve_with(input, Box::new(Timeless(output)), dial)
+        })
+        .unwrap()
+    }
+
+    /// Gets a whole frame at a time.
+    struct Timeless(Box<dyn Write + Send>);
+    impl Write for Timeless {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            let mut v: Value = serde_json::from_slice(buf)?;
+            v.as_object_mut().unwrap().remove("t");
+            writeln!(self.0, "{v}")?;
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            self.0.flush()
+        }
+    }
+
+    /// A bridge that says which address `ssh` came to.
+    pub fn placed_link(traffic: Arc<Traffic>) -> Arc<Link> {
+        start_here(traffic, Duration::from_secs(10), move |input, output| {
+            let local = "198.51.100.4".parse().ok();
+            server::serve_at(input, output, dial, local)
+        })
+        .unwrap()
     }
 
     struct Slow(Box<dyn Write + Send>, u64);
@@ -865,6 +1047,48 @@ mod tests {
         ask(&link, "/far", json!({}), soon(1)).unwrap();
         assert!(began.elapsed() < late * 10, "{:?}", began.elapsed());
         assert!(settles(|| link.load() == flow::Load::default()));
+    }
+
+    /// The server goes on after the reply and never hangs up: its channel does
+    /// not stay for ever, and neither does what was measured.
+    #[test]
+    fn a_call_whose_times_do_not_come_is_closed_after_a_while() {
+        let link = fake::link(Arc::default());
+        let splits: Vec<_> = (0..5)
+            .map(|_| {
+                let mut channel = link.open("/goes-on", soon(1)).unwrap();
+                let request = json!({ "id": 1, "params": { "lines": true } });
+                writeln!(channel, "{request}").unwrap();
+                let mut reader = BufReader::new(channel);
+                reader.read_line(&mut String::new()).unwrap();
+                let split = Arc::new(Split::new(Duration::ZERO));
+                reader.into_inner().leave(split.clone());
+                split
+            })
+            .collect();
+        assert_eq!(link.open_channels(), 0);
+        assert_eq!(lock(&link.kept).len(), 5);
+        assert!(fake::halves("/goes-on") > 0);
+        assert!(splits.iter().all(|split| !split.is_told()));
+        assert!(settles(|| splits.iter().all(|split| split.is_told())));
+        assert!(settles(|| fake::halves("/goes-on") == 0));
+        assert!(lock(&link.kept).is_empty());
+        assert_eq!(link.calls.load(Ordering::SeqCst), 0);
+        assert!(settles(|| link.load() == flow::Load::default()));
+        // Nor does it wait for one that is gone.
+        let mut channel = link.open("/goes-on", soon(1)).unwrap();
+        writeln!(
+            channel,
+            "{}",
+            json!({ "id": 1, "params": { "lines": true } })
+        )
+        .unwrap();
+        let mut reader = BufReader::new(channel);
+        reader.read_line(&mut String::new()).unwrap();
+        let split = Arc::new(Split::new(Duration::ZERO));
+        reader.into_inner().leave(split.clone());
+        link.kill();
+        assert!(split.is_told() && lock(&link.kept).is_empty());
     }
 
     #[test]
