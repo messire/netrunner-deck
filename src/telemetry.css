@@ -61,10 +61,24 @@
 .tm-row.note>span{white-space:normal;padding-left:35px}
 .tm-name{display:flex;align-items:center;gap:10px}
 .tm-open{display:flex;align-items:center;gap:12px;min-width:0;padding:4px 0;background:none;border:0;cursor:pointer;color:var(--text-accent);font:var(--weight-strong) var(--size-name) var(--font-display);text-align:left}
+/* The copy of the id: seen while the row is pointed at or the keyboard is in it. It moves nothing: behind the name, or over its end where that is cut */
+.tm-who{display:flex;align-items:center;min-width:0}
+.tm-copy{flex:none;position:sticky;right:0;margin:0 calc(-10px - var(--control-height-compact)) 0 10px}
+.tm-row:not(:hover) .tm-who:not(:focus-within)>.tm-copy{opacity:0;pointer-events:none}
+.tm-tip b{display:block;font-weight:var(--weight-medium)}
+.tm-tip code{font:var(--size-meta) var(--font-mono);color:var(--text-muted)}
+/* What a bot's runs were for, above its lines */
+.tm-row.note .tm-facts{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:6px 24px;padding:10px 0 4px}
+.tm-facts b{color:var(--text-figure);font-weight:var(--weight-strong);padding-left:4px}
+.tm-facts small{font-size:inherit}
+.tm-fine{display:block;padding:3px 0}
+.tm-row.note .tm-fine:last-child{padding-bottom:10px}
 .tm-open>span,.tm-leaf{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A name of a person's own may take a second line before it is cut: its end tells two apart */
+.tm-who.named .tm-open>span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere;line-height:var(--leading-dense)}
 .tm-open .arr{flex:none}
 .tm-open:hover{color:var(--text-default)}
-.tm-open:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:2px}
+.tm-open:focus-visible{outline:var(--border-hairline) solid var(--focus-ring);outline-offset:-1px}
 .tm-row.sub .tm-open{font-size:var(--size-name-small)}
 .tm-name small{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;font-size:var(--size-meta);color:var(--text-muted)}
 

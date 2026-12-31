@@ -342,6 +342,37 @@ export function buildWording(t: Terms) {
       unknown: states.unknown,
       other: "OTHER",
       demo: "DEMO DATA",
+      /** Before the short id of a task without a title; a session, a node and an identity have their own words. */
+      task: "TASK",
+      /** A bot's rounds that belong to none of its tasks. */
+      rounds: "ROUNDS",
+      /** The calls of a conversation that no helper of it made. */
+      itself: "THE CONVERSATION ITSELF",
+      copyId: (name: string) => `copy the id of ${name}`,
+      copied: "copied",
+      /** What a bot's spend was for (#219). */
+      bot: {
+        heads: { runs: "TIMES IT RAN", looks: "CHECKS WITHOUT A MODEL", idle: "NOTHING NEW", results: "CONFIRMED RESULTS", perResult: "COST OF A RESULT" },
+        why: { time: "ON SCHEDULE", event: "ON AN EVENT", answer: "ON YOUR ANSWER", service: "SERVICE" } as Record<string, string>,
+        noWhy: `CAUSE ${states.unknown}`,
+        out: {
+          confirmed: "CONFIRMED", said: "REPORTED BY ITSELF", nothing: "NOTHING NEW", waits: "WAITS", failed: states.failed, stopped: "STOPPED", refused: "HELD BY A LIMIT", running: states.executing, unknown: `OUTCOME ${states.unknown}`,
+        } as Record<string, string>,
+        untied: "NOT TIED TO A RUN",
+        runs: (n: number) => plural(n, "run"),
+        asked: (n: number) => `${n} asked the model`,
+        lost: (n: number) => `outcome of ${n} unknown`,
+        idleOf: (n: string, of: string) => `${n} of ${of} finished runs`,
+        formula: (spent: string, results: string, period: string) => `${spent} / ${results} confirmed, ${period}, with checks and retries`,
+        cacheOf: (share: string) => `of all tokens · ${share} of what was read in`,
+        lateSince: (when: string) => `outcomes are noted only since ${when}`,
+        notNoted: "outcomes are not noted yet",
+        noResult: "no confirmed result",
+        onlySaid: "it only reports its results itself, nothing confirms them",
+        noPrice: "no price is known",
+        price: "USD: estimate at API prices, not what a subscription is charged",
+        tooOld: (names: string) => `${names}: its deck-server is too old to say what the runs were for`,
+      },
       refresh: verbs.refresh,
       retry: "RETRY",
       more: "MORE",
