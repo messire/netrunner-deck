@@ -94,7 +94,15 @@ left out. A full disk stops the writing, not the server.
   have?, max}`. By cursor (`run`, `seq`), so only what is missing is fetched; pages of at most 16 KB; cancelled when the screen closes. What seldom changes (header, caps, fixed figures) comes only
   when its hash is not `have`, the top only when it is newer. A view has at most 120 points and asks for the columns it draws. The server gives all clients together 1 KiB/s with
   48 KiB at once (detail: 5 KiB/s); a reply above that is `{wait_ms}`.
+  A period is `[from, to)`. Durations of the steps come only when `cols` has `"calls"` (or is empty): the chart first, they afterwards. Events come without their
+  processes when `step` is not 0; those of one event are asked for by its own time. What a newer server adds (a column, a kind, a group) is left out by an older Deck, the
+  rest of the page counts.
 * A server that does not know `deck.health.*` is asked once per connection. Its usage stays available.
+
+### Settings
+
+`health.json` in the settings folder of a `deck-server`, and of Deck: `{"collect": false}` measures nothing, `{"limits": {…}}` changes the limits of the rules
+(`rules::Limits::read`). Read at the start; what is not understood is logged and left at its default.
 
 ### Diagnosis
 

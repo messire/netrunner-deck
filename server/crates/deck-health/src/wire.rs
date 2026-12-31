@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::hist::Hist;
 
@@ -168,7 +169,11 @@ pub struct Agg {
     pub rows: u32,
     pub v: Vec<Option<[i64; 4]>>,
     /// Durations of that time.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known"
+    )]
     pub calls: Vec<Calls>,
 }
 
@@ -480,13 +485,21 @@ pub struct Page {
     pub aggs: Vec<Agg>,
     /// Those that touch the time asked for, or changed since `after`; without
     /// their processes when `step` is not 0.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known"
+    )]
     pub events: Vec<Event>,
     /// The newest, with the newest page only and when it is newer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub top: Option<Top>,
     /// Server's durations of the last minute, with the newest page only.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "Vec::is_empty",
+        deserialize_with = "known"
+    )]
     pub calls: Vec<Calls>,
     /// There is more before this (with `from`) or after it (with `after`):
     /// the `to`, or the `after`, to go on with.
@@ -494,6 +507,14 @@ pub struct Page {
     pub next: Option<u64>,
     /// Nothing is kept from before this.
     pub kept_from: Option<u64>,
+}
+
+/// The entries this version can read: a newer server may have more kinds of
+/// events, groups and parts, and the rest of its page still counts.
+fn known<'de, D: Deserializer<'de>, T: DeserializeOwned>(from: D) -> Result<Vec<T>, D::Error> {
+    let all = Vec::<serde_json::Value>::deserialize(from)?;
+    let read = all.into_iter().map(serde_json::from_value);
+    Ok(read.filter_map(Result::ok).collect())
 }
 
 /// In place of a page: too much was asked for; not before so long.
@@ -508,6 +529,23 @@ pub const DETAIL_MS: u64 = 5 * 60 * 1000;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_newer_server_adds_does_not_spoil_its_page() {
+        let hist = serde_json::to_value(Hist::default()).unwrap();
+        let calls = |group: &str| {
+            let mut of = hist.clone();
+            of["group"] = group.into();
+            of["part"] = "whole".into();
+            of
+        };
+        let page = serde_json::json!({"v": 1, "run": "r", "seq": 3, "now": 9, "every_ms": 5000,
+            "calls": [calls("teleport"), calls("act")],
+            "events": [{"kind": "gravity"}], "kept_from": null, "more": 1});
+        let page: Page = serde_json::from_value(page).unwrap();
+        assert_eq!((page.calls.len(), page.events.len()), (1, 0));
+        assert_eq!(page.calls[0].group, Group::Act);
+    }
 
     #[test]
     fn no_name_stands_twice_in_a_header() {
