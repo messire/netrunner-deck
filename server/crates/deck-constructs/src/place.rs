@@ -31,6 +31,10 @@ fn why_not(node: &Value, spec: &Spec) -> Vec<String> {
         (spec.life.is_some(), "life"),
         (spec.queue.is_some(), "queue"),
         (crate::confirm::does(spec), "confirm"),
+        (
+            spec.whole().is_some_and(|(a, _)| a.harness.is_some()),
+            "harness",
+        ),
     ] {
         if needs && FEATURES.contains(&feature) && !named("features", feature) {
             out.push(format!("its deck-server does not do `{feature}` yet"));

@@ -4,6 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::profile;
 use crate::store::Files;
 
 /// The contract every node speaks: what `node` and `list` have always said.
@@ -24,6 +25,7 @@ pub const FEATURES: &[&str] = &[
     "backup",
     "diff",
     "confirm",
+    "harness",
 ];
 /// What a contract 1 spec must not have.
 const SECOND: [&str; 6] = ["goal", "accept", "effects", "life", "queue", "authors"];
@@ -499,6 +501,7 @@ impl Spec {
             if a.prompt.trim().is_empty() || a.prompt.len() > MAX_TEXT {
                 return Err("work.agent.prompt must be 1 to 16384 bytes".into());
             }
+            profile::check(a)?;
             match &a.workspace {
                 Some(dir) if !std::path::Path::new(dir).is_absolute() => {
                     return Err(format!(
@@ -670,6 +673,7 @@ impl Spec {
     pub fn whole_rights(&self, files: &Files) -> Vec<String> {
         let mut out: Vec<String> = self.whole_right().into_iter().collect();
         out.extend(self.fed_right(files));
+        out.extend(self.whole().map_or(Vec::new(), |(a, _)| profile::rights(a)));
         out
     }
 
@@ -749,6 +753,9 @@ impl Spec {
             if self.whole_right().as_ref() != Some(&right) {
                 out.push(right);
             }
+        }
+        if let Some((agent, _)) = next.whole() {
+            out.extend(profile::gains(self.whole().map(|(a, _)| a), agent));
         }
         if next.permissions.network && !self.permissions.network {
             out.push("network".to_string());

@@ -256,6 +256,14 @@ impl Host for Server {
         on_account(|| crate::api::ask::claude_looks(whole, stop))
     }
 
+    fn harness_lacks(&self, spec: &deck_constructs::spec::Spec) -> Vec<String> {
+        crate::api::harness::lacks(spec)
+    }
+
+    fn guards(&self, spec: &deck_constructs::spec::Spec) -> bool {
+        crate::api::harness::guards(spec)
+    }
+
     fn ran(&self, ran: deck_constructs::Ran) {
         crate::api::usage::ran(ran);
     }
@@ -567,6 +575,8 @@ pub(crate) fn start() {
             }
             std::thread::sleep(Duration::from_secs(2));
         };
+        // No run of a bot is alive now: what one left of its harness goes.
+        deck_work::limited::sweep(&crate::api::harness::of_bots());
         let engine = ENGINE.get_or_init(|| engine);
         // A program that does not come up holds up no bot.
         let tasks = crate::thread_spawn::spawn_named("deck-tasks", move || {

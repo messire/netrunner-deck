@@ -13,6 +13,7 @@ pub mod files;
 pub mod gate;
 pub mod kit;
 pub mod learn;
+pub mod limited;
 pub mod plan;
 pub mod policy;
 pub mod review;

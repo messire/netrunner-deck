@@ -243,6 +243,11 @@
       "result": "looked",
       "at_ms": 1800000000000
     },
+    "mode": {
+      "is": "whole",
+      "why": "It works with tools: a Claude Code with all the user has there.",
+      "needs": ["command/review"]
+    },
     "wakes": {
       "by": "event",
       "idle_calls_per_day": 0,

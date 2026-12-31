@@ -69,7 +69,7 @@ pub struct Places {
 }
 
 impl Places {
-    pub(crate) fn from_env() -> Places {
+    pub fn from_env() -> Places {
         let data = crate::machine::data_dir();
         let paths = crate::Paths::from_env(data.join("accounts"));
         Places {

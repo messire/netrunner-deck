@@ -185,6 +185,9 @@ fn needs(live: &Live) -> Vec<(&'static str, &'static str)> {
     if confirm::does(&live.bot.spec) {
         out.push(("confirm", "a program that confirms what its sessions did"));
     }
+    if (live.bot.spec.whole()).is_some_and(|(a, _)| a.harness.is_some()) {
+        out.push(("harness", "a harness of its own"));
+    }
     out
 }
 
