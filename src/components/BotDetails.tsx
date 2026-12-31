@@ -38,7 +38,7 @@ export function Details(p: { x: Placed; now: number; busy: boolean; error: strin
   });
   const seen = () => (more.state === "errored" ? undefined : more.latest);
   const time = (ms: number | null) => (ms === null ? "—" : new Date(ms - p.x.node.skew).toLocaleString());
-  const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && w().wholeIn(whole), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
+  const rights = (d: ConstructDetails) => { const r = d.spec.permissions, whole = d.spec.work.agent?.workspace; return [whole && (d.spec.work.agent?.harness ? wording.advice.limitedIn(whole) : w().wholeIn(whole)), r.network && w().network, ...r.read.map(w().reads), ...r.actions.map((a) => w().writes(a.kind, a.target))].filter(Boolean).join(" · ") || w().noRights; };
   // Asked again after a press; its node knows whether there is anything new to read.
   const [asks, setAsks] = createSignal(0);
   /** The version shown beside the running one. */

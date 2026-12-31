@@ -52,7 +52,7 @@ export function endOf(c: Comparison): { tone: "success" | "warning" | "danger" |
   if (c.state === "failed") return { tone: "warning", text: w.brokeOff(c.reason ?? "") };
   if (!c.may_apply) return { tone: "danger", text: w.worse(c.worse + c.neither, c.of) };
   if (c.other) return { tone: "warning", text: w.differs(c.other, c.of) };
-  if (c.unjudged) return { tone: "neutral", text: w.alike(c.of) };
+  if (c.unjudged) return { tone: "neutral", text: w.alike(c.of, c.unjudged) };
   const less = c.from.tokens ? Math.round((1 - c.to.tokens / c.from.tokens) * 100) : 0;
   return { tone: "success", text: less > 0 ? w.saves(c.of, less) : w.savesNothing(c.of) };
 }

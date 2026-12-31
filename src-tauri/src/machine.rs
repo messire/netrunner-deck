@@ -102,6 +102,9 @@ pub const METHODS: &[&str] = &[
     "deck.construct.postmortem",
     "deck.construct.migration.get",
     "deck.construct.migration.undo",
+    // Advice for a bot and its comparison (#229).
+    "deck.construct.advise",
+    "deck.construct.compare",
     // CYBERWARE: the server's plugins (Herdr's own plugin methods).
     "plugin.list",
     "plugin.link",

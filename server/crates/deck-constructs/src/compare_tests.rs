@@ -354,6 +354,25 @@ fn a_plan_names_the_limits_and_leaves_the_bot_its_part_of_the_day() {
 }
 
 #[test]
+fn an_agent_on_another_node_gets_the_plan_and_no_more() {
+    let relay = crate::relay::Relay::default();
+    for (method, word) in [("compare", "confirm"), ("advise", "declined")] {
+        let ask = |params| {
+            relay
+                .ask("vps", method, params, Duration::ZERO)
+                .unwrap_err()
+                .0
+        };
+        assert_eq!(ask(json!({ "id": "a", word: true })), "users_own");
+        assert_eq!(
+            ask(json!({ "id": "a" })),
+            "no_deck",
+            "only a Deck is missing"
+        );
+    }
+}
+
+#[test]
 fn a_no_is_kept_until_the_advice_is_another() {
     let mut n = node();
     let id = seen(&n, &[]);

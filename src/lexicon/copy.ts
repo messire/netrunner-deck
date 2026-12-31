@@ -1072,7 +1072,7 @@ export function buildWording(t: Terms) {
       brokeOff: (why: string) => `It says nothing about the draft${tail(why)}`,
       worse: (n: number, of: number) => `The draft failed ${n} of ${of} examples. What it saved there is no saving.`,
       differs: (n: number, of: number) => `${n} of ${of} answers differ, and nothing says which is right. Read them.`,
-      alike: (n: number) => `Both did the same in ${n === 1 ? "the example" : `all ${n} examples`}, but nothing said what is expected.`,
+      alike: (n: number, open: number) => `The draft did no worse in ${n === 1 ? "the example" : `the ${n} examples`}, but ${open} of them ${open === 1 ? "does" : "do"} not say what is expected.`,
       saves: (n: number, percent: number) => `The draft did what is expected in ${n === 1 ? "the example" : `all ${n} examples`}, with ${percent}% fewer tokens.`,
       savesNothing: (n: number) => `The draft did what is expected in ${n === 1 ? "the example" : `all ${n} examples`}, but with no fewer tokens.`,
       verdicts: { same: "SAME", better: "BETTER", other: "DIFFERS", worse: "WORSE", neither: "BOTH FAILED" } as Record<"same" | "better" | "other" | "worse" | "neither", string>,
@@ -1087,6 +1087,7 @@ export function buildWording(t: Terms) {
       changed: "The bot or the advice changed meanwhile. Read it again.",
       trialFailed: (v: number) => `The draft failed its trial. Version ${v} goes on.`,
       applied: (now: number, before: number) => `Version ${now} runs now. Version ${before} is kept.`,
+      limitedIn: (dir: string) => `Claude Code with its own ${entities.loadout.word}, in ${dir}`,
       mode: "WORKS WITH", needs: (names: string) => `It cannot do without: ${names}.`,
       harness: {
         title: `ITS ${entities.loadout.one}`, allTools: "every tool", noTools: "no tools", notSeen: "not seen at a start yet",

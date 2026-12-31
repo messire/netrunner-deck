@@ -9,7 +9,7 @@
 //! * `versions/<n>/as-before`: the migration wrote that version (`as_before`);
 //!   an older server does not look at it;
 //! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`,
-//!   `confirm.json`: the parts of ADR 0016, each its module's own; an older server leaves
+//!   `confirm.json`, `used.json`, `compare.json`: the parts of ADR 0016, each its module's own; an older server leaves
 //!   them alone;
 //! * `data/`: the only folder its programs may write.
 //!

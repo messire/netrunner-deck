@@ -70,6 +70,8 @@ const ALLOWED: &[&str] = &[
     "postmortem",
     "task.list",
     "task.set",
+    "advise",
+    "compare",
 ];
 
 impl Relay {
@@ -90,6 +92,12 @@ impl Relay {
             return no(
                 "unknown_method",
                 format!("{method} cannot be asked of another node"),
+            );
+        }
+        if crate::compare::users_word(method, &params) {
+            return no(
+                "users_own",
+                format!("{method}: that is the user's to say, on the bot's card in Deck"),
             );
         }
         let until = Instant::now() + at_most;

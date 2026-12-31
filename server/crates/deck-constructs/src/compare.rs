@@ -777,6 +777,17 @@ fn begin(engine: &Arc<Engine>, id: &str, plan: &Plan, pair: Pair) -> Result<(), 
 
 // ---- the methods ----
 
+/// Anybody may read the advice and a plan. To start a comparison (it costs
+/// calls of the day) and to say no to the advice is the user's.
+pub fn users_word(method: &str, params: &Value) -> bool {
+    let word = match method {
+        "advise" => "declined",
+        "compare" => "confirm",
+        _ => return false,
+    };
+    !params[word].is_null()
+}
+
 fn advice(engine: &Engine, id: &str) -> Result<Advice, Refusal> {
     let mut facts = engine.read_live(id, |l| Facts {
         spec: l.bot.spec.clone(),

@@ -21,24 +21,21 @@ const USERS_OWN: [&str; 10] = [
     "deck.learn.curator.set",
 ];
 
-/// Methods that anybody may ask for, and what in them is the user's to say: a
-/// comparison costs calls of the day, a no takes the advice away (#229).
-const USERS_WORD: [(&str, &str); 2] = [
-    ("deck.construct.compare", "confirm"),
-    ("deck.construct.advise", "declined"),
-];
+/// Of these only what `compare::users_word` names (#229).
+const IN_PART: [&str; 2] = ["deck.construct.advise", "deck.construct.compare"];
 
 /// The method of `line` when it is one of the user's own.
 fn users_own(line: &str) -> Option<(&'static str, Value)> {
     // Most lines are none, and some are megabytes.
-    let mut all = USERS_OWN.iter().chain(USERS_WORD.iter().map(|(m, _)| m));
+    let mut all = USERS_OWN.iter().chain(&IN_PART);
     all.find(|m| line.contains(**m))?;
     let request: Value = serde_json::from_str(line).ok()?;
     let method = request.get("method")?.as_str()?;
-    let mut words = USERS_WORD.iter();
-    let word = words.find(|(m, word)| *m == method && !request["params"][*word].is_null());
-    let own = USERS_OWN.iter().find(|m| **m == method);
-    let own = own.or(word.map(|(m, _)| m))?;
+    let own = USERS_OWN.iter().find(|m| **m == method).or_else(|| {
+        let word = |m: &str| deck_constructs::compare::users_word(m, &request["params"]);
+        let part = IN_PART.iter().find(|m| **m == method);
+        part.filter(|_| method.rsplit('.').next().is_some_and(word))
+    })?;
     Some((own, request.get("id").cloned().unwrap_or(Value::Null)))
 }
 

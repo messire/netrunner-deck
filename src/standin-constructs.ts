@@ -90,7 +90,7 @@ export function constructsScene(kind: string) {
     Object.assign(spec, x.spec);
     const advised = advice.call(x, m, p);
     if (advised !== undefined && advised !== x) return advised;
-    if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/review", workspace: x.workspace } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
+    if (x.workspace) Object.assign(spec, { work: { agent: { prompt: "/review", workspace: x.workspace, ...(x.harness ? { harness: x.harness.asked } : {}) } }, permissions: { network: false, read: [], actions: [] }, secrets: [] });
     switch (m) {
       case "history": return { runs: x.last_run ? [
         { n: 9, ...x.last_run, ai: 0, times: x.last_run.ok ? 14 : 1, version: x.version, log: x.last_run.ok ? "" : "socket: timed out after 30 s\nretrying is up to the node" },

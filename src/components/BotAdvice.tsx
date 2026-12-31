@@ -16,10 +16,10 @@ const List = (q: { k: string; v: string[] }) => <Show when={q.v.length}><dt>{q.k
 export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boolean; onAct: (method: string, params?: Record<string, unknown>) => Promise<unknown> }) {
   const w = () => wording.advice;
   const node = () => p.x.node.id, id = () => p.x.bot.id;
-  const ask = (method: string, params: Record<string, unknown> = {}) => constructCall(node(), method, { id: id(), ...params });
+  const call = (method: string, params: Record<string, unknown> = {}) => constructCall(node(), method, { id: id(), ...params });
   const [open, setOpen] = createSignal(false);
   const [turn, setTurn] = createSignal(0);
-  const [got] = createResource(() => (open() && p.stamp !== null ? [p.stamp, turn()] as const : null), async () => (await ask("advise")) as Advice);
+  const [got] = createResource(() => (open() && p.stamp !== null ? [p.stamp, turn()] as const : null), async () => (await call("advise")) as Advice);
   const a = () => (got.state === "errored" ? undefined : got.latest);
   const [plan, setPlan] = createSignal<Plan | null>(null);
   /** The examples as the user left them; `null`: those of its node. */
@@ -39,21 +39,21 @@ export default function BotAdvice(p: { x: Placed; stamp: string | null; off: boo
   };
   const examples = () => { const t = typed(); if (t === null) return plan()?.examples; const e = parseExamples(t); if (typeof e === "string") throw new Error(e); return e; };
   const look = () => doing(async () => {
-    const r = (await ask("compare", { draft: a()!.id, examples: examples() })) as { plan: Plan };
+    const r = (await call("compare", { draft: a()!.id, examples: examples() })) as { plan: Plan };
     setPlan(r.plan); setTyped(null);
   });
   const start = () => doing(async () => {
     const r = (await p.onAct("compare", { draft: a()!.id, examples: plan()!.examples, confirm: true })) as boolean;
     if (r) setPlan(null);
   });
-  const say = (declined: boolean) => doing(() => ask("advise", { draft: a()!.id, declined }));
+  const say = (declined: boolean) => doing(() => call("advise", { draft: a()!.id, declined }));
   const apply = () => doing(async () => {
     const read = a()!;
     // An event raises the revision too: what counts is that the advice is still the one that was read.
-    const now = (await ask("advise")) as Advice;
+    const now = (await call("advise")) as Advice;
     if (now.id !== read.id || !now.draft) throw new Error(w().changed);
     if (!(await p.onAct("update", { revision: now.from.revision, spec: now.draft }))) return;
-    const d = (await ask("get")) as ConstructDetails;
+    const d = (await call("get")) as ConstructDetails;
     setBefore(now.from.version);
     // With a right it did not have, it waits for the user's yes above, and that one tries it.
     if (d.last_version > now.from.version && !d.asks.some((x) => x.version === d.last_version)) await p.onAct("trial", { version: d.last_version, apply: true });

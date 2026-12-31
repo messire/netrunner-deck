@@ -136,7 +136,7 @@ export interface ConstructDetails extends Omit<Construct, "trial"> {
   /** Its runs now; who made it, when that was a bot. */
   runs?: { run: string; task: string | null; since_ms: number }[];
   parent?: RunOwner | null;
-  spec: Contract2 & { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: { agent?: { workspace?: string } } & Record<string, unknown> };
+  spec: Contract2 & { permissions: { network: boolean; read: string[]; actions: { kind: string; target: string }[] }; secrets: { env: string; from: string; for: string[] }[]; limits: { timeout_s: number; processes: number; memory_mb: number; output_kb: number; ai_per_day: number }; work: { agent?: { workspace?: string; harness?: Harness["asked"] | null } } & Record<string, unknown> };
   versions: { version: number; tested: boolean; asks: string[] | null; runs: boolean }[];
   events: ConstructEvent[];
 }

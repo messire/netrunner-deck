@@ -687,6 +687,30 @@ A round cannot approve rights, answer for the user or switch ICE, and a bot it m
   cursor and the keys of what is done, and only then the new one starts.
 * Before `delete --confirm` tell the user what `delete` says would be lost.
 
+## Making a bot cheaper
+
+For a bot that exists already. Its node notes by itself which tools, Skills, agents and servers the sessions of the version that runs used, and what of it the bot's own
+words name: names and counts, nothing of what was asked or answered, and nothing of a trial. From that and the history it works out an advice without asking a model.
+Whoever owns the bot goes this way, in its details under MAKE IT CHEAPER:
+
+1. **Read.** `construct advise ID` gives the same. `is` says what there is: `draft` (a changed `bot.json`, with a [harness](#its-own-harness) that holds all that was seen and named),
+   `words` (something only you can do, such as a program that looks first), `gaps` (too little is known: under 20 sessions or 7 days of this version) or `nothing`.
+   `basis` is what it rests on, `risks` what the draft takes away or what was seen rarely. **That a tool was not seen does not show that it is not needed**: add what a rare case needs to
+   `work.agent.harness` before you apply it. `accept`, `verify`, limits and connectors are never touched, and a harness you wrote yourself is only commented on.
+2. **Compare.** First comes the plan: how many calls, what is left of today, why it cannot be done. A fifth of `ai_per_day` always stays the bot's own. Only START spends calls.
+   Both versions get the same examples: those of the last trial, or yours, `[{"event": {...}, "expect": ["text", "[skip]"], "answers": {"docs": {"search": "..."}}}]`. An example
+   without `expect` is not judged: it shows only whether both did the same. A lower price with a worse result is no saving, and such a draft cannot be applied on the card.
+3. **Apply.** The draft becomes a new version; when it asks for something, you allow it first. It runs once its trial passed. When the bot changed since you read the advice, nothing is
+   applied and you read it again. NO THANKS keeps the advice away until it is another one.
+4. **Go back.** `USE VERSION n` (`construct use ID --version n`), as with every version. What is done stays done: no event is sent twice.
+
+A comparison uses up no event, moves no cursor, never runs `act` and does not count as use. Of a bot with a `workspace` both sides may only read (`Read`, `Grep`, `Glob`, `Skill`), hooks and shell
+lines in Skills are off, and its servers are stand-ins that answer from `answers`: the real ones are not started. A bot that used `Bash`, `Edit`, `Write` or an agent, a Skill with
+hooks of its own or one of a plugin, and one with [two stages](#two-stages) cannot be compared. Its draft can still be applied and counts as not compared. The files of the workspace are read
+as they are at that moment, so what the model sees there may differ from what it saw at work.
+
+An agent may read the advice and the plan (`construct advise`, `construct compare ID [--spec FILE] [--examples FILE]`) and tell the user. Starting a comparison, applying and saying no are the user's.
+
 A failed bot: `construct history ID` has the reason and the end of its log. Fix the cause, then `retry`.
 An event whose write is unknown is never sent again by `retry`: look at the target, then `resolve`.
 
