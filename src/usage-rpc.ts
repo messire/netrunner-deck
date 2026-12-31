@@ -116,7 +116,7 @@ export interface UsageCalls {
 
 /** Why a bot ran: its time or a wake, an event or a task in its queue, the user's answer, deck-server's own work on it. */
 export const USAGE_BOT_WHY = ["time", "event", "answer", "service"] as const;
-/** How a run ended. `said`: the bot itself reports it did something, nothing confirms it. */
+/** How a run ended. `said`: the bot itself reports it did something, its run did not confirm it (`proofs`). */
 export const USAGE_BOT_OUT = ["confirmed", "said", "nothing", "waits", "failed", "stopped", "refused", "running", "unknown"] as const;
 export type UsageBotWhy = (typeof USAGE_BOT_WHY)[number];
 export type UsageBotOut = (typeof USAGE_BOT_OUT)[number];
@@ -140,8 +140,30 @@ export interface UsageBot {
   since: number | null;
   /** Confirmed results, each once. */
   results: number;
+  /** Beside `results`: how many of those the bot's sessions spoke of its program found afterwards (`there`), looks for (`waiting`) or did not find, by
+   *  reason; `none`: runs that spoke of one nobody looks for. Absent: the bot has no such program, or the server is from before that (#223). */
+  proofs?: Record<string, number>;
 }
 
+/** One bot of `UsageBots`: what `UsageBot` has too is the same there. */
+export interface UsageBotPart extends Pick<UsageBot, "bot" | "name" | "total" | "untied" | "rows" | "looks" | "results" | "proofs"> {
+  /** Its first and last run or look the node knows of, whenever that was; `null`: of none. */
+  first: number | null;
+  last: number | null;
+}
+/** Every bot that ran, looked or cost anything in the period. */
+export interface UsageBots {
+  v: number;
+  store_id: string;
+  now: number;
+  header: string[];
+  since: number | null;
+  bots: UsageBotPart[];
+  /** So many that spent less did not fit into the reply. */
+  more: number;
+}
+
+export interface UsageBotsAsk { from: number; to: number }
 export interface UsageBotAsk { from: number; to: number; bot: string }
 export interface UsageReportAsk { edges: number[] }
 export interface UsageDetailAsk {

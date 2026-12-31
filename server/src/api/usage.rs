@@ -3,7 +3,8 @@
 //! * `deck.usage.report {edges}`: the sums between those times;
 //! * `deck.usage.detail {from, to, where, by, sort?, cursor?, limit?}`;
 //! * `deck.usage.calls {from, to, where, cursor?, limit?}`;
-//! * `deck.usage.bot {from, to, bot}`: what a bot's spend was for.
+//! * `deck.usage.bot {from, to, bot}`: what a bot's spend was for;
+//! * `deck.usage.bots {from, to}`: the same of every bot at once.
 //!
 //! Replies are `deck_usage::wire`. One is answered at a time.
 //!
@@ -19,7 +20,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
-use deck_usage::bots::{self, Counter, Note, Run, Running};
+use deck_usage::bots::{self, Counter, Note, Proof, Run, Running};
 use deck_usage::facts::{Facts, Import, Line, Proc, Total};
 use deck_usage::figures::Usages;
 use deck_usage::reader::{History, Reader};
@@ -120,6 +121,8 @@ enum News {
     Lines(Vec<Line>),
     /// A run of a bot is over.
     Ran(Run),
+    /// What was found of a result a run spoke of.
+    Proved(Proof),
     /// A bot looked, at that time, and found nothing.
     Looked(String, u64),
     /// The server ends: all that is still held goes to disk.
@@ -305,7 +308,30 @@ pub(crate) fn ran(ran: deck_constructs::Ran) {
         ask: ran.asked,
         // What a source calls its events is a text.
         done: ran.done.iter().map(|k| bots::result(&bot, k)).collect(),
+        want: ran.want.map(|k| bots::result(&bot, &k)),
         bot,
+    }));
+}
+
+/// What was found of a result, for good. Its bot may say so again after a
+/// restart: then it is known here.
+pub(crate) fn proved(p: deck_constructs::Proof) {
+    use bots::Found;
+    use deck_constructs::confirm::Word;
+    tell(News::Proved(Proof {
+        id: bots::result(&p.who.bot, &p.key),
+        run: p.who.run,
+        bot: p.who.bot,
+        at: p.at_ms,
+        out: match p.out {
+            Word::There => Found::There,
+            Word::Missing => Found::Missing,
+            Word::Foreign => Found::Foreign,
+            Word::Timeout => Found::Timeout,
+            Word::Denied => Found::Denied,
+            Word::Source => Found::Source,
+            Word::Unclear => Found::Unclear,
+        },
     }));
 }
 
@@ -402,7 +428,7 @@ fn lines_of(u: &Usage, news: News, ids: &mut HashMap<String, String>) -> Vec<Lin
             bound.map(Line::Origin).into_iter().collect()
         }
         News::Lines(lines) => lines,
-        News::Ran(_) | News::Looked(..) | News::Last(_) => Vec::new(),
+        News::Ran(_) | News::Proved(_) | News::Looked(..) | News::Last(_) => Vec::new(),
     }
 }
 
@@ -416,6 +442,8 @@ fn notes_of(u: &Usage, news: &News, looks: &mut Counter) -> Vec<Note> {
     };
     let mut notes = looks.over(now);
     match news {
+        // (Told again after a start: one line is enough.)
+        News::Ran(run) if lock(&u.facts).bots.knows(run) => {}
         News::Ran(run) => notes.push(Note::Run(run.clone())),
         News::Looked(bot, at) => {
             let known = Note::Looks(looks.look(bot, *at));
@@ -436,8 +464,12 @@ fn writes(u: &Usage, news: &mpsc::Receiver<News>) {
             News::Last(done) => Some(done.clone()),
             _ => None,
         };
+        let proofs: Vec<Proof> = match &one {
+            News::Proved(p) if !lock(&u.facts).bots.has(p) => vec![p.clone()],
+            _ => Vec::new(),
+        };
         let lines = lines_of(u, one, &mut ids);
-        if lines.is_empty() && notes.is_empty() {
+        if lines.is_empty() && notes.is_empty() && proofs.is_empty() {
             if let Some(done) = last {
                 let _ = done.send(());
             }
@@ -447,6 +479,7 @@ fn writes(u: &Usage, news: &mpsc::Receiver<News>) {
             .store
             .note(&lines, now_ms())
             .and_then(|()| u.store.note_bots(&notes, now_ms()))
+            .and_then(|()| u.store.note_proofs(&proofs, now_ms()))
             .and_then(|()| u.store.refresh(&mut lock(&u.facts)));
         if let Some(done) = last {
             let _ = done.send(());
@@ -572,7 +605,10 @@ fn reads(u: &Usage, projects: &Path, asked: &mpsc::Receiver<Sender<()>>) {
             let today = now_ms() / DAY_MS;
             if cleaned != today {
                 cleaned = today;
-                if let Err(err) = u.store.clean(now_ms(), Limits::default()) {
+                let limits = Limits::default();
+                let oldest = now_ms().saturating_sub(limits.days * DAY_MS);
+                lock(&u.facts).bots.forget(oldest);
+                if let Err(err) = u.store.clean(now_ms(), limits) {
                     tracing::warn!(%err, "old usage could not be deleted");
                 }
             }
@@ -644,7 +680,7 @@ impl Node {
         let tasks = method == "detail" && params["by"] == "task";
         Node {
             bots: match method {
-                "report" | "bot" => engine.names(),
+                "report" | "bot" | "bots" => engine.names(),
                 _ => BTreeMap::new(),
             },
             tasks: if tasks {
@@ -699,7 +735,7 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
     ))?;
     let engine = crate::api::construct::engine();
     let node = engine.map_or_else(Node::default, |e| Node::of(e, method, &params));
-    let running = |bot: &str| -> Vec<Running> {
+    let running_of = |bot: &str| -> Vec<Running> {
         let all = engine.map_or_else(Vec::new, |e| e.goes_on_now(bot));
         let of = |g: deck_constructs::Goes| Running {
             run: g.run,
@@ -711,8 +747,15 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
         all.into_iter().map(of).collect()
     };
     let running = match (method, params["bot"].as_str()) {
-        ("bot", Some(bot)) => running(bot),
+        ("bot", Some(bot)) => running_of(bot),
         _ => Vec::new(),
+    };
+    let all_running: HashMap<String, Vec<Running>> = match method {
+        "bots" => (node.bots.keys())
+            .map(|bot| (bot.clone(), running_of(bot)))
+            .filter(|(_, runs)| !runs.is_empty())
+            .collect(),
+        _ => HashMap::new(),
     };
     let mut reports = lock(&u.reports);
     let (done, read) = mpsc::channel();
@@ -732,6 +775,10 @@ fn answer(method: &str, params: Value) -> Result<Value, Failure> {
         "bot" => {
             let ask = ask(params)?;
             reply(reports.bot(&u.store, &facts, &ask, &node, &running, now))
+        }
+        "bots" => {
+            let ask = ask(params)?;
+            reply(reports.bots(&u.store, &facts, &ask, &node, &all_running, now))
         }
         other => Err(("unknown_method", format!("unknown method {PREFIX}{other}"))),
     }
@@ -831,6 +878,21 @@ mod tests {
             out: bots::Out::Confirmed,
             ask: 1,
             done: vec![bots::result("bot-0a1b2c3d", "demo-1")],
+            want: None,
+        };
+        let wants = Run {
+            run: format!("{now:x}.2"),
+            out: bots::Out::Said,
+            done: Vec::new(),
+            want: Some(bots::result("bot-0a1b2c3d", "demo-2")),
+            ..run.clone()
+        };
+        let proof = Proof {
+            bot: wants.bot.clone(),
+            run: wants.run.clone(),
+            id: wants.want.clone().unwrap(),
+            at: now,
+            out: bots::Found::There,
         };
         let ask = deck_usage::wire::BotAsk {
             from: (now / deck_usage::QUARTER_MS - 1) * deck_usage::QUARTER_MS,
@@ -862,7 +924,10 @@ mod tests {
             News::Looked("bot-0a1b2c3d".into(), now),
             News::Looked("bot-0a1b2c3d".into(), now),
             News::Ran(run.clone()),
-            News::Ran(run),
+            News::Ran(run.clone()),
+            News::Ran(wants),
+            News::Proved(proof.clone()),
+            News::Proved(proof),
             News::Last(done),
         ] {
             told.send(one).unwrap();
@@ -876,6 +941,28 @@ mod tests {
         let next = Store::open(&dir, "s1").unwrap();
         next.refresh(&mut facts).unwrap();
         assert_eq!(said(&facts), is(2, 1));
+        // Said again, it is not written again.
+        let proofs = std::fs::read_dir(dir.join("proofs")).unwrap().flatten();
+        let proofs: Vec<_> = proofs
+            .map(|f| std::fs::read_to_string(f.path()).unwrap())
+            .collect();
+        assert_eq!(proofs.concat().lines().count(), 1);
+        assert_eq!(
+            facts.bots.proofs(&ask.bot, ask.from, ask.to).unwrap()["there"],
+            1
+        );
+        // Its bot tells the run again after a crash: there is one line of it.
+        *lock(&u.facts) = facts;
+        let (told, news) = mpsc::channel();
+        let its = format!("\"{}\"", run.run);
+        told.send(News::Ran(run)).unwrap();
+        drop(told);
+        writes(&u, &news);
+        let files = std::fs::read_dir(dir.join("bots")).unwrap().flatten();
+        let lines = files.map(|f| std::fs::read_to_string(f.path()).unwrap());
+        let lines = lines.collect::<String>();
+        let runs = lines.lines().filter(|l| l.contains("\"t\":\"run\""));
+        assert_eq!(runs.filter(|l| l.contains(&its)).count(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -2,7 +2,7 @@
 //! it ended (#219). The calls name their run (`Who::by`), so the two meet
 //! without a guess. Ids, times and numbers only.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -62,6 +62,51 @@ pub struct Run {
     /// The confirmed results ([`result`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub done: Vec<String>,
+    /// The result it said it reached and its bot's program looks for
+    /// ([`Proof`]); `None`: nothing will confirm it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub want: Option<String>,
+}
+
+/// What was found of a result a session said it reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Found {
+    There,
+    Missing,
+    /// There is one, but not of this bot and task.
+    Foreign,
+    Timeout,
+    Denied,
+    /// The source could not be asked.
+    Source,
+    Unclear,
+}
+
+impl Found {
+    fn code(self) -> &'static str {
+        match self {
+            Found::There => "there",
+            Found::Missing => "missing",
+            Found::Foreign => "foreign",
+            Found::Timeout => "timeout",
+            Found::Denied => "denied",
+            Found::Source => "source",
+            Found::Unclear => "unclear",
+        }
+    }
+}
+
+/// The last word about a [`Run::want`]. It comes after the line of its run,
+/// maybe days, and changes nothing in that.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Proof {
+    pub bot: String,
+    pub run: String,
+    /// [`result`].
+    pub id: String,
+    pub at: u64,
+    pub out: Found,
 }
 
 /// Checks that found nothing and asked no model: so many in a quarter of an
@@ -111,13 +156,22 @@ pub(crate) fn began(run: &str) -> Option<u64> {
 struct Bot {
     runs: HashMap<String, Run>,
     looks: HashMap<String, Looks>,
+    proofs: HashMap<String, Proof>,
 }
 
-/// All that was said, by bot.
+/// So many runs and quarters of looks are held, some 350 bytes each.
+const KEPT: usize = 100_000;
+
+/// All that was said, by bot. A line for each run that asked or did something:
+/// the oldest go when there are too many, and then `since` says so. (Those
+/// that go on are not here: their engine knows them.)
 #[derive(Debug, Default)]
 pub struct Bots {
     all: HashMap<String, Bot>,
     since: Option<u64>,
+    /// Older ones are not taken, whatever file they come from.
+    from: u64,
+    held: usize,
 }
 
 impl Bots {
@@ -125,23 +179,94 @@ impl Bots {
     pub fn take(&mut self, note: Note) {
         // (A run may have begun before anything was noted here.)
         let (Note::Run(Run { end: at, .. }) | Note::Looks(Looks { at, .. })) = &note;
+        if *at < self.from {
+            return;
+        }
         self.since = Some(self.since.map_or(*at, |s| s.min(*at)));
         match note {
             Note::Run(r) => {
                 let bot = self.all.entry(r.bot.clone()).or_default();
-                bot.runs.entry(r.run.clone()).or_insert(r);
+                bot.runs.entry(r.run.clone()).or_insert_with(|| {
+                    self.held += 1;
+                    r
+                });
             }
             Note::Looks(l) => {
                 let bot = self.all.entry(l.bot.clone()).or_default();
-                let old = bot.looks.entry(l.id.clone()).or_insert_with(|| l.clone());
+                let old = bot.looks.entry(l.id.clone()).or_insert_with(|| {
+                    self.held += 1;
+                    l.clone()
+                });
                 old.n = old.n.max(l.n);
             }
         }
+        if self.held > KEPT {
+            // Some more than one, or each new line would look for the oldest.
+            let runs = self.all.values().flat_map(|b| b.runs.values());
+            let looks = self.all.values().flat_map(|b| b.looks.values());
+            let times = runs.map(|r| r.end).chain(looks.map(|l| l.at));
+            let mut times: Vec<u64> = times.collect();
+            let (_, last, _) = times.select_nth_unstable(KEPT / 8);
+            let last = *last;
+            self.forget(last + 1);
+        }
+    }
+
+    /// Lets go of what was over before `at`: the files of it are deleted.
+    pub fn forget(&mut self, at: u64) {
+        self.from = self.from.max(at);
+        self.since = self.since.map(|s| s.max(at));
+        self.held = 0;
+        self.all.retain(|_, b| {
+            b.runs.retain(|_, r| r.end >= at);
+            b.looks.retain(|_, l| l.at >= at);
+            // (No earlier than the end of its run.)
+            b.proofs.retain(|_, p| p.at >= at);
+            self.held += b.runs.len() + b.looks.len();
+            !b.runs.is_empty() || !b.looks.is_empty()
+        });
+    }
+
+    /// Was that run written down before? Its bot tells it again after a crash.
+    pub fn knows(&self, r: &Run) -> bool {
+        r.end < self.from || self.run(&r.bot, &r.run).is_some()
+    }
+
+    /// What was found once stays found; of other words the newest counts.
+    pub fn proved(&mut self, proof: Proof) {
+        if !self.has(&proof) {
+            let bot = self.all.entry(proof.bot.clone()).or_default();
+            bot.proofs.insert(proof.id.clone(), proof);
+        }
+    }
+
+    /// It would change nothing.
+    pub fn has(&self, proof: &Proof) -> bool {
+        if proof.at < self.from {
+            return true;
+        }
+        let old = (self.all.get(&proof.bot)).and_then(|b| b.proofs.get(&proof.id));
+        old.is_some_and(|old| match (old.out, proof.out) {
+            (Found::There, _) => true,
+            (_, Found::There) => false,
+            _ => old.at >= proof.at,
+        })
     }
 
     /// Since when anything is said of runs on this node.
     pub fn since(&self) -> Option<u64> {
         self.since
+    }
+
+    pub(crate) fn ids(&self) -> impl Iterator<Item = &str> {
+        self.all.keys().map(String::as_str)
+    }
+
+    /// When it first and last ran or looked, of all that is known.
+    pub(crate) fn span(&self, bot: &str) -> Option<(u64, u64)> {
+        let looks = self.all.get(bot)?.looks.values().map(|l| (l.at, l.at));
+        let all = self.runs(bot).map(|r| (r.at, r.end)).chain(looks);
+        all.reduce(|(a, b), (from, to)| (a.min(from), b.max(to)))
     }
 
     pub(crate) fn run(&self, bot: &str, run: &str) -> Option<&Run> {
@@ -156,6 +281,31 @@ impl Bots {
         let looks = self.all.get(bot).into_iter().flat_map(|b| b.looks.values());
         let there = looks.filter(|l| (from..to).contains(&l.at));
         there.map(|l| l.n).sum()
+    }
+
+    /// How many results its sessions spoke of are where, each once, by when
+    /// their run ended; `None`: nobody looks for any of them.
+    pub fn proofs(&self, bot: &str, from: u64, to: u64) -> Option<BTreeMap<String, u64>> {
+        let known = &self.all.get(bot)?.proofs;
+        let runs = || self.runs(bot).filter(|r| (from..to).contains(&r.end));
+        let wanted: HashSet<&String> = runs().filter_map(|r| r.want.as_ref()).collect();
+        if wanted.is_empty() {
+            return None;
+        }
+        // (Confirmed by its run already: it is in `results`.)
+        let done: HashSet<&String> = runs().flat_map(|r| &r.done).collect();
+        let mut all = BTreeMap::new();
+        for id in wanted.difference(&done) {
+            let code = known.get(*id).map_or("waiting", |p| p.out.code());
+            *all.entry(code.to_string()).or_default() += 1;
+        }
+        let none = runs()
+            .filter(|r| r.out == Out::Said && r.want.is_none() && r.why != Some(Why::Service));
+        let none = none.count() as u64;
+        if none > 0 {
+            all.insert("none".into(), none);
+        }
+        Some(all)
     }
 
     pub(crate) fn results(&self, bot: &str, from: u64, to: u64) -> u64 {

@@ -302,7 +302,10 @@ Proposed, waiting for the owner (#142): the section `tasks` (GIGS / TASKS / TASK
 | `sections.decisions` | YOUR CALL | DECISIONS | DECISIONS | what waits for the user's word; REQUEST is a chat's |
 | `sections.telemetry` | TELEMETRY | STATISTICS | ABACUS | what the model calls of the nodes cost (#153); its other words are in `copy.ts`, `telemetry` |
 | `sections.health` | SYSTEM HEALTH | SYSTEM HEALTH | PULSE | proposed, waiting for the owner (#169): where Deck is slow; its other words are in `copy.ts`, `health` |
-| `wording.telemetry.bot` | same words | same words | same words | proposed, waiting for the owner (#219): what a bot's runs were for and how they ended, in `copy.ts`; with `task`, `rounds`, `itself`, `copyId` and `copied` of #218 |
+| `wording.telemetry.bot` | same words | same words | same words | approved by the owner on 2026-12-31 (#219): what a bot's runs were for and how they ended, in `copy.ts`; with `task`, `rounds`, `itself`, `copyId` and `copied` of #218 |
+| `wording.wakes` | same words | same words | same words | proposed, waiting for the owner (#222): what sets a bot to work, its AI calls while nothing changes, and what its trial saw of that, in `copy.ts` |
+| `wording.telemetry.bot.proof`, `proofOther`, `notCovered` | same words | same words | same words | proposed, waiting for the owner (#223): what became of the results a bot reported itself, in `copy.ts` |
+| `wording.telemetry.waste` | same words | same words | same words | proposed, waiting for the owner (#225): WORTH A LOOK, the bots that may ask the model for nothing, in `copy.ts` |
 | `flavor.healthClear` | NOTHING FOUND, CHOOM | NOTHING FOUND | STILL WATER, NOTHING FOUND | proposed (#169): said only when everything was measured and nothing is wrong |
 | `flavor.overloaded` | redlined | overloaded | overburdened | proposed (#169): "CPU redlined" |
 | `sections.ledger` | MEMORY | RECORDS | RECORDS | what a construct remembers of its way: decisions, attempts, results |

@@ -114,6 +114,7 @@ pub fn lane_of(method: &str) -> (Lane, Prio) {
         | "deck.usage.detail"
         | "deck.usage.calls"
         | "deck.usage.bot"
+        | "deck.usage.bots"
         // As long as an attachment.
         | "deck.transcript.part"
         | "deck.transfer.export.read"

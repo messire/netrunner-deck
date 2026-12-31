@@ -8,8 +8,8 @@
 //!   changed once written;
 //! * `versions/<n>/as-before`: the migration wrote that version (`as_before`);
 //!   an older server does not look at it;
-//! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`:
-//!   the parts of ADR 0016, each its module's own; an older server leaves
+//! * `runs.json`, `life.json`, `holds.json`, `tasks.json`, `postmortem.json`,
+//!   `confirm.json`: the parts of ADR 0016, each its module's own; an older server leaves
 //!   them alone;
 //! * `data/`: the only folder its programs may write.
 //!
@@ -180,6 +180,11 @@ pub struct Trial {
     pub events: Vec<Value>,
     #[serde(default)]
     pub result: Option<String>,
+    /// Why this version would run, and what a second look at its source found.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wakes: Option<crate::wakes::Wakes>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub idle: Option<crate::wakes::Idle>,
     #[serde(default)]
     pub at_ms: u64,
 }
@@ -355,6 +360,17 @@ impl<T: Default + Serialize + for<'a> Deserialize<'a>> Kept<T> {
             on_disk: json(&value),
             path,
             value,
+        })
+    }
+    /// Of a part no bot has to stand still for: unreadable, it begins anew.
+    pub fn load_or_new(path: PathBuf) -> Self {
+        Self::load(path.clone()).unwrap_or_else(|e| {
+            eprintln!("{e}");
+            Kept {
+                path,
+                value: T::default(),
+                on_disk: String::new(),
+            }
         })
     }
     pub fn save(&mut self) -> Result<(), String> {

@@ -4,6 +4,10 @@ use super::*;
 use crate::store::{OnSync, SYNCS};
 use std::collections::VecDeque;
 
+#[path = "confirm_tests.rs"]
+mod confirm_tests;
+#[path = "economy_tests.rs"]
+mod economy_tests;
 #[path = "hold_tests.rs"]
 mod hold_tests;
 #[path = "life_tests.rs"]
@@ -45,8 +49,14 @@ struct Fake {
     others: Mutex<migrate::Others>,
     peer: Mutex<Option<Arc<Engine>>>,
     peer_answers: AtomicBool,
-    /// What it was told of runs that are over.
+    /// What it was told of runs that are over; like the usage it takes the
+    /// first word about a run and no other.
     over: Mutex<Vec<Ran>>,
+    known: Mutex<std::collections::HashSet<String>>,
+    /// Looked at while the model is asked.
+    asking: Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
+    /// And what it was told was found of what they said.
+    proved: Mutex<Vec<confirm::Proof>>,
 }
 
 impl Host for Fake {
@@ -71,6 +81,8 @@ impl Host for Fake {
         _: &AtomicBool,
     ) -> Result<String, AskError> {
         self.prompts.lock().unwrap().push(prompt.into());
+        let asking = self.asking.lock().unwrap().clone();
+        asking.iter().for_each(|f| f());
         self.answers
             .lock()
             .unwrap()
@@ -103,7 +115,12 @@ impl Host for Fake {
         self.ice.lock().unwrap().clone()
     }
     fn ran(&self, ran: Ran) {
-        self.over.lock().unwrap().push(ran);
+        if self.known.lock().unwrap().insert(ran.who.run.clone()) {
+            self.over.lock().unwrap().push(ran);
+        }
+    }
+    fn proved(&self, proof: confirm::Proof) {
+        self.proved.lock().unwrap().push(proof);
     }
     fn migration(&self) -> u32 {
         self.of.load(Ordering::Relaxed)
@@ -1180,8 +1197,8 @@ fn a_moved_bot_goes_on_there_and_never_runs_on_both() {
     b.after(600, &id);
     assert_eq!(
         b.ran("check"),
-        1,
-        "only its trial: the old copy is still there"
+        2,
+        "only the two looks of its trial: the old copy is still there"
     );
     for _ in 0..2 {
         assert_eq!(a.call("gone", json!({ "id": id }))["deleted"], true);

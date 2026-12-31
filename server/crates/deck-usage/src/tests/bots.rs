@@ -2,8 +2,10 @@
 //! worked out by hand.
 
 use super::*;
-use crate::bots::{by, result, Counter, Looks, Note, Out, Run, Running, Why};
-use crate::wire::{Bot, BotAsk, Group};
+use crate::bots::{by, result, Counter, Found, Looks, Note, Out, Proof, Run, Running, Why};
+use crate::report::BOTS_MAX;
+use crate::wire::{Bot, BotAsk, BotPart, Bots, BotsAsk, Group};
+use std::collections::HashMap;
 
 const BOT: &str = "bot-demo";
 const OPUS: &str = "claude-opus-5-6";
@@ -53,6 +55,7 @@ fn ran(time: &str, end: &str, why: Why, out: Out, ask: u32, done: &[&str]) -> Ru
         out,
         ask,
         done: done.iter().map(|k| result(BOT, k)).collect(),
+        want: None,
     }
 }
 
@@ -283,7 +286,39 @@ fn ask(n: &Node, from: &str, to: &str, bot: &str, running: &[Running]) -> Bot {
         let sum: u64 = parts.iter().filter_map(|c| c[i]).sum();
         assert_eq!(sum, b.total[i].unwrap_or(0), "{name}");
     }
+    // Among all of them it is the same, field by field.
+    let all = every(n, from, to, bot, running);
+    match all.bots.iter().find(|o| o.bot == bot) {
+        Some(one) => same(&all, one, &b),
+        None => assert_eq!((b.rows.len(), b.looks, b.results), (0, 0, 0)),
+    }
     b
+}
+
+fn every(n: &Node, from: &str, to: &str, bot: &str, running: &[Running]) -> Bots {
+    let ask = BotsAsk {
+        from: at(from),
+        to: at(to),
+    };
+    let running = HashMap::from([(bot.to_string(), running.to_vec())]);
+    Reports::default()
+        .bots(&n.store, &n.facts(), &ask, &Named, &running, 0)
+        .unwrap()
+}
+
+fn same(all: &Bots, one: &BotPart, b: &Bot) {
+    let mut told = serde_json::to_value(one).unwrap();
+    for (key, value) in serde_json::to_value(b).unwrap().as_object().unwrap() {
+        let have = match key.as_str() {
+            "v" => json!(all.v),
+            "store_id" => json!(all.store_id),
+            "now" => json!(all.now),
+            "header" => json!(all.header),
+            "since" => json!(all.since),
+            key => told[key].take(),
+        };
+        assert_eq!(have, *value, "{key} of {}", b.bot);
+    }
 }
 
 fn today(n: &Node) -> Bot {
@@ -568,4 +603,359 @@ fn a_chain_a_run_began_names_it_as_long_as_it_is_one() {
     assert_eq!(of(pass_on(&n, "f", SESS, &cons, both(), false)), None);
     let person = From::Person(None);
     assert_eq!(of(pass_on(&n, "g", WORKER, &cons, person, false)), None);
+}
+
+/// A line for each run and nothing that ever took one away: at a run a minute
+/// some 1,440 a day and bot.
+#[test]
+fn the_oldest_runs_go_when_there_are_too_many_and_the_reply_says_since_when() {
+    let mut facts = Facts::default();
+    let run = |n: u64| Run {
+        run: format!("{:x}.7", on("00:00") + n * 60_000),
+        at: on("00:00") + n * 60_000,
+        end: on("00:01") + n * 60_000,
+        ..ran("00:00", "00:01", Why::Time, Out::Said, 1, &[])
+    };
+    let all = 250_000;
+    for n in 0..all {
+        facts.bots.take(Note::Run(run(n)));
+        facts.bots.take(Note::Run(run(n)));
+    }
+    let held = facts.bots.runs(BOT).count() as u64;
+    assert!((80_000..=100_000).contains(&held), "{held}");
+    // The newest, without a gap, and it says from when on.
+    let first = run(all - held);
+    assert!(facts.bots.runs(BOT).all(|r| r.end >= first.end));
+    let since = facts.bots.since().unwrap();
+    assert!((run(all - held - 1).end + 1..=first.end).contains(&since));
+    // Another server's file with old lines brings none of them back.
+    facts.bots.take(Note::Run(run(0)));
+    assert_eq!(facts.bots.runs(BOT).count() as u64, held);
+    // What is told again is known, also if it is gone.
+    assert!(facts.bots.knows(&run(0)) && facts.bots.knows(&run(all - 1)));
+    assert!(!facts.bots.knows(&run(all)));
+
+    facts.bots.forget(run(all).end);
+    assert_eq!(facts.bots.runs(BOT).count(), 0);
+    assert_eq!(facts.bots.since(), Some(run(all).end));
+
+    // One that goes on is its engine's to tell, whatever was let go here.
+    let n = Node::new();
+    n.facts().bots.forget(on("23:00"));
+    let row = &today(&n).rows[0];
+    assert_eq!((row.out, row.runs), (Out::Running, 1));
+}
+
+/// A run that says it did `key`, and has that looked for.
+fn wants(time: &str, end: &str, key: &str) -> Run {
+    Run {
+        want: Some(result(BOT, key)),
+        ..ran(time, end, Why::Event, Out::Said, 1, &[])
+    }
+}
+
+fn found(time: &str, key: &str, when: &str, out: Found) -> Proof {
+    Proof {
+        bot: BOT.into(),
+        run: id(time),
+        id: result(BOT, key),
+        at: on(when),
+        out,
+    }
+}
+
+#[test]
+fn what_is_found_later_is_told_beside_the_first_word_about_the_run() {
+    let n = day_of_a_bot();
+    let before = today(&n);
+    assert_eq!(before.proofs, None);
+    let told = |all: &[(&str, u64)]| Some(all.iter().map(|(k, n)| (k.to_string(), *n)).collect());
+    let look = |n: &Node| {
+        n.store.refresh(&mut n.facts()).unwrap();
+        today(n)
+    };
+
+    let runs = [
+        wants("08:00", "08:10", "a"),
+        wants("08:11", "08:20", "b"),
+        // (Confirmed by a run of this day as well.)
+        wants("08:21", "08:22", "dev/app#1"),
+    ];
+    n.store
+        .note_bots(&runs.map(Note::Run), on("12:00"))
+        .unwrap();
+    let b = look(&n);
+    assert_eq!(b.proofs, told(&[("waiting", 2)]));
+    assert_eq!((b.results, b.total), (before.results, before.total));
+    assert_eq!(row(&b, Some(Why::Event), false, Out::Said).0, 3);
+
+    let proofs = [
+        found("08:00", "a", "12:01", Found::Missing),
+        found("08:11", "b", "12:02", Found::Timeout),
+        found("08:21", "dev/app#1", "12:02", Found::There),
+        // A run nobody told of, and another bot's.
+        found("08:30", "z", "12:02", Found::There),
+        Proof {
+            bot: "bot-2".into(),
+            ..found("08:11", "b", "12:09", Found::There)
+        },
+    ];
+    n.store.note_proofs(&proofs, on("12:03")).unwrap();
+    assert_eq!(look(&n).proofs, told(&[("missing", 1), ("timeout", 1)]));
+
+    // Told twice, by two servers, in any order: one result, and it stays one.
+    let late = [
+        found("08:00", "a", "12:30", Found::There),
+        found("08:00", "a", "12:40", Found::Unclear),
+        found("08:11", "b", "12:00", Found::Denied),
+    ];
+    n.store.note_proofs(&late, on("12:41")).unwrap();
+    let other = Store::open(&n.dir.join("usage"), "two").unwrap();
+    other.note_proofs(&late, on("12:42")).unwrap();
+    let b = look(&n);
+    assert_eq!(b.proofs, told(&[("there", 1), ("timeout", 1)]));
+    assert_eq!((b.results, b.since), (3, before.since));
+    assert_eq!(b.total, before.total, "nothing of the spend moves");
+    let mut facts = Facts::default();
+    Store::open(&n.dir.join("usage"), "three")
+        .unwrap()
+        .refresh(&mut facts)
+        .unwrap();
+    let day = (on("00:00"), on("23:45"));
+    assert_eq!(facts.bots.proofs(BOT, day.0, day.1), b.proofs);
+    assert_eq!(facts.bad, 0);
+
+    // One nobody looks for beside them; a trial is no result.
+    let by_itself = |time, why| Note::Run(ran(time, "08:50", why, Out::Said, 1, &[]));
+    let more = [
+        by_itself("08:40", Why::Event),
+        by_itself("08:41", Why::Service),
+    ];
+    n.store.note_bots(&more, on("12:50")).unwrap();
+    let all = told(&[("none", 1), ("there", 1), ("timeout", 1)]);
+    assert_eq!(look(&n).proofs, all);
+
+    // A server of before has no folder it does not know a line of; there are
+    // ids, times and words of ours only.
+    for part in ["bots", "proofs"] {
+        for file in std::fs::read_dir(n.dir.join("usage").join(part)).unwrap() {
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(!text.contains("dev/app"), "{text}");
+            let mut lines = text
+                .lines()
+                .map(|l| serde_json::from_str::<Value>(l).unwrap());
+            assert!(lines.all(|v| (part == "proofs") == v["t"].is_null()));
+        }
+    }
+}
+
+#[test]
+fn a_run_without_a_wish_is_written_as_before() {
+    let line = |r: Run| serde_json::to_value(Note::Run(r)).unwrap();
+    let old = line(ran("09:00", "09:02", Why::Event, Out::Said, 1, &[]));
+    assert!(old.get("want").is_none());
+    let mut new = line(wants("09:00", "09:02", "a"));
+    assert_eq!(new["want"], json!(result(BOT, "a")));
+    new.as_object_mut().unwrap().remove("want");
+    assert_eq!(new, old);
+}
+
+#[test]
+fn old_proofs_go_with_the_rest() {
+    let n = Node::new();
+    let one = [found("08:00", "a", "12:00", Found::There)];
+    n.store.note_proofs(&one, on("12:00")).unwrap();
+    let left = || {
+        std::fs::read_dir(n.dir.join("usage/proofs"))
+            .unwrap()
+            .count()
+    };
+    n.store.clean(on("12:00"), Limits::default()).unwrap();
+    assert_eq!(left(), 1);
+    n.store
+        .clean(on("12:00") + 500 * crate::DAY_MS, Limits::default())
+        .unwrap();
+    assert_eq!(left(), 0);
+}
+
+/// Another bot's run at `time`, with a call and the line on how it ended.
+fn round(bot: &str, time: u64, n: u64, out: Out) -> (Vec<Line>, Note) {
+    let run = format!("{time:x}.{n}");
+    let mut r = Record::new(Kind::Call, format!("{bot}-{run}"), time + 1000);
+    r.model = OPUS.into();
+    r.prov = "claude".into();
+    r.who.cons = Some(format!("construct/{bot}"));
+    r.who.by = by(bot, &run);
+    (r.input, r.out, r.cr, r.cw) = (Some(1), Some(10), Some(100), Some(1000));
+    let note = Note::Run(Run {
+        bot: bot.into(),
+        run,
+        v: 1,
+        at: time,
+        end: time + 2000,
+        why: Some(Why::Time),
+        again: false,
+        out,
+        ask: 1,
+        want: None,
+        done: Vec::new(),
+    });
+    (vec![Line::Call(Box::new(r))], note)
+}
+
+#[test]
+fn every_bot_at_once_is_the_same_as_each_by_itself() {
+    let n = day_of_a_bot();
+    let (mut lines, mut notes) = (Vec::new(), Vec::new());
+    for i in 0..12 {
+        let (l, note) = round("bot-b", on("06:00") + i * 60_000, i, Out::Nothing);
+        lines.extend(l);
+        notes.push(note);
+    }
+    // One that only looked, and one that was there on another day.
+    let mut looks = Counter::new(9);
+    notes.push(Note::Looks(looks.look("bot-c", on("07:00"))));
+    let (l, note) = round("bot-d", on("-07:00"), 1, Out::Said);
+    lines.extend(l);
+    notes.push(note);
+    n.note(&lines);
+    n.store.note_bots(&notes, on("12:00")).unwrap();
+    n.store.refresh(&mut n.facts()).unwrap();
+
+    let (from, to) = ("2026-12-29T00:00:00Z", "2026-12-30T00:00:00Z");
+    let all = every(&n, from, to, BOT, &[]);
+    let ids: Vec<&str> = all.bots.iter().map(|b| b.bot.as_str()).collect();
+    assert_eq!(ids, [BOT, "bot-b", "bot-c"]);
+    assert_eq!(all.more, 0);
+    // (`ask` sets each against the list, and against the report.)
+    for bot in ids {
+        ask(&n, from, to, bot, &[]);
+    }
+    let b = &all.bots[1];
+    assert_eq!((b.rows[0].asked, b.rows[0].out), (12, Out::Nothing));
+    assert_eq!(b.first, Some(on("06:00")));
+    assert_eq!(b.last, Some(on("06:11") + 2000));
+    let c = &all.bots[2];
+    assert_eq!((c.looks, c.rows.len()), (1, 0));
+    assert_eq!((c.first, c.last), (Some(on("07:00")), Some(on("07:00"))));
+
+    // Another period: another bot, and what was before stays what it was.
+    let before = every(&n, "2026-12-28T00:00:00Z", from, BOT, &[]);
+    let ids: Vec<&str> = before.bots.iter().map(|b| b.bot.as_str()).collect();
+    assert_eq!(ids, ["bot-d", BOT]);
+
+    // All of it told again, by another server: nothing grows.
+    let other = Store::open(&n.dir.join("usage"), "two").unwrap();
+    other.note(&lines, on("13:00")).unwrap();
+    other.note_bots(&notes, on("13:00")).unwrap();
+    other.refresh(&mut n.facts()).unwrap();
+    assert_eq!(every(&n, from, to, BOT, &[]), all);
+}
+
+#[test]
+fn what_tells_the_run_may_be_read_after_the_call() {
+    let n = Node::new();
+    let mut r = Record::new(Kind::Call, "w1".into(), on("09:02"));
+    r.who.cons = Some(format!("construct/{BOT}"));
+    r.msg = Some("do".into());
+    r.input = Some(7);
+    n.store.add(&[r], on("09:03"), Limits::default()).unwrap();
+    let ask = BotsAsk {
+        from: on("00:00"),
+        to: on("12:00"),
+    };
+    let mut reports = Reports::default();
+    let mut untied = |n: &Node| {
+        let none = HashMap::new();
+        let all = reports.bots(&n.store, &n.facts(), &ask, &Named, &none, 0);
+        f(&all.unwrap().bots[0].untied, "calls")
+    };
+    assert_eq!(untied(&n), Some(1));
+    n.note(&[Line::Origin(Origin {
+        msg: "do".into(),
+        sess: WORKER.into(),
+        at: on("09:01"),
+        who: Who {
+            by: by(BOT, &id("09:00")),
+            ..Default::default()
+        },
+        review: false,
+    })]);
+    assert_eq!(untied(&n), Some(0));
+}
+
+#[test]
+fn too_many_bots_for_one_reply_are_counted() {
+    let n = Node::new();
+    let (mut lines, mut notes) = (Vec::new(), Vec::new());
+    for bot in 0..200u64 {
+        for i in 0..=bot % 3 {
+            let (l, note) = round(&format!("bot-{bot:03}"), on("06:00"), i, Out::Nothing);
+            lines.extend(l);
+            notes.push(note);
+        }
+    }
+    n.note(&lines);
+    n.store.note_bots(&notes, on("12:00")).unwrap();
+    n.store.refresh(&mut n.facts()).unwrap();
+    let all = every(&n, "2026-12-29T00:00:00Z", "2026-12-30T00:00:00Z", BOT, &[]);
+    assert!(serde_json::to_string(&all).unwrap().len() <= REPLY_MAX);
+    assert!(all.bots.len() > 60 && BOTS_MAX < REPLY_MAX);
+    assert_eq!(all.bots.len() as u64 + all.more, 200);
+    // Those that spent most are there.
+    assert_eq!(all.bots[0].rows[0].runs, 3);
+}
+
+/// What the list costs beside the report, on a store of a busy month:
+/// `cargo test --release -p deck-usage -- --ignored --nocapture time_of`.
+#[test]
+#[ignore = "measures by hand"]
+fn time_of_all_bots_on_a_big_store() {
+    let n = Node::new();
+    let day0 = at("2026-11-29T00:00:00Z");
+    for day in 0..30 {
+        let (mut lines, mut notes) = (Vec::new(), Vec::new());
+        for i in 0..40 * 96u64 {
+            let bot = format!("bot-{:02}", i % 40);
+            let time = day0 + day * DAY_MS + (i / 40) * QUARTER_MS + i % 40;
+            let (l, note) = round(&bot, time, i, Out::Nothing);
+            lines.extend(l);
+            notes.push(note);
+        }
+        let now = day0 + (day + 1) * DAY_MS;
+        n.store.note(&lines, now).unwrap();
+        n.store.note_bots(&notes, now).unwrap();
+    }
+    n.store.refresh(&mut n.facts()).unwrap();
+    let (from, to) = (day0, day0 + 30 * DAY_MS);
+    let facts = n.facts();
+    let time = |what: &str, work: &mut dyn FnMut() -> usize| {
+        let begun = std::time::Instant::now();
+        let bytes = work();
+        let took = begun.elapsed().as_secs_f64() * 1e3;
+        // (Linux only; pages of 4 kB.)
+        let held = std::fs::read_to_string("/proc/self/statm").unwrap_or_default();
+        let held = held.split(' ').nth(1).and_then(|n| n.parse::<u64>().ok());
+        let held = held.unwrap_or(0) * 4 / 1024;
+        println!("{what}: {took:.1} ms, {bytes} bytes, {held} MB held");
+    };
+    let size = |v: Value| v.to_string().len();
+    let report = |r: &mut Reports| {
+        let edges = (0..=30).map(|d| from + d * DAY_MS).collect();
+        let r = r.report(&n.store, &facts, &ReportAsk { edges }, &NoNames, 0);
+        size(serde_json::to_value(r.unwrap()).unwrap())
+    };
+    let bots = |r: &mut Reports| {
+        let (ask, none) = (BotsAsk { from, to }, HashMap::new());
+        let r = r.bots(&n.store, &facts, &ask, &NoNames, &none, 0);
+        size(serde_json::to_value(r.unwrap()).unwrap())
+    };
+    println!("{} calls and runs of 40 bots in 30 days", 30 * 40 * 96);
+    let mut r = Reports::default();
+    time("report, first", &mut || report(&mut r));
+    time("bots after it, first", &mut || bots(&mut r));
+    time("report, second", &mut || report(&mut r));
+    time("bots, second", &mut || bots(&mut r));
+    let mut r = Reports::default();
+    time("bots with nothing read before", &mut || bots(&mut r));
 }

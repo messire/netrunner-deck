@@ -1,23 +1,26 @@
 //! The sums Deck asks for. A day is read once and kept as sums by quarter of
 //! an hour, so days of every zone come out of it without reading it again.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::bots::{self, Out, Running, Why};
 use crate::facts::Facts;
-use crate::record::{Kind, Record, Who};
+use crate::record::{Kind, Record};
 use crate::rest::{self, Light, Rests};
 use crate::store::{Status, Store};
 use crate::whose::{self, Gap};
 use crate::wire::{
-    Bot, BotAsk, BotRow, By, Call, Calls, CallsAsk, Cell, Coverage, Detail, DetailAsk, Group,
-    Groups, Other, Overhead, Report, ReportAsk, Row, Share, Slice, Sort, Unlisted, Where,
-    CALLS_MOST, DETAIL_MOST, HEADER, MAX_BUCKETS, MAX_GROUPS, UNKNOWN, VERSION,
+    Bot, BotAsk, BotPart, BotRow, Bots, BotsAsk, By, Call, Calls, CallsAsk, Cell, Coverage, Detail,
+    DetailAsk, Group, Groups, Other, Overhead, Report, ReportAsk, Row, Share, Slice, Sort,
+    Unlisted, Where, CALLS_MOST, DETAIL_MOST, HEADER, MAX_BUCKETS, MAX_GROUPS, UNKNOWN, VERSION,
 };
 use crate::{day_of, stage, DAY_MS, QUARTER_MS};
 
 /// The longest report.
 pub const REPLY_MAX: usize = 48 * 1024;
+/// The longest list of bots; each is some 1.5 kB.
+pub const BOTS_MAX: usize = REPLY_MAX - 1024;
 /// The longest period.
 const PERIOD_MAX: u64 = 800 * DAY_MS;
 
@@ -177,11 +180,79 @@ fn dims(r: &Record) -> Dims {
     }
 }
 
+/// Whose a bot's call says it is. What only leads there is looked up when
+/// asked: what tells it may be read after the call.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+enum Payer {
+    Said(Box<str>),
+    /// From before calls named their run: its message and its process.
+    Open(Option<Box<str>>, Option<Box<str>>),
+}
+
+impl Payer {
+    /// The bot, and which run of it.
+    fn of(r: &Record) -> Option<(&str, Payer)> {
+        let bot = r.who.cons.as_deref()?.strip_prefix(CONSTRUCT)?;
+        let some = |s: &Option<String>| s.as_deref().map(Box::from);
+        let payer = match &r.who.by {
+            Some(by) => Payer::Said(by.as_str().into()),
+            None => Payer::Open(some(&r.msg), some(&r.run)),
+        };
+        Some((bot, payer))
+    }
+
+    /// The run of `bot`.
+    fn run<'a>(&'a self, bot: &str, facts: &'a Facts) -> Option<&'a str> {
+        let by = match self {
+            Payer::Said(by) => Some(&**by),
+            Payer::Open(msg, run) => {
+                let of_message = || facts.origin(msg.as_deref()?)?.who.by.as_deref();
+                let of_process = || facts.procs.get(run.as_deref()?)?.who.by.as_deref();
+                of_message().or_else(of_process)
+            }
+        };
+        by?.strip_prefix(bot)?.strip_prefix('/')
+    }
+}
+
+/// What a payer of one bot spent in a quarter of an hour.
+#[derive(Debug)]
+struct Paid {
+    quarter: u64,
+    payer: Payer,
+    /// The first call.
+    since: u64,
+    tally: Tally,
+}
+
+/// What one bot spent in a period.
+#[derive(Debug, Default)]
+struct Spent<'a> {
+    total: Tally,
+    untied: Tally,
+    /// By run, and since when.
+    runs: HashMap<Cow<'a, str>, (Tally, u64)>,
+}
+
+impl<'a> Spent<'a> {
+    fn add(&mut self, run: Option<Cow<'a, str>>, at: u64, t: &Tally) {
+        self.total.add(t);
+        let Some(run) = run else {
+            return self.untied.add(t);
+        };
+        let one = self.runs.entry(run).or_insert((Tally::default(), at));
+        one.0.add(t);
+        one.1 = one.1.min(at);
+    }
+}
+
 #[derive(Debug, Default)]
 struct Day {
     /// What the files were like: with another line it is read again.
     from: [(u64, usize); 3],
     sums: HashMap<(u64, usize), Tally>,
+    /// Of the bots' calls the same by run, for each bot.
+    bots: BTreeMap<String, Vec<Paid>>,
     light: Vec<Light>,
     /// Everything that is no call.
     notes: Vec<Record>,
@@ -252,9 +323,6 @@ const CONSTRUCT: &str = "construct/";
 
 type Raw = BTreeMap<String, (Vec<Record>, u64)>;
 
-/// When, and whose, there were calls that no record tells of.
-type Unseen = (u64, Who);
-
 struct Period {
     from: u64,
     to: u64,
@@ -302,6 +370,7 @@ impl Reports {
                 bad,
                 ..Default::default()
             };
+            let mut paid: HashMap<(String, u64, Payer), (Tally, u64)> = HashMap::new();
             for r in records {
                 if r.k != Kind::Call {
                     d.notes.push(r);
@@ -314,7 +383,14 @@ impl Reports {
                 d.gaps.extend(whose::gap(&r, false));
                 let n = self.number(dims(&r));
                 let sum = d.sums.entry((r.at / QUARTER_MS, n)).or_default();
-                sum.add(&Tally::of(&r, false));
+                let tally = Tally::of(&r, false);
+                sum.add(&tally);
+                if let Some((bot, payer)) = Payer::of(&r) {
+                    let key = (bot.to_string(), r.at / QUARTER_MS, payer);
+                    let one = paid.entry(key).or_insert((Tally::default(), r.at));
+                    one.0.add(&tally);
+                    one.1 = one.1.min(r.at);
+                }
                 if let Some(of) = r.sess.clone().or(r.run.clone()) {
                     d.light.push(Light {
                         of,
@@ -325,6 +401,15 @@ impl Reports {
                     });
                 }
             }
+            for ((bot, quarter, payer), (tally, since)) in paid {
+                d.bots.entry(bot).or_default().push(Paid {
+                    quarter,
+                    payer,
+                    since,
+                    tally,
+                });
+            }
+            d.bots.values_mut().for_each(Vec::shrink_to_fit);
             self.days.insert(day, d);
         }
     }
@@ -627,15 +712,14 @@ impl Reports {
         }
     }
 
-    /// Every record of the period that fits; `true`: a rest. And
-    /// [`Rests::more`], whatever is asked for.
+    /// Every record of the period that fits; `true`: a rest.
     fn records(
         &mut self,
         store: &Store,
         facts: &Facts,
         p: &Period,
         only: &Where,
-    ) -> (Vec<(Record, bool)>, Vec<Unseen>) {
+    ) -> Vec<(Record, bool)> {
         self.load(store, facts, p.from, p.to);
         let (rests, _) = self.rests(store, facts, p);
         let mut raw = Raw::new();
@@ -651,8 +735,54 @@ impl Reports {
         }
         all.extend(rests.sure.into_iter().map(|r| (r, true)));
         all.retain(|(r, _)| p.has(r.at) && fits(only, r));
-        let more = rests.more.into_iter().filter(|(at, ..)| p.has(*at));
-        (all, more.map(|(at, _, who)| (at, who)).collect())
+        all
+    }
+
+    /// What the bots spent in the period; `only`: this one of them.
+    fn spent<'a>(
+        &'a mut self,
+        store: &Store,
+        facts: &'a Facts,
+        p: &Period,
+        only: Option<&str>,
+    ) -> BTreeMap<String, Spent<'a>> {
+        self.load(store, facts, p.from, p.to);
+        let (rests, _) = self.rests(store, facts, p);
+        let mut all: BTreeMap<String, Spent<'a>> = BTreeMap::new();
+        let of = |bot: &str| only.is_none_or(|o| o == bot);
+        for day in days_between(p.from, p.to) {
+            for (bot, paid) in self.days.get(&day).iter().flat_map(|d| &d.bots) {
+                let there = paid.iter().filter(|c| p.has(c.quarter * QUARTER_MS));
+                let mut there = there.filter(|_| of(bot)).peekable();
+                if there.peek().is_none() {
+                    continue;
+                }
+                let one = all.entry(bot.clone()).or_default();
+                for c in there {
+                    let run = c.payer.run(bot, facts).map(Cow::Borrowed);
+                    one.add(run, c.since, &c.tally);
+                }
+            }
+        }
+        let mut beyond = |r: &Record, t: Tally| {
+            if let Some((bot, payer)) = Payer::of(r).filter(|(bot, _)| of(bot)) {
+                let run = payer.run(bot, facts).map(|r| Cow::Owned(r.to_string()));
+                all.entry(bot.into()).or_default().add(run, r.at, &t);
+            }
+        };
+        for r in &rests.sure {
+            beyond(r, Tally::of(r, true));
+        }
+        for (at, _, who) in &rests.more {
+            let mut r = Record::new(Kind::Call, String::new(), *at);
+            r.who = who.clone();
+            let t = Tally {
+                more: 1,
+                ..Default::default()
+            };
+            beyond(&r, t);
+        }
+        all
     }
 
     /// What a bot's spend was for. `running`: its runs that go on.
@@ -666,107 +796,71 @@ impl Reports {
         now: u64,
     ) -> Result<Bot, Failure> {
         let p = period(ask.from, ask.to)?;
-        let bot = ask.bot.as_str();
-        let consumer = Some(format!("{CONSTRUCT}{bot}"));
-        let only = Where {
-            consumer: consumer.clone(),
-            ..Default::default()
-        };
-        let (records, more) = self.records(store, facts, &p, &only);
-        // Its own word first; a call an older server wrote down has none.
-        let by = |r: &Record| {
-            let of_message = || facts.origin(r.msg.as_deref()?)?.who.by.clone();
-            let of_process = || facts.procs.get(r.run.as_deref()?)?.who.by.clone();
-            let own = r.who.by.clone();
-            own.or_else(of_message).or_else(of_process)
-        };
-        let listed = records
-            .iter()
-            .map(|(r, is_rest)| (by(r), r.at, Tally::of(r, *is_rest)));
-        let unlisted = more.into_iter().filter(|(_, who)| who.cons == consumer);
-        let unlisted = unlisted.map(|(at, who)| {
-            let t = Tally {
-                more: 1,
-                ..Default::default()
-            };
-            (who.by, at, t)
-        });
-
-        let (mut total, mut untied) = (Tally::default(), Tally::default());
-        // What each run spent here, and since when.
-        let mut spent: HashMap<String, (Tally, u64)> = HashMap::new();
-        for (by, at, t) in listed.chain(unlisted) {
-            total.add(&t);
-            let run = by.as_deref().and_then(|b| b.strip_prefix(bot));
-            let Some(run) = run.and_then(|r| r.strip_prefix('/')) else {
-                untied.add(&t);
-                continue;
-            };
-            let one = spent.entry(run.into()).or_insert((Tally::default(), at));
-            one.0.add(&t);
-            one.1 = one.1.min(at);
-        }
-
-        type Kind = (Option<Why>, bool, Out);
-        let mut rows: BTreeMap<Kind, (u64, u64, Tally)> = BTreeMap::new();
-        let mut count = |kind: Kind, at: u64, asked: bool| {
-            if p.has(at) {
-                let row = rows.entry(kind).or_default();
-                row.0 += 1;
-                row.1 += u64::from(asked);
-            }
-        };
-        let running: HashMap<&str, &Running> = running
-            .iter()
-            .filter(|r| facts.bots.run(bot, &r.run).is_none())
-            .map(|r| (r.run.as_str(), r))
-            .collect();
-        let kind = |run: &str| match (facts.bots.run(bot, run), running.get(run)) {
-            (Some(r), _) => (r.why, r.again, r.out),
-            (None, Some(r)) => (r.why, r.again, Out::Running),
-            (None, None) => (None, false, Out::Unknown),
-        };
-        for r in facts.bots.runs(bot) {
-            count(kind(&r.run), r.at, r.ask > 0);
-        }
-        for r in running.values() {
-            count(kind(&r.run), r.at, r.asked);
-        }
-        for (run, (_, first)) in &spent {
-            if kind(run).2 == Out::Unknown {
-                count(kind(run), bots::began(run).unwrap_or(*first), true);
-            }
-        }
-        for (run, (t, _)) in &spent {
-            rows.entry(kind(run)).or_default().2.add(t);
-        }
-
-        let mut rows: Vec<_> = rows.into_iter().collect();
-        rows.sort_by_key(|(_, (.., t))| std::cmp::Reverse((t.tokens(), t.calls)));
-        let mut cells = cells(rows.iter().map(|(_, (.., t))| t).chain([&untied]));
-        let untied = cells.pop().unwrap_or_default();
-        let rows = rows.into_iter().zip(cells);
-        let rows = rows.map(|(((why, again, out), (runs, asked, _)), cell)| BotRow {
-            why,
-            again,
-            out,
-            runs,
-            asked,
-            cell,
-        });
+        let mut spent = self.spent(store, facts, &p, Some(&ask.bot));
+        let spent = spent.remove(&ask.bot).unwrap_or_default();
+        let one = part(&ask.bot, &spent, facts, &p, names, running);
         Ok(Bot {
             v: VERSION,
             store_id: store.id().to_string(),
             now,
             header: HEADER.map(str::to_string).to_vec(),
-            bot: bot.to_string(),
-            name: names.construct(bot),
-            total: total.cell(),
-            untied,
-            rows: rows.collect(),
-            looks: facts.bots.looks(bot, p.from, p.to),
+            bot: one.bot,
+            name: one.name,
+            total: one.total,
+            untied: one.untied,
+            rows: one.rows,
+            looks: one.looks,
             since: facts.bots.since(),
-            results: facts.bots.results(bot, p.from, p.to),
+            results: one.results,
+            proofs: one.proofs,
+        })
+    }
+
+    /// The same of every bot that did anything in the period, read once.
+    pub fn bots(
+        &mut self,
+        store: &Store,
+        facts: &Facts,
+        ask: &BotsAsk,
+        names: &dyn Names,
+        running: &HashMap<String, Vec<Running>>,
+        now: u64,
+    ) -> Result<Bots, Failure> {
+        let p = period(ask.from, ask.to)?;
+        let spent = self.spent(store, facts, &p, None);
+        let ids: BTreeSet<&str> = (spent.keys().map(String::as_str))
+            .chain(facts.bots.ids())
+            .chain(running.keys().map(String::as_str))
+            .collect();
+        let nothing = Spent::default();
+        let of = |bot: &str| {
+            let spent = spent.get(bot).unwrap_or(&nothing);
+            let running = running.get(bot).map_or(&[][..], |r| r);
+            let one = part(bot, spent, facts, &p, names, running);
+            let there = !one.rows.is_empty() || one.looks > 0 || one.results > 0;
+            (there || spent.total != Tally::default()).then_some((spent.total, one))
+        };
+        let mut all: Vec<(Tally, BotPart)> = ids.into_iter().filter_map(of).collect();
+        all.sort_by_key(|(t, _)| std::cmp::Reverse((t.tokens(), t.calls)));
+        // Those that spent least are left out where they are too many, and counted.
+        let (mut left, mut bots) = (BOTS_MAX, Vec::new());
+        let known = all.len();
+        for (_, one) in all {
+            let long = serde_json::to_string(&one).map_or(0, |s| s.len() + 1);
+            if long > left {
+                break;
+            }
+            left -= long;
+            bots.push(one);
+        }
+        Ok(Bots {
+            v: VERSION,
+            store_id: store.id().to_string(),
+            now,
+            header: HEADER.map(str::to_string).to_vec(),
+            since: facts.bots.since(),
+            more: (known - bots.len()) as u64,
+            bots,
         })
     }
 
@@ -787,7 +881,7 @@ impl Reports {
             Some(_) => return refuse("cursor is not one of ours"),
         };
         let mut all: BTreeMap<String, (Tally, u64, u64)> = BTreeMap::new();
-        for (r, is_rest) in self.records(store, facts, &p, &ask.only).0 {
+        for (r, is_rest) in self.records(store, facts, &p, &ask.only) {
             let key = match ask.by {
                 By::Task => r.who.task.clone(),
                 By::Session => r.sess.clone(),
@@ -864,7 +958,7 @@ impl Reports {
         now: u64,
     ) -> Result<Calls, Failure> {
         let p = period(ask.from, ask.to)?;
-        let (mut all, _) = self.records(store, facts, &p, &ask.only);
+        let mut all = self.records(store, facts, &p, &ask.only);
         all.sort_by(|(a, _), (b, _)| (b.at, &b.id).cmp(&(a.at, &a.id)));
         if let Some(cursor) = ask.cursor.as_deref() {
             let parsed = cursor.split_once(':');
@@ -886,6 +980,80 @@ impl Reports {
             rows: all.into_iter().map(|(r, rest)| call(r, rest)).collect(),
             next,
         })
+    }
+}
+
+/// What `spent` was for, by what the bot's engine said of its runs: the one
+/// place both replies about bots come from.
+fn part(
+    bot: &str,
+    spent: &Spent<'_>,
+    facts: &Facts,
+    p: &Period,
+    names: &dyn Names,
+    running: &[Running],
+) -> BotPart {
+    type Kind = (Option<Why>, bool, Out);
+    let mut rows: BTreeMap<Kind, (u64, u64, Tally)> = BTreeMap::new();
+    let mut count = |kind: Kind, at: u64, asked: bool| {
+        if p.has(at) {
+            let row = rows.entry(kind).or_default();
+            row.0 += 1;
+            row.1 += u64::from(asked);
+        }
+    };
+    let running: HashMap<&str, &Running> = running
+        .iter()
+        .filter(|r| facts.bots.run(bot, &r.run).is_none())
+        .map(|r| (r.run.as_str(), r))
+        .collect();
+    let kind = |run: &str| match (facts.bots.run(bot, run), running.get(run)) {
+        (Some(r), _) => (r.why, r.again, r.out),
+        (None, Some(r)) => (r.why, r.again, Out::Running),
+        (None, None) => (None, false, Out::Unknown),
+    };
+    for r in facts.bots.runs(bot) {
+        count((r.why, r.again, r.out), r.at, r.ask > 0);
+    }
+    for r in running.values() {
+        count(kind(&r.run), r.at, r.asked);
+    }
+    let ends = spent.runs.iter().map(|(run, s)| (run, kind(run), s));
+    let ends: Vec<_> = ends.collect();
+    for (run, kind, (_, first)) in &ends {
+        if kind.2 == Out::Unknown {
+            count(*kind, bots::began(run).unwrap_or(*first), true);
+        }
+    }
+    for (_, kind, (t, _)) in ends {
+        rows.entry(kind).or_default().2.add(t);
+    }
+
+    let mut rows: Vec<_> = rows.into_iter().collect();
+    rows.sort_by_key(|(_, (.., t))| std::cmp::Reverse((t.tokens(), t.calls)));
+    let mut cells = cells(rows.iter().map(|(_, (.., t))| t).chain([&spent.untied]));
+    let untied = cells.pop().unwrap_or_default();
+    let rows = rows.into_iter().zip(cells);
+    let rows = rows.map(|(((why, again, out), (runs, asked, _)), cell)| BotRow {
+        why,
+        again,
+        out,
+        runs,
+        asked,
+        cell,
+    });
+    let (first, last) = facts.bots.span(bot).unzip();
+    BotPart {
+        bot: bot.to_string(),
+        name: names.construct(bot),
+        total: spent.total.cell(),
+        untied,
+        rows: rows.collect(),
+        looks: facts.bots.looks(bot, p.from, p.to),
+        results: facts.bots.results(bot, p.from, p.to),
+        first,
+        last,
+        proofs: facts.bots.proofs(bot, p.from, p.to),
     }
 }
 

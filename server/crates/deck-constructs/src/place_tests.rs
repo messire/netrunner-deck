@@ -95,6 +95,33 @@ fn deck_agent_text() -> String {
     all[from..to].replace("\\\n", "")
 }
 
+/// What the page demands of others, it does itself: a bot of it that asks the
+/// model by its time alone says so beside it.
+#[test]
+fn the_examples_ask_the_model_only_for_work_or_say_what_they_cost() {
+    let costs = |name: &str| crate::wakes::wakes(&example(name)).idle_calls_per_day;
+    for free in [
+        "PR 12 until deployed",
+        "Shop watch",
+        "Support answers",
+        "PR Reviewer",
+        "Atlas",
+    ] {
+        assert_eq!(costs(free), 0, "{free}");
+    }
+    assert_eq!(costs("Review Bot"), 48);
+    assert!(PAGE.contains("this one 48 times a day"));
+    // The way without a check that the page names for `Support answers`.
+    let mut s = example("Support answers");
+    (s.work.check, s.queue) = (None, None);
+    assert_eq!(crate::wakes::wakes(&s).idle_calls_per_day, 50);
+    s.trigger = Trigger::Cron {
+        cron: "*/30 9-17 * * 1-5".into(),
+        tz: None,
+    };
+    assert_eq!(crate::wakes::wakes(&s).idle_calls_per_day, 18);
+}
+
 #[test]
 fn a_repeated_wish_has_the_key_of_the_first() {
     let a = example("Support answers");

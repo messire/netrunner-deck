@@ -277,7 +277,8 @@ describe("the tables follow the sources", () => {
     for (const { id } of plan("full", "README.md").checks) {
       const [p, step] = id.split(" ");
       const has = npm[id] ? (l) => l === npm[id]
-        : p === "server" ? (l) => l === { check: "cargo check --locked --bin deck-server", test: "cargo test --locked -p deck-server --test tasks -- --test-threads=1", unit: "cargo test --locked -p deck-server --bin deck-server -- --test-threads=1" }[step]
+        // (What comes out of the tests is kept too, for the one that hangs.)
+        : p === "server" ? (l) => l.replace(/ 2>&1 \| tee "\$RUNNER_TEMP\/[\w.-]+"$/, "") === { check: "cargo check --locked --bin deck-server", test: "cargo test --locked -p deck-server --test tasks -- --test-threads=1", unit: "cargo test --locked -p deck-server --bin deck-server -- --test-threads=1" }[step]
         : p === "bench" ? (l) => l === "cargo check --locked --manifest-path tools/sync-bench/client/Cargo.toml"
         : (l) => l.startsWith(`cargo ${step} `) && (p === "tauri" ? l.includes("--manifest-path src-tauri/Cargo.toml") : l.includes(" $CRATES"));
       expect(ci.some(has), `${id} is not in build.yml`).toBe(true);

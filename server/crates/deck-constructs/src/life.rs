@@ -25,12 +25,12 @@ use serde_json::{json, Value};
 use crate::engine::{
     internal, invalid, may_run, missing, text, Answer, Does, Engine, Live, Refusal,
 };
-use crate::hold;
 use crate::ledger::{Query, Record};
 use crate::runs::RunRef;
 use crate::said::End as Said;
 use crate::spec::{Ending, LifeKind, Queue, Spec, Trigger};
 use crate::store::{Bot, Desired};
+use crate::{confirm, hold};
 
 pub(crate) const FILE: &str = "life.json";
 
@@ -674,8 +674,14 @@ fn record(engine: &Engine, id: &str, now: u64) {
         if !live.idle() || live.bot.state.trial.state == "running" {
             return;
         }
+        if confirm::delays(live, since, now) {
+            drop(bots);
+            let why = "it is still looked for whether what it did is there";
+            return waits(engine, id, Some(why.into()));
+        }
         (since, max_ms, live.life.op(id, "recorded"))
     };
+    confirm::close(engine, id);
     let children = engine.host.children(id);
     // One that asks waits for an answer, not for its work. One that hangs has had its time.
     let works = children.iter().any(|c| c.state != "blocked");

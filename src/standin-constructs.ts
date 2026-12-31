@@ -6,6 +6,7 @@ import { lifeScene } from "./standin-life";
  * with long names. `?constructs=chats`: two chats that wake themselves too. `?constructs=whole`: one that is a whole
  * Claude Code. `?constructs=broken`: records that could not be loaded, one id on both nodes.
  * `life`, `night`, `equal`, `migration`, `long`, `down`, `mixed`: src/standin-life.ts; several are joined with commas.
+ * `?constructs=trial`: bots that say what sets them to work and what a quiet day costs (#222).
  * `?constructs=0`: nodes without any. Test hooks: `__deckBots` (the nodes), `__deckBotsBroken`,
  * `__deckBotsDown` (ids of nodes that do not answer), `__deckBotsOld`.
  */
@@ -35,6 +36,14 @@ export function constructsScene(kind: string) {
     Object.assign(nodes.vps[0], { attention: 1, pending: 1, events: [{ key: "acme/shop#12@9f3c2e1:review", target: "acme/shop", at_ms: ago(400), stage: "unknown", attempts: 5, error: "the write took longer than 120 s", due_ms: null, yours: true }] });
   }
   if (kind === "whole") nodes.vps.push(bot("bot-6", "PR Review Bot", min(1), { about: "Answers review requests in #team", workspace: "/home/me/project", state: "stopped", desired: "stopped", tested: false, last_run: null, next_ms: null, ai_per_day: 1440, asks: [{ version: 1, wants: ["Claude Code with every tool and connector in /home/me/project", "1440 AI calls a day"] }] }));
+  if (kind === "trial") {
+    const checks = "A program looks at the source; only an event with a new key asks the model.";
+    const time = "Its time alone sets it to work, so every round asks the model, also when nothing changed: up to 48 calls a day.";
+    const looks = (n: number, keys: string[]) => ({ compared: true, n, keys, why: "" });
+    Object.assign(nodes.vps[0], { wakes: { by: "check", idle_calls_per_day: 0, why: checks }, saw: { version: 2, state: "ok", idle: looks(0, []) } });
+    Object.assign(nodes.local[1], { wakes: { by: "check", idle_calls_per_day: 0, why: checks }, saw: { version: 1, state: "ok", idle: looks(5, ["acme/app@1800000000", "acme/shop@1800000000", "acme/docs@1800000000"]) } });
+    nodes.vps.push(bot("bot-7", "Channel Reader", min(30), { ai_per_day: 48, workspace: "/home/me/support", wakes: { by: "time", idle_calls_per_day: 48, why: time }, saw: { version: 1, state: "ok" } }));
+  }
   const kinds = kind.split(","), life = lifeScene(kinds, nodes, bot);
   const newer = kinds.some((k) => /^(life|night|equal|migration|long|down|mixed)$/.test(k));
   if (kind === "many") for (let i = 0; i < 100; i++) nodes[i % 2 ? "vps" : "local"].push(bot(`bot-m${i}`, i % 9 ? `Watcher ${i}` : `A watcher with a name that is far too long for any card, number ${i}`, min(5), i % 5 ? {} : { desired: "stopped", state: "stopped" }));
@@ -99,6 +108,6 @@ export function constructsScene(kind: string) {
       case "settle": x.arriving = false; break;
       case "stay": x.leaving = null; break;
     }
-    return { ...structuredClone(x), spec, trial: { state: "ok" }, versions: [1, 2, 3].filter((v) => v <= x.last_version).map((v) => ({ version: v, tested: v < 3, asks: null, runs: v === x.version })) };
+    return { ...structuredClone(x), spec, trial: x.saw ?? { state: "ok" }, versions: [1, 2, 3].filter((v) => v <= x.last_version).map((v) => ({ version: v, tested: v < 3, asks: null, runs: v === x.version })) };
   };
 }

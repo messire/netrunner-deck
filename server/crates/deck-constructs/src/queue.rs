@@ -65,6 +65,9 @@ pub struct Wish {
     /// The work itself, by a name every bot of the node gives it: done once.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claim: Option<String>,
+    /// What of the event matters: only another one wakes a task that waits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matters: Option<String>,
 }
 
 impl Wish {
@@ -112,6 +115,7 @@ impl Wish {
             after,
             resource: word("resource")?,
             claim: word("claim")?,
+            matters: word("matters")?,
         })
     }
 }
@@ -178,6 +182,9 @@ pub(crate) struct Task {
     pub tried: Vec<Tried>,
     /// Failures since the last new fact.
     pub fails: u32,
+    /// Its last session asked the model and was cut, by a limit or a pause.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub cut: bool,
     /// New facts so far: an answer, other data, a word of the user's.
     pub facts: u32,
     /// The last way is used up: the next session has to name another.
@@ -844,6 +851,18 @@ pub(crate) fn wake(engine: &Arc<Engine>, now: u64) {
     fill(engine, &mut engine.lock(), now);
 }
 
+/// Is what the source says now other than what it said? Each is what matters of
+/// it, when the source names that, and its data; one alone cannot be compared.
+pub(crate) fn is_news<T: PartialEq + ?Sized>(
+    was: (Option<&str>, &T),
+    is: (Option<&str>, &T),
+) -> bool {
+    match (was.0, is.0) {
+        (Some(was), Some(is)) => was != is,
+        _ => was.1 != is.1,
+    }
+}
+
 /// The source, or whoever hands in events (`by_hand`), names a task there is.
 pub(crate) fn again(live: &mut Live, new: &Event, by_hand: bool, now: u64) {
     if live.bot.spec.queue.is_none() {
@@ -857,9 +876,17 @@ pub(crate) fn again(live: &mut Live, new: &Event, by_hand: bool, now: u64) {
     let Some(e) = live.bot.event(&new.key) else {
         return;
     };
-    let news = e.data != new.data;
-    if news {
+    let news = is_news(
+        (e.wish.matters.as_deref(), &e.data),
+        (new.wish.matters.as_deref(), &new.data),
+    );
+    // The next session gets the newest, also when that is no reason to start one.
+    if e.data != new.data {
         e.data = new.data.clone();
+    }
+    // Handed in without it, the event keeps what its source said.
+    if new.wish.matters.is_some() {
+        e.wish.matters.clone_from(&new.wish.matters);
     }
     if let Some(t) = live.tasks.tasks.get_mut(&new.key) {
         // A session that ends with `[wait]` did not see this.
@@ -1054,6 +1081,8 @@ pub(crate) struct Ended {
     pub now: u64,
     /// It may have done something: it got as far as its first tool.
     pub worked: bool,
+    /// The model had begun to answer, also when no tool was reached.
+    pub asked: bool,
     /// By the engine, a pause or the end of the server.
     pub stopped: bool,
     pub down: bool,
@@ -1095,7 +1124,11 @@ pub(crate) fn over(
         // Cancelled meanwhile: whatever it said, nobody waits for it.
         live.sessions.told_and_done(Some(&key));
         run.notes.push(format!("{key}: cancelled"));
-        return (run, out_of(&said, e.worked, stopped));
+        return (run, out_of(&said, e.asked, stopped));
+    }
+    if let Some(t) = live.tasks.tasks.get_mut(&key) {
+        // (Refused before it asked, it changes nothing of what was before.)
+        t.cut = said.is_err() && (e.asked || t.cut);
     }
     match &said {
         Ok(_) => live.sessions.told_and_done(Some(&key)),
@@ -1111,7 +1144,7 @@ pub(crate) fn over(
         Err(_) => {}
     }
     hold::settle(engine, live, who, &mut said, e.stopped, now);
-    let out = out_of(&said, e.worked, stopped);
+    let out = out_of(&said, e.asked, stopped);
     let again = if e.worked {
         At::Interrupted
     } else {

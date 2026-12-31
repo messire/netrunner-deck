@@ -4,11 +4,12 @@
  * to another one is dropped and its call ended. The figures of the last period
  * stay until the new one has a first answer; two periods are never mixed.
  */
-import { SORTS, callLine, mergePages, nextOf, rowLine, type Level, type Metric, type NodeReply, type Page } from "./telemetry";
+import { SORTS, callLine, mergePages, nextOf, onceEach, rowLine, type Level, type Metric, type NodeReply, type Page } from "./telemetry";
 import type { BotReply } from "./telemetryBot";
-import type { UsageBot, UsageCalls, UsageDetail, UsageReport, UsageWhere } from "./usage-rpc";
+import type { BotsReply } from "./telemetryWaste";
+import type { UsageBot, UsageBots, UsageCalls, UsageDetail, UsageReport, UsageWhere } from "./usage-rpc";
 
-export type Method = "report" | "detail" | "calls" | "bot";
+export type Method = "report" | "detail" | "calls" | "bot" | "bots";
 export interface Transport {
   call: (server: string, method: Method, params: Record<string, unknown>, ticket: string) => Promise<unknown>;
   /** Ends the call at once; what it answers after that is nobody's. */
@@ -51,13 +52,22 @@ function lanes(t: Transport) {
 }
 
 export interface Asked { id: string; name: string; /** Not to be asked: why it is not reached. */ down: string | null }
-export interface Shown { edges: number[]; replies: NodeReply[] }
+export interface Shown {
+  edges: number[];
+  replies: NodeReply[];
+  /** The nodes whose report was asked for this; that of another may be older. */
+  told: Set<string>;
+  /** What the bots' runs were for, by node: it goes with the report it was asked after. */
+  bots: Map<string, BotsReply & { of: UsageReport }>;
+}
 
 export function createUsage(t: Transport, changed: () => void) {
   const group = lanes(t);
   let shown: Shown | null = null;
   let next: Shown | null = null;
-  let calls = group();
+  let calls = group(), botCalls = group();
+  /** Somebody looks at what the bots' runs were for. */
+  let watched = false;
   /** Not reached when last looked. */
   let down = new Set<string>();
   const same = (a: readonly number[], b: readonly number[]) => a.length === b.length && a.every((x, i) => x === b[i]);
@@ -71,11 +81,28 @@ export function createUsage(t: Transport, changed: () => void) {
     }
     changed();
   };
+  /** Asks once for each report, and never by itself: when one came, or when somebody begins to look. */
+  const askBots = (at: Shown, again = false) => {
+    if (!watched) return;
+    for (const { id, report } of onceEach(at.replies)) {
+      const had = at.bots.get(id);
+      if (!report || !at.told.has(id) || (had?.of === report && !(again && had.error !== undefined))) continue;
+      // The figures of before stay until the new ones are there.
+      const put = (r: Partial<BotsReply>) => { if (at.bots.get(id)?.of === report) at.bots.set(id, { node: id, of: report, ...r }); };
+      at.bots.set(id, { node: id, of: report, reply: had?.reply });
+      botCalls.ask(id, "bots", { from: at.edges[0], to: at.edges[at.edges.length - 1] }, ({ ok, error }) => {
+        put(error === undefined ? { reply: ok as UsageBots } : { error });
+        changed();
+      });
+    }
+  };
   const ask = (at: Shown, n: Asked) => {
     const put = (r: NodeReply) => { at.replies = at.replies.map((x) => (x.id === n.id ? r : x)); };
     if (n.down !== null) { put({ id: n.id, name: n.name, error: n.down }); return; }
     calls.ask(n.id, "report", { edges: at.edges }, ({ ok, error }) => {
       put(error === undefined ? { id: n.id, name: n.name, report: ok as UsageReport } : { id: n.id, name: n.name, error });
+      if (error === undefined) at.told.add(n.id);
+      askBots(at);
       settle();
     });
   };
@@ -156,10 +183,12 @@ export function createUsage(t: Transport, changed: () => void) {
       if (!next || again || !same(next.edges, edges)) {
         calls.drop();
         calls = group();
+        botCalls.drop();
+        botCalls = group();
         closeAll();
         const old = next && same(next.edges, edges) ? next : null;
         // The same period anew: a node's figures stay until its new ones replace them whole.
-        const at: Shown = { edges, replies: nodes.map((n) => ({ id: n.id, name: n.name, report: n.down === null ? old?.replies.find((r) => r.id === n.id)?.report : undefined })) };
+        const at: Shown = { edges, replies: nodes.map((n) => ({ id: n.id, name: n.name, report: n.down === null ? old?.replies.find((r) => r.id === n.id)?.report : undefined })), told: new Set(), bots: new Map(old?.bots) };
         next = at;
         nodes.forEach((n) => ask(at, n));
         down = new Set(nodes.filter((n) => n.down !== null).map((n) => n.id));
@@ -177,11 +206,17 @@ export function createUsage(t: Transport, changed: () => void) {
     /** Other groups or another metric: the lines below belong to the old one. */
     closeDetail: (m: Metric) => { metric = m; closeAll(); changed(); },
     toggle, more, againBot,
+    /** Whether the bots are looked at; what they did is asked for once for each report. */
+    watchBots: (on: boolean) => { watched = on; if (next) { askBots(next); changed(); } },
+    /** Asks the nodes again that did not answer that. */
+    againBots: () => { if (next) { askBots(next, true); changed(); } },
+    /** Of the nodes on screen. */
+    bots: (): BotsReply[] => onceEach(shown?.replies ?? []).filter((r) => r.report).map((r) => shown!.bots.get(r.id) ?? { node: r.id }),
     branch: (path: string) => {
       const b = branches.get(path);
       return b && { ...mergePages(b.pages), busy: b.busy > 0, error: b.error, where: b.where, level: b.level, nodes: b.nodes, bot: b.bot, said: b.said };
     },
-    stop: () => { calls.drop(); closeAll(); },
+    stop: () => { calls.drop(); botCalls.drop(); closeAll(); },
   };
 }
 export type Usage = ReturnType<typeof createUsage>;

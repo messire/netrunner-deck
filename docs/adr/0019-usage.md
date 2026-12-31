@@ -43,14 +43,59 @@ not the run: what follows it is `untied`. When the run is over the engine says o
 `usage/bots/<server>-<month>.jsonl` has two kinds of lines, with ids, times and numbers only; a server that does not know the folder does not look there:
 
 * `run`: `why` is `time` (its schedule, or the time a task wanted to be woken at), `event`, `answer` (it is told what the user answered) or `service` (a trial, a
-  postmortem); `again`: it repeats work that had failed or was cut. `out`, the worst of its events: `failed`, `stopped`, `refused` (a limit, before any call),
-  `waits`, `confirmed` (its program wrote it, or found it written), `said` (only Claude says so: a bot that is a whole Claude can have nothing better), `nothing`.
+  postmortem); `again`: it repeats work that had failed or was cut, also by a limit once the model had been asked. `out`, the worst of its events: `failed`,
+  `stopped`, `refused` (a limit, before any call), `waits`, `confirmed` (its program wrote it, or found it written), `said` (only Claude says so: a bot that is a whole Claude can have nothing better), `nothing`.
+  A bot keeps the last 20 runs it told for two days in its own `told.json`, written before its state, and tells them again at the next start: a server that goes
+  down in between loses neither cause nor end (of a postmortem it can: a bot that is gone has no such file). A run that is written down is not written again. The file moves with no bot and is in no copy.
 * `looks`: checks that found nothing and asked no model, counted by bot, quarter of an hour and life of the server. A kill loses the open quarter at most.
 
 `deck.usage.bot` sets the calls against these lines: its rows and `untied` together are the bot's cell in the report, in every field. A run without a line is
 `running` where the engine has it, else `unknown`; a call that names no run is `untied`, as all are from before this was kept: no time or number is used to guess.
+Trials and postmortems go on as `service` once they ask. A second server of the same node (another session of the same user) has an engine of its own, which this one
+does not ask: what goes on there is `unknown` here until it is over and in the store, which both read.
+A server holds the last 100,000 lines (some 35 MB) and none that is older than the files; when older ones went, `since` is the time from which on all are there.
 A result is a confirmed write, by a hash of its event, so a retry is the same result; the first line about a run stays. A call counts when it was made, a run when it
 began and a result when its run ended: a run over the border of a period can cost something in both and is one run in the first.
+
+**Late proofs** (#223). What a session only said may be found in the target later, by the bot's own program (ADR 0016, "Confirming"). The line of the run stays
+the first word and is never written again: its `out` is `said` and `want` names the result that is looked for, by the same hash. The last word about it comes in
+`usage/proofs/<server>-<month>.jsonl`, `{bot, run, id, at, out}`, with `out` one of `there`, `missing`, `foreign`, `timeout`, `denied`, `source`, `unclear`; a folder of its own, so an older server
+does not see it. The engine tells it again after a restart; the store takes it once, `there` stays, and of other words the newest holds.
+
+`deck.usage.bot` has these beside its sums as `proofs`, a count by word, each result once, in the period its run ended in; `waiting` has no last word yet, `none` counts the runs that said
+something while nothing looks for it. `proofs` is absent when no run of the period wanted one, and `rows` and `results` are the same with and without: totals of before do not
+change, and a Deck of before shows what it did. Deck adds `there` to the confirmed ones. It gives the cost of a result only when nothing but `there` is in `proofs`,
+else the reasons in words: a report that was not found is no proof that the work was useless. What every try cost, a look that found nothing included, stays in the bot's cell.
+
+`deck.usage.bots` (#225) says the same of every bot at once, from the same function: what each run spent in a quarter of an hour is kept beside the sums of a day, so no record
+is read for it again. Deck asks once for each report, only while the groups are the consumers. One thing is left out where a reply would be longer than a report: the bots that
+spent least, and how many they are is said.
+
+**Bots worth a look** (#225) are worked out of that by Deck (`src/telemetryWaste.ts`), without a model; nothing about a bot is changed by it. For each bot of each node it counts
+the runs that ended, asked the model and were not the server's own `service`:
+
+| Sign | So many | Of these runs | Besides |
+|---|---|---|---|
+| nothing new (`nothing`) | 10 | 50% | 6 in 24 hours |
+| repeats (`again`) | 5 | 30% | |
+| failures (`failed`) | 5 | 30% | |
+
+*Why these.* Ten empty runs are no accident any more, and below half of the runs a bot mostly does what it is there for. Six in 24 hours is one every four hours: a bot that looks less
+often costs little, and a check of its own would save little. A repeat or a failure says more than an empty run, so half as many are enough, but close to a third of the runs has to be
+hit: one bad hour of a source is less. The numbers are chosen, not measured, and stand in one place (`WASTE`).
+
+*How often* is taken over the time that is known: from the start of the period, of the notes or of the bot, whichever is the latest, to its end or now. Less than a day counts as one, so three busy hours are
+not worked up to a day.
+
+*Too little to tell* is no "no signs": fewer than 10 such runs, notes that begin within the period and cover less than a day, or more than 20% of the calls in no run whose end is known.
+It is also said beside a sign. A bot that never asked the model has spent nothing and needs no more. A node that does not know the method is too old to tell.
+
+*No sign*: `said`, since a bot that is a whole Claude can have nothing better; checks without a model; waiting; a high cache read; one run.
+
+*The figure* is the estimate of the rows behind the signs, each once, however many signs it bears. It is what these runs would have cost by the price list: neither a charge nor what could be saved, as
+a check in their place may have had to ask the model too. Unknown prices are marked, and a bot without any stands last.
+
+On a store of 115,200 runs of 40 bots in 30 days (release build, one core) the first report took 0.9 - 1.2 s and the list after it 0.1 s; again 0.02 s and 0.1 s. What is kept for it was 20 MB of 280.
 
 **Names** (#218) are looked up when asked, never stored here: a bot's from its engine or, once it is gone, from the constructs' ledger. One that nobody knows is `null`.
 
