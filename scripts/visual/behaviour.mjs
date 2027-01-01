@@ -538,7 +538,7 @@ const samePaths = () => { window.__deckAnswer = (cmd, a) => (cmd !== "uplink_syn
 await run("uplink-of-node", { storage: CHAT, query: "?xfer=1&node=mixed", init: samePaths }, async (t) => {
   await t.settle(9000);
   const behind = (await t.page.locator(".side .wt-hd .git.behind").allTextContents()).join();
-  check("uplink: the same path on two nodes, each with its own count", behind === "↓1,↓5", behind);
+  check("uplink: the same path on two nodes, each with its own count", behind === "1,5", behind);
 });
 
 // Deck Config › NODES: REMOVE MACHINE? takes the focus and disarms when it leaves.

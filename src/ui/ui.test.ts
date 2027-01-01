@@ -277,7 +277,9 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
     agents: ["m", "w"].map((id) => ({ pane_id: id, agent: "claude", agent_status: id === "m" ? "idle" : status })),
     roles: [{ pane_id: "m", main: true }, { pane_id: "w", main: false, started_by: "m", failed }],
   }) as unknown as Tree;
-  const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], p as never)).replace(/<!--.*?-->/g, "");
+  /** The tip is not drawn here: what it says is the control's name too. */
+  const tip = { handlers: () => ({}), describes: () => undefined };
+  const draw = (c: keyof Parts, p: Record<string, unknown>) => web.renderToString(() => web.createComponent(part[c], { tip, ...p } as never)).replace(/<!--.*?-->/g, "");
   const attr = (tag: string, name: string) => tag.match(new RegExp(` ${name}="([^"]*)"`))?.[1];
   /** The first state drawn in this piece of the page. */
   const markOf = (s: string) => s.match(/data-icon="state\.(\w+)"/)?.[1];
@@ -286,7 +288,7 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
     const s = draw("Bookmarks", { tree: t, list, selectedPane: "w", serverName: () => "NODE-1" });
     const at = s.indexOf(`<button class="bm-it`, name === "W" ? 0 : s.indexOf(`>W<`));
     const button = s.slice(at, s.indexOf("</button>", at));
-    return { mark: markOf(button), title: attr(open(button), "title"), label: attr(open(button), "aria-label") };
+    return { mark: markOf(button), label: attr(open(button), "aria-label") };
   };
   const cell = (t: Tree) => {
     const s = draw("Orchestrators", { sections: [{ id: "", name: "", tree: t }], multi: false, mode: "all", selectedPane: null, srvFolded: {} });
@@ -303,8 +305,8 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
   ];
   it.each(table)("%s, failed %s: mark %s, %s", (status, failed, mark, word) => {
     const t = tree(status, failed);
-    expect(cell(t)).toEqual({ mark, label: `W · ${word} · M · atlas` });
-    expect(bookmark(t, "W")).toEqual({ mark, title: `W · M · NODE-1 · ${word}`, label: `W · M · NODE-1 · ${word}` });
+    expect(cell(t)).toEqual({ mark, label: `W · ${word} · M › W · atlas · claude` });
+    expect(bookmark(t, "W")).toEqual({ mark, label: `W · ${word} · M · NODE-1` });
   });
   it.each(table)("the rows of a MAIN and of a standalone run have it too: %s, failed %s: mark %s, %s (#111)", (status, failed, mark, word) => {
     const t = tree(status, failed);
@@ -315,7 +317,7 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
     expect(rows.map((r) => [markOf(r[0]), attr(r[0], "title")])).toEqual([[mark, word], [mark, word]]);
   });
   it("a pane without an agent is no chat: its own status", () => {
-    expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "unknown", title: "SH · NODE-1 · UNKNOWN", label: "SH · NODE-1 · UNKNOWN" });
+    expect(bookmark(tree("idle", false), "SH")).toEqual({ mark: "unknown", label: "SH · UNKNOWN · NODE-1" });
   });
   it("of a server that cannot be reached is told from a live one by its mark and a word (#113)", () => {
     const t = tree("working", false);
@@ -323,7 +325,7 @@ describe("StateIcon: a bookmark and the matrix say the same of a run (#103)", ()
     expect(markOf(s)).toBe("unknown");
     expect(s).toContain(">OFFLINE<");
     expect(s).not.toContain("EXECUTING");
-    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · M · NODE-1 · OFFLINE");
+    expect(attr(s.match(/<button class="bm-it[^>]*>/)![0], "aria-label")).toBe("W · OFFLINE · M · NODE-1");
     expect(draw("Bookmarks", { tree: t, list: [list[0]], selectedPane: null, serverName: () => "NODE-1", isOffline: () => false })).not.toContain("OFFLINE");
   });
   it("of a closed session stays in the list, says so and can be removed (#113)", () => {

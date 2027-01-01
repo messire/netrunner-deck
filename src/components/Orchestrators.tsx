@@ -1,4 +1,4 @@
-import { For, Show, createMemo, createSignal, onCleanup } from "solid-js";
+import { For, Show, createMemo, createSignal } from "solid-js";
 import { Rows } from "../rows";
 import Reveal from "./Reveal";
 import type { Pane, Tree } from "../api";
@@ -10,11 +10,13 @@ import {
 import { chatState, lexicon } from "../lexicon";
 import { wording } from "../lexicon/copy";
 import { Badge, Button, FoldIcon, Icon, Notice, RUN_STATE, ServerSection, StateIcon } from "../ui";
+import { CellGrid, Legend, spoken, type About, type RunTip } from "./Cells";
 
 /** How far what is shown of a node can be trusted: a short mark and the whole of it. */
 export interface NodeNote { kind: NodeMark; text: string; title: string }
-/** That mark beside a name. (Of one that is down OFFLINE says enough.) */
-export const NodeBadge = (p: { mark?: NodeNote | null }) => <Show when={p.mark}>{(m) => <Badge size="compact" tone={m().kind === "syncing" ? "info" : "neutral"} title={m().title}>{m().text}</Badge>}</Show>;
+/** One sign beside a server's name: that it is down, else how far its data can be trusted. */
+export const ServerMark = (p: { error?: string | null; mark?: NodeNote | null }) => <Show when={p.error} fallback={<NodeBadge mark={p.mark} />}><Badge size="compact" tone="warning" title={[p.error, p.mark?.title].filter(Boolean).join(" · ")}>{lexicon.states.offline}</Badge></Show>;
+const NodeBadge = (p: { mark?: NodeNote | null }) => <Show when={p.mark}>{(m) => <Badge size="compact" tone={m().kind === "syncing" ? "info" : "neutral"} title={m().title}>{m().text}</Badge>}</Show>;
 
 /** One server's part of ORCHESTRATORS. */
 export interface OrchestraSection {
@@ -28,7 +30,13 @@ export interface OrchestraSection {
 
 export interface MainRetry { pane: string; name: string; error: string }
 
+/** + at the end of a head: makes one more of what stands under it. Always there, in the quiet ink. */
+export const AddButton = (p: { label: string; hint: string; onClick: () => void }) => (
+  <button type="button" class="add new" title={p.label === p.hint ? p.label : `${p.label} · ${p.hint}`} aria-label={p.label} onClick={(e) => { e.stopPropagation(); p.onClick(); }}><Icon name="action.add" /></button>
+);
+
 interface Props {
+  tip: RunTip;
   sections: OrchestraSection[];
   /** More than one server: each in its own fold, as in REPOSITORIES. */
   multi: boolean;
@@ -80,7 +88,7 @@ export default function Orchestrators(p: Props) {
         return (
           <ServerSection variant="tree" name={sec().name} link={sec().error ? "bad" : sec().connecting ? "wait" : "ok"} down={!!sec().error}
             folded={!!p.srvFolded[id]} onFold={(e) => p.onFoldServer(id, e)} title={`${sec().error ?? sec().name} · click to ${p.srvFolded[id] ? "unfold" : "fold"}`}
-            marks={<><Show when={sec().error}><Badge tone="warning">{lexicon.states.offline}</Badge></Show><NodeBadge mark={sec().mark} /></>} count={sec().tree?.panes.length ?? 0}>
+            marks={<ServerMark error={sec().error} mark={sec().mark} />} count={sec().tree?.panes.length ?? 0}>
             <ServerBlock sec={sec()} p={p} />
           </ServerSection>
         );
@@ -115,7 +123,6 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
       <div class="oc-hd ui-row" title={wording.sidebar.orchestra.header(mains().length)} onClick={() => setFlag(`fold:${q.sec.id}`, open())}>
         <Icon name="action.pin" />
         <span class="oc-t">MAIN</span>
-        <span class="oc-n">{two(mains().length)}</span>
         <span class="oc-sp" />
         <Show when={attention() > 0}>
           <button class="oc-alarm" aria-expanded={listOpen()} title={wording.sidebar.orchestra.attention(attention())}
@@ -123,12 +130,14 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
             <StateIcon state="warning" /><b>{attention()}</b>
           </button>
         </Show>
+        <span class="oc-n">{two(mains().length)}</span>
+        <AddButton label={wording.sidebar.orchestra.newMain} hint={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)} />
         <button class="tg" aria-expanded={open()} title={open() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); setFlag(`fold:${q.sec.id}`, open()); }}><FoldIcon open={open()} /></button>
       </div>
       <Reveal when={open()}>
         <div class="oc-body">
           <Reveal when={listOpen() && allProblems().length > 0}>
-            <ProblemList items={allProblems()} chats={chats()} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`srv:${q.sec.id}`} />
+            <ProblemList items={allProblems()} chats={chats()} tip={p.tip} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`srv:${q.sec.id}`} />
           </Reveal>
           <Show when={p.mainRetry && chats().has(p.mainRetry.pane) ? p.mainRetry : null}>{(r) => (
             <div class="oc-retry" role="alert">
@@ -139,39 +148,47 @@ function ServerBlock(q: { sec: OrchestraSection; p: Props }) {
           <Show when={!mains().length}>
             <div class="micro oc-none" title={wording.sidebar.orchestra.noMainsHint}>{wording.sidebar.orchestra.noMains} · {wording.sidebar.orchestra.noMainsHint}</div>
           </Show>
-          <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.orchestra.newMainHint} onClick={() => p.onNewMain(q.sec.id)}>{wording.sidebar.orchestra.newMain}</button>
         </div>
       </Reveal>
-      <div class="oc-sa ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
-        <span>{wording.sidebar.orchestra.standalone}</span><span class="oc-n">{two(standalone().length)}</span><span class="ln" />
+      <div class="oc-hd ui-row" title={wording.sidebar.orchestra.standaloneHint} onClick={toggleSolo}>
+        <span class="oc-t">{wording.sidebar.orchestra.standalone}</span><span class="oc-sp" />
         <Show when={!soloOpen() && soloAlarm() > 0}>
           <span class="oc-alarm" title={`${lexicon.states.inputRequired} / ${lexicon.states.failed}: ${soloAlarm()}`}><StateIcon state="warning" /><b>{soloAlarm()}</b></span>
         </Show>
+        <span class="oc-n">{two(standalone().length)}</span>
+        <AddButton label={wording.sidebar.newRun} hint={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)} />
         <button class="tg" aria-expanded={soloOpen()} aria-label={wording.sidebar.orchestra.standalone} title={soloOpen() ? "collapse" : "expand"} onClick={(e) => { e.stopPropagation(); toggleSolo(); }}><FoldIcon open={soloOpen()} /></button>
       </div>
       <Reveal when={soloOpen()}>
         <div>
           <Rows each={standalone()}>{(x) => (
             <Reveal when={p.mode === "all" || (x().card ? cardActive(x().card!) : chatActive(x().chat))}>
-              <Show when={x().card} fallback={<ChatRow c={x().chat} p={p} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
+              <Show when={x().card} fallback={<ChatRow c={x().chat} p={p} chats={chats()} />}>{(k) => <CardRow k={k()} p={p} chats={chats()} plain />}</Show>
             </Reveal>
           )}</Rows>
         </div>
       </Reveal>
-      <button class="tr-btn ss-new ui-row is-bare" title={wording.sidebar.orchestra.newRunHint} onClick={() => p.onNewRun(q.sec.id)}>{wording.sidebar.newRun}</button>
     </div>
   );
 }
 
-/** A standalone chat: the tree's session row (name, kind, status), no workers. */
-function ChatRow(q: { c: Chat; p: Props }) {
-  const kind = () => { const k = q.c.agent?.display_agent ?? q.c.agent?.agent ?? q.c.pane.agent ?? ""; return /claude/i.test(k) ? "CC" : k.slice(0, 2).toUpperCase(); };
+/** What the tip says of a chat: its state, who started it, where it works. */
+function aboutChat(c: Chat, chats: ReadonlyMap<string, Chat>): About {
+  const w = whereOf(c), chain = chainOf(chats, c).join(" › ");
+  return {
+    name: c.label, state: RUN_STATE[c.state], word: chatState(c.state),
+    lines: [chain && `${chain} › ${c.label}`, c.orphan && wording.sidebar.orchestra.orphans, [w.repo, w.branch].filter(Boolean).join(" / "), c.agent?.display_agent ?? c.agent?.agent ?? c.pane.agent, c.pane.cwd],
+  };
+}
+
+/** A standalone chat: the tree's session row (name, status), no workers. */
+function ChatRow(q: { c: Chat; p: Props; chats: ReadonlyMap<string, Chat> }) {
+  const about = () => aboutChat(q.c, q.chats);
   return (
     <div class="ss-line">
-      <div class={`ss ui-row is-run ${q.c.id === q.p.selectedPane ? "sel" : ""}`} title={[q.c.pane.cwd, chatState(q.c.state)].filter(Boolean).join(" · ")}
+      <div class={`ss ui-row is-run ${q.c.id === q.p.selectedPane ? "sel" : ""}`}
            onClick={() => q.p.onSelectPane(q.c.id)} onContextMenu={(e) => { e.preventDefault(); q.p.onPaneMenu(e, q.c.pane); }}>
-        <span class="nm">{q.c.label}</span>
-        <span class="kd">{kind()}</span>
+        <button type="button" class="nm rn" aria-label={spoken(about())} aria-current={q.c.id === q.p.selectedPane ? "true" : undefined} {...q.p.tip.handlers(about)}>{q.c.label}</button>
       </div>
       <span class="ss-st" title={chatState(q.c.state)}><StateIcon state={RUN_STATE[q.c.state]} pulse={q.c.state === "input"} /></span>
     </div>
@@ -188,19 +205,25 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
   const [problemsOnly, setProblemsOnly] = createSignal(false);
   const name = () => q.k.chat?.label ?? wording.sidebar.orchestra.orphans;
   const sel = () => !!q.k.chat && q.k.chat.id === p.selectedPane;
+  const about = (): About => {
+    const progress = wording.sidebar.orchestra.progress(counts().run, counts().total);
+    if (!q.k.chat) return { name: name(), lines: [wording.sidebar.orchestra.orphansHint, progress] };
+    const a = aboutChat(q.k.chat, q.chats);
+    return { ...a, lines: [progress, ...a.lines] };
+  };
   return (
     <div class={`oc-card ${open() ? "open" : ""} ${q.plain ? "plain" : ""} ${sel() ? "sel" : ""}`}>
       <div class="ss-line">
         <div class={`ss ui-row is-run oc-row ${sel() ? "sel" : ""}`} onContextMenu={(e) => { if (q.k.chat) { e.preventDefault(); p.onPaneMenu(e, q.k.chat.pane); } }}>
           <button class="tg oc-chev" aria-expanded={open()} title={open() ? wording.sidebar.orchestra.collapse : wording.sidebar.orchestra.expand} onClick={toggle}><FoldIcon open={open()} /></button>
-          <button class="nm oc-name" title={q.k.chat ? wording.sidebar.orchestra.cardHint(name()) : wording.sidebar.orchestra.orphansHint}
+          <button class="nm rn" aria-label={spoken(about())} {...p.tip.handlers(about)}
                   aria-current={sel() ? "true" : undefined}
                   onClick={(e) => { if (q.k.chat) p.onSelectPane(q.k.chat.id); else toggle(e); }}>{name()}</button>
-          <span class="oc-cnt" title={wording.sidebar.orchestra.progress(counts().run, counts().total)}>{counts().run}/{counts().total}</span>
-          <Show when={alarm() > 0} fallback={<span class="oc-bang-sp" />}>
-            <button class="oc-bang" title={wording.sidebar.orchestra.attention(alarm())} aria-expanded={problemsOnly() || open()}
-                    onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}>!<b>{alarm()}</b></button>
+          <Show when={alarm() > 0}>
+            <button class="oc-alarm" title={wording.sidebar.orchestra.attention(alarm())} aria-expanded={problemsOnly() || open()}
+                    onClick={(e) => { e.stopPropagation(); if (!open()) setProblemsOnly(!problemsOnly()); }}><StateIcon state={counts().input ? "input" : "failed"} /><b>{alarm()}</b></button>
           </Show>
+          <span class="oc-cnt" title={wording.sidebar.orchestra.progress(counts().run, counts().total)}>{counts().run}/{counts().total}</span>
         </div>
         <Show when={q.k.chat} fallback={<span class="ss-st" aria-hidden="true" />}>
           <span class="ss-st" title={chatState(q.k.chat!.state)}><StateIcon state={RUN_STATE[q.k.chat!.state]} pulse={q.k.chat!.state === "input"} /></span>
@@ -210,105 +233,58 @@ function CardRow(q: { k: Card; p: Props; chats: ReadonlyMap<string, Chat>; plain
         <Matrix k={q.k} counts={counts()} p={p} chats={q.chats} />
       </Reveal>
       <Reveal when={!open() && problemsOnly() && alarm() > 0}>
-        <div class="oc-frame"><ProblemList items={q.k.problems} chats={q.chats} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`card:${q.k.id}`} /></div>
+        <div class="oc-frame"><ProblemList items={q.k.problems} chats={q.chats} tip={p.tip} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`card:${q.k.id}`} /></div>
       </Reveal>
     </div>
   );
 }
 
-/** ACTIVITY MATRIX of one card: a cell per worker, the legend (a filter), a search, the problems. */
+/** ACTIVITY MATRIX of one card: a cell per worker, a search, the legend (a filter), the problems. */
 function Matrix(q: { k: Card; counts: Card["counts"]; p: Props; chats: ReadonlyMap<string, Chat> }) {
   const p = q.p;
   const gridOpen = () => !flag(`grid:${q.k.id}`);
   const [filter, setFilter] = createSignal<CellState | null>(null);
   const [query, setQuery] = createSignal("");
-  const [peek, setPeek] = createSignal<Chat | null>(null);
-  const [at, setAt] = createSignal(0);
-  const cells = createMemo(() => q.k.members.filter((c) => (!filter() || c.state === filter()) && matches(c, query())));
-  const describe = (c: Chat) => {
-    const w = whereOf(c);
-    return wording.sidebar.orchestra.cell(c.label, chatState(c.state), chainOf(q.chats, c).join(" › "), [w.repo, w.branch].filter(Boolean).join(" / ")) + (c.pane.cwd ? ` · ${c.pane.cwd}` : "");
-  };
-  let grid: HTMLDivElement | undefined;
-  const columns = () => {
-    if (!grid) return 1;
-    const cols = getComputedStyle(grid).gridTemplateColumns.split(" ").filter(Boolean).length;
-    return Math.max(1, cols);
-  };
-  const focusCell = (i: number) => {
-    const n = cells().length;
-    if (!n) return;
-    const j = Math.max(0, Math.min(n - 1, i));
-    setAt(j);
-    const el = grid?.children[j] as HTMLElement | undefined;
-    el?.focus();
-  };
-  const onKey = (e: KeyboardEvent) => {
-    const i = Math.min(at(), cells().length - 1);
-    const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: columns(), ArrowUp: -columns() };
-    if (e.key in step) { e.preventDefault(); focusCell(i + step[e.key]); }
-    else if (e.key === "Home") { e.preventDefault(); focusCell(0); }
-    else if (e.key === "End") { e.preventDefault(); focusCell(cells().length - 1); }
-    else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); const c = cells()[i]; if (c) p.onSelectPane(c.id); }
-  };
-  const legend: { s: CellState; key: "run" | "idle" | "input" | "failed" | "unknown" }[] = [
-    { s: "run", key: "run" }, { s: "idle", key: "idle" }, { s: "input", key: "input" }, { s: "failed", key: "failed" }, { s: "unknown", key: "unknown" },
-  ];
-  onCleanup(() => setPeek(null));
+  const cells = createMemo(() => q.k.members.filter((c) => (!filter() || c.state === filter()) && matches(c, query()))
+    .map((c) => ({ id: c.id, get state() { return RUN_STATE[c.state]; }, about: () => aboutChat(c, q.chats) })));
+  const title = () => `${lexicon.sections.activityMatrix} · ${q.k.label || wording.sidebar.orchestra.orphans}`;
   return (
     <div class="oc-frame">
       <div class="oc-mhd">
-        <button class="oc-sq" aria-expanded={gridOpen()} title={wording.sidebar.orchestra.gridFold} onClick={() => setFlag(`grid:${q.k.id}`, gridOpen())}><FoldIcon open={gridOpen()} /></button>
-        <span>{lexicon.sections.activityMatrix}</span>
+        <button class="oc-sq" aria-expanded={gridOpen()} aria-label={title()} title={wording.sidebar.orchestra.gridFold} onClick={() => setFlag(`grid:${q.k.id}`, gridOpen())}><FoldIcon open={gridOpen()} /><span>{lexicon.sections.activityMatrix}</span></button>
+        <Show when={gridOpen() && q.k.members.length > 12}>
+          <input class="ui-field oc-find" type="search" placeholder={wording.sidebar.orchestra.find} title={wording.sidebar.orchestra.find} aria-label={wording.sidebar.orchestra.find} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
+        </Show>
       </div>
       <Show when={q.k.members.length} fallback={<div class="micro oc-none">{wording.sidebar.orchestra.empty}</div>}>
         <Reveal when={gridOpen()}>
-          <div>
-            <Show when={q.k.members.length > 12}>
-              <input class="ui-field oc-find" type="search" placeholder={wording.sidebar.orchestra.find} aria-label={wording.sidebar.orchestra.find} value={query()} onInput={(e) => setQuery(e.currentTarget.value)} />
-            </Show>
-            <div class="oc-grid" role="grid" aria-label={`${lexicon.sections.activityMatrix} · ${q.k.label}`} ref={(el) => (grid = el)} onKeyDown={onKey}
-                 onMouseLeave={() => setPeek(null)}>
-              <Rows each={cells()}>{(c, i) => (
-                <button role="gridcell" class={`oc-cell ${c().id === p.selectedPane ? "cur" : ""}`}
-                        tabIndex={i() === Math.min(at(), cells().length - 1) ? 0 : -1}
-                        aria-label={describe(c())} aria-selected={c().id === p.selectedPane}
-                        onMouseEnter={() => setPeek(c())} onFocus={() => { setAt(i()); setPeek(c()); }}
-                        onClick={() => { setAt(i()); p.onSelectPane(c().id); }}
-                        onContextMenu={(e) => { e.preventDefault(); p.onPaneMenu(e, c().pane); }}><StateIcon state={RUN_STATE[c().state]} /></button>
-              )}</Rows>
-            </div>
-            <div class="oc-peek" aria-live="polite">{peek() ? describe(peek()!) : "\u00a0"}</div>
-          </div>
+          <CellGrid cells={cells()} total={q.k.members.length} label={title()} selected={p.selectedPane} tip={p.tip} onSelect={p.onSelectPane}
+                    onMenu={(e, id) => { const c = q.chats.get(id); if (c) p.onPaneMenu(e, c.pane); }} />
         </Reveal>
-        <div class="oc-lg" title={wording.sidebar.orchestra.legendHint}>
-          <For each={legend.filter((l) => l.s !== "unknown" || q.counts.unknown > 0)}>{(l) => (
-            <button class={`oc-lgi ${filter() === l.s ? "on" : ""}`} aria-pressed={filter() === l.s}
-                    onClick={() => setFilter(filter() === l.s ? null : l.s)}>
-              <StateIcon state={RUN_STATE[l.s]} /><b>{q.counts[l.key]}</b> {chatState(l.s)}
-            </button>
-          )}</For>
-        </div>
-        <ProblemList items={q.k.problems} chats={q.chats} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`card:${q.k.id}`} />
+        <Legend hint={wording.sidebar.orchestra.legendHint} picked={filter()} onPick={setFilter}
+                items={STATES.map((s) => ({ key: s, state: RUN_STATE[s], count: q.counts[s], word: chatState(s) }))} />
+        <ProblemList items={q.k.problems} chats={q.chats} tip={p.tip} selected={p.selectedPane} onSelect={p.onSelectPane} keyFor={`card:${q.k.id}`} />
       </Show>
     </div>
   );
 }
 
+/** What asks for the user first. */
+const STATES: CellState[] = ["input", "failed", "run", "idle", "unknown"];
+
 /** Chats that wait for the user or failed: the first five, the rest behind + N MORE. */
-function ProblemList(q: { items: Chat[]; chats: ReadonlyMap<string, Chat>; selected: string | null; onSelect: (id: string) => void; keyFor: string }) {
+function ProblemList(q: { tip: RunTip; items: Chat[]; chats: ReadonlyMap<string, Chat>; selected: string | null; onSelect: (id: string) => void; keyFor: string }) {
   const all = () => flag(`more:${q.keyFor}`);
   const shown = () => (all() ? q.items : q.items.slice(0, 5));
   return (
     <Show when={q.items.length}>
       <div class={`oc-probs ${all() ? "all" : ""}`}>
         <Rows each={shown()}>{(c) => {
-          const full = () => [...chainOf(q.chats, c()), shortPath(c())].join(" › ") + (c().pane.cwd ? ` · ${c().pane.cwd}` : "");
+          const about = () => aboutChat(c(), q.chats);
           return (
-            <button class={`oc-prob ui-row ${c().state} ${c().id === q.selected ? "sel" : ""}`} title={full()} onClick={() => q.onSelect(c().id)}>
+            <button class={`oc-prob ui-row ${c().id === q.selected ? "sel" : ""}`} aria-label={spoken(about())} {...q.tip.handlers(about)} onClick={() => q.onSelect(c().id)}>
               <StateIcon state={RUN_STATE[c().state]} />
               <span class="nm">{shortPath(c())}</span>
-              <span class={`oc-tag ${c().state}`}>{c().state === "failed" ? lexicon.states.failed : lexicon.states.inputRequired}</span>
             </button>
           );
         }}</Rows>

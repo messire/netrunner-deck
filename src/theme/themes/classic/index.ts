@@ -193,7 +193,7 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "status-link-new": p("blue"),
     "status-quota-q0": p("blue"),
     "status-quota-q1": p("green"),
-    "status-quota-q2": p("amber"),
+    "status-quota-q2": p("amber-ink"),
     "status-quota-q3": p("red"),
     "quota-segment-off": p("bg-3"),
     "status-sync-conflict": p("red-ink"),

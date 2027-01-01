@@ -359,7 +359,8 @@ input.ui-field.wide{height:30px;font-size:var(--size-field-large)}
 .ui-enso.is-none .ui-enso-n{color:var(--text-muted)}
 .ui-enso-w{position:relative;font:var(--size-micro)/1 var(--font-mono);letter-spacing:var(--tracking-meta);color:var(--text-muted)}
 .ui-q-pc{grid-area:1/3;width:52px;text-align:right;font-weight:var(--weight-heavy);font-size:var(--size-figure-large);color:var(--q);transition:color .25s}
-.ui-quota.is-muted .ui-q-pc{font-size:var(--size-name-small)}
+.ui-q-pc.is-none{color:var(--text-muted);font:var(--size-caption-tiny) var(--font-mono);white-space:nowrap}
+.ui-quota.is-muted .ui-q-pc:not(.is-none){font-size:var(--size-name-small)}
 .ui-q-rs{grid-area:1/4;width:74px;box-sizing:border-box;padding-left:16px;font:var(--size-code) var(--font-mono);color:var(--text-accent);white-space:nowrap}
 /* Neon round the lit segments only; it breathes in cyan and green. While the fill moves it
    grows and shrinks a whole segment per step (--dn steps), with the segments. */

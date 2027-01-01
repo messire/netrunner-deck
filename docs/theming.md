@@ -332,7 +332,7 @@ One cut per element, at its lower right, and one rule draws it: the contour in
 straight edges are a real border, so they stay whole at 125 %, and only the
 diagonal is a gradient. A cut of 0 draws no diagonal. Cut by rules of their own,
 with the same tokens: the chat's messages and steps (`--cut`, they carry masks), the
-map's cells (`.cells b`), the agents' frames in
+map's cells (`.cell`), the agents' frames in
 the terminal (`.dlg-*`), the slanted tabs and segments; and the chip round a slot's
 icon (`.hk-ico.framed`), whose cut is its own size. Everything else with an edge is a
 part of `ui.css`.
@@ -875,7 +875,6 @@ v0.21 audit is in [theming-inventory.md](theming-inventory.md).
 Kept as they are, because Netrunner Dark must not change in this step:
 
 - `.err` has no style of its own.
-- `.wt{color}` is overridden by `.tr-btn.wt` and never shows.
 - The vector thinking glyph (`.thinkv`) is dormant. (The dead quota rules went in
   #24, `acceptance.test.ts` keeps them out; `.zone*`, `.logo` and the other
   unreferenced classes went in #233.)
