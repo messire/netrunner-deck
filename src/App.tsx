@@ -382,9 +382,9 @@ export default function App() {
   const showError = (m: string, o: Partial<NoticeEvent> = {}) => board.raise({ tone: "danger", ...readError(nativeError(m), lexicon.sections.app), ...o });
   /** What an action was about, as the user knows it: a run, a tab, a space, with its node. */
   const nameOf = (id: string): string => {
-    const ix = fullIndex(), tree = fullTree(), agent = ix.agents.get(id), tab = tree?.tabs.find((x) => x.tab_id === id);
-    const space = tree?.workspaces.find((x) => x.workspace_id === (tab?.workspace_id ?? id)), place = space?.worktree?.branch ?? space?.label;
-    const name = agent ? agentName(tree, agent) : paneName(ix, id) || [place, tab?.label].filter(Boolean).join(" · ");
+    const ix = fullIndex(), tree = fullTree(), space = tree?.workspaces.find((x) => x.workspace_id === id);
+    const pane = ix.panes.has(id) ? id : tree?.panes.find((x) => x.tab_id === id)?.pane_id ?? "", agent = ix.agents.get(pane);
+    const name = space ? space.worktree?.branch ?? space.label : agent ? agentName(tree, agent) : paneName(ix, pane);
     return name ? name + atNode(serverOf(id)) : id;
   };
   /** An action on `id` that failed: the card names `id`, and another one's same failure is another card. `named` beforehand: a closed one has no name any more. */
