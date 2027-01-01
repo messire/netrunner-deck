@@ -702,19 +702,27 @@ fn a_folder_that_goes_while_it_is_copied_is_left_out() {
     assert!(all.is_ok());
 }
 
+/// Whether the last call of this thread was refused because what it names is removed already and only held open by someone.
+#[cfg(windows)]
+fn going() -> bool {
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn RtlGetLastNtStatus() -> i32;
+    }
+    // SAFETY: it takes nothing and reads a value of this thread.
+    unsafe { RtlGetLastNtStatus() == windows_sys::Win32::Foundation::STATUS_DELETE_PENDING }
+}
+#[cfg(not(windows))]
+fn going() -> bool {
+    false
+}
+
 fn copy(from: &Path, to: &Path) {
-    let mut tries = 0;
-    let all = loop {
-        match std::fs::read_dir(from) {
-            // Listed a moment ago and gone, as a trial's folder is after it.
-            Err(gone) if gone.kind() == ErrorKind::NotFound || !from.is_dir() => return,
-            // Windows refuses it while it goes, and by now there may be another.
-            Err(e) if e.kind() == ErrorKind::PermissionDenied && tries < 100 => {
-                tries += 1;
-                std::thread::sleep(std::time::Duration::from_millis(1));
-            }
-            all => break all.unwrap(),
-        }
+    let all = match std::fs::read_dir(from) {
+        // Listed a moment ago and gone, as a trial's folder is after it. Windows refuses it while anyone still holds it, and
+        // that may take long: it is as gone as one not found. Any other refusal is an error.
+        Err(e) if going() || e.kind() == ErrorKind::NotFound || !from.is_dir() => return,
+        all => all.unwrap(),
     };
     std::fs::create_dir_all(to).unwrap();
     for e in all.flatten() {
