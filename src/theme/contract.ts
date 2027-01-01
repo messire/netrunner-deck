@@ -107,7 +107,7 @@ export const TOKEN_GROUPS = {
     "drop-target-fill": "color", "tag-fill": "color", "tag-line": "color", "tag-count": "color"
   },
   chat: {
-    "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
+    "chat-agent-rim": "color", "chat-agent-fill": "color", "chat-report-edge": "color", "chat-report-rim": "color", "chat-report-fill": "color", "chat-report-task": "color", "chat-user-rim": "color", "chat-user-fill": "color", "chat-tool-rim": "color",
     "chat-tool-fill": "color", "chat-question": "color", "chat-question-bg": "color",
     "chat-question-bg-hover": "color", "chat-blocked-bg": "color", "chat-prompt": "color", "chat-thumb-line": "color", "chat-chip-line": "color",
     "chat-badge-line": "color", "code-inline-bg": "color", "code-inline-line": "color", "composer-code-mark": "color", "composer-field": "any",

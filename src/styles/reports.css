@@ -1,7 +1,7 @@
 /* workers' reports in MAIN's chat. */
 /* ---- worker reports in an orchestrator's chat (ADR 0012) ---- */
 .who.feed{display:flex;align-items:baseline;gap:8px;min-width:0}
-.who-t{color:var(--text-default)}
+.who-t{color:var(--chat-report-task)}
 .who.feed .who-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .who.feed .when{margin-left:auto;flex:none}
 .who.feed .tag{display:inline-flex;align-items:center;gap:4px;align-self:center;margin-left:0;flex:none}

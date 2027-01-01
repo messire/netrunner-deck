@@ -34,6 +34,8 @@
 .msg.user .bub{--at:right;--pb:var(--entity-user);--pl:var(--chat-user-rim);--pf:var(--chat-user-fill)}
 /* the edge at the right runs into the cut: the diagonal is its colour there */
 .msg.user .bub::before{border-right-color:var(--pb);background:linear-gradient(315deg,transparent calc(var(--cut)*.7071),var(--pb) calc(var(--cut)*.7071) calc(var(--cut)*.7071 + 1.4px),transparent calc(var(--cut)*.7071 + 1.7px)) border-box,linear-gradient(var(--pb),var(--pb)) right/var(--bar) 100% no-repeat border-box}
+/* What a worker's report says of a run is not the main answer: an edge, a ground and an author of its own. */
+.msg.report .bub{--pb:var(--chat-report-edge);--pl:var(--chat-report-rim);--pf:var(--chat-report-fill)}
 .msg.report.is-failed .bub{--pb:var(--danger)}.msg.report.is-failed .who-n{color:var(--text-danger)}
 .msg.report.is-blocked .bub{--pb:var(--chat-question);--pl:var(--chat-question-line);--pf:linear-gradient(var(--chat-question-bg),var(--chat-question-bg)),var(--chat-agent-fill)}
 /* Sent, not in the conversation yet: dimmed until the agent takes it; not delivered = danger rim. */

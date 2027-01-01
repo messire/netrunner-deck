@@ -232,7 +232,11 @@ const tokens: Tokens = {
   "tag-count": p("grey-300"),
   // chat
   "chat-agent-rim": a("cyan-200", ".14"),
-  "chat-agent-fill": p("ink-880"),
+  "chat-agent-fill": p("ink-860"),
+  "chat-report-edge": p("teal-500"),
+  "chat-report-rim": a("cyan-200", ".07"),
+  "chat-report-fill": a("ink-990", ".6"),
+  "chat-report-task": p("frost-100"),
   "chat-user-rim": a("yellow-400", ".22"),
   "chat-user-fill": p("yellow-920"),
   "chat-tool-rim": a("red-500", ".2"),

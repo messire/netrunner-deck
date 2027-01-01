@@ -277,6 +277,10 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     // chat: messages as bordered blocks, the user's tinted blue
     "chat-agent-rim": p("rule-soft"),
     "chat-agent-fill": p("bg-1"),
+    "chat-report-edge": p("violet-ink"),
+    "chat-report-rim": p("rule-soft"),
+    "chat-report-fill": p("bg-1"),
+    "chat-report-task": p("ink"),
     "chat-user-rim": a("blue", ".2"),
     "chat-user-fill": p("blue-wash"),
     "chat-tool-rim": p("rule-soft"),
