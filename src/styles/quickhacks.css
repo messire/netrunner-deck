@@ -19,10 +19,14 @@
 .hk-list .src-fail{margin:var(--space-1) 6px}
 /* What it starts is not on this node: the contour is broken, the sign says so and the tip says why. */
 .hk.missing{--pc:var(--text-muted)}
-.hk.missing .hk-btn::after{content:"";position:absolute;inset:0;pointer-events:none;border:var(--border-hairline) solid color-mix(in srgb,var(--pc) 70%,transparent);clip-path:polygon(0 0,100% 0,100% calc(100% - 8px),calc(100% - 8px) 100%,0 100%);mask:linear-gradient(90deg,var(--warning) 0 22%,transparent 22% 34%,var(--warning) 34% 70%,transparent 70% 78%,var(--warning) 78%)}
+.hk.missing .hk-btn::before{content:none}
+.hk-set:not(.as-icons) .hk.missing .hk-btn::after{content:"";position:absolute;inset:0;pointer-events:none;border:var(--border-hairline) dashed var(--pc);clip-path:polygon(0 0,100% 0,100% calc(100% - var(--cut-row)),calc(100% - var(--cut-row)) 100%,0 100%)}
+/* A tile has a contour of its own: that one is broken. */
+.hk.missing .hk-ico.tile.framed:after{border-style:dashed}
+.hk.missing .hk-ico.tile:not(.framed){border:var(--border-hairline) dashed var(--pc)}
 .hk.missing :is(.hk-n,.hk-btn){color:var(--text-muted)}
 .hk-miss{margin-left:auto;flex:none;display:flex;color:var(--text-warning)}
-.as-icons .hk-miss{position:absolute;right:-5px;top:-5px;background:var(--surface-panel)}
+.as-icons .hk-miss{position:absolute;z-index:1;right:-5px;top:-5px;background:var(--surface-panel)}
 .hk:hover,.hk:focus-within{--pc:var(--accent-highlight)}
 .hk-btn{display:flex;align-items:center;gap:10px;flex:1;min-width:0;min-height:var(--row-tree);text-align:left;background:none;border:0;color:var(--text-accent);padding:0 10px;cursor:pointer;font:inherit}
 .hk-btn:focus-visible{outline:1px solid var(--focus-ring);outline-offset:-2px}

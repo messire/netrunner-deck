@@ -88,34 +88,96 @@ export function equipment(items: HarnessItem[]): Record<"setup" | "skills", { co
 }
 
 const HIDDEN = "••••••";
-const SECRET_KEY = /token|secret|passw|api[-_]?key|private[-_]?key|credential|authorization|cookie/i;
+/** A name whose value is a secret: a key, a variable, a header, a flag. */
+const SECRET_NAME = /token|secret|passw|passphrase|pwd|credential|authorization|cookie|api[-_]?key|private[-_]?key|access[-_]?key|(^|[-_.])(pat|pass|auth|key)$/i;
+const isSecret = (name: string) => SECRET_NAME.test(name) || /[a-z]Key$/.test(name);
 /** Every value in these is a secret until shown otherwise: the environment and the headers of MCP servers and hooks. */
 const SECRET_BOX = /^(env|headers)$/i;
-/** `--api-key=x`, and a URL's password or key. */
-const hideIn = (s: string) => s.replace(/^(--?[\w-]+)=(.+)$/, (m, k) => (SECRET_KEY.test(k) ? `${k}=${HIDDEN}` : m))
-  .replace(/(:\/\/)[^/@\s]+@/g, `$1${HIDDEN}@`).replace(/([?&]([\w-]+)=)[^&\s"]+/g, (m, head, k) => (SECRET_KEY.test(k) || /^key$/i.test(k) ? head + HIDDEN : m));
+/** A word as a shell reads it: quoted parts belong to it, a quote that is not closed runs to the end. */
+const WORD = String.raw`(?:"(?:\\[\s\S]|[^"\\])*"?|'[^']*'?|\\[\s\S]|[^\s"'\\])+`;
+const ASSIGNED = new RegExp(String.raw`([\w.-]+)(?:=(${WORD}))?`, "g");
+const FLAG = new RegExp(String.raw`(--?[\w.-]+)([ \t]+|\s*\\?\n\s*)(?!--)(${WORD})`, "g");
+const isLogin = (flag: string, value: string) => /^(-u|--(proxy-)?user)$/.test(flag) && value.includes(":");
+
+/** `--token x`, `-u name:x`: the word after the flag. */
+function hideFlags(s: string): string {
+  let out = "", at = 0;
+  FLAG.lastIndex = 0;
+  for (let m = FLAG.exec(s); m; m = FLAG.exec(s)) {
+    const [, flag, gap, value] = m, hit = !/\w/.test(s[m.index - 1] ?? "") && (isSecret(flag) || isLogin(flag, value));
+    if (hit) { out += s.slice(at, m.index) + flag + gap + HIDDEN; at = m.index + m[0].length; }
+    // The word after any other flag may be a flag itself.
+    FLAG.lastIndex = hit ? at : m.index + flag.length;
+  }
+  return out + s.slice(at);
+}
+const hideAssigned = (s: string): string => s.replace(ASSIGNED, (m, name: string, value?: string) => {
+  // In a URL the query after a hidden value is no part of it.
+  const rest = value?.startsWith(`${HIDDEN}&`) ? value.slice(HIDDEN.length) : "";
+  return value === undefined ? m : `${name}=${rest ? HIDDEN + hideAssigned(rest) : isSecret(name) ? HIDDEN : hideAssigned(value)}`;
+});
+
+/** The secrets inside one string, a command or an argument: rather too much hidden than a part shown. */
+const hideIn = (text: string): string => {
+  let s = text.replace(/(:\/\/)[^/\s"'?#]*@/g, `$1${HIDDEN}@`).replace(/([?&]([\w.-]+)=)[^&\s"']+/g, (m, head: string, k: string) => (isSecret(k) ? head + HIDDEN : m));
+  // A header to its closing quote, or to the end of the line.
+  s = s.replace(/(["'])([\w-]+)(\s*:\s*)((?:\\[\s\S]|(?!\1)[^\\])+)/g, (m, q: string, k: string, gap: string) => (isSecret(k) ? q + k + gap + HIDDEN : m))
+    .replace(/(^|[^\w"'-])([\w-]+)(\s*:[ \t]*)([^\n]+)/gm, (m, before: string, k: string, gap: string) => (isSecret(k) ? before + k + gap + HIDDEN : m));
+  s = s.replace(/\b(Bearer\s+)[^\s"']+/gi, `$1${HIDDEN}`).replace(/\b(Basic\s+)[\w+/=-]{8,}/gi, `$1${HIDDEN}`).replace(/\b(?:sk|gh[a-z]|github_pat|glpat|xox[a-z])[-_][\w-]{10,}/g, HIDDEN);
+  return hideAssigned(hideFlags(s));
+};
+/** The value after this argument of a list is a secret. */
+const asksSecret = (before: unknown, value: unknown) => typeof before === "string" && /^--?[\w.-]+$/.test(before) && (isSecret(before) || (typeof value === "string" && isLogin(before, value)));
 
 /**
- * A JSON configuration as the viewer may show it: the values of `env` and `headers` and of every key that names
- * a secret are hidden. A file without any is returned as it is written; one that is no JSON is searched line by line.
+ * A JSON configuration as the viewer may show it: hidden are the values of `env` and `headers`, of every key that names
+ * a secret, and the secrets inside a command or an argument. A file without any is returned as it is written.
  */
 export function hideSecrets(text: string): string {
+  let data: unknown;
+  try { data = JSON.parse(text); } catch { return hideLoose(text); }
   let hid = false;
   const mark = (v: string, to: string) => { if (v !== to) hid = true; return to; };
   const walk = (v: unknown, all: boolean): unknown => {
     if (typeof v === "string") return mark(v, all && v ? HIDDEN : hideIn(v));
     if (typeof v === "number" && all) { hid = true; return HIDDEN; }
-    if (Array.isArray(v)) return v.map((x, i) => walk(x, all || (typeof v[i - 1] === "string" && /^--?[\w-]+$/.test(v[i - 1]) && SECRET_KEY.test(v[i - 1]))));
-    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, all || SECRET_BOX.test(k) || SECRET_KEY.test(k))]));
+    if (Array.isArray(v)) return v.map((x, i) => walk(x, all || asksSecret(v[i - 1], x)));
+    if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [mark(k, hideIn(k)), walk(x, all || SECRET_BOX.test(k) || isSecret(k))]));
     return v;
   };
-  try {
-    const out = walk(JSON.parse(text), false);
-    return hid ? JSON.stringify(out, null, 2) : text;
-  } catch {
-    // Comments, a file cut short: the structure is not known, so every name in capitals (a variable) is hidden too.
-    return text.replace(/("([^"\n]+)"\s*:\s*)"(?:[^"\\\n]|\\.)*"?/g, (m, head, k) => (SECRET_KEY.test(k) || /^[A-Z][A-Z0-9_]+$/.test(k) ? `${head}"${HIDDEN}"` : m));
+  const out = walk(data, false);
+  return hid ? JSON.stringify(out, null, 2) : text;
+}
+
+/** The same for what is no strict JSON (comments, a comma too many, a file cut short), keeping its text. */
+function hideLoose(text: string): string {
+  const parts = text.match(/\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|$)|"(?:\\[\s\S]|[^"\\\n])*"?|[{}[\],:]|\s+|[^\s"{}[\],:/]+|\//g) ?? [];
+  // Where we are: what encloses it is all secret; the key that waits for its value; the argument before.
+  const inside: { all: boolean }[] = [{ all: false }];
+  let out = "", bare = "", word = "", key: string | null = null, before: string | null = null;
+  const flush = () => { out += hideIn(bare); bare = ""; };
+  const all = () => inside[inside.length - 1].all || (key !== null && (isSecret(key) || SECRET_BOX.test(key)));
+  const isKey = (i: number) => { do i++; while (/^\s/.test(parts[i] ?? "")); return parts[i] === ":"; };
+  for (const [i, p] of parts.entries()) {
+    if (p[0] === '"') {
+      flush();
+      let said: string;
+      try { said = JSON.parse(p) as string; } catch { said = p.replace(/^"|"$/g, "").replace(/\\(["\\/])/g, "$1"); }
+      const shown = said && !isKey(i) && (all() || asksSecret(before, said)) ? HIDDEN : hideIn(said);
+      out += shown === said ? p : JSON.stringify(shown);
+      word = before = said;
+    } else if (/^\/[/*]/.test(p) && parts[i - 1] !== ":") {
+      flush();
+      out += all() ? p.slice(0, 2) + HIDDEN + (p.endsWith("*/") ? "*/" : "") : p.slice(0, 2) + hideLoose(hideIn(p.slice(2)));
+    } else if (p === ":") { bare += p; key = word; before = null; }
+    else if (p === "{" || p === "[") { bare += p; inside.push({ all: all() }); key = before = null; }
+    else if (p === "}" || p === "]") { bare += p; if (inside.length > 1) inside.pop(); key = before = null; }
+    else if (p === ",") { bare += p; key = null; }
+    else if (/^\s/.test(p) || p[0] === "/") bare += p;
+    else { word = p.replace(/^'|'$/g, ""); bare += all() && !isKey(i) && !/^(true|false|null)$/.test(p) ? HIDDEN : p; }
   }
+  flush();
+  return out;
 }
 
 /** Tags used across a repo's items with their counts, most used first. */

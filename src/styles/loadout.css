@@ -90,6 +90,9 @@ button.lo-hd,.lo-hd.is-click{cursor:pointer}
 .hf-size{min-width:48px}
 .eq .hdesc{margin:0}
 .eq .hf:not(.has-about){flex-wrap:nowrap}
+/* On one line the name stays whole longest: the time goes first, then the day. The large factor keeps even a part of a pixel off the name. */
+.eq .hf:not(.has-about)>.hf-open{flex:1 1 auto}
+.eq .hf:not(.has-about)>.hf-when{flex:0 1000000 auto;min-width:0;height:1lh;overflow:hidden;white-space:normal}
 .eq .hf.has-about{padding-block:3px}
 .eq .hf.has-about>.hf-size{order:1}
 .eq .hf.has-about>.hdesc{order:2;flex:1 0 calc(100% - 110px)}

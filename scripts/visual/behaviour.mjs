@@ -758,6 +758,13 @@ await run("loadout-equipment", { query: "?loadout=many,secrets" }, async (t) => 
   check("loadout, narrow: a file opens where its area was, the way back has the focus", (await seen(".hview")) && !(await seen(".lo-board")) && (await t.focusedIn(".lo-back")));
   await t.page.keyboard.press("Enter"); await t.settle();
   check("... and returns to its row", !(await seen(".hview")) && (await t.focusedIn('.hf[data-path$="skills/deploy/SKILL.md"]')));
+  await t.page.fill(".arc-head .arc-q", "deploy"); await t.settle();
+  const second = t.page.locator('.eq:has(.eq-t:has-text("DECK-SERVER")) .hf-open:text-is("deploy")').first(), home = await second.evaluate((e) => e.closest(".eq").dataset.area);
+  await second.focus(); await t.page.keyboard.press("Enter"); await t.settle();
+  const label = await text(".lo-back button");
+  await t.page.keyboard.press("Enter"); await t.settle();
+  check("... from a search the way back names the file's area and node, and returns to that row", /personal · deck-server/i.test(label) && (await t.page.evaluate(() => document.activeElement.closest(".eq")?.dataset.area)) === home, label);
+  await t.page.fill(".arc-head .arc-q", ""); await t.settle();
 });
 
 // ARCHIVES: a run is shown whole by the pointer and by the keyboard, one at a time; an action in the row does not choose it.
