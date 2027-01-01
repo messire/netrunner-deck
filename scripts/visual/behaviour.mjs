@@ -1796,6 +1796,11 @@ for (const lexicon of ["netrunner", "zen", "classic"]) await run(`chat-head-${le
   const h = await t.page.evaluate(() => { const th = document.querySelector(".chat .th"), b = th.getBoundingClientRect(), all = [...th.querySelectorAll("button")].map((x) => x.getBoundingClientRect()); return { height: b.height, out: all.filter((x) => x.right > b.right || x.left < b.left || x.width < 24).length, tops: new Set(all.map((x) => Math.round(x.top))).size, names: [...th.querySelectorAll("button")].every((x) => x.getAttribute("aria-label") || x.innerText.trim()) }; });
   check(`chat head at 1100 with the dock open (${lexicon}): one line, every control inside it and named`, h.height <= 34 && !h.out && h.tops === 1 && h.names, JSON.stringify(h));
 });
+await run("chat-plan-narrow", { storage: CHAT, query: "?chat=talk,plan" }, async (t) => {
+  await t.page.setViewportSize({ width: 1100, height: 700 }); await t.settle(1500);
+  const h = await t.page.evaluate(() => { const log = document.querySelector(".chat-log"), card = document.querySelector(".chat-menu").getBoundingClientRect(), all = [...document.querySelectorAll(".chat-menu button")].map((x) => x.getBoundingClientRect()); return { n: all.length, out: all.filter((x) => x.right > card.right || x.left < card.left).length, sideways: log.scrollWidth - log.clientWidth }; });
+  check("a plan at 1100 with the dock open: every answer inside the card, the log does not scroll sideways", h.n >= 3 && !h.out && h.sideways <= 0, JSON.stringify(h));
+});
 
 // What an agent wrote or a repository holds is drawn inside its block: it changes nothing around it and leads nowhere (#181).
 const PLAIN = "- [x] done\n- [ ] open\n\n| a | b |\n|:-:|--:|\n| 1 | 2 |\n\n```ts\nlet a = 1;\n```\n\n<details><summary>more</summary>words</details>\n\nline one\nline two [link](https://example.com/a \"t\")";

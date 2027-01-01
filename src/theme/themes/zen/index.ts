@@ -313,8 +313,8 @@ function variant(mode: "dark" | "light", hex: Inks): ThemeVariant {
     "code-inline-bg": a("ink", ".07"),
     "code-inline-line": "transparent",
     "composer-code-mark": a("ink", ".08"),
-    // the chat's field (#55): paper, a thin broken brush line round it
-    "composer-field": `${strokeOf(ruleBar, hex["rule-stroke"], 0.75)} left top/100% 3px no-repeat,${strokeOf(ruleBar, hex["rule-stroke"], 0.6)} right bottom/96% 3px no-repeat,${strokeOf(ruleSide, hex["rule-stroke"], 0.7)} left top/2px 100% no-repeat,${strokeOf(ruleSide, hex["rule-stroke"], 0.55)} right top/2px 100% no-repeat,${a("paper-field", dark ? ".7" : ".75")}`,
+    // the chat's field (#55): paper on one brush line
+    "composer-field": `${strokeOf(ruleBar, hex["rule-stroke"], 0.6)} right bottom/100% 3px no-repeat,${a("paper-field", dark ? ".7" : ".75")}`,
     "composer-code-ring": a("ink", ".18"),
     "diff-add-text": p("moss-ink"),
     "diff-add-bg": a("moss", ".1"),

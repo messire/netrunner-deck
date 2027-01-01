@@ -55,6 +55,7 @@ export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "
   return (
     <div class={`run-acts${stays() ? " stays" : ""}`}>
       <Show when={p.name}>{(n) => <span class="run-name" title={n()}>{n()}</span>}</Show>
+      <span class="run-do">
       <Show when={p.report.state === "closed"} fallback={
         <Button size="compact" variant="quiet" icon={<Icon name="action.reply" />} disabled={!can().reply} aria-label={`${wording.comms.reply}: ${p.report.title}`} title={wording.comms.replyHint(p.report.title)} onClick={() => p.on.onReply()}>{wording.comms.reply}</Button>
       }><span class="run-closed"><StateIcon state="done" /> {wording.comms.runClosed}</span></Show>
@@ -68,6 +69,7 @@ export function RunActs(p: { report: Report; name?: string; busy?: "closing" | "
       </>}>
         <Button size="compact" variant="quiet" disabled={!can().restore || !!p.busy} title={can().restore ? wording.comms.restoreRunHint : wording.comms.restoreGone} onClick={() => p.on.onRestore()}>{wording.comms.restoreRun}</Button>
       </Show>
+      </span>
     </div>
   );
 }

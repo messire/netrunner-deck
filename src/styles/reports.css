@@ -11,16 +11,19 @@
 .report .mdtext hr{border:0;border-top:var(--border-hairline) solid var(--line-default);margin:10px 0}
 /* A row of the message where it stays; else it lies over the lower edge, shown by the pointer or the focus: it takes no place and moves nothing. */
 .run-acts{display:flex;align-items:center;gap:6px;min-width:0}
-.run-acts.stays{flex-wrap:wrap;margin-top:5px;padding-top:4px;border-top:var(--border-hairline) solid var(--line-divider)}
+.run-acts.stays{flex-wrap:wrap;row-gap:1px;margin-top:5px;padding-top:4px;border-top:var(--border-hairline) solid var(--line-divider)}
 @media (hover:hover){
   .run-acts:not(.stays){position:absolute;z-index:1;right:10px;bottom:-7px;padding:2px;background:var(--surface-panel);opacity:0}
-  .run-acts:not(.stays)>.sp{display:none}
+  .msg:has(.report-more) .run-acts:not(.stays){bottom:-15px}
+  .run-acts:not(.stays) .sp{display:none}
   .msg:is(:hover,:focus-within){position:relative;z-index:1}
   .msg:hover .run-acts,.msg:focus-within .run-acts{opacity:1}
 }
+/* One run's actions are one thing: beside its name, or together under it. */
+.run-do{flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:inherit;min-width:0}
 .run-acts .sp{flex:1}
-.run-acts+.run-acts{margin-top:0;border-top:0;padding-top:2px}
-.run-name{flex:0 1 auto;min-width:min(140px,100%);max-width:60%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta)}
+.run-acts+.run-acts{margin-top:0;border-top:0}
+.run-name{flex:0 1 auto;min-width:min(140px,100%);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta)}
 .run-closed,.run-wait{color:var(--text-muted);font:var(--size-meta-compact) var(--font-mono);letter-spacing:var(--tracking-meta);white-space:nowrap}
 .run-err{color:var(--text-danger);font:var(--size-meta-compact) var(--font-mono);min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .chat-reply{flex-wrap:wrap;align-items:center;color:var(--text-accent)}
